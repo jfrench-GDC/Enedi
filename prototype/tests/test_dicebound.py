@@ -10,18 +10,26 @@ attribute costs.
 import copy
 import unittest
 
-from dmcore.dice import Die, face_points, normalise_face, FACE_CAP
+from dmcore.dice import (Die, face_points, normalise_face, FACE_CAP,
+                         attribute_points, POINT_BUDGET)
 from dmcore.gate import Gate, modifier_for
-from dmcore.engine import (Engine, ItemNotFoundError, AbilityNotFoundError,
-                          UnaffordableError)
+from dmcore.engine import (Engine, EngineError, ItemNotFoundError, AbilityNotFoundError,
+                          UnaffordableError, PendingAttackError, NoPendingAttackError,
+                          ReactionError, NotHereError)
 from dmcore.scenario import load_scenario, member_dice, dice_attributes
 from ._util import make_campaign, FakeRoller, signature, BaseTest
 
 DOCK = "scenarios/nightmare_dicebound.yaml"
 
 
-def dock():
+def dock(armed=False):
     sc, eng, store = make_campaign(DOCK)
+    if armed:
+        # Combat setup has already found the tools. A tucked item cannot be
+        # pocketed straight off the dock.
+        eng._scene(eng._resolve("pc"))["revealed"] = ["knife", "crowbar", "lantern"]
+        for item in ("knife", "crowbar", "lantern"):
+            eng.take("pc", item)
     return sc, eng, store
 
 
@@ -58,7 +66,10 @@ class TestDie(unittest.TestCase):
             self.assertEqual(die.validate(), [], f"die {die.id} should be valid: {die.validate()}")
         # and the cards' attributes are all reachable by some face
         attrs = dice_attributes(member_dice(sc.party[0]))
-        self.assertTrue({"Brawn", "Finesse", "Vision", "Sanity"} <= attrs)
+        self.assertTrue({"Brawn", "Finesse", "Vision", "Resolve"} <= attrs)
+        self.assertNotIn("Sanity", attrs)
+        totals = attribute_points(member_dice(sc.party[0]))
+        self.assertEqual(sum(totals.values()), POINT_BUDGET)
 
 
 # --------------------------------------------------------------------------- #
@@ -106,23 +117,26 @@ class TestUseAbility(BaseTest):
         return eng.roll_round("pc")  # -> {Brawn: 3, Finesse: 1}
 
     def test_single_attribute_spend(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         self._roll_one_round(eng)
         r = eng.use_ability("pc", "crowbar", "pry")
         # effect: grant coins + a journal entry; the Brawn point is spent
         self.assertIn("granted", r)
         self.assertTrue(eng.has_item("pc", "coins"))
+        coins = eng._find_item(eng._resolve("pc"), "coins")
+        self.assertIsInstance(coins, dict)
+        self.assertEqual(coins.get("id"), "coins")
         self.assertEqual(eng._resolve("pc").data["pool"], {"Brawn": 2, "Finesse": 1})
         self.assertTrue(any(ev.type == "ability_used" for ev in eng.campaign.event_log))
         # the journal entry was recorded as a character fact
         self.assertTrue(any("Cargo Dispatch" in f.text for f in eng.campaign.facts))
 
     def test_combined_attribute_spend(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}  # combined spend
         # hard_stab is now a *gated* strike: a Finesse/cut check vs the Marauder, whose
         # cut-resistance bends the DC. d20 16 + Finesse proficiency 1 = 17 >= DC 15.
-        eng.roller = FakeRoller(faces=[16])
+        eng.roller = FakeRoller(faces=[16, 5])
         before = eng._resolve("enemy-Night Marauder").hp
         r = eng.use_ability("pc", "knife", "hard_stab", target="night marauder")  # Finesse 1 + Brawn 1
         self.assertEqual(r["cost"], {"Finesse": 1, "Brawn": 1})
@@ -135,7 +149,7 @@ class TestUseAbility(BaseTest):
 
     def test_miss_still_spends_the_dice(self):
         # A gate *fail* still commits the cost: the pool is drained even though nothing lands.
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
         eng.roller = FakeRoller(faces=[1])   # d20 1 + prof 1 = 2 << DC 15 -> fail
         eng.use_ability("pc", "knife", "hard_stab", target="night marauder")
@@ -144,16 +158,16 @@ class TestUseAbility(BaseTest):
 
 
     def test_check_success_applies_effect(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Vision": 1}
-        eng.roller = FakeRoller(faces=[15])     # d20 15 >= DC 12 -> success
+        eng.roller = FakeRoller(faces=[15])     # d20 15 + Vision prof 1 >= the foggy DC
         r = eng.use_ability("pc", "lantern", "decipher")
         self.assertEqual(r["result"], "success")
         self.assertEqual(eng._resolve("pc").data["sanity"], 4)  # +1
         self.assertEqual(eng._resolve("pc").data["pool"], {})    # the Vision point spent
 
     def test_check_fail_applies_fail_effect_but_still_spends(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         eng.roller = FakeRoller(faces=[3])      # d20 3 < DC 12 -> fail
         r = eng.use_ability("pc", "lantern", "decipher")
@@ -211,7 +225,7 @@ class TestSituationalGate(BaseTest):
     resistance actually bend the DC of the player's checks."""
 
     def test_fog_bends_the_vision_gate(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         eng.roller = FakeRoller(faces=[15])   # d20 15 + Vision prof 1 = 16 >= DC 14
         r = eng.use_ability("pc", "lantern", "decipher")
@@ -220,7 +234,7 @@ class TestSituationalGate(BaseTest):
         self.assertEqual(r["result"], "success")
 
     def test_marauder_resist_bends_the_cut_gate(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Finesse": 1, "Brawn": 1}
         eng.roller = FakeRoller(faces=[16])   # d20 16 + Finesse prof 1 = 17 >= DC 15
         r = eng.use_ability("pc", "knife", "hard_stab", target="night marauder")
@@ -229,7 +243,7 @@ class TestSituationalGate(BaseTest):
         self.assertEqual(r["result"], "success")
 
     def test_partial_band_fires_the_partial_effect(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         eng.roller = FakeRoller(faces=[11])   # d20 11 + prof 1 = 12, inside [11, 14)
         r = eng.use_ability("pc", "lantern", "decipher")
@@ -241,7 +255,7 @@ class TestSituationalGate(BaseTest):
     def test_a_flat_check_when_nothing_modifies_it(self):
         # fork-robustness: with no environment/target/proficiency, a check reduces to the
         # old 1d20-vs-DC. A fresh campaign with an empty location has no modifiers.
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng.campaign.current_location = None  # no fog, no environment
         eng._resolve("pc").data["proficiency"] = {}  # strip the investigator's bonuses
         eng._resolve("pc").data["pool"] = {"Vision": 1}
@@ -264,21 +278,205 @@ class TestRejections(BaseTest):
         self.assertEqual(before, signature(eng.campaign))
 
     def test_unknown_ability_is_rejected(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         before = signature(eng.campaign)
         with self.assertRaises(AbilityNotFoundError):
             eng.use_ability("pc", "knife", "teleport")   # the knife has no such ability
         self.assertEqual(before, signature(eng.campaign))
 
     def test_unaffordable_is_rejected_and_unchanged(self):
-        _, eng, _ = dock()
+        _, eng, _ = dock(armed=True)
         eng.roller = FakeRoller(faces=[1, 1])
         eng.roll_round("pc")                             # pool {Brawn: 3, Finesse: 1}
+        # The strike leaves the Marauder alive, so it answers: gate 16 succeeds, its
+        # counterattack d20 5 misses. Resolve that before testing the next play.
+        eng.roller = FakeRoller(faces=[16, 5])
         eng.use_ability("pc", "knife", "hard_stab", target="night marauder")  # spends the Finesse
+        eng.resolve_pending("pc")
         before = signature(eng.campaign)
         with self.assertRaises(UnaffordableError):
             eng.use_ability("pc", "knife", "quick_slash", target="night marauder")  # no Finesse left
         self.assertEqual(before, signature(eng.campaign))  # the world did not move
+
+
+# --------------------------------------------------------------------------- #
+# The enemy's answer: a pending attack + a dice-powered reaction window
+# --------------------------------------------------------------------------- #
+class TestCombatLoop(BaseTest):
+    """When the player strikes a living enemy, the enemy's d20 is rolled *and shown*
+    but not resolved; the player may spend leftover dice on a defence reaction, then
+    resolve. Damage is rolled only on a hit. A killing blow provokes nothing."""
+
+    def _stage(self, eng, foe_d20, pool):
+        """Set the pool and stage one counterattack from the Marauder."""
+        eng._resolve("pc").data["pool"] = pool
+        eng.roller = FakeRoller(faces=[foe_d20])
+        return eng.begin_pending_attack(eng._resolve("pc"), "night marauder")
+
+    def test_counterattack_is_staged_not_instant(self):
+        _, eng, _ = dock()
+        p = self._stage(eng, foe_d20=10, pool={"Brawn": 1})
+        # The d20 is visible now...
+        self.assertEqual(p["d20"], 10)
+        self.assertEqual(p["ac"], 10)            # the pc's AC
+        self.assertEqual(p["attacker_name"], "Night Marauder")
+        self.assertTrue(p["would_hit"])          # 10 + 0 >= 10
+        # ...but nothing has been dealt yet.
+        self.assertEqual(eng._resolve("pc").hp, 8)
+        self.assertIn("pending_attack", eng._resolve("pc").data)
+
+    def test_reaction_raises_ac_and_can_dodge_a_would_be_hit(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=10, pool={"Brawn": 1})  # would hit AC 10
+        p = eng.react("pc", "block")            # Brawn 1 -> +2 AC
+        self.assertEqual(p["effective_ac"], 12)
+        self.assertFalse(p["would_hit"])        # 10 < 12 now
+        self.assertEqual(eng._resolve("pc").data["pool"], {})  # the Brawn was spent
+
+    def test_unaffordable_reaction_is_rejected(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=10, pool={"Finesse": 1})  # can't pay Brawn 1 for Block
+        before = signature(eng.campaign)
+        with self.assertRaises(UnaffordableError):
+            eng.react("pc", "block")
+        self.assertEqual(before, signature(eng.campaign))
+
+    def test_cannot_use_a_reaction_twice(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=10, pool={"Brawn": 3})
+        eng.react("pc", "block")
+        with self.assertRaises(ReactionError):
+            eng.react("pc", "block")
+
+    def test_resolve_rolls_damage_only_on_a_hit(self):
+        _, eng, _ = dock()
+        # d20 2 misses AC 10: no damage die is rolled at all.
+        self._stage(eng, foe_d20=2, pool={"Brawn": 1})
+        res = eng.resolve_pending("pc")
+        self.assertFalse(res["hit"])
+        self.assertEqual(res["damage"], 0)
+        self.assertEqual(res["damage_dice"], [])
+        self.assertEqual(eng._resolve("pc").hp, 8)
+        self.assertIsNone(eng._resolve("pc").data.get("pending_attack"))
+
+    def test_resolve_deals_the_rolled_damage(self):
+        _, eng, _ = dock()
+        eng._resolve("pc").data["pool"] = {"Brawn": 1}
+        # d20 15 hits AC 10; the Marauder's 1d4 then rolls a 3.
+        eng.roller = FakeRoller(faces=[15, 3])
+        eng.begin_pending_attack(eng._resolve("pc"), "night marauder")
+        before = eng._resolve("pc").hp
+        res = eng.resolve_pending("pc")
+        self.assertTrue(res["hit"])
+        self.assertEqual(res["damage"], 3)
+        self.assertEqual(res["damage_dice"], [3])
+        self.assertEqual(eng._resolve("pc").hp, before - 3)
+
+    def test_pending_blocks_further_actions(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=10, pool={"Finesse": 1})
+        with self.assertRaises(PendingAttackError):
+            eng.use_ability("pc", "knife", "quick_slash", target="night marauder")
+        with self.assertRaises(PendingAttackError):
+            eng.roll_round("pc")
+
+    def test_react_without_pending_is_rejected(self):
+        _, eng, _ = dock()
+        with self.assertRaises(NoPendingAttackError):
+            eng.react("pc", "block")
+        with self.assertRaises(NoPendingAttackError):
+            eng.resolve_pending("pc")
+
+    def test_killing_blow_produces_no_counterattack(self):
+        _, eng, _ = dock(armed=True)
+        eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
+        eng._resolve("enemy-Night Marauder").data["hp"] = 2  # hard_stab's 4 damage will kill it
+        eng.roller = FakeRoller(faces=[16])  # gate d20 16 + Finesse 1 = 17 >= DC 15
+        r = eng.use_ability("pc", "knife", "hard_stab", target="night marauder")
+        self.assertIsNone(r.get("pending_attack"))        # the foe is down; it cannot answer
+        self.assertFalse(eng._resolve("enemy-Night Marauder").alive())
+        self.assertIsNone(eng._resolve("pc").data.get("pending_attack"))
+
+
+class TestD016(BaseTest):
+    """The rules pass Open Code never applied: Resolve, a 10-point face budget,
+    proficiency derived from those points, crits add force, excess spend is a
+    capped d20 bonus, and a short spend changes nothing."""
+
+    def test_proficiency_comes_from_the_faces(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        self.assertEqual(pc.data["proficiency"], {"Brawn": 2, "Finesse": 1, "Vision": 1})
+        self.assertNotIn("Sanity", attribute_points(pc.data["dice"]))
+        self.assertEqual(attribute_points(pc.data["dice"])["Resolve"], 1)
+        self.assertFalse(pc.data["dice_chosen"])
+        self.assertEqual(pc.inventory, [])
+
+    def test_crit_adds_the_spent_attribute_to_the_listed_damage(self):
+        _, eng, _ = dock(armed=True)
+        eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 1}
+        eng.roller = FakeRoller(faces=[20])
+        before = eng._resolve("enemy-Night Marauder").hp
+        r = eng.use_ability("pc", "knife", "hard_stab", target="night marauder")
+        self.assertEqual(r["result"], "crit")
+        self.assertEqual(r["gate"]["force"], 1)          # the Finesse that was committed
+        self.assertEqual(r["damage"], 5)                 # listed 4 + force 1
+        self.assertEqual(eng._resolve("enemy-Night Marauder").hp, before - 5)
+        # the cut resistance raised the DC; it did not shave the crit's damage
+        self.assertEqual(r["gate"]["target_mod"], 1)
+
+    def test_a_normal_hit_keeps_the_listed_damage(self):
+        _, eng, _ = dock(armed=True)
+        eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 1}
+        eng.roller = FakeRoller(faces=[16])
+        r = eng.use_ability("pc", "knife", "hard_stab", target="night marauder")
+        self.assertEqual(r["result"], "success")
+        self.assertEqual(r["gate"]["target_mod"], 1)
+        self.assertEqual(r["damage"], 4)
+
+    def test_excess_spend_is_capped_at_three(self):
+        _, eng, _ = dock(armed=True)
+        eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 6}
+        # 11 + Finesse proficiency 1 + capped excess 3 = 15, which just clears DC 15.
+        # An uncapped +5 would have made 17. The extra Finesse is still spent.
+        eng.roller = FakeRoller(faces=[11])
+        r = eng.use_ability("pc", "knife", "hard_stab", target="night marauder",
+                            spend={"Finesse": 6, "Brawn": 1})
+        self.assertEqual(r["gate"]["excess"], 3)
+        self.assertEqual(r["gate"]["total"], 15)
+        self.assertEqual(r["result"], "success")
+        self.assertEqual(r["cost"], {"Finesse": 6, "Brawn": 1})
+        self.assertEqual(eng._resolve("pc").data["pool"], {})
+
+    def test_spend_below_the_cost_changes_nothing(self):
+        _, eng, _ = dock(armed=True)
+        eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 3}
+        before = signature(eng.campaign)
+        with self.assertRaises(UnaffordableError):
+            eng.use_ability("pc", "knife", "hard_stab", target="night marauder",
+                            spend={"Finesse": 0, "Brawn": 1})
+        self.assertEqual(before, signature(eng.campaign))
+
+    def test_a_bad_forge_changes_nothing(self):
+        _, eng, _ = dock()
+        before = signature(eng.campaign)
+        with self.assertRaises(EngineError):
+            eng.set_dice("pc", [
+                {"id": "iron", "faces": [{"Brawn": 3}] * 6},
+                {"id": "glass", "faces": ["blank"] * 6},
+            ])
+        self.assertEqual(before, signature(eng.campaign))
+
+    def test_take_moves_a_dock_item_into_the_hand(self):
+        _, eng, _ = dock()
+        self.assertFalse(eng.has_item("pc", "knife"))
+        with self.assertRaises(NotHereError):
+            eng.take("pc", "knife")
+        eng._scene(eng._resolve("pc"))["revealed"] = ["knife"]
+        eng.take("pc", "knife")
+        self.assertTrue(eng.has_item("pc", "knife"))
+        with self.assertRaises(NotHereError):
+            eng.take("pc", "knife")
 
 
 if __name__ == "__main__":

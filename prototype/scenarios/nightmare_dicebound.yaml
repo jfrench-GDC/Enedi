@@ -3,7 +3,8 @@
 # ruleset: dicebound (decision D-013). Nightmare's *content* (the Dock, its objects,
 # its NPCs, its narrative, its objectives) runs on an Escape-the-Dark-Castle-style
 # *economy*: a player's power is a pool of attribute-dice (Brawn / Finesse / Vision /
-# Sanity), rolled fresh each round; card abilities are played by *spending* that pool.
+# Resolve), rolled fresh each round; card abilities are played by *spending* that pool.
+# Sanity is a mind-health track beside HP, not a die face (D-016).
 #
 # This file is a *slice*, not a full map: it exists to exercise the economy end to end
 # (roll_round -> use_ability -> a rejected play leaves state unchanged) with Nightmare's
@@ -22,10 +23,11 @@ description: >
 starting_location: the-dock
 
 setup: >
-  I disembark onto the weathered dock; the briny stench of decaying fish assaults me. A
-  spectral mist veils the way. A lone barrel, a modest crate, and the boat that carried me.
-  Jamerson's letter was worrying — I just hope I arrived in time. The fog dims my senses.
-  What do I do?
+  The hull knocks the pilings and the captain kills the lamp. Fog sits on the dock
+  so thick the far end of it is gone. He has not stepped off. One hand stays on the
+  tiller. He will not look at the island. Your hands are empty. You can hear water,
+  and, farther in, something you cannot place. Jamerson's letter is why you came.
+  The captain is why you are not alone yet.
 
 # --- the people ----------------------------------------------------------
 npcs:
@@ -40,13 +42,46 @@ npcs:
       - "captained the vessel that carried the investigator in"
     # The captain's anxious story may be true — a thread the DM can pull.
     reacts_to: symbol-deciphered
+    lines:
+      plea_dc: 12
+      ask: >
+        He will not meet your eye. "The fog is not weather. I brought you in,
+        and I will not stay to see what it is hiding. Get back in the boat."
+      plea_success: >
+        He nods once, already casting off. The dock shrinks into the mist.
+        You never see what was waiting in it.
+      plea_fail: >
+        He shakes his head and pushes off without you. The fog closes over
+        the gap he left, and something in it moves.
+      stay: >
+        You tell him to go. He does not argue. When the boat is gone the dock
+        is quieter — and then it is not.
 
 # --- the world -----------------------------------------------------------
 locations:
   - id: the-dock
     name: The Dock
-    description: "Weathered planks, fog, a barrel, a crate, a boat. Foggy: Vision checks are hindered."
+    description: "Weathered planks under a thick fog. Vision checks are hindered."
     exits: [the-causeway]
+    # A look reveals places, not a pile of tools. One thing is actually in the
+    # open. The rest stay where they are until the player looks at that place.
+    features:
+      - id: post
+        name: Lantern post
+        text: "A post at the near end. A lantern is still burning on it."
+        words: [post, lantern]
+      - id: barrel
+        name: Marked barrel
+        text: "A barrel. Something is cut into the wood, too far to read."
+        words: [barrel]
+      - id: crate
+        name: Crate
+        text: "A crate shoved against the pilings."
+        words: [crate]
+      - id: boat
+        name: The boat
+        text: "The captain's boat, still knocking the pilings."
+        words: [boat]
     # The environment shifts the situational gate: the fog raises any check that
     # looks at the ability 'Vision' (a Perception gate) by 2. A check looks up its
     # tag first, then its ability, so one table bends many different checks.
@@ -64,6 +99,10 @@ items:
   - id: knife
     name: Bone Knife
     kind: weapon
+    at: the-dock
+    feature: boat
+    tucked: true
+    found: "Wedged in the boat's thwart."
     effect: null
     abilities:
       - name: quick_slash
@@ -85,6 +124,10 @@ items:
   - id: crowbar
     name: Iron Crowbar
     kind: tool
+    at: the-dock
+    feature: crate
+    tucked: true
+    found: "Lying where the crate meets the planks."
     effect: null
     abilities:
       - name: pry
@@ -97,6 +140,10 @@ items:
   - id: lantern
     name: Fog Lantern
     kind: clue
+    at: the-dock
+    feature: post
+    tucked: false
+    found: "Still burning on the post. The only thing within reach."
     effect: null
     abilities:
       - name: decipher
@@ -123,6 +170,28 @@ items:
     kind: collectable
     effect: null
 
+# --- defence reactions (used when an enemy attack is pending) ------------
+# When the player strikes a living enemy, the enemy's d20 is rolled and shown,
+# then the player may spend leftover attribute-dice from this round to raise
+# their AC before the blow lands. Each reaction is once per attack; the pool is
+# the real limit. Defence is +AC against that one attack.
+reactions:
+  - id: block
+    name: Block
+    cost: {Brawn: 1}
+    defence: 2
+    text: "Set your shoulder and take the blow on muscle."
+  - id: dodge
+    name: Dodge
+    cost: {Finesse: 1}
+    defence: 2
+    text: "Twist out of the line of the strike."
+  - id: cover
+    name: Use cover
+    cost: {Vision: 1}
+    defence: 2
+    text: "Read the ground and put the barrel between you and the blow."
+
 # --- the party (a single investigator, two customisable dice) ------------
 party:
   - id: pc
@@ -130,33 +199,28 @@ party:
     hp: 8
     ac: 10
     sanity: 3
-    # How well the investigator *resolves* a check for each attribute: a flat bonus
-    # added to the d20. This is separate from the rolled pool — the pool decides what
-    # you may attempt; proficiency decides how well the attempt resolves.
-    proficiency:
-      Finesse: 1
-      Vision: 1
-    # Two customisable dice. Faces are a stable character property; each die is
-    # re-rolled each round. NOTE: the 10-point total (O-017) is unsettled, so this is
-    # one *example* allocation, not an asserted invariant. Each face is capped at 3.
+    # Example dice, kept only if the player skips character creation. The phone
+    # starts at the forge. Ten points across both dice; those totals are the stats.
+    # Proficiency is derived (min(3, points // 2)): Brawn 5 → +2, Finesse 2 → +1,
+    # Vision 2 → +1, Resolve 1 → +0. Hands start empty — the knife, crowbar, and
+    # lantern are on the dock.
     dice:
       - id: iron
         faces:
-          - {Brawn: 3}
+          - {Brawn: 3}         # value 1
           - {Brawn: 2}
-          - {Finesse: 2}
-          - {Vision: 1}
-          - {Vision: 1}
-          - {Sanity: 1}        # sums to 10 across the iron die's 6 faces
+          - {Finesse: 1}
+          - {Vision: 1}        # value 4
+          - blank
+          - {Resolve: 1}
       - id: glass
         faces:
-          - {Finesse: 1}
-          - {Vision: 1}
-          - {Brawn: 1}
-          - {Sanity: 1}
-          - blank              # a blank face: 0 points, a die that can "miss"
+          - {Finesse: 1}       # value 1
+          - {Vision: 1}        # value 2
           - blank
-    inventory: [knife, crowbar, lantern]
+          - blank
+          - blank              # value 5
+          - blank
 
 # --- encounters ----------------------------------------------------------
 encounters:
@@ -188,13 +252,14 @@ objectives:
     description: "Discover what happened to the missing man"
   - name: Read the symbol
     description: "Decipher the mark on the barrel"
+    when: noticed
 
 # --- facts / knowledge / secrets ----------------------------------------
 facts:
   - id: dock-fog
-    kind: world
-    text: "The Dock is foggy: Vision checks are hindered (-1)."
-    known_by: [pc]
+    kind: gm_secret
+    text: "The fog hides the length of the dock. The player does not know what is on it until they look."
+    known_by: []
 
   - id: captain-uneasy
     kind: world

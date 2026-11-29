@@ -75,9 +75,12 @@ class FakeRoller:
         import re
         m = re.match(r"^(\d*)d(\d+)", formula.strip())
         count = int(m.group(1)) if m and m.group(1) else 1
+        sides = int(m.group(2)) if m else 20
         faces = []
         for _ in range(count):
-            faces.append(self.queue.pop(0) if self.queue else 10)
+            # A fallback face must be legal for the die: 10 on a d20, but 4 on a d4
+            # (a '10' on a d4 would silently make enemy damage absurd).
+            faces.append(self.queue.pop(0) if self.queue else min(10, sides))
         r = Roll(formula=formula, dice=tuple(faces), modifier=0, kept=tuple(faces))
         self.history.append(r)
         return r

@@ -6,11 +6,48 @@ import tempfile
 import unittest
 
 from dmcore.session import Session, parse_human_commands, execute_action
-from dmcore.provider import ScriptedProvider
+from dmcore.provider import Provider, ScriptedProvider, clean_gm_text
 from dmcore.engine import Engine
 from dmcore.state import StateStore
 from dmcore.scenario import load_scenario
 from ._util import make_campaign, signature, BaseTest
+
+
+class TestNarrationCleaning(unittest.TestCase):
+    def test_parse_keeps_the_scene_and_drops_the_guess(self):
+        raw = (
+            "a private draft of the whole dock</think>\n\n"
+            "You stand on the dock. The barrel is there.\n\n"
+            "```json\n"
+            '{"actions": [{"type": "look", "actor": "pc"}]}\n'
+            "```\n\n"
+            "The fog does not part. You see everything."
+        )
+        narration, actions = Provider.parse_actions(raw)
+        self.assertEqual(actions[0]["type"], "look")
+        self.assertIn("barrel", narration)
+        self.assertNotIn("does not part", narration)
+        self.assertNotIn("```", narration)
+        self.assertNotIn("think", narration.lower())
+
+    def test_unfenced_actions_and_emphasis_do_not_survive(self):
+        narration, actions = Provider.parse_actions(
+            'He is *very* friendly.\n{"actions": [{"type": "remain"}]}'
+        )
+        self.assertEqual(actions[0]["type"], "remain")
+        self.assertIn("very", narration)
+        self.assertNotIn("*", narration)
+        self.assertNotIn("actions", narration)
+
+    def test_stored_text_keeps_the_answer_after_the_thinking_tag(self):
+        cleaned = clean_gm_text(
+            "draft</think>\n\nThe captain looks away.\n\n"
+            "```json\n{\"actions\": []}\n```\n\n"
+            "He will not meet your eye."
+        )
+        self.assertIn("will not meet your eye", cleaned)
+        self.assertNotIn("draft", cleaned)
+        self.assertNotIn("```", cleaned)
 
 
 class TestHumanCommands(BaseTest):

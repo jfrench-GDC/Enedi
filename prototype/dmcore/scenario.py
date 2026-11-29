@@ -29,7 +29,7 @@ except Exception:  # pragma: no cover - depends on environment
 # new system is content + a few rules functions, not a new engine. `dicebound`
 # (decision D-013) is Nightmare's content run on an Escape-the-Dark-Castle-style
 # economy: attributes live on dice faces, item cards are played by spending dice.
-SUPPORTED_RULESETS = {"ember-lite", "dicebound"}
+SUPPORTED_RULESETS = {"ember-lite", "dicebound", "coc7"}
 
 
 def _as_list(v) -> list:
@@ -104,6 +104,9 @@ class Location:
     # Vision/Perception check; a solid room's walls might raise a 'pry'. A check looks
     # up its tag first, then its ability, so one table shifts many different checks.
     modifies: dict = field(default_factory=dict)
+    # Places a look can make out. Items live on a place (`feature`), and a tucked
+    # item stays hidden until the player looks at that one place.
+    features: list = field(default_factory=list)
 
 
 @dataclass
@@ -142,6 +145,9 @@ class Scenario:
     objectives: list = field(default_factory=list)
     facts: list = field(default_factory=list)
     party: list = field(default_factory=list)  # default player characters
+    # Defence reactions offered while an enemy attack is pending (block/dodge/cover).
+    # Each: {id, name, cost: {attribute: points}, defence: int, text}
+    reactions: list = field(default_factory=list)
     raw: dict = field(default_factory=dict)
 
     # -- lookups by id or (case-insensitive) name --
@@ -182,10 +188,35 @@ class Scenario:
             issues.extend(self._validate_encounter(enc))
         for f in self.facts:
             issues.extend(self._validate_fact(f))
-        # dicebound: per-face caps + ability affordability-by-attribute (a soft check)
-        issues.extend(self._validate_dice())
+        # Attribute dice belong to the dicebound ruleset. Another ruleset keeps
+        # its own character numbers and is not checked against those faces.
+        if self.ruleset == "dicebound":
+            issues.extend(self._validate_dice())
+        issues.extend(self._validate_reactions())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    def _validate_reactions(self) -> list[str]:
+        """Defence reactions are optional, but a malformed one would offer the player
+        a button that cannot resolve. Catch the cheap mistakes at author time."""
+        issues: list[str] = []
+        seen = set()
+        for r in self.reactions:
+            if not isinstance(r, dict):
+                issues.append("reaction entry is not a mapping")
+                continue
+            rid = r.get("id")
+            if not rid:
+                issues.append("reaction missing an id")
+                continue
+            if rid in seen:
+                issues.append(f"duplicate reaction id {rid!r}")
+            seen.add(rid)
+            if not r.get("cost"):
+                issues.append(f"reaction {rid!r} has no dice cost")
+            if int(r.get("defence", 0) or 0) <= 0:
+                issues.append(f"reaction {rid!r} has no defence value")
         return issues
 
     def _validate_dice(self) -> list[str]:
@@ -198,6 +229,20 @@ class Scenario:
                 continue
             for die in dice:
                 issues.extend(die.validate())
+            from .dice import ATTRIBUTES, POINT_BUDGET, attribute_points
+            totals = attribute_points(dice)
+            total = sum(totals.values())
+            if total != POINT_BUDGET:
+                issues.append(
+                    f"{member.get('name', 'a character')}: dice faces total {total} "
+                    f"points; level 1 is {POINT_BUDGET}"
+                )
+            for attr in totals:
+                if attr not in ATTRIBUTES and totals[attr]:
+                    issues.append(
+                        f"{member.get('name', 'a character')}: die face uses {attr!r}, "
+                        f"which is not a stat (stats are {', '.join(ATTRIBUTES)})"
+                    )
             attrs = dice_attributes(dice)
             for it in self.items.values():
                 for ab in it.abilities:
@@ -279,19 +324,25 @@ class Scenario:
             c.entities[npc.id] = e
         # Items (as world entities + starting inventory hooks)
         for it in self.items.values():
-            c.entities[it.id] = Entity(id=it.id, kind="object", name=it.name,
-                                      data={"kind": it.kind, "effect": it.effect, **it.data})
+            c.entities[it.id] = Entity(
+                id=it.id, kind="object", name=it.name,
+                data={"kind": it.kind, "effect": it.effect,
+                      "abilities": list(it.abilities), **it.data})
         # Locations (as entities too, so the graph can reference them)
         for loc in self.locations.values():
             c.entities[loc.id] = Entity(id=loc.id, kind="location", name=loc.name,
                                        data={"description": loc.description,
                                             "exits": list(loc.exits),
-                                            "modifies": dict(loc.modifies or {})})
+                                            "modifies": dict(loc.modifies or {}),
+                                            "features": [dict(f) for f in (loc.features or [])]})
         # Objectives
         for obj in self.objectives:
             name = obj.get("name") if isinstance(obj, dict) else str(obj)
-            c.objectives[name] = {"status": "open",
-                                 "description": obj.get("description", "") if isinstance(obj, dict) else ""}
+            c.objectives[name] = {
+                "status": "open",
+                "description": obj.get("description", "") if isinstance(obj, dict) else "",
+                "when": obj.get("when", "start") if isinstance(obj, dict) else "start",
+            }
         # Facts (world / character / gm_secret / uncertain)
         for f in self.facts:
             kind = f.get("kind", "world") if isinstance(f, dict) else "world"
@@ -300,6 +351,7 @@ class Scenario:
             c.facts.append(Fact(id=f.get("id", __import__("uuid").uuid4().hex[:12]),
                                kind=kind, text=text, known_by=list(known_by)))
         # Party (default player characters), expanding inventory refs to items.
+        from .dice import proficiency_from_dice
         for member in self.party:
             dice = [d.to_dict() for d in member_dice(member)]  # dicebound: stable faces
             e = Entity(
@@ -314,14 +366,22 @@ class Scenario:
                     "damage": member.get("damage"),
                     "modifiers": member.get("abilities", member.get("modifiers", {})),
                     "sanity": member.get("sanity"),
+                    "luck": member.get("luck"),
+                    "skills": dict(member.get("skills") or {}),
+                    "characteristics": dict(member.get("characteristics") or {}),
                     "dice": dice,
                     "pool": {},
                     "inventory": [],
-                    # How well the actor rolls a check for each attribute (the d20 bonus
-                    # the situational gate adds). Separate from the *rolled pool* (which
-                    # decides what you may attempt): this decides how well the attempt
-                    # resolves. Default empty = no bonus, so a flat check is unchanged.
-                    "proficiency": member.get("proficiency", {}) or {},
+                    # Derived from the face totals (D-016): min(3, points // 2).
+                    # Stored so a test can overwrite it after load. Not authored.
+                    "proficiency": proficiency_from_dice(dice),
+                    # The phone starts at character creation until the player forges
+                    # dice or keeps this example. Characters with no dice skip it.
+                    "dice_chosen": not bool(dice),
+                    # Defence reactions available while an enemy attack is pending.
+                    # Data-driven (see the scenario's top-level `reactions`), so a
+                    # different setting can offer different ways to spend leftover dice.
+                    "reactions": [dict(r) for r in self.reactions],
                 },
             )
             for ref in member.get("inventory", []):
@@ -380,17 +440,21 @@ class Scenario:
                 out[key] = row
             return out
 
-        npcs = {k: NPC(**{**v, "knowledge": v.get("knowledge", []),
-                          "relationships": v.get("relationships", []),
-                          "reacts_to": _as_list(v.get("reacts_to", [])),
-                          "data": {kk: vv for kk, vv in v.items()
-                                   if kk not in ("id", "name", "personality", "motivations",
-                                                "knowledge", "relationships", "reacts_to")}})
+        _npc_fields = ("id", "name", "personality", "motivations",
+                       "knowledge", "relationships", "reacts_to")
+        npcs = {k: NPC(id=v.get("id", k), name=v.get("name", k),
+                       personality=v.get("personality", ""),
+                       motivations=v.get("motivations", ""),
+                       knowledge=v.get("knowledge", []),
+                       relationships=v.get("relationships", []),
+                       reacts_to=_as_list(v.get("reacts_to", [])),
+                       data={kk: vv for kk, vv in v.items() if kk not in _npc_fields})
                 for k, v in idx(data.get("npcs", {})).items()}
         locations = {k: Location(id=v.get("id", k), name=v.get("name", k),
                                  description=v.get("description", ""),
                                  exits=v.get("exits", []),
-                                 modifies=v.get("modifies", {}) or {})
+                                 modifies=v.get("modifies", {}) or {},
+                                 features=list(v.get("features") or []))
                     for k, v in idx(data.get("locations", {})).items()}
         items = {k: Item(id=v.get("id", k), name=v.get("name", k),
                          kind=v.get("kind", "generic"), effect=v.get("effect"),
@@ -413,6 +477,7 @@ class Scenario:
             npcs=npcs, locations=locations, items=items, encounters=encounters,
             objectives=data.get("objectives", []), facts=data.get("facts", []),
             party=data.get("party", []),
+            reactions=data.get("reactions", []),
             raw=data,
         )
 

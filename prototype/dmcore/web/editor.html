@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scenario editor — DungeonMaster</title>
+<style>
+  :root {
+    --bg: #1a140f; --bg-2: #241b14; --line: rgba(232, 214, 184, .16);
+    --cream: #f3eadc; --ink: #24180f; --ink-soft: #5c4a38;
+    --gold: #e2b657; --muted: #b5a38e; --danger: #e07a68; --ok: #b7c7a3;
+    --sans: "Avenir Next", "Segoe UI", sans-serif;
+    --serif: Georgia, "Iowan Old Style", serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(80% 40% at 0% -10%, #3a2c1c 0%, transparent 46%), var(--bg);
+    color: var(--cream); font: 15px/1.4 var(--sans);
+    height: 100dvh; display: grid; grid-template-rows: auto 1fr;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { font: 650 1.05rem var(--serif); margin: 0; }
+  header .sub { color: var(--muted); font-size: .78rem; max-width: 640px; }
+  header .spacer { flex: 1; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button {
+    background: transparent; color: var(--cream); border: 1px solid var(--line);
+    border-radius: 999px; padding: 7px 12px; cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: var(--ink); border-color: transparent; font-weight: 700; }
+  button.tiny { padding: 3px 8px; font-size: .72rem; }
+  button:disabled { opacity: .4; cursor: default; }
+  .status { color: var(--ok); font-size: .8rem; }
+  .layout { display: grid; grid-template-columns: 250px 1fr 320px; min-height: 0; }
+  #folders, #inspector { min-height: 0; overflow: auto; padding: 12px; }
+  #folders { border-right: 1px solid var(--line); }
+  #inspector { border-left: 1px solid var(--line); }
+  .fold { margin: 0 0 12px; }
+  .fold h2 {
+    margin: 0 0 6px; font: 700 .68rem var(--sans); letter-spacing: .12em;
+    text-transform: uppercase; color: var(--gold);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .ent, .ent-sub {
+    display: block; width: 100%; text-align: left; border: 0; border-radius: 10px;
+    padding: 6px 8px; margin: 0; background: transparent;
+  }
+  .ent-sub { padding-left: 18px; color: var(--muted); }
+  .ent.on, .ent-sub.on { background: rgba(226, 182, 87, .16); color: var(--gold); }
+  .ent b { font-weight: 650; }
+  .ent i, .ent-sub i { font-style: normal; color: var(--muted); font-size: .75rem; }
+  #board { position: relative; overflow: hidden; background:
+    radial-gradient(circle at 1px 1px, rgba(232,214,184,.08) 1px, transparent 0) 0 0 / 22px 22px; }
+  #world { position: absolute; left: 0; top: 0; width: 4200px; height: 2800px; transform-origin: 0 0; }
+  #wires { position: absolute; inset: 0; width: 4200px; height: 2800px; pointer-events: none; }
+  .node {
+    position: absolute; width: 196px; min-height: 72px; padding: 10px 12px 12px;
+    background: var(--cream); color: var(--ink); border-radius: 14px;
+    box-shadow: 0 10px 18px rgba(0,0,0,.28); cursor: grab; user-select: none;
+  }
+  .node.on { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .node .kicker { font: 700 .62rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #8a7360; }
+  .node .name { font: 650 .98rem var(--serif); }
+  .node .meta { color: var(--ink-soft); font-size: .75rem; }
+  .node.location { border-top: 3px solid var(--gold); }
+  .node.feature { width: 176px; }
+  .node.item.tucked { background: #e7dccb; }
+  .node.door { width: 168px; background: #2a2118; color: var(--cream); border: 1px dashed var(--gold); }
+  .node.door .kicker, .node.door .meta { color: var(--gold); }
+  .node.fact { background: #2a2118; color: var(--cream); }
+  .node.fact .kicker { color: var(--gold); }
+  .node.pool { border: 1px solid #8a7360; }
+  .node.npc { border-top: 3px solid #8a7360; }
+  .port {
+    position: absolute; right: -8px; top: 28px; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--gold); border: 2px solid var(--ink); padding: 0; cursor: crosshair;
+  }
+  .hint-board {
+    position: absolute; left: 12px; bottom: 12px; color: var(--muted); font-size: .78rem;
+    pointer-events: none; max-width: 420px;
+  }
+  #inspector .card {
+    background: var(--cream); color: var(--ink); border-radius: 16px; padding: 14px 14px 6px;
+  }
+  #inspector h2 { font: 650 .95rem var(--serif); margin: 0 0 8px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .72rem; font-weight: 700;
+    letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); margin: 0 0 10px; }
+  input[type="text"], input[type="number"], textarea, select {
+    text-transform: none; letter-spacing: 0; font-weight: 450; font-size: .95rem; color: var(--ink);
+    background: #fffaf3; border: 1px solid #e4d3bc; border-radius: 8px; padding: 8px 10px; width: 100%;
+  }
+  textarea { min-height: 72px; resize: vertical; font-family: var(--serif); }
+  .prose { font: .9rem/1.4 var(--serif); color: var(--ink-soft); text-transform: none; letter-spacing: 0; font-weight: 400; margin: -4px 0 10px; }
+  .toggle { flex-direction: row; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-size: .95rem; font-weight: 550; color: var(--ink); }
+  .issues { margin-top: 12px; }
+  .issues .hard { color: #ffb1a6; margin: 0 0 6px; font-size: .82rem; }
+  .issues .warn { color: var(--gold); margin: 0 0 6px; font-size: .82rem; }
+  .gap { color: var(--gold); font: .85rem/1.35 var(--serif); margin: 0 0 10px; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    #folders, #inspector { max-height: 240px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="title">Scenario</h1>
+    <div class="sub">Folders hold each entity. The board connects places. A new game uses a save. This game keeps the dock it already has.</div>
+  </div>
+  <label class="sub">Ruleset
+    <select id="ruleset">
+      <option value="dicebound">Dicebound</option>
+      <option value="ember-lite">Ember-Lite</option>
+      <option value="coc7">Percentile</option>
+    </select>
+  </label>
+  <div class="spacer"></div>
+  <span class="status" id="status"></span>
+  <button id="check" type="button">Check</button>
+  <button id="save" class="primary" type="button">Save</button>
+</header>
+<div class="layout">
+  <aside id="folders"></aside>
+  <div id="board">
+    <div id="world">
+      <svg id="wires"></svg>
+    </div>
+    <div class="hint-board">Drag the gold dot from one place to another to connect them. A partial look reveals the first place on a location. A success reveals every place. Only an untucked thing is within reach.</div>
+  </div>
+  <aside id="inspector"></aside>
+</div>
+<script>
+let doc = null;
+let sel = "loc:";
+let issues = [];
+let warnings = [];
+const pan = { x: 24, y: 20 };
+let linking = null;
+let drag = null;
+let panning = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+}[c]));
+const arr = (v) => Array.isArray(v) ? v : [];
+function slug(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "new";
+}
+function uniqueId(list, base) {
+  const ids = new Set(arr(list).map((x) => x && x.id));
+  let id = base || "new", n = 2;
+  while (ids.has(id)) id = `${base || "new"}-${n++}`;
+  return id;
+}
+function lines(v) { return arr(v).join("\n"); }
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && !data.issues) throw new Error(data.error || "the editor could not reach the scenario");
+  return data;
+}
+
+function locBy(id) { return arr(doc.locations).find((l) => l.id === id); }
+function featureAt(locId, fid) {
+  const loc = locBy(locId);
+  return loc && arr(loc.features).find((f) => f.id === fid);
+}
+function doorOf(loc, to, create) {
+  if (!loc) return null;
+  if (!Array.isArray(loc.doors)) loc.doors = [];
+  let door = loc.doors.find((d) => d && d.to === to);
+  if (!door && create) {
+    door = { to, locked: false, opens_with: "", pos: midpoint(loc, to) };
+    loc.doors.push(door);
+  }
+  return door;
+}
+function midpoint(loc, to) {
+  const other = locBy(to);
+  const a = loc.pos || { x: 40, y: 40 };
+  const b = (other && other.pos) || { x: a.x + 280, y: a.y };
+  return { x: (a.x + b.x) / 2 + 10, y: (a.y + b.y) / 2 + 20 };
+}
+
+function placeDefaults() {
+  arr(doc.locations).forEach((loc, i) => {
+    if (!loc.pos) loc.pos = { x: 40 + (i % 3) * 560, y: 36 + Math.floor(i / 3) * 460 };
+    if (!Array.isArray(loc.features)) loc.features = [];
+    if (!Array.isArray(loc.exits)) loc.exits = [];
+    loc.features.forEach((f, j) => {
+      if (!f.pos) f.pos = { x: loc.pos.x + 240, y: loc.pos.y + j * 100 };
+      if (Array.isArray(f.pool) && !f.pool_pos) f.pool_pos = { x: f.pos.x + 220, y: f.pos.y };
+      if (!Array.isArray(f.words)) f.words = [];
+    });
+  });
+  arr(doc.items).forEach((item) => {
+    if (item.pos) return;
+    const loc = locBy(item.at);
+    const feat = loc && arr(loc.features).find((f) => f.id === item.feature);
+    const base = (feat && feat.pos) || (loc && loc.pos) || { x: 40, y: 780 };
+    item.pos = { x: base.x + 220, y: base.y };
+  });
+  arr(doc.npcs).forEach((n, i) => { if (!n.pos) n.pos = { x: 40, y: 980 + i * 110 }; });
+  arr(doc.facts).forEach((f, i) => { if (!f.pos) f.pos = { x: 1280, y: 36 + i * 110 }; });
+  arr(doc.objectives).forEach((o, i) => { if (!o.pos) o.pos = { x: 1520, y: 36 + i * 100 }; });
+  arr(doc.encounters).forEach((e, i) => { if (!e.pos) e.pos = { x: 1760, y: 36 + i * 120 }; });
+  arr(doc.locations).forEach((loc) => {
+    arr(loc.exits).forEach((to) => {
+      const door = doorOf(loc, to, false);
+      if (door && !door.pos) door.pos = midpoint(loc, to);
+    });
+  });
+}
+
+function applyPan() {
+  $("world").style.transform = `translate(${pan.x}px, ${pan.y}px)`;
+}
+
+function paintFolders() {
+  const group = (title, add, rows) => `<div class="fold"><h2>${title}${add}</h2>${rows || "<div class='ent-sub'>Empty</div>"}</div>`;
+  const addBtn = (kind) => `<button type="button" class="tiny" data-add="${kind}">Add</button>`;
+  const on = (ref) => ref === sel ? "on" : "";
+  const locs = arr(doc.locations).map((loc) => {
+    const kids = arr(loc.features).map((f) =>
+      `<button type="button" class="ent-sub ${on(`feat:${loc.id}:${f.id}`)}" data-ref="feat:${loc.id}:${f.id}">${esc(f.name || f.id)}</button>`
+      + (Array.isArray(f.pool) ? `<button type="button" class="ent-sub ${on(`pool:${loc.id}:${f.id}`)}" data-ref="pool:${loc.id}:${f.id}">Pool</button>` : "")
+    ).join("");
+    const doors = arr(loc.exits).map((to) =>
+      `<button type="button" class="ent-sub ${on(`door:${loc.id}:${to}`)}" data-ref="door:${loc.id}:${to}">Door to ${esc(to)}</button>`
+    ).join("");
+    return `<button type="button" class="ent ${on(`loc:${loc.id}`)}" data-ref="loc:${loc.id}"><b>${esc(loc.name || loc.id)}</b></button>${kids}${doors}`;
+  }).join("");
+  const people = arr(doc.npcs).map((n) =>
+    `<button type="button" class="ent ${on(`npc:${n.id}`)}" data-ref="npc:${n.id}"><b>${esc(n.name || n.id)}</b></button>`).join("");
+  const things = arr(doc.items).map((it) => {
+    const tag = it.at ? (it.tucked ? "Tucked" : "In the open") : "Held aside";
+    return `<button type="button" class="ent ${on(`item:${it.id}`)}" data-ref="item:${it.id}"><b>${esc(it.name || it.id)}</b> <i>${tag}</i></button>`;
+  }).join("");
+  const secrets = arr(doc.facts).map((f) =>
+    `<button type="button" class="ent ${on(`fact:${f.id}`)}" data-ref="fact:${f.id}"><b>${esc(f.id || "secret")}</b> <i>${f.kind === "gm_secret" ? "GM only" : "Known"}</i></button>`).join("");
+  const aims = arr(doc.objectives).map((o, i) =>
+    `<button type="button" class="ent ${on(`aim:${i}`)}" data-ref="aim:${i}"><b>${esc(o.name || "Aim")}</b></button>`).join("");
+  const threats = arr(doc.encounters).map((e) =>
+    `<button type="button" class="ent ${on(`threat:${e.id}`)}" data-ref="threat:${e.id}"><b>${esc(e.name || e.id)}</b></button>`).join("");
+  $("folders").innerHTML = group("Locations", addBtn("location"), locs)
+    + group("People", addBtn("npc"), people)
+    + group("Things", addBtn("item"), things)
+    + group("Secrets", addBtn("fact"), secrets)
+    + group("Aims", addBtn("aim"), aims)
+    + group("Threats", addBtn("threat"), threats);
+}
+
+function nodeHtml(ref, cls, pos, kicker, name, meta, extra) {
+  return `<div class="node ${cls} ${ref === sel ? "on" : ""}" data-ref="${esc(ref)}" style="left:${pos.x}px;top:${pos.y}px">
+    <div class="kicker">${esc(kicker)}</div>
+    <div class="name">${esc(name)}</div>
+    <div class="meta">${esc(meta)}</div>
+    ${extra || ""}
+  </div>`;
+}
+
+function paintCanvas() {
+  placeDefaults();
+  const bits = [];
+  arr(doc.locations).forEach((loc) => {
+    bits.push(nodeHtml(`loc:${loc.id}`, "location", loc.pos, "Location", loc.name || loc.id,
+      `${arr(loc.features).length} places`,
+      `<button type="button" class="port" data-from="${esc(loc.id)}" title="Connect to another place"></button>`));
+    arr(loc.features).forEach((f, j) => {
+      bits.push(nodeHtml(`feat:${loc.id}:${f.id}`, "feature", f.pos,
+        j === 0 ? "Place · first look" : "Place", f.name || f.id, f.text || ""));
+      if (Array.isArray(f.pool)) {
+        bits.push(nodeHtml(`pool:${loc.id}:${f.id}`, "pool", f.pool_pos, "Item pool",
+          f.name || f.id, arr(f.pool).join(", ") || "Empty"));
+      }
+    });
+    arr(loc.exits).forEach((to) => {
+      const door = doorOf(loc, to, false);
+      const pos = (door && door.pos) || midpoint(loc, to);
+      const locked = !!(door && door.locked);
+      bits.push(nodeHtml(`door:${loc.id}:${to}`, "door", pos, locked ? "Locked door" : "Door",
+        `To ${to}`, door && door.opens_with ? `Opens with ${door.opens_with}` : "Not enforced in play"));
+    });
+  });
+  arr(doc.items).forEach((it) => {
+    const aside = !it.at;
+    const where = it.feature ? it.feature : (it.at || "not on a place");
+    const kicker = aside ? "Held aside" : (it.tucked ? "Tucked" : "In the open");
+    bits.push(nodeHtml(`item:${it.id}`, `item ${aside ? "aside" : (it.tucked ? "tucked" : "open")}`,
+      it.pos || { x: 40, y: 800 }, kicker, it.name || it.id, where));
+  });
+  arr(doc.npcs).forEach((n) => {
+    bits.push(nodeHtml(`npc:${n.id}`, "npc", n.pos, "Person", n.name || n.id, n.personality || ""));
+  });
+  arr(doc.facts).forEach((f) => {
+    bits.push(nodeHtml(`fact:${f.id}`, "fact", f.pos, f.kind === "gm_secret" ? "GM secret" : "Variable",
+      f.id || "secret", f.text || ""));
+  });
+  arr(doc.objectives).forEach((o, i) => {
+    bits.push(nodeHtml(`aim:${i}`, "fact", o.pos, o.when === "noticed" ? "Aim · after notice" : "Aim",
+      o.name || "Aim", o.description || ""));
+  });
+  arr(doc.encounters).forEach((e) => {
+    bits.push(nodeHtml(`threat:${e.id}`, "npc", e.pos, "Threat", e.name || e.id, e.trigger || ""));
+  });
+  const world = $("world");
+  const svg = $("wires");
+  [...world.querySelectorAll(".node")].forEach((n) => n.remove());
+  world.insertAdjacentHTML("beforeend", bits.join(""));
+  drawWires();
+}
+
+function center(pos, w, h) {
+  return { x: (pos?.x || 0) + w / 2, y: (pos?.y || 0) + h / 2 };
+}
+function drawWires() {
+  const lines = [];
+  const line = (a, b) => `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#e2b657" stroke-width="2" opacity="0.7"/>`;
+  arr(doc.locations).forEach((loc) => {
+    const lc = center(loc.pos, 196, 72);
+    arr(loc.features).forEach((f) => {
+      lines.push(line(lc, center(f.pos, 176, 72)));
+      if (Array.isArray(f.pool)) lines.push(line(center(f.pos, 176, 72), center(f.pool_pos, 196, 72)));
+    });
+    arr(loc.exits).forEach((to) => {
+      const other = locBy(to);
+      const door = doorOf(loc, to, false);
+      const dp = center((door && door.pos) || midpoint(loc, to), 168, 64);
+      lines.push(line(lc, dp));
+      if (other) lines.push(line(dp, center(other.pos, 196, 72)));
+    });
+  });
+  arr(doc.items).forEach((it) => {
+    const loc = locBy(it.at);
+    const feat = loc && arr(loc.features).find((f) => f.id === it.feature);
+    const from = feat ? center(feat.pos, 176, 72) : (loc ? center(loc.pos, 196, 72) : null);
+    if (from) lines.push(line(from, center(it.pos, 196, 72)));
+  });
+  arr(doc.facts).forEach((f) => {
+    arr(f.known_by).forEach((id) => {
+      const npc = arr(doc.npcs).find((n) => n.id === id);
+      if (npc) lines.push(line(center(f.pos, 196, 72), center(npc.pos, 196, 72)));
+    });
+  });
+  $("wires").innerHTML = lines.join("");
+}
+
+function objOf(ref) {
+  const [kind, a, b] = ref.split(":");
+  if (kind === "loc") return locBy(a);
+  if (kind === "feat") return featureAt(a, b);
+  if (kind === "pool") return featureAt(a, b);
+  if (kind === "door") return doorOf(locBy(a), b, false) || { to: b, locked: false, opens_with: "", _virtual: true, _loc: a };
+  if (kind === "item") return arr(doc.items).find((i) => i.id === a);
+  if (kind === "npc") return arr(doc.npcs).find((n) => n.id === a);
+  if (kind === "fact") return arr(doc.facts).find((f) => f.id === a);
+  if (kind === "aim") return arr(doc.objectives)[Number(a)];
+  if (kind === "threat") return arr(doc.encounters).find((e) => e.id === a);
+  return null;
+}
+
+function field(label, bind, value, tag) {
+  if (tag === "area") return `<label>${label}<textarea data-bind="${bind}">${esc(value || "")}</textarea></label>`;
+  if (tag === "check") return `<label class="toggle"><input data-bind="${bind}" type="checkbox" ${value ? "checked" : ""}> ${label}</label>`;
+  return `<label>${label}<input data-bind="${bind}" type="text" value="${esc(value || "")}"></label>`;
+}
+
+function paintInspector() {
+  const box = $("inspector");
+  const obj = objOf(sel);
+  if (!obj) { box.innerHTML = `<p class="prose" style="color:var(--muted)">Choose something in a folder or on the board.</p>`; showIssues(); return; }
+  const [kind, a, b] = sel.split(":");
+  let body = "";
+  let title = "Edit";
+  if (kind === "loc") {
+    title = obj.name || "Location";
+    body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
+      + field("Description", "description", obj.description, "area")
+      + `<p class="prose">The player does not see this until a look. Exits: ${esc(arr(obj.exits).join(", ") || "none")}.</p>`
+      + `<button type="button" id="add-feature">Add a place</button> <button type="button" id="remove">Remove</button>`;
+  } else if (kind === "feat") {
+    title = obj.name || "Place";
+    const loc = locBy(a);
+    const idx = loc ? arr(loc.features).indexOf(obj) : 0;
+    body = field("Name", "name", obj.name) + field("What a look shows", "text", obj.text, "area")
+      + field("Words", "words", arr(obj.words).join(", "))
+      + `<p class="prose">${idx === 0 ? "A partial look reveals this place first." : "A success reveals this with the other places."}</p>`
+      + `<button type="button" id="up">Move up</button> <button type="button" id="down">Move down</button> `
+      + `<button type="button" id="add-pool">Add item pool</button> <button type="button" id="remove">Remove</button>`;
+  } else if (kind === "item") {
+    title = obj.name || "Thing";
+    const feats = locBy(obj.at);
+    const opts = [`<option value="">No place</option>`].concat(arr(feats && feats.features).map((f) =>
+      `<option value="${esc(f.id)}" ${f.id === obj.feature ? "selected" : ""}>${esc(f.name || f.id)}</option>`)).join("");
+    body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
+      + `<label>Location <select data-bind="at">${arr(doc.locations).map((l) => `<option value="${esc(l.id)}" ${l.id === obj.at ? "selected" : ""}>${esc(l.name || l.id)}</option>`).join("")}</select></label>`
+      + `<label>Place <select data-bind="feature">${opts}</select></label>`
+      + field("Tucked away until they look at that place", "tucked", obj.tucked, "check")
+      + `<p class="prose">Leave this off for the one thing in the open. Abilities on this thing stay as they are.</p>`
+      + field("When they can take it", "found", obj.found, "area")
+      + `<button type="button" id="remove">Remove</button>`;
+  } else if (kind === "door") {
+    title = `Door to ${obj.to}`;
+    const items = arr(doc.items).map((it) =>
+      `<option value="${esc(it.id)}" ${it.id === obj.opens_with ? "selected" : ""}>${esc(it.name || it.id)}</option>`).join("");
+    body = `<p class="gap">Stored on the location. Play does not lock or unlock this door yet.</p>`
+      + field("Locked", "locked", obj.locked, "check")
+      + `<label>Opens with <select data-bind="opens_with"><option value="">Nothing</option>${items}</select></label>`
+      + `<button type="button" id="unlink">Disconnect</button>`;
+  } else if (kind === "pool") {
+    title = "Item pool";
+    const checks = arr(doc.items).map((it) =>
+      `<label class="toggle"><input type="checkbox" data-pool="${esc(it.id)}" ${arr(obj.pool).includes(it.id) ? "checked" : ""}> ${esc(it.name || it.id)}</label>`
+    ).join("");
+    body = `<p class="gap">A set of things this place can yield. Their abilities stay on the things. Play does not draw from this pool yet.</p>${checks}<button type="button" id="drop-pool">Remove pool</button>`;
+  } else if (kind === "npc") {
+    title = obj.name || "Person";
+    body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
+      + field("Personality", "personality", obj.personality, "area")
+      + field("What they want", "motivations", obj.motivations, "area")
+      + field("What they know", "knowledge", lines(obj.knowledge), "area")
+      + field("Relationships", "relationships", lines(obj.relationships), "area")
+      + `<button type="button" id="remove">Remove</button>`;
+  } else if (kind === "fact") {
+    title = obj.id || "Secret";
+    body = field("Id", "id", obj.id)
+      + `<label>Who knows <select data-bind="kind"><option value="gm_secret" ${obj.kind === "gm_secret" ? "selected" : ""}>GM only</option><option value="world" ${obj.kind !== "gm_secret" ? "selected" : ""}>Known to the people listed</option></select></label>`
+      + field("Known by", "known_by", arr(obj.known_by).join(", "))
+      + field("Text", "text", obj.text, "area")
+      + `<button type="button" id="remove">Remove</button>`;
+  } else if (kind === "aim") {
+    title = obj.name || "Aim";
+    body = field("Name", "name", obj.name) + field("Description", "description", obj.description, "area")
+      + `<label>Shown <select data-bind="when"><option value="start" ${obj.when !== "noticed" ? "selected" : ""}>From the start</option><option value="noticed" ${obj.when === "noticed" ? "selected" : ""}>After they notice something</option></select></label>`
+      + `<button type="button" id="remove">Remove</button>`;
+  } else if (kind === "threat") {
+    const enemy = arr(obj.enemies)[0] || {};
+    obj.enemies = [enemy, ...arr(obj.enemies).slice(1)];
+    title = obj.name || "Threat";
+    body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
+      + `<label>Where <select data-bind="location">${arr(doc.locations).map((l) => `<option value="${esc(l.id)}" ${l.id === obj.location ? "selected" : ""}>${esc(l.name || l.id)}</option>`).join("")}</select></label>`
+      + field("What brings it on", "trigger", obj.trigger, "area")
+      + field("Note", "note", obj.note, "area")
+      + field("Who", "enemy-name", enemy.name)
+      + `<label>Body <input data-bind="enemy-hp" type="number" value="${esc(enemy.hp ?? 1)}"></label>`
+      + `<label>Armour <input data-bind="enemy-ac" type="number" value="${esc(enemy.ac ?? 10)}"></label>`
+      + field("Harm", "enemy-damage", enemy.damage || "")
+      + `<p class="prose">A threat stays off the phone until the scene wakes it.</p>`
+      + `<button type="button" id="remove">Remove</button>`;
+  }
+  box.innerHTML = `<div class="card"><h2>${esc(title)}</h2>${body}</div>`;
+  bindInspector(obj, kind, a, b);
+  showIssues();
+}
+
+function bindInspector(obj, kind, a, b) {
+  const root = $("inspector");
+  const live = () => {
+    if (kind === "door" && obj._virtual) {
+      const real = doorOf(locBy(obj._loc), obj.to, true);
+      Object.assign(real, { locked: obj.locked, opens_with: obj.opens_with, pos: obj.pos || real.pos });
+      obj = real;
+      delete obj._virtual;
+    }
+    return obj;
+  };
+  root.querySelectorAll("[data-bind]").forEach((el) => {
+    const write = () => {
+      const target = live();
+      const key = el.dataset.bind;
+      if (key.startsWith("enemy-")) {
+        const enemy = target.enemies[0];
+        const prop = key.slice(6);
+        enemy[prop === "hp" || prop === "ac" ? prop : prop] = el.type === "number" ? Number(el.value || 0) : el.value;
+        if (prop === "name") paintCanvas();
+        return;
+      }
+      if (key === "knowledge" || key === "relationships") target[key] = el.value.split("\n").map((s) => s.trim()).filter(Boolean);
+      else if (key === "known_by" || key === "words") {
+        const list = el.value.split(",").map((s) => s.trim()).filter(Boolean);
+        if (key === "words") target.words = list; else target.known_by = list;
+      } else if (el.type === "checkbox") target[key] = el.checked;
+      else if (el.type === "number") target[key] = Number(el.value || 0);
+      else target[key] = el.value;
+      if (key === "name" || key === "title") $("title").textContent = doc.title || "Scenario";
+      if (key === "at") {
+        const still = arr((locBy(target.at) || {}).features).some((f) => f.id === target.feature);
+        if (!still) target.feature = "";
+        paintInspector();
+        return;
+      }
+      paintFolders();
+      paintCanvas();
+    };
+    el.addEventListener("change", write);
+    if (el.tagName !== "SELECT") el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-pool]").forEach((el) => {
+    el.addEventListener("change", () => {
+      const id = el.dataset.pool;
+      obj.pool = arr(obj.pool).filter((x) => x !== id);
+      if (el.checked) obj.pool.push(id);
+      paintCanvas();
+    });
+  });
+  const click = (id, fn) => { const n = $(id); if (n) n.onclick = fn; };
+  click("remove", () => removeRef(sel));
+  click("add-feature", () => {
+    obj.features = arr(obj.features);
+    const id = uniqueId(obj.features, "place");
+    obj.features.push({ id, name: "New place", text: "", words: [], pos: { x: obj.pos.x + 240, y: obj.pos.y + obj.features.length * 100 } });
+    sel = `feat:${obj.id}:${id}`;
+    paintAll();
+  });
+  click("add-pool", () => {
+    if (!Array.isArray(obj.pool)) obj.pool = [];
+    if (!obj.pool_pos) obj.pool_pos = { x: obj.pos.x + 220, y: obj.pos.y };
+    sel = `pool:${a}:${obj.id}`;
+    paintAll();
+  });
+  click("drop-pool", () => { delete obj.pool; delete obj.pool_pos; sel = `feat:${a}:${b}`; paintAll(); });
+  click("unlink", () => {
+    const loc = locBy(a);
+    if (!loc) return;
+    loc.exits = arr(loc.exits).filter((to) => to !== b);
+    loc.doors = arr(loc.doors).filter((d) => d.to !== b);
+    sel = `loc:${a}`;
+    paintAll();
+  });
+  click("up", () => moveFeature(a, obj, -1));
+  click("down", () => moveFeature(a, obj, 1));
+}
+
+function moveFeature(locId, feature, dir) {
+  const loc = locBy(locId);
+  const list = arr(loc.features);
+  const i = list.indexOf(feature);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  paintAll();
+}
+
+function removeRef(ref) {
+  const [kind, a, b] = ref.split(":");
+  const drop = (list, pred) => {
+    const i = arr(list).findIndex(pred);
+    if (i >= 0) list.splice(i, 1);
+  };
+  if (kind === "loc") drop(doc.locations, (l) => l.id === a);
+  else if (kind === "feat") { const loc = locBy(a); if (loc) drop(loc.features, (f) => f.id === b); }
+  else if (kind === "item") drop(doc.items, (i) => i.id === a);
+  else if (kind === "npc") drop(doc.npcs, (n) => n.id === a);
+  else if (kind === "fact") drop(doc.facts, (f) => f.id === a);
+  else if (kind === "aim") doc.objectives.splice(Number(a), 1);
+  else if (kind === "threat") drop(doc.encounters, (e) => e.id === a);
+  sel = arr(doc.locations)[0] ? `loc:${doc.locations[0].id}` : "";
+  paintAll();
+}
+
+function connect(fromId, toId) {
+  const loc = locBy(fromId);
+  if (!loc || fromId === toId) return;
+  if (!arr(loc.exits).includes(toId)) loc.exits.push(toId);
+  const door = doorOf(loc, toId, true);
+  if (!door.pos) door.pos = midpoint(loc, toId);
+  sel = `door:${fromId}:${toId}`;
+  paintAll();
+}
+
+function addKind(kind) {
+  if (kind === "location") {
+    const id = uniqueId(doc.locations, "place");
+    doc.locations.push({ id, name: "New place", description: "", exits: [], features: [], pos: { x: 80, y: 80 } });
+    sel = `loc:${id}`;
+  } else if (kind === "npc") {
+    const id = uniqueId(doc.npcs, "person");
+    doc.npcs.push({ id, name: "New person", personality: "", motivations: "", knowledge: [], relationships: [], pos: { x: 80, y: 980 } });
+    sel = `npc:${id}`;
+  } else if (kind === "item") {
+    const id = uniqueId(doc.items, "thing");
+    const at = (doc.locations[0] && doc.locations[0].id) || "";
+    doc.items.push({ id, name: "New thing", kind: "tool", at, feature: "", tucked: true, found: "", abilities: [], pos: { x: 400, y: 800 } });
+    sel = `item:${id}`;
+  } else if (kind === "fact") {
+    const id = uniqueId(doc.facts, "secret");
+    doc.facts.push({ id, kind: "gm_secret", text: "", known_by: [], pos: { x: 1280, y: 80 } });
+    sel = `fact:${id}`;
+  } else if (kind === "aim") {
+    doc.objectives.push({ name: "New aim", description: "", when: "start", pos: { x: 1520, y: 80 } });
+    sel = `aim:${doc.objectives.length - 1}`;
+  } else if (kind === "threat") {
+    const id = uniqueId(doc.encounters, "threat");
+    const at = (doc.locations[0] && doc.locations[0].id) || "";
+    doc.encounters.push({ id, name: "New threat", location: at, trigger: "", note: "", enemies: [{ name: "", hp: 4, ac: 10, damage: "1d4" }], pos: { x: 1760, y: 80 } });
+    sel = `threat:${id}`;
+  }
+  paintAll();
+}
+
+function showIssues() {
+  let box = $("issuebox");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "issuebox";
+    box.className = "issues";
+    $("inspector").appendChild(box);
+  }
+  box.innerHTML = issues.map((t) => `<p class="hard">${esc(t)}</p>`).join("")
+    + warnings.map((t) => `<p class="warn">${esc(String(t).replace(/^warning:\s*/, ""))}</p>`).join("");
+}
+
+function paintAll() {
+  $("title").textContent = doc.title || "Scenario";
+  paintFolders();
+  paintCanvas();
+  paintInspector();
+}
+
+function worldPoint(e) {
+  const rect = $("world").getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+function posOf(ref, createDoor) {
+  const [kind, a, b] = ref.split(":");
+  if (kind === "loc") return locBy(a) && locBy(a).pos;
+  if (kind === "feat") { const f = featureAt(a, b); return f && f.pos; }
+  if (kind === "pool") { const f = featureAt(a, b); return f && f.pool_pos; }
+  if (kind === "door") {
+    const loc = locBy(a);
+    const door = doorOf(loc, b, !!createDoor);
+    if (door && door.pos) return door.pos;
+    return midpoint(loc, b);
+  }
+  if (kind === "item") { const it = arr(doc.items).find((i) => i.id === a); return it && it.pos; }
+  const obj = objOf(ref);
+  return obj && obj.pos;
+}
+
+$("board").addEventListener("pointerdown", (e) => {
+  const port = e.target.closest(".port");
+  if (port) { linking = port.dataset.from; e.preventDefault(); e.stopPropagation(); return; }
+  const node = e.target.closest(".node");
+  if (node) {
+    sel = node.dataset.ref;
+    paintFolders();
+    paintInspector();
+    document.querySelectorAll(".node").forEach((n) => n.classList.toggle("on", n.dataset.ref === sel));
+    const pos = posOf(sel, true);
+    const p = worldPoint(e);
+    drag = { ref: sel, ox: p.x - (pos?.x || 0), oy: p.y - (pos?.y || 0), node };
+    node.setPointerCapture(e.pointerId);
+    return;
+  }
+  panning = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+});
+window.addEventListener("pointermove", (e) => {
+  if (drag) {
+    const p = worldPoint(e);
+    const pos = posOf(drag.ref);
+    if (pos) { pos.x = p.x - drag.ox; pos.y = p.y - drag.oy; drag.node.style.left = pos.x + "px"; drag.node.style.top = pos.y + "px"; drawWires(); }
+  } else if (panning) {
+    pan.x = e.clientX - panning.x; pan.y = e.clientY - panning.y; applyPan();
+  }
+});
+window.addEventListener("pointerup", (e) => {
+  if (linking) {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const node = el && el.closest(".node.location");
+    const to = node && node.dataset.ref && node.dataset.ref.startsWith("loc:") ? node.dataset.ref.slice(4) : "";
+    const from = linking;
+    linking = null;
+    if (to) connect(from, to);
+  }
+  drag = null;
+  panning = null;
+});
+
+document.addEventListener("click", (e) => {
+  const ref = e.target.closest("[data-ref]");
+  if (ref && ref.closest("#folders")) {
+    sel = ref.dataset.ref;
+    const pos = posOf(sel);
+    if (pos) { pan.x = 280 - pos.x; pan.y = 80 - pos.y; applyPan(); }
+    paintAll();
+    return;
+  }
+  const add = e.target.closest("[data-add]");
+  if (add) addKind(add.dataset.add);
+});
+
+async function check(dry) {
+  $("status").textContent = dry ? "Checking…" : "Saving…";
+  $("save").disabled = true;
+  try {
+    const data = await api("/api/scenario", { document: doc, dry: !!dry });
+    issues = data.issues || [];
+    warnings = data.warnings || [];
+    if (!dry && data.ok && data.document) {
+      doc = data.document;
+      syncRuleset();
+      for (const key of ["locations", "items", "npcs", "facts", "objectives", "encounters"]) {
+        if (!Array.isArray(doc[key])) doc[key] = [];
+      }
+    }
+    $("status").textContent = !dry && data.ok ? "Saved. Start a new game to play it from the top." : (issues.length ? "Fix the errors before saving." : "");
+    paintAll();
+  } catch (err) {
+    $("status").textContent = err.message;
+  } finally {
+    $("save").disabled = false;
+  }
+}
+$("check").onclick = () => check(true);
+$("save").onclick = () => check(false);
+
+function syncRuleset() {
+  const el = $("ruleset");
+  if (el && doc) el.value = doc.ruleset || "dicebound";
+}
+$("ruleset").onchange = () => { if (doc) doc.ruleset = $("ruleset").value; };
+
+api("/api/scenario").then((data) => {
+  doc = data.document;
+  syncRuleset();
+  for (const key of ["locations", "items", "npcs", "facts", "objectives", "encounters"]) {
+    if (!Array.isArray(doc[key])) doc[key] = [];
+  }
+  issues = data.issues || [];
+  warnings = data.warnings || [];
+  const first = arr(doc.locations)[0];
+  sel = first ? `loc:${first.id}` : "";
+  applyPan();
+  paintAll();
+}).catch((err) => {
+  $("inspector").innerHTML = `<p>${esc(err.message)}</p>`;
+});
+</script>
+</body>
+</html>

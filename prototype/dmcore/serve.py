@@ -12,9 +12,18 @@ The server prints a tokenised URL (``?k=...``). Open it on the phone; the token
 is exchanged for an HttpOnly cookie. This is LAN-grade access control, not
 internet-grade: bind to ``127.0.0.1`` if you do not want other devices to reach it.
 
-Why stdlib: the prototype's whole point is a thin, dependency-light core. A
-single-threaded ``HTTPServer`` also means engine mutations are serialised — no
-locks, no concurrent writes to the SQLite graph.
+Why stdlib: the prototype's whole point is a thin, dependency-light core. The
+server is threaded so a fast, local action (roll · play · react · resolve) is not
+blocked behind a slow AI-GM turn: each request runs in its own thread, and a
+single re-entrant engine lock serialises *state mutations* so the engine graph is
+never half-written by two actions at once. The lock is the only shared lock in the
+program, and it is held only for the duration of an engine call — not, yet, for the
+~35-second model call inside a turn (that split — snapshot, release, model,
+re-acquire, apply — is the next latency win; see open-questions O-020).
+
+NOTE: this supersedes the earlier "single-threaded HTTPServer ⇒ serialised, no
+locks" design. That model made every fast action *feel* as slow as a GM turn —
+the exact "floaty and disjointed" complaint the phone is meant to avoid.
 """
 from __future__ import annotations
 
@@ -24,14 +33,16 @@ import os
 import secrets
 import socket
 import sys
+import threading
 import time
 import traceback
 from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .dice import Roller
+from .author import check_document, read_document, save_document
+from .dice import Roller, attribute_points
 from .engine import Engine, EngineError, affordability_gaps
 from .provider import Provider, build_provider
 from .scenario import load_scenario
@@ -40,7 +51,7 @@ from .state import StateStore
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "dm_token"
-ATTRS = ("Brawn", "Finesse", "Vision", "Sanity")
+ATTRS = ("Brawn", "Finesse", "Vision", "Resolve")
 
 
 # --------------------------------------------------------------------------- #
@@ -82,8 +93,12 @@ def _effect_label(effect: dict) -> str:
 
 
 def _gate_line(g: dict) -> str:
-    prof = f" {_signed(g.get('proficiency', 0))}" if g.get("proficiency") else ""
-    return (f"d20 {g.get('d20')}{prof} = {g.get('total')} vs DC "
+    parts = [f"d20 {g.get('d20')}"]
+    if g.get("proficiency"):
+        parts.append(_signed(g.get("proficiency")))
+    if g.get("excess"):
+        parts.append(f"excess {_signed(g.get('excess'))}")
+    return (f"{' '.join(parts)} = {g.get('total')} vs DC "
             f"{g.get('effective_dc')} → {g.get('outcome')}")
 
 
@@ -103,6 +118,9 @@ def describe_result(r: dict) -> str:
         return text + "."
     if kind == "check":
         res = r.get("result") or {}
+        if res.get("level"):
+            return (f"{res.get('ability', 'check')}: {res.get('roll')} is a {res.get('level')} "
+                    f"(rating {res.get('value')}, {res.get('difficulty')} needed).")
         return (f"{res.get('ability', 'check')}: {res.get('total')} vs DC "
                 f"{res.get('dc')} → {'success' if res.get('success') else 'fail'}.")
     if kind == "attack":
@@ -110,11 +128,33 @@ def describe_result(r: dict) -> str:
         return (f"attack: {res.get('total')} vs AC {res.get('ac')} → "
                 f"{'hit' if res.get('hit') else 'miss'}"
                 + (f", {res.get('damage')} damage" if res.get("damage") else "") + ".")
+    if kind == "react":
+        p = r.get("pending_attack") or {}
+        return (f"You {r.get('reaction')}: effective AC {p.get('effective_ac')} "
+                f"({'would hit' if p.get('would_hit') else 'dodged'}).")
+    if kind == "enemy_attack":
+        hit = "hit" if r.get("hit") else "miss"
+        dice = r.get("damage_dice") or []
+        dice_str = f" (1d4 = {r.get('damage')})" if dice else ""
+        return (f"{r.get('attacker_name') or 'An enemy'} strikes: d20 {r.get('d20')} "
+                f"vs AC {r.get('ac')} → {hit}{dice_str}.")
     if kind in ("damage", "heal"):
         return f"{r.get('kind')}: now {r.get('new_hp')} hp."
     if kind == "transfer":
         return (f"{r.get('item')}: {r.get('from')} → {r.get('to')}."
                 if r.get("ok", True) else f"{r.get('item')}: transfer rejected.")
+    if kind == "take":
+        return f"Picked up {r.get('name') or r.get('item')}."
+    if kind == "depart":
+        return "The captain casts off, and the dock falls behind."
+    if kind == "remain":
+        return "The captain leaves you on the dock."
+    if kind == "look":
+        return r.get("note") or "You look into the fog."
+    if kind == "examine":
+        return r.get("note") or "You look closer."
+    if kind == "talk":
+        return r.get("text") or "The captain speaks."
     if kind == "roll":
         return f"{r.get('formula')} = {r.get('total')}."
     if kind == "move":
@@ -163,14 +203,57 @@ class App:
         self.transcript: list[dict] = []
         self.last_gate: dict | None = None
         self.last_shown: list | None = None
+        self.last_attack: dict | None = None
         self.last_turn_ms: int | None = None
         self.index_html = self._load_index()
+        self.gm_html = self._load_gm()
+        # One re-entrant lock over all engine mutations/reads, so a threaded request
+        # can never see or write a half-applied campaign. See module docstring.
+        self.lock = threading.RLock()
         loc = self._location_name()
         self.transcript.append({
             "role": "system",
             "text": f"Campaign {engine.campaign.id} at {loc}. "
                     f"GM: {provider.name}.",
         })
+        self._resume_transcript()
+
+    def _transcript_path(self) -> Path | None:
+        path = getattr(self.store, "path", None)
+        if not path or path == ":memory:":
+            return None
+        return Path(path).with_name("live-transcript.json")
+
+    def _resume_transcript(self) -> None:
+        """The phone's narration lives in memory. Keep it across a restart."""
+        path = self._transcript_path()
+        if path is None or not path.exists():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        lines = saved.get("transcript") if isinstance(saved, dict) else None
+        if saved.get("campaign_id") == self.engine.campaign.id and isinstance(lines, list) and lines:
+            self.transcript = lines
+            if isinstance(saved.get("last_shown"), list):
+                self.last_shown = saved["last_shown"]
+            if isinstance(saved.get("last_gate"), dict):
+                self.last_gate = saved["last_gate"]
+
+    def _persist_transcript(self) -> None:
+        path = self._transcript_path()
+        if path is None:
+            return
+        try:
+            path.write_text(json.dumps({
+                "campaign_id": self.engine.campaign.id,
+                "transcript": self.transcript[-80:],
+                "last_shown": self.last_shown,
+                "last_gate": self.last_gate,
+            }, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
 
     @staticmethod
     def _load_index() -> str:
@@ -180,6 +263,24 @@ class App:
         except OSError:
             return ("<!doctype html><meta name=viewport content='width=device-width'>"
                     "<h1>dmcore/web/index.html is missing</h1>")
+
+    @staticmethod
+    def _load_editor() -> str:
+        path = WEB_DIR / "editor.html"
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return ("<!doctype html><meta name=viewport content='width=device-width'>"
+                    "<h1>dmcore/web/editor.html is missing</h1>")
+
+    @staticmethod
+    def _load_gm() -> str:
+        path = WEB_DIR / "gm.html"
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return ("<!doctype html><meta name=viewport content='width=device-width'>"
+                    "<h1>dmcore/web/gm.html is missing</h1>")
 
     # -- payloads --
     def _pc(self):
@@ -200,7 +301,17 @@ class App:
         pool = pc.data.get("pool") or {}
 
         hand = []
-        for card in pc.inventory:
+        for raw in pc.inventory:
+            card = raw
+            if isinstance(raw, str):
+                world = self.engine._world_item(raw)
+                if world is None:
+                    continue
+                card = {
+                    "id": world.id, "name": world.name,
+                    "kind": world.data.get("kind"), "effect": world.data.get("effect"),
+                    "abilities": list(world.data.get("abilities") or []),
+                }
             if not isinstance(card, dict):
                 continue
             abilities = []
@@ -216,6 +327,13 @@ class App:
                     "affordable": not gaps,
                     "gaps": gaps,
                     "needs_target": _needs_target(ab),
+                    # Effect tiers, with a human blurb each, so the phone's
+                    # *preview* can show what a play does before it commits.
+                    "effect_blurb": _effect_label(ab.get("effect") or {}),
+                    "partial_blurb": _effect_label(ab.get("partial_effect") or {})
+                        if ab.get("partial_effect") else "",
+                    "fail_blurb": _effect_label(ab.get("fail_effect") or {})
+                        if ab.get("fail_effect") else "",
                 })
             hand.append({
                 "id": card.get("id"),
@@ -224,12 +342,76 @@ class App:
                 "abilities": abilities,
             })
 
-        enemies = [
-            {"id": e.id, "name": e.name, "hp": e.hp, "max_hp": e.max_hp,
-             "resist": e.data.get("resist") or {}}
-            for e in c.entities.values()
-            if e.kind == "enemy" and e.alive()
-        ]
+        scene = pc.data.get("scene") if isinstance(pc.data.get("scene"), dict) else {}
+        revealed = {str(i) for i in (scene.get("revealed") or [])}
+        held = set()
+        for card in pc.inventory:
+            if isinstance(card, dict) and card.get("id"):
+                held.add(card["id"])
+            elif isinstance(card, str):
+                held.add(card)
+        seen_places = {str(i) for i in (scene.get("features") or [])}
+        examined = {str(i) for i in (scene.get("examined") or [])}
+        here = c.entities.get(c.current_location)
+        features = (here.data.get("features") or []) if here is not None else []
+        places = []
+        for f in features:
+            fid = str(f.get("id") or "")
+            if fid not in seen_places:
+                continue
+            # Open items are pickup cards. A place is listed when it is scenery
+            # or still has something tucked away.
+            tucked = []
+            open_item = False
+            for e in c.entities.values():
+                if e.kind != "object" or e.data.get("feature") != fid:
+                    continue
+                if e.data.get("tucked"):
+                    if e.id not in revealed and e.id not in held:
+                        tucked.append(e.id)
+                else:
+                    open_item = True
+            if tucked:
+                places.append({
+                    "id": fid,
+                    "name": f.get("name") or fid,
+                    "text": f.get("text") or "",
+                    "closer": fid not in examined,
+                })
+            elif not open_item and fid not in examined:
+                places.append({
+                    "id": fid,
+                    "name": f.get("name") or fid,
+                    "text": f.get("text") or "",
+                    "closer": False,
+                })
+        ground = []
+        # Only what a Vision check, or a closer look at one place, has revealed.
+        for e in c.entities.values():
+            if e.kind != "object" or e.id in held or e.id not in revealed:
+                continue
+            if e.data.get("at") != c.current_location:
+                continue
+            ground.append({
+                "id": e.id,
+                "name": e.name,
+                "kind": e.data.get("kind"),
+                "found": e.data.get("found") or "",
+            })
+
+        threat = bool(scene.get("threat"))
+        enemies = []
+        if threat:
+            enemies = [
+                {"id": e.id, "name": e.name, "hp": e.hp, "max_hp": e.max_hp,
+                 "ac": e.ac, "to_hit": e.data.get("to_hit", 0),
+                 "damage": e.data.get("damage"),
+                 "resist": e.data.get("resist") or {},
+                 "vuln": e.data.get("vuln") or {},
+                 "conditions": e.conditions}
+                for e in c.entities.values()
+                if e.kind == "enemy" and e.alive()
+            ]
 
         facts = []
         for f in c.facts:
@@ -239,13 +421,18 @@ class App:
                 continue
             facts.append({"kind": f.kind, "text": f.text})
 
-        objectives = [
-            {"name": name, "status": meta.get("status", "open"),
-             "description": meta.get("description", "")}
-            for name, meta in c.objectives.items()
-        ]
+        noticed = bool(revealed)
+        objectives = []
+        for name, meta in c.objectives.items():
+            when = meta.get("when", "start")
+            if when == "noticed" and not noticed:
+                continue
+            objectives.append({
+                "name": name, "status": meta.get("status", "open"),
+                "description": meta.get("description", ""),
+            })
 
-        return {
+        payload = {
             "ok": True,
             "campaign_id": c.id,
             "scenario": self.scenario.title,
@@ -260,10 +447,25 @@ class App:
                 "id": pc.id, "name": pc.name, "hp": pc.hp, "max_hp": pc.max_hp,
                 "ac": pc.ac, "sanity": pc.data.get("sanity"),
                 "pool": {a: int(pool.get(a, 0)) for a in ATTRS},
+                "stats": attribute_points(pc.data.get("dice") or []),
                 "proficiency": pc.data.get("proficiency") or {},
+                "dice_chosen": bool(pc.data.get("dice_chosen")),
                 "conditions": pc.conditions,
                 "dice": pc.data.get("dice") or [],
+                # The defence reactions offered while an enemy attack is pending,
+                # and the attack itself (None when the player is not being struck).
+                "reactions": [dict(r) for r in (pc.data.get("reactions") or [])],
+                "pending_attack": pc.data.get("pending_attack"),
             },
+            "intro": self.scenario.setup or "",
+            "scene": {
+                "captain": scene.get("captain", "here"),
+                "threat": threat,
+                "revealed": sorted(revealed),
+                "sight": scene.get("sight") or ("all" if revealed else "none"),
+            },
+            "places": places,
+            "ground": ground,
             "hand": hand,
             "enemies": enemies,
             "objectives": objectives,
@@ -271,8 +473,11 @@ class App:
             "transcript": self.transcript[-40:],
             "last_gate": self.last_gate,
             "last_shown": self.last_shown,
+            "last_attack": self.last_attack,
             "last_turn_ms": self.last_turn_ms,
         }
+        self._persist_transcript()
+        return payload
 
     # -- actions (all through the shared interpreter) --
     def _enrich(self, r: dict) -> dict:
@@ -291,10 +496,14 @@ class App:
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return self.state_payload()
 
-    def use_ability(self, item: str, ability: str, target: str | None) -> tuple[bool, str | None]:
+    def use_ability(self, item: str, ability: str, target: str | None,
+                    spend: dict | None = None) -> tuple[bool, str | None]:
         try:
-            r = execute_action({"type": "use_ability", "actor": "pc", "item": item,
-                                "ability": ability, "target": target or None}, self.engine)
+            spec = {"type": "use_ability", "actor": "pc", "item": item,
+                    "ability": ability, "target": target or None}
+            if spend:
+                spec["spend"] = spend
+            r = execute_action(spec, self.engine)
             r = self._enrich(r)
         except EngineError as e:
             self.transcript.append({
@@ -304,6 +513,113 @@ class App:
             return False, str(e)
         if r.get("gate"):
             self.last_gate = r["gate"]
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def take(self, item: str) -> tuple[bool, str | None]:
+        try:
+            r = execute_action({"type": "take", "actor": "pc", "item": item}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def look(self) -> tuple[bool, str | None]:
+        try:
+            r = execute_action({"type": "look", "actor": "pc"}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        if r.get("gate"):
+            self.last_gate = r["gate"]
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def examine(self, feature: str) -> tuple[bool, str | None]:
+        try:
+            r = execute_action(
+                {"type": "examine", "actor": "pc", "feature": feature}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def talk(self, topic: str) -> tuple[bool, str | None]:
+        try:
+            r = execute_action({"type": "talk", "actor": "pc", "topic": topic}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        if r.get("gate"):
+            self.last_gate = r["gate"]
+        self.transcript.append({
+            "role": "npc", "who": "The Captain", "text": r.get("text") or "", "meta": r,
+        })
+        return True, None
+
+    def forge_dice(self, dice: list) -> tuple[bool, str | None]:
+        try:
+            r = execute_action({"type": "set_dice", "actor": "pc", "dice": dice}, self.engine)
+        except EngineError as e:
+            return False, str(e)
+        self.transcript.append({
+            "role": "system",
+            "text": "Dice forged. The faces are the stats.",
+            "meta": r,
+        })
+        return True, None
+
+    def keep_dice(self) -> tuple[bool, str | None]:
+        try:
+            r = execute_action({"type": "accept_dice", "actor": "pc"}, self.engine)
+        except EngineError as e:
+            return False, str(e)
+        self.transcript.append({
+            "role": "system",
+            "text": "Kept the example dice.",
+            "meta": r,
+        })
+        return True, None
+
+    def react(self, reaction_id: str) -> tuple[bool, str | None]:
+        """Spend a defence reaction's dice against the pending enemy attack."""
+        try:
+            r = execute_action({"type": "react", "actor": "pc", "reaction": reaction_id},
+                               self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def resolve_attack(self) -> tuple[bool, str | None]:
+        """Commit the pending enemy attack: hit/miss, then the damage die."""
+        try:
+            r = execute_action({"type": "resolve", "actor": "pc"}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.last_attack = r
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return True, None
 
@@ -321,7 +637,7 @@ class App:
             })
         for r in tr.results:
             r = self._enrich(r)
-            if r.get("kind") == "use_ability" and r.get("gate"):
+            if r.get("gate"):
                 self.last_gate = r["gate"]
             if r.get("kind") == "roll_round":
                 self.last_shown = r.get("shown")
@@ -348,6 +664,7 @@ class App:
         }]
         self.last_gate = None
         self.last_shown = None
+        self.last_attack = None
         self.last_turn_ms = None
         return self.state_payload()
 
@@ -355,7 +672,7 @@ class App:
 # --------------------------------------------------------------------------- #
 # HTTP
 # --------------------------------------------------------------------------- #
-def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> HTTPServer:
+def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         server_version = "DungeonMaster/0.1"
 
@@ -395,7 +712,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> HTTPServ
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
-            if parsed.path == "/":
+            # Two faces of the same world: the player console (the phone) and the
+            # GM master screen (the PC). Both are token-gated; the engine is shared.
+            page = {
+                "/": app._load_index(),
+                "/play": app._load_index(),
+                "/console": app._load_index(),
+                "/gm": app.gm_html,
+                "/edit": app._load_editor(),
+            }.get(parsed.path)
+            if page is not None:
                 supplied = (parse_qs(parsed.query).get("k") or [None])[0]
                 if supplied != app.token and not self._token_ok():
                     self._send(403, b"Open the tokenised URL printed by the server "
@@ -404,17 +730,32 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> HTTPServ
                 extra = {}
                 if supplied == app.token:
                     extra["Set-Cookie"] = f"{COOKIE}={app.token}; Path=/; HttpOnly; SameSite=Lax"
-                self._send(200, app.index_html.encode("utf-8"),
+                self._send(200, page.encode("utf-8"),
                            "text/html; charset=utf-8", extra)
                 return
             if parsed.path == "/healthz":
-                self._json(200, {"ok": True, "campaign": app.engine.campaign.id})
+                with app.lock:
+                    self._json(200, {"ok": True, "campaign": app.engine.campaign.id})
+                return
+            if parsed.path == "/api/scenario":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                with app.lock:
+                    try:
+                        doc = read_document(app.scenario_path)
+                    except (OSError, ValueError) as e:
+                        self._json(400, {"error": str(e)})
+                        return
+                    checked = check_document(doc)
+                    self._json(200, {"document": doc, **checked})
                 return
             if parsed.path == "/api/state":
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
                     return
-                self._json(200, app.state_payload())
+                with app.lock:
+                    self._json(200, app.state_payload())
                 return
             self._json(404, {"error": "not found"})
 
@@ -424,47 +765,148 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> HTTPServ
                 return
             path = urlparse(self.path).path
             body = self._body()
-            try:
-                if path == "/api/turn":
-                    text = str(body.get("text") or "").strip()
-                    if not text:
-                        self._json(400, {"error": "say what you do"})
+            with app.lock:
+                try:
+                    if path == "/api/scenario":
+                        posted = body.get("document")
+                        dry = bool(body.get("dry"))
+                        try:
+                            if dry:
+                                if not isinstance(posted, dict):
+                                    self._json(400, {"error": "the editor sent no scenario"})
+                                    return
+                                from .author import _merge
+                                merged = _merge(read_document(app.scenario_path), posted)
+                                self._json(200, {"document": merged, **check_document(merged)})
+                                return
+                            saved = save_document(app.scenario_path, posted)
+                        except (OSError, ValueError, RuntimeError) as e:
+                            self._json(400, {"error": str(e)})
+                            return
+                        if not saved.get("ok"):
+                            self._json(400, saved)
+                            return
+                        app.scenario = load_scenario(app.scenario_path)
+                        app.session.scenario = app.scenario
+                        if app.session.gm is not None:
+                            from .gm import system_for
+                            app.session.gm.scenario = app.scenario
+                            app.session.gm.system = system_for(app.scenario)
+                        self._json(200, saved)
                         return
-                    if len(text) > 4000:
-                        self._json(400, {"error": "that message is too long"})
+                    if path == "/api/turn":
+                        text = str(body.get("text") or "").strip()
+                        if not text:
+                            self._json(400, {"error": "say what you do"})
+                            return
+                        if len(text) > 4000:
+                            self._json(400, {"error": "that message is too long"})
+                            return
+                        self._json(200, app.turn(text))
                         return
-                    self._json(200, app.turn(text))
-                    return
-                if path == "/api/round":
-                    self._json(200, app.roll_round())
-                    return
-                if path == "/api/use":
-                    item = str(body.get("item") or "").strip()
-                    ability = str(body.get("ability") or "").strip()
-                    if not item or not ability:
-                        self._json(400, {"error": "item and ability are required"})
+                    if path == "/api/round":
+                        self._json(200, app.roll_round())
                         return
-                    target = body.get("target") or None
-                    ok, err = app.use_ability(item, ability, target)
-                    if not ok:
-                        self._json(400, {"error": err, "state": app.state_payload()})
-                    else:
-                        self._json(200, app.state_payload())
-                    return
-                if path == "/api/reset":
-                    self._json(200, app.reset())
-                    return
-                self._json(404, {"error": "not found"})
-            except Exception as e:  # a bug, not a rejected action
-                traceback.print_exc()
-                self._json(500, {"error": f"server error: {e}",
-                                 "state": app.state_payload()})
+                    if path == "/api/use":
+                        item = str(body.get("item") or "").strip()
+                        ability = str(body.get("ability") or "").strip()
+                        if not item or not ability:
+                            self._json(400, {"error": "item and ability are required"})
+                            return
+                        target = body.get("target") or None
+                        spend = body.get("spend") if isinstance(body.get("spend"), dict) else None
+                        ok, err = app.use_ability(item, ability, target, spend)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/look":
+                        ok, err = app.look()
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/examine":
+                        feature = str(body.get("feature") or "").strip()
+                        if not feature:
+                            self._json(400, {"error": "a place is required"})
+                            return
+                        ok, err = app.examine(feature)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/talk":
+                        topic = str(body.get("topic") or "").strip()
+                        if not topic:
+                            self._json(400, {"error": "a topic is required"})
+                            return
+                        ok, err = app.talk(topic)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/take":
+                        item = str(body.get("item") or "").strip()
+                        if not item:
+                            self._json(400, {"error": "an item is required"})
+                            return
+                        ok, err = app.take(item)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/character":
+                        if body.get("skip"):
+                            ok, err = app.keep_dice()
+                        else:
+                            dice = body.get("dice")
+                            if not isinstance(dice, list):
+                                self._json(400, {"error": "dice are required"})
+                                return
+                            ok, err = app.forge_dice(dice)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/react":
+                        reaction = str(body.get("reaction") or "").strip()
+                        if not reaction:
+                            self._json(400, {"error": "a reaction is required"})
+                            return
+                        ok, err = app.react(reaction)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/resolve":
+                        ok, err = app.resolve_attack()
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/reset":
+                        self._json(200, app.reset())
+                        return
+                    self._json(404, {"error": "not found"})
+                except Exception as e:  # a bug, not a rejected action
+                    traceback.print_exc()
+                    self._json(500, {"error": f"server error: {e}",
+                                     "state": app.state_payload()})
 
         def log_message(self, fmt: str, *args) -> None:
             # Keep the terminal readable: one line per request, no timestamps.
             sys.stderr.write("  %s\n" % (fmt % args))
 
-    return HTTPServer((host, port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)
 
 
 # --------------------------------------------------------------------------- #
@@ -506,8 +948,10 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
         store.create_campaign(campaign)
     engine = Engine(campaign, store=store, roller=Roller(seed=seed))
     prov = provider or build_provider(None)
-    return App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
-               base_campaign, seed)
+    app = App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
+              base_campaign, seed)
+    app.scenario_path = os.path.abspath(scenario_path)
+    return app
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -563,10 +1007,12 @@ def main(argv: list[str] | None = None) -> int:
         ips = lan_ips()
         if ips:
             for ip in ips:
-                print(f"  http://{ip}:{port}/?k={token}")
+                print(f"  http://{ip}:{port}/?k={token}        (player console)")
         else:
-            print(f"  http://<this-PC's-LAN-IP>:{port}/?k={token}")
-    print(f"  http://127.0.0.1:{port}/?k={token}   (this PC)")
+            print(f"  http://<this-PC's-LAN-IP>:{port}/?k={token}   (player console)")
+    print(f"  http://127.0.0.1:{port}/?k={token}        (player console, this PC)")
+    print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen, this PC)")
+    print(f"  http://127.0.0.1:{port}/edit?k={token}    (scenario editor, this PC)")
     print("\nKeep this terminal open. Ctrl-C stops the server.")
     if args.host == "0.0.0.0":
         print("If the phone cannot connect, allow Python through the macOS firewall "

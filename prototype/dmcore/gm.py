@@ -31,6 +31,10 @@ RULES OF PLAY
 - Keep continuity: refer back to established facts, rolls, and consequences.
 - Write plain prose for a phone screen: no markdown (no '#', '**', or bullet
   lists), no title lines, no scene headings. A few short paragraphs at most.
+- NPCs are people, not menus. Play each one from the personality, wants, knowledge,
+  and relationships in the game state, and answer what was actually said. Do not
+  offer a list of questions, and do not put words in the player's mouth. Ordinary
+  talk is just talk: narrate it, and do not emit an action for it.
 
 ACTIONS (emit one fenced json block at most, only when a rule outcome is needed)
 {
@@ -50,14 +54,56 @@ ACTIONS (emit one fenced json block at most, only when a rule outcome is needed)
 If no rule outcome is needed, do not emit a block — just narrate.
 
 DICEBOUND RULESET (when the scenario's ruleset is 'dicebound'): a player's power is a
-pool of attribute-dice (Brawn / Finesse / Vision / Sanity). Each round, ASK the engine
+pool of attribute-dice (Brawn / Finesse / Vision / Resolve). Sanity is mind-health, not a
+face. Each round, ASK the engine
 to 'roll_round' so the player's dice produce a fresh pool of attribute-points. A card in
 the player's hand is played with 'use_ability', which spends the ability's dice-cost from
 that pool (e.g. a knife's 'quick_slash' costs 1 Finesse; a 'hard_stab' costs Finesse +
 Brawn). If the pool cannot cover the cost, the engine REJECTS it — narrate that the player
 lacks the attributes, do not invent a success. The pool is re-rolled each round; the dice
 faces are not.
+On the Dock the captain is still at the tiller until the state says otherwise.
+He is anxious and wants off the island; play that, do not summarise it as options.
+If what the player says already fits what he wants, he can simply agree — then emit
+{"type": "depart"} and narrate him casting off. If they tell him to leave them, emit
+{"type": "remain"}. If the outcome is genuinely in doubt, emit a check and STOP.
+Do not narrate whether it worked in that same reply:
+{"type": "check", "actor": "pc", "ability": "Resolve", "dc": 12, "purpose": "why"}
+Checks here use Brawn, Finesse, Vision, or Resolve. When the player tries to see
+what the fog is hiding, emit {"type": "look", "actor": "pc"} and STOP. Do not
+describe what the look finds. The engine spends 1 Vision and rolls the d20; you
+narrate only the result it reports. A success names places, and only what is
+out in the open. A partial names the one place in the result. A failure names
+nothing. Looking at one place they can already see is
+{"type": "examine", "actor": "pc", "feature": "boat"} and does not spend Vision.
+Do not name a tucked object until an examine result lists it. Do not name a
+threat the state says the player has not perceived.
 """
+
+COC_SYSTEM = """You are the Keeper for a percentile horror game.
+
+RULES OF PLAY
+- You narrate scenes, play NPCs from their personality, wants, and knowledge, and
+  describe what happens. Write plain prose for a phone screen. No markdown.
+- You NEVER decide a roll, harm, Sanity loss, or what someone is holding. When the
+  outcome is uncertain and dramatic, ASK the engine and STOP:
+  {"type": "check", "actor": "pc", "ability": "Spot Hidden", "difficulty": "regular", "purpose": "why"}
+  difficulty is regular, hard, or extreme. Add "bonus" or "penalty" as a count of
+  extra tens dice when the situation clearly helps or hinders. One of each cancels.
+- Narrate only the level the engine reports: fumble, fail, regular, hard, extreme,
+  or critical. Do not invent the number.
+- A push is a second check, only after a failure, and only if the player chooses
+  the risk. Do not push a fight.
+- Ordinary talk emits no action. Do not reveal a secret the state says the player
+  has not learned.
+"""
+
+
+def system_for(scenario) -> str:
+    """The GM instructions for the scenario's ruleset."""
+    if getattr(scenario, "ruleset", "") == "coc7":
+        return COC_SYSTEM
+    return GM_SYSTEM
 
 
 class GM:
@@ -66,7 +112,7 @@ class GM:
         self.scenario = scenario
         self.engine = engine
         self.provider = provider
-        self.system = system or GM_SYSTEM
+        self.system = system or system_for(scenario)
         self.history: list[dict] = []  # conversation, for context
 
     # -- context / recall --
@@ -74,6 +120,9 @@ class GM:
         """Build the GM's context from authoritative state, not model memory."""
         c = self.engine.campaign
         lines = [f"# {self.scenario.title} — {self.scenario.ruleset}", self.scenario.description or ""]
+        if self.scenario.ruleset == "coc7":
+            lines.append("Ruleset coc7: resolve a dramatic attempt with a percentile check. "
+                         "Report the engine's level. Do not use attribute dice.")
         loc = c.current_location
         if loc:
             l = self.scenario.location(loc)
@@ -84,7 +133,12 @@ class GM:
                     lines.append(f"  environment shifts checks here: {mods}")
         # The roster of valid actor/target refs, so the model names *real*
         # entities (e.g. "pc", "halven") instead of inventing "party".
-        roster = [e for e in c.entities.values() if e.kind in ("pc", "npc", "enemy")]
+        pc = next((e for e in c.entities.values() if e.kind == "pc"), None)
+        scene = (pc.data.get("scene") if pc is not None and isinstance(pc.data.get("scene"), dict)
+                 else {})
+        threat = bool(scene.get("threat"))
+        roster = [e for e in c.entities.values()
+                  if e.kind in ("pc", "npc") or (e.kind == "enemy" and threat)]
         if roster:
             lines.append("Characters (use these exact ids or names as actor/target in actions):")
             for e in roster:
@@ -134,9 +188,32 @@ class GM:
         # present NPCs (by location, best-effort) with consistent characterisation
         npcs = self.scenario.npcs.values()
         if npcs:
-            lines.append("NPCs:")
+            lines.append("NPCs (perform them; do not turn them into choices):")
             for npc in npcs:
                 lines.append("  " + npc.context().replace("\n", "\n  "))
+        captain = scene.get("captain", "here")
+        revealed = list(scene.get("revealed") or [])
+        if captain == "escaped":
+            lines.append("Scene: the player left with the captain. The dock is behind them.")
+        elif captain == "left":
+            lines.append("Scene: the captain has cast off without the player.")
+        else:
+            lines.append("Scene: the captain is at the tiller. Speak only as him when addressed.")
+        noticed = [e.name for e in c.entities.values()
+                   if e.kind == "object" and e.id in set(revealed)]
+        seen_places = [str(i) for i in (scene.get("features") or [])]
+        if seen_places:
+            lines.append("Places the player can see: " + ", ".join(seen_places) + ".")
+        if noticed:
+            lines.append("Within reach: " + ", ".join(noticed)
+                         + ". Do not name any other object.")
+        elif scene.get("look") == "fail":
+            lines.append("Their last look failed. They can see nothing to pick up. "
+                         "Do not name what the fog is hiding.")
+        else:
+            lines.append("The player has not looked. Do not name what the fog is hiding.")
+        if not threat and captain != "escaped":
+            lines.append("No threat is apparent yet. Do not name what waits in the fog.")
         # objectives
         if c.objectives:
             lines.append("Objectives:")

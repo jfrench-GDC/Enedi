@@ -1,9 +1,9 @@
 """The situational D20 gate (decision D-013; the design of open question O-019).
 
 The dicebound *economy* decides **what you may attempt**: you spend attribute-dice
-(Brawn / Finesse / Vision / Sanity) from your rolled pool to play a card. This layer
+(Brawn / Finesse / Vision / Resolve) from your rolled pool to play a card. This layer
 decides **how it goes**: a single D20, *modified by the situation*, resolves the
-attempt into ``success`` / ``partial`` / ``fail``.
+attempt into ``crit`` / ``success`` / ``partial`` / ``fail``.
 
 The difficulty is **derived, not static**. The effective difficulty class is::
 
@@ -27,6 +27,10 @@ from dataclasses import dataclass, field
 
 # The near-miss band width used when a gate asks for ``partial: true`` without a number.
 PARTIAL_DEFAULT = 3
+# A modified total at or above this, or a natural 20, is a critical success (D-016).
+CRIT_AT = 20
+# Pouring points past an ability's requirement adds this much to the d20, and no more.
+EXCESS_CAP = 3
 
 
 def modifier_for(table, *keys) -> int:
@@ -57,8 +61,12 @@ class Gate:
     ``choice``      a flat DC shift the action itself carries (``check.choice``).
     ``per_point``   DC reduction *per point of ``ability`` spent* on this attempt.
     ``spent``       how many points of ``ability`` this attempt paid.
-    ``proficiency`` the actor's d20 bonus for ``ability``.
+    ``proficiency`` the actor's d20 bonus for ``ability`` (derived from face totals).
     ``partial``     near-miss band width (0 = no partial tier).
+    ``excess``      bonus added to the d20 for points spent *above* the requirement,
+                    already capped (D-016). Separate from ``per_point``, which still
+                    lowers the DC when an ability asks for it.
+    ``crit_at``     modified total at which the attempt crits. A natural 20 also crits.
     """
     base: int
     ability: str = ""
@@ -70,6 +78,8 @@ class Gate:
     proficiency: int = 0
     partial: int = 0
     spent: int = 0
+    excess: int = 0
+    crit_at: int = CRIT_AT
 
     @property
     def env_mod(self) -> int:
@@ -92,11 +102,18 @@ class Gate:
         return max(1, self.base + self.env_mod + self.target_mod - self.choice + self.spent_mod)
 
     def resolve(self, natural: int) -> "GateOutcome":
-        """Resolve a raw d20 ``natural`` (1..20) against this gate."""
-        total = natural + self.proficiency
+        """Resolve a raw d20 ``natural`` (1..20) against this gate.
+
+        Resistance and the room shift the DC (the hit threshold). They do not
+        change the damage. A natural 20, or a modified total at ``crit_at``,
+        is a critical success even when it also clears the DC.
+        """
+        total = natural + self.proficiency + self.excess
         dc = self.effective_dc
         low = dc - self.partial
-        if self.partial and low <= total < dc:
+        if natural == 20 or total >= self.crit_at:
+            outcome = "crit"
+        elif self.partial and low <= total < dc:
             outcome = "partial"
         elif total >= dc:
             outcome = "success"
@@ -106,7 +123,7 @@ class Gate:
             outcome=outcome, natural=natural, total=total, dc=dc,
             env_mod=self.env_mod, target_mod=self.target_mod,
             choice=self.choice, spent_mod=self.spent_mod,
-            proficiency=self.proficiency, base=self.base,
+            proficiency=self.proficiency, excess=self.excess, base=self.base,
             tag=self.tag, ability=self.ability,
         )
 
@@ -124,7 +141,9 @@ class Gate:
             "effective_dc": o.dc,
             "d20": o.natural,
             "proficiency": o.proficiency,
+            "excess": o.excess,
             "total": o.total,
+            "crit_at": self.crit_at,
             "outcome": o.outcome,
         }
 
@@ -132,7 +151,7 @@ class Gate:
 @dataclass(frozen=True)
 class GateOutcome:
     """The result of a gate resolution, with enough context to narrate it."""
-    outcome: str  # "success" | "partial" | "fail"
+    outcome: str  # "crit" | "success" | "partial" | "fail"
     natural: int
     total: int
     dc: int
@@ -141,6 +160,7 @@ class GateOutcome:
     choice: int
     spent_mod: int
     proficiency: int
+    excess: int
     base: int
     tag: str
     ability: str

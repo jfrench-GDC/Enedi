@@ -117,11 +117,16 @@ class Roller:
 # Dicebound ruleset: a die whose faces are *attributes* with point values
 # --------------------------------------------------------------------------- #
 # The per-face cap: no single face may carry more than this many attribute-points,
-# combined or not (decision D-013). A blank face is 0. The *total* across a die's
-# faces is deliberately NOT capped here: whether the 10 starting points apply to
-# dice faces, to base stats, or to both is open (O-017), so the build stays
-# fork-robust and enforces only the per-face cap the spec is settled on.
+# combined or not (decision D-013). A blank face is 0.
+# Level 1 spends POINT_BUDGET points across both dice; those face totals *are*
+# the four stats (D-016). Die.validate still checks only the per-face cap so a
+# die can be inspected on its own; the budget is checked when a character is forged.
 FACE_CAP = 3
+POINT_BUDGET = 10
+PROF_CAP = 3
+DIE_SIDES = 6
+# Die-face attributes. Sanity is a mind-health track, not a face (D-016).
+ATTRIBUTES = ("Brawn", "Finesse", "Vision", "Resolve")
 
 
 def face_points(face) -> int:
@@ -140,6 +145,78 @@ def face_points(face) -> int:
 # Tokens that mean "a blank face" (0 points). A blank face is a die side that does
 # nothing — it exists so a die can have sides that cost nothing to show.
 _BLANK = (None, False, 0, "blank", {})
+
+
+def attribute_points(dice) -> dict:
+    """Sum face-points per attribute across a character's dice.
+
+    ``dice`` may be :class:`Die` objects or ``{faces: [...]}`` dicts. Unknown
+    attributes are kept so a bad build is visible; creation rejects them.
+    """
+    totals = {a: 0 for a in ATTRIBUTES}
+    for die in dice or []:
+        faces = die.faces if hasattr(die, "faces") else (die.get("faces") or [])
+        for face in faces:
+            for attr, pts in normalise_face(face).items():
+                totals[str(attr)] = totals.get(str(attr), 0) + int(pts)
+    return totals
+
+
+def proficiency_from_points(totals: dict) -> dict:
+    """Proficiency is derived from the stats, not authored beside them.
+
+    ``min(PROF_CAP, points // 2)`` for each attribute, in :data:`ATTRIBUTES`
+    order, omitting zeroes. A test may overwrite the stored table after load.
+    """
+    out = {}
+    keys = list(ATTRIBUTES) + [k for k in totals if k not in ATTRIBUTES]
+    for attr in keys:
+        prof = min(PROF_CAP, int(totals.get(attr, 0) or 0) // 2)
+        if prof:
+            out[attr] = prof
+    return out
+
+
+def proficiency_from_dice(dice) -> dict:
+    """The proficiency table implied by a character's faces."""
+    return proficiency_from_points(attribute_points(dice))
+
+
+def validate_character_dice(dice_spec) -> list[str]:
+    """Issues with a level-1 forge. Empty means the dice may be stored.
+
+    Two dice, six faces each, blanks allowed, attributes from
+    :data:`ATTRIBUTES` only, at most :data:`FACE_CAP` points on a face, and
+    exactly :data:`POINT_BUDGET` points across both dice.
+    """
+    issues: list[str] = []
+    spec = list(dice_spec or [])
+    if len(spec) != 2:
+        issues.append("a level-1 character has exactly two dice")
+    total = 0
+    for i, die in enumerate(spec):
+        if not isinstance(die, dict):
+            issues.append(f"die {i + 1} is not a mapping")
+            continue
+        faces = die.get("faces") or []
+        if len(faces) != DIE_SIDES:
+            issues.append(f"die {i + 1} must have {DIE_SIDES} faces")
+        for j, face in enumerate(faces):
+            norm = normalise_face(face)
+            pts = sum(int(v) for v in norm.values())
+            total += pts
+            if pts > FACE_CAP:
+                issues.append(
+                    f"die {i + 1} face {j + 1} has {pts} points, over the cap of {FACE_CAP}"
+                )
+            for attr, val in norm.items():
+                if attr not in ATTRIBUTES:
+                    issues.append(f"die {i + 1} face {j + 1} uses unknown attribute {attr!r}")
+                if int(val) < 0:
+                    issues.append(f"die {i + 1} face {j + 1} gives negative points")
+    if len(spec) == 2 and total != POINT_BUDGET:
+        issues.append(f"face points must total {POINT_BUDGET}, not {total}")
+    return issues
 
 
 def normalise_face(face) -> dict:

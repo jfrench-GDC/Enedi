@@ -13,8 +13,10 @@ by the language model. The model can suggest; only the engine can commit.
 """
 from __future__ import annotations
 
-from .dice import Roller, normalise_face
-from .gate import Gate, modifier_for
+from .dice import (
+    Die, Roller, normalise_face, proficiency_from_dice, validate_character_dice,
+)
+from .gate import EXCESS_CAP, Gate, modifier_for
 from . import rules
 from .state import (
     Campaign, StateStore, Entity, RollRecord, EventRecord, new_id, now,
@@ -24,6 +26,28 @@ from .state import (
 # --------------------------------------------------------------------------- #
 # Errors — each is a *rejected* action, surfaced to the GM so they can narrate it
 # --------------------------------------------------------------------------- #
+def _rating(ent, name: str):
+    """A percentile rating on an actor: skill, characteristic, Luck, or Sanity."""
+    key = str(name or "").strip().lower()
+    if not key:
+        return None
+    tables = [
+        ent.data.get("skills") or {},
+        ent.data.get("characteristics") or {},
+    ]
+    if key in ("luck",):
+        tables.append({"luck": ent.data.get("luck")})
+    if key in ("san", "sanity"):
+        tables.append({"sanity": ent.data.get("sanity"), "san": ent.data.get("sanity")})
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        for label, value in table.items():
+            if str(label).strip().lower() == key and value is not None and value != "":
+                return int(value)
+    return None
+
+
 class EngineError(Exception):
     """Base class for a rejected / illegal action."""
 
@@ -43,6 +67,14 @@ class InsufficientPossessionError(EngineError):
 
 class TargetDownError(EngineError):
     pass
+
+
+class NotHereError(EngineError):
+    """The item is not lying in the actor's current location."""
+
+    def __init__(self, item: str) -> None:
+        super().__init__(f"{item!r} is not here to take")
+        self.item = item
 
 
 class ItemNotFoundError(EngineError):
@@ -74,6 +106,34 @@ class UnaffordableError(EngineError):
         self.item = item
         self.ability = ability
         self.missing = missing
+
+
+class ActorDownError(EngineError):
+    """A downed entity cannot act."""
+
+    def __init__(self, actor: str) -> None:
+        super().__init__(f"{actor!r} is down and cannot act")
+        self.actor = actor
+
+
+class PendingAttackError(EngineError):
+    """An enemy attack is unresolved; react or take it before acting again."""
+
+    def __init__(self, actor: str) -> None:
+        super().__init__(f"{actor!r} has an incoming attack to resolve first")
+        self.actor = actor
+
+
+class NoPendingAttackError(EngineError):
+    """There is no incoming attack to react to or resolve."""
+
+    def __init__(self, actor: str) -> None:
+        super().__init__(f"{actor!r} has no incoming attack")
+        self.actor = actor
+
+
+class ReactionError(EngineError):
+    """An unknown, already-used, or malformed defence reaction."""
 
 
 # --------------------------------------------------------------------------- #
@@ -110,6 +170,20 @@ def find_ability(card, ability):
         elif str(ab).lower() == want:
             return ab
     return None
+
+
+def attack_hits(natural: int, to_hit: int, ac: int) -> bool:
+    """The d20-vs-AC rule, shared by immediate attacks and pending ones.
+
+    A natural 1 always misses, a natural 20 always hits (and crits), otherwise
+    ``d20 + to_hit >= ac``. Kept as a pure function so the reaction window and
+    the normal attack path cannot disagree about what a hit is.
+    """
+    if natural == rules.FUMBLE_NATURAL:
+        return False
+    if natural == rules.CRIT_NATURAL:
+        return True
+    return int(natural) + int(to_hit) >= int(ac)
 
 
 # --------------------------------------------------------------------------- #
@@ -190,6 +264,8 @@ class Engine:
         """
         ent = self._resolve(actor)
         mod = (ent.data.get("modifiers") or {}).get(ability, 0)
+        if not mod:
+            mod = int((ent.data.get("proficiency") or {}).get(ability, 0) or 0)
         full = f"{formula}+{mod}" if mod > 0 else (f"{formula}{mod}" if mod < 0 else formula)
         rec = self.roll(full, actor=actor, purpose=purpose or f"{ability} check vs DC {dc}")
         natural = sum(rec.dice)
@@ -199,6 +275,58 @@ class Engine:
             {"kind": "check", "ability": ability, "dc": dc, "result": outcome.to_dict()}
         )
         return outcome
+
+    def _percentile_digit(self) -> int:
+        """One percentile digit, 0–9. A d10 face of 10 is the zero face."""
+        face = int(self.roller.roll("1d10").dice[0])
+        return 0 if face >= 10 else face
+
+    def coc_check(self, actor: str, ability: str, difficulty: str = "regular",
+                  bonus: int = 0, penalty: int = 0, purpose: str | None = None):
+        """A percentile skill or characteristic roll for the coc7 ruleset.
+
+        The rating is read from the actor's skills, then characteristics, then
+        Luck or Sanity stored on the actor. The engine rolls. It does not invent
+        the level.
+        """
+        from .coc import PercentileOutcome, choose_tens, grade, percentile
+
+        ent = self._resolve(actor)
+        value = _rating(ent, ability)
+        if value is None:
+            raise EngineError(f"{ent.name} has no rating for {ability}")
+        net = int(bonus) - int(penalty)
+        tens = tuple(self._percentile_digit() for _ in range(1 + abs(net)))
+        units = self._percentile_digit()
+        chosen = choose_tens(list(tens), bonus=bonus, penalty=penalty)
+        roll = percentile(chosen, units)
+        level = grade(roll, value)
+        outcome = PercentileOutcome(
+            roll=roll, value=value, difficulty=difficulty or "regular",
+            level=level, tens=tens, units=units,
+        )
+        self.campaign.roll_log.append(self._percentile_record(
+            ent.id, roll, tens, units, purpose or f"{ability} {outcome.difficulty}", level))
+        payload = outcome.to_dict()
+        payload["ability"] = ability
+        self._results.append({"kind": "check", "ability": ability, "result": payload})
+        self._save()
+        return outcome
+
+    def _percentile_record(self, actor: str, roll: int, tens, units, purpose: str, level: str):
+        from .state import RollRecord, now
+        return RollRecord(
+            id=new_id("roll"),
+            campaign_id=self.campaign.id,
+            ts=now(),
+            actor=actor,
+            formula="d100",
+            total=roll,
+            dice=[*tens, units],
+            modifier=0,
+            purpose=purpose,
+            outcome=level,
+        )
 
     # -- combat --
     def attack(self, attacker: str, target: str, damage_formula: str | None = None,
@@ -210,6 +338,10 @@ class Engine:
         always hits and doubles damage.
         """
         atk = self._resolve(attacker)
+        if not atk.alive():
+            raise ActorDownError(attacker)
+        if atk.data.get("pending_attack"):
+            raise PendingAttackError(attacker)
         tgt = self._resolve(target)
         if not tgt.alive():
             raise TargetDownError(f"{tgt.name!r} is already down")
@@ -230,10 +362,133 @@ class Engine:
         outcome = rules.resolve_attack(natural, to_hit, tgt.ac or 0, dmg_total, dmg_formula)
         if outcome.hit and outcome.damage:
             self.apply_damage(target, outcome.damage, source=f"{attacker}'s attack")
+        # A player's attack on a living enemy opens a *reaction window* rather than
+        # letting the enemy hit instantly: its d20 is rolled now (and shown), the
+        # player may spend leftover dice on defence, then resolves it. See
+        # begin_pending_attack / react / resolve_pending.
+        if atk.kind == "pc" and tgt.kind == "enemy":
+            self.begin_pending_attack(atk, tgt.id)
         self._results.append(
             {"kind": "attack", "attacker": attacker, "target": target, "result": outcome.to_dict()}
         )
         return outcome
+
+    # -- the enemy's answer: a pending attack + a dice-powered reaction window --
+    def begin_pending_attack(self, actor_ent: Entity, target_ref: str) -> "dict | None":
+        """Stage one attack from a living enemy against the actor.
+
+        The d20 is rolled *now* so the table can see it; damage is not rolled until
+        :meth:`resolve_pending`. The pending attack lives on the target entity's data,
+        so it is part of the persisted source of truth and survives a refresh.
+        """
+        if actor_ent.data.get("pending_attack"):
+            return None
+        foe = self.campaign.entity(target_ref)
+        if foe is None or foe.kind != "enemy" or not foe.alive():
+            return None
+        if not actor_ent.alive():
+            return None
+        to_hit = int(foe.data.get("to_hit", 0) or 0)
+        rec = self.roll("1d20", actor=foe.id,
+                        purpose=f"{foe.name} attacks {actor_ent.name}")
+        natural = sum(rec.dice)
+        ac = int(actor_ent.data.get("ac", 10) or 10)
+        pending = {
+            "id": new_id("atk"),
+            "attacker": foe.id,
+            "attacker_name": foe.name,
+            "target": actor_ent.id,
+            "d20": natural,
+            "to_hit": to_hit,
+            "total": natural + to_hit,
+            "ac": ac,
+            "defence": 0,
+            "effective_ac": ac,
+            "would_hit": attack_hits(natural, to_hit, ac),
+            "used": [],
+            "damage": foe.data.get("damage"),
+            "reactions": [dict(r) for r in (actor_ent.data.get("reactions") or [])],
+        }
+        rec.outcome = "pending"
+        actor_ent.data["pending_attack"] = pending
+        self.record_event("attack_pending", {"actor": actor_ent.id, **pending})
+        self._save()
+        return pending
+
+    def react(self, actor: str, reaction_id: str) -> dict:
+        """Spend one reaction's dice cost to raise AC against the pending attack.
+
+        Each reaction may be used once per attack; the pool is the real limit.
+        """
+        ent = self._resolve(actor)
+        pending = ent.data.get("pending_attack")
+        if not pending:
+            raise NoPendingAttackError(actor)
+        reaction = next((r for r in pending.get("reactions") or []
+                         if str(r.get("id")) == str(reaction_id)), None)
+        if reaction is None:
+            raise ReactionError(f"no reaction {reaction_id!r}")
+        used = list(pending.get("used") or [])
+        if reaction_id in used:
+            raise ReactionError(f"reaction {reaction_id!r} already used this attack")
+        cost = {str(k): int(v) for k, v in (reaction.get("cost") or {}).items()}
+        pool = dict(ent.data.get("pool") or {})
+        missing = affordability_gaps(pool, cost)
+        if missing:
+            raise UnaffordableError(actor, "reaction", reaction_id, missing)
+        for attr, n in cost.items():
+            pool[attr] = pool.get(attr, 0) - n
+            if pool[attr] <= 0:
+                del pool[attr]
+        ent.data["pool"] = pool
+        used.append(reaction_id)
+        pending["used"] = used
+        pending["defence"] = int(pending.get("defence", 0)) + int(reaction.get("defence", 0) or 0)
+        pending["effective_ac"] = int(pending.get("ac", 10)) + pending["defence"]
+        pending["would_hit"] = attack_hits(pending["d20"], pending["to_hit"],
+                                           pending["effective_ac"])
+        ent.data["pending_attack"] = pending
+        self.record_event("reaction", {"actor": ent.id, "reaction": reaction_id,
+                                       "cost": cost, "defence": pending["defence"],
+                                       "effective_ac": pending["effective_ac"]})
+        self._save()
+        return pending
+
+    def resolve_pending(self, actor: str) -> dict:
+        """Commit the staged attack: hit/miss against the final AC, then damage.
+
+        The damage die is rolled only now, so a successful dodge produces no damage
+        roll at all. A natural 20 still hits and doubles damage.
+        """
+        ent = self._resolve(actor)
+        pending = ent.data.get("pending_attack")
+        if not pending:
+            raise NoPendingAttackError(actor)
+        natural = int(pending["d20"])
+        to_hit = int(pending["to_hit"])
+        ac = int(pending.get("effective_ac", pending.get("ac", 10)))
+        hit = attack_hits(natural, to_hit, ac)
+        damage = 0
+        damage_dice: list = []
+        if hit:
+            formula = pending.get("damage")
+            if formula:
+                rec = self.roll(formula, actor=pending["attacker"],
+                                purpose=f"damage: {pending['attacker_name']} -> {ent.name}")
+                damage = int(rec.total)
+                damage_dice = list(rec.dice)
+                if natural == rules.CRIT_NATURAL:
+                    damage *= 2
+            if damage:
+                self.apply_damage(ent.id, damage,
+                                  source=f"{pending['attacker_name']}'s attack")
+        result = {**pending, "hit": hit, "damage": damage,
+                  "damage_dice": damage_dice, "resolved": True}
+        ent.data.pop("pending_attack", None)
+        self.record_event("enemy_attack", {"actor": ent.id, **result})
+        self._results.append({"kind": "enemy_attack", **result})
+        self._save()
+        return result
 
     # -- HP --
     def apply_damage(self, target: str, amount: int, source: str | None = None) -> int:
@@ -280,6 +535,10 @@ class Engine:
         in the GM's context.
         """
         ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
         dice = ent.data.get("dice") or []
         pool: dict = {}
         shown: list[dict] = []
@@ -305,7 +564,7 @@ class Engine:
         return dict(pool)
 
     def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
-                    purpose: str | None = None):
+                    purpose: str | None = None, spend: dict | None = None):
         """Play a card: spend its ability's dice-cost from the actor's pool and apply
         the effect. **Validates before mutating**, so a rejected play (not in hand, no
         such ability, or unaffordable) leaves the world unchanged — the same boundary as
@@ -316,6 +575,10 @@ class Engine:
         applied only on a success (else the optional ``fail_effect``). Returns the result.
         """
         ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
         card = self._find_item(ent, item)
         if card is None:
             self._results.append({"kind": "use_ability", "actor": actor, "item": item,
@@ -326,15 +589,30 @@ class Engine:
             self._results.append({"kind": "use_ability", "actor": actor, "item": item,
                                   "rejected": True, "reason": "no such ability"})
             raise AbilityNotFoundError(actor, item, ability)
-        cost = dict(ab.get("cost") or {})
+        cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
+        # ``spend`` is the total to commit per attribute, not an extra on top.
+        # Omitted keys keep the ability's requirement. Declaring less than the
+        # requirement, or an attribute the ability does not use, is rejected
+        # before anything moves.
+        commit = dict(cost)
+        if spend:
+            declared = {str(k): int(v) for k, v in spend.items()}
+            short = [k for k, need in cost.items() if int(declared.get(k, need)) < int(need)]
+            extra_keys = [k for k in declared if k not in cost]
+            if short or extra_keys:
+                self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                                      "rejected": True, "reason": "below requirement",
+                                      "missing": short or extra_keys})
+                raise UnaffordableError(actor, item, ability, short or extra_keys)
+            commit = {k: int(declared.get(k, need)) for k, need in cost.items()}
         pool = dict(ent.data.get("pool") or {})
-        missing = affordability_gaps(pool, cost)
+        missing = affordability_gaps(pool, commit)
         if missing:
             self._results.append({"kind": "use_ability", "actor": actor, "item": item,
                                   "rejected": True, "reason": "unaffordable", "missing": missing})
             raise UnaffordableError(actor, item, ability, missing)
         # Commit the cost: the dice are spent whether the attempt succeeds or not.
-        for attr, n in cost.items():
+        for attr, n in commit.items():
             pool[attr] = pool.get(attr, 0) - n
             if pool[attr] <= 0:
                 del pool[attr]
@@ -347,34 +625,53 @@ class Engine:
         # already committed above, so the gate only decides *which* effect lands; the
         # cost is paid whichever way it comes down.
         check = ab.get("check")
+        force = 0
         if check:
-            gate = self._build_gate(ent, target, check, cost)
+            check_attr = str(check.get("ability") or "")
+            force = int(commit.get(check_attr, 0)) if check_attr else 0
+            excess_pts = max(0, force - int(cost.get(check_attr, 0)))
+            bonus = min(EXCESS_CAP, excess_pts)
+            gate = self._build_gate(ent, target, check, cost, excess=bonus)
             rec = self.roll("1d20", actor=actor, purpose=purpose or f"{item}: {ability} gate")
             natural = sum(rec.dice)
             res = gate.resolve(natural)
-            result = res.outcome  # "success" | "partial" | "fail"
+            result = res.outcome  # "crit" | "success" | "partial" | "fail"
             effect = self._effect_for(ab, result)
+            if result == "crit" and "damage" in effect:
+                effect["damage"] = int(effect["damage"]) + force
             breakdown = gate.breakdown(natural)
+            breakdown["force"] = force
             rec.outcome = result
         else:
             result = "done"
             effect = dict(ab.get("effect") or {})
             breakdown = None
         applied = self._apply_effect(ent, target, effect)
-        payload = {"actor": ent.id, "item": item, "ability": ability, "cost": cost,
+        # If the player just struck a living enemy, stage its answer. The d20 is
+        # visible immediately; the player can spend leftover dice on a reaction
+        # before resolve_pending rolls damage.
+        pending = None
+        if target and any("damage" in (ab.get(k) or {}) for k in
+                          ("effect", "partial_effect", "fail_effect")):
+            pending = self.begin_pending_attack(ent, target)
+        payload = {"actor": ent.id, "item": item, "ability": ability, "cost": commit,
                    "result": result, "effect": effect, "target": target}
         if breakdown is not None:
             payload["gate"] = breakdown
+        if pending:
+            payload["pending_attack"] = pending
         self.record_event("ability_used", payload)
-        self._results.append(
-            {"kind": "use_ability", "actor": actor, "item": item, "ability": ability,
-             "cost": cost, "result": result, "target": target,
-             **({"gate": breakdown} if breakdown else {}), **applied})
+        out = {"kind": "use_ability", "actor": actor, "item": item, "ability": ability,
+               "cost": commit, "result": result, "target": target,
+               **({"gate": breakdown} if breakdown else {}), **applied}
+        if pending:
+            out["pending_attack"] = pending
+        self._results.append(out)
         self._save()
-        return self._results[-1]
+        return out
 
     # -- the situational gate (decision D-013 / open question O-019) --
-    def _build_gate(self, actor_ent, target_ref, check, cost) -> "Gate":
+    def _build_gate(self, actor_ent, target_ref, check, cost, excess: int = 0) -> "Gate":
         """Assemble the situational gate for a checked ability.
 
         The DC is *derived*: ``base + environment + target - choice`` (a per-point
@@ -408,14 +705,14 @@ class Engine:
         spent = int(cost.get(ability, 0)) if ability else 0
         return Gate(base=base, ability=ability, tag=tag, environment=env,
                     target=target_tbl, choice=choice, per_point=per_point,
-                    proficiency=prof, partial=partial, spent=spent)
+                    proficiency=prof, partial=partial, spent=spent, excess=int(excess))
 
     @staticmethod
     def _effect_for(ab: dict, result: str) -> dict:
         """Which effect a gate outcome fires: success -> effect, partial ->
         partial_effect (or nothing), fail -> fail_effect (or nothing). The dice are
         committed either way, so even a miss *costs* the spend."""
-        if result == "success":
+        if result in ("success", "crit"):
             return dict(ab.get("effect") or {})
         if result == "partial":
             return dict(ab.get("partial_effect") or {})
@@ -459,8 +756,347 @@ class Engine:
     # -- inventory --
     def add_item(self, who: str, item) -> None:
         ent = self._resolve(who)
-        ent.data.setdefault("inventory", []).append(item)
+        card = item
+        if isinstance(item, str):
+            world = self._world_item(item)
+            if world is not None:
+                card = {
+                    "id": world.id,
+                    "name": world.name,
+                    "kind": world.data.get("kind"),
+                    "effect": world.data.get("effect"),
+                    "abilities": list(world.data.get("abilities") or []),
+                }
+        ent.data.setdefault("inventory", []).append(card)
         self.record_event("item_granted", {"entity": ent.id, "item": item})
+
+    def _world_item(self, item: str):
+        """An object entity matching ``item`` by id or name, or None."""
+        key = str(item or "").strip().lower()
+        if not key:
+            return None
+        for ent in self.campaign.entities.values():
+            if ent.kind != "object":
+                continue
+            if ent.id.lower() == key or ent.name.lower() == key:
+                return ent
+        return None
+
+    def _scene(self, ent: Entity) -> dict:
+        """The player's knowledge of the current scene. Missing means 'just arrived'."""
+        scene = ent.data.get("scene")
+        if not isinstance(scene, dict):
+            scene = {}
+            ent.data["scene"] = scene
+        scene.setdefault("revealed", [])
+        scene.setdefault("captain", "here")
+        scene.setdefault("threat", False)
+        return scene
+
+    def _here_objects(self) -> list:
+        here = self.campaign.current_location
+        return [e for e in self.campaign.entities.values()
+                if e.kind == "object" and e.data.get("at") == here]
+
+    def _here_features(self) -> list:
+        here = self.campaign.entities.get(self.campaign.current_location)
+        if here is None:
+            return []
+        return [f for f in (here.data.get("features") or []) if isinstance(f, dict)]
+
+    def look(self, actor: str = "pc") -> dict:
+        """Spend one Vision and roll to make out the place.
+
+        A failure reveals nothing. A partial reveals the nearest place, and only
+        what is sitting in the open there. A success reveals the places. It does
+        not empty every tucked item into the player's hands.
+        """
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        scene = self._scene(ent)
+        if scene.get("captain") == "escaped":
+            raise EngineError("the boat has already left the dock")
+        pool = dict(ent.data.get("pool") or {})
+        if int(pool.get("Vision", 0) or 0) < 1:
+            raise UnaffordableError(actor, "the dock", "look", ["Vision"])
+        pool["Vision"] = int(pool["Vision"]) - 1
+        if pool["Vision"] <= 0:
+            del pool["Vision"]
+        ent.data["pool"] = pool
+        check = {"ability": "Vision", "dc": 12, "tag": "perception", "partial": 3}
+        gate = self._build_gate(ent, None, check, {"Vision": 1})
+        rec = self.roll("1d20", actor=actor, purpose="look into the fog")
+        natural = sum(rec.dice)
+        res = gate.resolve(natural)
+        rec.outcome = res.outcome
+        revealed = [str(i) for i in (scene.get("revealed") or [])]
+        seen = [str(i) for i in (scene.get("features") or [])]
+        unseen = [f for f in self._here_features() if f.get("id") not in seen]
+        if res.outcome in ("success", "crit"):
+            found_places = unseen
+        elif res.outcome == "partial":
+            found_places = unseen[:1]
+        else:
+            found_places = []
+        for f in found_places:
+            seen.append(str(f.get("id")))
+        scene["features"] = seen
+        found = []
+        for e in self._here_objects():
+            if e.data.get("tucked") or e.id in revealed:
+                continue
+            if e.data.get("feature") in seen:
+                revealed.append(e.id)
+                found.append(e)
+        scene["revealed"] = revealed
+        still = [f for f in self._here_features() if f.get("id") not in seen]
+        scene["look"] = res.outcome
+        if res.outcome == "fail" and not seen:
+            scene["sight"] = "none"
+        elif still:
+            scene["sight"] = "partial"
+        else:
+            scene["sight"] = "all"
+        if res.outcome == "fail":
+            note = "Failure. The fog stays shut. You cannot make out what is here."
+        elif not found_places:
+            note = "You see nothing you had not already made out."
+        elif res.outcome == "partial":
+            named = found_places[0].get("name") or "something"
+            note = f"Partial. You can just make out: {named}. The rest stays hidden."
+        else:
+            names = [f.get("name") for f in self._here_features() if f.get("id") in seen]
+            note = ("Success. You can see: " + ", ".join(names)
+                    + ". Only what is out in the open is within reach.")
+        self.record_fact("character", note, [ent.id])
+        breakdown = gate.breakdown(natural)
+        payload = {"actor": ent.id, "result": res.outcome, "note": note,
+                   "found": [e.id for e in found], "revealed": list(revealed),
+                   "places": list(seen), "gate": breakdown}
+        self.record_event("look", payload)
+        out = {"kind": "look", **payload}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def examine(self, actor: str = "pc", feature: str = "") -> dict:
+        """Look at one place the player can already see.
+
+        This does not spend Vision and does not reveal the rest of the dock.
+        A tucked item comes out only for the place being searched.
+        """
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        scene = self._scene(ent)
+        key = str(feature or "").strip().lower()
+        places = self._here_features()
+        match = None
+        for f in places:
+            fid = str(f.get("id") or "").lower()
+            name = str(f.get("name") or "").lower()
+            words = [str(w).lower() for w in (f.get("words") or [])]
+            if key and key in (fid, name, *words):
+                match = f
+                break
+        if match is None:
+            raise EngineError("there is no such place")
+        seen = {str(i) for i in (scene.get("features") or [])}
+        if match.get("id") not in seen:
+            raise EngineError("you have not made that out")
+        examined = [str(i) for i in (scene.get("examined") or [])]
+        revealed = [str(i) for i in (scene.get("revealed") or [])]
+        found = []
+        if match.get("id") not in examined:
+            examined.append(str(match.get("id")))
+            for e in self._here_objects():
+                if e.data.get("feature") != match.get("id") or not e.data.get("tucked"):
+                    continue
+                if e.id in revealed:
+                    continue
+                revealed.append(e.id)
+                found.append(e)
+        scene["examined"] = examined
+        scene["revealed"] = revealed
+        if found:
+            named = ", ".join(e.name for e in found)
+            note = f"You look closer at {match.get('name')} and find {named}."
+        else:
+            note = f"Nothing else is at {match.get('name')}."
+        self.record_fact("character", note, [ent.id])
+        payload = {"actor": ent.id, "feature": match.get("id"), "note": note,
+                   "found": [e.id for e in found], "revealed": list(revealed)}
+        self.record_event("examine", payload)
+        out = {"kind": "examine", **payload}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def talk(self, actor: str = "pc", topic: str = "ask") -> dict:
+        """Speak with the captain before anything in the fog becomes a fight.
+
+        ``ask`` costs nothing and reveals no objects. ``plea`` is a Resolve
+        check: success leaves on his boat, failure means he casts off without
+        you and the threat in the fog becomes apparent. ``stay`` is the choice
+        to remain; he leaves, and the threat wakes. There is no fight while he
+        is still at the tiller.
+        """
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        scene = self._scene(ent)
+        if scene.get("captain") == "escaped":
+            raise EngineError("the captain has already taken you off the dock")
+        if scene.get("captain") == "left":
+            raise EngineError("the captain has already cast off")
+        captain = self.campaign.entity("the-captain")
+        lines = (captain.data.get("lines") if captain is not None else None) or {}
+        topic = str(topic or "").strip().lower()
+        gate = None
+        if topic == "ask":
+            text = lines.get("ask") or (
+                "He will not meet your eye. The fog is not weather, he says. "
+                "He brought you in. He will not stay to see what it hides.")
+        elif topic == "stay":
+            text = lines.get("stay") or (
+                "You tell him to go. He does not argue. The boat pulls away, "
+                "and the dock is quiet until it is not.")
+            scene["captain"] = "left"
+            scene["threat"] = True
+        elif topic == "plea":
+            dc = int(lines.get("plea_dc", 12) or 12)
+            check = {"ability": "Resolve", "dc": dc, "tag": "persuade"}
+            built = self._build_gate(ent, None, check, {})
+            rec = self.roll("1d20", actor=actor, purpose="ask the captain to take you back")
+            natural = sum(rec.dice)
+            res = built.resolve(natural)
+            rec.outcome = res.outcome
+            gate = built.breakdown(natural)
+            if res.outcome in ("success", "crit"):
+                text = lines.get("plea_success") or (
+                    "He nods once and casts off. The dock shrinks into the mist. "
+                    "You do not see what was waiting in it.")
+                scene["captain"] = "escaped"
+            else:
+                text = lines.get("plea_fail") or (
+                    "He shakes his head and pushes off without you. The fog closes "
+                    "over the gap, and something in it moves.")
+                scene["captain"] = "left"
+                scene["threat"] = True
+        else:
+            raise EngineError(f"no such conversation: {topic!r}")
+        self.record_fact("character", text, [ent.id])
+        payload = {"actor": ent.id, "topic": topic, "text": text,
+                   "captain": scene.get("captain"), "threat": bool(scene.get("threat"))}
+        if gate is not None:
+            payload["gate"] = gate
+        self.record_event("talk", payload)
+        out = {"kind": "talk", **payload}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def depart(self, actor: str = "pc") -> dict:
+        """The captain agrees, in his own words, to take the player off the dock."""
+        ent = self._resolve(actor)
+        scene = self._scene(ent)
+        if scene.get("captain") != "here":
+            raise EngineError("the captain is no longer at the tiller")
+        scene["captain"] = "escaped"
+        self.record_event("depart", {"actor": ent.id})
+        out = {"kind": "depart", "actor": ent.id, "captain": "escaped"}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def remain(self, actor: str = "pc") -> dict:
+        """The player is left on the dock. Only then does the fog produce a threat."""
+        ent = self._resolve(actor)
+        scene = self._scene(ent)
+        if scene.get("captain") == "escaped":
+            raise EngineError("the boat has already left")
+        scene["captain"] = "left"
+        scene["threat"] = True
+        self.record_event("remain", {"actor": ent.id})
+        out = {"kind": "remain", "actor": ent.id, "captain": "left", "threat": True}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def take(self, actor: str, item: str) -> dict:
+        """Pick up an object that is lying in the actor's current location.
+
+        Rejected, with the world unchanged, when it is not here or already held.
+        The card that lands in hand carries the object's abilities.
+        """
+        ent = self._resolve(actor)
+        if self._find_item(ent, item) is not None:
+            self._results.append({"kind": "take", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "already held"})
+            raise NotHereError(item)
+        world = self._world_item(item)
+        here = self.campaign.current_location
+        if world is None or world.data.get("at") != here:
+            self._results.append({"kind": "take", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "not here"})
+            raise NotHereError(item)
+        noticed = {str(i) for i in (self._scene(ent).get("revealed") or [])}
+        if world.data.get("tucked") and world.id not in noticed:
+            self._results.append({"kind": "take", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "not seen"})
+            raise NotHereError(item)
+        card = {
+            "id": world.id,
+            "name": world.name,
+            "kind": world.data.get("kind"),
+            "effect": world.data.get("effect"),
+            "abilities": list(world.data.get("abilities") or []),
+        }
+        ent.data.setdefault("inventory", []).append(card)
+        world.data["at"] = None
+        world.data["held_by"] = ent.id
+        self.record_event("take", {"actor": ent.id, "item": world.id})
+        self._results.append({"kind": "take", "actor": actor, "item": world.id,
+                              "name": world.name, "rejected": False})
+        self._save()
+        return card
+
+    def set_dice(self, actor: str, dice: list) -> dict:
+        """Forge the actor's dice. Invalid builds change nothing.
+
+        The stored proficiency table is recomputed from the new faces. The
+        round pool is cleared because it was rolled from the previous faces.
+        """
+        issues = validate_character_dice(dice)
+        if issues:
+            raise EngineError("; ".join(issues))
+        ent = self._resolve(actor)
+        built = []
+        for spec in dice:
+            die = Die(id=str(spec.get("id") or "die"), faces=spec.get("faces") or [])
+            built.append(die.to_dict())
+        ent.data["dice"] = built
+        ent.data["proficiency"] = proficiency_from_dice(built)
+        ent.data["dice_chosen"] = True
+        ent.data["pool"] = {}
+        self.record_event("dice_forged", {"actor": ent.id, "dice": built,
+                                          "proficiency": ent.data["proficiency"]})
+        self._results.append({"kind": "dice_forged", "actor": actor})
+        self._save()
+        return {"dice": built, "proficiency": dict(ent.data["proficiency"])}
+
+    def accept_dice(self, actor: str) -> dict:
+        """Keep the scenario's example dice and mark character creation done."""
+        ent = self._resolve(actor)
+        if not ent.data.get("dice"):
+            raise EngineError(f"{actor!r} has no dice to keep")
+        ent.data["proficiency"] = proficiency_from_dice(ent.data["dice"])
+        ent.data["dice_chosen"] = True
+        self.record_event("dice_kept", {"actor": ent.id})
+        self._results.append({"kind": "dice_kept", "actor": actor})
+        self._save()
+        return {"proficiency": dict(ent.data["proficiency"])}
 
     def transfer_item(self, frm: str, to: str, item: str) -> bool:
         """Move an item between entities. **Checks possession first** — the

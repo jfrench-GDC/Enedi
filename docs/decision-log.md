@@ -209,6 +209,16 @@ see `docs/open-questions.md` O-007 for the staffing question.
   privacy.
 - **Links:** D-010 (commit button), D-013 (dicebound), O-014 (remote play), O-017/O-018/O-019
 
+### D-015 — The enemy answers, and the phone can spend dice to meet it
+- **Status:** accepted (built, previously unlogged)
+- **Decision:** A card ability that damages a living enemy stages **one** counterattack as a pending blow. The enemy's d20 is rolled and shown immediately; damage is rolled only when the player resolves it. Until then the player may spend leftover pool on Block, Dodge, or cover, each raising AC against that one blow. A killing blow provokes nothing.
+- **Links:** D-013, D-014
+
+### D-016 — Faces are the stats; the d20 is the moment
+- **Status:** accepted
+- **Decision:** Die-face attributes are **Brawn, Finesse, Vision, Resolve**. **Sanity is mind-health** beside HP (body), not a face. Level 1 is **10 points** across the two dice; those face totals **are** the four stats. Proficiency is **derived**, `min(3, points // 2)`, and stored so it can be overridden after load. Spending less than an ability's cost is rejected. Points spent **above** the check's requirement add +1 to the d20 per point, **capped at +3**, and are still spent. Resistance **shifts the DC** (hit and partial thresholds). It does not reduce damage. A natural 20, or a modified total ≥ 20, is a **crit**: the listed damage plus the **force** (points of the check attribute actually committed). The phone starts at character creation; the Dock's knife, crowbar, and lantern are on the scene, not in hand. The phone animates the server's dice, including the d20 — the client does not choose the number.
+- **Links:** O-017, O-019, D-013, D-014, D-015
+
 ---
 
 ## Open / unresolved (tracked in `open-questions.md`)

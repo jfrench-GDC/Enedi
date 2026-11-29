@@ -3,312 +3,423 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#12100e">
+<meta name="theme-color" content="#16130f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>DungeonMaster</title>
+<title>DungeonMaster — controller</title>
 <style>
   :root {
-    --bg: #12100e;
-    --panel: #1c1916;
-    --panel-2: #0e0c0a;
-    --line: #332d27;
-    --ink: #ece4d6;
-    --muted: #a89b88;
-    --accent: #d9a441;
-    --accent-ink: #1a1206;
-    --good: #8fd39a;
-    --warn: #e0bd6a;
-    --bad: #e08b80;
+    --bg: #16130f;
+    --bg-2: #221c16;
+    --cream: #f4ecdd;
+    --cream-2: #e7dcc8;
+    --ink: #241c14;
+    --ink-soft: #5c5146;
+    --gold: #e0a33a;
+    --gold-ink: #2a1c08;
+    --line: rgba(36, 28, 20, .12);
+    --danger: #8d342c;
+    --good: #2f6a45;
     --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --serif: ui-serif, Georgia, "Times New Roman", serif;
+    --serif: ui-serif, Georgia, "Iowan Old Style", "Palatino Linotype", serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; }
   body {
-    background: var(--bg);
-    color: var(--ink);
-    font: 16px/1.45 var(--serif);
-    height: 100dvh;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    background:
+      radial-gradient(120% 50% at 50% -10%, #3a2c1c 0%, transparent 55%),
+      var(--bg);
+    color: var(--cream);
+    font: 17px/1.45 var(--serif);
+    height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
   }
-  button, select, textarea, summary, .badge, .chip, .label, .meta, .gate, .error, .thinking {
-    font-family: var(--sans);
-  }
-  header {
+  button, textarea, .kicker, .nav, .cost, .pill { font-family: var(--sans); }
+  button { border: 0; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  header.top {
     flex: 0 0 auto;
-    padding: calc(10px + env(safe-area-inset-top)) 16px 9px;
-    border-bottom: 1px solid var(--line);
-    background: rgba(18, 16, 14, .96);
+    display: flex; align-items: center; gap: 12px;
+    padding: calc(10px + env(safe-area-inset-top)) 18px 8px;
   }
-  .title-row { display: flex; align-items: baseline; gap: 8px; }
-  h1 { font-size: 1.05rem; margin: 0; letter-spacing: .01em; font-weight: 650; }
-  .badge {
-    margin-left: auto;
-    font-size: .62rem;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 2px 7px;
-    white-space: nowrap;
+  .place { min-width: 0; }
+  .place .where {
+    font: 650 .68rem var(--sans); letter-spacing: .14em; text-transform: uppercase;
+    color: var(--gold);
   }
-  .sub { color: var(--muted); font-size: .8rem; margin-top: 2px; }
-  #status {
-    flex: 0 0 auto;
-    padding: 9px 14px 10px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
+  .place h1 {
+    margin: 1px 0 0; font-size: 1.15rem; font-weight: 650; letter-spacing: -.01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .stat-row { display: flex; gap: 16px; align-items: center; }
-  .stat { display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .label {
-    font-size: .62rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+  .speak {
+    margin-left: auto; flex: 0 0 auto;
+    background: transparent; color: var(--cream);
+    border: 1px solid rgba(244, 236, 221, .28);
+    border-radius: 999px; padding: 8px 14px; min-height: 40px;
+    font-size: .82rem; font-weight: 650;
   }
-  .num { font: 600 .86rem var(--sans); white-space: nowrap; }
-  .bar {
-    width: 84px; height: 7px; border-radius: 99px; background: #2a241f;
-    overflow: hidden; border: 1px solid #3a322b;
+
+  main { flex: 1 1 auto; min-height: 0; position: relative; }
+  .panel {
+    position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch;
+    padding: 6px 16px 18px; display: none; flex-direction: column; gap: 14px;
   }
-  .bar > i { display: block; height: 100%; background: var(--bad); border-radius: 99px; }
-  .pool-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-  .chip {
-    display: inline-flex; align-items: center; gap: 5px;
-    border: 1px solid var(--line); background: var(--panel-2);
-    border-radius: 999px; padding: 3px 8px;
-    font-size: .74rem; color: var(--ink); white-space: nowrap;
+  .panel.active { display: flex; }
+  #hand { display: flex; flex-direction: column; min-height: 100%; gap: 16px; }
+  .stage { margin-top: auto; display: flex; flex-direction: column; gap: 12px; }
+
+  .beat {
+    background: rgba(244, 236, 221, .06);
+    border: 1px solid rgba(244, 236, 221, .1);
+    border-radius: 16px; padding: 14px 16px 12px;
+    color: #efe6d6;
   }
-  .chip b { color: var(--accent); font-size: .8rem; }
-  .chip.zero { opacity: .42; }
-  .chip.zero b { color: var(--muted); }
-  .spacer { flex: 1; }
-  button {
-    border: 1px solid var(--line);
-    background: var(--panel-2);
+  .beat .who {
+    font: 650 .66rem var(--sans); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--gold); margin-bottom: 6px;
+  }
+  .beat p { margin: 0; font-size: 1.05rem; line-height: 1.45; }
+  .beat p + p { margin-top: 0.85em; }
+
+  .call {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 14px; padding: 12px 8px 28px;
+  }
+  .call p { margin: 0; color: #cbbba6; max-width: 16rem; }
+
+  button.xl {
+    width: min(100%, 280px); min-height: 64px; border-radius: 18px;
+    background: var(--gold); color: var(--gold-ink);
+    font-size: 1.15rem; font-weight: 750; letter-spacing: .02em;
+    box-shadow: 0 10px 24px rgba(0,0,0,.35);
+  }
+  button.quiet {
+    background: transparent; color: #cbbba6;
+    font-size: .8rem; font-weight: 650; text-decoration: underline;
+    min-height: 36px; padding: 4px 8px;
+  }
+
+  .dice { display: flex; gap: 12px; justify-content: center; }
+  .die {
+    width: 104px; height: 118px; border-radius: 18px;
+    background:
+      radial-gradient(circle at 30% 20%, rgba(255,255,255,.45), transparent 42%),
+      linear-gradient(160deg, #f7f1e6, #d9c7a8);
     color: var(--ink);
-    border-radius: 9px;
-    padding: 9px 13px;
-    font-size: .84rem;
-    font-weight: 600;
-    min-height: 40px;
-    cursor: pointer;
+    box-shadow: 0 12px 20px rgba(0,0,0,.35);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    position: relative;
   }
-  button:disabled { opacity: .38; cursor: default; }
-  button.primary {
-    background: var(--accent); border-color: #b8862f; color: var(--accent-ink);
-    min-height: 48px; padding: 0 18px; font-size: .9rem;
+  .die .die-id {
+    position: absolute; top: 8px; left: 0; right: 0; text-align: center;
+    font: 700 .58rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #8a7360;
   }
-  button.secondary { border-color: #4a3d2c; color: var(--accent); }
-  main {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding: 12px 14px 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+  .die .face { font: 700 1.2rem var(--sans); margin-top: 12px; }
+  .die.blank .face { color: #a89884; }
+  .die.rolling { animation: tumble .9s cubic-bezier(.2,.7,.2,1); }
+  @keyframes tumble {
+    0% { transform: rotate(-18deg) translateY(-18px); }
+    60% { transform: rotate(8deg) translateY(4px); }
+    100% { transform: none; }
   }
-  #transcript { margin-top: auto; }
-  .entry { max-width: 100%; }
-  .entry .who {
-    font: 600 .62rem var(--sans); letter-spacing: .1em; text-transform: uppercase;
-    color: var(--muted); margin-bottom: 2px;
+  .pips { display: flex; gap: 8px; justify-content: center; }
+  .pip {
+    background: rgba(244, 236, 221, .08); border-radius: 999px;
+    padding: 6px 10px; font: 700 .72rem var(--sans); color: #cbbba6;
   }
-  .entry .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .entry.gm { padding: 1px 0 2px; }
-  .entry.player {
-    align-self: flex-end;
-    max-width: 88%;
-    background: #22303a;
-    border: 1px solid #33475a;
-    border-radius: 12px 12px 4px 12px;
-    padding: 7px 10px;
+  .pip.on { background: var(--cream); color: var(--ink); }
+
+  .hand { display: flex; flex-direction: column; gap: 12px; }
+  .seen { display: flex; flex-direction: column; gap: 10px; }
+  .seen .who {
+    font: 650 .66rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--gold);
   }
-  .entry.player .who { color: #9fc3dd; }
-  .entry.system {
-    border-left: 2px solid var(--line);
-    padding: 2px 0 2px 9px;
-    color: var(--muted);
-    font: .76rem/1.4 var(--sans);
+  .skill {
+    width: 100%; text-align: left; color: var(--ink);
+    background: var(--cream); border-radius: 18px; padding: 16px 16px 14px;
+    box-shadow: 0 10px 18px rgba(0,0,0,.28);
+    display: flex; flex-direction: column; gap: 6px; min-height: 0;
   }
-  .gate {
-    margin-top: 5px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 6px 8px;
-    background: var(--panel-2);
-    font-size: .74rem;
-    color: var(--ink);
+  .skill:active:not(:disabled) { transform: translateY(1px); }
+  .skill.ghost { background: transparent; color: var(--cream); box-shadow: none;
+    border: 1px dashed rgba(244, 236, 221, .28); }
+  .skill-kicker {
+    font: 700 .62rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #8a7360;
   }
-  .gate.success { border-color: #2f5c36; }
-  .gate.partial { border-color: #6b5420; }
-  .gate.fail { border-color: #6b2f2a; }
-  .gate-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .gate-mods { color: var(--muted); margin-top: 3px; font-size: .7rem; }
-  .pill {
-    display: inline-block; border-radius: 999px; padding: 1px 7px;
-    font: 700 .58rem var(--sans); letter-spacing: .07em; text-transform: uppercase;
+  .skill.ghost .skill-kicker { color: var(--gold); }
+  .skill-name { font: 650 1.15rem var(--serif); letter-spacing: -.01em; }
+  .skill-body { font: .92rem var(--serif); color: var(--ink-soft); }
+  .skill.ghost .skill-body { color: #cbbba6; }
+  .skill-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cost {
+    background: #2a2118; color: var(--cream); border-radius: 999px;
+    padding: 3px 8px; font-size: .72rem; font-weight: 700;
   }
-  .pill.success { background: #1f3a24; color: var(--good); }
-  .pill.partial { background: #3d3318; color: var(--warn); }
-  .pill.fail { background: #3a1f1c; color: var(--bad); }
+  .skill .hint { font: 600 .75rem var(--sans); color: var(--danger); }
+
+  .hero-name { font-size: 1.7rem; margin: 8px 0 4px; letter-spacing: -.02em; }
+  .track { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: center; margin-top: 12px; }
+  .track span { font: 700 .68rem var(--sans); letter-spacing: .1em; text-transform: uppercase; color: #cbbba6; }
+  .track b { font: 700 1.1rem var(--sans); }
+  .bar { height: 12px; border-radius: 99px; background: #2c261f; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--danger); border-radius: 99px; }
+  .bar.mind > i { background: #3d6f9a; }
+  .stats {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px;
+  }
+  .stat {
+    background: rgba(244, 236, 221, .06); border-radius: 16px; padding: 14px 14px 12px;
+  }
+  .stat .k { font: 700 .66rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #cbbba6; }
+  .stat .v { font: 650 1.6rem var(--sans); margin-top: 2px; }
+  .stat .v em { font-style: normal; color: var(--gold); font-size: .9rem; margin-left: 4px; }
+  .pack-card {
+    background: var(--cream); color: var(--ink); border-radius: 18px; padding: 16px;
+    box-shadow: 0 8px 16px rgba(0,0,0,.25);
+  }
+  .pack-card .k { font: 700 .62rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #8a7360; }
+  .pack-card .n { font: 650 1.15rem var(--serif); margin-top: 2px; }
+  .empty-state { margin: auto; text-align: center; color: #cbbba6; padding: 24px 12px; }
+  .empty-state b { display: block; color: var(--cream); font-size: 1.2rem; margin-bottom: 6px; }
+
+  nav.dock {
+    flex: 0 0 auto; display: flex; gap: 8px;
+    padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
+  }
+  .tab {
+    flex: 1; min-height: 52px; border-radius: 16px;
+    background: rgba(244, 236, 221, .06); color: #cbbba6;
+    font-size: .78rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase;
+    position: relative;
+  }
+  .tab.active { background: var(--cream); color: var(--ink); }
+  .tab .dot {
+    position: absolute; top: 8px; right: 18%; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--danger);
+  }
+
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 50; display: none; }
+  .scrim.open { display: block; }
   .sheet {
-    flex: 0 0 auto;
-    border-top: 1px solid var(--line);
-    background: var(--panel);
-    max-height: 38vh;
-    overflow-y: auto;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 51;
+    background: var(--cream); color: var(--ink);
+    border-radius: 22px 22px 0 0; padding: 18px 18px calc(16px + env(safe-area-inset-bottom));
+    display: none; flex-direction: column; gap: 12px;
+    box-shadow: 0 -16px 40px rgba(0,0,0,.45);
   }
-  .sheet > summary {
-    list-style: none;
-    cursor: pointer;
-    padding: 9px 14px;
-    font-size: .72rem;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .sheet.open { display: flex; }
+  .sheet .ct { font: 650 1.2rem var(--serif); }
+  .sheet textarea {
+    width: 100%; resize: none; min-height: 88px;
+    background: #fffaf2; color: var(--ink); border: 1px solid rgba(36,28,20,.15);
+    border-radius: 14px; padding: 12px; font: 17px/1.35 var(--serif);
   }
-  .sheet > summary::-webkit-details-marker { display: none; }
-  .sheet > summary::after { content: "▾"; margin-left: auto; color: var(--muted); }
-  .sheet[open] > summary::after { content: "▴"; }
-  .sheet-body { padding: 0 14px 12px; display: flex; flex-direction: column; gap: 8px; }
-  .target-row { display: flex; align-items: center; gap: 8px; }
-  .target-row label {
-    font: 600 .62rem var(--sans); letter-spacing: .1em; text-transform: uppercase;
-    color: var(--muted); white-space: nowrap;
+  .sheet textarea:focus { outline: 2px solid var(--gold); }
+  .sheet-actions { display: flex; gap: 8px; }
+  .sheet-actions button { flex: 1; min-height: 52px; border-radius: 14px; font-weight: 750; font-size: .95rem; }
+  button.primary { background: var(--gold); color: var(--gold-ink); }
+  button.secondary { background: transparent; color: var(--ink); border: 1px solid rgba(36,28,20,.2); }
+  .tier { display: flex; gap: 10px; align-items: baseline; font: .9rem var(--sans); }
+  .tier .tk { color: var(--ink-soft); min-width: 78px; }
+  .note { color: var(--ink-soft); font: .8rem/1.4 var(--sans); }
+  .sheet .note { color: var(--ink-soft); }
+
+  .oncoming { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .oncoming .who { font: 650 1.15rem var(--serif); }
+  .verdict { font: 800 .8rem var(--sans); letter-spacing: .14em; }
+  .verdict.hit { color: #e7a29b; }
+  .verdict.dodge { color: #b7d7b4; }
+  .d20 {
+    width: 132px; height: 132px; margin: 8px auto;
+    background: radial-gradient(circle at 35% 30%, #f6d48a, #c4922e 48%, #6d4c14);
+    clip-path: polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+    display: flex; align-items: center; justify-content: center;
+    font: 750 2.8rem var(--sans); color: #1a1206;
+    filter: drop-shadow(0 12px 16px rgba(0,0,0,.45));
   }
-  select {
-    flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid var(--line);
-    background: var(--panel-2); color: var(--ink); padding: 0 8px; font-size: .84rem;
+  .d20.rolling { animation: tumble .85s cubic-bezier(.2,.7,.2,1); }
+  .d20.settled { animation: settle .25s ease-out; }
+  @keyframes settle { from { transform: scale(1.08); } to { transform: none; } }
+
+  .gate {
+    margin-top: 8px; border-radius: 12px; padding: 8px 10px;
+    background: rgba(255,255,255,.35); font: .78rem var(--sans); text-align: left; color: var(--ink);
   }
-  .cards { display: flex; flex-direction: column; gap: 8px; }
-  .card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel-2); }
-  .card-head {
-    display: flex; align-items: baseline; gap: 8px;
-    padding: 7px 10px 6px;
-  }
-  .card-name { font: 650 .86rem var(--sans); }
-  .card-kind {
-    margin-left: auto; color: var(--muted); font: .6rem var(--sans);
-    letter-spacing: .08em; text-transform: uppercase;
-  }
-  .ability {
-    width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line);
-    border-radius: 0; background: transparent; padding: 8px 10px;
-    display: flex; flex-direction: column; gap: 3px; min-height: 0;
-  }
-  .ability:active:not(:disabled) { background: #241f1a; }
-  .ab-name { font: 650 .82rem var(--sans); }
-  .ab-meta { display: flex; flex-wrap: wrap; gap: 5px; font-size: .68rem; color: var(--muted); }
-  .cost { border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; color: var(--ink); }
-  .check { color: var(--accent); }
-  .gaps { color: var(--bad); }
-  .empty { color: var(--muted); font: .8rem var(--sans); padding: 4px 0; }
-  .obj-list, .fact-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
-  .obj-list li, .fact-list li { font-size: .82rem; }
-  .obj-status {
-    font: 600 .58rem var(--sans); letter-spacing: .06em; text-transform: uppercase;
-    color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px;
-  }
-  .obj-status.complete { color: var(--good); border-color: #2f5c36; }
-  .fact-list li { color: var(--muted); font-size: .78rem; }
-  .fact-list li::before { content: "· "; color: var(--accent); }
-  footer {
-    flex: 0 0 auto;
-    border-top: 1px solid var(--line);
-    background: var(--panel);
-    padding: 9px 14px calc(9px + env(safe-area-inset-bottom));
-  }
-  .composer { display: flex; gap: 8px; align-items: flex-end; }
-  textarea {
-    flex: 1; resize: none; min-height: 48px; max-height: 110px;
-    background: var(--panel-2); color: var(--ink);
-    border: 1px solid var(--line); border-radius: 10px;
-    padding: 11px 12px; font-size: 16px; line-height: 1.3;
-  }
-  textarea:focus { outline: 1px solid #6b5420; }
-  .footer-row {
-    display: flex; align-items: center; gap: 10px; margin-top: 6px;
-    color: var(--muted); font: .64rem var(--sans);
-  }
-  .footer-row .meta { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .link {
-    border: 0; background: transparent; color: var(--muted); padding: 2px 0;
-    min-height: 0; font: .64rem var(--sans); text-decoration: underline;
-  }
-  .thinking { color: var(--muted); font: .74rem var(--sans); margin-bottom: 6px; }
-  .dots::after { content: ""; animation: dots 1.2s steps(4, end) infinite; }
-  @keyframes dots {
-    0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; }
+  .pill { display: inline-block; border-radius: 999px; padding: 2px 8px; margin-right: 6px;
+    font: 800 .6rem var(--sans); letter-spacing: .08em; text-transform: uppercase; background: #2a2118; color: var(--cream); }
+
+  .thinkpill {
+    position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%);
+    background: var(--cream); color: var(--ink); border-radius: 999px;
+    padding: 8px 14px; font: 650 .8rem var(--sans); z-index: 40;
+    box-shadow: 0 8px 20px rgba(0,0,0,.35);
   }
   .error {
-    background: #3a1f1c; color: #f0b4ac; border: 1px solid #6b2f2a;
-    border-radius: 8px; padding: 7px 9px; margin-bottom: 7px; font-size: .76rem;
+    position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 84px);
+    background: #3a1c18; color: #f0c2bb; border-radius: 14px;
+    padding: 12px 14px; font: .82rem var(--sans); z-index: 60;
   }
   .hidden { display: none !important; }
-  @media (min-width: 760px) {
-    header, #status, footer, .sheet { padding-left: calc((100vw - 720px) / 2 + 16px); padding-right: calc((100vw - 720px) / 2 + 16px); }
-    main { padding-left: calc((100vw - 720px) / 2 + 14px); padding-right: calc((100vw - 720px) / 2 + 14px); }
+
+  .create, .theater {
+    position: fixed; inset: 0; z-index: 70; background: var(--bg); color: var(--cream);
+    display: flex; flex-direction: column; padding: calc(22px + env(safe-area-inset-top)) 18px
+      calc(16px + env(safe-area-inset-bottom)); overflow: auto;
   }
+  .create h2 { margin: 0 0 6px; font-size: 1.8rem; }
+  .create .lead { margin: 0 0 8px; color: #cbbba6; }
+  .forge-die { background: var(--cream); color: var(--ink); border-radius: 18px; padding: 14px; margin-top: 12px; }
+  .forge-die h3 { margin: 0 0 8px; font: 750 .72rem var(--sans); letter-spacing: .12em; text-transform: uppercase; }
+  .face-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .face-row select, .face-row input {
+    min-height: 44px; border-radius: 12px; border: 1px solid rgba(36,28,20,.15);
+    background: #fffaf2; color: var(--ink); padding: 0 10px; font: .95rem var(--sans);
+  }
+  .face-row select { flex: 1; }
+  .face-row input { width: 72px; }
+  .budget { font: 750 1.1rem var(--sans); margin-top: 14px; }
+  .budget.bad { color: #e7a29b; } .budget.ok { color: #b7d7b4; }
+  .create-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 14px; }
+  .create-actions button { flex: 1; min-height: 56px; border-radius: 16px; font-weight: 750; }
+  .theater { align-items: center; justify-content: center; text-align: center; gap: 10px; }
+  .theater-actions { width: min(100%, 280px); }
+  .theater-actions button { width: 100%; min-height: 56px; border-radius: 16px; font-weight: 750; font-size: 1rem; }
+  #theater-read { color: var(--cream); max-width: 320px; }
+  #theater-read .gate { background: rgba(244,236,221,.1); color: var(--cream); }
 </style>
 </head>
 <body>
-<header>
-  <div class="title-row">
+<header class="top">
+  <div class="place">
+    <div class="where" id="where">The Dock</div>
     <h1 id="scenario">DungeonMaster</h1>
-    <span id="provider" class="badge"></span>
   </div>
-  <div id="location" class="sub"></div>
+  <button id="speak-open" class="speak">Speak</button>
 </header>
 
-<section id="status"></section>
-
 <main>
-  <div id="transcript"></div>
+  <section id="tab-hand" class="panel active"><div id="hand"></div></section>
+  <section id="tab-you" class="panel"><div id="you"></div></section>
+  <section id="tab-pack" class="panel"><div id="pack"></div></section>
 </main>
 
-<details id="hand-panel" class="sheet" open>
-  <summary>Your hand <span id="hand-count"></span></summary>
-  <div id="hand" class="sheet-body"></div>
-</details>
+<nav class="dock">
+  <button class="tab" data-tab="you">Hero</button>
+  <button class="tab active" data-tab="hand">Hand</button>
+  <button class="tab" data-tab="pack">Pack</button>
+</nav>
 
-<details id="world-panel" class="sheet">
-  <summary>Objectives &amp; clues</summary>
-  <div class="sheet-body">
-    <ul id="objectives" class="obj-list"></ul>
-    <ul id="facts" class="fact-list"></ul>
-  </div>
-</details>
+<div id="thinkpill" class="thinkpill hidden"><span id="thinklabel">One moment</span></div>
+<div id="scrim" class="scrim"></div>
 
-<footer>
-  <div id="thinking" class="thinking hidden"><span id="thinking-label">The GM is thinking</span><span class="dots"></span></div>
-  <div id="error" class="error hidden"></div>
-  <div class="composer">
-    <textarea id="input" rows="2" placeholder="What do you do?" enterkeyhint="send" autocomplete="off"></textarea>
-    <button id="commit" class="primary">Commit</button>
+<div id="confirm" class="sheet">
+  <div id="confirm-body"></div>
+  <div class="sheet-actions">
+    <button id="confirm-cancel" class="secondary">Cancel</button>
+    <button id="confirm-go" class="primary">Commit</button>
   </div>
-  <div class="footer-row">
-    <span id="meta" class="meta"></span>
-    <button id="reset" class="link">New game</button>
+</div>
+
+<div id="speak-sheet" class="sheet">
+  <div class="ct">Say what you do</div>
+  <textarea id="input" rows="3" placeholder="Talk, look, act…" enterkeyhint="send"></textarea>
+  <div class="sheet-actions">
+    <button id="speak-cancel" class="secondary">Close</button>
+    <button id="commit" class="primary">Send</button>
   </div>
-</footer>
+</div>
+
+<div id="error" class="error hidden"></div>
+
+<div id="create" class="create hidden">
+  <h2>Your dice</h2>
+  <p class="lead">Ten points, two dice. A face holds at most 3. Those faces are your stats.</p>
+  <div id="forge"></div>
+  <div id="budget" class="budget bad">0 / 10</div>
+  <div class="create-actions">
+    <button id="forge-skip" class="secondary">Use the example</button>
+    <button id="forge-go" class="primary" disabled>Forge</button>
+  </div>
+</div>
+
+<div id="theater" class="theater hidden">
+  <div class="d20" id="theater-die">·</div>
+  <div id="theater-read"></div>
+  <div class="theater-actions"><button id="theater-ok" class="primary">Continue</button></div>
+</div>
 
 <script>
 (() => {
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const ATTRS = ["Brawn", "Finesse", "Vision", "Sanity"];
+  const ATTRS = ["Brawn", "Finesse", "Vision", "Resolve"];
+  const willHit = (d20, toHit, ac) =>
+    Number(d20) === 1 ? false : Number(d20) === 20 ? true : (Number(d20) + Number(toHit)) >= Number(ac);
+  const gaps = (pool, cost) =>
+    Object.entries(cost || {}).filter(([k, v]) => (Number((pool || {})[k]) || 0) < Number(v))
+      .map(([k]) => k);
+  const pretty = (name) => String(name || "").replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  function braceEnd(text, start) {
+    if (text[start] !== "{") return -1;
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}") { depth--; if (depth === 0) return i + 1; }
+    }
+    return -1;
+  }
+  function stripActions(text) {
+    let t = text.replace(/```(?:json)?[\s\S]*?```/gi, "");
+    let out = "", i = 0;
+    while (i < t.length) {
+      const k = t.indexOf('"actions"', i);
+      if (k < 0) { out += t.slice(i); break; }
+      const start = t.lastIndexOf("{", k);
+      const end = start >= i ? braceEnd(t, start) : -1;
+      if (end > k) { out += t.slice(i, start); i = end; }
+      else { out += t.slice(i, k + 9); i = k + 9; }
+    }
+    return out;
+  }
+  function prose(text) {
+    let t = String(text || "");
+    t = t.replace(/<think>[\s\S]*?<\/think>/gi, "");
+    const parts = t.split(/<\/think>/i);
+    if (parts.length > 1) t = parts[parts.length - 1];
+    t = t.replace(/<\/?think>/gi, "");
+    t = stripActions(t);
+    t = t.replace(/\*+([^*]+)\*+/g, "$1");
+    return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  function paragraphs(text) {
+    return prose(text).split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+  }
+
   let state = null;
-  let busy = false;
+  let gmBusy = false;
+  let fastBusy = false;
+  let prevPending = null;
+  let pendingConfirm = null;
+  let seenShown = null;
+  let seenGate = null;
+  let booted = false;
+  let openedHand = false;
+  let rollDice = false;
   let selectedTarget = null;
+  const forge = [
+    { id: "iron", faces: Array.from({ length: 6 }, () => ({ attr: "", pts: 1 })) },
+    { id: "glass", faces: Array.from({ length: 6 }, () => ({ attr: "", pts: 1 })) },
+  ];
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
@@ -323,20 +434,13 @@
     };
     const res = await fetch(path, opts);
     let data = null;
-    try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
+    try { data = await res.json(); } catch (_) { /* non-JSON */ }
     if (!res.ok) {
       const err = new Error((data && data.error) || res.statusText || "request failed");
       err.data = data;
       throw err;
     }
     return data;
-  }
-
-  function setBusy(on, label) {
-    busy = on;
-    $("commit").disabled = on;
-    $("thinking").classList.toggle("hidden", !on);
-    if (label) $("thinking-label").textContent = label;
   }
 
   function showError(message) {
@@ -346,267 +450,503 @@
     clearTimeout(showError._t);
     showError._t = setTimeout(() => el.classList.add("hidden"), 7000);
   }
-
   function hideError() { $("error").classList.add("hidden"); }
 
-  // -- renderers ---------------------------------------------------------
-  function renderStatus(s) {
-    const pc = s.pc || {};
-    const hp = Number(pc.hp ?? 0);
-    const max = Number(pc.max_hp ?? 0) || 1;
-    const pct = Math.max(0, Math.min(100, (hp / max) * 100));
-    const chips = ATTRS.map((a) => {
-      const n = Number((pc.pool || {})[a] || 0);
-      return `<span class="chip ${n ? "" : "zero"}">${a} <b>${n}</b></span>`;
-    }).join("");
-    const prof = Object.entries(pc.proficiency || {})
-      .map(([k, v]) => `${esc(k)} ${signed(v)}`).join(" · ");
-    const conds = (pc.conditions || []).map(esc).join(", ");
-    const extras = [prof ? `Proficiency: ${prof}` : "", conds ? `Conditions: ${conds}` : ""]
-      .filter(Boolean).join(" · ");
+  function setGmBusy(on, label) {
+    gmBusy = on;
+    $("thinkpill").classList.toggle("hidden", !on);
+    $("commit").disabled = on || fastBusy;
+    $("input").disabled = on;
+    if (label) $("thinklabel").textContent = label;
+  }
 
-    $("status").innerHTML = `
-      <div class="stat-row">
-        <div class="stat"><span class="label">HP</span>
-          <div class="bar"><i style="width:${pct}%"></i></div>
-          <span class="num">${hp}/${max}</span>
-        </div>
-        <div class="stat"><span class="label">Sanity</span>
-          <span class="num">${pc.sanity ?? "—"}</span>
-        </div>
-        <div class="stat"><span class="label">AC</span><span class="num">${pc.ac ?? "—"}</span></div>
-      </div>
-      <div class="pool-row">
-        ${chips}
-        <span class="spacer"></span>
-        <button id="roll" class="secondary">Roll round</button>
-      </div>
-      ${extras ? `<div class="sub">${extras}</div>` : ""}
-    `;
-    $("roll").onclick = rollRound;
+  function setTab(name) {
+    for (const p of document.querySelectorAll(".panel"))
+      p.classList.toggle("active", p.id === "tab-" + name);
+    for (const t of document.querySelectorAll(".tab"))
+      t.classList.toggle("active", t.dataset.tab === name);
+  }
+  document.querySelectorAll(".tab").forEach((t) =>
+    t.onclick = () => setTab(t.dataset.tab));
+
+  function openSpeak() {
+    $("scrim").classList.add("open");
+    $("speak-sheet").classList.add("open");
+    $("input").focus();
+  }
+  function closeSpeak() {
+    $("speak-sheet").classList.remove("open");
+    if (!$("confirm").classList.contains("open")) $("scrim").classList.remove("open");
+  }
+  $("speak-open").onclick = openSpeak;
+  $("speak-cancel").onclick = closeSpeak;
+
+  function beatOf(s) {
+    const said = (s.transcript || []).filter((e) => e.role === "gm" || e.role === "npc");
+    const last = said[said.length - 1];
+    if (last) return {
+      who: last.role === "npc" ? (last.who || "The Captain") : "",
+      text: prose(last.text),
+    };
+    const captain = (s.scene || {}).captain || "here";
+    if (captain === "escaped") return { who: "", text: "The boat is underway. The dock is behind you." };
+    return { who: "", text: prose(s.intro || "") };
+  }
+
+  function renderYou(s) {
+    const pc = s.pc || {};
+    const hp = Number(pc.hp ?? 0), max = Number(pc.max_hp ?? 0) || 1;
+    const pct = Math.max(0, Math.min(100, (hp / max) * 100));
+    const mind = Number(pc.sanity ?? 0);
+    const stats = ATTRS.map((a) => {
+      const pts = Number((pc.stats || {})[a] || 0);
+      const profN = Number((pc.proficiency || {})[a] || 0);
+      return `<div class="stat"><div class="k">${esc(a)}</div>
+        <div class="v">${pts}${profN ? `<em>${signed(profN)}</em>` : ""}</div></div>`;
+    }).join("");
+    $("you").innerHTML = `
+      <div class="hero-name">${esc(pc.name || "You")}</div>
+      <div class="track"><span>Body</span><div class="bar"><i style="width:${pct}%"></i></div><b>${hp}</b></div>
+      <div class="track"><span>Mind</span><div class="bar mind"><i style="width:${Math.max(8, Math.min(100, mind * 25))}%"></i></div><b>${esc(pc.sanity ?? "—")}</b></div>
+      <div class="stats">${stats}</div>
+      <button id="reset" class="quiet">New game</button>`;
+    $("reset").onclick = resetGame;
+  }
+
+  function skillButton(card, ab, enemies) {
+    const cost = Object.entries(ab.cost || {})
+      .map(([k, v]) => `<span class="cost">${esc(k)} ${v}</span>`).join("");
+    const playable = ab.affordable && !(ab.needs_target && !enemies.length);
+    const why = !ab.affordable
+      ? `Need ${(ab.gaps || []).join(", ") || "dice"}`
+      : (ab.needs_target && !enemies.length ? "Nothing to strike" : "");
+    return `<button class="skill ability" data-item="${esc(card.id)}" data-ability="${esc(ab.name)}"
+      ${playable ? "" : "disabled"}>
+      <div class="skill-kicker">${esc(card.name)}</div>
+      <div class="skill-name">${esc(pretty(ab.name))}</div>
+      <div class="skill-row">${cost}</div>
+      ${why ? `<div class="hint">${esc(why)}</div>` : ""}
+    </button>`;
   }
 
   function renderHand(s) {
-    const enemies = s.enemies || [];
-    const hand = s.hand || [];
-    $("hand-count").textContent = hand.length ? `· ${hand.length} cards` : "";
+    const box = $("hand");
+    const pc = s.pc || {};
+    const pending = pc.pending_attack;
+    const beat = beatOf(s);
+    const scene = s.scene || {};
+    const captain = scene.captain || "here";
+    const who = beat.who ? `<div class="who">${esc(beat.who)}</div>` : "";
+    const paras = paragraphs(beat.text).map((p) => `<p>${esc(p)}</p>`).join("")
+      || "<p></p>";
+    let html = `<div class="beat">${who}${paras}</div>`;
 
-    let html = "";
-    if (enemies.length) {
-      html += `<div class="target-row"><label for="target">Target</label>
-        <select id="target">${enemies.map((e) =>
-          `<option value="${esc(e.name)}">${esc(e.name)} · ${e.hp}/${e.max_hp} hp</option>`
-        ).join("")}</select></div>`;
+    if (pending) {
+      html += reactionHtml(s, pending);
+      box.innerHTML = html;
+      const take = $("take-blow");
+      if (take) take.onclick = resolveAttack;
+      box.querySelectorAll("button.react").forEach((b) =>
+        b.onclick = () => openReactConfirm(b.dataset.reaction));
+      return;
     }
-    if (!hand.length) {
-      html += `<div class="empty">Your hand is empty.</div>`;
-    } else {
-      html += `<div class="cards">${hand.map((card) => {
-        const abilities = (card.abilities || []).map((ab) => {
-          const cost = Object.entries(ab.cost || {})
-            .map(([k, v]) => `<span class="cost">${esc(k)} ${v}</span>`).join("");
-          const chk = ab.check
-            ? `<span class="check">${esc(ab.check.ability)} DC ${esc(ab.check.dc)}`
-              + (ab.check.tag ? ` · ${esc(ab.check.tag)}` : "")
-              + (ab.check.partial ? ` · partial ${esc(ab.check.partial)}` : "")
-              + `</span>`
-            : "";
-          const noTarget = ab.needs_target && !enemies.length;
-          const gaps = ab.affordable ? "" : `<span class="gaps">need ${esc((ab.gaps || []).join(", "))}</span>`;
-          const missing = noTarget ? `<span class="gaps">no target</span>` : "";
-          return `<button class="ability" data-item="${esc(card.id)}" data-ability="${esc(ab.name)}"
-            ${ab.affordable && !noTarget ? "" : "disabled"}>
-            <span class="ab-name">${esc(ab.name)}</span>
-            <span class="ab-meta">${cost}${chk}${gaps}${missing}</span>
-          </button>`;
-        }).join("");
-        return `<div class="card">
-          <div class="card-head"><span class="card-name">${esc(card.name)}</span>
-          <span class="card-kind">${esc(card.kind || "")}</span></div>
-          ${abilities || `<div class="empty">No abilities.</div>`}
-        </div>`;
+
+    const pool = pc.pool || {};
+    const any = ATTRS.some((a) => Number(pool[a] || 0) > 0);
+    const shown = s.last_shown || [];
+    const spin = rollDice ? " rolling" : "";
+    if (shown.length) {
+      html += `<div class="dice">${shown.map((d) => {
+        const face = d.face && Object.keys(d.face).length
+          ? Object.entries(d.face).map(([k, v]) => `${k} ${v}`).join(" + ") : "—";
+        const blank = face === "—";
+        return `<div class="die ${blank ? "blank" : ""}${spin}">
+          <div class="die-id">${esc(d.die || "die")}</div>
+          <div class="face">${esc(face)}</div></div>`;
       }).join("")}</div>`;
     }
-    $("hand").innerHTML = html;
-
-    const sel = $("target");
-    if (sel) {
-      if (selectedTarget && enemies.some((e) => e.name === selectedTarget)) {
-        sel.value = selectedTarget;
-      } else {
-        selectedTarget = sel.value;
+    const enemies = s.enemies || [];
+    if (enemies.length === 1) selectedTarget = enemies[0].name;
+    else if (!enemies.length) selectedTarget = null;
+    const vision = Number(pool.Vision || 0);
+    const canLook = captain !== "escaped" && scene.sight !== "all" && vision > 0;
+    const canPlay = (s.hand || []).some((c) => (c.abilities || []).some((ab) =>
+      ab.affordable && !(ab.needs_target && !enemies.length)));
+    const ground = s.ground || [];
+    const places = s.places || [];
+    if (ground.length || places.length) {
+      const title = scene.sight === "partial" ? "You can just make out" : "You can see";
+      const cards = [];
+      for (const g of ground) {
+        cards.push(`<button class="skill pickup" data-item="${esc(g.id)}" ${fastBusy ? "disabled" : ""}>
+          <div class="skill-kicker">Within reach</div>
+          <div class="skill-name">${esc(g.name)}</div>
+          <div class="skill-body">${esc(g.found || "Take it.")}</div>
+        </button>`);
       }
-      sel.onchange = () => { selectedTarget = sel.value; };
+      for (const p of places) {
+        if (p.closer) {
+          cards.push(`<button class="skill closer" data-feature="${esc(p.id)}" ${fastBusy ? "disabled" : ""}>
+            <div class="skill-kicker">Look closer</div>
+            <div class="skill-name">${esc(p.name)}</div>
+            <div class="skill-body">${esc(p.text || "")}</div>
+          </button>`);
+        } else {
+          cards.push(`<div class="skill">
+            <div class="skill-name">${esc(p.name)}</div>
+            <div class="skill-body">${esc(p.text || "")}</div>
+          </div>`);
+        }
+      }
+      html += `<div class="seen"><div class="who">${title}</div><div class="hand">${cards.join("")}</div></div>`;
     }
-  }
 
-  function renderWorld(s) {
-    const objectives = s.objectives || [];
-    $("objectives").innerHTML = objectives.map((o) =>
-      `<li><span>${esc(o.name)}</span>
-       <span class="obj-status ${esc(o.status)}">${esc(o.status)}</span>
-       ${o.description ? `<div class="sub">${esc(o.description)}</div>` : ""}</li>`
-    ).join("") || `<li class="empty">No objectives yet.</li>`;
-
-    const facts = s.facts || [];
-    $("facts").innerHTML = facts.map((f) => `<li>${esc(f.text)}</li>`).join("");
-  }
-
-  function renderGate(g) {
-    if (!g) return "";
-    const prof = Number(g.proficiency || 0);
-    const mods = [`base ${g.base_dc}`];
-    if (Number(g.env_mod)) mods.push(`environment ${signed(g.env_mod)}`);
-    if (Number(g.target_mod)) mods.push(`target ${signed(g.target_mod)}`);
-    if (Number(g.choice)) mods.push(`choice -${g.choice}`);
-    if (Number(g.spent_mod)) mods.push(`spent ${signed(g.spent_mod)}`);
-    const outcome = esc(g.outcome || "");
-    return `<div class="gate ${outcome}">
-      <div class="gate-top">
-        <span class="pill ${outcome}">${outcome}</span>
-        <span>d20 ${esc(g.d20)}${prof ? ` ${signed(prof)}` : ""} =
-          <b>${esc(g.total)}</b> vs DC <b>${esc(g.effective_dc)}</b></span>
-      </div>
-      <div class="gate-mods">${mods.map(esc).join(" · ")}</div>
-    </div>`;
-  }
-
-  function renderTranscript(s) {
-    const box = $("transcript");
-    box.innerHTML = (s.transcript || []).map((e) => {
-      if (e.role === "player") {
-        return `<div class="entry player"><div class="who">You</div>
-          <div class="text">${esc(e.text)}</div></div>`;
+    if (!canLook && !canPlay) {
+      html += `<div class="call">
+        <p>${shown.length ? "Nothing you can play with these faces." : "Roll, then play what lands."}</p>
+        <button id="roll" class="xl" ${fastBusy ? "disabled" : ""}>Roll</button>
+      </div>`;
+    } else {
+      html += `<div class="stage">`;
+      if (any) {
+        html += `<div class="pips">${ATTRS.map((a) => {
+          const n = Number(pool[a] || 0);
+          return `<span class="pip ${n ? "on" : ""}">${esc(a)} ${n}</span>`;
+        }).join("")}</div>`;
       }
-      if (e.role === "gm") {
-        return `<div class="entry gm"><div class="who">GM</div>
-          <div class="text">${esc(e.text)}</div></div>`;
+      html += `<div class="hand">`;
+      if (canLook) {
+        html += `<button id="look" class="skill">
+          <div class="skill-kicker">Vision 1</div>
+          <div class="skill-name">${scene.sight === "partial" ? "Look again" : "Look into the fog"}</div>
+          <div class="skill-body">${scene.sight === "partial"
+            ? "A partial look left the rest hidden."
+            : "The dock stays hidden until you look."}</div>
+        </button>`;
       }
-      const gate = e.meta && e.meta.gate ? renderGate(e.meta.gate) : "";
-      return `<div class="entry system"><div class="text">${esc(e.text)}</div>${gate}</div>`;
+      for (const card of (s.hand || [])) {
+        for (const ab of (card.abilities || [])) {
+          if (ab.affordable && !(ab.needs_target && !enemies.length)) html += skillButton(card, ab, enemies);
+        }
+      }
+      html += `<button id="roll" class="quiet" ${fastBusy ? "disabled" : ""}>Roll again</button></div></div>`;
+    }
+    box.innerHTML = html;
+    const roll = $("roll");
+    if (roll) roll.onclick = rollRound;
+    const look = $("look");
+    if (look) look.onclick = () => fastRun(() => api("/api/look", {}));
+  }
+
+  function reactionHtml(s, pending) {
+    const newAc = pending.effective_ac;
+    const hitNow = pending.would_hit;
+    const reactions = pending.reactions || (s.pc.reactions || []);
+    const btns = reactions.map((r) => {
+      const cost = Object.entries(r.cost || {}).map(([k, v]) => `${k} ${v}`).join(", ");
+      const newEff = Number(newAc) + Number(r.defence || 0);
+      const newHit = willHit(pending.d20, pending.to_hit, newEff);
+      const short = gaps(s.pc.pool, r.cost);
+      const used = (pending.used || []).includes(r.id);
+      const ok = !short.length && !used;
+      const preview = newHit ? "still hits" : "you slip it";
+      return `<button class="skill react" data-reaction="${esc(r.id)}" ${ok ? "" : "disabled"}>
+        <div class="skill-name">${esc(r.name)}</div>
+        <div class="skill-body">${esc(r.text || "")}</div>
+        <div class="skill-row"><span class="cost">${esc(cost || "free")}</span></div>
+        <div class="hint">${esc(preview)}${short.length ? ` · need ${esc(short.join(", "))}` : ""}</div>
+      </button>`;
     }).join("");
+    return `<div class="oncoming">
+        <div class="who">${esc(pending.attacker_name || "Something")} strikes</div>
+        <div class="d20">${esc(pending.d20)}</div>
+        <div class="verdict ${hitNow ? "hit" : "dodge"}">${hitNow ? "IT HITS" : "IT MISSES"}</div>
+      </div>
+      <div class="hand">${btns}
+        <button id="take-blow" class="xl" ${fastBusy ? "disabled" : ""}>Take the blow</button>
+      </div>`;
+  }
+
+  function renderPack(s) {
+    const hand = s.hand || [];
+    if (!hand.length) {
+      $("pack").innerHTML = `<div class="empty-state"><b>Empty</b>You stepped off with nothing.</div>`;
+      return;
+    }
+    $("pack").innerHTML = hand.map((c) => `
+      <div class="pack-card"><div class="k">${esc(c.kind || "item")}</div>
+        <div class="n">${esc(c.name)}</div></div>`).join("");
+  }
+
+  function gateHtml(g) {
+    if (!g) return "";
+    const outcome = esc(g.outcome || "");
+    const prof = Number(g.proficiency || 0);
+    const excess = Number(g.excess || 0);
+    const bonus = (prof ? ` ${signed(prof)}` : "") + (excess ? ` ${signed(excess)}` : "");
+    return `<div class="gate"><span class="pill">${outcome}</span>
+      d20 ${esc(g.d20)}${bonus} = <b>${esc(g.total)}</b> vs ${esc(g.effective_dc)}</div>`;
   }
 
   function render() {
     if (!state) return;
-    $("scenario").textContent = state.scenario || "DungeonMaster";
-    $("provider").textContent = state.provider || "";
-    $("location").textContent = state.location
-      ? `${state.location.name} — ${state.location.description || ""}` : "";
-    renderStatus(state);
+    $("where").textContent = (state.location && state.location.name) || "Here";
+    $("scenario").textContent = (state.pc && state.pc.name) || "You";
+    const flags = rollFlags();
+    rollDice = flags.freshShown;
+    renderYou(state);
     renderHand(state);
-    renderWorld(state);
-    renderTranscript(state);
-    $("meta").textContent = [
-      state.campaign_id,
-      state.last_turn_ms ? `last turn ${(state.last_turn_ms / 1000).toFixed(1)}s` : "",
-    ].filter(Boolean).join(" · ");
+    renderPack(state);
+    if (flags.freshGate) openTheater(state.last_gate);
+    syncCreate();
+    const pending = state.pc && state.pc.pending_attack;
+    const handTab = document.querySelector('.tab[data-tab="hand"]');
+    if (handTab) {
+      let dot = handTab.querySelector(".dot");
+      if (pending && !dot) {
+        dot = document.createElement("span");
+        dot.className = "dot";
+        handTab.appendChild(dot);
+      } else if (!pending && dot) dot.remove();
+    }
+    if (pending && !prevPending) setTab("hand");
+    else if (!pending && state.pc && state.pc.dice_chosen && !openedHand) {
+      setTab("hand");
+      openedHand = true;
+    }
+    prevPending = pending;
   }
 
-  function scrollToLatest() {
-    const main = document.querySelector("main");
-    if (!main) return;
-    main.scrollTop = main.scrollHeight;
+  function closeConfirm() {
+    pendingConfirm = null;
+    $("confirm").classList.remove("open");
+    if (!$("speak-sheet").classList.contains("open")) $("scrim").classList.remove("open");
+  }
+  $("scrim").onclick = () => { closeConfirm(); closeSpeak(); };
+  $("confirm-cancel").onclick = closeConfirm;
+  $("confirm-go").onclick = () => { const a = pendingConfirm; closeConfirm(); if (a) a(); };
+
+  function openConfirm(bodyHtml, action, goLabel) {
+    $("confirm-body").innerHTML = bodyHtml;
+    pendingConfirm = action;
+    $("confirm-go").textContent = goLabel || "Commit";
+    $("scrim").classList.add("open");
+    $("confirm").classList.add("open");
   }
 
-  // -- actions -----------------------------------------------------------
-  async function load() {
+  function openUseConfirm(card, ab) {
+    const target = selectedTarget;
+    const cost = Object.entries(ab.cost || {})
+      .map(([k, v]) => `<span class="cost">${esc(k)} ${v}</span>`).join(" ");
+    const gateAttr = ab.check && ab.check.ability;
+    const need = gateAttr ? Number((ab.cost || {})[gateAttr] || 0) : 0;
+    const have = gateAttr ? Number((state.pc.pool || {})[gateAttr] || 0) : 0;
+    const extraMax = Math.min(3, Math.max(0, have - need));
+    const pour = extraMax
+      ? `<div class="tier"><span class="tk">Pour</span>
+           <input id="pour" type="range" min="0" max="${extraMax}" value="0"
+                  oninput="this.nextElementSibling.textContent='+'+this.value">
+           <b>+0</b></div>` : "";
+    openConfirm(
+      `<div class="ct">${esc(pretty(ab.name))}</div>
+       <div class="note">${esc(card.name)}</div>
+       <div class="tier"><span class="tk">Spends</span>${cost}</div>
+       ${ab.needs_target ? `<div class="tier"><span class="tk">At</span>${esc(target || "—")}</div>` : ""}
+       ${pour}`,
+      () => {
+        let spend = null;
+        const poured = $("pour");
+        if (gateAttr && poured && Number(poured.value) > 0) {
+          spend = Object.assign({}, ab.cost);
+          spend[gateAttr] = need + Number(poured.value);
+        }
+        playAbility(card.id, ab.name, target, spend);
+      },
+      ab.check ? "Roll" : "Play"
+    );
+  }
+
+  function openReactConfirm(reactionId) {
+    const pending = state.pc.pending_attack;
+    const r = (pending.reactions || state.pc.reactions || []).find((x) => x.id === reactionId);
+    if (!r) return;
+    openConfirm(
+      `<div class="ct">${esc(r.name)}</div><div class="note">${esc(r.text || "")}</div>`,
+      () => doReact(r.id),
+      "Play"
+    );
+  }
+
+  async function fastRun(fn) {
+    if (fastBusy) return;
+    fastBusy = true;
+    hideError();
     try {
-      state = await api("/api/state");
+      state = await fn();
       render();
-      scrollToLatest();
     } catch (e) {
-      showError("Cannot reach the PC. Is the server still running?");
+      if (e.data && e.data.state) { state = e.data.state; render(); }
+      showError(e.message);
+    } finally {
+      fastBusy = false;
+      setGmBusy(gmBusy);
     }
   }
+  const rollRound = () => fastRun(() => api("/api/round", {}));
+  const playAbility = (item, ability, target, spend) =>
+    fastRun(() => api("/api/use", { item, ability, target: target || null, spend: spend || null }));
+  const takeItem = (item) => fastRun(() => api("/api/take", { item }));
+  const doReact = (reaction) => fastRun(() => api("/api/react", { reaction }));
+  const resolveAttack = () => fastRun(() => api("/api/resolve", {}));
 
   async function sendTurn() {
-    if (busy) return;
-    const input = $("input");
-    const text = input.value.trim();
+    if (gmBusy || fastBusy) return;
+    const text = $("input").value.trim();
     if (!text) return;
-    input.value = "";
+    $("input").value = "";
     hideError();
-    setBusy(true, "The GM is thinking");
+    setGmBusy(true, "One moment");
     try {
       state = await api("/api/turn", { text });
+      closeSpeak();
       render();
-      scrollToLatest();
     } catch (e) {
       if (e.data && e.data.state) { state = e.data.state; render(); }
       showError(e.message);
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function rollRound() {
-    if (busy) return;
-    hideError();
-    setBusy(true, "Rolling the dice");
-    try {
-      state = await api("/api/round", {});
-      render();
-      scrollToLatest();
-    } catch (e) {
-      if (e.data && e.data.state) { state = e.data.state; render(); }
-      showError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function useAbility(item, ability) {
-    if (busy) return;
-    const sel = $("target");
-    const target = sel ? sel.value : null;
-    hideError();
-    setBusy(true, "Resolving");
-    try {
-      state = await api("/api/use", { item, ability, target });
-      render();
-      scrollToLatest();
-    } catch (e) {
-      if (e.data && e.data.state) { state = e.data.state; render(); }
-      showError(e.message);
-    } finally {
-      setBusy(false);
+      setGmBusy(false);
     }
   }
 
   async function resetGame() {
-    if (busy) return;
-    if (!confirm("Start a new game? The current campaign stays saved on the PC.")) return;
-    hideError();
-    setBusy(true, "Starting a new game");
-    try {
-      state = await api("/api/reset", {});
-      selectedTarget = null;
-      render();
-      scrollToLatest();
-    } catch (e) {
-      showError(e.message);
-    } finally {
-      setBusy(false);
-    }
+    if (fastBusy || gmBusy) return;
+    if (!confirm("Start a new game? This one stays saved.")) return;
+    openedHand = false;
+    await fastRun(() => api("/api/reset", {}));
   }
 
-  // -- wiring ------------------------------------------------------------
-  $("commit").onclick = sendTurn;
-  $("input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendTurn();
+  document.addEventListener("click", (e) => {
+    const take = e.target.closest("button.pickup");
+    if (take && !take.disabled) { takeItem(take.dataset.item); return; }
+    const closer = e.target.closest("button.closer");
+    if (closer && !closer.disabled) {
+      fastRun(() => api("/api/examine", { feature: closer.dataset.feature }));
+      return;
+    }
+    const ab = e.target.closest("button.ability");
+    if (ab && !ab.disabled && state) {
+      const card = (state.hand || []).find((c) => c.id === ab.dataset.item);
+      const ability = card && (card.abilities || []).find((x) => x.name === ab.dataset.ability);
+      if (card && ability) openUseConfirm(card, ability);
     }
   });
-  $("hand").addEventListener("click", (e) => {
-    const btn = e.target.closest("button.ability");
-    if (!btn || btn.disabled) return;
-    useAbility(btn.dataset.item, btn.dataset.ability);
-  });
-  $("reset").onclick = resetGame;
 
+  $("commit").onclick = sendTurn;
+  $("input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendTurn(); }
+  });
+
+  function rollFlags() {
+    const shownKey = JSON.stringify((state && state.last_shown) || []);
+    const gateKey = JSON.stringify((state && state.last_gate) || null);
+    const freshShown = booted && shownKey !== seenShown && ((state.last_shown || []).length > 0);
+    const remembered = sessionStorage.getItem("dm-gate");
+    const freshGate = !!state.last_gate && gateKey !== seenGate && gateKey !== remembered;
+    seenShown = shownKey;
+    seenGate = gateKey;
+    return { freshShown, freshGate };
+  }
+
+  function openTheater(g) {
+    const die = $("theater-die");
+    die.textContent = "·";
+    die.classList.remove("settled");
+    die.classList.add("rolling");
+    $("theater-read").innerHTML = "";
+    $("theater").classList.remove("hidden");
+    setTimeout(() => {
+      die.classList.remove("rolling");
+      die.classList.add("settled");
+      die.textContent = g.d20;
+      $("theater-read").innerHTML = gateHtml(g);
+    }, 860);
+  }
+  $("theater-ok").onclick = () => {
+    $("theater").classList.add("hidden");
+    if (state && state.last_gate)
+      sessionStorage.setItem("dm-gate", JSON.stringify(state.last_gate));
+  };
+
+  function forgeTotal() {
+    return forge.reduce((n, die) => n + die.faces.reduce((m, f) =>
+      m + (f.attr ? Number(f.pts) || 0 : 0), 0), 0);
+  }
+  function renderForge() {
+    const box = $("forge");
+    if (!box) return;
+    box.innerHTML = forge.map((die, di) => `
+      <div class="forge-die"><h3>${esc(die.id)}</h3>
+      ${die.faces.map((f, fi) => `
+        <div class="face-row">
+          <select data-die="${di}" data-face="${fi}" data-field="attr">
+            <option value="" ${f.attr ? "" : "selected"}>Blank</option>
+            ${ATTRS.map((a) => `<option ${f.attr === a ? "selected" : ""}>${a}</option>`).join("")}
+          </select>
+          <input data-die="${di}" data-face="${fi}" data-field="pts" type="number"
+                 min="1" max="3" value="${f.pts}" ${f.attr ? "" : "disabled"}>
+        </div>`).join("")}
+      </div>`).join("");
+    box.querySelectorAll("select, input").forEach((el) => {
+      el.onchange = el.oninput = () => {
+        const face = forge[el.dataset.die].faces[el.dataset.face];
+        if (el.dataset.field === "attr") {
+          face.attr = el.value;
+          if (!face.pts) face.pts = 1;
+        } else face.pts = Math.max(1, Math.min(3, Number(el.value) || 1));
+        renderForge();
+      };
+    });
+    const total = forgeTotal();
+    const over = forge.some((d) => d.faces.some((f) => f.attr && Number(f.pts) > 3));
+    const budget = $("budget");
+    const ok = total === 10 && !over;
+    budget.textContent = `${total} / 10`;
+    budget.className = "budget " + (ok ? "ok" : "bad");
+    $("forge-go").disabled = !ok;
+  }
+  function syncCreate() {
+    const open = !!(state && state.pc && state.pc.dice_chosen === false);
+    $("create").classList.toggle("hidden", !open);
+    if (open && !$("forge").childElementCount) renderForge();
+  }
+
+  async function load() {
+    try {
+      state = await api("/api/state");
+      render();
+      booted = true;
+    } catch (e) {
+      showError("Can't reach the table.");
+    }
+  }
+  $("forge-skip").onclick = () => fastRun(() => api("/api/character", { skip: true }));
+  $("forge-go").onclick = () => {
+    const dice = forge.map((die) => ({
+      id: die.id,
+      faces: die.faces.map((f) => (f.attr ? { [f.attr]: Number(f.pts) || 1 } : "blank")),
+    }));
+    fastRun(() => api("/api/character", { dice }));
+  };
   load();
+  setInterval(() => {
+    if (gmBusy || fastBusy) return;
+    const active = document.querySelector(".panel.active");
+    const pos = active ? active.scrollTop : 0;
+    load().then(() => {
+      const now = document.querySelector(".panel.active");
+      if (now && now === active) now.scrollTop = pos;
+    });
+  }, 8000);
 })();
 </script>
 </body>

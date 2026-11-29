@@ -24,7 +24,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 # The fenced JSON action protocol. A model may append this block to its narration.
-_ACTIONS_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+# Models also leak the block without fences, and some wrap a draft in <think>.
+_FENCE_RE = re.compile(r"```(?:json)?\s*", re.IGNORECASE)
+_THINK_PAIR_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(r"</think>", re.IGNORECASE)
+_EMPH_RE = re.compile(r"\*+([^*]+)\*+")
+_LOOK_INTENT_RE = re.compile(
+    r"\b(look(?:ing|ed)?|peer(?:ing|ed)?|squint(?:ing|ed)?|scan(?:ning|ned)?|"
+    r"gaze|gazing|gazed|stare|staring|stared|search(?:ing|ed)?)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -45,20 +54,160 @@ class Provider(ABC):
     # -- shared: pull actions out of the model's text --
     @staticmethod
     def parse_actions(text: str) -> tuple[str, list]:
-        """Split a model reply into (narration, actions). Robust to missing/malformed blocks."""
-        actions: list = []
-        narration = text
-        m = _ACTIONS_RE.search(text)
-        if m:
-            narration = (text[: m.start()] + text[m.end():]).strip()
-            try:
-                block = json.loads(m.group(1))
-                raw_actions = block.get("actions", block if isinstance(block, list) else [])
-                if isinstance(raw_actions, list):
-                    actions = raw_actions
-            except (json.JSONDecodeError, AttributeError):
-                actions = []  # malformed block → ignore, keep narration
-        return narration.strip(), actions
+        """Split a model reply into (narration, actions).
+
+        Narration is the prose *before* the first action block. Anything the model
+        writes after the block is a guess at the outcome; the engine hasn't rolled yet.
+        Thinking tags, fences, and bare ``{"actions": ...}`` objects never survive.
+        """
+        raw = text or ""
+        actions, cut = _extract_actions(raw)
+        body = raw[:cut] if cut is not None else raw
+        return clean_gm_text(body), actions
+
+
+def player_wants_to_look(text: str) -> bool:
+    """True when the player is trying to see, not merely talking about seeing."""
+    return bool(_LOOK_INTENT_RE.search(text or ""))
+
+
+def clean_gm_text(text: str) -> str:
+    """Prose a player can read: no thinking, no action protocol, no *emphasis*."""
+    body = _strip_think(text or "")
+    body = _remove_action_blobs(body)
+    body = _EMPH_RE.sub(r"\1", body)
+    body = re.sub(r"[ \t]+\n", "\n", body)
+    body = re.sub(r"\n{3,}", "\n\n", body)
+    return body.strip()
+
+
+def _strip_think(text: str) -> str:
+    text = _THINK_PAIR_RE.sub("", text)
+    # A draft often arrives with only the closing tag. The answer is what follows it.
+    if _THINK_CLOSE_RE.search(text):
+        text = _THINK_CLOSE_RE.split(text)[-1]
+    return re.sub(r"</?think>", "", text, flags=re.IGNORECASE)
+
+
+def _brace_end(text: str, start: int) -> int:
+    """Index just after the object that opens at ``start``, or -1."""
+    if start < 0 or start >= len(text) or text[start] != "{":
+        return -1
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return -1
+
+
+def _extract_actions(text: str) -> tuple[list, int | None]:
+    """Return (actions, index of the first action block)."""
+    actions: list = []
+    spans: list[tuple[int, int]] = []
+
+    def take(blob: str, start: int, end: int) -> None:
+        try:
+            block = json.loads(blob)
+        except json.JSONDecodeError:
+            return
+        raw = block.get("actions") if isinstance(block, dict) else None
+        if isinstance(raw, list):
+            actions.extend(a for a in raw if isinstance(a, dict))
+            spans.append((start, end))
+
+    i = 0
+    while True:
+        m = _FENCE_RE.search(text, i)
+        if not m:
+            break
+        brace = text.find("{", m.end())
+        end = _brace_end(text, brace) if brace >= 0 else -1
+        close = text.find("```", end if end > 0 else m.end())
+        if end > 0 and close >= end:
+            take(text[brace:end], m.start(), close + 3)
+            i = close + 3
+        else:
+            i = m.end()
+
+    i = 0
+    while True:
+        k = text.find('"actions"', i)
+        if k < 0:
+            break
+        if any(s <= k < e for s, e in spans):
+            i = k + 9
+            continue
+        start = text.rfind("{", 0, k)
+        end = _brace_end(text, start) if start >= 0 else -1
+        if end > k and not any(s <= start < e for s, e in spans):
+            take(text[start:end], start, end)
+            i = end
+        else:
+            i = k + 9
+
+    cut = min((s for s, _ in spans), default=None)
+    return actions, cut
+
+
+def _remove_action_blobs(text: str) -> str:
+    """Drop leftover fences and action objects so a stored line can be re-read."""
+    actions_spans: list[tuple[int, int]] = []
+    i = 0
+    while True:
+        m = _FENCE_RE.search(text, i)
+        if not m:
+            break
+        brace = text.find("{", m.end())
+        end = _brace_end(text, brace) if brace >= 0 else -1
+        close = text.find("```", end if end > 0 else m.end())
+        if end > 0 and close >= end:
+            actions_spans.append((m.start(), close + 3))
+            i = close + 3
+        else:
+            i = m.end()
+    i = 0
+    while True:
+        k = text.find('"actions"', i)
+        if k < 0:
+            break
+        if any(s <= k < e for s, e in actions_spans):
+            i = k + 9
+            continue
+        start = text.rfind("{", 0, k)
+        end = _brace_end(text, start) if start >= 0 else -1
+        if end > k and not any(s <= start < e for s, e in actions_spans):
+            actions_spans.append((start, end))
+            i = end
+        else:
+            i = k + 9
+    if not actions_spans:
+        return text
+    out = []
+    cursor = 0
+    for start, end in sorted(actions_spans):
+        if start < cursor:
+            continue
+        out.append(text[cursor:start])
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)
 
 
 class ScriptedProvider(Provider):

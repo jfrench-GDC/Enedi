@@ -66,6 +66,11 @@ def main() -> int:
     print(session.intro())
 
     beats = [
+        ("narrate", "My hands are empty. I take the knife from the boat, the crowbar from "
+                     "beside the crate, and the lantern off its post."),
+        ("cmd", "@take knife"),
+        ("cmd", "@take crowbar"),
+        ("cmd", "@take lantern"),
         ("narrate", "The fog dims everything. I roll my two dice to see what this round "
                      "lets me do."),
         ("cmd", "@round"),
