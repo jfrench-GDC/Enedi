@@ -496,6 +496,7 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
               reset: bool = False, token: str | None = None) -> App:
     scenario = load_scenario(scenario_path)
     store = StateStore(db)
+    base_campaign = campaign_id
     if reset:
         campaign_id = f"{campaign_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     try:
@@ -506,7 +507,7 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
     engine = Engine(campaign, store=store, roller=Roller(seed=seed))
     prov = provider or build_provider(None)
     return App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
-               campaign_id, seed)
+               base_campaign, seed)
 
 
 def main(argv: list[str] | None = None) -> int:

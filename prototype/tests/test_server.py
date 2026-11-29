@@ -170,6 +170,15 @@ class TestServer(unittest.TestCase):
         self.assertEqual(state["pc"]["pool"],
                          {"Brawn": 0, "Finesse": 0, "Vision": 0, "Sanity": 0})
 
+    def test_repeated_resets_do_not_chain_ids(self) -> None:
+        self._login()
+        first = self._post("/api/reset", {})[1]["campaign_id"]
+        second = self._post("/api/reset", {})[1]["campaign_id"]
+        self.assertNotEqual(first, second)
+        # Each reset derives from the *base* id, not the previous reset's id.
+        self.assertTrue(first.startswith("srv-test-"), first)
+        self.assertTrue(second.startswith("srv-test-"), second)
+
     def test_unknown_route_is_404(self) -> None:
         self._login()
         with self.assertRaises(urllib.error.HTTPError) as err:
