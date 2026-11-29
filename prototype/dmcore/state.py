@@ -182,7 +182,10 @@ class StateStore:
 
     def __init__(self, path: str = ":memory:") -> None:
         self.path = path
-        self.conn = sqlite3.connect(path)
+        # The phone server handles one request at a time (single-threaded), so writes
+        # are serialised. The flag lets a test harness drive the server from another
+        # thread without tripping sqlite3's creator-thread check.
+        self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         if path != ":memory:":
             self.conn.execute("PRAGMA journal_mode=WAL")

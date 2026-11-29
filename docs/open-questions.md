@@ -25,6 +25,26 @@ The first decision gate (after the ~6–8 week discovery sprint, see `experiment
 | **O-014** | **Future remote play**: auth, synchronisation, and privacy when players are not on the same local network. | open | *(TBD, eng)* | Deferred | Not initial focus. |
 | **O-015** | **Input mechanism / capture scope**: pure commit-button vs **hybrid** vs keep open-mic as a comparison. | **decided: hybrid** | lead | — | **Resolved 2026-11-29**: commit button for actions + on-device ambient capture for adaptation signals only. See D-010. |
 | **O-016** | **Ambient-capture consent**: do participants opt in to having their group's *private off-table chat* analysed on-device for adaptation signals? Default opt-in or opt-out? Retention of the *derived* signal vs raw audio? | **resolved (opt-in)** | **privacy / lead** | **Resolved this session** | **Resolved: opt-in.** A2 is OFF unless each participant explicitly enables it, with a **separate, revocable consent** distinct from session participation and from recording (O-009) — because "analyse your group's private chat" is invasive enough that a default-on posture could read as a breach and undermine the trust the concept rests on. The signal is already tentative (not authoritative), so a default-off is acceptable; re-scope risk if adoption is too low to yield signal. Recorded as D-011. |
+| **O-017** | Dicebound **point budget**: is a character built on **10 points total**, and are they spent on **faces, stats, or both**? | open | *(TBD, design)* | Before more scenarios are authored | The Dock's allocation sums to 10 across the iron die's faces as an *example*, not an invariant. Faces cap at 3; level-up (+1 point +1 die) is deferred. See D-013. |
+| **O-018** | Dicebound **spend model**: can one ability combine attributes (e.g. Finesse + Brawn) on one action, or does each ability spend one attribute? | open | *(TBD, design)* | Before more cards are authored | `hard_stab` combines; `quick_slash` / `pry` / `decipher` are single-attribute. The engine's `cost` is a dict, so both are supported without a rewrite. |
+| **O-019** | **Situational D20 gate shape**: proficiency on/off; are *all* abilities gated or only skill-like ones; exact partial-band width; is `choice` a flat shift or per-point? | deciding | *(TBD, design)* | Before the first balance pass | User-directed: `effective_dc = base + environment + target − choice + spent_mod`; `success` / `partial` / `fail`; resist +DC, vuln −DC. Built in `gate.py`; the sub-forks are deliberately left open. See D-013. |
+
+### Dicebound / gate notes (2026-11-29)
+
+- **O-017 — point budget.** The current `nightmare_dicebound.yaml` gives the Investigator two customisable
+  dice whose faces sum to **10 points** (iron 10, glass 4). That is *one example allocation*, not an asserted
+  invariant. The open choice is whether the budget is a **10-point pool spent on faces**, on separate stats,
+  or a mix — and whether the glass die's blanks are a deliberate "bad die" or an artifact of the example.
+- **O-018 — together vs separate.** The knife's `hard_stab` costs `{Finesse: 1, Brawn: 1}` on one action,
+  while `quick_slash` costs `{Finesse: 1}`. Both are legal because a cost is a multiset. The open choice is
+  whether *combining* attributes is a core rule (and what it buys) or a one-off card design.
+- **O-019 — gate sub-forks.** The implemented gate is fully additive: environment (location `modifies`),
+  target (`resist` +, `vuln −`), the action's `choice`, and `per_point × spent` all shift the DC; the actor's
+  `proficiency` is added to the d20. The open sub-forks are (a) whether proficiency should exist at all,
+  (b) whether every ability gets a gate or only skill-like ones (`decipher`, `hard_stab` are gated;
+  `quick_slash`, `pry` are instant), (c) the partial-band width (currently 2–3 in the Dock), and (d) whether
+  `choice` is a flat DC shift or a per-point discount. The code is fork-robust: all fields are optional, and
+  a gate with no modifiers reduces to a flat `1d20`-vs-DC.
 
 ---
 

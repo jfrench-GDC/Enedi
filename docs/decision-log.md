@@ -158,6 +158,59 @@ see `docs/open-questions.md` O-007 for the staffing question.
 
 ---
 
+## Dicebound / playable slice
+
+### D-013 — Dicebound: Nightmare content on an attribute-dice economy
+- **Status:** accepted (implementation: `prototype/dmcore/dice.py`, `gate.py`, `engine.py`;
+  content: `prototype/scenarios/nightmare_dicebound.yaml`)
+- **Decision:** Run Nightmare: Dicebound's **content** (the Dock) on an Escape-the-Dark-Castle-style
+  economy, not Nightmare's unfinished dice-pool. Four attributes on die faces — **Brawn / Finesse /
+  Vision / Sanity**; faces are a **stable character property** (fixed between rounds); each round rolls
+  the dice into a fresh **pool**; a card in hand is played by **spending** attribute-points from that
+  pool. Per-face cap **3**; blank faces are legal. Items are cards; abilities are the card's plays.
+  Level-up (+1 point +1 die) is deferred.
+- **The gate is situational, not flat.** When a card declares a `check`, resolve a d20 through a
+  **derived** DC: `effective_dc = max(1, base + environment + target − choice + spent_mod)`, where
+  `spent_mod = −per_point × spent`. `success` if `d20 + proficiency ≥ dc`; `partial` in
+  `[dc − partial, dc)`; else `fail`. Resist adds to DC, vulnerability subtracts. **The dice are
+  committed regardless of outcome**; the gate only chooses which effect fires (`effect` /
+  `partial_effect` / `fail_effect`).
+- **Modifiers are looked up by tag, then ability**, so one location table can bend a `perception`
+  gate (the Dock's fog, `Vision +2`) and one enemy table can bend a `cut` gate (the Night Marauder's
+  `resist: {cut: 1}`). The engine remains the source of truth: a rejected play (not in hand, no such
+  ability, unaffordable) changes nothing.
+- **Why:** the user's reframe — keep the pool/spend for *what you may attempt*, but make the d20
+  *how it goes* depend on the situation (fog, resistances, the action chosen). This makes the fiction
+  mechanically legible without hard-coding a flat DC.
+- **Fork-robustness:** the economy (`cost` is a dict) and the gate (all modifiers optional; a bare
+  gate reduces to the old flat check) are built so O-017/O-018/O-019 can be settled later without a
+  rewrite.
+- **Open:** O-017 (point budget), O-018 (together-vs-separate spending), O-019 (gate sub-forks:
+  proficiency, all-abilities vs skill-only, partial width).
+- **Links:** O-017, O-018, O-019; `prototype/tests/test_dicebound.py` (`TestGate`,
+  `TestSituationalGate`)
+
+### D-014 — The first phone test is solo, PC-hosted, same Wi-Fi
+- **Status:** accepted (milestone M1 built)
+- **Decision:** The first phone + PC test is **solo**: the PC runs the engine, the SQLite state, and
+  the AI GM (local Ollama); the phone is a thin browser client on the same Wi-Fi. No accounts, no
+  cloud, no remote play. The server prints a tokenised LAN URL (`?k=...`), exchanged for an HttpOnly
+  cookie: `python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml`.
+- **Scope of M1:** roll a round and see the dice faces + pool; tap a card ability (the cost is spent;
+  unaffordable abilities are disabled); target a living enemy; see the gate breakdown (d20 +
+  proficiency vs the derived DC, with environment/target modifiers); and type an action for the AI GM.
+  The engine/action boundary is the same `Session`/`execute_action` path as the CLI.
+- **Deliberately deferred:** multiple phones and **private per-player views** (`engine.view(who)` is
+  still shared); **streamed narration** (the phone shows "the GM is thinking" and waits for the full
+  reply); transcript persistence across a server restart; and the on-device ambient capture of
+  Experiment A (O-013/O-016). Remote play remains deferred (O-014).
+- **Why solo first:** it is the smallest end-to-end test of the architecture (transport + engine +
+  GM) and the fastest way to feel the dicebound loop in hand before adding multi-phone state and
+  privacy.
+- **Links:** D-010 (commit button), D-013 (dicebound), O-014 (remote play), O-017/O-018/O-019
+
+---
+
 ## Open / unresolved (tracked in `open-questions.md`)
 
 Nothing here is decided. The list lives in `docs/open-questions.md`; the items most blocking the first test are

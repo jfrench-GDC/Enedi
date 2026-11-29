@@ -13,7 +13,8 @@ by the language model. The model can suggest; only the engine can commit.
 """
 from __future__ import annotations
 
-from .dice import Roller
+from .dice import Roller, normalise_face
+from .gate import Gate, modifier_for
 from . import rules
 from .state import (
     Campaign, StateStore, Entity, RollRecord, EventRecord, new_id, now,
@@ -42,6 +43,73 @@ class InsufficientPossessionError(EngineError):
 
 class TargetDownError(EngineError):
     pass
+
+
+class ItemNotFoundError(EngineError):
+    """The actor does not hold the card in their hand."""
+
+    def __init__(self, actor: str, item: str) -> None:
+        super().__init__(f"{actor!r} does not have {item!r} in hand")
+        self.actor = actor
+        self.item = item
+
+
+class AbilityNotFoundError(EngineError):
+    """The held card has no such ability."""
+
+    def __init__(self, actor: str, item: str, ability) -> None:
+        super().__init__(f"{item!r} (held by {actor!r}) has no ability {ability!r}")
+        self.actor = actor
+        self.item = item
+        self.ability = ability
+
+
+class UnaffordableError(EngineError):
+    """The actor's rolled pool cannot cover the ability's dice cost."""
+
+    def __init__(self, actor: str, item: str, ability, missing: list) -> None:
+        super().__init__(f"{actor!r} cannot afford {ability!r} on {item!r}: "
+                         f"missing {', '.join(missing)}")
+        self.actor = actor
+        self.item = item
+        self.ability = ability
+        self.missing = missing
+
+
+# --------------------------------------------------------------------------- #
+# Dicebound economy helpers (decision D-013)
+# --------------------------------------------------------------------------- #
+def affordability_gaps(pool: dict, cost: dict) -> list:
+    """Human-readable list of attribute-points the pool lacks, e.g. ``['Finesse x1']``.
+
+    The pool and the cost are both multisets of attribute-points. A gap is any
+    attribute the cost wants more of than the pool holds. Empty means the cost is
+    covered — the action is *affordable*.
+    """
+    gaps = []
+    for attr, n in (cost or {}).items():
+        have = pool.get(attr, 0)
+        if have < n:
+            gaps.append(f"{attr} x{n - have}")
+    return gaps
+
+
+def find_ability(card, ability):
+    """Find an ability on a held card by name or id. Returns the ability dict or None.
+
+    Card abilities live under the card's ``abilities`` list, each a
+    ``{name/id, cost, effect, [check, fail_effect]}`` mapping.
+    """
+    if not isinstance(card, dict):
+        return None
+    want = str(ability).lower()
+    for ab in card.get("abilities") or []:
+        if isinstance(ab, dict):
+            if str(ab.get("name", "")).lower() == want or str(ab.get("id", "")).lower() == want:
+                return ab
+        elif str(ab).lower() == want:
+            return ab
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -198,6 +266,195 @@ class Engine:
         self._results.append({"kind": "heal", "target": target, "amount": amount, "new_hp": new})
         self._save()
         return new
+
+    # -- dicebound economy (decision D-013) --------------------------------
+    def roll_round(self, actor: str = "pc", purpose: str | None = None) -> dict:
+        """Dicebound: roll the actor's dice into a fresh attribute-point pool.
+
+        Each die lands on one face; the face's attribute-points are summed into the
+        actor's **pool** for the round, stored on the entity so it is part of the
+        source of truth. The pool is *re-rolled each round* — but the die *faces* are
+        not (they are a stable character property). The raw die value is consumed
+        through the seeded roller (so the round is reproducible) but recorded as one
+        ``roll_round`` event rather than as raw ``dN`` rolls, which read more naturally
+        in the GM's context.
+        """
+        ent = self._resolve(actor)
+        dice = ent.data.get("dice") or []
+        pool: dict = {}
+        shown: list[dict] = []
+        for die in dice:
+            if isinstance(die, dict):
+                faces = [normalise_face(f) for f in die.get("faces", [])]
+                die_id = die.get("id", "die")
+            else:  # a Die object, for direct API use
+                faces = list(die.faces)
+                die_id = die.id
+            n = len(faces)
+            if n == 0:
+                continue
+            value = self.roller.roll(f"d{n}").dice[0]
+            face = faces[(value - 1) % n]
+            shown.append({"die": die_id, "value": value, "face": face})
+            for attr, pts in face.items():
+                pool[attr] = pool.get(attr, 0) + pts
+        ent.data["pool"] = dict(pool)
+        self.record_event("roll_round", {"actor": ent.id, "shown": shown, "pool": dict(pool)})
+        self._results.append({"kind": "roll_round", "actor": actor, "shown": shown, "pool": dict(pool)})
+        self._save()
+        return dict(pool)
+
+    def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
+                    purpose: str | None = None):
+        """Play a card: spend its ability's dice-cost from the actor's pool and apply
+        the effect. **Validates before mutating**, so a rejected play (not in hand, no
+        such ability, or unaffordable) leaves the world unchanged — the same boundary as
+        an impossible transfer.
+
+        The cost is *committed* first (the dice are spent regardless of outcome — the
+        tension of the economy). If the ability declares a ``check``, the effect is
+        applied only on a success (else the optional ``fail_effect``). Returns the result.
+        """
+        ent = self._resolve(actor)
+        card = self._find_item(ent, item)
+        if card is None:
+            self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "not in hand"})
+            raise ItemNotFoundError(actor, item)
+        ab = find_ability(card, ability)
+        if ab is None:
+            self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "no such ability"})
+            raise AbilityNotFoundError(actor, item, ability)
+        cost = dict(ab.get("cost") or {})
+        pool = dict(ent.data.get("pool") or {})
+        missing = affordability_gaps(pool, cost)
+        if missing:
+            self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "unaffordable", "missing": missing})
+            raise UnaffordableError(actor, item, ability, missing)
+        # Commit the cost: the dice are spent whether the attempt succeeds or not.
+        for attr, n in cost.items():
+            pool[attr] = pool.get(attr, 0) - n
+            if pool[attr] <= 0:
+                del pool[attr]
+        ent.data["pool"] = pool
+        # Resolve the outcome. A card that declares a `check` is resolved through the
+        # *situational* gate (decision D-013 / open question O-019): its difficulty is
+        # derived, not flat — the environment (the current location's modifiers), the
+        # target (its resistances), and the action itself all shift which d20 counts as
+        # success vs failure, with an optional near-miss 'partial' band. The dice were
+        # already committed above, so the gate only decides *which* effect lands; the
+        # cost is paid whichever way it comes down.
+        check = ab.get("check")
+        if check:
+            gate = self._build_gate(ent, target, check, cost)
+            rec = self.roll("1d20", actor=actor, purpose=purpose or f"{item}: {ability} gate")
+            natural = sum(rec.dice)
+            res = gate.resolve(natural)
+            result = res.outcome  # "success" | "partial" | "fail"
+            effect = self._effect_for(ab, result)
+            breakdown = gate.breakdown(natural)
+            rec.outcome = result
+        else:
+            result = "done"
+            effect = dict(ab.get("effect") or {})
+            breakdown = None
+        applied = self._apply_effect(ent, target, effect)
+        payload = {"actor": ent.id, "item": item, "ability": ability, "cost": cost,
+                   "result": result, "effect": effect, "target": target}
+        if breakdown is not None:
+            payload["gate"] = breakdown
+        self.record_event("ability_used", payload)
+        self._results.append(
+            {"kind": "use_ability", "actor": actor, "item": item, "ability": ability,
+             "cost": cost, "result": result, "target": target,
+             **({"gate": breakdown} if breakdown else {}), **applied})
+        self._save()
+        return self._results[-1]
+
+    # -- the situational gate (decision D-013 / open question O-019) --
+    def _build_gate(self, actor_ent, target_ref, check, cost) -> "Gate":
+        """Assemble the situational gate for a checked ability.
+
+        The DC is *derived*: ``base + environment + target - choice`` (a per-point
+        pour-in lowers it), and the actor's proficiency is added to the d20 total.
+        Everything is optional, so a check with no modifiers reduces to a flat
+        1d20-vs-DC — which is why this layer stays fork-robust to O-017/O-018.
+        """
+        ability = str(check.get("ability", ""))
+        tag = str(check.get("tag", ""))
+        base = int(check.get("dc", 10))
+        per_point = int(check.get("per_point", 0) or 0)
+        choice = int(check.get("choice", 0) or 0)
+        partial = check.get("partial", 0)
+        partial = 3 if partial is True else (0 if partial is None else int(partial))
+        # Environment: the current location's modifiers (fog, smoke, low light, ...).
+        env: dict = {}
+        loc_id = self.campaign.current_location
+        if loc_id:
+            loc = self.campaign.entity(loc_id)
+            if loc is not None:
+                env = loc.data.get("modifies", {}) or {}
+        # Target: the acted-on entity's resistances (folded to {tag: net_dc_shift}).
+        target_tbl: dict = {}
+        if target_ref:
+            tgt = self.campaign.entity(target_ref)
+            if tgt is not None:
+                target_tbl = tgt.data.get("resist", {}) or {}
+        # Proficiency: the actor's d20 bonus for this attribute.
+        prof_tbl = actor_ent.data.get("proficiency", {}) or {}
+        prof = int(prof_tbl.get(ability, 0)) if ability else 0
+        spent = int(cost.get(ability, 0)) if ability else 0
+        return Gate(base=base, ability=ability, tag=tag, environment=env,
+                    target=target_tbl, choice=choice, per_point=per_point,
+                    proficiency=prof, partial=partial, spent=spent)
+
+    @staticmethod
+    def _effect_for(ab: dict, result: str) -> dict:
+        """Which effect a gate outcome fires: success -> effect, partial ->
+        partial_effect (or nothing), fail -> fail_effect (or nothing). The dice are
+        committed either way, so even a miss *costs* the spend."""
+        if result == "success":
+            return dict(ab.get("effect") or {})
+        if result == "partial":
+            return dict(ab.get("partial_effect") or {})
+        return dict(ab.get("fail_effect") or {})
+
+    def _apply_effect(self, actor_ent, target, effect: dict) -> dict:
+        """Apply an ability's effect dict. Recognises damage / heal / sanity / grant /
+        journal / condition; unknown keys pass through. Returns a small summary dict."""
+        out: dict = {}
+        for key, val in (effect or {}).items():
+            if key == "damage":
+                if target:
+                    old = (self._resolve(target).hp or 0)
+                    new = self.apply_damage(target, int(val), source=f"{actor_ent.name}'s {key}")
+                    out["damage"] = old - new      # the amount actually dealt
+                    out["new_hp"] = new
+            elif key == "heal":
+                out["heal"] = self.heal(actor_ent.name, int(val), source="ability")
+            elif key == "sanity":
+                old = actor_ent.data.get("sanity", 0)
+                actor_ent.data["sanity"] = old + int(val)
+                self.record_event("sanity", {"entity": actor_ent.id, "from": old,
+                                             "to": actor_ent.data["sanity"]})
+                out["sanity"] = actor_ent.data["sanity"]
+            elif key == "grant":
+                items = val if isinstance(val, list) else [val]
+                for it in items:
+                    self.add_item(actor_ent.name, it)
+                out["granted"] = items
+            elif key == "journal":
+                text = val if isinstance(val, str) else (val or {}).get("text", str(val))
+                self.record_fact("character", text, [actor_ent.id])
+                out["journal"] = text
+            elif key == "condition":
+                self.add_condition(actor_ent.name, val)
+                out["condition"] = val
+            else:
+                out[f"effect:{key}"] = val
+        return out
 
     # -- inventory --
     def add_item(self, who: str, item) -> None:

@@ -111,3 +111,111 @@ class Roller:
     @property
     def history(self) -> list[Roll]:
         return list(self._history)
+
+
+# --------------------------------------------------------------------------- #
+# Dicebound ruleset: a die whose faces are *attributes* with point values
+# --------------------------------------------------------------------------- #
+# The per-face cap: no single face may carry more than this many attribute-points,
+# combined or not (decision D-013). A blank face is 0. The *total* across a die's
+# faces is deliberately NOT capped here: whether the 10 starting points apply to
+# dice faces, to base stats, or to both is open (O-017), so the build stays
+# fork-robust and enforces only the per-face cap the spec is settled on.
+FACE_CAP = 3
+
+
+def face_points(face) -> int:
+    """Total attribute-points on a single die face.
+
+    A face is a mapping of attribute -> points (e.g. ``{"Brawn": 3}``, or a *combined*
+    face ``{"Brawn": 2, "Finesse": 1}``), or a scalar / empty for a *blank* face, which
+    counts as 0. A combined face counts its parts together; the per-face cap (3) is
+    enforced by the scenario validator, not here, so this stays a pure measurement.
+    """
+    if isinstance(face, dict):
+        return sum(int(v) for v in face.values())
+    return 0
+
+
+# Tokens that mean "a blank face" (0 points). A blank face is a die side that does
+# nothing — it exists so a die can have sides that cost nothing to show.
+_BLANK = (None, False, 0, "blank", {})
+
+
+def normalise_face(face) -> dict:
+    """Coerce any face token into a ``{attribute: points}`` mapping.
+
+    A blank face (None / 0 / "blank" / {} ) becomes ``{}``. A bare number is treated
+    as a blank (it names no attribute). A mapping is normalised to int point values.
+    """
+    if face in _BLANK or (isinstance(face, str) and face.strip().lower() in {"blank", ""}):
+        return {}
+    if isinstance(face, dict):
+        return {str(k): int(v) for k, v in face.items()}
+    # a bare int/float names no attribute -> blank
+    return {}
+
+
+@dataclass
+class Die:
+    """A *customizable* die: a stable, ordered set of faces, each an attribute-pool.
+
+    A face is a mapping ``{attribute: points}`` (e.g. ``{"Brawn": 3}``) or a *blank*
+    face (``{}``, worth 0 points). A face may *combine* attributes, but a single face
+    may not exceed :data:`FACE_CAP` points.
+
+    The faces are a **stable character property**: the engine re-rolls which face
+    *shows* each round, but the faces themselves are fixed between rounds — you
+    customise a die at character creation and on a level-up, never mid-round. That is
+    why :meth:`roll_face` (an outcome) and the die's ``faces`` (its definition) are
+    distinct: one changes every round, the other does not.
+    """
+    id: str
+    faces: tuple = ()
+
+    def __post_init__(self) -> None:
+        self.faces = tuple(normalise_face(f) for f in self.faces)
+
+    @property
+    def sides(self) -> int:
+        """How many faces the die has (its 'sides')."""
+        return len(self.faces)
+
+    @property
+    def total_points(self) -> int:
+        """Attribute-points spread across all faces (informational; not capped)."""
+        return sum(face_points(f) for f in self.faces)
+
+    def roll_face(self, value: int) -> dict:
+        """Return the face that shows for a raw die value (1..sides).
+
+        Values wrap with modulo so an out-of-range fallback (e.g. the FakeRoller's
+        default 10 on a 6-face die) still lands on a real face.
+        """
+        if not self.faces:
+            return {}
+        return self.faces[(value - 1) % len(self.faces)]
+
+    def validate(self) -> list[str]:
+        """Per-face-cap and non-negativity issues. Empty means the die is legal."""
+        issues: list[str] = []
+        if not self.faces:
+            issues.append(f"die {self.id!r} has no faces")
+        for i, f in enumerate(self.faces):
+            pts = face_points(f)
+            if pts > FACE_CAP:
+                issues.append(
+                    f"die {self.id!r} face {i} ({f}) has {pts} points, "
+                    f"over the per-face cap of {FACE_CAP}"
+                )
+            for attr, v in f.items():
+                if v < 0:
+                    issues.append(f"die {self.id!r} face {i} gives negative points to {attr!r}")
+        return issues
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "faces": [dict(f) for f in self.faces]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Die":
+        return cls(id=d.get("id", "die"), faces=d.get("faces", []))

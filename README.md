@@ -4,9 +4,10 @@
 Architecture, commercial proposition, and model choices are **hypotheses to be validated**, not decisions.
 
 > **Where we are now:** the docs capture the concept and the first experiment; `prototype/` is a **thin,
-> runnable vertical slice** of the core — engine + authoritative state + one scenario + a text-out AI DM —
-> **built and verified** (48 acceptance tests pass; the scripted demo and the local Ollama AI-GM path both
-> run end-to-end). Nothing here is committed to delivery.
+> runnable vertical slice** of the core — engine + authoritative state + a dicebound scenario + a text-out
+> AI DM, plus a **solo phone client** — **built and verified** (85 acceptance tests pass; the scripted demo,
+> the local Ollama AI-GM path, and the phone + PC loop all run end-to-end). Nothing here is committed to
+> delivery.
 
 A tabletop role-play platform that can run adventures with a **fully AI Dungeon Master** or a **human GM**,
 for play in the same room or solo, using phones as private game spaces. The point of departure is a real
@@ -27,8 +28,8 @@ character performance, and adaptive storytelling could make it memorable.* These
 | --- | --- |
 | `docs/concept.md` | The canonical concept (the full brief). Read this first. |
 | `docs/experiment-a.md` | The first, decisive test (the **gate**): the **hybrid capture** model — a *commit button* for actions + on-device ambient signals for adaptation. |
-| `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-012). |
-| `docs/open-questions.md` | Open decisions, with status, owner, and the answer needed by (O-001…O-016). |
+| `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-014). |
+| `docs/open-questions.md` | Open decisions, with status, owner, and the answer needed by (O-001…O-019). |
 | `prototype/` | The thin end-to-end slice: engine + state + one scenario + text-out DM. **Built; see `prototype/README.md`.** |
 
 ## The one principle that governs everything
@@ -74,12 +75,21 @@ D-004.
 cd prototype
 pip install -r requirements.txt                       # PyYAML (optional; JSON works without it)
 
-python3 -m unittest -v                                # 48 acceptance tests (deterministic, no model needed)
+python3 -m pytest -q                                  # 85 acceptance tests (deterministic, no model needed)
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --validate   # check the scenario is play-ready
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --demo       # scripted end-to-end demo
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --manual     # run a session with a human as DM
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml             # run with the local AI DM (Ollama)
+
+# Dicebound: the Dock + the situational D20 gate
+python3 -m dmcore.cli --scenario scenarios/nightmare_dicebound.yaml --demo
+python3 -m scripts.play_the_dock                      # narrated, deterministic gate demo
+
+# Solo phone + PC (PC hosts the engine + AI GM; phone plays over the LAN)
+python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
 ```
 
-See `prototype/README.md` for details, including how the typed `@`-commands stand in for the phone *commit
-button* (D-010) and how the demo demonstrates "the engine is the source of truth" live.
+The `serve` command prints a tokenised URL such as `http://192.168.1.23:8000/?k=…`; open it on a phone on
+the same Wi-Fi. See `prototype/README.md` for details, including how the typed `@`-commands stand in for the
+phone *commit button* (D-010), how the demo demonstrates "the engine is the source of truth" live, and what
+the solo phone client deliberately leaves out (private multi-phone views, streaming, remote play).

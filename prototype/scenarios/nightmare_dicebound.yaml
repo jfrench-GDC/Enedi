@@ -1,0 +1,207 @@
+# The Dock — a thin dicebound port of Nightmare: Dicebound's sample map.
+#
+# ruleset: dicebound (decision D-013). Nightmare's *content* (the Dock, its objects,
+# its NPCs, its narrative, its objectives) runs on an Escape-the-Dark-Castle-style
+# *economy*: a player's power is a pool of attribute-dice (Brawn / Finesse / Vision /
+# Sanity), rolled fresh each round; card abilities are played by *spending* that pool.
+#
+# This file is a *slice*, not a full map: it exists to exercise the economy end to end
+# (roll_round -> use_ability -> a rejected play leaves state unchanged) with Nightmare's
+# flavour. The unfinished Nightmare dice-pool is NOT ported; only its content is reused.
+
+id: nightmare-dock
+title: The Dock — Nightmare (dicebound)
+ruleset: dicebound
+
+description: >
+  The island of St. Alder's Reach, and its fog-bound dock. A spectral mist veils the
+  weathered planks; a barrel bears a cryptic symbol, and a crate reeks of rot. Somewhere
+  here the missing man, Jamerson, met his end. (Victorian horror — content from Nightmare:
+  Dicebound's "The Dock"; mechanics swapped for the dicebound economy, D-013.)
+
+starting_location: the-dock
+
+setup: >
+  I disembark onto the weathered dock; the briny stench of decaying fish assaults me. A
+  spectral mist veils the way. A lone barrel, a modest crate, and the boat that carried me.
+  Jamerson's letter was worrying — I just hope I arrived in time. The fog dims my senses.
+  What do I do?
+
+# --- the people ----------------------------------------------------------
+npcs:
+  - id: the-captain
+    name: The Captain
+    personality: "anxious, superstitious, a man apart from his own people"
+    motivations: "keep the voyage's truth to himself; get off the island"
+    knowledge:
+      - "the island's inhabitants are not what they seem"
+      - "the fog is not natural"
+    relationships:
+      - "captained the vessel that carried the investigator in"
+    # The captain's anxious story may be true — a thread the DM can pull.
+    reacts_to: symbol-deciphered
+
+# --- the world -----------------------------------------------------------
+locations:
+  - id: the-dock
+    name: The Dock
+    description: "Weathered planks, fog, a barrel, a crate, a boat. Foggy: Vision checks are hindered."
+    exits: [the-causeway]
+    # The environment shifts the situational gate: the fog raises any check that
+    # looks at the ability 'Vision' (a Perception gate) by 2. A check looks up its
+    # tag first, then its ability, so one table bends many different checks.
+    modifies:
+      Vision: 2
+
+  - id: the-causeway
+    name: The Causeway
+    description: "A stone causeway leading up to the island's centre, through the mist."
+    exits: [the-dock]
+
+# --- the cards (items are cards; abilities are played by spending dice) ---
+items:
+  # The user's exact example: a knife whose two abilities cost different dice.
+  - id: knife
+    name: Bone Knife
+    kind: weapon
+    effect: null
+    abilities:
+      - name: quick_slash
+        cost: {Finesse: 1}
+        effect: {damage: 2}
+      - name: hard_stab
+        # The strong strike, now *gated*: combine two attributes, but a Finesse check
+        # (tag 'cut') must resolve first — and the target's resistances bend the DC.
+        # A near-miss (partial band 2) still scratches for 2; a clean hit does 4.
+        cost: {Finesse: 1, Brawn: 1}   # combines two attributes on one action
+        check:
+          ability: Finesse
+          dc: 14
+          tag: cut
+          partial: 2
+        effect: {damage: 4}
+        partial_effect: {damage: 2}
+
+  - id: crowbar
+    name: Iron Crowbar
+    kind: tool
+    effect: null
+    abilities:
+      - name: pry
+        # Opening the barrel: the Dock's "Force Open (Brawn)" as a card ability.
+        cost: {Brawn: 1}
+        effect:
+          grant: [coins]
+          journal: "Cargo Dispatch Letter — 'Shipment dispatched as pledged; encounters with interlopers on the island have been resolved. Signed, P.D.'"
+
+  - id: lantern
+    name: Fog Lantern
+    kind: clue
+    effect: null
+    abilities:
+      - name: decipher
+        # The Dock's "Decipher (Intelligence)" as a Vision gate: spend 1 Vision, then a
+        # situational d20 decides success / partial / fail. In the foggy Dock the
+        # environment raises the DC by 2 (Vision -> perception); the near-miss 'partial'
+        # band (3) is a "you only glimpse it" tier.
+        cost: {Vision: 1}
+        check:
+          ability: Vision
+          dc: 12
+          tag: perception
+          partial: 3
+        effect:
+          sanity: 1
+          journal: "Cultist Symbol — the barrel's mark matches the emblem etched on a London Underground foreman a fortnight ago."
+        partial_effect:
+          journal: "You glimpse a shape in the mark — almost a sigil, but the fog blurs it."
+        fail_effect:
+          sanity: -1
+
+  - id: coins
+    name: Coins of Fate
+    kind: collectable
+    effect: null
+
+# --- the party (a single investigator, two customisable dice) ------------
+party:
+  - id: pc
+    name: The Investigator
+    hp: 8
+    ac: 10
+    sanity: 3
+    # How well the investigator *resolves* a check for each attribute: a flat bonus
+    # added to the d20. This is separate from the rolled pool — the pool decides what
+    # you may attempt; proficiency decides how well the attempt resolves.
+    proficiency:
+      Finesse: 1
+      Vision: 1
+    # Two customisable dice. Faces are a stable character property; each die is
+    # re-rolled each round. NOTE: the 10-point total (O-017) is unsettled, so this is
+    # one *example* allocation, not an asserted invariant. Each face is capped at 3.
+    dice:
+      - id: iron
+        faces:
+          - {Brawn: 3}
+          - {Brawn: 2}
+          - {Finesse: 2}
+          - {Vision: 1}
+          - {Vision: 1}
+          - {Sanity: 1}        # sums to 10 across the iron die's 6 faces
+      - id: glass
+        faces:
+          - {Finesse: 1}
+          - {Vision: 1}
+          - {Brawn: 1}
+          - {Sanity: 1}
+          - blank              # a blank face: 0 points, a die that can "miss"
+          - blank
+    inventory: [knife, crowbar, lantern]
+
+# --- encounters ----------------------------------------------------------
+encounters:
+  - id: night-marauder
+    name: The Night Marauder
+    trigger: "the fog thickens; something stirs on the dock"
+    location: the-dock
+    enemies:
+      - name: Night Marauder
+        hp: 6
+        ac: 8
+        to_hit: 0
+        damage: 1d4
+        # The target shifts the situational gate: the Marauder resists 'cut', so a
+        # cut-tagged attack (the knife's hard_stab) faces a higher DC against it.
+        # Resist is +DC (harder to affect); vulnerability would be a negative shift.
+        resist:
+          cut: 1
+    note: >
+      A cultist stalker. A target for the knife's damage abilities. In Nightmare's Dock
+      this is the "Fisher/Dock Worker" reworked hostile — a thin stand-in so the damage
+      effects have something to land on.
+    reward:
+      - "the marauder is put down"
+
+# --- objectives ----------------------------------------------------------
+objectives:
+  - name: Find Jamerson
+    description: "Discover what happened to the missing man"
+  - name: Read the symbol
+    description: "Decipher the mark on the barrel"
+
+# --- facts / knowledge / secrets ----------------------------------------
+facts:
+  - id: dock-fog
+    kind: world
+    text: "The Dock is foggy: Vision checks are hindered (-1)."
+    known_by: [pc]
+
+  - id: captain-uneasy
+    kind: world
+    text: "The captain's anxious account of the island may hold a kernel of truth."
+    known_by: [the-captain]
+
+  - id: symbol-true
+    kind: gm_secret
+    text: "The barrel's symbol is a cultist emblem, tied to a slaying in London."
+    known_by: []   # GM-only until deciphered

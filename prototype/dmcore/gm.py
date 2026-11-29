@@ -40,10 +40,21 @@ ACTIONS (emit one fenced json block at most, only when a rule outcome is needed)
     {"type": "transfer", "from": "<id or name>", "to": "<id or name>", "item": "<item>"},
     {"type": "objective", "name": "<objective>", "status": "in_progress|complete|abandoned"},
     {"type": "move", "location": "<location>"},
-    {"type": "condition", "target": "<id or name>", "add": "burned"}
+    {"type": "condition", "target": "<id or name>", "add": "burned"},
+    {"type": "roll_round", "actor": "<player>", "purpose": "…"},
+    {"type": "use_ability", "actor": "<player>", "item": "<card in hand>", "ability": "<ability name>", "target": "<id or name>", "purpose": "…"}
   ]
 }
 If no rule outcome is needed, do not emit a block — just narrate.
+
+DICEBOUND RULESET (when the scenario's ruleset is 'dicebound'): a player's power is a
+pool of attribute-dice (Brawn / Finesse / Vision / Sanity). Each round, ASK the engine
+to 'roll_round' so the player's dice produce a fresh pool of attribute-points. A card in
+the player's hand is played with 'use_ability', which spends the ability's dice-cost from
+that pool (e.g. a knife's 'quick_slash' costs 1 Finesse; a 'hard_stab' costs Finesse +
+Brawn). If the pool cannot cover the cost, the engine REJECTS it — narrate that the player
+lacks the attributes, do not invent a success. The pool is re-rolled each round; the dice
+faces are not.
 """
 
 
@@ -66,6 +77,9 @@ class GM:
             l = self.scenario.location(loc)
             if l:
                 lines.append(f"Current location: {l.name} — {l.description}")
+                if l.modifies:
+                    mods = ", ".join(f"{k} {v:+d}" for k, v in l.modifies.items())
+                    lines.append(f"  environment shifts checks here: {mods}")
         # The roster of valid actor/target refs, so the model names *real*
         # entities (e.g. "pc", "halven") instead of inventing "party".
         roster = [e for e in c.entities.values() if e.kind in ("pc", "npc", "enemy")]
@@ -74,6 +88,47 @@ class GM:
             for e in roster:
                 hp = f", {e.hp}/{e.max_hp} hp, AC {e.ac}" if e.kind in ("pc", "enemy") else ""
                 lines.append(f"  - {e.id} ({e.name}) [{e.kind}]{hp}")
+        # dicebound: show the dice economy — the player's hand (cards + abilities) and
+        # the attribute-pool for the current round, so the GM proposes *affordable* plays.
+        dicebound = [e for e in c.entities.values() if e.kind == "pc" and e.data.get("dice")]
+        if dicebound:
+            lines.append("Dicebound — hand and pool (use roll_round then use_ability):")
+            for e in dicebound:
+                pool = e.data.get("pool") or {}
+                pool_s = ", ".join(f"{k} x{v}" for k, v in pool.items()) or "(empty — roll_round first)"
+                san = f", sanity {e.data.get('sanity')}" if "sanity" in e.data else ""
+                lines.append(f"  - {e.name} pool: {pool_s}{san}")
+                prof = e.data.get("proficiency") or {}
+                if prof:
+                    lines.append("      proficiency: " +
+                                 ", ".join(f"{a} +{v}" for a, v in prof.items()))
+                for card in e.data.get("inventory", []):
+                    if not isinstance(card, dict):
+                        continue
+                    abils = card.get("abilities")
+                    if not abils:
+                        continue
+                    for ab in abils:
+                        cost = ", ".join(f"{a}x{n}" for a, n in (ab.get("cost") or {}).items()) or "free"
+                        chk = ""
+                        if ab.get("check"):
+                            chk_info = ab["check"]
+                            bits = [f"{chk_info.get('ability')} DC {chk_info.get('dc')}"]
+                            if chk_info.get("tag"):
+                                bits.append(f"tag {chk_info['tag']}")
+                            if chk_info.get("partial"):
+                                bits.append(f"partial {chk_info['partial']}")
+                            chk = " (check " + ", ".join(bits) + ")"
+                        lines.append(f"      • {card.get('name','?')}.{ab.get('name','?')}: {cost}{chk}")
+        # The target side of the situational gate: who resists what, so the GM can
+        # explain a higher DC (or a partial) instead of inventing one.
+        for e in roster:
+            if e.kind != "enemy":
+                continue
+            res = e.data.get("resist") or {}
+            if res:
+                shifts = ", ".join(f"{k} {v:+d}" for k, v in res.items())
+                lines.append(f"  {e.name} resists: {shifts}")
         # present NPCs (by location, best-effort) with consistent characterisation
         npcs = self.scenario.npcs.values()
         if npcs:
@@ -92,6 +147,21 @@ class GM:
             for f in world:
                 tag = "SECRET" if f.kind == "gm_secret" else "fact"
                 lines.append(f"  - [{tag}] {f.text}")
+        # Recent gate outcomes: *why* a DC shifted, so the GM narrates the fog and
+        # the target's resistance rather than treating the number as arbitrary.
+        gates = [ev for ev in c.event_log
+                 if ev.type == "ability_used" and (ev.payload or {}).get("gate")]
+        if gates:
+            lines.append("Recent gate outcomes (why the DC shifted):")
+            for ev in gates[-3:]:
+                p = ev.payload
+                g = p["gate"]
+                lines.append(
+                    f"  - {p.get('item')}.{p.get('ability')}: d20 {g['d20']} "
+                    f"+{g['proficiency']} = {g['total']} vs DC {g['effective_dc']} "
+                    f"-> {g['outcome']} (base {g['base_dc']}, env {g['env_mod']:+d}, "
+                    f"target {g['target_mod']:+d})"
+                )
         # recent rolls / events
         if c.roll_log:
             lines.append("Recent rolls:")

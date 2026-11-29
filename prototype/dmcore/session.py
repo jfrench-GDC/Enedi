@@ -62,6 +62,21 @@ def execute_action(spec: dict, engine: Engine) -> dict:
     if t == "heal":
         new = engine.heal(spec["target"], int(spec["amount"]), source=spec.get("source"))
         return {"ok": True, "kind": "heal", "new_hp": new}
+    if t == "roll_round":  # dicebound: roll the actor's dice into a fresh pool
+        actor = spec.get("actor", "pc")
+        pool = engine.roll_round(actor, purpose=spec.get("purpose"))
+        # The pool is what the engine returns; the per-die faces live in the
+        # roll_round result it just recorded. Pass them through so a phone (or the
+        # GM) can show *which* faces landed, not just the totals.
+        shown = (engine.last_result or {}).get("shown") or []
+        return {"ok": True, "kind": "roll_round", "actor": actor,
+                "pool": pool, "shown": shown}
+    if t == "use_ability":  # dicebound: play a card by spending its dice-cost
+        # Flattened (not nested under "result"): the engine's payload already carries
+        # "kind": "use_ability", and a phone UI wants the gate/effect at the top level.
+        r = engine.use_ability(spec["actor"], spec["item"], spec["ability"],
+                               target=spec.get("target"), purpose=spec.get("purpose"))
+        return {"ok": True, **r}
     if t == "transfer":
         ok = engine.transfer_item(spec["from"], spec["to"], spec["item"])
         return {"ok": ok, "kind": "transfer", "from": spec["from"], "to": spec["to"], "item": spec["item"]}
@@ -155,6 +170,13 @@ def _normalize_command(name: str, spec: dict) -> dict:
         return {"type": "objective", "name": name2 or "objective", "status": status}
     if name == "move":
         return {"type": "move", "location": " ".join(words) or "somewhere"}
+    if name == "round":  # dicebound: roll the actor's dice (default the single PC)
+        return {"type": "roll_round", "actor": words[0] if words else "pc"}
+    if name == "use":  # dicebound: @use <item> <ability> [target]
+        item = words[0] if words else ""
+        ability = words[1] if len(words) >= 2 else ""
+        target = " ".join(words[2:]) if len(words) >= 3 else None
+        return {"type": "use_ability", "actor": "pc", "item": item, "ability": ability, "target": target}
     return {"type": name}
 
 

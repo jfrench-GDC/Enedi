@@ -24,7 +24,12 @@ except Exception:  # pragma: no cover - depends on environment
 
 # Rulesets the prototype understands. Extend as new systems are added; each needs
 # its own rules implementation + content + a rights assessment (see decision D-006).
-SUPPORTED_RULESETS = {"ember-lite"}
+# A ruleset is a *name + a content vocabulary the engine understands*. The engine
+# itself is ruleset-agnostic: it validates and logs whatever the rules produce, so a
+# new system is content + a few rules functions, not a new engine. `dicebound`
+# (decision D-013) is Nightmare's content run on an Escape-the-Dark-Castle-style
+# economy: attributes live on dice faces, item cards are played by spending dice.
+SUPPORTED_RULESETS = {"ember-lite", "dicebound"}
 
 
 def _as_list(v) -> list:
@@ -35,6 +40,30 @@ def _as_list(v) -> list:
     if isinstance(v, (list, tuple)):
         return list(v)
     return [v]
+
+
+def member_dice(member: dict) -> "list":
+    """Build the dice of a party member (dicebound) as validated :class:`Die` objects.
+
+    ``dice`` is a list of ``{id, faces: [ {attr: pts}, ... ]}``; a blank face is
+    ``null`` / ``0`` / ``blank`` / ``{}``. Returns ``[]`` for a member with no dice.
+    """
+    from .dice import Die
+    out = []
+    for die in member.get("dice") or []:
+        out.append(Die(id=die.get("id", "die"), faces=die.get("faces", [])))
+    return out
+
+
+def dice_attributes(dice: "list") -> "set":
+    """The set of attributes any of a member's dice can ever show. Used to warn when an
+    ability costs an attribute no die can roll (a card that can never be played)."""
+    attrs = set()
+    for die in dice:
+        for face in (die.faces if hasattr(die, "faces") else die.get("faces", [])):
+            for attr in face:
+                attrs.add(str(attr))
+    return attrs
 
 
 @dataclass
@@ -70,6 +99,11 @@ class Location:
     name: str
     description: str = ""
     exits: list = field(default_factory=list)
+    # Situational modifiers the environment imposes on checks resolved here (decision
+    # D-013 / open question O-019): a {tag-or-ability: dc_shift} table. Fog raises a
+    # Vision/Perception check; a solid room's walls might raise a 'pry'. A check looks
+    # up its tag first, then its ability, so one table shifts many different checks.
+    modifies: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -78,6 +112,7 @@ class Item:
     name: str
     kind: str = "generic"  # weapon | armor | consumable | clue | ...
     effect: Any = None  # e.g. {"ac": 1} or {"heal": 3}
+    abilities: list = field(default_factory=list)  # dicebound: card abilities [{name,cost,effect,check?}]
     data: dict = field(default_factory=dict)
 
 
@@ -147,8 +182,33 @@ class Scenario:
             issues.extend(self._validate_encounter(enc))
         for f in self.facts:
             issues.extend(self._validate_fact(f))
+        # dicebound: per-face caps + ability affordability-by-attribute (a soft check)
+        issues.extend(self._validate_dice())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    def _validate_dice(self) -> list[str]:
+        """Per-face-cap enforcement (a hard rule) plus a soft warning when a card's
+        ability costs an attribute no die can ever show."""
+        issues: list[str] = []
+        for member in self.party:
+            dice = member_dice(member)
+            if not dice:
+                continue
+            for die in dice:
+                issues.extend(die.validate())
+            attrs = dice_attributes(dice)
+            for it in self.items.values():
+                for ab in it.abilities:
+                    if not isinstance(ab, dict):
+                        continue
+                    for attr in (ab.get("cost") or {}):
+                        if attr not in attrs:
+                            issues.append(
+                                f"warning: ability {ab.get('name', '?')!r} on {it.name!r} "
+                                f"costs {attr!r}, but no die can roll {attr!r} — it can never be played"
+                            )
         return issues
 
     def _disconnected_locations(self, start_id: str) -> list[str]:
@@ -224,7 +284,9 @@ class Scenario:
         # Locations (as entities too, so the graph can reference them)
         for loc in self.locations.values():
             c.entities[loc.id] = Entity(id=loc.id, kind="location", name=loc.name,
-                                       data={"description": loc.description, "exits": list(loc.exits)})
+                                       data={"description": loc.description,
+                                            "exits": list(loc.exits),
+                                            "modifies": dict(loc.modifies or {})})
         # Objectives
         for obj in self.objectives:
             name = obj.get("name") if isinstance(obj, dict) else str(obj)
@@ -239,6 +301,7 @@ class Scenario:
                                kind=kind, text=text, known_by=list(known_by)))
         # Party (default player characters), expanding inventory refs to items.
         for member in self.party:
+            dice = [d.to_dict() for d in member_dice(member)]  # dicebound: stable faces
             e = Entity(
                 id=member.get("id", member.get("name", "pc")),
                 kind="pc",
@@ -250,7 +313,15 @@ class Scenario:
                     "to_hit": member.get("to_hit", 0),
                     "damage": member.get("damage"),
                     "modifiers": member.get("abilities", member.get("modifiers", {})),
+                    "sanity": member.get("sanity"),
+                    "dice": dice,
+                    "pool": {},
                     "inventory": [],
+                    # How well the actor rolls a check for each attribute (the d20 bonus
+                    # the situational gate adds). Separate from the *rolled pool* (which
+                    # decides what you may attempt): this decides how well the attempt
+                    # resolves. Default empty = no bonus, so a flat check is unchanged.
+                    "proficiency": member.get("proficiency", {}) or {},
                 },
             )
             for ref in member.get("inventory", []):
@@ -258,7 +329,8 @@ class Scenario:
                 if item is None:
                     continue  # dangling ref: validator should have caught it
                 e.data["inventory"].append({"id": item.id, "name": item.name,
-                                           "kind": item.kind, "effect": item.effect})
+                                           "kind": item.kind, "effect": item.effect,
+                                           "abilities": item.abilities})
             c.entities[e.id] = e
 
         # Encounter enemies, instantiated as entities so attacks resolve.
@@ -267,6 +339,13 @@ class Scenario:
         for enc in self.encounters.values():
             for enemy in enc.enemies:
                 eid = enemy.get("id") or f"enemy-{enemy.get('name', 'enemy')}"
+                # Fold the target's damage resistances into one {tag: net_dc_shift} table
+                # the situational gate reads: resist (+DC, harder to affect) and a raw
+                # modifies (+DC), minus vulnerability (-DC, easier to affect).
+                resist = dict(enemy.get("resist", {}) or {})
+                resist.update(enemy.get("modifies", {}) or {})
+                for _k, _v in (enemy.get("vuln", {}) or {}).items():
+                    resist[_k] = resist.get(_k, 0) - int(_v)
                 c.entities[eid] = Entity(
                     id=eid, kind="enemy", name=enemy.get("name", "enemy"),
                     data={
@@ -275,6 +354,7 @@ class Scenario:
                         "ac": enemy.get("ac", 10),
                         "to_hit": enemy.get("to_hit", 0),
                         "damage": enemy.get("damage"),
+                        "resist": resist,
                     },
                 )
 
@@ -309,12 +389,14 @@ class Scenario:
                 for k, v in idx(data.get("npcs", {})).items()}
         locations = {k: Location(id=v.get("id", k), name=v.get("name", k),
                                  description=v.get("description", ""),
-                                 exits=v.get("exits", []))
+                                 exits=v.get("exits", []),
+                                 modifies=v.get("modifies", {}) or {})
                     for k, v in idx(data.get("locations", {})).items()}
         items = {k: Item(id=v.get("id", k), name=v.get("name", k),
                          kind=v.get("kind", "generic"), effect=v.get("effect"),
+                         abilities=v.get("abilities", []),
                          data={kk: vv for kk, vv in v.items()
-                               if kk not in ("id", "name", "kind", "effect")})
+                               if kk not in ("id", "name", "kind", "effect", "abilities")})
                  for k, v in idx(data.get("items", {})).items()}
         encounters = {k: Encounter(id=v.get("id", k), name=v.get("name", k),
                                    trigger=v.get("trigger"), location=v.get("location"),
