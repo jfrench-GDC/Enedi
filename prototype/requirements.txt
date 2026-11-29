@@ -1,0 +1,7 @@
+# DungeonMaster prototype — dependencies
+#
+# The slice runs with the standard library alone (SQLite, urllib, json, re).
+# PyYAML is the only external dependency, used to load scenario files. The code
+# degrades gracefully to JSON if PyYAML is absent.
+
+PyYAML>=6.0

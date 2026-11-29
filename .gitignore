@@ -1,0 +1,20 @@
+# DungeonMaster project
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local secrets / config — never commit real keys or local state
+.env
+
+# SQLite state stores (the "save" file is generated at runtime, not authored)
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+
+# OS / editor
+.DS_Store
+*.swp

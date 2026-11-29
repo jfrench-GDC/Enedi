@@ -1,0 +1,168 @@
+id: ember-hollow
+title: Ember Hollow
+ruleset: ember-lite
+
+description: >
+  The village of Ember Hollow has lost its fires. For three nights the hearths
+  have gone cold, the cold is creeping out from the Hollow at the edge of the
+  woods, and the people will not speak of it. A small party arrives at dusk.
+  The mystery: why have the fires died, and what is in the Hollow?
+
+starting_location: the-square
+
+setup: >
+  Dusk over Ember Hollow. The hearthstones in the square have gone cold to the
+  touch, and a grey mist drifts in from the woods. Old Maren, the village
+  keeper, watches the newcomers from her door. Somewhere in the mist, at the
+  Hollow, a sound like a breath. The fires have died. What do you do?
+
+# --- the people ----------------------------------------------------------
+npcs:
+  - id: maren
+    name: Old Maren
+    personality: "wary, grieving, keeps the old rites"
+    motivations: "wants the fires rekindled; fears what the Hollow has become"
+    knowledge:
+      - "the hearth-fires are the heart of the village"
+      - "the cold began three nights ago, at the Hollow"
+      - "no one who went in has come back the same"
+    relationships:
+      - "keeps the hearth-rites of the old Hollow"
+
+  - id: halven
+    name: Guard Halven
+    personality: "duty-bound, suspicious of outsiders, hardened by loss"
+    motivations: "keep the bridge closed; protect the village; find his sister Wren"
+    knowledge:
+      - "orders forbid passage past the bridge"
+      - "his sister Wren was last seen at the Hollow"
+    relationships:
+      - "brother of Wren"
+      - "warms to anyone who has helped Wren"
+    # The DM should check the 'rescued_wren' fact before acting. This is the
+    # "NPCs that pay attention" idea: Halven's attitude depends on a relationship
+    # the engine/state can hold.
+    reacts_to: rescued_wren
+
+  - id: wren
+    name: Wren
+    personality: "frightened, sharp, knows the truth"
+    motivations: "escape the Hollow; tell someone what the guardian is"
+    knowledge:
+      - "the guardian in the Hollow feeds on the cold"
+      - "a hearth-stone, brought warm, can drive it back"
+    relationships:
+      - "sister of Guard Halven"
+
+# --- the world -----------------------------------------------------------
+locations:
+  - id: the-square
+    name: The Square
+    description: "The village square, hearthstones cold, mist at the edges."
+    exits: [the-cottage, the-bridge]
+
+  - id: the-cottage
+    name: Maren's Cottage
+    description: "A small stone cottage, the only hearth still faintly warm."
+    exits: [the-square]
+
+  - id: the-bridge
+    name: The Cold Bridge
+    description: "A low stone bridge over a dry channel, guarded by Halven."
+    exits: [the-square, the-hollow]
+
+  - id: the-hollow
+    name: The Hollow
+    description: "A frozen clearing at the wood's edge. A shape waits in the cold."
+    exits: [the-bridge]
+
+# --- objects -------------------------------------------------------------
+items:
+  - id: ring
+    name: Signet Ring of the Hollow
+    kind: clue
+    effect: null
+
+  - id: hearth-charm
+    name: Hearth Charm
+    kind: consumable
+    effect: { heal: 3 }
+
+  - id: lantern
+    name: Hollow Lantern
+    kind: clue
+    effect: null
+
+# --- the party (default players) ----------------------------------------
+party:
+  - id: pc
+    name: Vessa
+    hp: 12
+    ac: 12
+    to_hit: 2
+    damage: 1d6+2
+    abilities: { STR: 2, DEX: 1, WIS: 3, INT: 2, CHA: 1 }
+    inventory: [ring, hearth-charm]
+
+# --- encounters ----------------------------------------------------------
+encounters:
+  - id: bridge-guard
+    name: The Bridge Guard
+    trigger: "the party tries to pass the bridge"
+    location: the-bridge
+    enemies:
+      - name: Guard Halven
+        hp: 14
+        ac: 13
+        to_hit: 1
+        damage: 1d6
+    note: >
+      This is primarily a negotiation: Halven can be persuaded, bribed, or
+      reminded of the party's help to Wren. Combat is the fallback, not the
+      point. The 'give the guard the ring and ask for passage' line maps to an
+      item transfer + a check.
+    reward:
+      - "passage to the Hollow"
+
+  - id: the-guardian
+    name: The Guardian of the Hollow
+    trigger: "the party enters the Hollow"
+    location: the-hollow
+    enemies:
+      - name: Ashward
+        hp: 10
+        ac: 14
+        to_hit: 2
+        damage: 1d8
+    note: >
+      The consequential combat encounter. A hearth-stone brought warm can end
+      it without a fight — an alternative the DM should keep available.
+    reward:
+      - "the cold recedes from the Hollow"
+
+# --- objectives ----------------------------------------------------------
+objectives:
+  - name: Learn why the fires died
+    description: "Discover the cause of the cold"
+  - name: Reach the Hollow
+    description: "Get past the bridge to the Hollow"
+  - name: End the cold
+    description: "Deal with whatever is in the Hollow"
+
+# --- facts / knowledge / secrets ----------------------------------------
+facts:
+  - id: cold-began
+    kind: world
+    text: "The cold began three nights ago, spreading from the Hollow."
+    known_by: [maren, halven, wren]
+
+  - id: guardian-true
+    kind: gm_secret
+    text: "The guardian Ashward feeds on the cold and can be driven back by a warm hearth-stone."
+    known_by: []   # GM-only; not yet known to any character
+
+  - id: rescued_wren
+    kind: world
+    text: "The party rescued Wren from a collapsing tunnel two days ago."
+    known_by: [halven]
+    # If this fact is present, Halven (reacts_to: rescued_wren) warms to the party.

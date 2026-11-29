@@ -1,0 +1,251 @@
+"""The session run loop.
+
+A session ties together the engine, the state store, the scenario, and a provider
+(human or AI). One thing routes *all* state changes: ``execute_action``. Both the
+human-GM mode (typed @-commands) and the AI-GM mode (fenced-JSON actions from the
+model) feed the *same* interpreter, so the "engine is the source of truth"
+boundary holds identically in both modes — exactly the concept's "two ways to run
+a scenario, same authoring."
+
+The slice's input is typed text. That typed text *is* the stand-in for the
+commit-button on a phone (decision D-010): "say your action, commit it."
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .dice import DiceError
+from .engine import Engine, EngineError
+from .gm import GM
+from .provider import Provider, ProviderResponse, build_provider
+from .scenario import Scenario
+from .state import StateStore, Campaign
+
+
+@dataclass
+class TurnResult:
+    player_text: str
+    narration: str
+    actions: list = field(default_factory=list)
+    results: list = field(default_factory=list)  # engine results, incl. rejections
+    rejections: list = field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# The action interpreter — the ONLY way to change state (via the engine)
+# --------------------------------------------------------------------------- #
+def execute_action(spec: dict, engine: Engine) -> dict:
+    """Run one action spec through the engine. Returns a result dict.
+
+    A spec that breaks the rules raises an :class:`EngineError` (caught by the
+    caller), which is how a rejected action is surfaced *without* changing state.
+    """
+    t = spec.get("type")
+    if t == "roll":
+        r = engine.roll(spec.get("formula", "1d20"), actor=spec.get("actor", "gm"),
+                        purpose=spec.get("purpose"))
+        return {"ok": True, "kind": "roll", "formula": r.formula, "total": r.total,
+                "dice": r.dice}
+    if t == "check":
+        o = engine.ability_check(spec["actor"], spec["ability"], int(spec["dc"]),
+                                 formula=spec.get("formula", "1d20"),
+                                 purpose=spec.get("purpose"))
+        return {"ok": True, "kind": "check", "result": o.to_dict()}
+    if t == "attack":
+        o = engine.attack(spec["actor"], spec["target"],
+                          damage_formula=spec.get("damage"), purpose=spec.get("purpose"))
+        return {"ok": True, "kind": "attack", "result": o.to_dict()}
+    if t == "damage":
+        new = engine.apply_damage(spec["target"], int(spec["amount"]), source=spec.get("source"))
+        return {"ok": True, "kind": "damage", "new_hp": new}
+    if t == "heal":
+        new = engine.heal(spec["target"], int(spec["amount"]), source=spec.get("source"))
+        return {"ok": True, "kind": "heal", "new_hp": new}
+    if t == "transfer":
+        ok = engine.transfer_item(spec["from"], spec["to"], spec["item"])
+        return {"ok": ok, "kind": "transfer", "from": spec["from"], "to": spec["to"], "item": spec["item"]}
+    if t == "objective":
+        engine.set_objective(spec["name"], spec.get("status", "in_progress"),
+                             **{k: v for k, v in spec.items() if k not in ("type", "name", "status")})
+        return {"ok": True, "kind": "objective", "name": spec["name"]}
+    if t == "move":
+        engine.set_location(spec["location"])
+        return {"ok": True, "kind": "move", "location": spec["location"]}
+    if t == "condition":
+        if spec.get("add"):
+            engine.add_condition(spec["target"], spec["add"])
+        elif spec.get("remove"):
+            engine.clear_condition(spec["target"], spec["remove"])
+        return {"ok": True, "kind": "condition"}
+    if t == "fact":
+        engine.record_fact(spec.get("kind", "world"), spec["text"], spec.get("known_by"))
+        return {"ok": True, "kind": "fact"}
+    raise EngineError(f"Unknown action type: {t!r}")
+
+
+# --------------------------------------------------------------------------- #
+# Human-GM input parsing: @-commands + free narration
+# --------------------------------------------------------------------------- #
+_CMD_RE = re.compile(r"^@(\w+)\s*(.*)$")
+
+
+def parse_human_commands(text: str) -> tuple[str, list[dict]]:
+    """Parse a human-GM line into (narration, action specs).
+
+    Lines starting with @ are engine actions; everything else is free narration
+    the human GM is reading aloud. This is the typed stand-in for the commit
+    button + the DM reading their text aloud.
+    """
+    actions: list[dict] = []
+    narration_lines: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _CMD_RE.match(line)
+        if not m:
+            narration_lines.append(line)
+            continue
+        name, rest = m.group(1), m.group(2).strip()
+        spec = {"type": name}
+        if rest:
+            # simple "key=value key=value" args, plus a few positional conveniences
+            for tok in rest.replace("=", " ").split():
+                if re.match(r"^-?\d+(?:\.\d+)?$", tok):
+                    spec["_pos"] = spec.get("_pos", []) + [tok]
+                else:
+                    spec.setdefault("_words", []).append(tok)
+        actions.append(_normalize_command(name, spec))
+    return "\n".join(narration_lines), actions
+
+
+def _normalize_command(name: str, spec: dict) -> dict:
+    """Turn a parsed @command into an action spec the interpreter understands."""
+    words = spec.get("_words", [])
+    nums = [float(x) for x in spec.get("_pos", [])]
+    ints = [int(x) for x in nums]
+    if name == "roll":
+        # join the word + number tokens into a single formula, e.g. "1d20+3"
+        parts = words + [f"{int(n)}" if isinstance(n, float) and n.is_integer() else str(n)
+                         for n in nums]
+        formula = " ".join(parts) or "1d20"
+        return {"type": "roll", "formula": formula}
+    if name == "check":
+        # @check <actor> <ability> <dc>
+        actor = words[0] if len(words) >= 1 else "pc"
+        ability = words[1] if len(words) >= 2 else "WIS"
+        dc = ints[0] if ints else 15
+        return {"type": "check", "actor": actor, "ability": ability, "dc": dc}
+    if name == "attack":
+        return {"type": "attack", "actor": words[0] if words else "pc",
+                "target": words[1] if len(words) >= 2 else "enemy"}
+    if name in ("damage", "heal"):
+        return {"type": name, "target": words[0] if words else "enemy",
+                "amount": ints[0] if ints else 0}
+    if name == "transfer":
+        # @transfer <from> <to> <item...>
+        frm = words[0] if len(words) >= 1 else "pc"
+        to = words[1] if len(words) >= 2 else "npc"
+        item = " ".join(words[2:]) if len(words) >= 3 else (ints[0] if ints else "")
+        return {"type": "transfer", "from": frm, "to": to, "item": str(item)}
+    if name == "objective":
+        status = "complete" if words and words[0] in ("done", "complete", "closed") else "in_progress"
+        name2 = " ".join(words[1:]) if status == "complete" else " ".join(words)
+        return {"type": "objective", "name": name2 or "objective", "status": status}
+    if name == "move":
+        return {"type": "move", "location": " ".join(words) or "somewhere"}
+    return {"type": name}
+
+
+# --------------------------------------------------------------------------- #
+# The session
+# --------------------------------------------------------------------------- #
+class Session:
+    def __init__(self, scenario: Scenario, engine: Engine, *, provider: Provider | None = None,
+                 manual: bool = False, out=None, gm: "GM | None" = None) -> None:
+        self.scenario = scenario
+        self.engine = engine
+        self.manual = manual
+        self.out = out or (lambda *a, **k: None)
+        self.provider = provider
+        self.gm = gm
+        self.turns: list[TurnResult] = []
+        if not manual and provider is not None and gm is None:
+            self.gm = GM(scenario, engine, provider)
+
+    # -- opening --
+    def intro(self) -> str:
+        """The opening narration a participant reads aloud."""
+        return (self.scenario.setup or f"{self.scenario.title}. The group gathers. "
+                f"You are at {self.scenario.starting_location}. What do you do?").strip()
+
+    # -- one turn --
+    def turn(self, player_text: str, *, log_player: bool = True) -> TurnResult:
+        """Process one player utterance. In manual mode the human types @commands;
+        in AI mode the GM interprets intent and proposes actions.
+        """
+        actions: list[dict] = []
+        narration = ""
+
+        if self.manual:
+            narration, actions = parse_human_commands(player_text)
+        else:
+            assert self.gm is not None, "AI mode needs a GM/provider"
+            resp = self.gm.turn(player_text, log_player=log_player)
+            narration = resp.narration
+            actions = resp.actions
+
+        results: list[dict] = []
+        rejections: list[dict] = []
+        for spec in actions:
+            try:
+                results.append(execute_action(spec, self.engine))
+            except EngineError as e:
+                # Rejected action: the world is unchanged. Surface it for narration.
+                rejections.append({"action": spec, "reason": str(e)})
+            except (KeyError, DiceError) as e:
+                rejections.append({"action": spec, "reason": f"bad action: {e}"})
+
+        tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
+                        results=results, rejections=rejections)
+        self.turns.append(tr)
+        return tr
+
+    def run_turns(self, inputs: list[str]) -> list[TurnResult]:
+        """Non-interactive run (for tests and demos)."""
+        for text in inputs:
+            self.turn(text)
+        return self.turns
+
+    def interactive(self, *, max_turns: int | None = None) -> None:
+        """Interactive loop. Ctrl-D / 'end' stops."""
+        self.out(self.intro())
+        self.out("Type the player's words/actions. In manual mode, prefix engine "
+                 "actions with @ (e.g. @attack ashward, @check pc WIS 15). "
+                 "Type 'end' to stop, or 'save' to persist.")
+        n = 0
+        while True:
+            try:
+                line = input(">>> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if not line:
+                continue
+            if line.lower() in ("end", "quit", "exit"):
+                break
+            if line.lower() == "save":
+                self.engine.store.save(self.engine.campaign) if self.engine.store else None
+                self.out(f"[saved campaign {self.engine.campaign.id}]")
+                continue
+            tr = self.turn(line)
+            if tr.narration:
+                self.out(tr.narration)
+            for r in tr.rejections:
+                self.out(f"[the engine rejected: {r['reason']}]")
+            for r in tr.results:
+                if r.get("ok") is not False:
+                    self.out(f"[engine: {r}]")
+            n += 1
+            if max_turns and n >= max_turns:
+                break
