@@ -142,6 +142,22 @@ see `docs/open-questions.md` O-007 for the staffing question.
 
 ---
 
+## Project / tooling
+
+### D-012 — Version this project with Git, not the Forjego platform
+- **Status:** accepted
+- **Decision:** The DungeonMaster project is version-controlled with **Git** (a local repo with an initial
+  commit), **not** the **Forjego** tool/platform. (The precise meaning of "Forjego" is a platform/tool the
+  owner is steering this project away from; record the canonical remote/repo when one is chosen.)
+- **Rationale:** Owner decision, 2026-11-29 — "This is going on Git, not Forjego." A local `git init` + first
+  commit preserves the docs and the verified prototype; the `.gitignore` already excludes `.env` and runtime
+  SQLite stores, so no secrets or generated state are committed.
+- **Open:** the *destination* (which remote/repo, and whether to push) is not yet decided — only that the
+  tool is Git.
+- **Links:** D-010/D-011 (the docs being versioned)
+
+---
+
 ## Open / unresolved (tracked in `open-questions.md`)
 
 Nothing here is decided. The list lives in `docs/open-questions.md`; the items most blocking the first test are

@@ -27,7 +27,7 @@ character performance, and adaptive storytelling could make it memorable.* These
 | --- | --- |
 | `docs/concept.md` | The canonical concept (the full brief). Read this first. |
 | `docs/experiment-a.md` | The first, decisive test (the **gate**): the **hybrid capture** model — a *commit button* for actions + on-device ambient signals for adaptation. |
-| `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-010). |
+| `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-012). |
 | `docs/open-questions.md` | Open decisions, with status, owner, and the answer needed by (O-001…O-016). |
 | `prototype/` | The thin end-to-end slice: engine + state + one scenario + text-out DM. **Built; see `prototype/README.md`.** |
 

@@ -120,5 +120,5 @@ The `--demo` run shows, end to end, in two phases:
   commit button; the on-device ambient-capture path (A2) is a phone/ML concern
   tracked in O-013/O-016, out of scope for this slice.
 
-See `../docs/decision-log.md` (D-001…D-010) and `../docs/open-questions.md`
+See `../docs/decision-log.md` (D-001…D-012) and `../docs/open-questions.md`
 (O-001…O-016) for the reasoning behind each choice.
