@@ -1,0 +1,1148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rules — DungeonMaster</title>
+<style>
+  :root {
+    --bg: #1a140f; --line: rgba(232, 214, 184, .14); --line-2: rgba(232, 214, 184, .3);
+    --wash: rgba(243, 234, 220, .05); --wash-2: rgba(243, 234, 220, .09);
+    --cream: #f3eadc; --soft: #d9cab4; --ink: #24180f; --ink-soft: #5c4a38;
+    --gold: #e2b657; --muted: #a8967f; --ok: #b7c7a3; --danger: #e9907f;
+    --sans: "Avenir Next", "Segoe UI", sans-serif;
+    --serif: Georgia, "Iowan Old Style", serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+    color: var(--cream); font: 15px/1.5 var(--sans);
+    background: radial-gradient(80% 40% at 0% -10%, #3a2c1c 0%, transparent 46%) no-repeat, var(--bg);
+  }
+  #view { flex: 1; min-height: 0; overflow: auto; }
+  a { color: inherit; text-decoration: none; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; }
+  :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+  /* Top bar, the same on every page of the app. */
+  .top { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .top h1 { margin: 0; font: 650 1.1rem var(--serif); }
+  .top nav { display: flex; gap: 8px; }
+  .top nav a {
+    font: 650 .74rem var(--sans); letter-spacing: .08em; text-transform: uppercase;
+    border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; color: var(--soft);
+  }
+  .top nav a.on { background: var(--gold); color: var(--ink); border-color: transparent; }
+
+  .kick { font: 650 .68rem var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .kick.gold { color: var(--gold); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-2); border-radius: 999px;
+    padding: 5px 12px; font: 600 .8rem var(--sans); color: var(--soft); white-space: nowrap;
+  }
+  button.pill:hover, a.pill:hover { border-color: var(--gold); color: var(--cream); }
+  .pill.primary { background: var(--gold); color: var(--ink); border-color: transparent; font-weight: 750; }
+  .pill.primary:disabled { background: transparent; color: var(--muted); border-color: var(--line); cursor: default; }
+  .pill.danger:hover { border-color: var(--danger); color: var(--danger); }
+
+  /* Shelf */
+  .shelf { max-width: 1120px; margin: 0 auto; padding: 56px 32px 96px; }
+  .shelf > h1, .new > h1 { margin: 6px 0 8px; font: 500 2.6rem/1.1 var(--serif); letter-spacing: -.01em; }
+  .lede { margin: 0 0 36px; font: 1.05rem/1.6 var(--serif); color: var(--muted); max-width: 46ch; }
+  .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 22px; }
+  .cover {
+    position: relative; display: flex; flex-direction: column; min-height: 310px; padding: 26px 24px 20px 30px;
+    border: 1px solid var(--line); border-radius: 4px 14px 14px 4px; background: var(--wash);
+    transition: transform .16s ease, border-color .16s ease, background .16s ease;
+  }
+  .cover::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: 4px 0 0 4px; background: var(--line-2); }
+  .cover.runs::before { background: var(--gold); }
+  .cover:hover { transform: translateY(-3px); border-color: var(--line-2); background: var(--wash-2); }
+  .cover h2 { margin: 12px 0 14px; font: 500 1.7rem/1.15 var(--serif); }
+  .cover p { margin: 0; font: italic 1rem/1.5 var(--serif); color: var(--soft); }
+  .cover .foot { margin-top: auto; padding-top: 22px; display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .runs .dot, .dot.on { background: var(--ok); }
+  .cover.add { align-items: center; justify-content: center; border-style: dashed; background: none; color: var(--soft); text-align: center; }
+  .cover.add::before { display: none; }
+  .cover.add b { font: 500 1.3rem var(--serif); margin-top: 10px; }
+  .cover.add .plus { font: 300 2.6rem/1 var(--serif); color: var(--gold); }
+
+  /* New */
+  .new { max-width: 1120px; margin: 0 auto; padding: 40px 32px 140px; }
+  .back { display: inline-block; margin-bottom: 26px; color: var(--muted); font-size: .86rem; }
+  .back:hover { color: var(--cream); }
+  .new .name {
+    display: block; width: 100%; max-width: 620px; margin: 18px 0 44px; padding: 8px 0 10px; background: none; border: 0;
+    border-bottom: 1px solid var(--line-2); font: 500 2rem var(--serif); outline: none;
+  }
+  .new .name:focus { border-color: var(--gold); }
+  .new .name::placeholder, .f::placeholder, textarea::placeholder { color: rgba(168, 150, 127, .55); }
+  .families { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin-top: 14px; }
+  .fam {
+    display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 18px 18px 16px;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--wash);
+    transition: border-color .14s ease, background .14s ease;
+  }
+  .fam:hover { border-color: var(--line-2); background: var(--wash-2); }
+  .fam.on { border-color: var(--gold); background: rgba(226, 182, 87, .09); }
+  .fam b { font: 500 1.25rem var(--serif); }
+  .fam .games { font-size: .78rem; color: var(--muted); }
+  .fam .says { margin: 8px 0 12px; font: italic .98rem/1.5 var(--serif); color: var(--soft); flex: 1; }
+  .marks { display: flex; align-items: center; gap: 4px; font-size: .74rem; color: var(--muted); }
+  .marks i { width: 14px; height: 3px; border-radius: 2px; background: var(--line); }
+  .marks i.on { background: var(--gold); }
+  .marks span { margin-left: 8px; }
+  .newbar {
+    position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 16px; padding: 14px 32px;
+    background: rgba(26, 20, 15, .94); border-top: 1px solid var(--line); backdrop-filter: blur(8px);
+  }
+  .newbar .what { flex: 1; color: var(--muted); font-size: .88rem; }
+  .newbar .what b { color: var(--cream); font-weight: 600; }
+  .newbar .pill { padding: 9px 22px; font-size: .9rem; }
+
+  /* Book: contents on the left, one chapter open on the right. */
+  .book { display: grid; grid-template-columns: 290px minmax(0, 1fr); height: 100%; }
+  .rail {
+    min-height: 0; overflow: auto; padding: 28px 22px 22px 26px;
+    border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  }
+  .scroll { min-height: 0; overflow: auto; scroll-behavior: smooth; }
+  .rail .back { margin-bottom: 18px; }
+  .rail .bookname {
+    width: 100%; margin: 0 0 4px -6px; padding: 2px 6px; background: none; border: 0; border-radius: 6px;
+    font: 500 1.55rem/1.2 var(--serif); outline: none;
+  }
+  .rail .bookname:hover { background: var(--wash); }
+  .rail .bookname:focus { background: var(--wash-2); }
+  .rail .state { display: flex; gap: 8px; align-items: baseline; font-size: .8rem; color: var(--muted); line-height: 1.45; }
+  .rail .state .dot { position: relative; top: -1px; }
+  .rail h2 { margin: 30px 0 8px; }
+  .toc { display: flex; flex-direction: column; gap: 1px; }
+  .toc a, .toc button {
+    display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; padding: 7px 10px; margin-left: -10px;
+    border-radius: 8px; font: 1.02rem var(--serif); color: var(--soft);
+  }
+  .toc a:hover, .toc button:hover { background: var(--wash); color: var(--cream); }
+  .toc a.on { background: rgba(226, 182, 87, .13); color: var(--gold); }
+  .toc .n { font: 600 .7rem var(--sans); color: var(--muted); width: 14px; }
+  .toc a.on .n { color: var(--gold); }
+  .toc .c { margin-left: auto; font: .74rem var(--sans); color: var(--muted); }
+  .toc button { color: var(--muted); font-size: .92rem; }
+  .toc button .n { color: var(--gold); }
+  .rail hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; width: 100%; }
+  .rail .end { margin-top: auto; padding-top: 22px; display: flex; flex-direction: column; gap: 10px; }
+  .rail .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .rail .status { font-size: .8rem; color: var(--muted); }
+  .rail .status.bad { color: var(--danger); }
+  .rail .status.ok { color: var(--ok); }
+  .rail .quiet { font-size: .8rem; color: var(--muted); text-align: left; }
+  .rail .quiet:hover { color: var(--danger); }
+  .rail .pill.primary { padding: 8px 20px; }
+
+  .page { padding: 60px 72px 140px; max-width: 1010px; }
+  .page > header { margin-bottom: 26px; }
+  .page > header h1 { margin: 8px 0 8px; font: 500 2.9rem/1.05 var(--serif); letter-spacing: -.012em; }
+  .page > header p { margin: 0; font: italic 1.12rem/1.5 var(--serif); color: var(--muted); }
+  .empty { padding: 26px 0; font: italic 1.05rem var(--serif); color: var(--muted); }
+
+  .entry { position: relative; padding: 26px 0 24px; border-top: 1px solid var(--line); }
+  .tools { position: absolute; right: -6px; top: 22px; display: flex; gap: 2px; opacity: 0; transition: opacity .12s ease; }
+  .entry:hover > .tools, .entry:focus-within > .tools { opacity: 1; }
+  .tools button { width: 26px; height: 26px; border-radius: 7px; color: var(--muted); font-size: .95rem; line-height: 1; }
+  .tools button:hover { background: var(--wash-2); color: var(--cream); }
+  .tools button.x:hover { color: var(--danger); }
+  .tools button:disabled { opacity: .25; cursor: default; background: none; }
+  .entry > .kick { display: block; margin-bottom: 6px; }
+
+  /* Fields look like the text they hold until they are touched. */
+  .f, textarea.f {
+    background: none; border: 0; border-radius: 6px; padding: 2px 6px; margin: 0 -6px; outline: none;
+    field-sizing: content; max-width: 100%;
+  }
+  .f:hover { background: var(--wash); }
+  .f:focus { background: var(--wash-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .title { display: block; font: 500 1.5rem/1.25 var(--serif); color: var(--cream); margin-bottom: 6px; }
+  input.title { width: calc(100% - 70px); field-sizing: fixed; }
+  h3.title { margin-top: 0; }
+  .prose { display: block; width: 100%; font: 1.12rem/1.65 var(--serif); color: var(--soft); margin-top: 4px; }
+  textarea.prose { resize: none; overflow: hidden; width: calc(100% + 12px); field-sizing: fixed; }
+  p.prose { margin-bottom: 0; }
+  .headrow { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; padding-right: 70px; }
+  .headrow .title { width: auto; margin-bottom: 2px; }
+  .headrow input.title { field-sizing: content; min-width: 6ch; }
+  .tagf {
+    border: 1px solid var(--line-2); border-radius: 999px; padding: 3px 12px; margin: 0;
+    font: 600 .8rem var(--sans); color: var(--soft); min-width: 5ch; background: none; outline: none; field-sizing: content;
+  }
+  input.tagf:hover, select.tagf:hover { border-color: var(--muted); }
+  input.tagf:focus, select.tagf:focus { border-color: var(--gold); color: var(--cream); }
+  select.tagf {
+    appearance: none; -webkit-appearance: none; padding-right: 26px; cursor: pointer;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a8967f' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+  }
+  select.tagf option { color: #24180f; }
+  .tagf.gold { border-color: var(--gold); color: var(--gold); }
+
+  /* Resolution */
+  .entry.res { padding-left: 22px; }
+  .entry.res::before { content: ""; position: absolute; left: 0; top: 28px; bottom: 26px; width: 2px; background: var(--gold); }
+  .how { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+  .how .word { color: var(--muted); font: italic 1rem var(--serif); margin: 0 2px; }
+  .how .job { font: 1.05rem var(--serif); color: var(--cream); min-width: 8ch; }
+
+  /* Stats */
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+  .chip { position: relative; display: inline-flex; }
+  .chip .tagf { font: 1rem var(--serif); padding: 5px 14px; color: var(--cream); background: var(--wash); border-color: var(--line); }
+  .chip span.tagf { cursor: default; }
+  .chip .x {
+    position: absolute; right: -5px; top: -6px; width: 17px; height: 17px; border-radius: 50%; background: var(--bg);
+    border: 1px solid var(--line-2); color: var(--muted); font-size: .7rem; line-height: 1; opacity: 0;
+  }
+  .chip:hover .x, .chip:focus-within .x { opacity: 1; }
+  .chip .x:hover { color: var(--danger); border-color: var(--danger); }
+  .more { border: 1px dashed var(--line-2); border-radius: 999px; padding: 5px 13px; font-size: .8rem; color: var(--muted); }
+  .more:hover { border-color: var(--gold); color: var(--gold); }
+
+  /* Track and clock */
+  .meter { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 8px 0 8px; }
+  .pips { display: flex; flex-wrap: wrap; gap: 5px; max-width: 420px; }
+  .pips i { width: 17px; height: 17px; border: 1.5px solid var(--soft); border-radius: 4px; }
+  .count { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: .86rem; }
+  .num { color: var(--gold); font: 650 1.05rem var(--serif); text-align: center; min-width: 1ch; border-bottom: 1px dashed rgba(226, 182, 87, .5); border-radius: 4px 4px 0 0; padding: 0 2px; margin: 0; background: none; border-top: 0; border-left: 0; border-right: 0; outline: none; field-sizing: content; }
+  .num:hover, .num:focus { background: rgba(226, 182, 87, .13); }
+  .num:focus { border-bottom-style: solid; }
+  span.num { border-bottom: 0; }
+  .entry.clock { display: grid; grid-template-columns: 74px 1fr; gap: 20px; }
+  .entry.clock > .kick { grid-column: 1 / -1; margin-bottom: -8px; }
+  .entry.clock svg { width: 70px; height: 70px; margin-top: 4px; }
+  .entry.clock svg * { fill: none; stroke: var(--soft); stroke-width: 1.5; }
+
+  /* Cards sit side by side, the way they lie on a table. */
+  .cards { display: flex; flex-wrap: wrap; gap: 20px; padding: 26px 0; border-top: 1px solid var(--line); }
+  .entry.card {
+    width: 290px; padding: 18px 18px 16px; border: 0; border-radius: 16px; background: var(--cream); color: var(--ink);
+    box-shadow: 0 12px 22px rgba(0, 0, 0, .3); display: flex; flex-direction: column;
+  }
+  .entry.card.ail { background: #e9dccb; box-shadow: 0 12px 22px rgba(0, 0, 0, .3), inset 0 4px 0 #a34b3c; }
+  .entry.card .tools { top: 10px; right: 10px; }
+  .entry.card .tools button { color: var(--ink-soft); }
+  .entry.card .tools button:hover { background: rgba(36, 24, 15, .1); color: var(--ink); }
+  .entry.card .kick, .entry.card .type { color: #8a7360; }
+  .entry.card .type { font: 650 .66rem var(--sans); letter-spacing: .14em; text-transform: uppercase; width: 60%; field-sizing: fixed; }
+  .entry.card .title { color: var(--ink); font-size: 1.3rem; width: 100%; }
+  .entry.card .prose { color: var(--ink-soft); font-size: .98rem; line-height: 1.5; }
+  .entry.card .f:hover { background: rgba(36, 24, 15, .06); }
+  .entry.card .f:focus { background: rgba(36, 24, 15, .09); box-shadow: inset 0 0 0 1px rgba(36, 24, 15, .25); }
+  .entry.card .f::placeholder { color: rgba(92, 74, 56, .5); }
+  .plays { margin-top: 12px; display: flex; flex-direction: column; }
+  .playrow { position: relative; padding: 10px 0 8px; border-top: 1px solid rgba(36, 24, 15, .16); }
+  .playrow .top2 { display: flex; align-items: baseline; gap: 8px; }
+  .playrow .pname { font: 650 1rem var(--serif); color: var(--ink); flex: 1; min-width: 0; field-sizing: fixed; }
+  .playrow .cost {
+    font: 700 .72rem var(--sans); letter-spacing: .04em; color: var(--ink); background: var(--gold); border-radius: 999px;
+    padding: 2px 9px; border: 0; outline: none; min-width: 5ch; max-width: 50%; field-sizing: content; text-align: center;
+  }
+  .playrow .cost::placeholder { color: rgba(36, 24, 15, .5); }
+  .playrow .eff { font: .94rem/1.45 var(--serif); color: var(--ink-soft); width: calc(100% + 12px); resize: none; overflow: hidden; display: block; field-sizing: fixed; }
+  .playrow .x { position: absolute; right: -8px; top: 8px; color: #8a7360; opacity: 0; font-size: .85rem; width: 18px; }
+  .playrow:hover .x { opacity: 1; }
+  .entry.card .more { align-self: flex-start; margin-top: 10px; border-color: rgba(36, 24, 15, .3); color: var(--ink-soft); }
+  .entry.card .more:hover { border-color: var(--ink); color: var(--ink); }
+  .cure { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(36, 24, 15, .16); }
+  .cure .kick { color: #a34b3c; }
+
+  /* A table is read down. */
+  .when { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 6px; color: var(--muted); font: italic 1rem var(--serif); }
+  .when .wv { font: 1.02rem var(--serif); font-style: normal; color: var(--cream); }
+  .when input.wv { margin: 0; min-width: 6ch; }
+  .when .swb { margin-left: auto; }
+  .swb { display: inline-flex; align-items: center; gap: 8px; color: var(--soft); font: 600 .8rem var(--sans); font-style: normal; }
+  .swb:hover { color: var(--cream); }
+  .sw { width: 28px; height: 16px; border-radius: 999px; background: var(--line-2); position: relative; flex: none; transition: background .12s ease; }
+  .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); transition: transform .12s ease; }
+  .sw.on { background: var(--gold); }
+  .sw.on::after { transform: translateX(12px); }
+  .grid { margin-top: 14px; border-top: 1px solid var(--line-2); }
+  .grid .r { display: grid; gap: 14px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line); position: relative; }
+  .grid .r.head { padding: 7px 0; }
+  .grid .band { font: 650 1.02rem var(--serif); color: var(--gold); width: calc(100% + 12px); field-sizing: fixed; }
+  .grid textarea, .grid p { font: 1rem/1.5 var(--serif); color: var(--soft); width: calc(100% + 12px); resize: none; overflow: hidden; display: block; margin-top: 0; margin-bottom: 0; field-sizing: fixed; }
+  .grid .rname { font-weight: 650; color: var(--cream); }
+  .grid select.tagf { font-size: .74rem; padding: 3px 22px 3px 10px; max-width: 100%; background-position: right 8px center; }
+  .grid span.tagf { font-size: .74rem; }
+  .grid .x { color: var(--muted); opacity: 0; width: 20px; height: 24px; }
+  .grid .r:hover .x { opacity: 1; }
+  .grid .x:hover { color: var(--danger); }
+  .grid + .more { display: inline-block; margin-top: 12px; }
+
+  /* A rule the engine reads numbers from. */
+  .sentence { font: 1.22rem/1.85 var(--serif); color: var(--cream); margin: 2px 0 0; }
+  .sentence .num { font-size: 1.22rem; }
+  .sentence input.words { color: var(--gold); font: 650 1.22rem var(--serif); border: 0; border-bottom: 1px dashed rgba(226, 182, 87, .5); background: none; outline: none; padding: 0 3px; min-width: 6ch; field-sizing: content; }
+  .sentence input.words:hover, .sentence input.words:focus { background: rgba(226, 182, 87, .13); }
+  .extras { display: flex; flex-direction: column; gap: 16px; margin-top: 18px; }
+  .extras .switches { display: flex; flex-wrap: wrap; gap: 18px; }
+  .pairs { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 6px; }
+  .pairs label { display: inline-flex; align-items: baseline; gap: 6px; font: 1rem var(--serif); color: var(--soft); }
+  .pairs input.wordv { min-width: 8ch; color: var(--cream); font: 1rem var(--serif); border-bottom: 1px dashed var(--line-2); border-radius: 4px 4px 0 0; }
+
+  .adder { margin-top: 8px; padding-top: 26px; border-top: 1px solid var(--line); }
+  .adder .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .turn { display: flex; justify-content: space-between; margin-top: 64px; font: 1.05rem var(--serif); color: var(--muted); }
+  .turn a:hover { color: var(--gold); }
+  .turn small { display: block; font: 650 .66rem var(--sans); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 2px; }
+  .turn .next { text-align: right; margin-left: auto; }
+
+  /* Screens */
+  .faces { display: flex; gap: 8px; margin: 6px 0 22px; }
+  .faces .pill.on { background: var(--gold); color: var(--ink); border-color: transparent; }
+  .frame { display: grid; gap: 14px; }
+  .frame.player { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .frame.gm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .zone { min-height: 240px; padding: 14px; border: 1px dashed var(--line-2); border-radius: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .zone.off { border-color: var(--line); background: rgba(0, 0, 0, .14); }
+  .zone h3 { margin: 0 0 6px; }
+  .block {
+    padding: 9px 12px; border-radius: 10px; background: var(--cream); color: var(--ink); font: 650 .98rem var(--serif);
+    cursor: grab; user-select: none; touch-action: none; box-shadow: 0 6px 12px rgba(0, 0, 0, .25);
+  }
+  .zone.off .block { background: #cdbfa9; }
+  .zone.over { border-color: var(--gold); border-style: solid; }
+  .page h2.sub { margin: 52px 0 6px; font: 500 1.5rem var(--serif); }
+  .page p.note { margin: 0 0 14px; color: var(--muted); font: italic 1rem var(--serif); }
+
+  @media (max-width: 860px) {
+    .book { grid-template-columns: 1fr; height: auto; }
+    .rail { overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
+    .scroll { overflow: visible; }
+    .page { padding: 36px 22px 120px; }
+    .frame.player, .frame.gm { grid-template-columns: 1fr 1fr; }
+    .tools { opacity: 1; }
+    .top { gap: 10px; padding: 12px 14px; }
+    .top nav { gap: 5px; }
+    .top nav a { padding: 6px 9px; letter-spacing: .05em; }
+    .grid select.tagf { justify-self: start; }
+    .grid:not(.bands) .r.head { display: none; }
+    .grid:not(.bands) .r { grid-template-columns: 64px minmax(0, 1fr) 20px !important; gap: 4px 12px; }
+    .grid:not(.bands) .r > * { grid-column: 2; }
+    .grid:not(.bands) .r > :first-child { grid-column: 1; grid-row: 1 / span 5; }
+    .grid:not(.bands) .r > :last-child { grid-column: 3; grid-row: 1; }
+    .entry.card { width: 100%; }
+    .newbar { padding: 12px 20px; }
+    .shelf, .new { padding-left: 20px; padding-right: 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>DungeonMaster</h1>
+  <nav>
+    <a href="/app">Scenarios</a>
+    <a href="/edit">Editor</a>
+    <a class="on" href="/rules">Rules</a>
+  </nav>
+</div>
+<main id="view"></main>
+<script>
+// The rules editor is a shelf of rulebooks. A book has contents on the left and
+// one chapter open on the right. New ruleset starts from a family of games.
+const view = document.getElementById("view");
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") el.className = value;
+    else if (key === "text") el.textContent = value;
+    else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key in el) el[key] = value;
+    else el.setAttribute(key, value);
+  }
+  for (const kid of kids.flat(3)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+// Replace what an element holds. Lists are flattened, and nothing is skipped.
+function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat(3)
+    .filter((kid) => kid != null && kid !== false)
+    .map((kid) => (kid.nodeType ? kid : document.createTextNode(String(kid)))));
+}
+const svg = (tag, attrs) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs || {})) el.setAttribute(key, value);
+  return el;
+};
+
+let data = { profiles: [], catalog: {}, families: [], chapters: [], shapes: [], lands_on: [""] };
+let current = null;        // the open book, a copy the page edits
+let dirty = false;
+let opened = new Set();    // chapters added to the open book that hold nothing yet
+let status = { text: "", kind: "" };
+let asking = "";           // "leave" or "delete": a question the rail is asking
+let pendingHash = "";
+let lastHash = "";
+let draft = { name: "", family: "" };
+let face = "player";
+let focusId = "";
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const res = await fetch(path, opts);
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || res.statusText);
+  return out;
+}
+
+const family = (id) => data.families.find((row) => row.id === id) || { name: "", says: "", chapters: [] };
+const shapeName = (id) => (data.shapes.find((row) => row.id === id) || { title: id }).title;
+const chapterOf = (id) => data.chapters.find((row) => row.id === id);
+const present = () => data.chapters.filter((ch) => (current.book[ch.id] || []).length || opened.has(ch.id));
+const absent = () => data.chapters.filter((ch) => !(current.book[ch.id] || []).length && !opened.has(ch.id));
+
+function touch() {
+  if (!dirty) { dirty = true; status = { text: "Unsaved changes", kind: "" }; paintEnd(); }
+}
+
+// -- routing ----------------------------------------------------------------
+function parse(hash) {
+  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (parts[0] === "new") return { view: "new" };
+  if (parts[0] === "book" && parts[1]) return { view: "book", id: parts[1], chapter: parts[2] || "" };
+  return { view: "shelf" };
+}
+
+function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+
+function route() {
+  const to = parse(location.hash);
+  const leaving = current && !(to.view === "book" && to.id === current.id);
+  if (leaving && dirty) {
+    pendingHash = location.hash;
+    history.replaceState(null, "", lastHash || "#/book/" + current.id);
+    asking = "leave";
+    paintEnd();
+    return;
+  }
+  lastHash = location.hash;
+  asking = "";
+  if (to.view === "book") {
+    if (!current || current.id !== to.id) {
+      const found = data.profiles.find((row) => row.id === to.id);
+      if (!found) { current = null; go("#/"); return; }
+      open(found);
+    }
+    paintBook(to.chapter);
+  } else {
+    current = null;
+    dirty = false;
+    if (to.view === "new") paintNew(); else paintShelf();
+  }
+  view.scrollTop = 0;
+}
+window.addEventListener("hashchange", route);
+window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+window.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "s" && current) { e.preventDefault(); save(); }
+});
+
+function open(profile) {
+  current = structuredClone(profile);
+  for (const ch of data.chapters) if (!current.book[ch.id]) current.book[ch.id] = [];
+  dirty = false;
+  opened = new Set();
+  status = { text: "", kind: "" };
+}
+
+// -- shelf ------------------------------------------------------------------
+function paintShelf() {
+  const rows = [...data.profiles].sort((a, b) => (b.engine - a.engine) || a.name.localeCompare(b.name));
+  fill(view, h("div", { class: "shelf" },
+    h("span", { class: "kick gold", text: "Rules" }),
+    h("h1", { text: "Rulesets" }),
+    h("p", { class: "lede", text: "Each ruleset is a book. Open one to read and change it, or start a new one from a family of games." }),
+    h("div", { class: "covers" },
+      rows.map((p) => h("a", { class: "cover" + (p.engine ? " runs" : ""), href: "#/book/" + p.id },
+        h("span", { class: "kick", text: family(p.family).name }),
+        h("h2", { text: p.name }),
+        h("p", { text: family(p.family).says }),
+        h("span", { class: "foot" }, h("i", { class: "dot" }), p.engine ? "Runs on this table" : "Written, not run"),
+      )),
+      h("a", { class: "cover add", href: "#/new" },
+        h("span", { class: "plus", text: "+" }), h("b", { text: "New ruleset" })),
+    ),
+  ));
+}
+
+// -- new --------------------------------------------------------------------
+function paintNew() {
+  const bar = h("div", { class: "newbar" });
+  const paintBar = () => {
+    const fam = draft.family ? family(draft.family) : null;
+    const chapters = fam ? fam.chapters.map((id) => chapterOf(id).title) : [];
+    const ready = draft.name.trim() && fam;
+    fill(bar, 
+      h("span", { class: "what" }, !fam ? "Choose a family." : [
+        h("b", { text: fam.name }),
+        chapters.length ? " opens with " + chapters.join(", ") + "." : " opens empty.",
+        !draft.name.trim() ? " Name it to create it." : "",
+      ]),
+      status.kind === "bad" ? h("span", { class: "status bad", text: status.text }) : null,
+      h("button", { class: "pill primary", disabled: !ready, onclick: create, text: "Create" }),
+    );
+  };
+  const name = h("input", {
+    class: "name", placeholder: "Name the ruleset", value: draft.name, maxLength: 80, spellcheck: false,
+    oninput: () => { draft.name = name.value; paintBar(); },
+    onkeydown: (e) => { if (e.key === "Enter" && draft.name.trim() && draft.family) create(); },
+  });
+  const tiles = data.families.map((fam) => {
+    const tile = h("button", { type: "button", class: "fam" + (draft.family === fam.id ? " on" : ""), "data-family": fam.id,
+      onclick: () => {
+        draft.family = fam.id;
+        view.querySelectorAll(".fam").forEach((el) => el.classList.toggle("on", el === tile));
+        paintBar();
+      } },
+      h("span", { class: "kick gold", text: shapeName(fam.shape) }),
+      h("b", { text: fam.name }),
+      h("span", { class: "games", text: fam.games }),
+      h("span", { class: "says", text: fam.says }),
+      h("span", { class: "marks" },
+        data.chapters.map((ch) => h("i", { class: fam.chapters.includes(ch.id) ? "on" : "", title: ch.title })),
+        h("span", { text: fam.chapters.length ? fam.chapters.length + " chapters" : "No chapters" })),
+    );
+    return tile;
+  });
+  fill(view, h("div", { class: "new" },
+    h("a", { class: "back", href: "#/", text: "← Rulesets" }),
+    h("h1", { text: "New ruleset" }),
+    name,
+    h("span", { class: "kick gold", text: "Choose a family" }),
+    h("p", { class: "lede", style: "margin:6px 0 0;max-width:70ch",
+      text: "The family decides which chapters the book opens with and fills them in. Everything in it can be rewritten. A new ruleset is written down. The engine does not roll it yet." }),
+    h("div", { class: "families" }, tiles),
+    bar,
+  ));
+  paintBar();
+  name.focus();
+}
+
+async function create() {
+  status = { text: "", kind: "" };
+  try {
+    const out = await api("/api/ruleset", { profile: { name: draft.name.trim(), family: draft.family } });
+    data.profiles.push(out.profile);
+    draft = { name: "", family: "" };
+    go("#/book/" + out.profile.id);
+  } catch (err) {
+    status = { text: err.message, kind: "bad" };
+    paintNew();
+  }
+}
+
+// -- book: the rail ---------------------------------------------------------
+function paintBook(chapter) {
+  const shown = present();
+  let here = chapter;
+  if (here !== "screens" && !shown.some((ch) => ch.id === here)) here = shown[0] ? shown[0].id : "";
+  current.at = here;
+  fill(view, h("div", { class: "book" },
+    h("aside", { class: "rail", id: "rail" }),
+    h("div", { class: "scroll", id: "scroll" }, h("article", { class: "page", id: "page" })),
+  ));
+  paintRail();
+  paintPage();
+}
+
+function paintRail() {
+  const rail = document.getElementById("rail");
+  if (!rail) return;
+  const link = (id) => "#/book/" + current.id + "/" + id;
+  const name = h("input", { class: "bookname", value: current.name, maxLength: 80, spellcheck: false, "aria-label": "Ruleset name",
+    oninput: () => { current.name = name.value; touch(); } });
+  const missing = absent();
+  fill(rail, 
+    h("a", { class: "back", href: "#/", text: "← Rulesets" }),
+    name,
+    h("div", { class: "state" }, h("i", { class: "dot" + (current.engine ? " on" : "") }),
+      h("span", { text: family(current.family).name + ". " + (current.engine
+        ? "Runs on this table."
+        : "Written down. The engine does not roll it yet.") })),
+    h("h2", { class: "kick", text: "Contents" }),
+    h("nav", { class: "toc" },
+      present().map((ch, i) => h("a", { href: link(ch.id), class: current.at === ch.id ? "on" : "" },
+        h("span", { class: "n", text: i + 1 }), ch.title,
+        h("span", { class: "c", text: (current.book[ch.id] || []).length || "" }))),
+      missing.map((ch) => h("button", { type: "button", title: ch.about,
+        onclick: () => { opened.add(ch.id); go(link(ch.id)); } },
+        h("span", { class: "n", text: "+" }), ch.title)),
+    ),
+    h("hr"),
+    h("nav", { class: "toc" },
+      h("a", { href: link("screens"), class: current.at === "screens" ? "on" : "" }, h("span", { class: "n" }), "Screens")),
+    h("div", { class: "end", id: "end" }),
+  );
+  paintEnd();
+}
+
+function paintEnd() {
+  const end = document.getElementById("end");
+  if (!end || !current) return;
+  const builtIn = current.engine;
+  let rows;
+  if (asking === "leave") {
+    rows = [
+      h("span", { class: "status", text: "This book has unsaved changes." }),
+      h("div", { class: "row" },
+        h("button", { class: "pill primary", text: "Save", onclick: async () => { if (await save()) leave(); } }),
+        h("button", { class: "pill danger", text: "Discard", onclick: () => { dirty = false; leave(); } }),
+        h("button", { class: "pill", text: "Stay", onclick: () => { asking = ""; paintEnd(); } })),
+    ];
+  } else if (asking === "delete") {
+    rows = [
+      h("span", { class: "status", text: builtIn
+        ? "Put " + current.name + " back to the rules it shipped with?"
+        : "Delete " + current.name + " for good?" }),
+      h("div", { class: "row" },
+        h("button", { class: "pill danger", id: "confirm-delete", text: builtIn ? "Reset" : "Delete", onclick: remove }),
+        h("button", { class: "pill", text: "Keep", onclick: () => { asking = ""; paintEnd(); } })),
+    ];
+  } else {
+    rows = [
+      h("div", { class: "row" },
+        h("button", { class: "pill primary", id: "save", text: "Save", disabled: !dirty, onclick: save }),
+        h("span", { class: "status " + status.kind, id: "status", text: status.text })),
+      h("button", { class: "quiet", id: "delete", text: builtIn ? "Reset to shipped rules" : "Delete ruleset",
+        onclick: () => { asking = "delete"; paintEnd(); } }),
+    ];
+  }
+  fill(end, ...rows);
+}
+
+function leave() {
+  const to = pendingHash || "#/";
+  pendingHash = "";
+  asking = "";
+  current = null;
+  go(to);
+}
+
+async function save() {
+  status = { text: "Saving…", kind: "" };
+  paintEnd();
+  try {
+    const at = current.at;
+    const scrolled = (document.getElementById("scroll") || {}).scrollTop || 0;
+    const out = await api("/api/ruleset", { profile: current });
+    const i = data.profiles.findIndex((row) => row.id === out.profile.id);
+    if (i >= 0) data.profiles[i] = out.profile; else data.profiles.push(out.profile);
+    const keep = opened;
+    open(out.profile);
+    opened = keep;
+    status = { text: "Saved", kind: "ok" };
+    paintBook(at);
+    document.getElementById("scroll").scrollTop = scrolled;
+    return true;
+  } catch (err) {
+    status = { text: err.message, kind: "bad" };
+    paintEnd();
+    return false;
+  }
+}
+
+async function remove() {
+  try {
+    const id = current.id, at = current.at, builtIn = current.engine;
+    const out = await api("/api/ruleset/delete", { id });
+    data.profiles = out.profiles;
+    dirty = false;
+    asking = "";
+    current = null;
+    if (!builtIn) { go("#/"); return; }
+    open(data.profiles.find((row) => row.id === id));
+    status = { text: "Back to shipped rules", kind: "ok" };
+    paintBook(at);
+  } catch (err) {
+    asking = "";
+    status = { text: err.message, kind: "bad" };
+    paintEnd();
+  }
+}
+
+// -- book: fields -------------------------------------------------------------
+function fit(el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; }
+function fitAll() { view.querySelectorAll("textarea").forEach(fit); }
+window.addEventListener("resize", fitAll);
+
+// One line of text. Locked, it is the text itself.
+function line(obj, key, cls, placeholder, locked, tag) {
+  if (locked) return obj[key] ? h(tag || "span", { class: cls, text: obj[key] }) : null;
+  const el = h("input", { class: "f " + cls, value: obj[key] ?? "", placeholder, spellcheck: false,
+    size: Math.max(4, String(obj[key] || placeholder).length),
+    oninput: () => { obj[key] = el.value; touch(); } });
+  return el;
+}
+
+function block(obj, key, cls, placeholder, locked) {
+  if (locked) return obj[key] ? h("p", { class: cls, text: obj[key] }) : null;
+  const el = h("textarea", { class: "f " + cls, rows: 1, value: obj[key] ?? "", placeholder,
+    oninput: () => { obj[key] = el.value; fit(el); touch(); } });
+  return el;
+}
+
+function number(obj, key, locked, after) {
+  if (locked) return h("span", { class: "num", text: obj[key] });
+  const el = h("input", { class: "num", value: obj[key] ?? 0, inputMode: "numeric", size: Math.max(2, String(obj[key] ?? 0).length),
+    "data-key": key,
+    oninput: () => {
+      const n = parseInt(el.value, 10);
+      obj[key] = Number.isNaN(n) ? 0 : n;
+      el.size = Math.max(2, el.value.length);
+      touch();
+      if (after) after();
+    } });
+  return el;
+}
+
+function toggle(label, on, flip) {
+  const knob = h("i", { class: "sw" + (on ? " on" : "") });
+  return h("button", { type: "button", class: "swb", "aria-pressed": String(!!on),
+    onclick: (e) => { const now = !knob.classList.contains("on"); knob.classList.toggle("on", now); e.currentTarget.setAttribute("aria-pressed", String(now)); flip(now); touch(); } },
+    knob, label);
+}
+
+// A row of names: attributes, skills, the words of a list.
+function chips(list, locked, placeholder, after) {
+  const box = h("div", { class: "chips" });
+  const draw = (focusLast) => {
+    fill(box, 
+      ...list.map((word, i) => locked
+        ? h("span", { class: "chip" }, h("span", { class: "tagf", text: word }))
+        : h("span", { class: "chip" },
+            (() => {
+              const el = h("input", { class: "tagf", value: word, placeholder, spellcheck: false, size: Math.max(3, word.length || placeholder.length),
+                oninput: () => { list[i] = el.value; touch(); if (after) after(); } });
+              return el;
+            })(),
+            h("button", { type: "button", class: "x", title: "Remove", text: "×",
+              onclick: () => { list.splice(i, 1); touch(); if (after) after(); draw(); } }))),
+      locked ? null : h("button", { type: "button", class: "more", text: "+ Add",
+        onclick: () => { list.push(""); touch(); draw(true); } }),
+    );
+    if (focusLast) { const all = box.querySelectorAll("input"); if (all.length) all[all.length - 1].focus(); }
+  };
+  draw();
+  return box;
+}
+
+// -- book: one entry of each kind ---------------------------------------------
+function entryTools(entry, list, i) {
+  const move = (by) => { const j = i + by; [list[i], list[j]] = [list[j], list[i]]; touch(); paintPage(); };
+  return h("div", { class: "tools" },
+    h("button", { type: "button", title: "Move up", text: "↑", disabled: i === 0, onclick: () => move(-1) }),
+    h("button", { type: "button", title: "Move down", text: "↓", disabled: i === list.length - 1, onclick: () => move(1) }),
+    entry.locked ? null : h("button", { type: "button", class: "x", title: "Remove", text: "×",
+      onclick: () => { list.splice(i, 1); touch(); paintRail(); paintPage(); } }),
+  );
+}
+
+// Only a book the engine runs needs to say which of its pages it does not.
+const unrun = (entry) => current.engine && !entry.runs
+  ? h("span", { class: "kick", title: "Written in the book. The engine does not roll this.", text: "Not run yet" }) : null;
+
+function shell(entry, list, i, cls, ...kids) {
+  return h("section", { class: "entry " + cls, "data-entry": entry.id }, entryTools(entry, list, i), unrun(entry), kids);
+}
+
+const renderers = {
+  rule(entry, list, i) {
+    const lock = entry.locked;
+    return shell(entry, list, i, "rule",
+      line(entry, "title", "title", "Name the rule", lock, "h3"),
+      block(entry, "text", "prose", "Write the rule the way it is said at the table.", lock));
+  },
+
+  resolution(entry, list, i) {
+    const lock = entry.locked;
+    const shape = lock ? h("span", { class: "tagf gold", text: shapeName(entry.shape) })
+      : h("select", { class: "tagf gold", "aria-label": "Shape", onchange: (e) => { entry.shape = e.target.value; touch(); } },
+          data.shapes.map((row) => h("option", { value: row.id, selected: row.id === entry.shape, text: row.title })));
+    const dice = lock ? (entry.dice ? h("span", { class: "tagf", text: entry.dice }) : null)
+      : line(entry, "dice", "tagf", "What is rolled", false);
+    if (dice && !lock) dice.classList.remove("f");
+    return shell(entry, list, i, "res",
+      line(entry, "title", "title", "Name the roll", lock, "h3"),
+      h("div", { class: "how" }, shape, dice,
+        (entry.job || !lock) ? h("span", { class: "word", text: "for" }) : null,
+        line(entry, "job", "job", "what it decides", lock)),
+      block(entry, "text", "prose", "How it is rolled.", lock));
+  },
+
+  stats(entry, list, i) {
+    const lock = entry.locked;
+    const rating = lock ? (entry.rating ? h("span", { class: "tagf", text: entry.rating }) : null)
+      : line(entry, "rating", "tagf", "How it is rated", false);
+    if (rating && !lock) rating.classList.remove("f");
+    return shell(entry, list, i, "stats",
+      h("div", { class: "headrow" }, line(entry, "title", "title", "Name the group", lock, "h3"), rating),
+      (entry.names.length || !lock) ? chips(entry.names, lock, "Name") : null,
+      block(entry, "text", "prose", "What these are and how they are set.", lock));
+  },
+
+  track(entry, list, i) {
+    const lock = entry.locked;
+    const pips = h("div", { class: "pips" });
+    const unit = h("span");
+    const draw = () => {
+      fill(pips, Array.from({ length: Math.min(40, Math.max(0, entry.size)) }, () => h("i")));
+      unit.textContent = entry.size ? "boxes" : "boxes, so its size varies by character";
+    };
+    draw();
+    const count = lock
+      ? h("span", { class: "count" }, entry.size ? [h("span", { class: "num", text: entry.size }), "boxes"] : "Its size varies by character.")
+      : h("span", { class: "count" }, number(entry, "size", false, draw), unit);
+    return shell(entry, list, i, "track",
+      line(entry, "title", "title", "Name the track", lock, "h3"),
+      h("div", { class: "meter" }, pips, count),
+      block(entry, "text", "prose", "What fills it, what empties it, and what happens at the end.", lock));
+  },
+
+  clock(entry, list, i) {
+    const lock = entry.locked;
+    const dial = svg("svg", { viewBox: "0 0 70 70" });
+    const draw = () => {
+      const n = Math.min(24, Math.max(2, entry.size || 4));
+      fill(dial, svg("circle", { cx: 35, cy: 35, r: 31 }));
+      for (let k = 0; k < n; k++) {
+        const a = (Math.PI * 2 * k) / n - Math.PI / 2;
+        dial.append(svg("line", { x1: 35, y1: 35, x2: 35 + 31 * Math.cos(a), y2: 35 + 31 * Math.sin(a) }));
+      }
+    };
+    draw();
+    return shell(entry, list, i, "clock", dial, h("div", {},
+      line(entry, "title", "title", "Name the clock", lock, "h3"),
+      h("div", { class: "meter" }, h("span", { class: "count" }, number(entry, "size", lock, draw), "segments")),
+      block(entry, "text", "prose", "What ticks it, and what happens when it is full.", lock)));
+  },
+
+  card(entry, list, i) {
+    const lock = entry.locked;
+    const ail = /ailment/i.test(entry.type || "");
+    const plays = h("div", { class: "plays" });
+    const draw = () => {
+      fill(plays, ...entry.plays.map((p, k) => h("div", { class: "playrow" },
+        h("div", { class: "top2" },
+          line(p, "name", "pname", "Name the play", lock),
+          lock ? (p.cost ? h("span", { class: "cost", text: p.cost }) : null)
+            : (() => { const el = h("input", { class: "cost", value: p.cost, placeholder: "Cost", size: Math.max(4, (p.cost || "Cost").length),
+                oninput: () => { p.cost = el.value; touch(); } }); return el; })()),
+        block(p, "effect", "eff", "What it does.", lock),
+        lock ? null : h("button", { type: "button", class: "x", title: "Remove play", text: "×",
+          onclick: () => { entry.plays.splice(k, 1); touch(); draw(); fitAll(); } }))));
+    };
+    draw();
+    return h("section", { class: "entry card" + (ail ? " ail" : ""), "data-entry": entry.id },
+      entryTools(entry, list, i), unrun(entry),
+      lock ? h("span", { class: "type", text: entry.type }) : (() => {
+        const el = line(entry, "type", "type", "Weapon, item, power, ailment", false);
+        el.addEventListener("change", paintPage);
+        return el;
+      })(),
+      line(entry, "title", "title", "Name the card", lock, "h3"),
+      block(entry, "text", "prose", "What it is, and what it does while it is in play.", lock),
+      plays,
+      lock ? null : h("button", { type: "button", class: "more", text: "+ Play",
+        onclick: () => { entry.plays.push({ name: "", cost: "", effect: "" }); touch(); draw(); const all = plays.querySelectorAll(".pname"); all[all.length - 1].focus(); } }),
+      (ail || entry.cure) ? h("div", { class: "cure" },
+        h("span", { class: "kick", text: "Cure" }),
+        block(entry, "cure", "prose", "The item that heals it, or the spend that fixes it.", lock)) : null);
+  },
+
+  table(entry, list, i) {
+    const lock = entry.locked;
+    const grid = h("div", { class: "grid" });
+    const cols = () => entry.ailments ? "84px 180px 118px minmax(0,1.2fr) minmax(0,1fr) 20px" : "120px 200px minmax(0,1fr) 20px";
+    const heads = () => entry.ailments ? ["Roll", "Ailment", "Lands on", "In play", "Cure", ""] : ["Roll", "Result", "What happens", ""];
+    const draw = () => {
+      fill(grid, 
+        h("div", { class: "r head", style: "grid-template-columns:" + cols() }, heads().map((t) => h("span", { class: "kick", text: t }))),
+        ...entry.rows.map((r, k) => h("div", { class: "r", style: "grid-template-columns:" + cols() },
+          line(r, "band", "band", "—", lock) || h("span"),
+          block(r, "name", "rname", "—", lock) || h("span"),
+          entry.ailments ? (lock ? (r.to ? h("span", { class: "tagf", text: r.to }) : h("span"))
+            : h("select", { class: "tagf", "aria-label": "Lands on", onchange: (e) => { r.to = e.target.value; touch(); } },
+                data.lands_on.map((v) => h("option", { value: v, selected: v === (r.to || ""), text: v || "—" })))) : null,
+          block(r, "effect", "", "What happens.", lock) || h("span"),
+          entry.ailments ? (block(r, "cure", "", "—", lock) || h("span")) : null,
+          lock ? h("span") : h("button", { type: "button", class: "x", title: "Remove row", text: "×",
+            onclick: () => { entry.rows.splice(k, 1); touch(); draw(); fitAll(); } }))));
+    };
+    draw();
+    return shell(entry, list, i, "table",
+      line(entry, "title", "title", "Name the table", lock, "h3"),
+      h("div", { class: "when" }, "Roll", line(entry, "die", "wv", "a die", lock), "when", line(entry, "when", "wv", "this happens", lock),
+        lock ? null : toggle("Results are ailments", entry.ailments, (now) => { entry.ailments = now; draw(); fitAll(); })),
+      block(entry, "text", "prose", "A note on reading it.", lock),
+      grid,
+      lock ? null : h("button", { type: "button", class: "more", text: "+ Row",
+        onclick: () => { entry.rows.push({ band: "", name: "", to: "", effect: "", cure: "" }); touch(); draw(); fitAll();
+          const all = grid.querySelectorAll(".band"); all[all.length - 1].focus(); } }));
+  },
+
+  // A rule whose numbers the engine reads. The sentence is fixed. The numbers are not.
+  bound(entry, list, i) {
+    const spec = (data.catalog[current.sheet] || []).find((row) => row.id === entry.section);
+    if (!spec) return shell(entry, list, i, "rule", h("h3", { class: "title", text: entry.title }));
+    const rules = current.rules;
+    const kindOf = (key) => (spec.fields.find((f) => f.key === key) || { kind: "text" }).kind;
+    const used = new Set();
+    const parts = String(spec.sentence || "").split(/\{([a-z0-9_]+)\}/);
+    const sentence = h("p", { class: "sentence" }, parts.map((part, k) => {
+      if (k % 2 === 0) return part;
+      used.add(part);
+      const kind = kindOf(part);
+      if (kind === "int") return number(rules, part, false, syncFlags);
+      const listy = Array.isArray(rules[part]);
+      const el = h("input", { class: "words", "data-key": part, spellcheck: false,
+        value: listy ? rules[part].join(", ") : (rules[part] ?? ""),
+        size: Math.max(4, String(listy ? rules[part].join(", ") : rules[part] ?? "").length),
+        oninput: () => {
+          rules[part] = listy ? el.value.split(",").map((w) => w.trim()).filter(Boolean) : el.value;
+          syncFlags(); touch();
+        } });
+      return el;
+    }));
+    const rest = spec.fields.filter((f) => !used.has(f.key));
+    const switches = rest.filter((f) => f.kind === "bool");
+    const extras = h("div", { class: "extras" },
+      rest.filter((f) => f.kind === "lines").map((f) => h("div", {},
+        h("span", { class: "kick", text: f.label }), chips(rules[f.key], false, "Name", syncFlags))),
+      rest.filter((f) => f.kind === "map").map((f) => h("div", {},
+        h("span", { class: "kick", text: f.label }),
+        h("div", { class: "pairs" }, Object.keys(rules[f.key] || {}).map((name) =>
+          h("label", {}, name, number(rules[f.key], name, false))))) ),
+      rest.filter((f) => f.kind === "bands").map((f) => bands(rules[f.key])),
+      switches.length ? h("div", { class: "switches" }, switches.map((f) =>
+        toggle(f.label, rules[f.key], (now) => { rules[f.key] = now; syncFlags(); }))) : null,
+    );
+    return shell(entry, list, i, "bound",
+      h("h3", { class: "title", text: entry.title }), sentence, extras.childNodes.length ? extras : null);
+  },
+};
+
+// Ranges that pick a result, like the Call of Cthulhu damage bonus.
+function bands(rows) {
+  const cols = "70px 70px 110px 80px";
+  return h("div", { class: "grid bands" },
+    h("div", { class: "r head", style: "grid-template-columns:" + cols },
+      ["From", "To", "Bonus", "Build"].map((t) => h("span", { class: "kick", text: t }))),
+    rows.map((r) => h("div", { class: "r", style: "grid-template-columns:" + cols },
+      h("span", {}, number(r, 0, false)), h("span", {}, number(r, 1, false)),
+      line(r, 2, "band", "0", false), h("span", {}, number(r, 3, false)))));
+}
+
+// The switches the table reads follow the numbers on the page.
+function syncFlags() {
+  const rules = current.rules || {};
+  if ("hand_slots" in rules) current.hands = Number(rules.hand_slots) > 0;
+  for (const flag of ["improvised", "reactions", "sanity", "conditions"]) {
+    if (flag in rules) current[flag] = !!rules[flag];
+  }
+  if (Array.isArray(rules.attributes) && rules.attributes.length) current.attributes = rules.attributes;
+  if (Array.isArray(rules.abilities) && rules.abilities.length) current.attributes = rules.abilities;
+  current.pool = current.sheet === "dice";
+}
+
+// -- book: the open chapter ---------------------------------------------------
+const ADD = [
+  ["Rule", () => ({ kind: "rule", title: "", text: "" })],
+  ["Resolution", () => ({ kind: "resolution", title: "", shape: "over", dice: "", job: "", text: "" })],
+  ["Stats", () => ({ kind: "stats", title: "", rating: "", names: [], text: "" })],
+  ["Track", () => ({ kind: "track", title: "", size: 5, text: "" })],
+  ["Clock", () => ({ kind: "clock", title: "", size: 6, text: "" })],
+  ["Card", () => ({ kind: "card", title: "", type: "Item", text: "", plays: [], cure: "" })],
+  ["Ailment", () => ({ kind: "card", title: "", type: "Ailment", text: "", plays: [], cure: "" })],
+  ["Table", () => ({ kind: "table", title: "", die: "d20", when: "", text: "", ailments: false,
+    rows: [{ band: "", name: "", to: "", effect: "", cure: "" }] })],
+];
+
+function paintPage() {
+  const page = document.getElementById("page");
+  if (!page) return;
+  if (current.at === "screens") { paintScreens(page); return; }
+  const shown = present();
+  const at = shown.findIndex((ch) => ch.id === current.at);
+  if (at < 0) {
+    fill(page, h("header", {},
+      h("span", { class: "kick gold", text: current.name }),
+      h("h1", { text: "An empty book" }),
+      h("p", { text: "Add a chapter from the contents to start writing." })));
+    return;
+  }
+  const ch = shown[at];
+  const list = current.book[ch.id];
+  const body = [];
+  let cards = null;
+  list.forEach((entry, i) => {
+    const el = (renderers[entry.kind] || renderers.rule)(entry, list, i);
+    if (entry.kind === "card") {
+      if (!cards) { cards = h("div", { class: "cards" }); body.push(cards); }
+      cards.append(el);
+    } else {
+      cards = null;
+      body.push(el);
+    }
+  });
+  const link = (id) => "#/book/" + current.id + "/" + id;
+  const prev = shown[at - 1], next = shown[at + 1];
+  fill(page, 
+    h("header", {},
+      h("span", { class: "kick gold", text: "Chapter " + (at + 1) }),
+      h("h1", { text: ch.title }),
+      h("p", { text: ch.about })),
+    list.length ? body : h("div", { class: "empty", text: "Nothing is written here yet." }),
+    h("div", { class: "adder" },
+      h("span", { class: "kick", text: "Add to " + ch.title }),
+      h("div", { class: "opts" }, ADD.map(([label, make]) =>
+        h("button", { type: "button", class: "pill", "data-add": label, text: "+ " + label, onclick: () => {
+          const entry = { id: "e-" + Math.random().toString(36).slice(2, 8), locked: false, runs: false, ...make() };
+          list.push(entry);
+          focusId = entry.id;
+          touch(); paintRail(); paintPage();
+        } })))),
+    h("nav", { class: "turn" },
+      prev ? h("a", { href: link(prev.id) }, h("small", { text: "Back" }), "← " + prev.title) : null,
+      next ? h("a", { class: "next", href: link(next.id) }, h("small", { text: "Next" }), next.title + " →") : null),
+  );
+  fitAll();
+  if (focusId) {
+    const made = page.querySelector('[data-entry="' + focusId + '"]');
+    focusId = "";
+    if (made) {
+      made.scrollIntoView({ block: "center" });
+      const first = made.querySelector("input.title") || made.querySelector("input");
+      if (first) first.focus({ preventScroll: true });
+    }
+  }
+}
+
+// -- screens: where each block sits on the player's and the GM's screen -------
+const BLOCKS = [
+  { id: "scene", face: "player", title: "Scene", when: () => true },
+  { id: "seen", face: "player", title: "What you can see", when: () => true },
+  { id: "hands", face: "player", title: "Hands", when: () => !!current.hands },
+  { id: "improvised", face: "player", title: "Improvised", when: () => !!current.improvised },
+  { id: "actions", face: "player", title: "Actions", when: () => true },
+  { id: "reactions", face: "player", title: "Reactions", when: () => !!current.reactions },
+  { id: "sheet", face: "player", title: "Character sheet", when: () => true },
+  { id: "conditions", face: "player", title: "Conditions", when: () => !!current.conditions },
+  { id: "pack", face: "player", title: "Pack", when: () => true },
+  { id: "narration", face: "gm", title: "Narration", when: () => true },
+  { id: "advance", face: "gm", title: "Advance", when: () => true },
+  { id: "sheet", face: "gm", title: "Character sheet", when: () => true },
+  { id: "readouts", face: "gm", title: "Readouts", when: () => true },
+  { id: "combatants", face: "gm", title: "Combatants", when: () => true },
+];
+const ZONES = {
+  player: [["play", "Play"], ["hero", "Hero"], ["pack", "Pack"], ["off", "Not on screen"]],
+  gm: [["scene", "Scene"], ["table", "Table"], ["off", "Not on screen"]],
+};
+const HOME = { scene: "play", seen: "play", hands: "play", improvised: "play", actions: "play", reactions: "play", sheet: "hero", conditions: "hero", pack: "pack" };
+const FLAGS = [["hands", "Hands"], ["improvised", "Objects within reach"], ["reactions", "Reactions"], ["sanity", "Sanity"], ["conditions", "Conditions"]];
+let drag = null;
+
+function moveBlock(id, zone) {
+  const layout = current.layout[face];
+  for (const ids of Object.values(layout)) {
+    const at = ids.indexOf(id);
+    if (at >= 0) ids.splice(at, 1);
+  }
+  (layout[zone] || (layout[zone] = [])).push(id);
+  touch();
+}
+
+document.addEventListener("pointerdown", (e) => {
+  const hit = e.target.closest && e.target.closest(".block");
+  if (hit) drag = { id: hit.dataset.block, zone: hit.dataset.zone, x: e.clientX, y: e.clientY };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const zone = under && under.closest("[data-drop]");
+  document.querySelectorAll(".zone.over").forEach((el) => el.classList.remove("over"));
+  if (zone && zone.dataset.drop !== drag.zone) zone.classList.add("over");
+});
+document.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  const start = drag;
+  drag = null;
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const zone = under && under.closest("[data-drop]");
+  if (!zone || zone.dataset.drop === start.zone) { document.querySelectorAll(".zone.over").forEach((el) => el.classList.remove("over")); return; }
+  moveBlock(start.id, zone.dataset.drop);
+  paintPage();
+});
+
+function paintScreens(page) {
+  const layout = current.layout[face] || {};
+  const placed = new Set(Object.values(layout).flat());
+  // A block a switch has just turned on has no place yet. Put it where it starts.
+  if (face === "player") {
+    for (const b of BLOCKS) {
+      if (b.face === "player" && b.when() && !placed.has(b.id)) (layout[HOME[b.id]] || (layout[HOME[b.id]] = [])).push(b.id);
+    }
+  }
+  const free = FLAGS.filter(([flag]) => !(flag in (current.rules || {})) && !(flag === "hands" && "hand_slots" in (current.rules || {})));
+  const words = Object.keys(current.labels || {});
+  fill(page, 
+    h("header", {},
+      h("span", { class: "kick gold", text: current.name }),
+      h("h1", { text: "Screens" }),
+      h("p", { text: "Where each block sits on the player's phone and the GM's desk. Drag a block to move it." })),
+    h("div", { class: "faces" },
+      [["player", "Player"], ["gm", "GM"]].map(([id, label]) =>
+        h("button", { type: "button", class: "pill" + (face === id ? " on" : ""), "data-face": id, text: label,
+          onclick: () => { face = id; paintPage(); } }))),
+    h("div", { class: "frame " + face },
+      ZONES[face].map(([zone, label]) => h("div", { class: "zone" + (zone === "off" ? " off" : ""), "data-drop": zone },
+        h("h3", { class: "kick", text: label }),
+        (layout[zone] || []).map((id) => {
+          const b = BLOCKS.find((row) => row.id === id && row.face === face);
+          return b && b.when() ? h("div", { class: "block", "data-block": id, "data-zone": zone, text: b.title }) : null;
+        })))),
+    free.length ? [
+      h("h2", { class: "sub", text: "On the table" }),
+      h("p", { class: "note", text: "What this ruleset puts in front of a player. Each switch adds or removes a block above." }),
+      h("div", { class: "extras" }, h("div", { class: "switches" }, free.map(([flag, label]) =>
+        toggle(label, current[flag], (now) => { current[flag] = now; paintPage(); })))),
+    ] : null,
+    h("h2", { class: "sub", text: "Words" }),
+    h("p", { class: "note", text: words.length ? "What the table's controls are called." : "This ruleset has not renamed any control." }),
+    words.length ? h("div", { class: "pairs" }, words.map((key) => {
+      const el = h("input", { class: "f wordv", value: current.labels[key], spellcheck: false, size: Math.max(8, String(current.labels[key]).length),
+        oninput: () => {
+          current.labels[key] = el.value;
+          if (current.rules && current.rules.labels) current.rules.labels[key] = el.value;
+          touch();
+        } });
+      return h("label", {}, h("span", { class: "kick", text: key }), el);
+    })) : null,
+  );
+}
+
+api("/api/rulesets").then((out) => {
+  data = out;
+  route();
+}).catch((err) => {
+  fill(view, h("div", { class: "shelf" }, h("h1", { text: "Rulesets" }), h("p", { class: "lede", text: err.message })));
+});
+</script>
+</body>
+</html>

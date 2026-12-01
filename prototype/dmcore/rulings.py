@@ -1,0 +1,309 @@
+"""The numbers and switches each resolution model actually runs.
+
+Dicebound, Call of Cthulhu, and Ember Lite are three models: a dice pool, a
+percentile roll, and a d20 check. A ruleset tunes that model. The engine reads
+the saved numbers; the defaults are the values the procedures already used.
+"""
+from __future__ import annotations
+
+import copy
+
+_DICE = {
+    "die_count": 2,
+    "die_sides": 6,
+    "face_cap": 3,
+    "point_budget": 10,
+    "prof_cap": 3,
+    "prof_divisor": 2,
+    "attributes": ["Brawn", "Finesse", "Vision", "Resolve"],
+    "hand_slots": 2,
+    "ready_after_rounds": 1,
+    "improvised": True,
+    "improvised_uses": 1,
+    "reactions": True,
+    "fist_cost": 1,
+    "fist_attributes": ["Brawn", "Finesse"],
+    "fist_damage": 1,
+    "fist_to_hit": 0,
+    "fist_crit": False,
+    "crit_natural": 20,
+    "fumble_natural": 1,
+    "crit_multiplier": 2,
+    "starting_vitals": 25,
+    "vitals_per_level": 5,
+    "min_hp": 1,
+    "min_sanity": 1,
+    "sanity": True,
+    "conditions": True,
+    "env_severity": {"darkness": 2, "fog": 1, "dim": 0},
+    "env_vision": {"darkness": 2, "fog": 1, "dim": 0, "lit": 0},
+    "env_sanity": {"darkness": -2, "fog": -1, "dim": 0, "lit": 0},
+    "lit_entry_heal": 1,
+    "labels": {
+        "pool": "Pool",
+        "round": "Roll the round",
+        "look": "Look harder",
+        "strike": "Bare fist",
+        "hands": "Hands",
+        "improvised": "Within reach",
+        "sanity": "Sanity",
+    },
+}
+
+_PERCENTILE = {
+    "hard_divisor": 2,
+    "extreme_divisor": 5,
+    "critical_roll": 1,
+    "fumble_roll": 100,
+    "fumble_from": 96,
+    "fumble_below": 50,
+    "damage_bonus": [
+        [2, 64, "-2", -2],
+        [65, 84, "-1", -1],
+        [85, 124, "0", 0],
+        [125, 164, "1d4", 1],
+        [165, 204, "1d6", 2],
+        [205, 284, "2d6", 3],
+        [285, 364, "3d6", 4],
+        [365, 444, "4d6", 5],
+    ],
+    "sanity": True,
+    "conditions": True,
+    "labels": {"sanity": "Sanity", "luck": "Luck", "look": "Search"},
+}
+
+_D20 = {
+    "die": "1d20",
+    "dc_easy": 10,
+    "dc_medium": 15,
+    "dc_hard": 20,
+    "crit_natural": 20,
+    "fumble_natural": 1,
+    "crit_multiplier": 2,
+    "abilities": ["STR", "DEX", "WIS", "INT", "CHA"],
+    "sanity": False,
+    "conditions": True,
+    "labels": {"look": "Search"},
+}
+
+# ``written`` is a ruleset the engine has no model for. It has no numbers to tune.
+DEFAULTS = {"dice": _DICE, "percentile": _PERCENTILE, "d20": _D20, "written": {}}
+
+# What the rules page shows. ``sentence`` is the rule, with field values filled in.
+CATALOG = [
+    {
+        "id": "dice",
+        "title": "Dice mechanics",
+        "sheets": ["dice"],
+        "sentence": "A character carries {die_count} dice with {die_sides} faces. A face holds at most {face_cap} points. The dice total {point_budget} points. Proficiency is the points divided by {prof_divisor}, capped at {prof_cap}.",
+        "fields": [
+            {"key": "die_count", "label": "Dice", "kind": "int"},
+            {"key": "die_sides", "label": "Faces", "kind": "int"},
+            {"key": "face_cap", "label": "Points on a face", "kind": "int"},
+            {"key": "point_budget", "label": "Point budget", "kind": "int"},
+            {"key": "prof_divisor", "label": "Proficiency divisor", "kind": "int"},
+            {"key": "prof_cap", "label": "Proficiency cap", "kind": "int"},
+            {"key": "attributes", "label": "Attributes", "kind": "lines"},
+        ],
+    },
+    {
+        "id": "hands",
+        "title": "Hands",
+        "sheets": ["dice"],
+        "sentence": "{hand_slots} hands. A readied item becomes active after {ready_after_rounds} round. An improvised object has {improvised_uses} use and breaks when that reaches zero.",
+        "fields": [
+            {"key": "hand_slots", "label": "Hands", "kind": "int"},
+            {"key": "ready_after_rounds", "label": "Rounds until active", "kind": "int"},
+            {"key": "improvised", "label": "Improvised objects", "kind": "bool"},
+            {"key": "improvised_uses", "label": "Uses", "kind": "int"},
+            {"key": "reactions", "label": "Reaction cards", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "fist",
+        "title": "Bare fist",
+        "sheets": ["dice"],
+        "sentence": "Spend {fist_cost} of {fist_attributes}. Roll 1d20 + {fist_to_hit} against AC. A hit deals {fist_damage}. A natural 20 doubles that damage only when critical is on.",
+        "fields": [
+            {"key": "fist_cost", "label": "Cost", "kind": "int"},
+            {"key": "fist_attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "fist_to_hit", "label": "To hit", "kind": "int"},
+            {"key": "fist_damage", "label": "Damage", "kind": "int"},
+            {"key": "fist_crit", "label": "Critical", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "attack",
+        "title": "Attack",
+        "sheets": ["dice", "d20"],
+        "sentence": "A natural {fumble_natural} misses. A natural {crit_natural} hits and multiplies damage by {crit_multiplier}. Any other roll hits when the total meets AC.",
+        "fields": [
+            {"key": "fumble_natural", "label": "Fumble", "kind": "int"},
+            {"key": "crit_natural", "label": "Critical", "kind": "int"},
+            {"key": "crit_multiplier", "label": "Critical multiplier", "kind": "int"},
+        ],
+    },
+    {
+        "id": "vitals",
+        "title": "Vitals",
+        "sheets": ["dice"],
+        "sentence": "Level 1 splits {starting_vitals} points between HP and Sanity. Each level adds {vitals_per_level}. HP and Sanity each stay at least {min_hp}.",
+        "fields": [
+            {"key": "starting_vitals", "label": "Level 1 budget", "kind": "int"},
+            {"key": "vitals_per_level", "label": "Per level", "kind": "int"},
+            {"key": "min_hp", "label": "Minimum HP", "kind": "int"},
+            {"key": "min_sanity", "label": "Minimum Sanity", "kind": "int"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "world",
+        "title": "World",
+        "sheets": ["dice"],
+        "sentence": "Darkness, fog, and dim raise the Vision difficulty and drain Sanity each round. Carried light steps the severity down, and stops at dim. A lit room heals {lit_entry_heal} Sanity on entry.",
+        "fields": [
+            {"key": "env_severity", "label": "Severity", "kind": "map"},
+            {"key": "env_vision", "label": "Vision shift", "kind": "map"},
+            {"key": "env_sanity", "label": "Sanity per round", "kind": "map"},
+            {"key": "lit_entry_heal", "label": "Lit room heal", "kind": "int"},
+        ],
+    },
+    {
+        "id": "percentile",
+        "title": "Percentile check",
+        "sheets": ["percentile"],
+        "sentence": "Roll 1–100. {critical_roll} is a critical. At or under the rating is a success, at or under the rating divided by {hard_divisor} is hard, and divided by {extreme_divisor} is extreme. {fumble_roll} is a fumble. A rating under {fumble_below} also fumbles from {fumble_from}. A bonus die keeps the lower tens digit. A penalty die keeps the higher one.",
+        "fields": [
+            {"key": "critical_roll", "label": "Critical", "kind": "int"},
+            {"key": "hard_divisor", "label": "Hard divisor", "kind": "int"},
+            {"key": "extreme_divisor", "label": "Extreme divisor", "kind": "int"},
+            {"key": "fumble_roll", "label": "Fumble", "kind": "int"},
+            {"key": "fumble_from", "label": "Fumble from", "kind": "int"},
+            {"key": "fumble_below", "label": "When the rating is under", "kind": "int"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "bonus",
+        "title": "Damage bonus",
+        "sheets": ["percentile"],
+        # Stored and shown. ``Engine.attack`` does not apply the bands yet.
+        "runs": False,
+        "sentence": "Strength plus Size picks a damage bonus and a build from the bands below.",
+        "fields": [
+            {"key": "damage_bonus", "label": "Bands", "kind": "bands"},
+        ],
+    },
+    {
+        "id": "d20",
+        "title": "Ability check",
+        "sheets": ["d20"],
+        "sentence": "Roll {die} and add the ability. Easy is {dc_easy}, medium is {dc_medium}, hard is {dc_hard}.",
+        "fields": [
+            {"key": "die", "label": "Die", "kind": "text"},
+            {"key": "dc_easy", "label": "Easy", "kind": "int"},
+            {"key": "dc_medium", "label": "Medium", "kind": "int"},
+            {"key": "dc_hard", "label": "Hard", "kind": "int"},
+            {"key": "abilities", "label": "Abilities", "kind": "lines"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "sheet",
+        "title": "Character sheet",
+        "sheets": ["dice", "percentile", "d20"],
+        "sentence": "",
+        "fields": [],
+    },
+    {
+        "id": "words",
+        "title": "Words",
+        "sheets": ["dice", "percentile", "d20"],
+        "sentence": "The words on the table's controls.",
+        "fields": [
+            {"key": "labels", "label": "Labels", "kind": "map"},
+        ],
+    },
+]
+
+_SHEET_SENTENCE = {
+    "dice": "The sheet shows the dice pool, the attributes, and the points left this round.",
+    "percentile": "The sheet shows characteristics, skills, Luck, and Sanity as percentages.",
+    "d20": "The sheet shows the abilities and a d20 check.",
+}
+
+
+def sheet_sentence(sheet: str) -> str:
+    return _SHEET_SENTENCE.get(sheet, _SHEET_SENTENCE["d20"])
+
+
+def merge_rules(sheet: str, posted) -> dict:
+    """Defaults for ``sheet``, with a saved overlay coerced onto the same keys."""
+    base = copy.deepcopy(DEFAULTS[sheet] if sheet in DEFAULTS else DEFAULTS["d20"])
+    if not isinstance(posted, dict):
+        return base
+    for key, sample in base.items():
+        if key not in posted:
+            continue
+        base[key] = _coerce(sample, posted[key])
+    return base
+
+
+def catalog_for(sheet: str) -> list[dict]:
+    rows = []
+    for section in CATALOG:
+        if sheet not in section["sheets"]:
+            continue
+        item = {
+            "id": section["id"],
+            "title": section["title"],
+            "sentence": sheet_sentence(sheet) if section["id"] == "sheet" else section["sentence"],
+            "fields": section["fields"],
+        }
+        rows.append(item)
+    return rows
+
+
+def _coerce(sample, value):
+    if isinstance(sample, bool):
+        return bool(value)
+    if isinstance(sample, int) and not isinstance(sample, bool):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return sample
+    if isinstance(sample, str):
+        return str(value if value is not None else "")[:80]
+    if isinstance(sample, list) and sample and isinstance(sample[0], list):
+        rows = []
+        for row in value if isinstance(value, list) else []:
+            if not isinstance(row, (list, tuple)) or len(row) < 4:
+                continue
+            try:
+                rows.append([int(row[0]), int(row[1]), str(row[2])[:24], int(row[3])])
+            except (TypeError, ValueError):
+                continue
+        return rows or copy.deepcopy(sample)
+    if isinstance(sample, list):
+        if not isinstance(value, list):
+            return list(sample)
+        return [str(item).strip()[:24] for item in value if str(item).strip()][:12] or list(sample)
+    if isinstance(sample, dict):
+        if not isinstance(value, dict):
+            return dict(sample)
+        out = {}
+        for key, item in value.items():
+            name = str(key).strip()[:32]
+            if not name:
+                continue
+            if isinstance(sample.get(name, next(iter(sample.values()), 0)), int):
+                try:
+                    out[name] = int(item)
+                except (TypeError, ValueError):
+                    continue
+            else:
+                out[name] = str(item)[:80]
+        return out or dict(sample)
+    return sample
