@@ -107,6 +107,11 @@ class Location:
     # Places a look can make out. Items live on a place (`feature`), and a tucked
     # item stays hidden until the player looks at that one place.
     features: list = field(default_factory=list)
+    # The place's light level (decision D-018): ``darkness`` / ``fog`` / ``dim`` /
+    # ``lit``. It bends Vision checks (downgraded by the player's light) and drains
+    # Sanity each round; a ``lit`` room instead heals a flat amount on entry.
+    # See :mod:`dmcore.environment` for the table.
+    environment: str = ""
 
 
 @dataclass
@@ -116,6 +121,10 @@ class Item:
     kind: str = "generic"  # weapon | armor | consumable | clue | ...
     effect: Any = None  # e.g. {"ac": 1} or {"heal": 3}
     abilities: list = field(default_factory=list)  # dicebound: card abilities [{name,cost,effect,check?}]
+    # Light tier (decision D-018): how strongly this item pushes back the dark.
+    # 0 = not a lightsource; 1 = candle; 2 = lantern. It downgrades the environment
+    # the player stands in (see :mod:`dmcore.environment`).
+    light: int = 0
     data: dict = field(default_factory=dict)
 
 
@@ -188,6 +197,7 @@ class Scenario:
             issues.extend(self._validate_encounter(enc))
         for f in self.facts:
             issues.extend(self._validate_fact(f))
+        issues.extend(self._validate_environments())
         # Attribute dice belong to the dicebound ruleset. Another ruleset keeps
         # its own character numbers and is not checked against those faces.
         if self.ruleset == "dicebound":
@@ -229,19 +239,23 @@ class Scenario:
                 continue
             for die in dice:
                 issues.extend(die.validate())
-            from .dice import ATTRIBUTES, POINT_BUDGET, attribute_points
+            from .systems import profile_for
+            from .dice import attribute_points
+            tuned = profile_for(self.ruleset).get("rules") or {}
+            budget = int(tuned.get("point_budget", 10))
+            attributes = tuple(tuned.get("attributes") or ())
             totals = attribute_points(dice)
             total = sum(totals.values())
-            if total != POINT_BUDGET:
+            if total != budget:
                 issues.append(
                     f"{member.get('name', 'a character')}: dice faces total {total} "
-                    f"points; level 1 is {POINT_BUDGET}"
+                    f"points; level 1 is {budget}"
                 )
             for attr in totals:
-                if attr not in ATTRIBUTES and totals[attr]:
+                if attr not in attributes and totals[attr]:
                     issues.append(
                         f"{member.get('name', 'a character')}: die face uses {attr!r}, "
-                        f"which is not a stat (stats are {', '.join(ATTRIBUTES)})"
+                        f"which is not a stat (stats are {', '.join(attributes)})"
                     )
             attrs = dice_attributes(dice)
             for it in self.items.values():
@@ -254,6 +268,23 @@ class Scenario:
                                 f"warning: ability {ab.get('name', '?')!r} on {it.name!r} "
                                 f"costs {attr!r}, but no die can roll {attr!r} — it can never be played"
                             )
+        return issues
+
+    def _validate_environments(self) -> list[str]:
+        """Flag a location whose ``environment`` names a status the engine does not know.
+
+        A missing/empty environment is fine (a plain, unmodified place); a *typo*
+        (e.g. ``foggy``) would silently behave as ``dim`` — so we warn on it.
+        """
+        from .environment import known_status
+        issues: list[str] = []
+        for loc in self.locations.values():
+            env = (loc.environment or "").strip().lower()
+            if env and not known_status(env):
+                issues.append(
+                    f"location {loc.name!r} has environment {env!r}, which is not a "
+                    f"known status (darkness / fog / dim / lit) — it will behave as 'dim'"
+                )
         return issues
 
     def _disconnected_locations(self, start_id: str) -> list[str]:
@@ -327,6 +358,7 @@ class Scenario:
             c.entities[it.id] = Entity(
                 id=it.id, kind="object", name=it.name,
                 data={"kind": it.kind, "effect": it.effect,
+                      "light": it.light,
                       "abilities": list(it.abilities), **it.data})
         # Locations (as entities too, so the graph can reference them)
         for loc in self.locations.values():
@@ -334,6 +366,7 @@ class Scenario:
                                        data={"description": loc.description,
                                             "exits": list(loc.exits),
                                             "modifies": dict(loc.modifies or {}),
+                                            "environment": loc.environment,
                                             "features": [dict(f) for f in (loc.features or [])]})
         # Objectives
         for obj in self.objectives:
@@ -351,7 +384,9 @@ class Scenario:
             c.facts.append(Fact(id=f.get("id", __import__("uuid").uuid4().hex[:12]),
                                kind=kind, text=text, known_by=list(known_by)))
         # Party (default player characters), expanding inventory refs to items.
+        from .systems import profile_for
         from .dice import proficiency_from_dice
+        tuned = profile_for(self.ruleset).get("rules") or {}
         for member in self.party:
             dice = [d.to_dict() for d in member_dice(member)]  # dicebound: stable faces
             e = Entity(
@@ -366,6 +401,8 @@ class Scenario:
                     "damage": member.get("damage"),
                     "modifiers": member.get("abilities", member.get("modifiers", {})),
                     "sanity": member.get("sanity"),
+                    "max_sanity": member.get("max_sanity", member.get("sanity")),
+                    "level": int(member.get("level", 1) or 1),
                     "luck": member.get("luck"),
                     "skills": dict(member.get("skills") or {}),
                     "characteristics": dict(member.get("characteristics") or {}),
@@ -374,10 +411,14 @@ class Scenario:
                     "inventory": [],
                     # Derived from the face totals (D-016): min(3, points // 2).
                     # Stored so a test can overwrite it after load. Not authored.
-                    "proficiency": proficiency_from_dice(dice),
+                    "proficiency": proficiency_from_dice(
+                        dice, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor")),
                     # The phone starts at character creation until the player forges
                     # dice or keeps this example. Characters with no dice skip it.
                     "dice_chosen": not bool(dice),
+                    # The 25-point HP/Sanity split is a dicebound creation step
+                    # (D-020). Other rulesets bring their own sheet.
+                    "vitals_chosen": member.get("vitals_chosen", not bool(dice)),
                     # Defence reactions available while an enemy attack is pending.
                     # Data-driven (see the scenario's top-level `reactions`), so a
                     # different setting can offer different ways to spend leftover dice.
@@ -454,13 +495,15 @@ class Scenario:
                                  description=v.get("description", ""),
                                  exits=v.get("exits", []),
                                  modifies=v.get("modifies", {}) or {},
-                                 features=list(v.get("features") or []))
+                                 features=list(v.get("features") or []),
+                                 environment=str(v.get("environment", "") or "").strip().lower())
                     for k, v in idx(data.get("locations", {})).items()}
         items = {k: Item(id=v.get("id", k), name=v.get("name", k),
                          kind=v.get("kind", "generic"), effect=v.get("effect"),
                          abilities=v.get("abilities", []),
+                         light=int(v.get("light", 0) or 0),
                          data={kk: vv for kk, vv in v.items()
-                               if kk not in ("id", "name", "kind", "effect", "abilities")})
+                               if kk not in ("id", "name", "kind", "effect", "abilities", "light")})
                  for k, v in idx(data.get("items", {})).items()}
         encounters = {k: Encounter(id=v.get("id", k), name=v.get("name", k),
                                    trigger=v.get("trigger"), location=v.get("location"),

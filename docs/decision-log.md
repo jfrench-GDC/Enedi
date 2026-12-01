@@ -219,6 +219,50 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision:** Die-face attributes are **Brawn, Finesse, Vision, Resolve**. **Sanity is mind-health** beside HP (body), not a face. Level 1 is **10 points** across the two dice; those face totals **are** the four stats. Proficiency is **derived**, `min(3, points // 2)`, and stored so it can be overridden after load. Spending less than an ability's cost is rejected. Points spent **above** the check's requirement add +1 to the d20 per point, **capped at +3**, and are still spent. Resistance **shifts the DC** (hit and partial thresholds). It does not reduce damage. A natural 20, or a modified total ≥ 20, is a **crit**: the listed damage plus the **force** (points of the check attribute actually committed). The phone starts at character creation; the Dock's knife, crowbar, and lantern are on the scene, not in hand. The phone animates the server's dice, including the d20 — the client does not choose the number.
 - **Links:** O-017, O-019, D-013, D-014, D-015
 
+### D-017 — The session guarantees the round; the model only proposes the spend
+- **Status:** accepted (built; regression-pinned)
+- **Decision:** In the dicebound loop, a look and a card play spend the round's pool, and the pool
+  only exists after a `roll_round`. A local 27B model — even one told in the state block
+  "(empty — roll_round first)" — will emit the look or play without the roll, and the engine
+  correctly refuses it ("cannot afford … missing Vision"), which stalls the game. The fix is
+  **deterministic, not prompt-based**: `Session.turn` guarantees the preamble — if a proposed
+  action spends the pool and the actor has not rolled this round, the session rolls the round
+  first. The roll is an ordinary engine event (recorded, shown on the phone, narratable by the
+  GM). The session **never re-rolls a live pool**: "cannot afford" is a game state (the dice said
+  no this round), not a bookkeeping failure, so a refusal is surfaced, narrated, and left as-is.
+  A pending attack also bars a fresh roll (the player defends with what is left of the pool).
+- **Why the session and not the engine or the prompt:** the engine stays pure (it refuses
+  unaffordable spends, as the tests pin); the prompt alone is not a guarantee (the playtest
+  proved the model ignores it); and the session already holds the same power — it injects a
+  missing `look` when the player's words ask for one. This is the same "thin harness around a
+  non-deterministic model" boundary the AI-only-proposes rule rests on.
+- **Pinned by:** `prototype/tests/test_session.py` (`TestDiceboundRoundPreamble`: look and card
+  play roll the round first; a live pool is never re-rolled; a pending attack bars the roll).
+- **Links:** D-013, D-015, D-016; `dmcore/session.py`, `dmcore/gm.py` (prompt now states the
+  roll-first rule as well — belt for the suspenders)
+
+### D-018 — The place has a light, and standing in it is already seeing
+- **Status:** accepted (2026-11-30; built)
+- **Decision:** Each location has an environment status. **Darkness** shifts Vision checks by +2 and drains 2 Sanity per round. **Fog** is +1 and −1 per round. **Dim** is 0 and 0. **Lit** shifts Vision by 0 and, once on entry, heals 1 Sanity. A carried lightsource downgrades a bad status by its tier (candle 1, lantern 2): effective severity is `max(0, base − tier)`, floored at dim. Light cannot turn a dark place into a lit one. The drain fires once per round. One roll is one round; in combat the round advances after an attack or a bare-fist strike. Environment modifiers bend Vision gates.
+- **Seeing:** stepping into a place reveals its open features, open objects, and NPCs for free. That replaces a gated look as the only way to see. A feature marked hidden still needs a look ("look harder"). A failed look finds nothing new and does not blank what is already in sight. A partial look finds the first hidden feature; a success finds all of them. Tucked items still need an examine.
+- **Links:** D-013, D-016; `dmcore/environment.py`, `prototype/tests/test_dicebound.py` (`TestEnvironment`)
+
+### D-019 — Two hands in combat; the room can be grabbed now
+- **Status:** accepted (2026-11-30; built)
+- **Decision:** Dicebound combat has two active hands. Only an item in an active hand can be played. The rest of the pack is out of reach until combat ends. Equipping into a hand, or swapping a hand item, holds the item at once and makes it active next round. A bare fist spends 1 Brawn or 1 Finesse, deals a flat 1 damage, adds no bonus, and cannot crit. Objects marked improvised can be grabbed and used in the same round — a quick action that spends an attribute (Finesse to throw a bottle, Brawn to lift a chair). They are not inventory, they do not need a free hand, and they break after their uses run out. Improvised plays and card plays do not themselves open a new round. `roll_round`, an attack, and a bare-fist strike do. This hand model applies only when `campaign.ruleset == "dicebound"`. Call of Cthulhu keeps using pack items freely.
+- **Links:** D-013, D-015, D-018; `prototype/tests/test_dicebound.py` (`TestHands`, `TestImprovised`)
+
+### D-020 — Level 1 splits 25 points between HP and Sanity
+- **Status:** accepted (2026-11-30; built)
+- **Decision:** A level-1 dicebound character splits **25** points between HP and Sanity at session start. Each level grants **5** more to split the same way. Sanity heals stop at `max_sanity`. The example investigator on the Minster scenario is 15 HP and 10 Sanity, and the phone still asks for the split before play. An illegal split changes nothing.
+- **Links:** D-016, D-018; `prototype/tests/test_dicebound.py` (`TestVitals`)
+
+### D-021 — A ruleset is a book, and saving one does not make an engine
+- **Status:** accepted (2026-12-01; built)
+- **Decision:** The rules editor shows a ruleset as a book of eight chapters: Sheet, Resolution, Reading, Price, Turn, Other clocks, Growth, Scene. A chapter a game does not use is absent. A page holds entries of eight kinds: rule, resolution (with a shape, such as roll over or spend then roll), stats, track, clock, card (with plays, each a cost and an effect, and a cure when it is an ailment), table (rows with a band, a result, and, for ailments, where it lands and its cure), and a bound entry whose numbers the engine reads. A ruleset can hold several resolutions. New starts from a name and one of seventeen families (the fourteen studied, Dicebound, plain d20, blank); the family fills the book. A family this project has no model for gets the sheet `written` and no numbers. For a built-in ruleset, an entry the engine runs is fixed and stored by reference; everything else is the author's text. `engine` stays true only for ids in `PROFILES`. Dicebound's Physical and Sanity omen tables are in its book as written tables. The engine does not roll them.
+- **Open:** the Physical omen bands overlap at 16 as first described ("16–20 no effect", "1–16 effects"). The book has 16–20 as no effect and leaves the other bands blank.
+- **Links:** D-013, D-019; `dmcore/book.py`, `dmcore/systems.py`, `dmcore/web/rules.html`, `prototype/tests/test_book.py`
+
 ---
 
 ## Open / unresolved (tracked in `open-questions.md`)

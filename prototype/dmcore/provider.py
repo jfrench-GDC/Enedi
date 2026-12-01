@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
+import time
 import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -34,6 +36,25 @@ _LOOK_INTENT_RE = re.compile(
     r"gaze|gazing|gazed|stare|staring|stared|search(?:ing|ed)?)\b",
     re.IGNORECASE,
 )
+_MOVE_INTENT_RE = re.compile(
+    r"\b(go(?:es|ing|t)?|move(?:s|d|ing)?|walk(?:s|ed|ing)?|head(?:s|ed|ing)?|"
+    r"enter(?:s|ed|ing)?|approach(?:es|ed|ing)?|climb(?:s|ed|ing)?|"
+    r"descend(?:s|ed|ing)?|return(?:s|ed|ing)?|come(?:s|ing)?|"
+    r"step(?:s|ped|ping)?|cross(?:es|ed|ing)?|leave|venture(?:s|d|ing)?|"
+    r"sneak(?:s|ed|ing)?|upstairs|downstairs|make my way|go back|return to|"
+    r"back to|over to)\b",
+    re.IGNORECASE,
+)
+
+# The action vocabulary the Keeper is taught to emit (session.execute_action).
+# The bare-object fallback accepts only these "type" values, so prose that merely
+# contains braces is never mistaken for an engine action.
+KNOWN_ACTION_TYPES = frozenset({
+    "roll", "check", "attack", "damage", "heal", "roll_round", "use_ability",
+    "depart", "remain", "look", "examine", "talk", "take", "set_dice",
+    "accept_dice", "react", "resolve", "transfer", "objective", "move",
+    "condition", "fact",
+})
 
 
 @dataclass
@@ -69,6 +90,17 @@ class Provider(ABC):
 def player_wants_to_look(text: str) -> bool:
     """True when the player is trying to see, not merely talking about seeing."""
     return bool(_LOOK_INTENT_RE.search(text or ""))
+
+
+def player_wants_to_move(text: str) -> bool:
+    """True when the player is trying to go somewhere, not merely naming a place.
+
+    Movement is an engine event the model must emit as a ``move``, but a small
+    model narrates a crossing without emitting it. The session pairs this intent
+    with a named reachable exit to inject the move, so the world cannot be stalled
+    by a silent narration.
+    """
+    return bool(_MOVE_INTENT_RE.search(text or ""))
 
 
 def clean_gm_text(text: str) -> str:
@@ -161,6 +193,32 @@ def _extract_actions(text: str) -> tuple[list, int | None]:
             i = end
         else:
             i = k + 9
+
+    # Fallback: a small local model often emits a bare action object —
+    # ``{"type": "move", "location": ...}`` — with no fence and no "actions"
+    # wrapper, so the two passes above find nothing and the JSON leaks into the
+    # narration (the action never runs). Catch bare objects that carry a known
+    # action "type"; prose that merely contains braces is left untouched.
+    if not spans:
+        i = 0
+        while True:
+            brace = text.find("{", i)
+            if brace < 0:
+                break
+            end = _brace_end(text, brace)
+            if end <= 0:
+                break
+            try:
+                obj = json.loads(text[brace:end])
+            except json.JSONDecodeError:
+                i = brace + 1
+                continue
+            if isinstance(obj, dict) and obj.get("type") in KNOWN_ACTION_TYPES:
+                actions.append(obj)
+                spans.append((brace, end))
+                i = end
+            else:
+                i = brace + 1
 
     cut = min((s for s, _ in spans), default=None)
     return actions, cut
@@ -267,11 +325,26 @@ class _HttpProvider(Provider):
             msgs = [{"role": "system", "content": system}, *messages]
         payload = {"model": self.model, "messages": msgs, "stream": False,
                    "options": {"temperature": kwargs.get("temperature", 0.7)}}
+        _dbg = bool(os.environ.get("DM_PROVIDER_DEBUG"))
+        _t0 = time.perf_counter()
         try:
             data = self._post(payload)
-            content = (data.get("message") or {}).get("content", "")
-        except Exception:
+            msg = data.get("message") or {}
+            content = msg.get("content", "")
+            if _dbg:
+                print(f"[provider] OK  {time.perf_counter()-_t0:.1f}s "
+                      f"reason={data.get('done_reason')} "
+                      f"content={len(content)}c thinking={len(msg.get('thinking','') or '')}c",
+                      file=sys.stderr, flush=True)
+        except Exception as _e:
             content = ""
+            if _dbg:
+                import traceback
+                print(f"[provider] ERR {time.perf_counter()-_t0:.1f}s "
+                      f"{type(_e).__name__}: {_e}", file=sys.stderr, flush=True)
+                traceback.print_exc(file=sys.stderr)
+            else:
+                print(f"[provider] {type(_e).__name__}: {_e}", file=sys.stderr, flush=True)
         return ProviderResponse(*self.parse_actions(content), raw=content)
 
 

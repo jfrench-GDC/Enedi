@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import socket
 import sys
@@ -41,13 +42,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import environment
 from .author import check_document, read_document, save_document
-from .dice import Roller, attribute_points
-from .engine import Engine, EngineError, affordability_gaps
+from .dice import Roller, attribute_points, validate_character_dice
+from .engine import (Engine, EngineError, affordability_gaps, validate_vitals,
+                     VITALS_PER_LEVEL, vitals_budget)
 from .provider import Provider, build_provider
 from .scenario import load_scenario
 from .session import Session, execute_action
 from .state import StateStore
+from .systems import delete_profile, profile_for, rulesets_payload, save_profile
+from .voice import MAX_AUDIO_BYTES, get_transcriber
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "dm_token"
@@ -116,6 +121,22 @@ def describe_result(r: dict) -> str:
         if effect:
             text += f" — {_effect_label(effect)}"
         return text + "."
+    if kind == "equip":
+        replaced = f" (stowed {r.get('replaced')})" if r.get("replaced") else ""
+        return f"Readied {r.get('item')}{replaced}. It becomes active next round."
+    if kind == "unequip":
+        return f"Stowed {r.get('item')}."
+    if kind == "strike":
+        return (f"Bare fist: d20 {r.get('d20')} vs AC {r.get('ac')} → "
+                f"{'hit' if r.get('hit') else 'miss'}"
+                + (f", {r.get('damage')} damage" if r.get("damage") else "") + ".")
+    if kind == "improvise":
+        label = r.get("item_name") or r.get("item")
+        text = f"{label}.{r.get('ability')}: {r.get('result')}"
+        effect = r.get("effect") or {}
+        if effect:
+            text += f" — {_effect_label(effect)}"
+        return text + (" It breaks." if r.get("broken") else "") + "."
     if kind == "check":
         res = r.get("result") or {}
         if res.get("level"):
@@ -191,7 +212,8 @@ def _needs_target(ab: dict) -> bool:
 # --------------------------------------------------------------------------- #
 class App:
     def __init__(self, scenario, engine: Engine, store: StateStore, provider: Provider,
-                 token: str, base_campaign: str, seed: int | None = None) -> None:
+                 token: str, base_campaign: str, seed: int | None = None,
+                 transcriber=None) -> None:
         self.scenario = scenario
         self.engine = engine
         self.store = store
@@ -203,8 +225,13 @@ class App:
         self.transcript: list[dict] = []
         self.last_gate: dict | None = None
         self.last_shown: list | None = None
+        self.last_check: dict | None = None
         self.last_attack: dict | None = None
         self.last_turn_ms: int | None = None
+        # The most recent item the player gained or lost this turn, surfaced as a
+        # callout on the phone ("You found the Brass Key" / "You gave it to Knott").
+        self.last_callout: dict | None = None
+        self.transcriber = transcriber or get_transcriber()
         self.index_html = self._load_index()
         self.gm_html = self._load_gm()
         # One re-entrant lock over all engine mutations/reads, so a threaded request
@@ -274,6 +301,14 @@ class App:
                     "<h1>dmcore/web/editor.html is missing</h1>")
 
     @staticmethod
+    def _load_page(name: str) -> str:
+        path = WEB_DIR / name
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return f"<!doctype html><h1>{name} is missing</h1>"
+
+    @staticmethod
     def _load_gm() -> str:
         path = WEB_DIR / "gm.html"
         try:
@@ -299,6 +334,31 @@ class App:
         pc = self._pc()
         loc = self.scenario.location(c.current_location) if c.current_location else None
         pool = pc.data.get("pool") or {}
+        profile = profile_for(c.ruleset)
+        light_tier = self.engine._actor_light_tier(pc)
+        in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
+
+        def _ability_rows(card_abilities) -> list:
+            rows = []
+            for ab in card_abilities or []:
+                if not isinstance(ab, dict):
+                    continue
+                cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
+                gaps = affordability_gaps(pool, cost)
+                rows.append({
+                    "name": ab.get("name") or ab.get("id"),
+                    "cost": cost,
+                    "check": _check_info(ab.get("check")),
+                    "affordable": not gaps,
+                    "gaps": gaps,
+                    "needs_target": _needs_target(ab),
+                    "effect_blurb": _effect_label(ab.get("effect") or {}),
+                    "partial_blurb": _effect_label(ab.get("partial_effect") or {})
+                        if ab.get("partial_effect") else "",
+                    "fail_blurb": _effect_label(ab.get("fail_effect") or {})
+                        if ab.get("fail_effect") else "",
+                })
+            return rows
 
         hand = []
         for raw in pc.inventory:
@@ -314,35 +374,30 @@ class App:
                 }
             if not isinstance(card, dict):
                 continue
-            abilities = []
-            for ab in card.get("abilities") or []:
-                if not isinstance(ab, dict):
-                    continue
-                cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
-                gaps = affordability_gaps(pool, cost)
-                abilities.append({
-                    "name": ab.get("name") or ab.get("id"),
-                    "cost": cost,
-                    "check": _check_info(ab.get("check")),
-                    "affordable": not gaps,
-                    "gaps": gaps,
-                    "needs_target": _needs_target(ab),
-                    # Effect tiers, with a human blurb each, so the phone's
-                    # *preview* can show what a play does before it commits.
-                    "effect_blurb": _effect_label(ab.get("effect") or {}),
-                    "partial_blurb": _effect_label(ab.get("partial_effect") or {})
-                        if ab.get("partial_effect") else "",
-                    "fail_blurb": _effect_label(ab.get("fail_effect") or {})
-                        if ab.get("fail_effect") else "",
-                })
             hand.append({
                 "id": card.get("id"),
                 "name": card.get("name"),
                 "kind": card.get("kind"),
-                "abilities": abilities,
+                "abilities": _ability_rows(card.get("abilities")),
             })
 
-        scene = pc.data.get("scene") if isinstance(pc.data.get("scene"), dict) else {}
+        # The two hands (D-019). An item readied this round is held but not yet
+        # active; the phone shows the wait instead of letting the player discover
+        # it through a rejection.
+        token = int(pc.data.get("round_token", 0) or 0)
+        ready_map = pc.data.get("hand_ready") or {}
+        hands = []
+        for item_id in self.engine._hands(pc):
+            world = self.engine._world_item(item_id)
+            ready_at = int(ready_map.get(item_id, 0) or 0)
+            hands.append({
+                "id": item_id,
+                "name": world.name if world is not None else item_id,
+                "ready": token >= ready_at,
+                "ready_in": max(0, ready_at - token),
+            })
+
+        scene = self.engine.scene(pc.id)
         revealed = {str(i) for i in (scene.get("revealed") or [])}
         held = set()
         for card in pc.inventory:
@@ -386,17 +441,33 @@ class App:
                     "closer": False,
                 })
         ground = []
-        # Only what a Vision check, or a closer look at one place, has revealed.
+        # Only what is lying out — a look, or a closer look at one place, has
+        # revealed it. Improvised objects are not loot; they get their own row.
         for e in c.entities.values():
             if e.kind != "object" or e.id in held or e.id not in revealed:
                 continue
-            if e.data.get("at") != c.current_location:
+            if e.data.get("at") != c.current_location or e.data.get("improvised"):
                 continue
             ground.append({
                 "id": e.id,
                 "name": e.name,
                 "kind": e.data.get("kind"),
                 "found": e.data.get("found") or "",
+                "light": int(e.data.get("light", 0) or 0),
+            })
+
+        improvised = []
+        for e in c.entities.values():
+            if (e.kind != "object" or e.id not in revealed
+                    or e.data.get("at") != c.current_location
+                    or not e.data.get("improvised")
+                    or int(e.data.get("uses", 1) or 0) <= 0):
+                continue
+            improvised.append({
+                "id": e.id, "name": e.name,
+                "found": e.data.get("found") or "",
+                "uses": int(e.data.get("uses", 1) or 0),
+                "abilities": _ability_rows(e.data.get("abilities")),
             })
 
         threat = bool(scene.get("threat"))
@@ -438,14 +509,35 @@ class App:
             "scenario": self.scenario.title,
             "scenario_id": self.scenario.id,
             "ruleset": self.scenario.ruleset,
+            # The modular UI contract: capabilities and labels, not ruleset names.
+            "system": profile,
             "provider": self.provider.name,
             "location": ({
                 "id": loc.id, "name": loc.name, "description": loc.description,
                 "modifies": dict(loc.modifies or {}),
+                "environment": loc.environment or "",
+                "effective_environment": environment.effective_status(
+                    loc.environment or "", light_tier),
+                "light": light_tier,
             } if loc else None),
             "pc": {
                 "id": pc.id, "name": pc.name, "hp": pc.hp, "max_hp": pc.max_hp,
                 "ac": pc.ac, "sanity": pc.data.get("sanity"),
+                "max_sanity": pc.data.get("max_sanity"),
+                "level": int(pc.data.get("level", 1) or 1),
+                "vitals_chosen": bool(pc.data.get("vitals_chosen")),
+                "vitals_budget": (vitals_budget(
+                    int(pc.data.get("level", 1) or 1),
+                    starting=(profile.get("rules") or {}).get("starting_vitals"),
+                    per_level=(profile.get("rules") or {}).get("vitals_per_level"),
+                ) if profile.get("sheet") == "dice" else None),
+                "vitals_per_level": (profile.get("rules") or {}).get("vitals_per_level", VITALS_PER_LEVEL),
+                # CoC (and other non-dicebound rulesets) carry a characteristic and
+                # skill sheet instead of a dice pool; the phone renders whichever
+                # the ruleset has.
+                "characteristics": pc.data.get("characteristics") or {},
+                "skills": pc.data.get("skills") or {},
+                "sheet": profile["sheet"],
                 "pool": {a: int(pool.get(a, 0)) for a in ATTRS},
                 "stats": attribute_points(pc.data.get("dice") or []),
                 "proficiency": pc.data.get("proficiency") or {},
@@ -456,24 +548,31 @@ class App:
                 # and the attack itself (None when the player is not being struck).
                 "reactions": [dict(r) for r in (pc.data.get("reactions") or [])],
                 "pending_attack": pc.data.get("pending_attack"),
+                # Dicebound only; the profile's `hands` capability gates the UI.
+                "hands": hands,
+                "in_combat": in_combat,
+                "round": token,
             },
             "intro": self.scenario.setup or "",
             "scene": {
-                "captain": scene.get("captain", "here"),
+                "captain": self.engine.captain_state(pc.id),
                 "threat": threat,
                 "revealed": sorted(revealed),
                 "sight": scene.get("sight") or ("all" if revealed else "none"),
             },
             "places": places,
             "ground": ground,
+            "improvised": improvised,
             "hand": hand,
             "enemies": enemies,
             "objectives": objectives,
             "facts": facts,
             "transcript": self.transcript[-40:],
             "last_gate": self.last_gate,
+            "last_check": self.last_check,
             "last_shown": self.last_shown,
             "last_attack": self.last_attack,
+            "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
         }
         self._persist_transcript()
@@ -488,6 +587,107 @@ class App:
             if card:
                 r = {**r, "item_name": card.get("name")}
         return r
+
+    def _item_display(self, ref: str) -> str:
+        """Best display name for an item reference (id or name), for a callout."""
+        ent = self.engine._world_item(ref)
+        if ent is not None:
+            return ent.name
+        # Fall back to a card the player is, or just was, holding.
+        for c in self._pc().inventory:
+            if isinstance(c, dict) and (c.get("id") == ref or c.get("name") == ref):
+                return c.get("name") or c.get("id")
+        return ref or "an item"
+
+    def _entity_name(self, ref: str) -> str:
+        """A display name for an entity reference (id or name), for a callout."""
+        if not ref:
+            return ""
+        for e in self.engine.campaign.entities.values():
+            if e.id == ref or e.name == ref or e.id.lower() == str(ref).lower():
+                return e.name
+        return ref
+
+    def _callout_from_results(self, results: list) -> dict | None:
+        """Scan a turn's results for the last item the player gained or lost.
+
+        A 'take' is a gain; a 'transfer' to the player is a gain, from the player a
+        loss. Returns a small {kind, item, by?} dict for the phone's callout, or None.
+        """
+        out = None
+        pc = self._pc()
+        for r in results:
+            kind = r.get("kind")
+            if kind == "take":
+                if not r.get("ok", True) or r.get("rejected"):
+                    continue
+                out = {"kind": "received",
+                       "item": r.get("name") or self._item_display(r.get("item", ""))}
+            elif kind == "transfer":
+                if not r.get("ok", True):
+                    continue
+                to, frm = r.get("to"), r.get("from")
+                name = self._item_display(r.get("item", ""))
+                if to in ("pc", pc.id):
+                    out = {"kind": "received", "item": name,
+                           "by": self._entity_name(frm)}
+                elif frm in ("pc", pc.id):
+                    out = {"kind": "lost", "item": name,
+                           "by": self._entity_name(to)}
+        return out
+
+    def _split_dialogue(self, narration: str) -> tuple[str, list]:
+        """Pull NPC speech out of the GM's narration into {who, text} bubbles.
+
+        A dialogue segment reads ``Name: "speech"`` and names an NPC present in the
+        scene; the rest stays prose. A line the *player* is quoted is kept as prose
+        (the echo the prompt forbids), never turned into a bubble. A segment is split
+        whether it owns its line or trails prose on the same line.
+        """
+        text = narration or ""
+        c = self.engine.campaign
+        pc = self._pc()
+        pc_key = pc.name.strip().lower()
+        # Canonical NPC names, with the surname as a loose match key.
+        roster = []
+        for n in self.scenario.npcs.values():
+            nm = n.name.strip()
+            key = nm.lower()
+            roster.append((key, key.split()[-1], nm))
+        full_re = re.compile(
+            r'^\s*([A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3})\s*:\s*["“](.+?)["”]\s*$')
+        inline_re = re.compile(
+            r'(?<=\.)\s*([A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3})\s*:\s*["“](.+?)["”]\s*$')
+        bubbles = []
+        prose_lines = []
+        for raw in text.split("\n"):
+            lead, who_raw, quote = self._peel_dialogue(raw, full_re, inline_re)
+            if who_raw:
+                who_key = who_raw.lower()
+                disp = None
+                for key, last, full in roster:
+                    if who_key == key or who_key == last or last in who_key:
+                        disp = full
+                        break
+                if disp and who_key != pc_key:
+                    if lead:
+                        prose_lines.append(lead)
+                    bubbles.append({"who": disp, "text": quote})
+                    continue
+            prose_lines.append(raw)
+        prose = "\n".join(prose_lines).strip()
+        return prose, bubbles
+
+    @staticmethod
+    def _peel_dialogue(raw: str, full_re, inline_re):
+        """Return (leading_prose, speaker, quote) for one line, or (raw, None, None)."""
+        m = full_re.match(raw)
+        if m:
+            return "", m.group(1).strip(), m.group(2).strip()
+        m = inline_re.search(raw)
+        if m:
+            return raw[:m.start(1)].strip(), m.group(1).strip(), m.group(2).strip()
+        return raw, None, None
 
     def roll_round(self) -> dict:
         r = execute_action({"type": "roll_round", "actor": "pc"}, self.engine)
@@ -516,6 +716,69 @@ class App:
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return True, None
 
+    def equip(self, item: str, replace: str | None = None) -> tuple[bool, str | None]:
+        """Ready an item into a hand (D-019). It is active next round."""
+        try:
+            r = execute_action({"type": "equip", "actor": "pc", "item": item,
+                                "replace": replace}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def unequip(self, item: str) -> tuple[bool, str | None]:
+        """Stow a hand item back into the pack."""
+        try:
+            r = execute_action({"type": "unequip", "actor": "pc", "item": item},
+                               self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def strike(self, target: str, attribute: str | None = None) -> tuple[bool, str | None]:
+        """A bare-fisted attack — the fallback when no weapon is in hand."""
+        try:
+            r = execute_action({"type": "strike", "actor": "pc", "target": target,
+                                "attribute": attribute or None}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
+    def improvise(self, item: str, ability: str | None = None,
+                  target: str | None = None) -> tuple[bool, str | None]:
+        """Grab a room object and use it in the same round (D-019)."""
+        try:
+            r = execute_action({"type": "improvise", "actor": "pc", "item": item,
+                                "ability": ability or None, "target": target or None},
+                               self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        if r.get("gate"):
+            self.last_gate = r["gate"]
+        world = self.engine._world_item(item)
+        if world is not None:
+            r["item_name"] = world.name
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        return True, None
+
     def take(self, item: str) -> tuple[bool, str | None]:
         try:
             r = execute_action({"type": "take", "actor": "pc", "item": item}, self.engine)
@@ -526,6 +789,7 @@ class App:
             })
             return False, str(e)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self.last_callout = self._callout_from_results([r]) or self.last_callout
         return True, None
 
     def look(self) -> tuple[bool, str | None]:
@@ -567,11 +831,51 @@ class App:
         if r.get("gate"):
             self.last_gate = r["gate"]
         self.transcript.append({
-            "role": "npc", "who": "The Captain", "text": r.get("text") or "", "meta": r,
+            "role": "npc", "who": r.get("who") or "the captain", "text": r.get("text") or "", "meta": r,
         })
         return True, None
 
-    def forge_dice(self, dice: list) -> tuple[bool, str | None]:
+    def _creation_error(self, hp, sanity, dice=None) -> str | None:
+        """Validate the whole creation choice before any part of it is written."""
+        if hp is not None or sanity is not None:
+            if hp is None or sanity is None:
+                return "HP and Sanity are both required"
+            pc = self._pc()
+            level = int(pc.data.get("level", 1) or 1)
+            tuned = profile_for(self.engine.campaign.ruleset).get("rules") or {}
+            issues = validate_vitals(
+                level, hp, sanity,
+                starting=tuned.get("starting_vitals"),
+                per_level=tuned.get("vitals_per_level"),
+                min_hp=int(tuned.get("min_hp", 1)),
+                min_sanity=int(tuned.get("min_sanity", 1)),
+            )
+            if issues:
+                return "; ".join(issues)
+        if dice is not None:
+            issues = validate_character_dice(dice)
+            if issues:
+                return "; ".join(issues)
+        return None
+
+    def _set_vitals(self, hp, sanity) -> tuple[bool, str | None]:
+        if hp is None or sanity is None:
+            return True, None
+        try:
+            execute_action({"type": "set_vitals", "actor": "pc", "hp": hp,
+                            "sanity": sanity}, self.engine)
+        except EngineError as e:
+            return False, str(e)
+        return True, None
+
+    def forge_dice(self, dice: list, hp=None,
+                   sanity=None) -> tuple[bool, str | None]:
+        err = self._creation_error(hp, sanity, dice)
+        if err:
+            return False, err
+        ok, err = self._set_vitals(hp, sanity)
+        if not ok:
+            return False, err
         try:
             r = execute_action({"type": "set_dice", "actor": "pc", "dice": dice}, self.engine)
         except EngineError as e:
@@ -583,7 +887,13 @@ class App:
         })
         return True, None
 
-    def keep_dice(self) -> tuple[bool, str | None]:
+    def keep_dice(self, hp=None, sanity=None) -> tuple[bool, str | None]:
+        err = self._creation_error(hp, sanity)
+        if err:
+            return False, err
+        ok, err = self._set_vitals(hp, sanity)
+        if not ok:
+            return False, err
         try:
             r = execute_action({"type": "accept_dice", "actor": "pc"}, self.engine)
         except EngineError as e:
@@ -629,7 +939,17 @@ class App:
         self.last_turn_ms = int((time.perf_counter() - start) * 1000)
         self.transcript.append({"role": "player", "text": text})
         if tr.narration:
-            self.transcript.append({"role": "gm", "text": tr.narration})
+            # Split NPC speech out of the narration into its own bubble(s), so an NPC
+            # line shows with a name + avatar instead of being folded into the scene.
+            prose, bubbles = self._split_dialogue(tr.narration)
+            self.transcript.append({"role": "gm", "text": prose, "bubbles": bubbles})
+        elif tr.results or tr.rejections:
+            # The model produced no words this round, but the engine resolved the
+            # player's action — that is a thin narration, not a broken GM.
+            self.transcript.append({
+                "role": "system",
+                "text": "Your action went through; the GM's voice is caught in the fog this round.",
+            })
         else:
             self.transcript.append({
                 "role": "system",
@@ -639,6 +959,8 @@ class App:
             r = self._enrich(r)
             if r.get("gate"):
                 self.last_gate = r["gate"]
+            if r.get("kind") == "check" and r.get("result"):
+                self.last_check = r["result"]
             if r.get("kind") == "roll_round":
                 self.last_shown = r.get("shown")
             self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
@@ -650,6 +972,11 @@ class App:
         # Keep memory bounded; the engine's logs remain the durable record.
         if len(self.transcript) > 200:
             self.transcript = self.transcript[-200:]
+        # Surface the most recent item the player gained or lost this turn as a
+        # callout on the phone; it persists until the next movement.
+        moved = self._callout_from_results(tr.results)
+        if moved:
+            self.last_callout = moved
         return self.state_payload()
 
     def reset(self) -> dict:
@@ -664,9 +991,117 @@ class App:
         }]
         self.last_gate = None
         self.last_shown = None
+        self.last_check = None
         self.last_attack = None
         self.last_turn_ms = None
+        self.last_callout = None
         return self.state_payload()
+
+    def library_payload(self, host: str) -> dict:
+        """Scenarios on disk, which one is on the table, and how a phone joins."""
+        running = Path(getattr(self, "scenario_path", "") or "")
+        running = running.resolve() if str(running) else None
+        root = _scenarios_dir()
+        files = sorted(root.glob("*.yaml")) if root.is_dir() else []
+        known = {path.resolve() for path in files}
+        if running and running.is_file() and running not in known:
+            files = [*files, running]
+        scenarios = []
+        for path in files:
+            entry = {
+                "file": path.name,
+                "running": bool(running and path.resolve() == running),
+            }
+            try:
+                scenario = load_scenario(str(path))
+            except (OSError, ValueError) as exc:
+                entry["error"] = str(exc)
+                entry["title"] = path.stem
+                scenarios.append(entry)
+                continue
+            entry.update({
+                "id": scenario.id,
+                "title": scenario.title,
+                "ruleset": scenario.ruleset,
+                "description": scenario.description or "",
+            })
+            scenarios.append(entry)
+        return {
+            "ok": True,
+            "running_file": running.name if running else "",
+            "running_title": self.scenario.title,
+            "token": self.token,
+            "bases": _join_bases(host),
+            "scenarios": scenarios,
+        }
+
+    def launch(self, filename: str) -> tuple[bool, str | None]:
+        """Replace the campaign on the table with a fresh game of ``filename``.
+
+        The file must be a basename inside the scenarios directory. The previous
+        campaign stays in the database; the phone and the GM now read the new one.
+        """
+        raw = str(filename or "").strip()
+        name = Path(raw).name
+        if not raw or name != raw or not name.endswith((".yaml", ".yml")):
+            return False, "pick a scenario from the library"
+        root = _scenarios_dir()
+        path = (root / name).resolve()
+        if path.parent != root or not path.is_file():
+            return False, "that scenario is not in the library"
+        try:
+            scenario = load_scenario(str(path))
+        except (OSError, ValueError) as exc:
+            return False, str(exc)
+        hard = [issue for issue in scenario.validate() if not str(issue).startswith("warning:")]
+        if hard:
+            return False, "; ".join(hard)
+        campaign_id = (
+            f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+        )
+        campaign = scenario.build_campaign(campaign_id, seed=self.seed)
+        self.store.create_campaign(campaign)
+        engine = Engine(campaign, store=self.store, roller=Roller(seed=self.seed))
+        self.scenario = scenario
+        self.scenario_path = str(path)
+        self.engine = engine
+        self.session = Session(scenario, engine, provider=self.provider, manual=False)
+        self.transcript = [{
+            "role": "system",
+            "text": f"Launched {scenario.title}. Campaign {campaign_id}.",
+        }]
+        self.last_gate = None
+        self.last_shown = None
+        self.last_check = None
+        self.last_attack = None
+        self.last_turn_ms = None
+        self.last_callout = None
+        self._persist_transcript()
+        return True, None
+
+
+def _scenarios_dir() -> Path:
+    return (Path(__file__).resolve().parent.parent / "scenarios").resolve()
+
+
+def _join_bases(host_header: str) -> list[str]:
+    """Origins a phone on this LAN can open. The token is added by the library page."""
+    host = (host_header or "127.0.0.1").split(",")[0].strip()
+    port = "8000"
+    if host.startswith("["):
+        # [::1]:8000
+        if "]" in host and host.endswith("]") is False and ":" in host.split("]", 1)[-1]:
+            port = host.rsplit(":", 1)[-1]
+    elif ":" in host:
+        port = host.rsplit(":", 1)[-1]
+    if not port.isdigit():
+        port = "8000"
+    bases = [f"http://127.0.0.1:{port}"]
+    for ip in lan_ips():
+        url = f"http://{ip}:{port}"
+        if url not in bases:
+            bases.append(url)
+    return bases
 
 
 # --------------------------------------------------------------------------- #
@@ -720,6 +1155,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/console": app._load_index(),
                 "/gm": app.gm_html,
                 "/edit": app._load_editor(),
+                "/app": app._load_page("app.html"),
+                "/rules": app._load_page("rules.html"),
             }.get(parsed.path)
             if page is not None:
                 supplied = (parse_qs(parsed.query).get("k") or [None])[0]
@@ -750,12 +1187,31 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     checked = check_document(doc)
                     self._json(200, {"document": doc, **checked})
                 return
+            if parsed.path == "/api/library":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                with app.lock:
+                    self._json(200, app.library_payload(self.headers.get("Host", "")))
+                return
+            if parsed.path == "/api/rulesets":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                self._json(200, rulesets_payload())
+                return
             if parsed.path == "/api/state":
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
                     return
                 with app.lock:
                     self._json(200, app.state_payload())
+                return
+            if parsed.path == "/api/voice":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                self._json(200, app.transcriber.status())
                 return
             self._json(404, {"error": "not found"})
 
@@ -764,6 +1220,26 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 self._json(403, {"error": "unauthorized"})
                 return
             path = urlparse(self.path).path
+            # Voice is the one upload route: raw audio, no JSON, and deliberately
+            # outside the engine lock — Hex may take a few seconds and must never
+            # stall a fast action at the table.
+            if path == "/api/transcribe":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if length <= 0:
+                    self._json(400, {"ok": False, "error": "the recording was empty"})
+                    return
+                if length > MAX_AUDIO_BYTES:
+                    self._json(413, {"ok": False,
+                                     "error": "that recording is too long (5 minutes max)"})
+                    return
+                raw = self.rfile.read(length)
+                result = app.transcriber.transcribe_bytes(
+                    raw, self.headers.get("Content-Type", ""))
+                self._json(200 if result.get("ok") else 400, result)
+                return
             body = self._body()
             with app.lock:
                 try:
@@ -821,6 +1297,54 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         else:
                             self._json(200, app.state_payload())
                         return
+                    if path == "/api/equip":
+                        item = str(body.get("item") or "").strip()
+                        if not item:
+                            self._json(400, {"error": "an item is required"})
+                            return
+                        replace = str(body.get("replace") or "").strip() or None
+                        ok, err = app.equip(item, replace)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/unequip":
+                        item = str(body.get("item") or "").strip()
+                        if not item:
+                            self._json(400, {"error": "an item is required"})
+                            return
+                        ok, err = app.unequip(item)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/strike":
+                        target = str(body.get("target") or "").strip()
+                        if not target:
+                            self._json(400, {"error": "a target is required"})
+                            return
+                        attribute = str(body.get("attribute") or "").strip() or None
+                        ok, err = app.strike(target, attribute)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/improvise":
+                        item = str(body.get("item") or "").strip()
+                        if not item:
+                            self._json(400, {"error": "an item is required"})
+                            return
+                        ability = str(body.get("ability") or "").strip() or None
+                        target = str(body.get("target") or "").strip() or None
+                        ok, err = app.improvise(item, ability, target)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
                     if path == "/api/look":
                         ok, err = app.look()
                         if not ok:
@@ -862,14 +1386,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(200, app.state_payload())
                         return
                     if path == "/api/character":
+                        hp = body.get("hp")
+                        sanity = body.get("sanity")
                         if body.get("skip"):
-                            ok, err = app.keep_dice()
+                            ok, err = app.keep_dice(hp, sanity)
                         else:
                             dice = body.get("dice")
                             if not isinstance(dice, list):
                                 self._json(400, {"error": "dice are required"})
                                 return
-                            ok, err = app.forge_dice(dice)
+                            ok, err = app.forge_dice(dice, hp, sanity)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -895,6 +1421,29 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         return
                     if path == "/api/reset":
                         self._json(200, app.reset())
+                        return
+                    if path == "/api/launch":
+                        ok, err = app.launch(str(body.get("file") or ""))
+                        if not ok:
+                            self._json(400, {"error": err})
+                        else:
+                            self._json(200, app.library_payload(self.headers.get("Host", "")))
+                        return
+                    if path == "/api/ruleset/delete":
+                        try:
+                            delete_profile(str(body.get("id") or ""))
+                        except ValueError as exc:
+                            self._json(400, {"error": str(exc)})
+                        else:
+                            self._json(200, rulesets_payload())
+                        return
+                    if path == "/api/ruleset":
+                        try:
+                            profile = save_profile(body.get("profile") if isinstance(body.get("profile"), dict) else body)
+                        except ValueError as exc:
+                            self._json(400, {"error": str(exc)})
+                        else:
+                            self._json(200, {"ok": True, "profile": profile})
                         return
                     self._json(404, {"error": "not found"})
                 except Exception as e:  # a bug, not a rejected action
@@ -935,7 +1484,8 @@ def lan_ips() -> list[str]:
 
 def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "solo",
               provider: Provider | None = None, seed: int | None = None,
-              reset: bool = False, token: str | None = None) -> App:
+              reset: bool = False, token: str | None = None,
+              transcriber=None) -> App:
     scenario = load_scenario(scenario_path)
     store = StateStore(db)
     base_campaign = campaign_id
@@ -949,7 +1499,7 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
     engine = Engine(campaign, store=store, roller=Roller(seed=seed))
     prov = provider or build_provider(None)
     app = App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
-              base_campaign, seed)
+              base_campaign, seed, transcriber=transcriber)
     app.scenario_path = os.path.abspath(scenario_path)
     return app
 
@@ -1010,9 +1560,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  http://{ip}:{port}/?k={token}        (player console)")
         else:
             print(f"  http://<this-PC's-LAN-IP>:{port}/?k={token}   (player console)")
+    print(f"  http://127.0.0.1:{port}/app?k={token}     (library — start here)")
     print(f"  http://127.0.0.1:{port}/?k={token}        (player console, this PC)")
     print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen, this PC)")
     print(f"  http://127.0.0.1:{port}/edit?k={token}    (scenario editor, this PC)")
+    print(f"  http://127.0.0.1:{port}/rules?k={token}   (rules editor, this PC)")
     print("\nKeep this terminal open. Ctrl-C stops the server.")
     if args.host == "0.0.0.0":
         print("If the phone cannot connect, allow Python through the macOS firewall "

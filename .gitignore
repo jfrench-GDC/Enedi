@@ -11,9 +11,13 @@ venv/
 .env
 
 # SQLite state stores (the "save" file is generated at runtime, not authored)
-data/*.sqlite
-data/*.sqlite-wal
-data/*.sqlite-shm
+**/data/*.sqlite
+**/data/*.sqlite-wal
+**/data/*.sqlite-shm
+
+# Runtime transcripts and editor save-backups
+live-transcript.json
+*.bak
 
 # OS / editor
 .DS_Store

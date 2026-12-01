@@ -32,15 +32,15 @@ _DAMAGE_BONUS = (
 )
 
 
-def threshold(value: int, difficulty: str) -> int:
+def threshold(value: int, difficulty: str, *, hard: int = 2, extreme: int = 5) -> int:
     """The highest roll that still meets ``difficulty``."""
     if difficulty not in DIFFICULTIES:
         raise ValueError(f"difficulty must be one of {DIFFICULTIES}")
     value = int(value)
     if difficulty == "hard":
-        return value // 2
+        return value // int(hard)
     if difficulty == "extreme":
-        return value // 5
+        return value // int(extreme)
     return value
 
 
@@ -65,17 +65,19 @@ def choose_tens(digits: list[int], *, bonus: int = 0, penalty: int = 0) -> int:
     return int(digits[0]) % 10
 
 
-def grade(roll: int, value: int) -> str:
+def grade(roll: int, value: int, *, critical: int = 1, fumble: int = 100,
+          fumble_from: int = 96, fumble_below: int = 50,
+          hard: int = 2, extreme: int = 5) -> str:
     """The success level of a percentile roll against ``value``."""
     roll = int(roll)
     value = int(value)
-    if roll == 1:
+    if roll == int(critical):
         return "critical"
-    if roll == 100 or (value < 50 and roll >= 96):
+    if roll == int(fumble) or (value < int(fumble_below) and roll >= int(fumble_from)):
         return "fumble"
-    if value > 0 and roll <= value // 5:
+    if value > 0 and int(extreme) and roll <= value // int(extreme):
         return "extreme"
-    if value > 0 and roll <= value // 2:
+    if value > 0 and int(hard) and roll <= value // int(hard):
         return "hard"
     if roll <= value:
         return "regular"
@@ -111,12 +113,14 @@ def opposed(a_level: str, a_value: int, a_roll: int,
     return "tie"
 
 
-def damage_bonus(strength: int, size: int) -> tuple[str, int]:
+def damage_bonus(strength: int, size: int, table=None) -> tuple[str, int]:
     """Return ``(damage formula, build)`` from STR + SIZ."""
     total = int(strength) + int(size)
-    for lo, hi, formula, build in _DAMAGE_BONUS:
-        if lo <= total <= hi:
-            return formula, build
+    bands = _DAMAGE_BONUS if table is None else table
+    for row in bands:
+        lo, hi, formula, build = row[0], row[1], row[2], row[3]
+        if int(lo) <= total <= int(hi):
+            return str(formula), int(build)
     if total > 444:
         steps = (total - 365) // 80
         return f"{4 + steps}d6", 5 + steps
@@ -131,6 +135,8 @@ class PercentileOutcome:
     level: str
     tens: tuple[int, ...]
     units: int
+    hard_div: int = 2
+    extreme_div: int = 5
 
     @property
     def success(self) -> bool:
@@ -142,7 +148,7 @@ class PercentileOutcome:
 
     @property
     def dc(self) -> int:
-        return threshold(self.value, self.difficulty)
+        return threshold(self.value, self.difficulty, hard=self.hard_div, extreme=self.extreme_div)
 
     def to_dict(self) -> dict:
         return {

@@ -13,6 +13,7 @@ own memory. That is what makes continuity trustworthy.
 """
 from __future__ import annotations
 
+from . import environment
 from .engine import Engine
 from .scenario import Scenario
 from .provider import Provider, ProviderResponse
@@ -48,7 +49,11 @@ ACTIONS (emit one fenced json block at most, only when a rule outcome is needed)
     {"type": "move", "location": "<location>"},
     {"type": "condition", "target": "<id or name>", "add": "burned"},
     {"type": "roll_round", "actor": "<player>", "purpose": "…"},
-    {"type": "use_ability", "actor": "<player>", "item": "<card in hand>", "ability": "<ability name>", "target": "<id or name>", "purpose": "…"}
+    {"type": "use_ability", "actor": "<player>", "item": "<card in hand>", "ability": "<ability name>", "target": "<id or name>", "purpose": "…"},
+    {"type": "equip", "actor": "<player>", "item": "<item>", "replace": "<hand item if both hands are full>"},
+    {"type": "unequip", "actor": "<player>", "item": "<hand item>"},
+    {"type": "strike", "actor": "<player>", "target": "<id or name>", "attribute": "Brawn|Finesse"},
+    {"type": "improvise", "actor": "<player>", "item": "<improvised object>", "ability": "<ability>", "target": "<id or name>"}
   ]
 }
 If no rule outcome is needed, do not emit a block — just narrate.
@@ -62,25 +67,50 @@ that pool (e.g. a knife's 'quick_slash' costs 1 Finesse; a 'hard_stab' costs Fin
 Brawn). If the pool cannot cover the cost, the engine REJECTS it — narrate that the player
 lacks the attributes, do not invent a success. The pool is re-rolled each round; the dice
 faces are not.
-On the Dock the captain is still at the tiller until the state says otherwise.
-He is anxious and wants off the island; play that, do not summarise it as options.
-If what the player says already fits what he wants, he can simply agree — then emit
-{"type": "depart"} and narrate him casting off. If they tell him to leave them, emit
-{"type": "remain"}. If the outcome is genuinely in doubt, emit a check and STOP.
-Do not narrate whether it worked in that same reply:
-{"type": "check", "actor": "pc", "ability": "Resolve", "dc": 12, "purpose": "why"}
-Checks here use Brawn, Finesse, Vision, or Resolve. When the player tries to see
-what the fog is hiding, emit {"type": "look", "actor": "pc"} and STOP. Do not
-describe what the look finds. The engine spends 1 Vision and rolls the d20; you
-narrate only the result it reports. A success names places, and only what is
-out in the open. A partial names the one place in the result. A failure names
-nothing. Looking at one place they can already see is
-{"type": "examine", "actor": "pc", "feature": "boat"} and does not spend Vision.
-Do not name a tucked object until an examine result lists it. Do not name a
-threat the state says the player has not perceived.
+THE FIRST ACTION OF A ROUND IS THE ROLL: a look, a use_ability, a strike, and an
+improvise all spend the pool. When the pool line in GAME STATE says it is empty, your
+FIRST action must be {"type": "roll_round", "actor": "pc"}, in the SAME actions list,
+before the action it serves. Never emit a spending action while the pool is empty
+without that roll_round first.
+
+HANDS (dicebound): the player has two hands. In combat, only an item that is IN HAND
+and ACTIVE can be played; a card still in the pack is rejected, and an item readied
+this round is not active until the next one. To ready a card emit
+{"type": "equip", "actor": "pc", "item": "<item>"} (add "replace" if both hands are
+full); to stow one emit {"type": "unequip", "actor": "pc", "item": "<item>"}. With no
+weapon in hand the player can still strike bare-fisted: {"type": "strike"} costs 1
+Brawn or 1 Finesse, deals a flat 1, and cannot crit. Objects lying in the room that
+are marked improvised can be snatched and used in the SAME round with
+{"type": "improvise"}; they are not pack items and they break when used.
+
+MOVEMENT AND DISCOVERY
+- To move, emit {"type": "move", "location": "<id from Ways out>"} and narrate the
+  crossing. The engine refuses a destination that is not one of the listed ways out.
+  Never invent an exit, a door, or a shortcut.
+- Standing in a place already shows what is openly beside the player. A hidden place
+  (marked [hidden] in GAME STATE) takes a harder look: emit
+  {"type": "look", "actor": "pc"} and STOP. Do not describe what the look finds. The
+  engine spends 1 Vision from the pool and rolls the d20 — roll the round first if the
+  pool is empty; you narrate only the result it reports. A success names every hidden
+  place, a partial names the one place in the result, and a failure finds nothing new
+  (but does not blind the player to what is already open). Looking at one place they
+  can already see is {"type": "examine", "actor": "pc", "feature": "boat"} and does
+  not spend Vision.
+- Do not name a tucked object until an examine result lists it. Do not name a threat the
+  state says the player has not perceived.
+- The depart and remain actions belong to the captain's scene. Use them only when GAME
+  STATE says he is at the tiller: {"type": "depart"} when he agrees to take the player
+  off, {"type": "remain"} when the player sends him away.
+
+VOICE — THE PLAYER IS NOT YOU.
+- Never repeat the player's own words back as narration; their line is already on
+  screen. React, answer, or move the scene on.
+- When an NPC speaks, put their speech on its own line, in double quotes, prefixed by
+  their name:   Captain: "Cast off when you're ready."
+  Keep your own narration separate from NPC speech, so each speaker can be told apart.
 """
 
-COC_SYSTEM = """You are the Keeper for a percentile horror game.
+COC_SYSTEM = """You are the Keeper for a percentile horror game (Call of Cthulhu, 7th edition).
 
 RULES OF PLAY
 - You narrate scenes, play NPCs from their personality, wants, and knowledge, and
@@ -96,6 +126,34 @@ RULES OF PLAY
   the risk. Do not push a fight.
 - Ordinary talk emits no action. Do not reveal a secret the state says the player
   has not learned.
+
+THE ENGINE RECORDS THE WORLD — YOU ASK IT, YOU DO NOT NARRATE A CHANGE YOU DID NOT ASK.
+When the player's words clearly change the world, emit the matching action so the
+engine can record it, then narrate only what its result reports. Emit an action only
+when the intent is clear and the object or place is real (an id listed in GAME STATE);
+if you are unsure, narrate the question — do not guess an outcome.
+- Pick up, grab, or take an object that is in the room:
+  {"type": "take", "actor": "pc", "item": "<object id from Objects here>"}
+- Hand an item to an NPC, or receive one they give you:
+  {"type": "transfer", "from": "pc", "to": "<npc id>", "item": "<object id or name>"}
+- Move to a place listed under "Ways out":
+  {"type": "move", "location": "<id from Ways out>"}
+- Mark an objective complete or in progress:
+  {"type": "objective", "name": "<objective name>", "status": "complete"}
+- Play an item's ability (a spell that costs Sanity, a weapon you just struck with):
+  {"type": "use_ability", "actor": "pc", "item": "<item id>", "ability": "<ability>"}
+- A blow or harm the engine has just rolled lands with
+  {"type": "damage", "target": "<enemy id>", "amount": <total>}, or
+  {"type": "heal", "target": "pc", "amount": <n>}.
+
+VOICE — THE PLAYER IS NOT YOU.
+- Never repeat the player's own words back as narration. If the player says "Thank
+  you, Mr. Knott," do NOT write "Thank you, Mr. Knott, you say." React, answer, or
+  move the scene on — the player's line is already on screen.
+- When an NPC speaks, put their speech on its own line, in double quotes, prefixed by
+  their name:   Mr. Knott: "The house is yours to examine. Mind the basement."
+  Keep your own narration on separate lines from any NPC speech, so each speaker can
+  be told apart.
 """
 
 
@@ -123,6 +181,11 @@ class GM:
         if self.scenario.ruleset == "coc7":
             lines.append("Ruleset coc7: resolve a dramatic attempt with a percentile check. "
                          "Report the engine's level. Do not use attribute dice.")
+        # The roster of valid actor/target refs, so the model names *real*
+        # entities (e.g. "pc", "halven") instead of inventing "party".
+        pc = next((e for e in c.entities.values() if e.kind == "pc"), None)
+        scene = self.engine.scene(pc.id) if pc is not None else {}
+        threat = bool(scene.get("threat"))
         loc = c.current_location
         if loc:
             l = self.scenario.location(loc)
@@ -131,14 +194,52 @@ class GM:
                 if l.modifies:
                     mods = ", ".join(f"{k} {v:+d}" for k, v in l.modifies.items())
                     lines.append(f"  environment shifts checks here: {mods}")
-        # The roster of valid actor/target refs, so the model names *real*
-        # entities (e.g. "pc", "halven") instead of inventing "party".
-        pc = next((e for e in c.entities.values() if e.kind == "pc"), None)
-        scene = (pc.data.get("scene") if pc is not None and isinstance(pc.data.get("scene"), dict)
-                 else {})
-        threat = bool(scene.get("threat"))
+                if l.environment:
+                    tier = self.engine._actor_light_tier(pc) if pc is not None else 0
+                    eff = environment.effective_status(l.environment, tier)
+                    drain = environment.sanity_per_round(l.environment, tier)
+                    lines.append(
+                        f"  light: {l.environment} (carried light tier {tier} → {eff}; "
+                        f"sanity {drain:+d} per round)")
+                # The location graph. The engine only accepts a move through one of
+                # these doors, so the model must choose from this list, not invent a
+                # destination from prose.
+                if l.exits:
+                    ways = []
+                    for ex in l.exits:
+                        dest = self.scenario.location(ex)
+                        ways.append(f"{dest.name} ({dest.id})" if dest else f"{ex} (undefined)")
+                    lines.append("Ways out (the only moves the engine will accept): "
+                                 + "; ".join(ways))
+                else:
+                    lines.append("Ways out: none. The engine will refuse a move from here.")
+                # The authored shape of the place. This is GM-only: it lets the model
+                # describe the space consistently without naming what a look has not
+                # yet revealed.
+                if l.features:
+                    lines.append("Places here (GM-only; do not name one until the player sees it):")
+                    for f in l.features:
+                        fid = f.get("id")
+                        fname = f.get("name") or fid
+                        text = f.get("text") or ""
+                        mark = " [hidden — needs a look]" if f.get("hidden") else ""
+                        lines.append(f"  - {fid} ({fname}){mark}"
+                                     + (f": {text}" if text else ""))
+                objects = self.engine.objects_here()
+                if objects:
+                    lines.append("Objects here (GM-only; tucked or unrevealed things stay unnamed):")
+                    revealed = {str(i) for i in (scene.get("revealed") or [])}
+                    for e in objects:
+                        where = e.data.get("feature") or "in the open"
+                        hidden = "tucked away" if e.data.get("tucked") else "in the open"
+                        found = "found" if e.id in revealed else "not yet found"
+                        quick = ", improvised (grab and use this round)" if e.data.get("improvised") else ""
+                        lines.append(f"  - {e.id} ({e.name}) at {where}, {hidden}, {found}{quick}")
         roster = [e for e in c.entities.values()
-                  if e.kind in ("pc", "npc") or (e.kind == "enemy" and threat)]
+                  if e.kind == "pc"
+                  or (e.kind == "npc" and (not e.data.get("location")
+                                           or e.data.get("location") == loc))
+                  or (e.kind == "enemy" and threat)]
         if roster:
             lines.append("Characters (use these exact ids or names as actor/target in actions):")
             for e in roster:
@@ -176,6 +277,21 @@ class GM:
                                 bits.append(f"partial {chk_info['partial']}")
                             chk = " (check " + ", ".join(bits) + ")"
                         lines.append(f"      • {card.get('name','?')}.{ab.get('name','?')}: {cost}{chk}")
+                hands = self.engine._hands(e)
+                in_combat = self.engine.in_combat(e.id)
+                hand_bits = []
+                for item_id in hands:
+                    ready = self.engine._hand_ready(e, item_id)
+                    hand_bits.append(item_id + ("" if ready else " (readied, active next round)"))
+                lines.append("      hands: " + (", ".join(hand_bits) or "(empty)")
+                             + ("; IN COMBAT — only an active hand item may be played"
+                                if in_combat else "; out of combat — pack items may be used"))
+                seen_now = {str(i) for i in (scene.get("revealed") or [])}
+                quick = [o.name for o in self.engine.objects_here()
+                         if o.data.get("improvised") and o.id in seen_now]
+                if quick:
+                    lines.append("      improvised within reach (same-round quick actions): "
+                                 + ", ".join(quick))
         # The target side of the situational gate: who resists what, so the GM can
         # explain a higher DC (or a partial) instead of inventing one.
         for e in roster:
@@ -185,22 +301,44 @@ class GM:
             if res:
                 shifts = ", ".join(f"{k} {v:+d}" for k, v in res.items())
                 lines.append(f"  {e.name} resists: {shifts}")
-        # present NPCs (by location, best-effort) with consistent characterisation
-        npcs = self.scenario.npcs.values()
+        # Only the people in this place. An NPC with no authored location is treated
+        # as unplaced and shown everywhere (old scenarios did not place their cast).
+        npcs = [n for n in self.scenario.npcs.values()
+                if not n.data.get("location") or n.data.get("location") == loc]
         if npcs:
-            lines.append("NPCs (perform them; do not turn them into choices):")
+            lines.append("NPCs here (perform them; do not turn them into choices):")
             for npc in npcs:
                 lines.append("  " + npc.context().replace("\n", "\n  "))
-        captain = scene.get("captain", "here")
+        elif self.scenario.npcs:
+            lines.append("No NPC is here.")
+        # The living-world edges: an NPC's attitude is tied to a fact. The GM can
+        # see the link and whether the player has learned the fact, so the shift is
+        # earned rather than guessed.
+        if npcs and c.edges:
+            present = {n.id for n in npcs}
+            links = [e for e in c.edges if e.src in present and e.relation == "reacts_to"]
+            if links:
+                lines.append("Attitude links (GM-only; play a shift only when it says MET):")
+                for e in links:
+                    fact = next((f for f in c.facts if f.id == e.dst), None)
+                    met = bool(fact is not None and pc is not None and pc.id in fact.known_by)
+                    note = fact.text if fact is not None else "a fact the scenario no longer defines"
+                    lines.append(f"  - {e.src} reacts to {e.dst} "
+                                 f"[{'MET' if met else 'not yet'}]: {note}")
+        captain = self.engine.captain_state(pc.id) if pc is not None else None
         revealed = list(scene.get("revealed") or [])
         if captain == "escaped":
             lines.append("Scene: the player left with the captain. The dock is behind them.")
         elif captain == "left":
             lines.append("Scene: the captain has cast off without the player.")
-        else:
-            lines.append("Scene: the captain is at the tiller. Speak only as him when addressed.")
+        elif captain == "here":
+            lines.append("Scene: the captain is at the tiller. Speak only as him when addressed. "
+                         "If he plainly agrees to take the player off, emit {\"type\": \"depart\"}; "
+                         "if the player sends him away, emit {\"type\": \"remain\"}. If a plea is "
+                         "genuinely in doubt, emit a Resolve check (DC 12) and stop.")
         noticed = [e.name for e in c.entities.values()
-                   if e.kind == "object" and e.id in set(revealed)]
+                   if e.kind == "object" and e.id in set(revealed)
+                   and not e.data.get("improvised")]
         seen_places = [str(i) for i in (scene.get("features") or [])]
         if seen_places:
             lines.append("Places the player can see: " + ", ".join(seen_places) + ".")
@@ -208,10 +346,11 @@ class GM:
             lines.append("Within reach: " + ", ".join(noticed)
                          + ". Do not name any other object.")
         elif scene.get("look") == "fail":
-            lines.append("Their last look failed. They can see nothing to pick up. "
-                         "Do not name what the fog is hiding.")
+            lines.append("Their last look found nothing new. What is openly here is "
+                         "still visible; do not name what the place is hiding.")
         else:
-            lines.append("The player has not looked. Do not name what the fog is hiding.")
+            lines.append("Only the places listed above are visible. Do not name a "
+                         "hidden place or an unrevealed object.")
         if not threat and captain != "escaped":
             lines.append("No threat is apparent yet. Do not name what waits in the fog.")
         # objectives
@@ -219,6 +358,12 @@ class GM:
             lines.append("Objectives:")
             for name, meta in c.objectives.items():
                 lines.append(f"  - {name}: {meta.get('status', 'open')} — {meta.get('description', '')}")
+        # What the player has actually learned, then the GM-only material.
+        learned = [f for f in c.facts if f.kind == "character"]
+        if learned:
+            lines.append("What the player has learned:")
+            for f in learned[-8:]:
+                lines.append(f"  - {f.text}")
         # world facts the GM may use
         world = [f for f in c.facts if f.kind in ("world", "gm_secret")]
         if world:

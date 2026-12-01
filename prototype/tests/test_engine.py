@@ -111,5 +111,36 @@ class TestChecks(BaseTest):
         self.assertIn("objective", types)
 
 
+DOCK = "scenarios/nightmare_dicebound.yaml"
+
+
+class TestPlaceResolution(BaseTest):
+    """A move must not be refused on formatting alone. The model (or a player)
+    names a place loosely — ``town-square``, ``The Town Square``, ``the town
+    square`` — and the engine should still find it. But an ambiguous or absent
+    place must *not* guess.
+    """
+
+    def setUp(self):
+        _, self.eng, _ = make_campaign(DOCK)
+
+    def test_loose_references_resolve_to_the_same_place(self):
+        for ref in ("town-square", "the town square", "The Town Square",
+                    "town square", "the-town-square"):
+            e = self.eng._location_entity(ref)
+            self.assertIsNotNone(e, ref)
+            self.assertEqual(e.id, "the-town-square", ref)
+
+    def test_every_named_place_resolves_by_bare_name(self):
+        # "slipway" -> The Slipway (id the-dock); "causeway" -> The Causeway
+        self.assertEqual(self.eng._location_entity("slipway").id, "the-dock")
+        self.assertEqual(self.eng._location_entity("causeway").id, "the-causeway")
+
+    def test_absent_and_ambiguous_places_do_not_guess(self):
+        self.assertIsNone(self.eng._location_entity("nonexistent-place"))
+        # "hall" is not a place here and matches nothing uniquely.
+        self.assertIsNone(self.eng._location_entity("hall"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -93,6 +93,10 @@ def resolve_attack(
     ac: int,
     damage_total: int = 0,
     damage_formula: "str | None" = None,
+    *,
+    crit_on: int | None = None,
+    fumble_on: int | None = None,
+    crit_multiplier: int | None = None,
 ) -> AttackOutcome:
     """Resolve an attack.
 
@@ -102,15 +106,16 @@ def resolve_attack(
     and never roll dice themselves.
     """
     total = natural + to_hit
-    critical = natural == CRIT_NATURAL
-    fumble = natural == FUMBLE_NATURAL
+    critical = natural == (CRIT_NATURAL if crit_on is None else int(crit_on))
+    fumble = natural == (FUMBLE_NATURAL if fumble_on is None else int(fumble_on))
     if critical:
         hit = True
     elif fumble:
         hit = False
     else:
         hit = total >= ac
-    damage = damage_total * (2 if critical else 1) if hit else 0
+    multiplier = 2 if crit_multiplier is None else int(crit_multiplier)
+    damage = damage_total * (multiplier if critical else 1) if hit else 0
     return AttackOutcome(
         natural=natural,
         to_hit=to_hit,

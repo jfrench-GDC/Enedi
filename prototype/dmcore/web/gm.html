@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#12100e">
 <title>DungeonMaster — GM (master)</title>
+<script>
+  (function () {
+    var view = new URLSearchParams(location.search).get("view");
+    if (view === "desk") document.documentElement.classList.add("desk");
+    if (view === "phone") document.documentElement.classList.add("phone");
+  })();
+</script>
 <style>
   :root {
     --bg: #12100e;
@@ -74,6 +81,12 @@
   }
   .entry .text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .entry.gm { padding: 2px 0 4px; }
+  .entry .bubble {
+    margin-top: 4px; padding: 6px 10px; border-left: 2px solid #c9a24a;
+    background: rgba(201, 162, 74, .07); border-radius: 0 8px 8px 0;
+    font: .92rem var(--serif);
+  }
+  .entry .bubble b { color: #c9a24a; }
   .entry.player {
     align-self: flex-end; max-width: 86%; background: #22303a; border: 1px solid #33475a;
     border-radius: 12px 12px 4px 12px; padding: 7px 10px;
@@ -114,6 +127,23 @@
     background: var(--panel-2); border-radius: 999px; padding: 2px 8px; font-size: .74rem;
   }
   .chip b { color: var(--accent); }
+  /* CoC: a character sheet, not a dice pool — the "table" adapts to the ruleset. */
+  .coc-sheet { display: flex; flex-direction: column; gap: 8px; }
+  .coc-label { font: 600 .6rem var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .coc-chars { display: flex; flex-wrap: wrap; gap: 6px; }
+  .coc-char {
+    display: flex; flex-direction: column; gap: 1px; min-width: 44px;
+    border: 1px solid var(--line); border-radius: 7px; padding: 4px 7px; background: var(--panel-2);
+  }
+  .coc-char .k { font: 600 .58rem var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .coc-char .v { font: 700 .92rem var(--sans); color: var(--ink); }
+  .coc-char.sanity .v { color: var(--accent); }
+  .check {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+    background: var(--panel-2); font-size: .76rem;
+  }
+  .check-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .check .lvl { text-transform: capitalize; }
   .readout {
     border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--panel-2);
     font-size: .76rem; color: var(--ink);
@@ -137,6 +167,17 @@
     padding: 7px 9px; font-size: .76rem;
   }
   .hidden { display: none !important; }
+  a.lib {
+    margin-left: auto; color: var(--accent); text-decoration: none;
+    font: 650 .72rem var(--sans); letter-spacing: .08em; text-transform: uppercase;
+  }
+  .badge { margin-left: 0; }
+  .view-tag { font: 650 .62rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  html.desk main { grid-template-columns: 1.4fr 1fr; }
+  html.phone main { grid-template-columns: 1fr; }
+  @media (max-width: 900px) {
+    html:not(.desk) main { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -148,27 +189,41 @@
     </div>
     <div id="location" class="sub"></div>
   </div>
+  <a class="lib" href="/app">Library</a>
+  <span class="view-tag" id="view-tag"></span>
   <span id="provider" class="badge"></span>
 </header>
 
 <main>
-  <section class="panel">
+  <section class="panel" data-gm="scene">
     <h2>The scene</h2>
     <div id="thinking" class="thinking hidden">The GM is thinking<span class="dots"></span></div>
     <div id="error" class="error hidden"></div>
-    <div id="narration"></div>
-    <div class="composer">
-      <textarea id="input" rows="3" placeholder="Advance the scene, or narrate the GM's move…"></textarea>
-      <button id="commit" class="primary">Advance</button>
+    <div class="gm-blocks" id="gm-scene">
+      <div id="block-narration"><div id="narration"></div></div>
+      <div id="block-advance" class="composer">
+        <textarea id="input" rows="3" placeholder="Advance the scene, or narrate the GM's move…"></textarea>
+        <button id="commit" class="primary">Advance</button>
+      </div>
     </div>
   </section>
 
-  <section class="panel">
-    <h2>The table</h2>
-    <div id="pool-line"></div>
-    <div id="readouts" style="display:flex;flex-direction:column;gap:8px"></div>
-    <h2 style="margin-top:4px">Combatants</h2>
-    <div id="enemies" style="display:flex;flex-direction:column;gap:8px"></div>
+  <section class="panel" data-gm="table">
+    <h2 id="table-title">The table</h2>
+    <div class="gm-blocks" id="gm-table">
+      <div id="block-sheet">
+        <div id="coc-sheet" class="hidden"></div>
+        <div id="pool-line"></div>
+        <div id="d20-line" class="hidden"></div>
+      </div>
+      <div id="block-readouts">
+        <div id="readouts" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+      <div id="block-combatants">
+        <h2 style="margin-top:4px" id="combatants-title">Combatants</h2>
+        <div id="enemies" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -181,6 +236,11 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const phoneView = document.documentElement.classList.contains("phone");
+  const deskView = document.documentElement.classList.contains("desk")
+    || (!phoneView && window.matchMedia("(min-width: 900px)").matches);
+  const viewTag = $("view-tag");
+  if (viewTag) viewTag.textContent = phoneView ? "Phone" : (deskView ? "Desktop" : "Phone");
   const ATTRS = ["Brawn", "Finesse", "Vision", "Resolve"];
   let state = null;
   let busy = false;
@@ -251,8 +311,10 @@
           <div class="text">${esc(e.text)}</div></div>`;
       }
       if (e.role === "gm") {
+        const bubbles = (e.bubbles || []).map((b) =>
+          `<div class="bubble"><b>${esc(b.who)}</b> ${esc(b.text)}</div>`).join("");
         return `<div class="entry gm"><div class="who">GM</div>
-          <div class="text">${esc(e.text)}</div></div>`;
+          <div class="text">${esc(e.text)}</div>${bubbles}</div>`;
       }
       const gate = e.meta && e.meta.gate ? renderGate(e.meta.gate) : "";
       return `<div class="entry system"><div class="text">${esc(e.text)}</div>${gate}</div>`;
@@ -275,8 +337,56 @@
       (shown ? `<div class="sub" style="margin-top:4px">Last rolled: ${esc(shown)}</div>` : "");
   }
 
-  function renderReadouts(s) {
+  // -- CoC (and any non-dicebound ruleset): a character sheet, not a pool. ----
+  const CHAR_ORDER = ["STR", "DEX", "CON", "APP", "INT", "POW", "EDU"];
+  function renderCocSheet(s) {
+    const pc = s.pc || {};
+    const chars = pc.characteristics || {};
+    const order = Object.keys(chars).filter((k) => CHAR_ORDER.includes(k));
+    Object.keys(chars).forEach((k) => { if (!order.includes(k)) order.push(k); });
+    const charChips = order.map((k) =>
+      `<div class="coc-char"><div class="k">${esc(k)}</div><div class="v">${esc(chars[k])}</div></div>`).join("");
+    const skills = pc.skills || {};
+    const skillChips = Object.entries(skills).map(([k, v]) =>
+      `<span class="chip">${esc(k)} <b>${esc(v)}</b></span>`).join("");
+    $("coc-sheet").innerHTML = `
+      <div class="coc-sheet">
+        <div class="stat"><span class="label">Investigator</span>
+          <b style="color:var(--ink)">${esc(pc.name || "You")}</b></div>
+        <div class="coc-chars">
+          <div class="coc-char sanity"><div class="k">Sanity</div>
+            <div class="v">${esc(pc.sanity ?? "—")}</div></div>
+          ${charChips}
+        </div>
+        ${skillChips ? `<div><div class="coc-label" style="margin-bottom:4px">Skills</div>
+          <div class="coc-chars">${skillChips}</div></div>` : ""}
+      </div>`;
+  }
+
+  function renderCheck(c) {
+    if (!c) return "";
+    const lvl = esc(c.level || "?");
+    return `<div class="check ${c.success ? "success" : "fail"}">
+      <div class="check-top">
+        <span class="pill ${c.success ? "success" : "fail"} ${c.level}">
+          ${c.success ? "success" : "fail"}</span>
+        <span>${esc(c.ability || "check")}: <b>${esc(c.roll)}</b> vs rating
+          <b>${esc(c.value)}</b> · <span class="lvl">${lvl}</span>
+          <span style="color:var(--muted)">${esc(c.difficulty || "regular")} needed</span>
+      </div>
+    </div>`;
+  }
+
+  function renderReadouts(s, percentile) {
     const parts = [];
+    if (percentile) {
+      // CoC combat is a percentile check plus flat damage, not a d20 gate.
+      if (s.last_check) {
+        parts.push(`<div class="readout"><b>Last check.</b>${renderCheck(s.last_check)}</div>`);
+      }
+      $("readouts").innerHTML = parts.join("");
+      return;
+    }
     if (s.last_gate) {
       parts.push(`<div class="readout"><b>Last gate.</b>${renderGate(s.last_gate)}</div>`);
     }
@@ -297,7 +407,7 @@
     $("readouts").innerHTML = parts.join("");
   }
 
-  function renderEnemies(s) {
+  function renderEnemies(s, percentile) {
     const enemies = s.enemies || [];
     if (!enemies.length) {
       $("enemies").innerHTML = `<div class="sub">No combatants in the room.</div>`;
@@ -306,32 +416,84 @@
     $("enemies").innerHTML = enemies.map((e) => {
       const resist = Object.entries(e.resist || {}).map(([k, v]) => `${k} ${signed(v)}`).join(", ");
       const vuln = Object.entries(e.vuln || {}).map(([k, v]) => `${k} ${signed(v)}`).join(", ");
+      // A percentile sheet has no AC / to-hit / d20 damage. Show the hit-point
+      // pool that sheet actually uses.
+      const stats = percentile
+        ? `<div class="enemy-stats">
+             <span>HP <b>${e.hp}/${e.max_hp}</b></span>
+             <span>${e.conditions && e.conditions.includes("down") ? "down" : "up"}</span>
+           </div>`
+        : `<div class="enemy-stats">
+             <span>HP <b>${e.hp}/${e.max_hp}</b></span>
+             <span>AC <b>${e.ac ?? "—"}</b></span>
+             <span>to-hit <b>${signed(e.to_hit || 0)}</b></span>
+             <span>damage <b>${esc(e.damage || "—")}</b></span>
+           </div>`;
       return `<div class="enemy ${e.hp <= 0 ? "down" : ""}">
         <div class="enemy-name">${esc(e.name)}${e.hp <= 0 ? " (down)" : ""}</div>
-        <div class="enemy-stats">
-          <span>HP <b>${e.hp}/${e.max_hp}</b></span>
-          <span>AC <b>${e.ac ?? "—"}</b></span>
-          <span>to-hit <b>${signed(e.to_hit || 0)}</b></span>
-          <span>damage <b>${esc(e.damage || "—")}</b></span>
-        </div>
+        ${stats}
         ${resist ? `<div class="sub">resists: ${esc(resist)}</div>` : ""}
         ${vuln ? `<div class="sub">vulnerable: ${esc(vuln)}</div>` : ""}
       </div>`;
     }).join("");
   }
 
+  function placeGm() {
+    const layout = (((state || {}).system || {}).layout || {}).gm || {};
+    const zones = { scene: $("gm-scene"), table: $("gm-table") };
+    const off = new Set(layout.off || []);
+    const defaults = { narration: "scene", advance: "scene", sheet: "table", readouts: "table", combatants: "table" };
+    const seen = new Set();
+    for (const zone of ["scene", "table"]) {
+      for (const id of layout[zone] || []) {
+        const el = $("block-" + id);
+        if (!el || seen.has(id) || off.has(id) || !zones[zone]) continue;
+        seen.add(id);
+        el.classList.remove("hidden");
+        zones[zone].appendChild(el);
+      }
+    }
+    for (const [id, zone] of Object.entries(defaults)) {
+      const el = $("block-" + id);
+      if (!el || seen.has(id)) continue;
+      if (off.has(id)) { el.classList.add("hidden"); continue; }
+      el.classList.remove("hidden");
+      zones[zone].appendChild(el);
+    }
+  }
+
   function render() {
     if (!state) return;
+    placeGm();
     $("scenario").textContent = state.scenario || "DungeonMaster";
     $("provider").textContent = state.provider || "";
     $("location").textContent = state.location
       ? `${state.location.name} — ${state.location.description || ""}` : "";
     renderNarration(state);
-    renderPool(state);
-    renderReadouts(state);
-    renderEnemies(state);
+    // The table follows the published profile: a dice pool, a percentile sheet,
+    // or neither. Shared narration stays the same for every ruleset.
+    const sys = state.system || {};
+    const percentile = sys.sheet === "percentile";
+    const pool = !!sys.pool;
+    $("coc-sheet").classList.toggle("hidden", !percentile);
+    $("pool-line").classList.toggle("hidden", !pool);
+    const d20 = sys.sheet === "d20";
+    $("d20-line").classList.toggle("hidden", !d20);
+    if (d20) {
+      const stats = state.pc.stats || {};
+      const names = (sys.attributes && sys.attributes.length) ? sys.attributes : Object.keys(stats);
+      $("d20-line").innerHTML = names.map((name) =>
+        `<span class="chip">${esc(name)} ${esc(stats[name] ?? "—")}</span>`).join(" ")
+        || `<span class="sub">${esc(sys.name || "d20")} sheet</span>`;
+    }
+    $("table-title").textContent = percentile ? "The investigator" : "The table";
+    if (percentile) renderCocSheet(state);
+    if (pool) renderPool(state);
+    renderReadouts(state, percentile);
+    renderEnemies(state, percentile);
     $("meta").textContent = [
       state.campaign_id,
+      sys.name || state.ruleset,
       state.last_turn_ms ? `last turn ${(state.last_turn_ms / 1000).toFixed(1)}s` : "",
     ].filter(Boolean).join(" · ");
   }

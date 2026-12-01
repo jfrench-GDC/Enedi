@@ -13,10 +13,13 @@ by the language model. The model can suggest; only the engine can commit.
 """
 from __future__ import annotations
 
+import re
+
 from .dice import (
     Die, Roller, normalise_face, proficiency_from_dice, validate_character_dice,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
+from . import environment
 from . import rules
 from .state import (
     Campaign, StateStore, Entity, RollRecord, EventRecord, new_id, now,
@@ -136,6 +139,58 @@ class ReactionError(EngineError):
     """An unknown, already-used, or malformed defence reaction."""
 
 
+class NotInHandError(EngineError):
+    """In combat, the card is in the pack — not in a hand the actor can reach."""
+
+    def __init__(self, actor: str, item: str) -> None:
+        super().__init__(f"{actor!r} is in combat; {item!r} is in the pack, not in hand")
+        self.actor = actor
+        self.item = item
+
+
+class HandNotReadyError(EngineError):
+    """The card was readied this round; it becomes active next round."""
+
+    def __init__(self, actor: str, item: str) -> None:
+        super().__init__(f"{item!r} was just readied; it becomes active next round")
+        self.actor = actor
+        self.item = item
+
+
+# Two active hands: a card must be readied into one to be played in combat (D-019).
+HAND_SLOTS = 2
+
+# Nightmare/Dicebound vitality budget (D-020): a level-1 character splits 25
+# points between body (HP) and mind (Sanity). Every level adds 5 more to split.
+STARTING_VITALS = 25
+VITALS_PER_LEVEL = 5
+
+
+def vitals_budget(level: int, *, starting: int | None = None, per_level: int | None = None) -> int:
+    """The HP + Sanity budget for a character at ``level`` (1-based)."""
+    start = STARTING_VITALS if starting is None else int(starting)
+    step = VITALS_PER_LEVEL if per_level is None else int(per_level)
+    return start + step * max(0, int(level or 1) - 1)
+
+
+def validate_vitals(level: int, hp, sanity, *, starting: int | None = None,
+                    per_level: int | None = None, min_hp: int = 1, min_sanity: int = 1) -> list[str]:
+    """Check a proposed HP/Sanity split against the level's budget."""
+    issues: list[str] = []
+    try:
+        hp_i, san_i = int(hp), int(sanity)
+    except (TypeError, ValueError):
+        return ["HP and Sanity must be whole numbers"]
+    budget = vitals_budget(level, starting=starting, per_level=per_level)
+    if hp_i < int(min_hp):
+        issues.append(f"HP must be at least {int(min_hp)}")
+    if san_i < int(min_sanity):
+        issues.append(f"Sanity must be at least {int(min_sanity)}")
+    if hp_i + san_i != budget:
+        issues.append(f"HP + Sanity must equal {budget} at level {int(level or 1)}")
+    return issues
+
+
 # --------------------------------------------------------------------------- #
 # Dicebound economy helpers (decision D-013)
 # --------------------------------------------------------------------------- #
@@ -172,16 +227,16 @@ def find_ability(card, ability):
     return None
 
 
-def attack_hits(natural: int, to_hit: int, ac: int) -> bool:
+def attack_hits(natural: int, to_hit: int, ac: int, *,
+                crit: int | None = None, fumble: int | None = None) -> bool:
     """The d20-vs-AC rule, shared by immediate attacks and pending ones.
 
-    A natural 1 always misses, a natural 20 always hits (and crits), otherwise
-    ``d20 + to_hit >= ac``. Kept as a pure function so the reaction window and
-    the normal attack path cannot disagree about what a hit is.
+    A natural fumble always misses, a natural critical always hits, otherwise
+    ``d20 + to_hit >= ac``.
     """
-    if natural == rules.FUMBLE_NATURAL:
+    if natural == (rules.FUMBLE_NATURAL if fumble is None else int(fumble)):
         return False
-    if natural == rules.CRIT_NATURAL:
+    if natural == (rules.CRIT_NATURAL if crit is None else int(crit)):
         return True
     return int(natural) + int(to_hit) >= int(ac)
 
@@ -202,6 +257,20 @@ class Engine:
         self.roller = roller or Roller()
         self.persist = persist and store is not None
         self._results: list[dict] = []  # most recent action results, for the GM
+        # One-off migration: older saves kept a single flat scene on the character.
+        # It belongs to wherever they are standing at load time.
+        loc = campaign.current_location or ""
+        if loc:
+            for ent in campaign.entities.values():
+                old = ent.data.get("scene")
+                if isinstance(old, dict) and not isinstance(ent.data.get("scenes"), dict):
+                    ent.data["scenes"] = {loc: ent.data.pop("scene")}
+            # Standing in a place is enough to see what is openly beside you. This is
+            # idempotent (it never heals), so a reload or restart cannot farm the
+            # starting room; the lit-room heal belongs to an actual entry (D-018).
+            for ent in campaign.entities.values():
+                if ent.kind == "pc":
+                    self._reveal_adjacent(ent, loc)
 
     # -- helpers --
     def _save(self) -> None:
@@ -231,6 +300,19 @@ class Engine:
 
     def clear_results(self) -> None:
         self._results.clear()
+
+    def _rules(self) -> dict:
+        """The tuned numbers for this campaign's ruleset. Defaults match the code."""
+        from .systems import profile_for
+        ruleset = getattr(self.campaign, "ruleset", "") or ""
+        return dict(profile_for(ruleset).get("rules") or {})
+
+    def _hit_bounds(self) -> tuple[int, int, int]:
+        ruleset = self._rules()
+        crit = int(ruleset.get("crit_natural", rules.CRIT_NATURAL))
+        fumble = int(ruleset.get("fumble_natural", rules.FUMBLE_NATURAL))
+        mult = int(ruleset.get("crit_multiplier", 2))
+        return crit, fumble, mult
 
     # -- rolls (always recorded) --
     def roll(self, formula: str, actor: str = "gm", purpose: str | None = None,
@@ -300,10 +382,21 @@ class Engine:
         units = self._percentile_digit()
         chosen = choose_tens(list(tens), bonus=bonus, penalty=penalty)
         roll = percentile(chosen, units)
-        level = grade(roll, value)
+        tuned = self._rules()
+        hard = int(tuned.get("hard_divisor", 2))
+        extreme = int(tuned.get("extreme_divisor", 5))
+        level = grade(
+            roll, value,
+            critical=int(tuned.get("critical_roll", 1)),
+            fumble=int(tuned.get("fumble_roll", 100)),
+            fumble_from=int(tuned.get("fumble_from", 96)),
+            fumble_below=int(tuned.get("fumble_below", 50)),
+            hard=hard,
+            extreme=extreme,
+        )
         outcome = PercentileOutcome(
             roll=roll, value=value, difficulty=difficulty or "regular",
-            level=level, tens=tens, units=units,
+            level=level, tens=tens, units=units, hard_div=hard, extreme_div=extreme,
         )
         self.campaign.roll_log.append(self._percentile_record(
             ent.id, roll, tens, units, purpose or f"{ability} {outcome.difficulty}", level))
@@ -352,14 +445,17 @@ class Engine:
         dmg_formula = damage_formula or atk.data.get("damage")
         # Decide the hit *first* (a fumble/critical doesn't depend on damage), so we
         # only roll damage when it actually lands — no wasted rolls on a miss.
-        pre = rules.resolve_attack(natural, to_hit, tgt.ac or 0, 0, dmg_formula)
+        crit, fumble, mult = self._hit_bounds()
+        pre = rules.resolve_attack(natural, to_hit, tgt.ac or 0, 0, dmg_formula,
+                                   crit_on=crit, fumble_on=fumble, crit_multiplier=mult)
         rec.outcome = "hit" if pre.hit else "miss"
         dmg_total = 0
         if pre.hit and dmg_formula:
             dmg_roll = self.roll(dmg_formula, actor=attacker,
                                 purpose=f"damage for {attacker}->{tgt.name}")
             dmg_total = dmg_roll.total
-        outcome = rules.resolve_attack(natural, to_hit, tgt.ac or 0, dmg_total, dmg_formula)
+        outcome = rules.resolve_attack(natural, to_hit, tgt.ac or 0, dmg_total, dmg_formula,
+                                       crit_on=crit, fumble_on=fumble, crit_multiplier=mult)
         if outcome.hit and outcome.damage:
             self.apply_damage(target, outcome.damage, source=f"{attacker}'s attack")
         # A player's attack on a living enemy opens a *reaction window* rather than
@@ -371,6 +467,9 @@ class Engine:
         self._results.append(
             {"kind": "attack", "attacker": attacker, "target": target, "result": outcome.to_dict()}
         )
+        # A combat strike is a round: the place charges its Sanity once, and a card
+        # readied this round is still not active until the next one (D-018/D-019).
+        self._advance_round(atk)
         return outcome
 
     # -- the enemy's answer: a pending attack + a dice-powered reaction window --
@@ -446,7 +545,8 @@ class Engine:
         pending["defence"] = int(pending.get("defence", 0)) + int(reaction.get("defence", 0) or 0)
         pending["effective_ac"] = int(pending.get("ac", 10)) + pending["defence"]
         pending["would_hit"] = attack_hits(pending["d20"], pending["to_hit"],
-                                           pending["effective_ac"])
+                                           pending["effective_ac"],
+                                           crit=self._hit_bounds()[0], fumble=self._hit_bounds()[1])
         ent.data["pending_attack"] = pending
         self.record_event("reaction", {"actor": ent.id, "reaction": reaction_id,
                                        "cost": cost, "defence": pending["defence"],
@@ -467,7 +567,8 @@ class Engine:
         natural = int(pending["d20"])
         to_hit = int(pending["to_hit"])
         ac = int(pending.get("effective_ac", pending.get("ac", 10)))
-        hit = attack_hits(natural, to_hit, ac)
+        crit, fumble, mult = self._hit_bounds()
+        hit = attack_hits(natural, to_hit, ac, crit=crit, fumble=fumble)
         damage = 0
         damage_dice: list = []
         if hit:
@@ -477,8 +578,8 @@ class Engine:
                                 purpose=f"damage: {pending['attacker_name']} -> {ent.name}")
                 damage = int(rec.total)
                 damage_dice = list(rec.dice)
-                if natural == rules.CRIT_NATURAL:
-                    damage *= 2
+                if natural == crit:
+                    damage *= mult
             if damage:
                 self.apply_damage(ent.id, damage,
                                   source=f"{pending['attacker_name']}'s attack")
@@ -560,8 +661,106 @@ class Engine:
         ent.data["pool"] = dict(pool)
         self.record_event("roll_round", {"actor": ent.id, "shown": shown, "pool": dict(pool)})
         self._results.append({"kind": "roll_round", "actor": actor, "shown": shown, "pool": dict(pool)})
+        # A new pool is a new round: the place charges its Sanity once here (D-018),
+        # and a card readied last round becomes active.
+        self._advance_round(ent)
         self._save()
         return dict(pool)
+
+    # -- hands: what the actor can reach in a fight (decision D-019) ------------
+    def _hands(self, ent: Entity) -> list:
+        """The item ids currently in the actor's hands (at most :data:`HAND_SLOTS`)."""
+        hands = ent.data.get("hands")
+        if not isinstance(hands, list):
+            return []
+        return [str(h) for h in hands if h]
+
+    def _hand_ready(self, ent: Entity, item_id: str) -> bool:
+        """Whether a readied item has become active (one round after it was equipped)."""
+        ready = ent.data.get("hand_ready") or {}
+        at = int(ready.get(item_id, 0) or 0)
+        return int(ent.data.get("round_token", 0) or 0) >= at
+
+    def in_combat(self, actor: str = "pc") -> bool:
+        """Whether blows are in play for this actor.
+
+        A staged counterattack is combat; so is a scene whose threat has woken. In
+        combat only a card in an *active* hand can be played — the pack is out of
+        reach. Outside combat the pack can be used freely.
+        """
+        ent = self._resolve(actor)
+        if ent.data.get("pending_attack"):
+            return True
+        return bool(self._scene(ent).get("threat"))
+
+    def equip(self, actor: str, item: str, replace: str | None = None) -> dict:
+        """Ready an item into one of the two hands. It becomes active next round.
+
+        Equipping — or swapping one hand item out for another — costs a round: the
+        card is held at once, but :meth:`use_ability` refuses it until the round token
+        has advanced. ``replace`` names the hand item to stow when both hands are full.
+        """
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
+        card = self._find_item(ent, item)
+        if card is None:
+            raise ItemNotFoundError(actor, item)
+        item_id = str(card.get("id") if isinstance(card, dict) else card)
+        hands = self._hands(ent)
+        if item_id in hands:
+            raise EngineError(f"{item!r} is already in hand")
+        ready = dict(ent.data.get("hand_ready") or {})
+        replaced = None
+        slots = int(self._rules().get("hand_slots", HAND_SLOTS))
+        if len(hands) >= slots:
+            if not replace:
+                raise EngineError("both hands are full; name the item to swap out")
+            old = self._find_item(ent, replace)
+            old_id = str(old.get("id") if isinstance(old, dict) else old) if old else ""
+            if old_id not in hands:
+                raise EngineError(f"{replace!r} is not in hand")
+            hands.remove(old_id)
+            ready.pop(old_id, None)
+            replaced = old_id
+        hands.append(item_id)
+        round_token = int(ent.data.get("round_token", 0) or 0)
+        ready[item_id] = round_token + int(self._rules().get("ready_after_rounds", 1))
+        ent.data["hands"] = hands
+        ent.data["hand_ready"] = ready
+        payload = {"actor": ent.id, "item": item_id, "replaced": replaced,
+                   "round": round_token, "ready_at": ready[item_id]}
+        self.record_event("equip", payload)
+        out = {"kind": "equip", **payload}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def unequip(self, actor: str, item: str) -> dict:
+        """Stow a hand item back into the pack. Free — but the next equip costs a round."""
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
+        hands = self._hands(ent)
+        card = self._find_item(ent, item)
+        item_id = str(card.get("id") if isinstance(card, dict) else card) if card else str(item)
+        if item_id not in hands:
+            raise EngineError(f"{item!r} is not in hand")
+        hands.remove(item_id)
+        ready = dict(ent.data.get("hand_ready") or {})
+        ready.pop(item_id, None)
+        ent.data["hands"] = hands
+        ent.data["hand_ready"] = ready
+        payload = {"actor": ent.id, "item": item_id}
+        self.record_event("unequip", payload)
+        out = {"kind": "unequip", **payload}
+        self._results.append(out)
+        self._save()
+        return out
 
     def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
                     purpose: str | None = None, spend: dict | None = None):
@@ -573,6 +772,9 @@ class Engine:
         The cost is *committed* first (the dice are spent regardless of outcome — the
         tension of the economy). If the ability declares a ``check``, the effect is
         applied only on a success (else the optional ``fail_effect``). Returns the result.
+
+        In combat the card must be in an *active* hand: the pack is out of reach, and a
+        card readied this round is not active until the next one (D-019).
         """
         ent = self._resolve(actor)
         if not ent.alive():
@@ -584,11 +786,35 @@ class Engine:
             self._results.append({"kind": "use_ability", "actor": actor, "item": item,
                                   "rejected": True, "reason": "not in hand"})
             raise ItemNotFoundError(actor, item)
+        item_id = str(card.get("id") if isinstance(card, dict) else card)
+        # The two-hand model belongs to the dicebound economy (D-019). Other rulesets
+        # keep their own reach rules: a CoC investigator reads a diary from the pack.
+        if self.campaign.ruleset == "dicebound" and self.in_combat(actor):
+            if item_id not in self._hands(ent):
+                self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                                      "rejected": True, "reason": "not in hand"})
+                raise NotInHandError(actor, item)
+            if not self._hand_ready(ent, item_id):
+                self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                                      "rejected": True, "reason": "not yet active"})
+                raise HandNotReadyError(actor, item)
+        return self._play_card(ent, actor, card, item, ability, target, purpose, spend,
+                               kind="use_ability")
+
+    def _play_card(self, ent, actor: str, card, item_label: str, ability,
+                   target: str | None, purpose: str | None, spend: dict | None,
+                   *, kind: str = "use_ability") -> dict:
+        """Shared card play: validate the ability, commit the cost, resolve the gate,
+        apply the effect, and stage the enemy's answer.
+
+        A card in hand and an improvised object grabbed from the room go through the
+        same economy, so a play costs and lands the same however it was reached.
+        """
         ab = find_ability(card, ability)
         if ab is None:
-            self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+            self._results.append({"kind": kind, "actor": actor, "item": item_label,
                                   "rejected": True, "reason": "no such ability"})
-            raise AbilityNotFoundError(actor, item, ability)
+            raise AbilityNotFoundError(actor, item_label, ability)
         cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
         # ``spend`` is the total to commit per attribute, not an extra on top.
         # Omitted keys keep the ability's requirement. Declaring less than the
@@ -600,17 +826,17 @@ class Engine:
             short = [k for k, need in cost.items() if int(declared.get(k, need)) < int(need)]
             extra_keys = [k for k in declared if k not in cost]
             if short or extra_keys:
-                self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+                self._results.append({"kind": kind, "actor": actor, "item": item_label,
                                       "rejected": True, "reason": "below requirement",
                                       "missing": short or extra_keys})
-                raise UnaffordableError(actor, item, ability, short or extra_keys)
+                raise UnaffordableError(actor, item_label, ability, short or extra_keys)
             commit = {k: int(declared.get(k, need)) for k, need in cost.items()}
         pool = dict(ent.data.get("pool") or {})
         missing = affordability_gaps(pool, commit)
         if missing:
-            self._results.append({"kind": "use_ability", "actor": actor, "item": item,
+            self._results.append({"kind": kind, "actor": actor, "item": item_label,
                                   "rejected": True, "reason": "unaffordable", "missing": missing})
-            raise UnaffordableError(actor, item, ability, missing)
+            raise UnaffordableError(actor, item_label, ability, missing)
         # Commit the cost: the dice are spent whether the attempt succeeds or not.
         for attr, n in commit.items():
             pool[attr] = pool.get(attr, 0) - n
@@ -632,7 +858,7 @@ class Engine:
             excess_pts = max(0, force - int(cost.get(check_attr, 0)))
             bonus = min(EXCESS_CAP, excess_pts)
             gate = self._build_gate(ent, target, check, cost, excess=bonus)
-            rec = self.roll("1d20", actor=actor, purpose=purpose or f"{item}: {ability} gate")
+            rec = self.roll("1d20", actor=actor, purpose=purpose or f"{item_label}: {ability} gate")
             natural = sum(rec.dice)
             res = gate.resolve(natural)
             result = res.outcome  # "crit" | "success" | "partial" | "fail"
@@ -654,19 +880,130 @@ class Engine:
         if target and any("damage" in (ab.get(k) or {}) for k in
                           ("effect", "partial_effect", "fail_effect")):
             pending = self.begin_pending_attack(ent, target)
-        payload = {"actor": ent.id, "item": item, "ability": ability, "cost": commit,
+        payload = {"actor": ent.id, "item": item_label, "ability": ability, "cost": commit,
                    "result": result, "effect": effect, "target": target}
         if breakdown is not None:
             payload["gate"] = breakdown
         if pending:
             payload["pending_attack"] = pending
         self.record_event("ability_used", payload)
-        out = {"kind": "use_ability", "actor": actor, "item": item, "ability": ability,
+        out = {"kind": kind, "actor": actor, "item": item_label, "ability": ability,
                "cost": commit, "result": result, "target": target,
                **({"gate": breakdown} if breakdown else {}), **applied}
         if pending:
             out["pending_attack"] = pending
         self._results.append(out)
+        self._save()
+        return out
+
+    def strike(self, actor: str, target: str, attribute: str | None = None,
+               purpose: str | None = None) -> dict:
+        """A bare-fisted attack: 1 Brawn or 1 Finesse, no bonus, no critical.
+
+        The fallback when no weapon is in hand. It costs one attribute-point from the
+        round's pool (the player names Brawn or Finesse; omitted, the engine takes the
+        first the pool can pay). The d20 carries no to-hit bonus, a hit deals a flat
+        1 damage, and a natural 20 is only a hit — never a doubled critical. Like any
+        attack on a living enemy it stages the enemy's answer (D-015).
+        """
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
+        tgt = self._resolve(target)
+        if not tgt.alive():
+            raise TargetDownError(f"{tgt.name!r} is already down")
+        tuned = self._rules()
+        cost = int(tuned.get("fist_cost", 1))
+        names = tuned.get("fist_attributes") or ["Brawn", "Finesse"]
+        names = [str(a) for a in names]
+        pool = dict(ent.data.get("pool") or {})
+        attr = str(attribute or "").strip()
+        if attr:
+            attr = attr[:1].upper() + attr[1:].lower()
+        canonical = {a.lower(): a for a in names}
+        if attr.lower() in canonical:
+            attr = canonical[attr.lower()]
+        if attr not in names:
+            attr = next((a for a in names if int(pool.get(a, 0) or 0) >= cost), "")
+        if not attr or int(pool.get(attr, 0) or 0) < cost:
+            raise UnaffordableError(actor, "fists", "strike",
+                                    [" or ".join(f"{a} x{cost}" for a in names)])
+        pool[attr] = int(pool[attr]) - cost
+        if pool[attr] <= 0:
+            del pool[attr]
+        ent.data["pool"] = pool
+        to_hit = int(tuned.get("fist_to_hit", 0) or 0)
+        rec = self.roll("1d20" + (f"+{to_hit}" if to_hit else ""), actor=actor,
+                        purpose=purpose or f"bare fist at {tgt.name}")
+        natural = sum(rec.dice)
+        crit_on, fumble_on, mult = self._hit_bounds()
+        hit = attack_hits(natural, to_hit, tgt.ac or 0, crit=crit_on, fumble=fumble_on)
+        rec.outcome = "hit" if hit else "miss"
+        damage = 0
+        critical = False
+        if hit:
+            damage = int(tuned.get("fist_damage", 1))
+            if tuned.get("fist_crit") and natural == crit_on:
+                critical = True
+                damage *= mult
+            self.apply_damage(tgt.id, damage, source=f"{ent.name}'s fist")
+        # A living enemy answers; a killing blow provokes nothing (D-015).
+        if tgt.alive():
+            self.begin_pending_attack(ent, tgt.id)
+        self._advance_round(ent)
+        payload = {"actor": ent.id, "target": tgt.id, "attribute": attr,
+                   "cost": {attr: cost}, "d20": natural, "ac": tgt.ac or 0, "hit": hit,
+                   "critical": critical, "damage": damage}
+        self.record_event("strike", payload)
+        out = {"kind": "strike", **payload}
+        self._results.append(out)
+        self._save()
+        return out
+
+    def improvise(self, actor: str, item: str, ability: str | None = None,
+                  target: str | None = None, purpose: str | None = None,
+                  spend: dict | None = None) -> dict:
+        """Grab an object in the room and use it this round — a quick action (D-019).
+
+        A bottle, a glass, a chair: improvised things are *not* pack items. They are
+        snatched and used in the same round, with no equip delay — the contrast with a
+        readied card. They are spent by the act: an improvised object has ``uses``
+        (default 1) and, when the last use is gone, it breaks and leaves the room.
+        """
+        ent = self._resolve(actor)
+        if not ent.alive():
+            raise ActorDownError(actor)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
+        world = self._world_item(item)
+        here = self.campaign.current_location
+        if world is None or world.data.get("at") != here:
+            raise NotHereError(item)
+        if not world.data.get("improvised"):
+            raise EngineError(f"{world.name!r} is not something you can snatch up and use")
+        revealed = {str(i) for i in (self._scene(ent).get("revealed") or [])}
+        if world.id not in revealed:
+            raise NotHereError(item)
+        abilities = [a for a in (world.data.get("abilities") or []) if isinstance(a, dict)]
+        if not abilities:
+            raise EngineError(f"{world.name!r} has no use here")
+        card = {"id": world.id, "name": world.name, "abilities": abilities}
+        use = ability or abilities[0].get("name") or abilities[0].get("id")
+        out = self._play_card(ent, actor, card, world.id, use, target, purpose, spend,
+                              kind="improvise")
+        uses = int(world.data.get("uses", 1) or 1) - 1
+        world.data["uses"] = max(0, uses)
+        broken = uses <= 0
+        if broken:
+            world.data["at"] = None
+            world.data["broken"] = True
+        self.record_event("improvised", {"actor": ent.id, "item": world.id,
+                                         "ability": use, "uses_left": max(0, uses)})
+        out["improvised"] = True
+        out["broken"] = broken
+        self._results[-1] = out
         self._save()
         return out
 
@@ -686,13 +1023,18 @@ class Engine:
         choice = int(check.get("choice", 0) or 0)
         partial = check.get("partial", 0)
         partial = 3 if partial is True else (0 if partial is None else int(partial))
-        # Environment: the current location's modifiers (fog, smoke, low light, ...).
+        # Environment: the current location's modifiers (fog, smoke, low light, ...)
+        # plus its light status, downgraded by the actor's own lightsource (D-018).
         env: dict = {}
         loc_id = self.campaign.current_location
         if loc_id:
             loc = self.campaign.entity(loc_id)
             if loc is not None:
-                env = loc.data.get("modifies", {}) or {}
+                env = dict(loc.data.get("modifies", {}) or {})
+                vmod = self._environment_vision_mod(actor_ent)
+                if vmod:
+                    env["Vision"] = int(env.get("Vision", 0)) + vmod
+                    env["perception"] = int(env.get("perception", 0)) + vmod
         # Target: the acted-on entity's resistances (folded to {tag: net_dc_shift}).
         target_tbl: dict = {}
         if target_ref:
@@ -732,11 +1074,7 @@ class Engine:
             elif key == "heal":
                 out["heal"] = self.heal(actor_ent.name, int(val), source="ability")
             elif key == "sanity":
-                old = actor_ent.data.get("sanity", 0)
-                actor_ent.data["sanity"] = old + int(val)
-                self.record_event("sanity", {"entity": actor_ent.id, "from": old,
-                                             "to": actor_ent.data["sanity"]})
-                out["sanity"] = actor_ent.data["sanity"]
+                out["sanity"] = self._apply_sanity(actor_ent, int(val), "ability")
             elif key == "grant":
                 items = val if isinstance(val, list) else [val]
                 for it in items:
@@ -746,6 +1084,22 @@ class Engine:
                 text = val if isinstance(val, str) else (val or {}).get("text", str(val))
                 self.record_fact("character", text, [actor_ent.id])
                 out["journal"] = text
+            elif key == "learn":
+                # A scenario fact id the player now knows. Flipping known_by is what
+                # lets an NPC's reacts_to edge fire in the GM's context.
+                ids = val if isinstance(val, list) else [val]
+                learned = []
+                for fid in ids:
+                    fact = next((f for f in self.campaign.facts if f.id == fid), None)
+                    if fact is None:
+                        continue
+                    if actor_ent.id not in fact.known_by:
+                        fact.known_by.append(actor_ent.id)
+                    learned.append(fid)
+                if learned:
+                    out["learned"] = learned
+                    self.record_event("fact_learned", {"entity": actor_ent.id,
+                                                       "facts": learned})
             elif key == "condition":
                 self.add_condition(actor_ent.name, val)
                 out["condition"] = val
@@ -782,21 +1136,67 @@ class Engine:
                 return ent
         return None
 
-    def _scene(self, ent: Entity) -> dict:
-        """The player's knowledge of the current scene. Missing means 'just arrived'."""
-        scene = ent.data.get("scene")
+    def _scene(self, ent: Entity, *, create: bool = False) -> dict:
+        """The actor's knowledge of the place they are standing in.
+
+        Scenes are keyed by location, so walking through a door does not carry the
+        last room's features or revealed objects with it. Coming back to a place
+        remembers what was already found there.
+
+        ``create`` is false for reads: the GM and the phone must be able to look at
+        the scene without changing the campaign. Only an action that actually
+        records something (a look, an examine, a conversation) passes true.
+        """
+        loc = self.campaign.current_location or ""
+        scenes = ent.data.get("scenes")
+        if not isinstance(scenes, dict):
+            scenes = {}
+            if create:
+                ent.data["scenes"] = scenes
+        scene = scenes.get(loc)
         if not isinstance(scene, dict):
             scene = {}
-            ent.data["scene"] = scene
+            if create:
+                scenes[loc] = scene
         scene.setdefault("revealed", [])
-        scene.setdefault("captain", "here")
         scene.setdefault("threat", False)
         return scene
+
+    def scene(self, actor: str = "pc") -> dict:
+        """The actor's current scene, without creating one. Safe on a read path."""
+        return self._scene(self._resolve(actor))
+
+    def _captain_at_current(self) -> bool:
+        """Whether the captain is in the place the player is standing.
+
+        Scenarios that predate NPC placement have no ``location`` on him, so he is
+        treated as present — the old Dock behaviour.
+        """
+        captain = self.campaign.entity("the-captain")
+        if captain is None:
+            return False
+        at = captain.data.get("location")
+        return not at or at == self.campaign.current_location
+
+    def captain_state(self, actor: str = "pc") -> "str | None":
+        """'here', 'left', 'escaped', or None when he is somewhere else.
+
+        'here' is derived from where he stands, not stored, so a read cannot change
+        the campaign. The two departures are recorded in the location's scene.
+        """
+        state = self._scene(self._resolve(actor)).get("captain")
+        if state:
+            return state
+        return "here" if self._captain_at_current() else None
 
     def _here_objects(self) -> list:
         here = self.campaign.current_location
         return [e for e in self.campaign.entities.values()
                 if e.kind == "object" and e.data.get("at") == here]
+
+    def objects_here(self) -> list:
+        """World objects lying in the current location, revealed or not."""
+        return self._here_objects()
 
     def _here_features(self) -> list:
         here = self.campaign.entities.get(self.campaign.current_location)
@@ -804,29 +1204,157 @@ class Engine:
             return []
         return [f for f in (here.data.get("features") or []) if isinstance(f, dict)]
 
-    def look(self, actor: str = "pc") -> dict:
-        """Spend one Vision and roll to make out the place.
+    # -- Environment (decision D-018): light status, lightsource, Sanity --------
+    def _environment_status(self) -> str:
+        """The light status of the place the party stands in (``''`` if unset)."""
+        here = self.campaign.entities.get(self.campaign.current_location)
+        if here is None:
+            return ""
+        return str(here.data.get("environment") or "").strip().lower()
 
-        A failure reveals nothing. A partial reveals the nearest place, and only
-        what is sitting in the open there. A success reveals the places. It does
-        not empty every tucked item into the player's hands.
+    def _actor_light_tier(self, ent: Entity) -> int:
+        """The strongest lightsource the actor is carrying (a candle=1, lantern=2)."""
+        best = 0
+        for ref in ent.data.get("inventory") or []:
+            it_id = ref if isinstance(ref, str) else (ref.get("id") if isinstance(ref, dict) else None)
+            if not it_id:
+                continue
+            world = self.campaign.entities.get(it_id)
+            if world is not None:
+                best = max(best, environment.light_tier_of_item(world.data))
+        return best
+
+    def _environment_vision_mod(self, actor_ent: Entity) -> int:
+        """The place's Vision DC shift after the actor's light is folded in."""
+        tuned = self._rules()
+        return environment.vision_modifier(
+            self._environment_status(), self._actor_light_tier(actor_ent),
+            severity=tuned.get("env_severity"), vision=tuned.get("env_vision"),
+        )
+
+    def _apply_sanity(self, ent: Entity, delta: int, reason: str) -> int:
+        """Change an actor's Sanity (floored at 0, capped at max) and record it."""
+        old = int(ent.data.get("sanity", 0) or 0)
+        new = max(0, old + delta)
+        cap = int(ent.data.get("max_sanity", 0) or 0)
+        if cap:
+            new = min(cap, new)
+        if new == old:
+            return old
+        ent.data["sanity"] = new
+        self.record_event("sanity", {"entity": ent.id, "from": old, "to": new, "reason": reason})
+        self._results.append({"kind": "sanity", "actor": ent.id, "from": old, "to": new,
+                              "reason": reason})
+        return new
+
+    def _tick_environment(self, ent: Entity) -> None:
+        """Charge the place the actor is standing in — once per round.
+
+        A round is a ``round_token``: the first ``roll_round`` or combat ``attack``
+        of the round pays the place's Sanity delta (downgraded by the actor's
+        lightsource). Later actions the same round pay nothing — the place charges
+        per round, not per action. A ``lit`` room charges nothing per round (it
+        healed on entry instead).
+        """
+        token = int(ent.data.get("round_token", 0) or 0)
+        if ent.data.get("env_round") == token:
+            return  # already paid this round
+        status = self._environment_status()
+        tier = self._actor_light_tier(ent)
+        tuned = self._rules()
+        delta = environment.sanity_per_round(
+            status, tier, severity=tuned.get("env_severity"), sanity=tuned.get("env_sanity"),
+        )
+        ent.data["env_round"] = token  # mark paid even when the delta is 0
+        if delta == 0:
+            return
+        self._apply_sanity(ent, delta, f"{status} (light {tier})" if status else "environment")
+
+    def _advance_round(self, ent: Entity) -> None:
+        """A new round begins (a roll of the dice, or a combat strike); pay the place."""
+        ent.data["round_token"] = int(ent.data.get("round_token", 0) or 0) + 1
+        self._tick_environment(ent)
+
+    def _reveal_adjacent(self, ent: Entity, loc_id: str) -> dict:
+        """What is directly beside the actor becomes visible — free, no dice.
+
+        Stepping into a place reveals its *open* features, the objects lying out in
+        it, and the NPCs standing in it. A feature marked ``hidden`` is not obvious
+        at a glance: it takes a ``look`` (the optional "look harder" action) to find.
+        Tucked items stay hidden until examined. This is the "you can see what is
+        next to you" baseline that no longer needs a gated ``look``.
+        """
+        scene = self._scene(ent, create=True)
+        loc = self.campaign.entities.get(loc_id)
+        if loc is None:
+            return {"features": [], "objects": [], "npcs": []}
+        seen = [str(i) for i in (scene.get("features") or [])]
+        for f in (loc.data.get("features") or []):
+            fid = str(f.get("id"))
+            if fid and not f.get("hidden") and fid not in seen:
+                seen.append(fid)
+        scene["features"] = seen
+        revealed = [str(i) for i in (scene.get("revealed") or [])]
+        found_objects: list[str] = []
+        for e in self.campaign.entities.values():
+            if e.kind != "object" or e.data.get("at") != loc_id or e.data.get("tucked"):
+                continue
+            feature = e.data.get("feature")
+            if feature and str(feature) not in seen:
+                continue  # sitting on something the actor cannot yet make out
+            if e.id not in revealed:
+                revealed.append(e.id)
+                found_objects.append(e.id)
+        scene["revealed"] = revealed
+        unseen = [f for f in (loc.data.get("features") or [])
+                  if str(f.get("id")) not in seen]
+        scene["sight"] = "all" if not unseen else ("partial" if seen else "none")
+        npcs = [e.name for e in self.campaign.entities.values()
+                if e.kind == "npc" and e.data.get("location") == loc_id]
+        scene["npcs"] = npcs
+        return {"features": seen, "objects": found_objects, "npcs": npcs}
+
+    def _lit_entry_heal(self, ent: Entity, loc_id: str) -> int:
+        """A lit room heals a flat amount of Sanity the moment the actor steps in."""
+        loc = self.campaign.entities.get(loc_id)
+        if loc is None:
+            return 0
+        heal = environment.lit_entry_heal(
+            loc.data.get("environment") or "",
+            amount=self._rules().get("lit_entry_heal"),
+        )
+        if heal <= 0:
+            return 0
+        self._apply_sanity(ent, heal, "lit room")
+        return heal
+
+    def look(self, actor: str = "pc") -> dict:
+        """Spend one Vision to look harder: find what the place is hiding.
+
+        Standing somewhere already shows what is openly beside you (D-018). This
+        optional action searches past that: a failure finds nothing new (but does
+        not blind you to what you already see), a partial finds the nearest hidden
+        thing, and a success finds all of it. It does not empty tucked items into
+        the player's hands — that still takes an ``examine``.
         """
         ent = self._resolve(actor)
         if not ent.alive():
             raise ActorDownError(actor)
-        scene = self._scene(ent)
-        if scene.get("captain") == "escaped":
+        scene = self._scene(ent, create=True)
+        if self.captain_state(actor) == "escaped":
             raise EngineError("the boat has already left the dock")
+        here = self.campaign.entities.get(self.campaign.current_location)
+        where = here.name if here is not None else "here"
         pool = dict(ent.data.get("pool") or {})
         if int(pool.get("Vision", 0) or 0) < 1:
-            raise UnaffordableError(actor, "the dock", "look", ["Vision"])
+            raise UnaffordableError(actor, where, "look", ["Vision"])
         pool["Vision"] = int(pool["Vision"]) - 1
         if pool["Vision"] <= 0:
             del pool["Vision"]
         ent.data["pool"] = pool
         check = {"ability": "Vision", "dc": 12, "tag": "perception", "partial": 3}
         gate = self._build_gate(ent, None, check, {"Vision": 1})
-        rec = self.roll("1d20", actor=actor, purpose="look into the fog")
+        rec = self.roll("1d20", actor=actor, purpose=f"look around {where}")
         natural = sum(rec.dice)
         res = gate.resolve(natural)
         rec.outcome = res.outcome
@@ -852,16 +1380,12 @@ class Engine:
         scene["revealed"] = revealed
         still = [f for f in self._here_features() if f.get("id") not in seen]
         scene["look"] = res.outcome
-        if res.outcome == "fail" and not seen:
-            scene["sight"] = "none"
-        elif still:
-            scene["sight"] = "partial"
-        else:
-            scene["sight"] = "all"
+        scene["sight"] = "all" if not still else ("partial" if seen else "none")
         if res.outcome == "fail":
-            note = "Failure. The fog stays shut. You cannot make out what is here."
+            note = ("Failure. The fog stays shut. It hides what you cannot already "
+                    "see, but what is plainly here is still here.")
         elif not found_places:
-            note = "You see nothing you had not already made out."
+            note = "You look harder, but see nothing you had not already made out."
         elif res.outcome == "partial":
             named = found_places[0].get("name") or "something"
             note = f"Partial. You can just make out: {named}. The rest stays hidden."
@@ -889,7 +1413,7 @@ class Engine:
         ent = self._resolve(actor)
         if not ent.alive():
             raise ActorDownError(actor)
-        scene = self._scene(ent)
+        scene = self._scene(ent, create=True)
         key = str(feature or "").strip().lower()
         places = self._here_features()
         match = None
@@ -945,10 +1469,13 @@ class Engine:
         ent = self._resolve(actor)
         if not ent.alive():
             raise ActorDownError(actor)
-        scene = self._scene(ent)
-        if scene.get("captain") == "escaped":
+        scene = self._scene(ent, create=True)
+        if not self._captain_at_current():
+            raise EngineError("the captain is not here")
+        status = self.captain_state(actor)
+        if status == "escaped":
             raise EngineError("the captain has already taken you off the dock")
-        if scene.get("captain") == "left":
+        if status == "left":
             raise EngineError("the captain has already cast off")
         captain = self.campaign.entity("the-captain")
         lines = (captain.data.get("lines") if captain is not None else None) or {}
@@ -988,6 +1515,7 @@ class Engine:
             raise EngineError(f"no such conversation: {topic!r}")
         self.record_fact("character", text, [ent.id])
         payload = {"actor": ent.id, "topic": topic, "text": text,
+                   "who": captain.name if captain is not None else "the captain",
                    "captain": scene.get("captain"), "threat": bool(scene.get("threat"))}
         if gate is not None:
             payload["gate"] = gate
@@ -1000,8 +1528,8 @@ class Engine:
     def depart(self, actor: str = "pc") -> dict:
         """The captain agrees, in his own words, to take the player off the dock."""
         ent = self._resolve(actor)
-        scene = self._scene(ent)
-        if scene.get("captain") != "here":
+        scene = self._scene(ent, create=True)
+        if self.captain_state(actor) != "here":
             raise EngineError("the captain is no longer at the tiller")
         scene["captain"] = "escaped"
         self.record_event("depart", {"actor": ent.id})
@@ -1013,8 +1541,8 @@ class Engine:
     def remain(self, actor: str = "pc") -> dict:
         """The player is left on the dock. Only then does the fog produce a threat."""
         ent = self._resolve(actor)
-        scene = self._scene(ent)
-        if scene.get("captain") == "escaped":
+        scene = self._scene(ent, create=True)
+        if self.captain_state(actor) == "escaped":
             raise EngineError("the boat has already left")
         scene["captain"] = "left"
         scene["threat"] = True
@@ -1041,6 +1569,10 @@ class Engine:
             self._results.append({"kind": "take", "actor": actor, "item": item,
                                   "rejected": True, "reason": "not here"})
             raise NotHereError(item)
+        if world.data.get("improvised"):
+            self._results.append({"kind": "take", "actor": actor, "item": item,
+                                  "rejected": True, "reason": "improvised, not loot"})
+            raise EngineError(f"{world.name!r} is not something you can pocket; use it now")
         noticed = {str(i) for i in (self._scene(ent).get("revealed") or [])}
         if world.data.get("tucked") and world.id not in noticed:
             self._results.append({"kind": "take", "actor": actor, "item": item,
@@ -1062,6 +1594,64 @@ class Engine:
         self._save()
         return card
 
+    def set_vitals(self, actor: str, hp, sanity) -> dict:
+        """Choose the level-1 HP/Sanity split (D-020). Invalid splits change nothing.
+
+        ``hp`` and ``sanity`` are both the current and maximum values: the player
+        is whole when the session starts. A level-1 dicebound character splits 25
+        points; a level-up adds 5 more (see :meth:`level_up`).
+        """
+        ent = self._resolve(actor)
+        level = int(ent.data.get("level", 1) or 1)
+        tuned = self._rules()
+        issues = validate_vitals(
+            level, hp, sanity,
+            starting=tuned.get("starting_vitals"),
+            per_level=tuned.get("vitals_per_level"),
+            min_hp=int(tuned.get("min_hp", 1)),
+            min_sanity=int(tuned.get("min_sanity", 1)),
+        )
+        if issues:
+            raise EngineError("; ".join(issues))
+        hp_i, san_i = int(hp), int(sanity)
+        ent.data["hp"] = hp_i
+        ent.data["max_hp"] = hp_i
+        ent.data["sanity"] = san_i
+        ent.data["max_sanity"] = san_i
+        ent.data["vitals_chosen"] = True
+        self.record_event("vitals_chosen", {"actor": ent.id, "hp": hp_i,
+                                            "sanity": san_i, "level": level})
+        self._results.append({"kind": "vitals_chosen", "actor": actor,
+                              "hp": hp_i, "sanity": san_i, "level": level})
+        self._save()
+        return {"hp": hp_i, "sanity": san_i, "level": level}
+
+    def level_up(self, actor: str, hp_points: int, sanity_points: int) -> dict:
+        """Spend the 5 points a new level grants, split between HP and Sanity."""
+        ent = self._resolve(actor)
+        hp_points, sanity_points = int(hp_points), int(sanity_points)
+        step = int(self._rules().get("vitals_per_level", VITALS_PER_LEVEL))
+        if hp_points < 0 or sanity_points < 0 or hp_points + sanity_points != step:
+            raise EngineError(
+                f"a level grants {step} points to split between HP and Sanity")
+        level = int(ent.data.get("level", 1) or 1) + 1
+        ent.data["level"] = level
+        ent.data["max_hp"] = int(ent.data.get("max_hp", ent.hp or 0) or 0) + hp_points
+        ent.data["hp"] = min(ent.data["max_hp"],
+                             int(ent.data.get("hp", 0) or 0) + hp_points)
+        ent.data["max_sanity"] = int(ent.data.get("max_sanity",
+                                                  ent.data.get("sanity", 0)) or 0) + sanity_points
+        ent.data["sanity"] = min(ent.data["max_sanity"],
+                                 int(ent.data.get("sanity", 0) or 0) + sanity_points)
+        self.record_event("level_up", {"actor": ent.id, "level": level,
+                                       "hp_points": hp_points,
+                                       "sanity_points": sanity_points})
+        self._results.append({"kind": "level_up", "actor": actor, "level": level,
+                              "hp_points": hp_points, "sanity_points": sanity_points})
+        self._save()
+        return {"level": level, "max_hp": ent.data["max_hp"],
+                "max_sanity": ent.data["max_sanity"]}
+
     def set_dice(self, actor: str, dice: list) -> dict:
         """Forge the actor's dice. Invalid builds change nothing.
 
@@ -1077,7 +1667,9 @@ class Engine:
             die = Die(id=str(spec.get("id") or "die"), faces=spec.get("faces") or [])
             built.append(die.to_dict())
         ent.data["dice"] = built
-        ent.data["proficiency"] = proficiency_from_dice(built)
+        tuned = self._rules()
+        ent.data["proficiency"] = proficiency_from_dice(
+            built, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
         ent.data["dice_chosen"] = True
         ent.data["pool"] = {}
         self.record_event("dice_forged", {"actor": ent.id, "dice": built,
@@ -1091,7 +1683,9 @@ class Engine:
         ent = self._resolve(actor)
         if not ent.data.get("dice"):
             raise EngineError(f"{actor!r} has no dice to keep")
-        ent.data["proficiency"] = proficiency_from_dice(ent.data["dice"])
+        tuned = self._rules()
+        ent.data["proficiency"] = proficiency_from_dice(
+            ent.data["dice"], cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
         ent.data["dice_chosen"] = True
         self.record_event("dice_kept", {"actor": ent.id})
         self._results.append({"kind": "dice_kept", "actor": actor})
@@ -1122,9 +1716,93 @@ class Engine:
         return self._find_item(self._resolve(who), item) is not None
 
     # -- world / narrative --
-    def set_location(self, location: str) -> None:
-        self.campaign.current_location = location
-        self.record_event("move", {"to": location})
+    @staticmethod
+    def _norm_place(s: str) -> str:
+        """Normalize a place reference: case/punctuation/article-insensitive.
+
+        ``town-square``, ``the-town-square``, and ``The Town Square`` all become
+        ``town-square``. Lets a model (or a player) name a place loosely without
+        the move being refused on formatting alone.
+        """
+        words = re.split(r"[^a-z0-9]+", str(s or "").lower())
+        words = [w for w in words if w and w not in ("the", "a", "an")]
+        return "-".join(words)
+
+    def _location_entity(self, key: str) -> "Entity | None":
+        key = str(key or "").strip()
+        if not key:
+            return None
+        ent = self.campaign.entities.get(key)
+        if ent is not None and ent.kind == "location":
+            return ent
+        low = key.lower()
+        locations = [e for e in self.campaign.entities.values() if e.kind == "location"]
+        for e in locations:
+            if e.id.lower() == low or e.name.lower() == low:
+                return e
+        # Loose reference: normalize case / punctuation / leading article.
+        nk = self._norm_place(key)
+        if nk:
+            for e in locations:
+                if nk in (self._norm_place(e.id), self._norm_place(e.name)):
+                    return e
+        # Word subset: every significant word of the reference sits inside one
+        # place (or the place's words sit inside the reference). Only accept it
+        # when exactly one place qualifies, so an ambiguous "hall" never guesses.
+        kw = [w for w in re.split(r"[^a-z0-9]+", key.lower())
+              if w and w not in ("the", "a", "an")]
+        if kw:
+            kset = set(kw)
+            cands = []
+            for e in locations:
+                hay = {w for w in re.split(r"[^a-z0-9]+", (e.id + " " + e.name).lower())
+                       if w and w not in ("the", "a", "an")}
+                if hay and (kset <= hay or hay <= kset):
+                    cands.append(e)
+            if len(cands) == 1:
+                return cands[0]
+        return None
+
+    def set_location(self, location: str) -> str:
+        """Move the party, but only through a door the graph actually has.
+
+        Returns the canonical location id. A rejected move leaves the world
+        unchanged — the engine is the source of truth for movement, not the model.
+        """
+        dest = self._location_entity(location)
+        if dest is None:
+            raise EngineError(f"there is no place called {location!r}")
+        current = self.campaign.current_location
+        if dest.id == current:
+            return dest.id
+        pc = next((e for e in self.campaign.entities.values() if e.kind == "pc"), None)
+        if pc is not None and pc.data.get("pending_attack"):
+            raise EngineError("a blow is still coming; resolve it before you move")
+        if current:
+            here = self.campaign.entities.get(current)
+            exits = list((here.data.get("exits") if here is not None else None) or [])
+            if dest.id not in exits:
+                if not exits:
+                    raise EngineError("there is no way out of here")
+                names = ", ".join(
+                    self.campaign.entities[e].name for e in exits
+                    if e in self.campaign.entities
+                )
+                raise EngineError(
+                    f"you cannot reach {dest.name} from here; the ways out are {names}"
+                )
+        self.campaign.current_location = dest.id
+        self.record_event("move", {"from": current, "to": dest.id})
+        # Standing in a place reveals what is openly beside you — free, no dice
+        # (D-018). A lit room also heals its flat Sanity on entry, once per entry.
+        if pc is not None:
+            seen = self._reveal_adjacent(pc, dest.id)
+            healed = self._lit_entry_heal(pc, dest.id)
+            if healed:
+                self.record_event("lit_heal", {"actor": pc.id, "location": dest.id,
+                                               "amount": healed})
+            self.record_event("arrive", {"actor": pc.id, "location": dest.id, **seen})
+        return dest.id
 
     def set_objective(self, name: str, status: str, **meta) -> None:
         self.campaign.objectives[name] = {"status": status, **meta}

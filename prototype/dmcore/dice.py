@@ -162,7 +162,7 @@ def attribute_points(dice) -> dict:
     return totals
 
 
-def proficiency_from_points(totals: dict) -> dict:
+def proficiency_from_points(totals: dict, *, cap: int | None = None, divisor: int | None = None) -> dict:
     """Proficiency is derived from the stats, not authored beside them.
 
     ``min(PROF_CAP, points // 2)`` for each attribute, in :data:`ATTRIBUTES`
@@ -171,15 +171,17 @@ def proficiency_from_points(totals: dict) -> dict:
     out = {}
     keys = list(ATTRIBUTES) + [k for k in totals if k not in ATTRIBUTES]
     for attr in keys:
-        prof = min(PROF_CAP, int(totals.get(attr, 0) or 0) // 2)
+        limit = PROF_CAP if cap is None else int(cap)
+        step = 2 if divisor is None else max(1, int(divisor))
+        prof = min(limit, int(totals.get(attr, 0) or 0) // step)
         if prof:
             out[attr] = prof
     return out
 
 
-def proficiency_from_dice(dice) -> dict:
+def proficiency_from_dice(dice, *, cap: int | None = None, divisor: int | None = None) -> dict:
     """The proficiency table implied by a character's faces."""
-    return proficiency_from_points(attribute_points(dice))
+    return proficiency_from_points(attribute_points(dice), cap=cap, divisor=divisor)
 
 
 def validate_character_dice(dice_spec) -> list[str]:

@@ -1,272 +1,546 @@
-# The Dock — a thin dicebound port of Nightmare: Dicebound's sample map.
-#
-# ruleset: dicebound (decision D-013). Nightmare's *content* (the Dock, its objects,
-# its NPCs, its narrative, its objectives) runs on an Escape-the-Dark-Castle-style
-# *economy*: a player's power is a pool of attribute-dice (Brawn / Finesse / Vision /
-# Resolve), rolled fresh each round; card abilities are played by *spending* that pool.
-# Sanity is a mind-health track beside HP, not a die face (D-016).
-#
-# This file is a *slice*, not a full map: it exists to exercise the economy end to end
-# (roll_round -> use_ability -> a rejected play leaves state unchanged) with Nightmare's
-# flavour. The unfinished Nightmare dice-pool is NOT ported; only its content is reused.
-
-id: nightmare-dock
-title: The Dock — Nightmare (dicebound)
+# Written by the scenario editor.
+id: minster-requiem
+title: The Bell's Red Requiem (dicebound)
 ruleset: dicebound
-
-description: >
-  The island of St. Alder's Reach, and its fog-bound dock. A spectral mist veils the
-  weathered planks; a barrel bears a cryptic symbol, and a crate reeks of rot. Somewhere
-  here the missing man, Jamerson, met his end. (Victorian horror — content from Nightmare:
-  Dicebound's "The Dock"; mechanics swapped for the dicebound economy, D-013.)
-
+description: |
+  Minster-on-Sea, and its slipway drowned in red fog. A town abandoned by its own people; a barrel marked with a sigil no one will name; a bell in the abbey tower that has not rung since Inspector Jamerson went missing. (Horror content; mechanics are the dicebound economy, D-013.)
 starting_location: the-dock
-
-setup: >
-  The hull knocks the pilings and the captain kills the lamp. Fog sits on the dock
-  so thick the far end of it is gone. He has not stepped off. One hand stays on the
-  tiller. He will not look at the island. Your hands are empty. You can hear water,
-  and, farther in, something you cannot place. Jamerson's letter is why you came.
-  The captain is why you are not alone yet.
-
-# --- the people ----------------------------------------------------------
+setup: |
+  The hull knocks the pilings and the skiffman kills the lamp. Fog sits on the slipway so thick the far end is gone. He has not stepped off. One hand stays on the tiller; the other rests on a blade at his hip. Above the town the abbey bell hangs silent, and the mist moves against the wind. Jamerson's letter is why you came. The skiffman is why you are not alone yet.
 npcs:
-  - id: the-captain
-    name: The Captain
-    personality: "anxious, superstitious, a man apart from his own people"
-    motivations: "keep the voyage's truth to himself; get off the island"
-    knowledge:
-      - "the island's inhabitants are not what they seem"
-      - "the fog is not natural"
-    relationships:
-      - "captained the vessel that carried the investigator in"
-    # The captain's anxious story may be true — a thread the DM can pull.
-    reacts_to: symbol-deciphered
-    lines:
-      plea_dc: 12
-      ask: >
-        He will not meet your eye. "The fog is not weather. I brought you in,
-        and I will not stay to see what it is hiding. Get back in the boat."
-      plea_success: >
-        He nods once, already casting off. The dock shrinks into the mist.
-        You never see what was waiting in it.
-      plea_fail: >
-        He shakes his head and pushes off without you. The fog closes over
-        the gap he left, and something in it moves.
-      stay: >
-        You tell him to go. He does not argue. When the boat is gone the dock
-        is quieter — and then it is not.
-
-# --- the world -----------------------------------------------------------
+- id: the-captain
+  name: The Skiffman
+  personality: anxious, superstitious, a man apart from his own craft
+  motivations: keep what he saw in the red water to himself; get off Minster-on-Sea
+  knowledge:
+  - the town's people are not what they seem
+  - the red fog is not weather
+  - the bell has not rung since the inspector went missing
+  relationships:
+  - ferried the investigator in
+  - owes the harbormaster a debt he cannot name
+  reacts_to:
+  - sigil-true
+  location: the-dock
+  lines:
+    plea_dc: 12
+    ask: |
+      He will not meet your eye. "The fog is not weather. I brought you in, and I will not stay to see what it is hiding. Get back in the skiff."
+    plea_success: |
+      He nods once, already casting off. The slipway shrinks into the red mist. You never see what was waiting in it.
+    plea_fail: |
+      He shakes his head and pushes off without you. The fog closes over the gap he left, and something in it moves.
+    stay: |
+      You tell him to go. He does not argue. When the skiff is gone the dock is quieter — and then it is not.
+- id: the-inn-keeper
+  name: The Innkeeper
+  personality: tight-fisted, listening to everything that comes in through the door
+  motivations: keep the inn shut and the stories shut with it
+  knowledge:
+  - the town has not gone quiet; it has gone away
+  - the red fog came in from the water first
+  relationships:
+  - served the inspector every night of the week he vanished
+  location: the-inn
+- id: the-abbey-minister
+  name: The Abbey Minister
+  personality: pious to the edge of breaking, convinced the bell is a mercy
+  motivations: keep the thing in the bell sealed; keep the ringing from ending
+  knowledge:
+  - he sealed the thing in the bell himself
+  - the seal is written in red, and red is not holy here
+  relationships:
+  - answered Inspector Jamerson's summons, and was not believed
+  reacts_to:
+  - sigil-true
+  location: minster-abbey
+- id: the-warehouse-night-watchman
+  name: The Night Watchman
+  personality: hard, half-afraid, proud of a job that is no longer a job
+  motivations: keep the tunnels quiet; never be in the tunnels at dusk
+  knowledge:
+  - the tunnels ran smuggled goods out for years
+  - last week's cargo never left the racks
+  relationships:
+  - took orders from a harbormaster who is no longer on the pay list
+  location: the-warehouse
+- id: the-curio-shop-keeper
+  name: The Curio Seller
+  personality: amused, selling everything, keeping nothing
+  motivations: move cursed goods off her hands before the fog takes them back
+  knowledge:
+  - what the red things in the water were hauling up
+  - the bell's tongue was a gift, not a theft
+  relationships:
+  - traded with the cult that built the seal
+  location: the-town-square
 locations:
-  - id: the-dock
-    name: The Dock
-    description: "Weathered planks under a thick fog. Vision checks are hindered."
-    exits: [the-causeway]
-    # A look reveals places, not a pile of tools. One thing is actually in the
-    # open. The rest stay where they are until the player looks at that place.
-    features:
-      - id: post
-        name: Lantern post
-        text: "A post at the near end. A lantern is still burning on it."
-        words: [post, lantern]
-      - id: barrel
-        name: Marked barrel
-        text: "A barrel. Something is cut into the wood, too far to read."
-        words: [barrel]
-      - id: crate
-        name: Crate
-        text: "A crate shoved against the pilings."
-        words: [crate]
-      - id: boat
-        name: The boat
-        text: "The captain's boat, still knocking the pilings."
-        words: [boat]
-    # The environment shifts the situational gate: the fog raises any check that
-    # looks at the ability 'Vision' (a Perception gate) by 2. A check looks up its
-    # tag first, then its ability, so one table bends many different checks.
-    modifies:
-      Vision: 2
-
-  - id: the-causeway
-    name: The Causeway
-    description: "A stone causeway leading up to the island's centre, through the mist."
-    exits: [the-dock]
-
-# --- the cards (items are cards; abilities are played by spending dice) ---
+- id: the-dock
+  name: The Slipway
+  description: Weathered planks under red fog, the hull knocking the pilings. Vision checks
+    are hindered.
+  exits:
+  - the-causeway
+  features:
+  - id: barrel
+    name: Red-marked Barrel
+    text: A barrel set on the planks. A sigil is cut into the wood, too close to read.
+    words:
+    - barrel
+    - sigil
+    - mark
+  - id: crate
+    name: Salt-crust Crate
+    text: A crate shoved against the pilings, salted stiff.
+    words:
+    - crate
+    - box
+    hidden: true
+  - id: boat
+    name: The Skiff
+    text: The skiffman's skiff, still knocking the pilings.
+    words:
+    - boat
+    - skiff
+    - hull
+  - id: tide-stairs
+    name: The Tide-Stairs
+    text: Stone steps down into the red water, visible only when the fog thins.
+    words:
+    - stairs
+    - steps
+    - water
+    hidden: true
+  environment: fog
+  doors: []
+- id: the-causeway
+  name: The Causeway
+  description: A stone causeway up to the town, through the red mist.
+  exits:
+  - the-dock
+  - the-town-square
+  features:
+  - id: arch
+    name: Broken Arch
+    text: The old arch over the causeway. Something has chewed the keystone.
+    words:
+    - arch
+    - gate
+  environment: fog
+  doors: []
+- id: the-town-square
+  name: The Town Square
+  description: A cobbled square in the middle of the town, fog-shrouded, silent except for
+    the water.
+  exits:
+  - the-causeway
+  - minster-abbey
+  - the-inn
+  - the-warehouse
+  features:
+  - id: bell
+    name: The Bell
+    text: Across the square, in the abbey tower, the great bell hangs perfectly still.
+    words:
+    - bell
+    - tower
+  - id: stall
+    name: The Curio Stall
+    text: A stall with its wares still displayed, unattended.
+    words:
+    - stall
+    - shop
+    - market
+  - id: place
+    name: The Drowned Well
+    text: A well of black water, ringed with the same red wax as the shrine in the crypt.
+    words:
+    - well
+    - water
+    - ring
+  environment: fog
+  doors: []
+- id: minster-abbey
+  name: Minster Abbey
+  description: Gothic spires and decaying stone; the nave smells of cold stone and wax.
+  exits:
+  - the-town-square
+  - the-crypt
+  features:
+  - id: belfry
+    name: The Belfry Door
+    text: A heavy door beneath the tower, locked from the far side.
+    words:
+    - belfry
+    - door
+  - id: altar
+    name: The Altar
+    text: The altar is bare except for a ring of red wax.
+    words:
+    - altar
+    - shrine
+  environment: darkness
+  doors: []
+- id: the-inn
+  name: The Harbour Inn
+  description: Weathered interior, tables set for a night that never came.
+  exits:
+  - the-town-square
+  features:
+  - id: bar
+    name: The Bar
+    text: The bar, swept and dry. A single glass stands rinsed, waiting.
+    words:
+    - bar
+    - counter
+  environment: lit
+  doors: []
+- id: the-warehouse
+  name: The Warehouse
+  description: Rusted racks and strange cargo markings on crates that no port will claim.
+  exits:
+  - the-town-square
+  - the-smugglers-tunnels
+  features:
+  - id: tunnel-mouth
+    name: The Tunnel Mouth
+    text: A bricked wall at the back. The bricks are new, and moved recently.
+    words:
+    - tunnel
+    - bricks
+    - wall
+    hidden: true
+  environment: dim
+  doors: []
+- id: the-crypt
+  name: The Crypt
+  description: Damp stone beneath the abbey. Two coffins, one open.
+  exits:
+  - minster-abbey
+  features:
+  - id: coffin
+    name: The Open Coffin
+    text: Inspector Jamerson, in his coat, as if asleep.
+    words:
+    - coffin
+    - body
+    - inspector
+  - id: shrine
+    name: The Red Shrine
+    text: A small shrine of wax and rope, newer than the stone around it.
+    words:
+    - shrine
+  environment: darkness
+  doors: []
+- id: the-smugglers-tunnels
+  name: The Smuggler's Tunnels
+  description: Narrow, winding passages under the town; the smell of the sea in every bend.
+  exits:
+  - the-warehouse
+  features:
+  - id: nook
+    name: The Drowned Nook
+    text: A dry nook where the water line stops. Something has been kept here, wrapped in
+      oilcloth.
+    words:
+    - nook
+    - alcove
+  environment: darkness
+  doors: []
 items:
-  # The user's exact example: a knife whose two abilities cost different dice.
-  - id: knife
-    name: Bone Knife
-    kind: weapon
-    at: the-dock
-    feature: boat
-    tucked: true
-    found: "Wedged in the boat's thwart."
-    effect: null
-    abilities:
-      - name: quick_slash
-        cost: {Finesse: 1}
-        effect: {damage: 2}
-      - name: hard_stab
-        # The strong strike, now *gated*: combine two attributes, but a Finesse check
-        # (tag 'cut') must resolve first — and the target's resistances bend the DC.
-        # A near-miss (partial band 2) still scratches for 2; a clean hit does 4.
-        cost: {Finesse: 1, Brawn: 1}   # combines two attributes on one action
-        check:
-          ability: Finesse
-          dc: 14
-          tag: cut
-          partial: 2
-        effect: {damage: 4}
-        partial_effect: {damage: 2}
-
-  - id: crowbar
-    name: Iron Crowbar
-    kind: tool
-    at: the-dock
-    feature: crate
-    tucked: true
-    found: "Lying where the crate meets the planks."
-    effect: null
-    abilities:
-      - name: pry
-        # Opening the barrel: the Dock's "Force Open (Brawn)" as a card ability.
-        cost: {Brawn: 1}
-        effect:
-          grant: [coins]
-          journal: "Cargo Dispatch Letter — 'Shipment dispatched as pledged; encounters with interlopers on the island have been resolved. Signed, P.D.'"
-
-  - id: lantern
-    name: Fog Lantern
-    kind: clue
-    at: the-dock
-    feature: post
-    tucked: false
-    found: "Still burning on the post. The only thing within reach."
-    effect: null
-    abilities:
-      - name: decipher
-        # The Dock's "Decipher (Intelligence)" as a Vision gate: spend 1 Vision, then a
-        # situational d20 decides success / partial / fail. In the foggy Dock the
-        # environment raises the DC by 2 (Vision -> perception); the near-miss 'partial'
-        # band (3) is a "you only glimpse it" tier.
-        cost: {Vision: 1}
-        check:
-          ability: Vision
-          dc: 12
-          tag: perception
-          partial: 3
-        effect:
-          sanity: 1
-          journal: "Cultist Symbol — the barrel's mark matches the emblem etched on a London Underground foreman a fortnight ago."
-        partial_effect:
-          journal: "You glimpse a shape in the mark — almost a sigil, but the fog blurs it."
-        fail_effect:
-          sanity: -1
-
-  - id: coins
-    name: Coins of Fate
-    kind: collectable
-    effect: null
-
-# --- defence reactions (used when an enemy attack is pending) ------------
-# When the player strikes a living enemy, the enemy's d20 is rolled and shown,
-# then the player may spend leftover attribute-dice from this round to raise
-# their AC before the blow lands. Each reaction is once per attack; the pool is
-# the real limit. Defence is +AC against that one attack.
+- id: knife
+  name: Fisher's Knife
+  kind: weapon
+  at: the-dock
+  feature: boat
+  tucked: true
+  found: Wedged in the skiff's thwart.
+  effect: null
+  abilities:
+  - name: quick_slash
+    cost:
+      Finesse: 1
+    effect:
+      damage: 2
+  - name: hard_stab
+    cost:
+      Finesse: 1
+      Brawn: 1
+    check:
+      ability: Finesse
+      dc: 14
+      tag: cut
+      partial: 2
+    effect:
+      damage: 4
+    partial_effect:
+      damage: 2
+- id: crowbar
+  name: Iron Wedge
+  kind: tool
+  at: the-dock
+  feature: crate
+  tucked: true
+  found: Lying where the crate meets the planks.
+  effect: null
+  abilities:
+  - name: pry
+    cost:
+      Brawn: 1
+    effect:
+      grant:
+      - coins
+      journal: Harbour Log — 'The red thing in the water took the last of the seal-wax. The
+        bell must not ring before the inspector returns. Signed, the harbormaster.'
+- id: lantern
+  name: Dock Lantern
+  kind: clue
+  at: the-dock
+  feature: barrel
+  tucked: false
+  found: Still burning, set on the barrel. The only thing within reach.
+  light: 2
+  effect: null
+  abilities:
+  - name: decipher
+    cost:
+      Vision: 1
+    check:
+      ability: Vision
+      dc: 12
+      tag: perception
+      partial: 3
+    effect:
+      sanity: 1
+      learn:
+      - sigil-true
+      journal: Red Sigil — the barrel's mark matches the seal in the abbey belfry; the same
+        red as the fog.
+    partial_effect:
+      journal: You glimpse a shape in the mark — almost a sigil, but the red fog blurs it.
+    fail_effect:
+      sanity: -1
+- id: candle
+  name: Stub of Candle
+  kind: tool
+  at: the-inn
+  feature: bar
+  tucked: false
+  found: A stub of candle, still warm, beside the rinsed glass.
+  light: 1
+  effect: null
+- id: coins
+  name: Wage-Coin
+  kind: collectable
+  effect: null
+- id: jamersons-letter
+  name: Jamerson's Letter
+  kind: document
+  at: the-dock
+  feature: barrel
+  tucked: true
+  found: Folded in the barrel, under the seal-wax.
+  effect: null
+- id: jamersons-journal
+  name: Jamerson's Journal
+  kind: document
+  at: the-crypt
+  feature: coffin
+  tucked: true
+  found: Tucked under the inspector's collar.
+  effect: null
+- id: torch
+  name: Tallow Torch
+  kind: tool
+  at: the-dock
+  feature: crate
+  tucked: true
+  found: In the crate, unlit.
+  effect: null
+- id: bottle
+  name: Rinsed Bottle
+  kind: improvised
+  at: the-inn
+  feature: bar
+  improvised: true
+  uses: 1
+  found: A rinsed bottle, empty and ready to break.
+  effect: null
+  abilities:
+  - name: hurl_bottle
+    cost:
+      Finesse: 1
+    check:
+      ability: Finesse
+      dc: 12
+      tag: throw
+      partial: 2
+    effect:
+      damage: 2
+    partial_effect:
+      damage: 1
+- id: chair
+  name: Rush-seat Chair
+  kind: improvised
+  at: the-inn
+  feature: bar
+  improvised: true
+  uses: 1
+  found: A rush-seat chair, lighter than it looks.
+  effect: null
+  abilities:
+  - name: swing_chair
+    cost:
+      Brawn: 1
+    check:
+      ability: Brawn
+      dc: 13
+      tag: smash
+      partial: 2
+    effect:
+      damage: 3
+    partial_effect:
+      damage: 1
+- id: plank
+  name: Loose Plank
+  kind: improvised
+  at: the-warehouse
+  improvised: true
+  uses: 1
+  found: A loose plank leaning against the racks.
+  effect: null
+  abilities:
+  - name: swing_plank
+    cost:
+      Brawn: 1
+    check:
+      ability: Brawn
+      dc: 12
+      tag: smash
+      partial: 2
+    effect:
+      damage: 2
+    partial_effect:
+      damage: 1
+- id: cursed-artifact
+  name: The Red Idol
+  kind: relic
+  at: the-smugglers-tunnels
+  feature: nook
+  tucked: true
+  found: Wrapped in oilcloth in the drowned nook.
+  effect:
+    sanity: -1
+  abilities:
+  - name: invoke
+    cost:
+      Resolve: 1
+    check:
+      ability: Resolve
+      dc: 14
+      tag: will
+      partial: 2
+    effect:
+      sanity: -2
+      journal: The idol answers. Something in the fog turns to look.
+    partial_effect:
+      sanity: -1
+    fail_effect:
+      sanity: -2
 reactions:
-  - id: block
-    name: Block
-    cost: {Brawn: 1}
-    defence: 2
-    text: "Set your shoulder and take the blow on muscle."
-  - id: dodge
-    name: Dodge
-    cost: {Finesse: 1}
-    defence: 2
-    text: "Twist out of the line of the strike."
-  - id: cover
-    name: Use cover
-    cost: {Vision: 1}
-    defence: 2
-    text: "Read the ground and put the barrel between you and the blow."
-
-# --- the party (a single investigator, two customisable dice) ------------
+- id: block
+  name: Block
+  cost:
+    Brawn: 1
+  defence: 2
+  text: Set your shoulder and take the blow on muscle.
+- id: dodge
+  name: Dodge
+  cost:
+    Finesse: 1
+  defence: 2
+  text: Twist out of the line of the strike.
+- id: cover
+  name: Use cover
+  cost:
+    Vision: 1
+  defence: 2
+  text: Read the ground and put the barrel between you and the blow.
 party:
-  - id: pc
-    name: The Investigator
-    hp: 8
-    ac: 10
-    sanity: 3
-    # Example dice, kept only if the player skips character creation. The phone
-    # starts at the forge. Ten points across both dice; those totals are the stats.
-    # Proficiency is derived (min(3, points // 2)): Brawn 5 → +2, Finesse 2 → +1,
-    # Vision 2 → +1, Resolve 1 → +0. Hands start empty — the knife, crowbar, and
-    # lantern are on the dock.
-    dice:
-      - id: iron
-        faces:
-          - {Brawn: 3}         # value 1
-          - {Brawn: 2}
-          - {Finesse: 1}
-          - {Vision: 1}        # value 4
-          - blank
-          - {Resolve: 1}
-      - id: glass
-        faces:
-          - {Finesse: 1}       # value 1
-          - {Vision: 1}        # value 2
-          - blank
-          - blank
-          - blank              # value 5
-          - blank
-
-# --- encounters ----------------------------------------------------------
+- id: pc
+  name: Charles Mayhew
+  hp: 15
+  ac: 10
+  sanity: 10
+  dice:
+  - id: iron
+    faces:
+    - Brawn: 3
+    - Brawn: 2
+    - Finesse: 1
+    - Vision: 1
+    - blank
+    - Resolve: 1
+  - id: glass
+    faces:
+    - Finesse: 1
+    - Vision: 1
+    - blank
+    - blank
+    - blank
+    - blank
 encounters:
-  - id: night-marauder
-    name: The Night Marauder
-    trigger: "the fog thickens; something stirs on the dock"
-    location: the-dock
-    enemies:
-      - name: Night Marauder
-        hp: 6
-        ac: 8
-        to_hit: 0
-        damage: 1d4
-        # The target shifts the situational gate: the Marauder resists 'cut', so a
-        # cut-tagged attack (the knife's hard_stab) faces a higher DC against it.
-        # Resist is +DC (harder to affect); vulnerability would be a negative shift.
-        resist:
-          cut: 1
-    note: >
-      A cultist stalker. A target for the knife's damage abilities. In Nightmare's Dock
-      this is the "Fisher/Dock Worker" reworked hostile — a thin stand-in so the damage
-      effects have something to land on.
-    reward:
-      - "the marauder is put down"
-
-# --- objectives ----------------------------------------------------------
+- id: red-procession
+  name: The Red Procession
+  trigger: the fog in the square parts like a curtain
+  location: the-town-square
+  enemies:
+  - name: Red Townsman
+    hp: 6
+    ac: 8
+    to_hit: 0
+    damage: 1d4
+    resist:
+      cut: 1
+  note: |
+    A corrupted townsfolk, walking the fog in a slow procession. A target for the knife's damage abilities — the red thing the skiffman would not name.
+  reward:
+  - the procession is put down
+- id: bell-horror
+  name: The Bell That Hungers
+  trigger: the bell tolls on its own
+  location: minster-abbey
+  enemies:
+  - name: The Bell-Horror
+    hp: 12
+    ac: 9
+    to_hit: 1
+    damage: 1d6
+    resist:
+      cut: 2
+  note: |
+    The sealed abomination behind the abbey bell. It does not walk; the bell does. The minister's seal is the only thing that holds it, and the red wax is thinning.
+  reward:
+  - the bell is broken or the seal is made whole
 objectives:
-  - name: Find Jamerson
-    description: "Discover what happened to the missing man"
-  - name: Read the symbol
-    description: "Decipher the mark on the barrel"
-    when: noticed
-
-# --- facts / knowledge / secrets ----------------------------------------
+- name: Find Jamerson
+  description: Discover what happened to the missing inspector
+- name: Read the sigil
+  description: Decipher the red mark on the barrel
+  when: noticed
 facts:
-  - id: dock-fog
-    kind: gm_secret
-    text: "The fog hides the length of the dock. The player does not know what is on it until they look."
-    known_by: []
-
-  - id: captain-uneasy
-    kind: world
-    text: "The captain's anxious account of the island may hold a kernel of truth."
-    known_by: [the-captain]
-
-  - id: symbol-true
-    kind: gm_secret
-    text: "The barrel's symbol is a cultist emblem, tied to a slaying in London."
-    known_by: []   # GM-only until deciphered
+- id: dock-fog
+  kind: gm_secret
+  text: The fog hides the length of the slipway. The player does not know what is on it until
+    they look.
+  known_by: []
+- id: skiffman-uneasy
+  kind: world
+  text: The skiffman's account of what he saw in the red water may hold a kernel of truth.
+  known_by:
+  - the-captain
+- id: sigil-true
+  kind: gm_secret
+  text: The red sigil is the seal of the thing in the abbey bell; the same red as the fog,
+    and thinner every day.
+  known_by: []
