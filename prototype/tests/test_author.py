@@ -65,3 +65,57 @@ class TestAuthor(unittest.TestCase):
         self.assertEqual(crate["pool"], ["crowbar"])
         self.assertTrue(next(i for i in again["items"] if i["id"] == "crowbar")["tucked"])
         self.assertFalse(next(i for i in again["items"] if i["id"] == "lantern")["tucked"])
+
+    def test_editor_layout_is_stripped_before_the_file_is_written(self):
+        doc = read_document(self.path)
+        dock = next(l for l in doc["locations"] if l["id"] == "the-dock")
+        dock["pos"] = {"x": 120, "y": 80}
+        dock["features"][0]["pos"] = {"x": 5, "y": 6}
+        dock["doors"] = [{"to": "the-causeway", "pos": {"x": 1, "y": 2}}]
+        saved = save_document(self.path, doc)
+        self.assertTrue(saved["ok"], saved.get("issues"))
+        raw = open(self.path, encoding="utf-8").read()
+        self.assertNotIn("pos:", raw)
+        again = read_document(self.path)
+        dock = next(l for l in again["locations"] if l["id"] == "the-dock")
+        self.assertNotIn("pos", dock)
+        self.assertNotIn("pos", dock["features"][0])
+        self.assertNotIn("pos", dock["doors"][0])
+
+    def test_dangling_references_are_warnings_not_refusals(self):
+        doc = read_document(self.path)
+        dock = next(l for l in doc["locations"] if l["id"] == "the-dock")
+        dock["exits"] = [*dock.get("exits", []), "the-nowhere"]
+        doc["items"][0]["at"] = "the-nowhere"
+        doc["facts"][0]["known_by"] = ["nobody"]
+        doc["npcs"][0]["reacts_to"] = ["no-such-secret"]
+        checked = check_document(doc)
+        self.assertTrue(checked["ok"], checked["issues"])
+        warnings = "\n".join(checked["warnings"])
+        self.assertIn("the-nowhere", warnings)
+        self.assertIn("nobody", warnings)
+        self.assertIn("no-such-secret", warnings)
+
+    def test_a_duplicate_place_id_is_called_out(self):
+        doc = read_document(self.path)
+        doc["locations"][1]["id"] = doc["locations"][0]["id"]
+        checked = check_document(doc)
+        self.assertTrue(any("duplicate place id" in w for w in checked["warnings"]),
+                        checked["warnings"])
+
+    def test_a_character_sheet_and_a_reaction_round_trip(self):
+        doc = read_document(self.path)
+        doc["party"][0]["name"] = "Ada Mayhew"
+        doc["party"][0]["hp"] = 18
+        doc["party"][0]["sanity"] = 7
+        block = next(r for r in doc["reactions"] if r["id"] == "block")
+        block["defence"] = 3
+        saved = save_document(self.path, doc)
+        self.assertTrue(saved["ok"], saved.get("issues"))
+        again = read_document(self.path)
+        self.assertEqual(again["party"][0]["name"], "Ada Mayhew")
+        self.assertEqual(again["party"][0]["hp"], 18)
+        self.assertEqual(again["party"][0]["sanity"], 7)
+        self.assertEqual(len(again["party"][0]["dice"]), 2)
+        block = next(r for r in again["reactions"] if r["id"] == "block")
+        self.assertEqual(block["defence"], 3)

@@ -1,8 +1,9 @@
 """Load, check, and save a scenario file for the editor.
 
 The editor may change the world the creator is building: the intro, places,
-things, people, secrets, aims, and threats. It does not rewrite the rules of
-the character — party dice and defence reactions stay as they are in the file.
+things, people, secrets, aims, and threats. It may also edit the ruleset, the
+default character sheets, and the defence reactions. An empty party is ignored,
+so a scenario-only save cannot wipe those sheets.
 
 A save with a hard problem (a missing start, a place nothing can reach) is
 refused and the file is left untouched. A warning is advice, and it still saves.
@@ -13,7 +14,7 @@ import os
 import shutil
 from typing import Any
 
-from .scenario import SUPPORTED_RULESETS, Scenario, load_scenario
+from .scenario import SUPPORTED_RULESETS, Scenario, _as_list, load_scenario
 
 try:
     import yaml  # type: ignore
@@ -39,6 +40,108 @@ def _split(issues: list[str]) -> tuple[list[str], list[str]]:
     for issue in issues:
         (warn if str(issue).startswith("warning:") else hard).append(issue)
     return hard, warn
+
+
+def _reference_notes(doc: dict) -> list[str]:
+    """Warn about ids that collide or references that point at nothing.
+
+    These are advice, not hard errors: a save still goes through. They exist so a
+    rename or a delete does not silently orphan the graph.
+    """
+    notes: list[str] = []
+    tables = {
+        "locations": "place", "items": "thing", "npcs": "person",
+        "facts": "secret", "encounters": "threat",
+    }
+    ids: dict[str, dict] = {}
+    for key, label in tables.items():
+        seen: set[str] = set()
+        ids[key] = {}
+        for row in doc.get(key) or []:
+            if not isinstance(row, dict):
+                continue
+            rid = row.get("id")
+            if not rid:
+                continue
+            if rid in seen:
+                notes.append(f"warning: duplicate {label} id {rid!r}")
+            seen.add(rid)
+            ids[key][rid] = row
+
+    locations = ids["locations"]
+    for loc in locations.values():
+        for to in loc.get("exits") or []:
+            if to not in locations:
+                notes.append(
+                    f"warning: {loc.get('name', loc.get('id'))} has an exit to {to!r}, "
+                    f"which is not a place"
+                )
+
+    for item in ids["items"].values():
+        at = item.get("at")
+        feature = item.get("feature")
+        if at and at not in locations:
+            notes.append(
+                f"warning: {item.get('name', item.get('id'))} is at {at!r}, "
+                f"which is not a place"
+            )
+        if at in locations and feature:
+            places = {f.get("id") for f in locations[at].get("features") or []
+                      if isinstance(f, dict)}
+            if feature not in places:
+                notes.append(
+                    f"warning: {item.get('name', item.get('id'))} is at place "
+                    f"{feature!r}, which is not on {locations[at].get('name', at)}"
+                )
+
+    for fact in ids["facts"].values():
+        for who in _as_list(fact.get("known_by")):
+            if who not in ids["npcs"]:
+                notes.append(
+                    f"warning: secret {fact.get('id')!r} is known by {who!r}, "
+                    f"which is not a person"
+                )
+
+    for npc in ids["npcs"].values():
+        for fid in _as_list(npc.get("reacts_to")):
+            if fid not in ids["facts"]:
+                notes.append(
+                    f"warning: {npc.get('name', npc.get('id'))} reacts to {fid!r}, "
+                    f"which is not a secret"
+                )
+    return notes
+
+
+def _strip_layout(doc: dict) -> dict:
+    """Drop the editor's on-screen positions before a file is written.
+
+    The board needs ``pos``/``pool_pos`` to lay nodes out, but they are not part of
+    the scenario. Keeping them out of the saved YAML stops the file accumulating
+    geometry every time it is edited.
+    """
+    cleaned = dict(doc)
+    editor_only = ("pos", "pool_pos", "_virtual", "_loc")
+
+    def clean(row):
+        if not isinstance(row, dict):
+            return row
+        row = dict(row)
+        for key in editor_only:
+            row.pop(key, None)
+        return row
+
+    for key in ("locations", "items", "npcs", "facts", "objectives", "encounters"):
+        rows = cleaned.get(key)
+        if isinstance(rows, list):
+            cleaned[key] = [clean(row) for row in rows]
+    for loc in cleaned.get("locations") or []:
+        if not isinstance(loc, dict):
+            continue
+        for key in ("features", "doors"):
+            rows = loc.get(key)
+            if isinstance(rows, list):
+                loc[key] = [clean(row) for row in rows]
+    return cleaned
 
 
 def design_notes(doc: dict) -> list[str]:
@@ -86,6 +189,7 @@ def design_notes(doc: dict) -> list[str]:
                 f"warning: {locname} has {len(names)} things in the open "
                 f"({', '.join(names)}). A successful look would put all of them within reach."
             )
+    notes.extend(_reference_notes(doc))
     return notes
 
 
@@ -111,7 +215,15 @@ def _merge(current: dict, posted: dict) -> dict:
             merged["ruleset"] = name or current.get("ruleset")
         else:
             merged["ruleset"] = name
-    return merged
+    # Character sheets and defence reactions have their own editor pages. A blank
+    # party is treated as "not editing sheets", so the scenario page cannot wipe them.
+    party = posted.get("party")
+    if isinstance(party, list) and party:
+        merged["party"] = party
+    reactions = posted.get("reactions")
+    if isinstance(reactions, list):
+        merged["reactions"] = reactions
+    return _strip_layout(merged)
 
 
 def _dump(doc: dict) -> str:
