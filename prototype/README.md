@@ -22,8 +22,9 @@ full game.
   change is validated and logged. A broken action raises and leaves the world
   unchanged.
 - **State** (`state.py`) is a persistent SQLite graph (entities / edges / facts /
-  roll_log / event_log). This is the "simple SQLite implementation" the concept
-  evaluates Mnestic against (open question O-012).
+  roll_log / event_log) — still the engine source of truth. A **Mnestic** mirror
+  (`mnestic_store.py`) dual-writes the graph for Datalog evidence packs and NPC
+  knowledge ceilings (D-002b / O-012).
 
 Because of this boundary, the system is *trustworthy*: a roll, a piece of
 damage, or an item hand-over is decided by code, not "remembered" by the model.
@@ -48,7 +49,7 @@ damage, or an item hand-over is decided by code, not "remembered" by the model.
 | `dmcore/cli.py` | Entry point: start / resume / validate / demo. |
 | `scenarios/nightmare_dicebound.yaml` | The dicebound scenario: the Dock, fog, the Marauder, gated/partial checks. |
 | `scenarios/ember_hollow.yaml` | The original demo scenario: a mystery, a combat, and a "give the guard the ring" transfer. |
-| `tests/` | 85 tests, fully deterministic. |
+| `tests/` | ~600 pytest cases, fully deterministic (no model). |
 
 The **action protocol is model-agnostic**: the model emits narration, and *if*
 it wants the engine to do something, a fenced ` ```json { "actions": [...] } ``` `

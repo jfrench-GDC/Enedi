@@ -14,11 +14,22 @@ venv/
 **/data/*.sqlite
 **/data/*.sqlite-wal
 **/data/*.sqlite-shm
+**/data/*.mnestic.db
+**/data/*.mnestic.db-*
+**/data/seats.json
 
 # Runtime transcripts and editor save-backups
 live-transcript.json
+**/data/live-transcript.json
 *.bak
 
 # OS / editor
 .DS_Store
 *.swp
+
+# Freesound OAuth fetch progress
+**/.oauth-fetched.json
+**/data/freesound_oauth.json
+
+# Local ClickUp / tooling dumps
+**/.clickup*.json

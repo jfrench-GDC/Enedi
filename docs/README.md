@@ -1,0 +1,28 @@
+# DungeonMaster docs
+
+Index of concept, decisions, experiments, and platform design notes.
+
+## Core
+
+| Doc | What it is |
+| --- | --- |
+| [concept.md](./concept.md) | Product concept and principles |
+| [experiment-a.md](./experiment-a.md) | Experiment A — listening / adaptation gate |
+| [decision-log.md](./decision-log.md) | Accepted, deferred, and reframed decisions |
+| [open-questions.md](./open-questions.md) | Unresolved questions (O-*) |
+| [engine-completeness.md](./engine-completeness.md) | Contract for runnable studied families (D-022) |
+| [player-panels.md](./player-panels.md) | Desk / RHSP player panel notes |
+
+## Design (platform)
+
+| Doc | What it is |
+| --- | --- |
+| [design-rules-kernels.md](./design-rules-kernels.md) | Composable rules kernels (TTS-without-Lua) |
+| [design-graph-memory.md](./design-graph-memory.md) | Mnestic dual-write graph memory |
+| [design-ai-authoring.md](./design-ai-authoring.md) | AI-supported scenario / rules patches |
+
+## Roadmap
+
+| Doc | What it is |
+| --- | --- |
+| [roadmap-platform.md](./roadmap-platform.md) | North star, workstreams, P0–P3, usability scripts |

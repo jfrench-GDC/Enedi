@@ -5,7 +5,7 @@ Architecture, commercial proposition, and model choices are **hypotheses to be v
 
 > **Where we are now:** the docs capture the concept and the first experiment; `prototype/` is a **thin,
 > runnable vertical slice** of the core — engine + authoritative state + a dicebound scenario + a text-out
-> AI DM, plus a **solo phone client** — **built and verified** (85 acceptance tests pass; the scripted demo,
+> AI DM, plus a **solo phone client** — **built and verified** (~600 pytest cases; the scripted demo,
 > the local Ollama AI-GM path, and the phone + PC loop all run end-to-end). Nothing here is committed to
 > delivery.
 
@@ -75,7 +75,7 @@ D-004.
 cd prototype
 pip install -r requirements.txt                       # PyYAML (optional; JSON works without it)
 
-python3 -m pytest -q                                  # 85 acceptance tests (deterministic, no model needed)
+python3 -m pytest -q                                  # ~600 tests (deterministic, no model needed)
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --validate   # check the scenario is play-ready
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --demo       # scripted end-to-end demo
 python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --manual     # run a session with a human as DM

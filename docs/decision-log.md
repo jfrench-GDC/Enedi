@@ -23,12 +23,24 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Links:** O-001, O-011, O-008
 
 ### D-002 — SQLite first; defer Mnestic to a post-workload spike
-- **Status:** accepted
+- **Status:** superseded (2026-12-01)
 - **Decision:** The prototype's world graph is a **SQLite** store (entities + edges + logs + a visibility field).
   **Mnestic** (the CozoDB fork) is **deferred to a spike *after* a real campaign workload exists.**
 - **Rationale:** A graph engine (Rust crate, unproven mobile bindings, MPL-2.0) is high surface area for a
   6–8 week discovery sprint. The concept itself says to "evaluate against a simple SQLite implementation";
   sequencing that evaluation *after* the workload is the cheaper way to evaluate.
+- **Superseded by:** D-002b (dual-write spike). Slipway play gave a real campaign workload; knowledge-boundary
+  freestyle showed prompt-only ceilings are insufficient.
+- **Links:** O-012
+
+### D-002b — Mnestic dual-write for evidence and knowledge ceilings
+- **Status:** accepted (2026-12-01)
+- **Decision:** Keep **SQLite `StateStore` as the engine source of truth**. Dual-write the campaign graph into
+  **Mnestic** on every save. GM evidence packs and NPC “may say” ceilings read from Mnestic Datalog when the
+  mirror is live; the Python walk remains the fallback and the parity oracle. Full store cutover stays deferred
+  until parity stays green and mobile/O-012 checks land.
+- **Rationale:** Concept already named Mnestic for graph recall and knowledge/visibility. Dual-write proves
+  retrieval without moving rolls, HP, or inventory off SQLite.
 - **Links:** O-012
 
 ### D-003 — Gate the programme on Experiment A
@@ -209,6 +221,19 @@ see `docs/open-questions.md` O-007 for the staffing question.
   privacy.
 - **Links:** D-010 (commit button), D-013 (dicebound), O-014 (remote play), O-017/O-018/O-019
 
+### D-014b — Multi-seat phones via QR join (LAN + WWW)
+- **Status:** accepted (2026-12-02)
+- **Decision:** Scenario ``party`` defines claimable seats. The host shows one **QR / join URL**
+  (`/join?k=<table-token>`). Each phone claims an **open** seat; claim cookies
+  (`dm_token` + `dm_seat` + `dm_claim`) bind that browser. Taken seats cannot be stolen; only the
+  GM frees a seat. Player state is scoped to the seated PC (private hand / sheet / journal);
+  scene narration stays shared. ``engine.view(who)`` hides other PCs' inventories. Solo tables
+  auto-claim the single party seat. WWW invites use ``--public-url`` (Secure cookies on HTTPS);
+  without it, LAN IPs are printed as before.
+- **Addresses:** multi-phone gap deferred in D-014; seat auth portion of O-014.
+- **Still deferred:** turn locks, streamed narration, OAuth/accounts, automatic tunnels.
+- **Links:** D-014, O-014
+
 ### D-015 — The enemy answers, and the phone can spend dice to meet it
 - **Status:** accepted (built, previously unlogged)
 - **Decision:** A card ability that damages a living enemy stages **one** counterattack as a pending blow. The enemy's d20 is rolled and shown immediately; damage is rolled only when the player resolves it. Until then the player may spend leftover pool on Block, Dodge, or cover, each raising AC against that one blow. A killing blow provokes nothing.
@@ -258,10 +283,54 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Links:** D-016, D-018; `prototype/tests/test_dicebound.py` (`TestVitals`)
 
 ### D-021 — A ruleset is a book, and saving one does not make an engine
-- **Status:** accepted (2026-12-01; built)
-- **Decision:** The rules editor shows a ruleset as a book of eight chapters: Sheet, Resolution, Reading, Price, Turn, Other clocks, Growth, Scene. A chapter a game does not use is absent. A page holds entries of eight kinds: rule, resolution (with a shape, such as roll over or spend then roll), stats, track, clock, card (with plays, each a cost and an effect, and a cure when it is an ailment), table (rows with a band, a result, and, for ailments, where it lands and its cure), and a bound entry whose numbers the engine reads. A ruleset can hold several resolutions. New starts from a name and one of seventeen families (the fourteen studied, Dicebound, plain d20, blank); the family fills the book. A family this project has no model for gets the sheet `written` and no numbers. For a built-in ruleset, an entry the engine runs is fixed and stored by reference; everything else is the author's text. `engine` stays true only for ids in `PROFILES`. Dicebound's Physical and Sanity omen tables are in its book as written tables. The engine does not roll them.
+- **Status:** superseded (2026-12-02) by D-022 for engine coverage; the book editor shape stands
+- **Decision:** The rules editor shows a ruleset as a book of eight chapters: Sheet, Resolution, Reading, Price, Turn, Other clocks, Growth, Scene. A chapter a game does not use is absent. A page holds entries of eight kinds: rule, resolution (with a shape, such as roll over or spend then roll), stats, track, clock, card (with plays, each a cost and an effect, and a cure when it is an ailment), table (rows with a band, a result, and, for ailments, where it lands and its cure), and a bound entry whose numbers the engine reads. A ruleset can hold several resolutions. New starts from a name and one of seventeen families (the fourteen studied, Dicebound, plain d20, blank); the family fills the book. For a built-in ruleset, an entry the engine runs is fixed and stored by reference; everything else is the author's text. `engine` is true for ids in `PROFILES`. Dicebound's Physical and Sanity omen tables are in its book as written tables. The engine does not roll them.
 - **Open:** the Physical omen bands overlap at 16 as first described ("16–20 no effect", "1–16 effects"). The book has 16–20 as no effect and leaves the other bands blank.
-- **Links:** D-013, D-019; `dmcore/book.py`, `dmcore/systems.py`, `dmcore/web/rules.html`, `prototype/tests/test_book.py`
+- **Links:** D-013, D-019, D-022; `dmcore/book.py`, `dmcore/systems.py`, `dmcore/web/rules.html`, `prototype/tests/test_book.py`
+
+### D-022 — Every studied family is a full engine with its own RHSP
+- **Status:** accepted (2026-12-02; built)
+- **Decision:** The fourteen studied families plus Dicebound and Ember-Lite are runnable engines in `dmcore/engines` and entries in `systems.PROFILES`. A scenario may name any of them (`SUPPORTED_RULESETS` follows `PROFILES`). Each profile publishes a customized desk RHSP (`rail`: Play / You / Pack / Journal / Hands labels and Hands visibility) and a sheet model for the You panel. Resolution stays pure functions; `Engine.system_check` dispatches by family. Procedures follow the published dice math of each design (percentile levels, FitD position/effect, ORE width×height, Fate shifts, GURPS 3d6, etc.). Saving a *custom* overlay still does not invent a new engine — only ids in `PROFILES` run. Blank remains a book-only starting point. Rights for commercial packaging of named systems stay under O-006; this decision is about mechanical completeness inside the prototype.
+- **Links:** D-006, D-021, O-006; `dmcore/engines/`, `dmcore/systems.py`, `dmcore/engine.py`, `prototype/tests/test_engines.py`
+
+### D-023 — Narration voice lives on the ruleset; a scenario may overwrite it
+- **Status:** accepted (2026-12-02; built)
+- **Decision:** Each ruleset profile has an editable **voice** string (Rules editor rail). A scenario may set its own **voice**; when filled it **overwrites** the ruleset default for GM system prompts and consequence narration. Resolution order is scenario → ruleset → thin genre-agnostic default. Hardcoded gothic tone is not allowed to leak across rulesets; Dicebound ships a Victorian gothic default, Contextbound a cyberpunk/systems default. Editors show both the ruleset default and the scenario overwrite.
+- **Why:** Lattice play was narrated as fog/plague gothic because prompts assumed Nightmare/Dicebound register. Voice is author content, not engine math.
+- **Links:** D-013, D-021, D-022; `dmcore/gm.py` (`resolve_voice`), `dmcore/systems.py`, `dmcore/web/rules.html`, `dmcore/web/editor.html`
+
+### D-024 — Quorum is an AI-native protocol family; Contextbound stays a Fate skin
+- **Status:** accepted (2026-12-02; built)
+- **Decision:** **Quorum** is a new runnable family (`engines/quorum.py`): typed moves
+  (propose / challenge / cite / revise / retrieve / seal / pass), a machine-checkable
+  Ledger, a shared Frame digest, Attention spend, Drift, and engine-enforced win/lose.
+  Dice appear only on Retrieve. Roles (Composer / Critic / Scout) cheapen moves — they
+  are not Fate aspects. Showcase scenario is **Signal Accord**. **Contextbound** and
+  Lattice Handshake remain the Fate reskin; they are not deleted.
+- **Why:** AIs prefer checkable protocol and consensus hashes over soft 4dF theater.
+- **Links:** D-022, D-023; `dmcore/engines/quorum.py`, `scenarios/signal_accord.yaml`
+
+### D-025 — Composable kernels + graph memory expansion + AI authoring patches
+- **Status:** accepted (design), build phased (2026-12-02)
+- **Decision:** Platform direction is (1) **composable rules kernels** so overlays can
+  become runnable without Lua (roll / pool / spend / protocol / card-icon struggle;
+  Quorum as first protocol config migration), (2) **graph memory expansion** beyond
+  world evidence (play events, Quorum protocol nodes, speech utterances) with SQLite
+  still engine SoT, and (3) **AI authoring** as propose → validate → commit schema
+  patches into scenario/rules/kernel docs — not a second write path for the live GM.
+  Native `engines/*` modules remain until kernel parity. Build follows P0–P3 in the
+  design docs and [roadmap-platform.md](./roadmap-platform.md); P0 immediate slice is
+  graph-mirror Quorum events + speech hooks and Signal Accord desk smoke.
+- **Why:** D-021/D-022 leave custom overlays non-runnable; authors want CoC LCG–like
+  systems in the Rules editor; Quorum (D-024) showed protocol-as-engine; dual-write
+  (D-002b) needs events/speech for the AI GM; authoring assist must stay inside
+  published verbs.
+- **Open:** O-020 (interpreter vs native modules), O-021 (speech/event ontology),
+  O-022 (patch API), O-023 (card/LCG vocabulary).
+- **Links:** [design-rules-kernels.md](./design-rules-kernels.md),
+  [design-graph-memory.md](./design-graph-memory.md),
+  [design-ai-authoring.md](./design-ai-authoring.md),
+  [roadmap-platform.md](./roadmap-platform.md); O-020–O-023; D-002b, D-021, D-022, D-024
 
 ---
 
