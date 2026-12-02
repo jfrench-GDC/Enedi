@@ -69,10 +69,10 @@ class TestEngineUsesTheScenarioRuleset(unittest.TestCase):
         from dmcore.author import save_document
         import shutil
         import tempfile
+        from ._util import copy_scenario
         src = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
         folder = tempfile.mkdtemp()
-        path = os.path.join(folder, "dock.yaml")
-        shutil.copy(src, path)
+        path = copy_scenario(src, folder, "dock.yaml")
         current = __import__("dmcore.author", fromlist=["read_document"]).read_document(path)
         saved = save_document(path, {**current, "ruleset": "coc7"})
         self.assertTrue(saved["ok"], saved["issues"])

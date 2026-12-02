@@ -11,11 +11,13 @@ import copy
 import unittest
 
 from dmcore.dice import (Die, face_points, normalise_face, FACE_CAP,
-                         attribute_points, POINT_BUDGET)
+                         FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
+                         QUILP_SEED_POINTS, attribute_points, POINT_BUDGET)
 from dmcore.gate import Gate, modifier_for
-from dmcore.engine import (Engine, EngineError, ItemNotFoundError, AbilityNotFoundError,
-                          UnaffordableError, PendingAttackError, NoPendingAttackError,
-                          ReactionError, NotHereError, NotInHandError, HandNotReadyError)
+from dmcore.engine import (Engine, EngineError, ActorDownError, ItemNotFoundError,
+                          AbilityNotFoundError, UnaffordableError, PendingAttackError,
+                          NoPendingAttackError, ReactionError, NotHereError, NotInHandError,
+                          HandNotReadyError)
 from dmcore.scenario import load_scenario, member_dice, dice_attributes
 from ._util import make_campaign, FakeRoller, signature, BaseTest
 
@@ -25,11 +27,18 @@ DOCK = "scenarios/nightmare_dicebound.yaml"
 def dock(armed=False):
     sc, eng, store = make_campaign(DOCK)
     if armed:
-        # Combat setup has already found the tools. A tucked item cannot be
-        # pocketed straight off the dock.
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["knife", "crowbar", "lantern"]
-        for item in ("knife", "crowbar", "lantern"):
+        # Combat setup has already found the tools. The knife was talked off
+        # the skiffman's belt; the rest were found on the dock. Stow after
+        # take so the pack is stocked and hands start empty for the test.
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        for item in ("crowbar", "lantern"):
             eng.take("pc", item)
+            eng.unequip("pc", item)
+        eng.add_item("pc", "knife")
+        blade = eng._world_item("knife")
+        if blade is not None:
+            blade.data["at"] = None
+            blade.data["held_by"] = "pc"
     return sc, eng, store
 
 
@@ -226,8 +235,9 @@ class TestSituationalGate(BaseTest):
     cut resistance actually bend the DC of the player's checks."""
 
     def test_a_carried_light_cancels_the_fog(self):
-        # The Slipway is foggy, but a lantern is tier 2: fog -> dim, no Vision shift.
+        # The Slipway is foggy, but a lantern in hand is tier 2: fog -> dim.
         _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         eng.roller = FakeRoller(faces=[15])   # d20 15 + Vision prof 1 = 16 >= DC 12
         r = eng.use_ability("pc", "lantern", "decipher")
@@ -237,10 +247,11 @@ class TestSituationalGate(BaseTest):
 
     def test_fog_bends_the_vision_gate_without_a_light(self):
         _, eng, _ = dock()
+        go(eng, "the-causeway")  # fog, no open lantern
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         eng.roller = FakeRoller(faces=[15])   # d20 15 + Vision prof 1 = 16 >= DC 13
         r = eng.look("pc")
-        self.assertEqual(r["gate"]["env_mod"], 1)        # fog, no light carried
+        self.assertEqual(r["gate"]["env_mod"], 1)        # fog, no active light
         self.assertEqual(r["gate"]["effective_dc"], 13)  # base 12 + fog 1
         self.assertEqual(r["result"], "success")
 
@@ -255,8 +266,9 @@ class TestSituationalGate(BaseTest):
 
     def test_partial_band_fires_the_partial_effect(self):
         _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
         eng._resolve("pc").data["pool"] = {"Vision": 1}
-        # The carried lantern dims the fog: DC 12, band [9, 12).
+        # The hand-held lantern dims the fog: DC 12, band [9, 12).
         eng.roller = FakeRoller(faces=[10])   # d20 10 + prof 1 = 11
         r = eng.use_ability("pc", "lantern", "decipher")
         self.assertEqual(r["result"], "partial")
@@ -422,7 +434,7 @@ class TestD016(BaseTest):
         self.assertNotIn("Sanity", attribute_points(pc.data["dice"]))
         self.assertEqual(attribute_points(pc.data["dice"])["Resolve"], 1)
         self.assertFalse(pc.data["dice_chosen"])
-        self.assertEqual(pc.inventory, [])
+        self.assertEqual([i.get("id") for i in pc.inventory], ["jamersons-letter"])
 
     def test_crit_adds_the_spent_attribute_to_the_listed_damage(self):
         _, eng, _ = dock(armed=True)
@@ -481,23 +493,140 @@ class TestD016(BaseTest):
 
     def test_take_moves_a_dock_item_into_the_hand(self):
         _, eng, _ = dock()
-        self.assertFalse(eng.has_item("pc", "knife"))
+        self.assertFalse(eng.has_item("pc", "crowbar"))
         with self.assertRaises(NotHereError):
-            eng.take("pc", "knife")
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["knife"]
-        eng.take("pc", "knife")
-        self.assertTrue(eng.has_item("pc", "knife"))
+            eng.take("pc", "crowbar")
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng.take("pc", "crowbar")
+        self.assertTrue(eng.has_item("pc", "crowbar"))
         with self.assertRaises(NotHereError):
-            eng.take("pc", "knife")
+            eng.take("pc", "crowbar")
 
 
 # --------------------------------------------------------------------------- #
-# Hands and improvised objects (decision D-019)
+# Location linger clocks (per-place after_round beats)
 # --------------------------------------------------------------------------- #
 def go(eng, *locations):
     """Walk the location graph, so the engine's move check stays in force."""
     for loc in locations:
         eng.set_location(loc)
+
+
+def give(eng, item_id):
+    """Put a world item into the pack (tests that skip scavenging)."""
+    eng.add_item("pc", item_id)
+    world = eng._world_item(item_id)
+    if world is not None:
+        world.data["held_by"] = "pc"
+        world.data["at"] = None
+
+
+def warp(eng, location):
+    """Stand somewhere without walking the graph (gates still apply on later moves)."""
+    eng.campaign.current_location = location
+    eng.learn_places("pc", [location])
+
+
+class TestLingerClocks(BaseTest):
+    """Staying in a place counts rounds; leaving pauses that place's clock."""
+
+    def test_dock_still_casts_off_on_the_second_counted_roll(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")  # keep fog from rolling omens into the clock test
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1])
+        eng.roll_round("pc")
+        self.assertEqual(eng.captain_state("pc"), "here")
+        scene = eng._scene(eng._resolve("pc"))
+        self.assertEqual(int(scene.get("clock_round", 0) or 0), 1)
+        # Round 1 is atmospheric note (ClickUp whisper/gull); cast_off stays on 2.
+        whisper = next(
+            r for r in reversed(eng._results) if r.get("kind") == "roll_round"
+        ).get("clock")
+        self.assertIn("whisper", (whisper or "").lower())
+        eng.roll_round("pc")
+        self.assertEqual(eng.captain_state("pc"), "left")
+        clock = next(
+            r for r in reversed(eng._results) if r.get("kind") == "roll_round"
+        ).get("clock")
+        self.assertIn("casts off", clock or "")
+
+    def test_causeway_note_fires_after_three_rolls(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        go(eng, "the-causeway")
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1, 1, 1])
+        eng.roll_round("pc")  # flitting lights
+        eng.roll_round("pc")  # booming heart
+        # Round-3 mist step stays unfired until the third counted roll.
+        self.assertFalse(any(
+            "takes a step" in (f.text or "").lower()
+            for f in eng.campaign.facts
+            if getattr(f, "kind", None) == "character"
+        ))
+        eng.roll_round("pc")
+        rolled = next(r for r in reversed(eng._results) if r.get("kind") == "roll_round")
+        self.assertIn("takes a step", (rolled.get("clock") or "").lower())
+        self.assertTrue(any(
+            "takes a step" in (f.text or "").lower()
+            for f in eng.campaign.facts
+            if getattr(f, "kind", None) == "character"
+        ))
+
+    def test_leaving_before_the_beat_does_not_fire_it(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        go(eng, "the-causeway")
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1, 1, 1, 1, 1])
+        eng.roll_round("pc")
+        eng.roll_round("pc")
+        go(eng, "the-dock")
+        eng.roll_round("pc")  # counted on the dock, not the causeway
+        self.assertFalse(any(
+            "takes a step" in (f.text or "").lower()
+            for f in eng.campaign.facts
+            if getattr(f, "kind", None) == "character"
+        ))
+        # Returning continues the causeway count; one more roll fires the mist note.
+        go(eng, "the-causeway")
+        eng.roll_round("pc")
+        rolled = next(r for r in reversed(eng._results) if r.get("kind") == "roll_round")
+        self.assertIn("takes a step", (rolled.get("clock") or "").lower())
+
+    def test_returning_to_the_dock_does_not_double_fire_cast_off(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1, 1, 1, 1, 1])
+        eng.roll_round("pc")
+        eng.roll_round("pc")  # cast_off
+        self.assertEqual(eng.captain_state("pc"), "left")
+        go(eng, "the-causeway")
+        eng.roll_round("pc")
+        go(eng, "the-dock")
+        eng.roll_round("pc")  # dock round 3 → close_in, not another cast_off
+        self.assertEqual(eng.captain_state("pc"), "left")
+        dock_scene = eng._resolve("pc").data["scenes"]["the-dock"]
+        self.assertIn("1:note", dock_scene.get("clock_fired") or [])
+        self.assertIn("2:cast_off", dock_scene.get("clock_fired") or [])
+        self.assertIn("3:close_in", dock_scene.get("clock_fired") or [])
+
+    def test_atmospheric_crypt_note_does_not_change_environment(self):
+        """ClickUp atmospheric linger is narrative; darkness toll stays on env."""
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        warp(eng, "the-crypt")
+        here = eng.campaign.entities["the-crypt"]
+        self.assertEqual(here.data.get("environment"), "darkness")
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1])
+        eng.roll_round("pc")
+        eng.roll_round("pc")
+        rolled = next(r for r in reversed(eng._results) if r.get("kind") == "roll_round")
+        self.assertIn("mouse", (rolled.get("clock") or "").lower())
+        self.assertEqual(here.data.get("environment"), "darkness")
+
+
+# --------------------------------------------------------------------------- #
+# Hands and improvised objects (decision D-019)
+# --------------------------------------------------------------------------- #
 
 
 class TestHands(BaseTest):
@@ -549,6 +678,34 @@ class TestHands(BaseTest):
         with self.assertRaises(EngineError):
             eng.unequip("pc", "knife")
 
+    def test_take_into_empty_hands_auto_equips(self):
+        _, eng, _ = dock()
+        eng.glance("pc")
+        r = eng.take("pc", "lantern")
+        self.assertEqual(r["id"], "lantern")
+        self.assertEqual(eng._hands(eng._resolve("pc")), ["lantern"])
+        # Gripped on pickup: active this round (not a pack-to-hand draw delay).
+        self.assertTrue(eng._hand_ready(eng._resolve("pc"), "lantern"))
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 2)
+
+    def test_take_fills_a_free_hand_then_the_pack(self):
+        _, eng, _ = dock()
+        eng.glance("pc")
+        eng.take("pc", "lantern")
+        eng._scene(eng._resolve("pc"))["revealed"].append("crowbar")
+        eng.take("pc", "crowbar")  # second free hand
+        self.assertEqual(eng._hands(eng._resolve("pc")), ["lantern", "crowbar"])
+        eng.add_item("pc", "knife")
+        blade = eng._world_item("knife")
+        if blade is not None:
+            blade.data["at"] = None
+            blade.data["held_by"] = "pc"
+        # Both hands full: a further take stays in the pack.
+        # (knife was add_item, already held — equip would need a swap.)
+        with self.assertRaises(EngineError):
+            eng.equip("pc", "knife")
+        self.assertEqual(eng._hands(eng._resolve("pc")), ["lantern", "crowbar"])
+
     def test_bare_fist_costs_one_attribute_and_never_crits(self):
         _, eng, _ = dock()
         self._wake(eng)
@@ -582,7 +739,8 @@ class TestImprovised(BaseTest):
     """Room objects are grabbed and used in the same round; they are not loot."""
 
     def _at_inn(self, eng):
-        go(eng, "the-causeway", "the-town-square", "the-inn")
+        go(eng, "the-causeway", "the-town-square", "the-side-street", "the-inn")
+        eng.glance("pc")
         eng._scene(eng._resolve("pc"), create=True)["threat"] = True
 
     def test_improvised_object_is_used_same_round_and_breaks(self):
@@ -620,6 +778,7 @@ class TestImprovised(BaseTest):
 class TestEnvironment(BaseTest):
     def test_fog_drains_one_sanity_per_round(self):
         _, eng, _ = dock()
+        go(eng, "the-causeway")  # fog with no open lantern
         eng.roller = FakeRoller(faces=[1, 1, 1, 1])
         eng.roll_round("pc")
         self.assertEqual(eng._resolve("pc").data["sanity"], 9)  # 10 - 1
@@ -628,6 +787,7 @@ class TestEnvironment(BaseTest):
 
     def test_a_round_is_charged_once_not_per_action(self):
         _, eng, _ = dock()
+        go(eng, "the-causeway")
         eng.roller = FakeRoller(faces=[1, 1])
         eng.roll_round("pc")
         pc = eng._resolve("pc")
@@ -635,9 +795,18 @@ class TestEnvironment(BaseTest):
         eng._tick_environment(pc)  # same token: the place has already charged
         self.assertEqual(pc.data["sanity"], 9)
 
+    def test_dock_lantern_mitigates_fog_from_the_start(self):
+        _, eng, _ = dock()
+        # Burning on the barrel — no glance required for the flame to work.
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 2)
+        eng.roller = FakeRoller(faces=[1, 1])
+        eng.roll_round("pc")
+        self.assertEqual(eng._resolve("pc").data["sanity"], 10)  # fog → dim
+        self.assertFalse(any(r.get("kind") == "omen" for r in eng._results))
+
     def test_darkness_drains_two_per_round(self):
         _, eng, _ = dock()
-        go(eng, "the-causeway", "the-town-square", "minster-abbey")
+        warp(eng, "the-crypt")
         # The sheet starts at 10. Drop it so two darkness rounds still show the floor.
         eng._resolve("pc").data["sanity"] = 3
         eng.roller = FakeRoller(faces=[1, 1, 1, 1])
@@ -648,33 +817,73 @@ class TestEnvironment(BaseTest):
 
     def test_a_candle_lifts_darkness_to_fog(self):
         _, eng, _ = dock()
-        go(eng, "the-causeway", "the-town-square", "the-inn")
-        eng.take("pc", "candle")
-        go(eng, "the-town-square", "minster-abbey")
+        go(eng, "the-causeway", "the-town-square", "the-side-street", "the-inn")
+        eng.glance("pc")
+        eng.take("pc", "candle")  # empty hands → auto-equipped
+        warp(eng, "the-crypt")
         eng.roller = FakeRoller(faces=[1, 1])
         eng.roll_round("pc")
         # Sanity starts at its cap, so the inn's entry heal is a no-op. The candle
-        # turns the abbey's darkness into fog: one round costs 1, not 2.
+        # turns the crypt's darkness into fog: one round costs 1, not 2.
         self.assertEqual(eng._resolve("pc").data["sanity"], 9)
 
     def test_a_lantern_lifts_darkness_to_dim(self):
-        _, eng, _ = dock(armed=True)  # the lantern is in the pack
-        go(eng, "the-causeway", "the-town-square", "minster-abbey")
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")  # pack alone does not count; the hand does
+        warp(eng, "the-crypt")
         eng.roller = FakeRoller(faces=[1, 1])
         eng.roll_round("pc")
         self.assertEqual(eng._resolve("pc").data["sanity"], 10)  # dim: no drain
+
+    def test_a_lantern_in_the_pack_does_not_cancel_fog(self):
+        _, eng, _ = dock(armed=True)  # lantern taken into inventory, not in a hand
+        go(eng, "the-causeway")
+        eng.roller = FakeRoller(faces=[1, 1])
+        eng.roll_round("pc")
+        self.assertEqual(eng._resolve("pc").data["sanity"], 9)  # fog toll returns
+        eng.equip("pc", "lantern")
+        eng.roller = FakeRoller(faces=[1, 1])
+        eng.roll_round("pc")
+        self.assertEqual(eng._resolve("pc").data["sanity"], 9)  # hand light → dim
+
+    def test_stowing_the_dock_lantern_loses_its_light(self):
+        _, eng, _ = dock()
+        eng.glance("pc")
+        eng.take("pc", "lantern")  # empty hands → stays lit in grip
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 2)
+        eng.unequip("pc", "lantern")  # stowed to pack — light goes out
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 0)
+        eng.roller = FakeRoller(faces=[1, 1])
+        eng.roll_round("pc")
+        self.assertEqual(eng._resolve("pc").data["sanity"], 9)  # fog toll again
+
+    def test_leaving_a_ground_lantern_behind_loses_its_light(self):
+        _, eng, _ = dock()
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 2)
+        go(eng, "the-causeway")  # lantern stays on the dock
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 0)
+        eng.roller = FakeRoller(faces=[1, 1])
+        eng.roll_round("pc")
+        self.assertEqual(eng._resolve("pc").data["sanity"], 9)
+
+    def test_a_tucked_light_needs_to_be_found(self):
+        _, eng, _ = dock()
+        warp(eng, "the-basement")
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 0)
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["torch"]
+        self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 2)
 
     def test_a_lit_room_heals_on_entry(self):
         _, eng, _ = dock()
         pc = eng._resolve("pc")
         pc.data["sanity"] = 8  # below max_sanity 10; a heal at the cap is a no-op
-        go(eng, "the-causeway", "the-town-square", "the-inn")
+        go(eng, "the-causeway", "the-town-square", "the-side-street", "the-inn")
         self.assertEqual(pc.data["sanity"], 9)
         # Leaving and returning is a new entry, and heals again, up to the cap.
-        go(eng, "the-town-square")
+        go(eng, "the-side-street")
         go(eng, "the-inn")
         self.assertEqual(pc.data["sanity"], 10)
-        go(eng, "the-town-square")
+        go(eng, "the-side-street")
         go(eng, "the-inn")
         self.assertEqual(pc.data["sanity"], 10)
 
@@ -723,6 +932,524 @@ class TestVitals(BaseTest):
         self.assertEqual(pc.hp, 18)
         self.assertEqual(pc.data["max_sanity"], 12)   # 10 + 2
         self.assertEqual(pc.data["sanity"], 12)
+
+
+class TestOmen(BaseTest):
+    """Losing hit points or Sanity rolls the omen table and puts the row in play."""
+
+    def test_a_high_physical_roll_is_only_the_wound(self):
+        _, eng, _ = dock()
+        eng.roller = FakeRoller(faces=[18])
+        eng.apply_damage("pc", 2, source="test")
+        pc = eng._resolve("pc")
+        self.assertEqual(pc.hp, 13)
+        self.assertEqual(pc.data.get("ailments") or [], [])
+        omen = next(r for r in eng._results if r.get("kind") == "omen")
+        self.assertIn("nothing further", omen["line"])
+        self.assertEqual(omen["die"], "red")
+        self.assertEqual(omen["die_label"], "Red Die")
+        self.assertEqual(omen["dice"], [18])
+
+    def test_a_low_physical_roll_disables_a_hand_until_brawn_is_spent(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "knife")
+        eng.roller = FakeRoller(faces=[2])
+        eng.apply_damage("pc", 1, source="test")
+        pc = eng._resolve("pc")
+        card = pc.data["ailments"][0]
+        self.assertEqual(card["name"], "Dislocated Elbow")
+        self.assertEqual(card["item"], "knife")
+        with self.assertRaises(EngineError):
+            eng.use_ability("pc", "knife", "quick_slash", target="Red Townsman")
+        pc.data["pool"] = {"Brawn": 2}
+        eng.cure_ailment("pc", card["id"])
+        self.assertEqual(pc.data.get("ailments") or [], [])
+        self.assertEqual(pc.data.get("pool") or {}, {})
+
+    def test_an_enemy_losing_hit_points_does_not_roll_the_table(self):
+        _, eng, _ = dock()
+        eng.roller = FakeRoller(faces=[2])
+        eng.apply_damage("enemy-Red Townsman", 1, source="test")
+        self.assertFalse(any(r.get("kind") == "omen" for r in eng._results))
+
+    def test_losing_sanity_can_bring_an_enemy_here(self):
+        _, eng, _ = dock()
+        eng.roller = FakeRoller(faces=[3])
+        eng._apply_sanity(eng._resolve("pc"), -1, "test")
+        foe = eng._resolve("enemy-Red Townsman")
+        self.assertEqual(foe.data.get("location"), "the-dock")
+        self.assertTrue(eng._scene(eng._resolve("pc")).get("threat"))
+        omen = next(r for r in eng._results if r.get("kind") == "omen")
+        self.assertIn("fog", omen["line"])
+
+    def test_a_darkened_blank_deals_hit_points_when_it_turns_up(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")  # hand light keeps the fog from charging Sanity
+        pc = eng._resolve("pc")
+        glass = next(d for d in pc.data["dice"] if d.get("id") == "glass")
+        index = next(i for i, face in enumerate(glass["faces"]) if not normalise_face(face))
+        pc.data["hurt_faces"] = [{"die": "glass", "index": index}]
+        eng.roller = FakeRoller(faces=[1, index + 1, 18])
+        eng.roll_round("pc")
+        self.assertEqual(pc.hp, 14)  # 15, then 1 from the darkened face
+
+    def test_a_jinx_is_spent_off_and_a_cracked_face_comes_back(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        before = dict(pc.data["proficiency"])
+        eng.roller = FakeRoller(faces=[6])
+        eng.apply_damage("pc", 1, source="test")
+        short = pc.data["ailments"][0]
+        self.assertEqual(short["name"], "Stiff Achilles")
+        self.assertEqual(short["tier"], "Jinx")
+        self.assertEqual(eng._omen_penalty(pc), 1)
+        pc.data["pool"] = {"Finesse": 1}
+        eng.cure_ailment("pc", short["id"])
+        self.assertEqual(eng._omen_penalty(pc), 0)
+
+        eng.roller = FakeRoller(faces=[10])
+        eng.apply_damage("pc", 1, source="test")
+        cracked = pc.data["ailments"][0]
+        self.assertEqual(cracked["name"], "Fractured Shin")
+        self.assertLess(pc.data["proficiency"].get("Brawn", 0), before.get("Brawn", 0))
+        pc.data["pool"] = {"Brawn": 2}
+        eng.cure_ailment("pc", cracked["id"])
+        self.assertEqual(pc.data["proficiency"].get("Brawn"), before.get("Brawn"))
+        self.assertEqual(pc.data.get("ailments") or [], [])
+
+    def test_the_worse_roll_does_not_stack(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        # The first omen keeps the lower die, so the second loss rolls twice.
+        eng.roller = FakeRoller(faces=[10, 10, 10])
+        eng._apply_sanity(pc, -1, "test")
+        eng._apply_sanity(pc, -1, "test")
+        cards = [a for a in pc.data["ailments"] if a.get("does") == "d20-lowest"]
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(sum(1 for r in eng._results if r.get("kind") == "omen"), 1)
+
+    def test_a_high_sanity_roll_is_only_the_fog_and_a_spawn_leaves_no_card(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        eng.roller = FakeRoller(faces=[18])
+        eng._apply_sanity(pc, -1, "test")
+        self.assertEqual(pc.data.get("ailments") or [], [])
+        omen = next(r for r in eng._results if r.get("kind") == "omen")
+        self.assertIn("only the quiet", omen["line"])
+
+        eng._results.clear()
+        eng.roller = FakeRoller(faces=[3])
+        eng._apply_sanity(pc, -1, "test")
+        self.assertEqual(pc.data.get("ailments") or [], [])
+        foe = eng._resolve("enemy-Red Townsman")
+        self.assertEqual(foe.data.get("location"), "the-dock")
+
+
+# --------------------------------------------------------------------------- #
+# Face-point progression (earn / spend / Quilp third die)
+# --------------------------------------------------------------------------- #
+class TestProgression(BaseTest):
+    def test_passing_a_look_gate_earns_a_face_point(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        self.assertEqual(int(pc.data.get("face_points", 0) or 0), 0)
+        eng._resolve("pc").data["pool"] = {"Vision": 1}
+        eng.roller = FakeRoller(faces=[15])  # success through the fog
+        r = eng.look("pc")
+        self.assertEqual(r["result"], "success")
+        self.assertEqual(pc.data["face_points"], FACE_POINT_CHECK)
+        # A miss earns nothing further (partial/fail both stay at the prior total).
+        eng._resolve("pc").data["pool"] = {"Vision": 1}
+        eng.roller = FakeRoller(faces=[3])
+        before = pc.data["face_points"]
+        r = eng.look("pc")
+        self.assertEqual(r["result"], "fail")
+        self.assertEqual(pc.data["face_points"], before)
+
+    def test_clearing_combat_awards_face_points(self):
+        _, eng, _ = dock(armed=True)
+        pc = eng._resolve("pc")
+        eng._scene(pc, create=True)["threat"] = True
+        foe = eng._resolve("enemy-Red Townsman")
+        foe.data["location"] = "the-dock"
+        foe.data["hp"] = 1
+        eng.apply_damage(foe.id, 1, source="test")
+        self.assertFalse(foe.alive())
+        self.assertFalse(eng._scene(pc).get("threat"))
+        self.assertEqual(pc.data["face_points"], FACE_POINT_COMBAT)
+
+    def test_boss_clear_awards_two(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        eng.campaign.current_location = "the-crypt"
+        eng._scene(pc, create=True)["threat"] = True
+        # Keep the square's procession elsewhere so this scrap is boss-only.
+        eng._resolve("enemy-Red Townsman").data["location"] = "the-town-square"
+        boss = eng._resolve("enemy-The Bell-Horror")
+        self.assertEqual(boss.data.get("tier"), "boss")
+        boss.data["location"] = "the-crypt"
+        boss.data["hp"] = 1
+        eng.apply_damage(boss.id, 1, source="test")
+        self.assertEqual(pc.data["face_points"], FACE_POINT_BOSS)
+
+    def test_spend_raises_a_face_and_recomputes_proficiency(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        pc.data["face_points"] = 2
+        # Example build has Resolve 1; one more point reaches proficiency 1.
+        self.assertNotIn("Resolve", pc.data["proficiency"])
+        glass = next(i for i, d in enumerate(pc.data["dice"]) if d.get("id") == "glass")
+        blank = next(i for i, f in enumerate(pc.data["dice"][glass]["faces"])
+                     if not normalise_face(f))
+        r = eng.spend_face_point("pc", glass, blank, "Resolve")
+        self.assertEqual(r["face_points"], 1)
+        self.assertEqual(normalise_face(pc.data["dice"][glass]["faces"][blank]),
+                         {"Resolve": 1})
+        self.assertEqual(attribute_points(pc.data["dice"])["Resolve"], 2)
+        self.assertEqual(pc.data["proficiency"].get("Resolve"), 1)
+        # Over the face cap is rejected and leaves points unspent.
+        iron = next(i for i, d in enumerate(pc.data["dice"]) if d.get("id") == "iron")
+        with self.assertRaises(EngineError):
+            eng.spend_face_point("pc", iron, 0, "Brawn")  # already Brawn 3
+        self.assertEqual(pc.data["face_points"], 1)
+
+    def test_third_die_is_blocked_until_quilp_bargain(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        self.assertEqual(int(pc.data.get("dice_unlocked", 2) or 2), 2)
+        self.assertEqual(len(pc.data["dice"]), 2)
+        pc.data["face_points"] = 1
+        with self.assertRaises(EngineError):
+            eng.spend_face_point("pc", 2, 0, "Vision")
+        with self.assertRaises(EngineError):
+            eng.complete_quilp_bargain("pc")  # Quilp not here, no scrap
+
+    def test_quilp_bargain_unlocks_third_die(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        # Put Charles and Quilp in the square with the scrap in hand.
+        eng.campaign.current_location = "the-town-square"
+        eng.campaign.entity("the-curio-shop-keeper").data["location"] = "the-town-square"
+        eng.add_item("pc", "red-seal-scrap")
+        self.assertTrue(eng.has_item("pc", "red-seal-scrap"))
+        r = eng.complete_quilp_bargain("pc")
+        self.assertEqual(r["dice_unlocked"], 3)
+        self.assertEqual(len(pc.data["dice"]), 3)
+        self.assertEqual(pc.data["dice"][2]["id"], "bone")
+        self.assertEqual(pc.data["face_points"], QUILP_SEED_POINTS)
+        self.assertFalse(eng.has_item("pc", "red-seal-scrap"))
+        self.assertEqual(eng.campaign.objectives["Quilp's Bargain"]["status"], "complete")
+        # Spending can fill a blank on the new die.
+        eng.spend_face_point("pc", "bone", 0, "Vision")
+        self.assertEqual(normalise_face(pc.data["dice"][2]["faces"][0]), {"Vision": 1})
+        self.assertEqual(pc.data["face_points"], QUILP_SEED_POINTS - 1)
+
+    def test_talking_to_quilp_teaches_the_bargain(self):
+        _, eng, _ = dock()
+        eng.campaign.current_location = "the-town-square"
+        eng.campaign.entity("the-curio-shop-keeper").data["location"] = "the-town-square"
+        r = eng.talk("pc", "ask")
+        self.assertTrue(r.get("quilp"))
+        fact = next(f for f in eng.campaign.facts if f.id == "quilp-bargain")
+        self.assertIn("pc", fact.known_by)
+
+    def test_progression_fields_persist_on_pc_data(self):
+        _, eng, store = dock()
+        pc = eng._resolve("pc")
+        pc.data["face_points"] = 4
+        pc.data["dice_unlocked"] = 3
+        eng._save()
+        loaded = store.load_campaign(eng.campaign.id)
+        restored = Engine(loaded, store=store, roller=FakeRoller())
+        again = restored._resolve("pc")
+        self.assertEqual(again.data["face_points"], 4)
+        self.assertEqual(again.data["dice_unlocked"], 3)
+
+
+class TestDeath(BaseTest):
+    """Body or Sanity at 0 ends the player for good."""
+
+    def test_zero_body_kills_the_player(self):
+        _, eng, _ = dock()
+        eng.roller = FakeRoller(faces=[18])
+        eng.apply_damage("pc", 999, source="test")
+        pc = eng._resolve("pc")
+        self.assertEqual(pc.hp, 0)
+        self.assertIn("dead", pc.conditions)
+        self.assertFalse(pc.alive())
+        death = next(r for r in eng._results if r.get("kind") == "death")
+        self.assertEqual(death["cause"], "hp")
+        with self.assertRaises(ActorDownError) as ctx:
+            eng.roll_round("pc")
+        self.assertIn("dead", str(ctx.exception).lower())
+        self.assertEqual(eng.heal("pc", 5), 0)
+
+    def test_zero_sanity_kills_the_player(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        eng.roller = FakeRoller(faces=[18])
+        eng._apply_sanity(pc, -999, "test")
+        self.assertEqual(pc.data["sanity"], 0)
+        self.assertIn("dead", pc.conditions)
+        self.assertFalse(pc.alive())
+        death = next(r for r in eng._results if r.get("kind") == "death")
+        self.assertEqual(death["cause"], "sanity")
+        with self.assertRaises(ActorDownError):
+            eng.glance("pc")
+
+
+class TestSquareBellAndMarketMasses(BaseTest):
+    """Town Bell monument drains Sanity; fish-market crates spill two trash masses."""
+
+    def test_examining_the_town_bell_hums_and_costs_sanity(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway", "the-town-square")
+        eng.glance("pc")
+        pc = eng._resolve("pc")
+        before = pc.data["sanity"]
+        r = eng.examine("pc", "bell")
+        self.assertEqual(r.get("feature"), "bell")
+        self.assertEqual(r.get("sanity"), -1)
+        self.assertEqual(pc.data["sanity"], before - 1)
+        self.assertIn("humming", (r.get("note") or "").lower())
+        # Re-examine does not stack the hum.
+        eng.examine("pc", "bell")
+        self.assertEqual(pc.data["sanity"], before - 1)
+
+    def test_fish_market_crates_burst_two_writhing_masses(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway", "the-town-square", "the-fish-market")
+        eng.glance("pc")
+        before = [
+            e for e in eng.campaign.entities.values()
+            if e.kind == "enemy" and e.data.get("encounter") == "fish-market-masses"
+            and e.data.get("location") == "the-fish-market"
+        ]
+        self.assertEqual(before, [])
+        r = eng.examine("pc", "crates")
+        self.assertEqual(r.get("feature"), "market-crates")
+        self.assertIn("burst", (r.get("note") or "").lower())
+        masses = [
+            e for e in eng.campaign.entities.values()
+            if e.kind == "enemy" and e.alive()
+            and e.data.get("encounter") == "fish-market-masses"
+            and e.data.get("location") == "the-fish-market"
+        ]
+        self.assertEqual(len(masses), 2)
+        self.assertTrue(all(e.name == "Writhing Mass" for e in masses))
+        self.assertTrue(all(str(e.data.get("tier") or "") != "boss" for e in masses))
+        self.assertTrue(eng._scene(eng._resolve("pc")).get("threat"))
+
+
+class TestCaseEnding(BaseTest):
+    """Find Jamerson at the grate, slay the square Abomata, escape with the key."""
+
+    def _find_jamerson(self, eng):
+        warp(eng, "the-smugglers-tunnels")
+        # Warp skips arrive reveal; open features must be marked before examine.
+        eng._reveal_adjacent(eng._resolve("pc"), "the-smugglers-tunnels")
+        return eng.examine("pc", "dock-grate")
+
+    def _fell_abomata(self, eng):
+        # Summoning places the Abomata in the square; tests may skip the chamber walk.
+        for foe in eng.campaign.entities.values():
+            if foe.kind == "enemy" and foe.data.get("encounter") == "bell-horror":
+                foe.data["location"] = "the-town-square"
+        warp(eng, "the-town-square")
+        eng.wake_encounter_here("pc")
+        foe = next(
+            e for e in eng.campaign.entities.values()
+            if e.kind == "enemy" and e.data.get("encounter") == "bell-horror"
+        )
+        eng.apply_damage(foe.id, 999, source="test")
+        return foe
+
+    def test_examining_the_dock_grate_finds_jamerson(self):
+        _, eng, _ = dock()
+        r = self._find_jamerson(eng)
+        self.assertEqual(r.get("feature"), "dock-grate")
+        self.assertEqual(
+            eng.campaign.objectives["Find Jamerson's Body"]["status"], "complete")
+        self.assertTrue(eng._knows_fact(eng._resolve("pc"), "jamerson-found"))
+        self.assertIn("jamersons-journal", r.get("found") or [])
+
+    def test_deciphering_the_sigil_learns_the_truth(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        # Skip the ready delay so decipher can run this round.
+        eng._resolve("pc").data["hand_ready"] = {"lantern": 0}
+        eng._resolve("pc").data["pool"] = {"Vision": 2}
+        eng.roller = FakeRoller(faces=[20])
+        eng.use_ability("pc", "lantern", "decipher")
+        self.assertTrue(eng._knows_fact(eng._resolve("pc"), "sigil-true"))
+
+    def test_killing_the_abomata_after_jamerson_starts_the_escape(self):
+        _, eng, _ = dock()
+        self._find_jamerson(eng)
+        self._fell_abomata(eng)
+        self.assertEqual(eng.campaign.objectives["Silence the Bell"]["status"], "complete")
+        self.assertEqual(eng.campaign.status, "active")
+        self.assertTrue(eng._knows_fact(eng._resolve("pc"), "abomata-fallen"))
+        self.assertTrue(eng.has_item("pc", "escape-key"))
+        self.assertTrue(eng.has_item("pc", "mayors-letter"))
+        self.assertTrue(any(r.get("kind") == "rout" for r in eng._results))
+        # Square → market → alley → garden → forest (escape key + abomata-fallen).
+        go(eng, "the-fish-market", "the-back-alley", "the-garden", "the-forest")
+        self.assertEqual(eng.campaign.status, "won")
+        self.assertEqual(eng.campaign.objectives["Escape Minster"]["status"], "complete")
+        self.assertTrue(any(r.get("kind") == "victory" and r.get("route") == "forest"
+                            for r in eng._results))
+
+    def test_forest_door_is_barred_before_the_abomata_falls(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway", "the-town-square",
+           "the-fish-market", "the-back-alley", "the-garden")
+        with self.assertRaises(EngineError) as ctx:
+            eng.set_location("the-forest")
+        self.assertIn("forest", str(ctx.exception).lower())
+        self.assertEqual(eng.campaign.current_location, "the-garden")
+
+    def test_chapel_gate_needs_the_key(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway", "the-town-square")
+        with self.assertRaises(EngineError) as ctx:
+            eng.set_location("minster-abbey")
+        self.assertIn("key", str(ctx.exception).lower())
+        give(eng, "chapel-gate-key")
+        go(eng, "minster-abbey")
+        self.assertEqual(eng.campaign.current_location, "minster-abbey")
+
+    def test_boat_escape_needs_the_skiffman_overboard(self):
+        _, eng, _ = dock()
+        # Finesse-take the knife: he goes into the red water; the skiff stays.
+        eng._resolve("pc").data["pool"] = {"Finesse": 2}
+        eng.roller = FakeRoller(faces=[20])
+        eng.talk("pc", "knife", ability="Finesse")
+        self.assertEqual(eng.captain_state("pc"), "overboard")
+        self.assertFalse(eng.campaign.entity("the-captain").alive())
+        self._find_jamerson(eng)
+        self._fell_abomata(eng)
+        go(eng, "the-causeway", "the-dock")
+        eng.depart("pc")
+        self.assertEqual(eng.campaign.status, "won")
+        self.assertTrue(any(r.get("kind") == "victory" and r.get("route") == "boat"
+                            for r in eng._results))
+
+    def test_boat_escape_fails_if_he_cast_off_with_the_skiff(self):
+        _, eng, _ = dock()
+        self._find_jamerson(eng)
+        self._fell_abomata(eng)
+        go(eng, "the-causeway", "the-dock")
+        # He cast off earlier from this slipway — skiff is gone with him.
+        eng._scene(eng._resolve("pc"), create=True)["captain"] = "left"
+        with self.assertRaises(EngineError) as ctx:
+            eng.depart("pc")
+        self.assertIn("skiff is gone", str(ctx.exception).lower())
+        self.assertEqual(eng.campaign.status, "active")
+
+    def test_killing_the_abomata_before_jamerson_is_not_victory(self):
+        _, eng, _ = dock()
+        self._fell_abomata(eng)
+        self.assertEqual(eng.campaign.status, "active")
+        self.assertNotEqual(
+            eng.campaign.objectives.get("Silence the Bell", {}).get("status"),
+            "complete",
+        )
+        self.assertFalse(eng._knows_fact(eng._resolve("pc"), "abomata-fallen"))
+        self.assertFalse(eng.has_item("pc", "escape-key"))
+
+
+# --------------------------------------------------------------------------- #
+# Charles journal passages
+# --------------------------------------------------------------------------- #
+class TestCharlesJournal(BaseTest):
+    def _ids(self, eng):
+        return {e["id"] for e in eng.journal_for("pc")}
+
+    def test_fresh_campaign_has_dock_arrival_only(self):
+        sc, eng, _ = dock()
+        self.assertTrue(sc.journal, "journal corpus should load from journal_file")
+        ids = self._ids(eng)
+        self.assertEqual(ids, {"dock-arrival"})
+        unlocked = eng._resolve("pc").data.get("journal_unlocked") or []
+        self.assertEqual(unlocked, ["dock-arrival"])
+
+    def test_enter_unlocks_location_once(self):
+        _, eng, _ = dock()
+        eng.campaign.current_location = "the-causeway"
+        eng.learn_places("pc", ["the-causeway", "the-town-square"])
+        eng.set_location("the-town-square")
+        ids = self._ids(eng)
+        self.assertIn("dock-arrival", ids)
+        self.assertIn("square-first", ids)
+        eng.set_location("the-causeway")
+        eng.set_location("the-town-square")
+        unlocked = eng._resolve("pc").data.get("journal_unlocked") or []
+        self.assertEqual(unlocked.count("square-first"), 1)
+
+    def test_read_letter_unlocks_root(self):
+        _, eng, _ = dock()
+        eng.read("pc", "jamersons-letter")
+        ids = self._ids(eng)
+        self.assertIn("jamerson-letter", ids)
+
+    def test_clue_expansion_appends_under_parent(self):
+        _, eng, _ = dock()
+        eng.read("pc", "jamersons-letter")
+        # Plant and read Jamerson's journal as if found at the grate.
+        eng.add_item("pc", "jamersons-journal")
+        world = eng._world_item("jamersons-journal")
+        if world is not None:
+            world.data["held_by"] = "pc"
+            world.data["at"] = None
+        eng.read("pc", "jamersons-journal")
+        cards = eng.journal_for("pc")
+        letter = next(c for c in cards if c["id"] == "jamerson-letter")
+        exp_ids = {x["id"] for x in letter.get("expansions") or []}
+        self.assertIn("jamerson-journal-expand", exp_ids)
+        # Expansion is not its own root card.
+        self.assertNotIn("jamerson-journal-expand", {c["id"] for c in cards})
+
+    def test_expansion_before_parent_unlocks_parent(self):
+        _, eng, _ = dock()
+        eng.add_item("pc", "jamersons-journal")
+        world = eng._world_item("jamersons-journal")
+        if world is not None:
+            world.data["held_by"] = "pc"
+            world.data["at"] = None
+        eng.read("pc", "jamersons-journal")
+        cards = eng.journal_for("pc")
+        self.assertIn("jamerson-letter", {c["id"] for c in cards})
+        letter = next(c for c in cards if c["id"] == "jamerson-letter")
+        self.assertTrue(letter.get("expansions"))
+
+    def test_talk_hale_stages(self):
+        _, eng, _ = dock()
+        eng.campaign.current_location = "the-warehouse"
+        eng.learn_places("pc", ["the-warehouse"])
+        eng.talk("pc", "ask")
+        self.assertIn("hale-1", self._ids(eng))
+        eng.talk("pc", "ask")
+        self.assertIn("hale-2", self._ids(eng))
+        eng.talk("pc", "ask")
+        self.assertIn("hale-3", self._ids(eng))
+
+    def test_see_enemy_hunger(self):
+        _, eng, _ = dock()
+        eng.campaign.current_location = "the-smugglers-tunnels"
+        eng.learn_places("pc", ["the-smugglers-tunnels"])
+        for foe in eng.campaign.entities.values():
+            if foe.kind == "enemy" and foe.data.get("encounter") == "crawling-hunger":
+                foe.data["location"] = "the-smugglers-tunnels"
+        eng.wake_encounter_here("pc")
+        self.assertIn("crawling-hunger", self._ids(eng))
+
+    def test_locked_passages_never_in_journal_for(self):
+        _, eng, _ = dock()
+        ids = self._ids(eng)
+        self.assertNotIn("abomata-sight", ids)
+        self.assertNotIn("forest-edge", ids)
+        self.assertNotIn("ainsley-3", ids)
 
 
 if __name__ == "__main__":

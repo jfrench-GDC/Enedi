@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#12100e">
+<meta name="theme-color" content="#0e0d0c">
 <title>DungeonMaster — GM (master)</title>
 <script>
   (function () {
@@ -12,171 +12,325 @@
     if (view === "phone") document.documentElement.classList.add("phone");
   })();
 </script>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/ui.css">
 <style>
+  /* Local aliases onto shared TE-dark roles (tokens.css). */
   :root {
-    --bg: #12100e;
-    --panel: #1c1916;
-    --panel-2: #0e0c0a;
-    --line: #332d27;
-    --ink: #ece4d6;
-    --muted: #a89b88;
-    --accent: #d9a441;
-    --accent-ink: #1a1206;
-    --good: #8fd39a;
-    --warn: #e0bd6a;
-    --bad: #e08b80;
-    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --serif: ui-serif, Georgia, "Times New Roman", serif;
+    --panel: var(--layer-01);
+    --panel-2: var(--field-01);
+    --warn: var(--label-accent);
+    --bad: var(--support-error);
+    --accent: var(--interactive);
+    --accent-ink: var(--interactive-ink);
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; }
+  html, body { margin: 0; height: 100%; }
   body {
-    background: var(--bg); color: var(--ink); font: 15px/1.5 var(--serif);
-    display: flex; flex-direction: column;
+    background: var(--background); color: var(--text-primary);
+    font: 15px/1.5 var(--font-serif);
+    display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
   }
   button, select, textarea, .badge, .chip, .label, .meta, .gate, .enemy, .error, .thinking {
-    font-family: var(--sans);
+    font-family: var(--font-sans);
   }
   header {
-    padding: 12px 20px; border-bottom: 1px solid var(--line);
-    background: rgba(18, 16, 14, .96); display: flex; align-items: center; gap: 14px;
+    flex: 0 0 auto;
+    padding: var(--space-05) var(--space-06);
+    border-bottom: var(--border-width) solid var(--border-subtle);
+    background: var(--background);
+    display: flex; align-items: flex-start; gap: var(--space-05);
   }
-  .title-row { display: flex; align-items: baseline; gap: 10px; }
-  h1 { font-size: 1.15rem; margin: 0; font-weight: 650; }
+  header > div:first-child { min-width: 0; flex: 1; }
+  .title-row { display: flex; align-items: baseline; gap: var(--space-04); flex-wrap: wrap; }
+  h1 {
+    font: var(--type-title); margin: 0;
+    line-height: 1.2; overflow-wrap: anywhere; color: var(--text-primary);
+  }
   .role {
-    font-size: .64rem; letter-spacing: .12em; text-transform: uppercase;
-    color: var(--accent); border: 1px solid #4a3d2c; border-radius: 999px; padding: 2px 9px;
+    font: 650 .64rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--label-accent);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-01) var(--space-04);
   }
-  .sub { color: var(--muted); font-size: .82rem; margin-top: 2px; }
+  .sub { color: var(--text-secondary); font: .82rem var(--font-sans); margin-top: var(--space-01); }
   .badge {
-    margin-left: auto; font-size: .62rem; letter-spacing: .08em; text-transform: uppercase;
-    color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 7px;
+    font: 650 .62rem var(--font-sans); letter-spacing: .08em; text-transform: uppercase;
+    color: var(--text-helper);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-01) var(--space-03);
   }
   button {
-    border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
-    border-radius: 8px; padding: 8px 12px; font-size: .82rem; font-weight: 600; cursor: pointer;
+    border: var(--border-width) solid var(--border-strong);
+    background: var(--field-01); color: var(--text-primary);
+    border-radius: var(--radius-md);
+    padding: var(--space-03) var(--space-05);
+    min-height: 40px;
+    font: 650 .72rem var(--font-sans); letter-spacing: .06em; text-transform: uppercase;
+    cursor: pointer;
   }
   button:disabled { opacity: .4; cursor: default; }
-  button.primary { background: var(--accent); border-color: #b8862f; color: var(--accent-ink); }
-  button.secondary { border-color: #4a3d2c; color: var(--accent); }
-  button.link { border: 0; background: transparent; color: var(--muted); padding: 0; text-decoration: underline; }
+  button.primary {
+    background: var(--interactive); border-color: var(--interactive); color: var(--interactive-ink);
+  }
+  button.secondary {
+    border-color: var(--border-strong); color: var(--text-primary); background: transparent;
+  }
+  button.link {
+    border: 0; background: transparent; color: var(--text-secondary);
+    padding: 0; min-height: 0; text-decoration: underline;
+    text-transform: none; letter-spacing: 0; font-weight: 600;
+  }
   main {
-    flex: 1 1 auto; display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px;
-    padding: 16px 20px; align-items: start;
+    flex: 1 1 auto; min-height: 0; display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr);
+    gap: var(--space-05); padding: var(--space-05) var(--space-06); align-items: stretch;
   }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   section.panel {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-    padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+    background: var(--layer-01);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    padding: var(--space-05) var(--space-06);
+    display: flex; flex-direction: column; gap: var(--space-04);
+    min-height: 0; height: 100%; overflow: hidden;
   }
+  .gm-blocks { display: flex; flex-direction: column; gap: var(--space-04); min-height: 0; flex: 1; }
+  #gm-table { overflow: auto; }
+  #block-narration { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  #block-advance { flex: 0 0 auto; }
   .panel h2 {
-    font: 650 .72rem var(--sans); letter-spacing: .1em; text-transform: uppercase;
-    color: var(--muted); margin: 0;
+    font: 650 .68rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--label-accent); margin: 0;
   }
-  #narration { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  #narration {
+    flex: 1; min-height: 0; overflow-y: auto;
+    display: flex; flex-direction: column; gap: var(--space-04);
+  }
+  #room { flex: 0 1 auto; max-height: 46%; overflow: auto; }
+  .room-name { font: 650 1.35rem var(--font-serif); margin: 0; color: var(--text-primary); }
+  .room-text { margin: var(--space-03) 0 var(--space-04); color: var(--text-secondary); }
+  .room-row {
+    display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--space-04);
+    padding: var(--space-01) 0; font: .82rem var(--font-sans); align-items: start;
+  }
+  .room-row .label {
+    color: var(--text-helper); letter-spacing: .08em; text-transform: uppercase;
+    font-size: .62rem; font-weight: 700; padding-top: var(--space-02);
+  }
+  .who-line { font: 650 1.05rem var(--font-serif); margin-bottom: var(--space-04); }
+  .vitals { display: flex; flex-wrap: wrap; gap: var(--space-03); }
+  .vital {
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: var(--space-03) var(--space-04);
+    background: var(--field-01); min-width: 76px;
+  }
+  .vital span {
+    display: block; font: 700 .58rem var(--font-sans); letter-spacing: .08em;
+    text-transform: uppercase; color: var(--text-helper);
+  }
+  .vital b { font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
   .entry { max-width: 100%; }
   .entry .who {
-    font: 600 .6rem var(--sans); letter-spacing: .1em; text-transform: uppercase;
-    color: var(--muted); margin-bottom: 2px;
+    font: 650 .6rem var(--font-sans); letter-spacing: .1em; text-transform: uppercase;
+    color: var(--text-helper); margin-bottom: var(--space-01);
   }
   .entry .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .entry.gm { padding: 2px 0 4px; }
+  .entry.gm { padding: var(--space-01) 0 var(--space-02); }
   .entry .bubble {
-    margin-top: 4px; padding: 6px 10px; border-left: 2px solid #c9a24a;
-    background: rgba(201, 162, 74, .07); border-radius: 0 8px 8px 0;
-    font: .92rem var(--serif);
+    margin-top: var(--space-02); padding: var(--space-03) var(--space-04);
+    border-left: var(--border-width-strong) solid var(--interactive);
+    background: rgba(255, 92, 0, .08);
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    font: .92rem var(--font-serif);
   }
-  .entry .bubble b { color: #c9a24a; }
+  .entry .bubble b { color: var(--interactive); }
   .entry.player {
-    align-self: flex-end; max-width: 86%; background: #22303a; border: 1px solid #33475a;
-    border-radius: 12px 12px 4px 12px; padding: 7px 10px;
+    align-self: flex-end; max-width: 86%;
+    background: var(--layer-02);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg);
+    padding: var(--space-03) var(--space-04);
   }
-  .entry.player .who { color: #9fc3dd; }
+  .entry.player .who { color: var(--support-info); }
   .entry.system {
-    border-left: 2px solid var(--line); padding: 2px 0 2px 9px;
-    color: var(--muted); font: .76rem/1.4 var(--sans);
+    border-left: var(--border-width-strong) solid var(--border-subtle);
+    padding: var(--space-01) 0 var(--space-01) var(--space-04);
+    color: var(--text-secondary); font: .76rem/1.4 var(--font-sans);
   }
   .gate {
-    margin-top: 5px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
-    background: var(--panel-2); font-size: .74rem;
+    margin-top: var(--space-02);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-03) var(--space-04);
+    background: var(--field-01); font-size: .74rem;
   }
-  .gate.success { border-color: #2f5c36; }
-  .gate.partial { border-color: #6b5420; }
-  .gate.fail { border-color: #6b2f2a; }
-  .gate-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .gate-mods { color: var(--muted); margin-top: 3px; font-size: .7rem; }
+  .gate.success { border-color: var(--support-success); }
+  .gate.partial { border-color: var(--label-accent); }
+  .gate.fail { border-color: var(--support-error); }
+  .gate-top { display: flex; align-items: center; gap: var(--space-03); flex-wrap: wrap; }
+  .gate-mods { color: var(--text-helper); margin-top: var(--space-01); font-size: .7rem; }
   .pill {
-    display: inline-block; border-radius: 999px; padding: 1px 7px;
-    font: 700 .58rem var(--sans); letter-spacing: .07em; text-transform: uppercase;
+    display: inline-block; border-radius: var(--radius-pill);
+    padding: 1px 7px;
+    font: 700 .58rem var(--font-sans); letter-spacing: .07em; text-transform: uppercase;
   }
-  .pill.success { background: #1f3a24; color: var(--good); }
-  .pill.partial { background: #3d3318; color: var(--warn); }
-  .pill.fail { background: #3a1f1c; color: var(--bad); }
+  .pill.success { background: rgba(61, 122, 82, .25); color: #8fd39a; }
+  .pill.partial { background: rgba(224, 163, 58, .2); color: var(--label-accent); }
+  .pill.fail { background: rgba(196, 74, 58, .22); color: #e08b80; }
   .enemy {
-    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--panel-2);
-    display: flex; flex-direction: column; gap: 4px;
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-04) var(--space-05);
+    background: var(--field-01);
+    display: flex; flex-direction: column; gap: var(--space-02);
   }
   .enemy.down { opacity: .5; }
-  .enemy-name { font: 650 .88rem var(--sans); }
-  .enemy-stats { display: flex; flex-wrap: wrap; gap: 10px; font-size: .74rem; color: var(--muted); }
-  .enemy-stats b { color: var(--ink); }
-  .stat { display: flex; gap: 6px; align-items: center; font-size: .78rem; }
-  .label { font: 600 .6rem var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-  .chip {
-    display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line);
-    background: var(--panel-2); border-radius: 999px; padding: 2px 8px; font-size: .74rem;
+  .enemy-name { font: 650 .88rem var(--font-sans); }
+  .enemy-stats {
+    display: flex; flex-wrap: wrap; gap: var(--space-04);
+    font-size: .74rem; color: var(--text-secondary);
   }
-  .chip b { color: var(--accent); }
-  /* CoC: a character sheet, not a dice pool — the "table" adapts to the ruleset. */
-  .coc-sheet { display: flex; flex-direction: column; gap: 8px; }
-  .coc-label { font: 600 .6rem var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-  .coc-chars { display: flex; flex-wrap: wrap; gap: 6px; }
+  .enemy-stats b { color: var(--text-primary); }
+  .pool-row {
+    display: flex; gap: var(--space-03); align-items: center;
+    font-size: .78rem; flex-wrap: wrap;
+  }
+  .label {
+    font: 650 .6rem var(--font-sans); letter-spacing: .1em;
+    text-transform: uppercase; color: var(--text-helper);
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: var(--space-02);
+    border: var(--border-width) solid var(--border-strong);
+    background: var(--field-01); border-radius: var(--radius-md);
+    padding: var(--space-01) var(--space-04); font-size: .74rem;
+  }
+  .chip b { color: var(--interactive); }
+  .coc-sheet { display: flex; flex-direction: column; gap: var(--space-04); }
+  .coc-label {
+    font: 650 .6rem var(--font-sans); letter-spacing: .1em;
+    text-transform: uppercase; color: var(--text-helper);
+  }
+  .coc-chars { display: flex; flex-wrap: wrap; gap: var(--space-03); }
   .coc-char {
     display: flex; flex-direction: column; gap: 1px; min-width: 44px;
-    border: 1px solid var(--line); border-radius: 7px; padding: 4px 7px; background: var(--panel-2);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-02) var(--space-03);
+    background: var(--field-01);
   }
-  .coc-char .k { font: 600 .58rem var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  .coc-char .v { font: 700 .92rem var(--sans); color: var(--ink); }
-  .coc-char.sanity .v { color: var(--accent); }
+  .coc-char .k {
+    font: 650 .58rem var(--font-sans); letter-spacing: .06em;
+    text-transform: uppercase; color: var(--text-helper);
+  }
+  .coc-char .v { font: 700 .92rem var(--font-sans); color: var(--text-primary); }
+  .coc-char.sanity .v { color: var(--interactive); }
   .check {
-    border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
-    background: var(--panel-2); font-size: .76rem;
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-03) var(--space-04);
+    background: var(--field-01); font-size: .76rem;
   }
-  .check-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .check-top { display: flex; align-items: center; gap: var(--space-03); flex-wrap: wrap; }
   .check .lvl { text-transform: capitalize; }
   .readout {
-    border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--panel-2);
-    font-size: .76rem; color: var(--ink);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-03) var(--space-04);
+    background: var(--field-01); font-size: .76rem; color: var(--text-primary);
   }
-  .composer { display: flex; gap: 8px; align-items: flex-end; }
+  .composer { display: flex; gap: var(--space-03); align-items: flex-end; }
   textarea {
-    flex: 1; resize: vertical; min-height: 44px; max-height: 160px;
-    background: var(--panel-2); color: var(--ink); border: 1px solid var(--line);
-    border-radius: 10px; padding: 10px 12px; font-size: 15px; line-height: 1.35;
+    flex: 1; resize: vertical; min-height: 72px; max-height: 160px;
+    background: var(--field-01); color: var(--text-primary);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    padding: var(--space-04) var(--space-05);
+    font: 15px/1.35 var(--font-serif);
   }
+  textarea:focus { outline: 2px solid var(--interactive); outline-offset: 0; }
   footer {
-    padding: 9px 20px; border-top: 1px solid var(--line); background: var(--panel);
-    display: flex; align-items: center; gap: 12px; color: var(--muted); font: .66rem var(--sans);
+    flex: 0 0 auto;
+    padding: var(--space-04) var(--space-06);
+    border-top: var(--border-width) solid var(--border-subtle);
+    background: var(--layer-01);
+    display: flex; align-items: center; gap: var(--space-05);
+    color: var(--text-helper); font: .66rem var(--font-sans);
   }
   .footer-row .meta { flex: 1; }
-  .thinking { color: var(--muted); font: .74rem var(--sans); }
+  .thinking { color: var(--text-secondary); font: .74rem var(--font-sans); }
   .dots::after { content: ""; animation: dots 1.2s steps(4, end) infinite; }
   @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
   .error {
-    background: #3a1f1c; color: #f0b4ac; border: 1px solid #6b2f2a; border-radius: 8px;
-    padding: 7px 9px; font-size: .76rem;
+    background: rgba(196, 74, 58, .16); color: #f0b4ac;
+    border: var(--border-width) solid rgba(196, 74, 58, .45);
+    border-radius: var(--radius-md); padding: var(--space-03) var(--space-04);
+    font-size: .76rem;
   }
   .hidden { display: none !important; }
-  a.lib {
-    margin-left: auto; color: var(--accent); text-decoration: none;
-    font: 650 .72rem var(--sans); letter-spacing: .08em; text-transform: uppercase;
+  .seats-block {
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-lg); padding: var(--space-05) var(--space-05);
+    background: var(--field-01); display: flex; flex-direction: column; gap: var(--space-04);
   }
-  .badge { margin-left: 0; }
-  .view-tag { font: 650 .62rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-  html.desk main { grid-template-columns: 1.4fr 1fr; }
-  html.phone main { grid-template-columns: 1fr; }
+  .seats-row { display: flex; flex-wrap: wrap; gap: var(--space-03); align-items: flex-start; }
+  .seat-card {
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: var(--space-04) var(--space-05);
+    min-width: 120px; background: var(--layer-01); font: .78rem var(--font-sans);
+  }
+  .seat-card b { display: block; font: 650 .9rem var(--font-serif); margin-bottom: var(--space-01); }
+  .seat-card.open { border-color: var(--support-success); }
+  .seat-card.filled { border-color: var(--border-interactive); }
+  #join-qr {
+    width: 148px; height: 148px; background: var(--layer-inverse);
+    border-radius: var(--radius-md); padding: var(--space-03); flex: 0 0 auto;
+  }
+  #join-qr svg { width: 100%; height: 100%; }
+  #join-url {
+    flex: 1; min-width: 140px; font: .72rem/1.35 var(--font-sans);
+    color: var(--text-secondary); word-break: break-all;
+  }
+  a.lib {
+    margin-left: auto;
+    display: inline-flex; align-items: center;
+    min-height: 40px;
+    color: var(--text-primary); text-decoration: none;
+    font: 650 .72rem var(--font-sans); letter-spacing: .08em; text-transform: uppercase;
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: var(--space-03) var(--space-05);
+  }
+  .view-tag {
+    font: 650 .62rem var(--font-sans); letter-spacing: .12em;
+    text-transform: uppercase; color: var(--text-helper); align-self: center;
+  }
+  html.desk main { grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr); }
+  html.phone header { flex-wrap: wrap; }
+  html.phone header > div:first-child { flex: 1 0 100%; }
+  html.phone body { height: auto; min-height: 100dvh; overflow: auto; }
+  html.phone main { display: grid; grid-template-columns: 1fr; height: auto; }
+  html.phone section.panel { height: auto; overflow: visible; }
+  html.phone #narration { max-height: 46vh; flex: none; }
+  html.phone #room { max-height: none; }
+  html.phone .title-row { flex-direction: column; align-items: flex-start; gap: var(--space-02); }
   @media (max-width: 900px) {
-    html:not(.desk) main { grid-template-columns: 1fr; }
+    html:not(.desk) header { flex-wrap: wrap; }
+    html:not(.desk) header > div:first-child { flex: 1 0 100%; }
+    html:not(.desk) body { height: auto; min-height: 100dvh; overflow: auto; }
+    html:not(.desk) main { grid-template-columns: 1fr; height: auto; }
+    html:not(.desk) section.panel { height: auto; overflow: visible; }
+    html:not(.desk) #narration { max-height: 46vh; flex: none; }
+    html:not(.desk) #room { max-height: none; }
+    html:not(.desk) .title-row { flex-direction: column; align-items: flex-start; gap: var(--space-02); }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    a.lib:hover,
+    button.secondary:not(:disabled):hover {
+      border-color: var(--interactive);
+      background: var(--layer-02);
+      color: var(--text-primary);
+    }
+    button.primary:not(:disabled):hover {
+      background: #ff7033;
+      color: var(--interactive-ink);
+    }
   }
 </style>
 </head>
@@ -185,7 +339,7 @@
   <div>
     <div class="title-row">
       <h1 id="scenario">DungeonMaster</h1>
-      <span class="role">GM · master</span>
+      <span class="role">GM · live</span>
     </div>
     <div id="location" class="sub"></div>
   </div>
@@ -199,6 +353,7 @@
     <h2>The scene</h2>
     <div id="thinking" class="thinking hidden">The GM is thinking<span class="dots"></span></div>
     <div id="error" class="error hidden"></div>
+    <div id="room"></div>
     <div class="gm-blocks" id="gm-scene">
       <div id="block-narration"><div id="narration"></div></div>
       <div id="block-advance" class="composer">
@@ -210,6 +365,19 @@
 
   <section class="panel" data-gm="table">
     <h2 id="table-title">The table</h2>
+    <div class="seats-block" id="seats-block">
+      <h2 style="margin:0">Seats · scan to join</h2>
+      <div class="seats-row">
+        <div id="join-qr" aria-label="Join QR code"></div>
+        <div>
+          <div id="join-url"></div>
+          <button type="button" id="copy-join" class="secondary" style="margin-top:8px">Copy join link</button>
+        </div>
+      </div>
+      <div id="seat-roster" class="seats-row"></div>
+      <div id="party-sheets"></div>
+    </div>
+    <div id="vitals"></div>
     <div class="gm-blocks" id="gm-table">
       <div id="block-sheet">
         <div id="coc-sheet" class="hidden"></div>
@@ -232,6 +400,8 @@
   <button id="reset" class="link">New game</button>
 </footer>
 
+<script src="/ui.js"></script>
+<script src="/qr.js"></script>
 <script>
 (() => {
   "use strict";
@@ -305,9 +475,11 @@
 
   function renderNarration(s) {
     const box = $("narration");
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
     box.innerHTML = (s.transcript || []).map((e) => {
       if (e.role === "player") {
-        return `<div class="entry player"><div class="who">Player</div>
+        const label = e.who || e.seat || "Player";
+        return `<div class="entry player"><div class="who">${esc(label)}</div>
           <div class="text">${esc(e.text)}</div></div>`;
       }
       if (e.role === "gm") {
@@ -316,10 +488,14 @@
         return `<div class="entry gm"><div class="who">GM</div>
           <div class="text">${esc(e.text)}</div>${bubbles}</div>`;
       }
+      if (e.role === "npc") {
+        return `<div class="entry gm"><div class="who">${esc(e.who || "NPC")}</div>
+          <div class="text">${esc(e.text)}</div></div>`;
+      }
       const gate = e.meta && e.meta.gate ? renderGate(e.meta.gate) : "";
       return `<div class="entry system"><div class="text">${esc(e.text)}</div>${gate}</div>`;
     }).join("");
-    box.scrollTop = box.scrollHeight;
+    if (nearBottom) box.scrollTop = box.scrollHeight;
   }
 
   function renderPool(s) {
@@ -333,42 +509,39 @@
         ? Object.entries(d.face).map(([k, v]) => `${k} ${v}`).join(" + ")
         : "blank"}`).join(",  ");
     $("pool-line").innerHTML =
-      `<div class="stat"><span class="label">Pool</span>${chips || '<span class="label">empty</span>'}</div>` +
+      `<div class="pool-row"><span class="label">Pool</span>${chips || '<span class="label">empty</span>'}</div>` +
       (shown ? `<div class="sub" style="margin-top:4px">Last rolled: ${esc(shown)}</div>` : "");
   }
 
-  // -- CoC (and any non-dicebound ruleset): a character sheet, not a pool. ----
-  const CHAR_ORDER = ["STR", "DEX", "CON", "APP", "INT", "POW", "EDU"];
-  function renderCocSheet(s) {
-    const pc = s.pc || {};
-    const chars = pc.characteristics || {};
-    const order = Object.keys(chars).filter((k) => CHAR_ORDER.includes(k));
-    Object.keys(chars).forEach((k) => { if (!order.includes(k)) order.push(k); });
-    const charChips = order.map((k) =>
-      `<div class="coc-char"><div class="k">${esc(k)}</div><div class="v">${esc(chars[k])}</div></div>`).join("");
-    const skills = pc.skills || {};
-    const skillChips = Object.entries(skills).map(([k, v]) =>
-      `<span class="chip">${esc(k)} <b>${esc(v)}</b></span>`).join("");
-    $("coc-sheet").innerHTML = `
-      <div class="coc-sheet">
-        <div class="stat"><span class="label">Investigator</span>
-          <b style="color:var(--ink)">${esc(pc.name || "You")}</b></div>
-        <div class="coc-chars">
-          <div class="coc-char sanity"><div class="k">Sanity</div>
-            <div class="v">${esc(pc.sanity ?? "—")}</div></div>
-          ${charChips}
-        </div>
-        ${skillChips ? `<div><div class="coc-label" style="margin-bottom:4px">Skills</div>
-          <div class="coc-chars">${skillChips}</div></div>` : ""}
-      </div>`;
+  function renderRoom(s) {
+    const loc = s.location || {};
+    const exits = (loc.exits || []).map((e) => esc(e.name)).join(", ") || "None";
+    const here = []
+      .concat((s.places || []).map((p) => p.name))
+      .concat((s.ground || []).map((g) => g.name))
+      .concat((s.improvised || []).map((q) => q.name));
+    const people = (s.present || []).map((p) => p.name);
+    const facing = (s.enemies || []).map((e) => `${e.name} ${e.hp}/${e.max_hp}`);
+    const env = loc.environment
+      ? `${loc.effective_environment || loc.environment} · light ${loc.light || 0}`
+      : "";
+    $("room").innerHTML = `
+      <div class="room-name">${esc(loc.name || "Here")}</div>
+      ${loc.description ? `<p class="room-text">${esc(loc.description)}</p>` : ""}
+      ${env ? `<div class="sub">${esc(env)}</div>` : ""}
+      <div class="room-row"><span class="label">Ways out</span><span>${exits}</span></div>
+      <div class="room-row"><span class="label">Here</span><span>${here.length ? esc(here.join(", ")) : "Nothing else in reach."}</span></div>
+      <div class="room-row"><span class="label">With you</span><span>${people.length ? esc(people.join(", ")) : "No one."}</span></div>
+      <div class="room-row"><span class="label">Facing</span><span>${facing.length ? esc(facing.join(", ")) : "No one hostile."}</span></div>`;
   }
 
   function renderCheck(c) {
     if (!c) return "";
     const lvl = esc(c.level || "?");
+    const lvlClass = /^[a-z0-9_-]+$/i.test(String(c.level || "")) ? String(c.level) : "";
     return `<div class="check ${c.success ? "success" : "fail"}">
       <div class="check-top">
-        <span class="pill ${c.success ? "success" : "fail"} ${c.level}">
+        <span class="pill ${c.success ? "success" : "fail"}${lvlClass ? ` ${lvlClass}` : ""}">
           ${c.success ? "success" : "fail"}</span>
         <span>${esc(c.ability || "check")}: <b>${esc(c.roll)}</b> vs rating
           <b>${esc(c.value)}</b> · <span class="lvl">${lvl}</span>
@@ -392,14 +565,14 @@
     }
     if (s.last_attack) {
       const a = s.last_attack;
-      const dice = (a.damage_dice || []).join(", ");
+      const dice = esc((a.damage_dice || []).join(", "));
       parts.push(`<div class="readout"><b>${esc(a.attacker_name || "An enemy")} attacked.</b> `
         + `d20 ${esc(a.d20)}${a.to_hit ? ` ${signed(a.to_hit)}` : ""} vs AC ${esc(a.ac)} → `
-        + `${a.hit ? "hit" : "miss"}${a.damage ? `, ${a.damage} damage${dice ? ` (${dice})` : ""}` : ""}.</div>`);
+        + `${a.hit ? "hit" : "miss"}${a.damage ? `, ${esc(a.damage)} damage${dice ? ` (${dice})` : ""}` : ""}.</div>`);
     }
     const pending = s.pc && s.pc.pending_attack;
     if (pending) {
-      parts.push(`<div class="readout" style="border-color:#6b2f2a"><b>Oncoming attack.</b> `
+      parts.push(`<div class="readout" style="border-color:var(--support-error)"><b>Oncoming attack.</b> `
         + `${esc(pending.attacker_name || "An enemy")} d20 ${esc(pending.d20)} vs AC `
         + `${esc(pending.effective_ac)} → ${pending.would_hit ? "will hit" : "dodged"}. `
         + `Awaiting the player's reaction.</div>`);
@@ -462,32 +635,80 @@
     }
   }
 
+  let seatsInfo = null;
+  let joinUrl = "";
+
+  function renderSeats() {
+    const roster = $("seat-roster");
+    const sheets = $("party-sheets");
+    if (!roster) return;
+    const seats = (seatsInfo && seatsInfo.seats) || state.party || [];
+    roster.innerHTML = seats.map((s) => {
+      const open = s.open !== false && !s.filled;
+      return `<div class="seat-card ${open ? "open" : "filled"}">
+        <b>${esc(s.name)}</b>
+        <span>${open ? "Open" : ("Filled" + (s.label ? " · " + esc(s.label) : ""))}</span>
+        ${open ? "" : `<button type="button" data-free="${esc(s.id)}" class="link" style="margin-top:6px">Free seat</button>`}
+      </div>`;
+    }).join("") || `<div class="sub">No party seats in this scenario.</div>`;
+    roster.querySelectorAll("[data-free]").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api("/api/seats/release", { seat: btn.getAttribute("data-free") });
+          seatsInfo = await api("/api/seats");
+          state = await api("/api/state");
+          render();
+        } catch (e) { showError(e.message); }
+      };
+    });
+    const partySheets = state.party_sheets || [];
+    const fam = String((state.system || {}).family || (state.system || {}).sheet || "").toLowerCase();
+    const seals = ((state.quorum || {}).seals) || {};
+    if (sheets) {
+      sheets.innerHTML = partySheets.map((p) => {
+        let sub = "";
+        if (fam === "quorum") {
+          const attn = p.attention != null ? p.attention : "—";
+          const sealed = seals[p.id] ? " · Sealed" : "";
+          sub = `${esc(p.role || "seat")} · Attention ${esc(attn)}${sealed}`;
+        } else if (p.fate_points != null) {
+          sub = `HP ${p.hp ?? "—"}/${p.max_hp ?? "—"} · FP ${p.fate_points ?? "—"}`;
+        } else {
+          sub = `HP ${p.hp ?? "—"}/${p.max_hp ?? "—"}`;
+        }
+        return `<div class="seat-card filled" style="min-width:160px"><b>${esc(p.name)}</b>
+         <div class="sub">${sub}</div></div>`;
+      }).join("");
+    }
+    joinUrl = (seatsInfo && seatsInfo.join_url) || state.join_url || "";
+    if ($("join-url")) $("join-url").textContent = joinUrl || "Join URL unavailable";
+    if (joinUrl && window.DMQR) {
+      DMQR.draw($("join-qr"), joinUrl, 3).catch(() => {});
+    }
+  }
+
   function render() {
     if (!state) return;
     placeGm();
     $("scenario").textContent = state.scenario || "DungeonMaster";
     $("provider").textContent = state.provider || "";
-    $("location").textContent = state.location
-      ? `${state.location.name} — ${state.location.description || ""}` : "";
+    $("location").textContent = state.location ? state.location.name : "";
+    renderRoom(state);
+    renderSeats();
+    const focus = (state.party_sheets && state.party_sheets[0]) || state.pc || {};
+    $("vitals").innerHTML = DMUI.sheet(state.pc || focus, state.system || {});
     renderNarration(state);
-    // The table follows the published profile: a dice pool, a percentile sheet,
-    // or neither. Shared narration stays the same for every ruleset.
+    // The sheet itself comes from the shared library. A dice pool is the only
+    // extra the GM still draws, because it is the faces in hand this round.
     const sys = state.system || {};
     const percentile = sys.sheet === "percentile";
     const pool = !!sys.pool;
-    $("coc-sheet").classList.toggle("hidden", !percentile);
+    $("coc-sheet").classList.add("hidden");
+    $("d20-line").classList.add("hidden");
     $("pool-line").classList.toggle("hidden", !pool);
-    const d20 = sys.sheet === "d20";
-    $("d20-line").classList.toggle("hidden", !d20);
-    if (d20) {
-      const stats = state.pc.stats || {};
-      const names = (sys.attributes && sys.attributes.length) ? sys.attributes : Object.keys(stats);
-      $("d20-line").innerHTML = names.map((name) =>
-        `<span class="chip">${esc(name)} ${esc(stats[name] ?? "—")}</span>`).join(" ")
-        || `<span class="sub">${esc(sys.name || "d20")} sheet</span>`;
-    }
-    $("table-title").textContent = percentile ? "The investigator" : "The table";
-    if (percentile) renderCocSheet(state);
+    const fam = String(sys.family || sys.sheet || "").toLowerCase();
+    $("table-title").textContent = percentile ? "The investigator"
+      : (fam === "quorum" ? "The Quorum" : "The table");
     if (pool) renderPool(state);
     renderReadouts(state, percentile);
     renderEnemies(state, percentile);
@@ -498,14 +719,37 @@
     ].filter(Boolean).join(" · ");
   }
 
+  let lastFp = "";
   async function load() {
+    if (busy) return;
     try {
       state = await api("/api/state");
-      render();
+      try { seatsInfo = await api("/api/seats"); } catch (_) { seatsInfo = null; }
+      const fp = JSON.stringify({
+        n: (state.transcript || []).length,
+        last: (state.transcript || []).slice(-1)[0] || null,
+        seats: (seatsInfo && seatsInfo.seats) || state.party,
+        loc: state.location && state.location.id,
+      });
+      if (fp !== lastFp) {
+        lastFp = fp;
+        render();
+      }
     } catch (e) {
       showError("Cannot reach the PC. Is the server still running?");
     }
   }
+
+  $("copy-join").onclick = async () => {
+    if (!joinUrl) return;
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+      $("copy-join").textContent = "Copied";
+      setTimeout(() => { $("copy-join").textContent = "Copy join link"; }, 1200);
+    } catch (_) {
+      showError("Could not copy — select the link instead");
+    }
+  };
 
   async function sendTurn() {
     if (busy) return;
@@ -548,6 +792,7 @@
   $("reset").onclick = resetGame;
 
   load();
+  setInterval(load, 1500);
 })();
 </script>
 </body>

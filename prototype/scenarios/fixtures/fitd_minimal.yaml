@@ -1,0 +1,46 @@
+# Minimal Forged in the Dark scenario for engine completeness tests.
+id: fitd-minimal
+title: Cutpurse Alley
+ruleset: fitd
+
+description: >
+  A short alley score — one room, one cutter, one clock to cut.
+
+starting_location: alley
+
+setup: >
+  Rain on the cobbles. A locked gate at the far end holds the mark's strongbox.
+  One progress clock stands between you and the take.
+
+party:
+  - id: pc
+    name: Cross
+    background: Cutter
+    hp: 9
+    max_hp: 9
+    stress: 0
+    max_stress: 9
+    trauma: 0
+    actions:
+      Hunt: 1
+      Study: 0
+      Survey: 1
+      Tinker: 0
+      Finesse: 1
+      Prowl: 2
+      Skirmish: 2
+      Wreck: 1
+      Attune: 0
+      Command: 1
+      Consort: 0
+      Sway: 0
+
+locations:
+  - id: alley
+    name: Cutpurse Alley
+    description: >
+      Narrow brick walls, a dripping gutter, and a iron gate with a heavy lock.
+
+objectives:
+  - name: Crack the gate
+    description: Fill the gate clock and take the strongbox.

@@ -1,7 +1,8 @@
 # DungeonMaster prototype — dependencies
 #
-# The slice runs with the standard library alone (SQLite, urllib, json, re).
-# PyYAML is the only external dependency, used to load scenario files. The code
-# degrades gracefully to JSON if PyYAML is absent.
+# PyYAML loads scenario files (JSON fallback if absent).
+# mnestic mirrors the campaign graph for Datalog evidence / knowledge ceilings;
+# SQLite StateStore remains the engine source of truth (dual-write spike).
 
 PyYAML>=6.0
+mnestic>=0.19.4

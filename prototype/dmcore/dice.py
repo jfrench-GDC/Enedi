@@ -125,6 +125,13 @@ FACE_CAP = 3
 POINT_BUDGET = 10
 PROF_CAP = 3
 DIE_SIDES = 6
+# Progression: unspent face-points earned in play (combat / passed gates).
+FACE_POINT_COMBAT = 1
+FACE_POINT_BOSS = 2
+FACE_POINT_CHECK = 1
+QUILP_SEED_POINTS = 3
+STARTING_DICE = 2
+MAX_DICE = 3
 # Die-face attributes. Sanity is a mind-health track, not a face (D-016).
 ATTRIBUTES = ("Brawn", "Finesse", "Vision", "Resolve")
 

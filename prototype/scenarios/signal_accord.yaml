@@ -1,0 +1,159 @@
+# Showcase for Quorum — not Lattice. Three relays lock a Beacon Frame before blackout.
+id: signal-accord
+title: Signal Accord
+ruleset: quorum
+voice: |
+  Protocol / signal-ops sci-fi. Cool precise diction — Pulses, Frames, Ledgers,
+  warrants, Attention, Drift, Seals, scrap telemetry. No Victorian fog, plague,
+  or Lattice jargon (Bindings, Tokens, Membrane).
+description: |
+  Three relay agents wake in a dead beacon station. A solar blackout arrives in
+  six Pulses. They must lock a Beacon Frame — a navigation handshake — from
+  recovered telemetry before the signal dies. Ungrounded claims raise Drift.
+  All three must Seal the same Frame digest.
+starting_location: relay-core
+setup: |
+  Residual power ticks in the Relay Core. The Beacon Frame is blank. Scrap Cache
+  hums behind a cold hatch; Antenna Throat presses the inbound blackout against
+  translucent bars. Composer, Critic, and Scout light on the rail. Six Pulses
+  until the signal dies. What do you commit?
+
+quorum:
+  ticks: 6
+  max_drift: 3
+  opacity: 4
+  cache:
+    - id: tel-bearing
+      text: Last good bearing was 041 true before the scrub
+      source: scrap
+    - id: tel-guard
+      text: Guard interval must stay 12 ms or the handshake slips
+      source: scrap
+    - id: tel-prior
+      text: A prior accord in this station used three Seals — signature faint
+      source: scrap
+
+npcs:
+  - id: station-clock
+    name: Station Clock
+    personality: impartial, laconic, speaks in pulse counts
+    motivations: force a locked Frame before blackout; refuse uncited Seals
+    knowledge:
+      - three Seals on one digest lock the Beacon Frame
+      - Drift at 3 fractures the station
+      - Retrieve spends Attention and may fail against opacity
+    relationships:
+      - bounds the Relay Core
+    location: relay-core
+  - id: ghost-accord
+    name: Ghost Accord
+    personality: half-remembered prior lock, eager to be cited
+    motivations: get written into the Frame; avoid scrub
+    knowledge:
+      - claims a prior successful three-Seal lock here
+      - may be a hallucination seed
+    relationships:
+      - echoes Composer
+    location: relay-core
+
+locations:
+  - id: relay-core
+    name: Relay Core
+    description: |
+      A glass-dark rack of cold lamps. Three agent rails face a blank Beacon Frame.
+      The Station Clock ticks soft residual power.
+    exits:
+      - scrap-cache
+      - antenna-throat
+    features:
+      - id: beacon-frame
+        name: Beacon Frame
+        description: A blank slate waiting for grounded warrants and three Seals.
+  - id: scrap-cache
+    name: Scrap Cache
+    description: |
+      Discarded telemetry shards and tool dumps. Useful facts float here if someone
+      spends Attention to Retrieve.
+    exits:
+      - relay-core
+    features:
+      - id: telemetry-dump
+        name: Telemetry dump
+        description: A drift of scrubbed packets and unused Hooks.
+  - id: antenna-throat
+    name: Antenna Throat
+    description: |
+      The inbound blackout presses against translucent bars. Reading it early costs
+      Attention and may seed Drift.
+    exits:
+      - relay-core
+    features:
+      - id: blackout-bars
+        name: Blackout bars
+        description: Translucent bars holding back the inbound solar blackout.
+
+items:
+  - id: hook-diff
+    name: Diff Hook
+    kind: tool
+    at: scrap-cache
+    feature: telemetry-dump
+    tucked: false
+    found: A shimmering Diff Hook floats above the dump — compare two Frame digests.
+  - id: hook-cite
+    name: Cite Hook
+    kind: tool
+    at: scrap-cache
+    feature: telemetry-dump
+    tucked: false
+    found: A Cite Hook — once per scene, re-check a Ledger id against the dump.
+
+facts:
+  - id: seed-carrier
+    kind: world
+    text: Carrier residual still holds at 19.2 kHz
+    known_by: [composer, critic, scout]
+  - id: seed-scope
+    kind: world
+    text: Scope is this station only — no off-site relays
+    known_by: [composer, critic, scout]
+  - id: seed-seals
+    kind: world
+    text: Lock requires three Seals on one Frame digest
+    known_by: [composer, critic, scout]
+
+objectives:
+  - name: Lock the Beacon Frame with three Seals before blackout
+  - name: Keep Drift below 3
+
+party:
+  - id: composer
+    name: Composer
+    role: composer
+    attention: 3
+    refresh_attention: 3
+    stance:
+      - Speaks In Specs
+      - Hates Silent Drift
+    hp: 1
+    max_hp: 1
+  - id: critic
+    name: Critic
+    role: critic
+    attention: 3
+    refresh_attention: 3
+    stance:
+      - Demands Evidence
+      - Soft Spot For Honest Gaps
+    hp: 1
+    max_hp: 1
+  - id: scout
+    name: Scout
+    role: scout
+    attention: 3
+    refresh_attention: 3
+    stance:
+      - Brings Evidence From Scrap
+      - Never Invents A Cite
+    hp: 1
+    max_hp: 1

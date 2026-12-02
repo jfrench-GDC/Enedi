@@ -1,0 +1,52 @@
+{
+  "id": "deathtodice",
+  "name": "DeathToDice",
+  "family": "blank",
+  "sheet": "written",
+  "notes": "",
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [
+    "STR",
+    "DEX",
+    "WIS",
+    "INT",
+    "CHA"
+  ],
+  "labels": {},
+  "rules": {},
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "off": []
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": []
+    }
+  },
+  "book": {}
+}

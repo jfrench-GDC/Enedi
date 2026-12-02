@@ -18,8 +18,10 @@ from dataclasses import dataclass, field
 from .dice import DiceError
 from .engine import Engine, EngineError
 from .gm import GM
-from .provider import (Provider, ProviderResponse, build_provider,
-                       player_wants_to_look, player_wants_to_move)
+from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
+                       player_wants_to_glance, player_wants_to_look,
+                       player_wants_to_move, player_wants_to_search,
+                       player_wants_to_take, text_names_item)
 from .scenario import Scenario
 from .state import StateStore, Campaign
 
@@ -36,10 +38,35 @@ class TurnResult:
 # --------------------------------------------------------------------------- #
 # The action interpreter — the ONLY way to change state (via the engine)
 # --------------------------------------------------------------------------- #
-def _consequence(results: list, rejections: list) -> str:
+def _voice_line(voice: str | None) -> str:
+    """One instruction line for narration register (scenario-authored)."""
+    text = (voice or "").strip()
+    if text:
+        return f"VOICE (authoritative): {text}"
+    return (
+        "VOICE: Match the scenario's established setting and diction. "
+        "Do not default to Victorian gothic, plague fog, or Charles Mayhew unless "
+        "this scenario is that story."
+    )
+
+
+def _consequence(results: list, rejections: list, *, voice: str | None = None) -> str:
     """Tell the GM what the engine just resolved, so the NPC can answer it."""
-    lines = ["The engine has resolved the attempt. Narrate only the consequence, "
-             "in character. Do not repeat the player's words."]
+    voice_bit = _voice_line(voice)
+    if not results and not rejections:
+        return (
+            "No engine beat this turn — only conversation and presence. "
+            "Narrate briefly in character. NPCs may speak ONLY from their knows lists "
+            "in GAME STATE (hard ceiling). If asked beyond that, they hedge or refuse; "
+            "they do not invent lore or secrets. Do not emit actions. "
+            + voice_bit
+        )
+    lines = [
+        "The engine has resolved the attempt. Narrate only the consequence, "
+        "in character. Do not repeat the player's words. "
+        "NPC speech stays inside each person's knows list — invent nothing beyond it. "
+        + voice_bit,
+    ]
     for r in results:
         if r.get("kind") == "check":
             outcome = (r.get("result") or {})
@@ -49,15 +76,94 @@ def _consequence(results: list, rejections: list) -> str:
                 f"{'success' if outcome.get('success') else 'failure'}."
             )
         elif r.get("kind") == "look":
-            lines.append(f"Look: {r.get('result')} — {r.get('note')}")
+            note = str(r.get("note") or "").strip()
+            lines.append(
+                f"Look result {r.get('result')}. "
+                "WHAT WAS FOUND (authoritative — invent nothing): "
+                f"<<<\n{note}\n>>> "
+                "Second person as you. Do not emit actions."
+            )
         elif r.get("kind") == "examine":
-            lines.append(f"Examine: {r.get('note')}")
+            note = str(r.get("note") or "").strip()
+            lines.append(
+                f"Examine {r.get('feature') or r.get('name') or 'a place'}. "
+                "WHAT WAS FOUND (authoritative — invent nothing absent): "
+                f"<<<\n{note}\n>>> "
+                "Second person as you. Do not paste the note verbatim as a brochure. "
+                "Do not emit actions."
+            )
+        elif r.get("kind") == "read":
+            page = str(r.get("text") or r.get("note") or "").strip()
+            lines.append(
+                f"Read {r.get('name') or r.get('item')}. "
+                "THE PAGE is shown separately on screen — do NOT paste or closely rewrite "
+                "its body into your narration. Authoritative page (for atmosphere only; "
+                "invent nothing absent): "
+                f"<<<\n{page}\n>>> "
+                "Narrate only a sentence or two of framing for reading — not the page itself. "
+                "Second person as you. Do not invent NPC speech. Do not add a secret the page "
+                "does not contain. Do not roll. Do not emit actions."
+            )
+        elif r.get("kind") == "glance":
+            note = str(r.get("note") or "").strip()
+            lines.append(
+                f"Glance. WHAT STANDS IN SIGHT (authoritative — invent nothing): "
+                f"<<<\n{note}\n>>> "
+                "Do not say the place is empty of what this names. Second person as you. "
+                "Do not emit actions."
+            )
+        elif r.get("kind") == "talk":
+            lines.append(
+                f"Talk {r.get('topic')}. AUTHORITATIVE LINE (add no lore): "
+                f"<<<\n{r.get('text')}\n>>> "
+                "This already happened. Do not contradict it, do not invent explanations "
+                "around it, and do not emit depart or remain for it."
+            )
+        elif r.get("kind") == "omen":
+            beat = str(r.get("line") or r.get("effect") or "").strip()
+            lines.append(
+                f"Omen. AUTHORITATIVE BEAT: <<<\n{beat}\n>>> "
+                "Narrate it in the scenario voice, second person as you. "
+                "No dice talk. No actions."
+            )
+        elif r.get("kind") == "clock":
+            beat = str(r.get("line") or r.get("note") or r.get("clock") or "").strip()
+            lines.append(
+                f"Place clock. AUTHORITATIVE BEAT: <<<\n{beat}\n>>> "
+                "Narrate that beat in the scenario voice, second person as you. "
+                "Do not paste it verbatim as a brochure. Do not invent a different threat. "
+                "No dice talk. No actions."
+            )
         elif r.get("kind") == "roll_round":
             pool = r.get("pool") or {}
             pool_s = ", ".join(f"{k} {v}" for k, v in sorted(pool.items())) or "no points"
-            lines.append(f"Round rolled for {r.get('actor', 'pc')}: the pool is now {pool_s}.")
+            lines.append(f"Round rolled for the player: the pool is now {pool_s}.")
+            clock = str(r.get("clock") or "").strip()
+            if clock:
+                lines.append(
+                    f"Place clock. AUTHORITATIVE BEAT: <<<\n{clock}\n>>> "
+                    "Narrate that beat in the scenario voice, second person as you. "
+                    "Do not paste it verbatim as a brochure. Do not invent a different threat. "
+                    "No dice talk. Do not emit another action for it."
+                )
         elif r.get("kind") == "move":
-            lines.append(f"Move: the player is now at {r.get('location')}.")
+            if r.get("stayed"):
+                continue
+            name = r.get("name") or r.get("location")
+            desc = str(r.get("description") or "").strip()
+            woke = str(r.get("woke") or "").strip()
+            lines.append(
+                f"Arrive at {name}. "
+                "PLACE (authoritative facts from the graph — render in second-person "
+                "prose matching VOICE; do not paste as a travel brochure; invent no exits "
+                "or secrets): "
+                f"<<<\n{desc}\n>>> "
+                "Second person as you. Never open with 'You come to'. Do not emit actions."
+            )
+            if woke:
+                lines.append(
+                    f"Also true now (must appear in the narration): <<<\n{woke}\n>>>"
+                )
         elif r.get("kind") == "take":
             lines.append(f"Take: the player now holds {r.get('name') or r.get('item')}.")
         elif r.get("kind") == "transfer":
@@ -72,26 +178,39 @@ def _consequence(results: list, rejections: list) -> str:
         "Narrate only that note. Success names the places, not every tool. "
         "Partial names only the place in the note. Failure names nothing. "
         "If the look was refused because the pool holds no Vision, narrate the "
-        "round's dice and the pool, and let the fog keep what it hides. "
+        "round's dice and the pool, and keep hidden what stays hidden. "
         "If this was an examine, narrate only what that one place held. "
         "Do not invent objects, and do not emit another look. "
-        "If a Resolve check to leave with the captain succeeded, also emit "
-        '{"type": "depart"}. If it failed, he refuses in his own voice. '
-        "If the player is now staying without him, emit "
-        '{"type": "remain"}. Do not invent a success the engine did not record.'
+        "Emit depart only when the player asked to leave with the captain and a "
+        "plea to leave succeeded. Emit remain only when the player told him to go "
+        "without them. A knife check is not that plea. Do not invent a success "
+        "the engine did not record, and do not say an item changed hands unless "
+        "a result says so."
     )
     return " ".join(lines)
 
 
-def _place_already_seen(engine: Engine, text: str) -> str | None:
+def _party_actor(engine: Engine, preferred: str | None = None) -> str | None:
+    """Resolve a seated / default PC id (solo ``pc`` or first party member)."""
+    if preferred and engine.campaign.entity(preferred):
+        return preferred
+    if engine.campaign.entity("pc"):
+        return "pc"
+    for e in engine.campaign.entities.values():
+        if e.kind == "pc":
+            return e.id
+    return None
+
+
+def _place_already_seen(engine: Engine, text: str, actor: str | None = None) -> str | None:
     """A place the player can already see, if their words name it.
 
     Looking at that place is an examine, not another roll against the fog.
     """
-    pc = engine.campaign.entity("pc")
-    if pc is None:
+    who = _party_actor(engine, actor)
+    if who is None:
         return None
-    scene = engine.scene("pc")
+    scene = engine.scene(who)
     seen = {str(i) for i in (scene.get("features") or [])}
     if not seen:
         return None
@@ -117,6 +236,258 @@ _MOVE_STOP = {
     "into", "from", "and", "or", "by", "with", "for", "old", "new",
     "house", "place",
 }
+
+
+_KNIFE_SOCIAL_RE = re.compile(
+    r"\b(convince|persuade|ask|beg|reason|plead|resolve|talk|give|borrow|hand|please)\b"
+    r"|\blet me\b|\bmay i\b|\bcould i\b|\bwould you\b",
+    re.IGNORECASE,
+)
+_KNIFE_SNATCH_RE = re.compile(
+    r"\b(finesse|snatch|grab|steal|yank|wrest|pull)\b",
+    re.IGNORECASE,
+)
+
+
+def _mentions_knife(text: str) -> bool:
+    return bool(re.search(r"\b(knife|blade)\b", text or "", re.IGNORECASE))
+
+
+_CAPTAIN_ADDRESS_RE = re.compile(
+    r"\b(?:captain|skiffman|sir)\b|"
+    r"\bwhat do you mean\b|"
+    r"\b(?:do you know|can you tell|tell me|ask (?:him|you|the ))\b|"
+    r"\b(?:anything (?:i|you) should|should i know|any (?:advice|warning))\b|"
+    r"\b(?:what|why|where|how)\b.{0,48}\b(?:fog|bell|town|inspector|jamerson)\b",
+    re.IGNORECASE,
+)
+
+
+def _player_speaks_to_captain(engine: Engine, text: str, actor: str | None = None) -> bool:
+    """True when the words are conversation with the skiffman at the tiller.
+
+    Free narration invents bell lore he does not know. The engine ask line is
+    the source of truth for what he will say.
+    """
+    who = _party_actor(engine, actor)
+    if who is None or engine.captain_state(who) != "here":
+        return False
+    if _mentions_knife(text):
+        return False
+    if _PASSAGE_RE.search(text or "") or _SEND_HIM_RE.search(text or ""):
+        return False
+    if player_wants_to_look(text) or player_wants_to_glance(text):
+        return False
+    if player_wants_to_take(text) or player_wants_to_move(text):
+        return False
+    if _documents_named(engine, text):
+        return False
+    return bool(_CAPTAIN_ADDRESS_RE.search(text or ""))
+
+
+def _knife_approach(text: str) -> str | None:
+    """Which act the words are, without the player having to name the stat.
+
+    Asking or convincing is one act. Grabbing the blade is the other. Naming
+    neither leaves the knife where it is; the reply does not roll.
+    """
+    if not _mentions_knife(text):
+        return None
+    social = _KNIFE_SOCIAL_RE.search(text or "")
+    snatch = _KNIFE_SNATCH_RE.search(text or "")
+    take = re.search(r"\btake\b", text or "", re.IGNORECASE)
+    if snatch and not social:
+        return "Finesse"
+    if social and not snatch:
+        return "Resolve"
+    if snatch and social:
+        return "Finesse"
+    if take and not social:
+        return "Finesse"
+    if take and social:
+        return "Resolve"
+    return None
+
+
+_INSPECT_RE = re.compile(
+    r"\b(study|examine|open|search|check|peer|pry|lift|unseal|inspect|force)\b"
+    r"|\blook (?:at|in|into|inside|closer|over)\b",
+    re.IGNORECASE,
+)
+_READ_VERB_RE = re.compile(
+    r"\b(?:read|reads|reading|peruse|perusing|unfold|unfurl|study|examine|inspect|open|check)\b"
+    r"|\blook (?:at|over|through)\b",
+    re.IGNORECASE,
+)
+_PASSAGE_RE = re.compile(
+    r"\b(cast off|take me|get me off|leave with (?:him|you)|come with you|"
+    r"let'?s go|get in the (?:skiff|boat)|back in the (?:skiff|boat)|take us)\b",
+    re.IGNORECASE,
+)
+_SEND_HIM_RE = re.compile(
+    r"\b(go without me|leave me|send him|you go|i(?:'ll| will) stay|"
+    r"stay behind|cast off without)\b",
+    re.IGNORECASE,
+)
+_EMPTY_GAZE_RE = re.compile(
+    r"nothing else|nothing stirs|holds your gaze|swallowed|lost to the fog|cannot see",
+    re.IGNORECASE,
+)
+# The model often pockets a thing the engine only revealed. That sentence is not the scene.
+_FALSE_HOLD_RE = re.compile(
+    r"\b(?:pocket(?:s|ed)?|tuck(?:s|ed)?|stash(?:es|ed)?)\b"
+    r"|\bslip(?:s|ped)?\b.{0,48}\b(?:into|in)\b"
+    r"|\binto your (?:coat|pocket|pack)\b"
+    r"|\bin your hand\b",
+    re.IGNORECASE,
+)
+
+
+def _feature_record(engine: Engine, feature_id: str) -> dict:
+    loc = engine.campaign.entities.get(engine.campaign.current_location or "")
+    for feature in ((loc.data.get("features") or []) if loc is not None else []):
+        if str(feature.get("id") or "") == feature_id:
+            return feature
+    return {}
+
+
+def _asked_to_inspect(text: str, feature_id: str, feature_name: str = "") -> bool:
+    """True when the words ask to study one place, not merely mention it."""
+    if not _INSPECT_RE.search(text or ""):
+        return False
+    return text_names_item(text, feature_id, feature_name or feature_id)
+
+
+def _player_wants_to_read(text: str) -> bool:
+    """True when the words ask to read a page, not merely mention it."""
+    return bool(_READ_VERB_RE.search(text or ""))
+
+
+def _documents_named(engine: Engine, text: str, actor: str | None = None) -> list:
+    """Pages named in the words. The engine still refuses one they cannot see."""
+    if not _player_wants_to_read(text):
+        return []
+    who = _party_actor(engine, actor)
+    pc = engine.campaign.entity(who) if who else None
+    matched = []
+    for obj in engine.campaign.entities.values():
+        if obj.kind != "object" or not engine._page_note(obj):
+            continue
+        if pc is not None and not engine._can_read(pc, obj):
+            continue
+        if text_names_item(text, obj.id, obj.name):
+            matched.append(obj.id)
+    return matched
+
+
+def _player_wants_passage(text: str) -> bool:
+    """They are asking him to take them off the dock."""
+    if _knife_approach(text):
+        return False
+    return bool(_PASSAGE_RE.search(text or ""))
+
+
+def _player_wants_him_gone(text: str) -> bool:
+    """They are telling him to leave them on the dock."""
+    if _knife_approach(text):
+        return False
+    return bool(_SEND_HIM_RE.search(text or ""))
+
+
+def _drop_unasked_departure(text: str, actions: list) -> list:
+    """Depart and remain are the captain's scene, not a knife request or a look."""
+    kept = []
+    for action in actions:
+        kind = action.get("type")
+        if kind == "depart" and not _player_wants_passage(text):
+            continue
+        if kind == "remain" and not _player_wants_him_gone(text):
+            continue
+        kept.append(action)
+    return kept
+
+
+_PLACEHOLDER_RE = re.compile(
+    r"<|>|Ways out|Objects here|Pages they can read|\bid from\b|\bfrom Ways\b",
+    re.IGNORECASE,
+)
+
+
+def _is_prompt_placeholder(value) -> bool:
+    """True when the model copied a prompt example instead of a real id."""
+    if value is None:
+        return False
+    s = str(value).strip()
+    if not s:
+        return True
+    return bool(_PLACEHOLDER_RE.search(s))
+
+
+def _drop_placeholder_actions(actions: list) -> list:
+    """Drop moves/takes/etc. whose ids are still angle-bracket prompt templates."""
+    kept = []
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        kind = action.get("type")
+        if kind == "move" and _is_prompt_placeholder(action.get("location")):
+            continue
+        if kind in ("take", "read", "examine", "use_ability", "equip", "unequip",
+                    "improvise") and _is_prompt_placeholder(
+                action.get("item") or action.get("feature") or action.get("target")):
+            continue
+        if kind in ("transfer", "damage", "heal", "attack", "strike") and any(
+                _is_prompt_placeholder(action.get(k))
+                for k in ("item", "from", "to", "target")):
+            continue
+        kept.append(action)
+    return kept
+
+
+def _align_narration(narration: str, results: list) -> str:
+    """The engine's result is the scene. A sentence that denies it does not stay.
+
+    Talk, a crossing, an examination, and the captain leaving already have their
+    own lines. Glance keeps the model's colour unless that colour says the dock
+    is empty of what the glance just found.
+    """
+    kinds = {r.get("kind") for r in results}
+    # Talk and the captain leaving already have the engine's sentence. The model's
+    # version of that same moment is what put the knife in your hand on a screen
+    # where the engine had sailed you away.
+    if kinds & {"talk", "depart", "remain"}:
+        return ""
+    text = narration or ""
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    if "glance" in kinds and _EMPTY_GAZE_RE.search(text):
+        sentences = [s for s in sentences if not _EMPTY_GAZE_RE.search(s)]
+    if "take" not in kinds:
+        sentences = [s for s in sentences if not _FALSE_HOLD_RE.search(s)]
+    return " ".join(s for s in sentences if s.strip()).strip()
+
+
+def _revealed_item_named(engine: Engine, text: str, actor: str | None = None) -> str | None:
+    """The one revealed object here that the player is trying to pick up."""
+    if not player_wants_to_take(text):
+        return None
+    who = _party_actor(engine, actor)
+    if who is None:
+        return None
+    try:
+        scene = engine.scene(who)
+    except Exception:
+        return None
+    revealed = {str(i) for i in (scene.get("revealed") or [])}
+    matched = []
+    for obj in engine._here_objects():
+        if obj.id not in revealed or obj.data.get("improvised"):
+            continue
+        holder = str(obj.data.get("held_by") or "")
+        if holder and holder != who:
+            continue
+        if text_names_item(text, obj.id, obj.name):
+            matched.append(obj.id)
+    return matched[0] if len(matched) == 1 else None
 
 
 def _exit_named(engine: Engine, text: str) -> str | None:
@@ -162,24 +533,22 @@ def execute_action(spec: dict, engine: Engine) -> dict:
         return {"ok": True, "kind": "roll", "formula": r.formula, "total": r.total,
                 "dice": r.dice}
     if t == "check":
-        if getattr(engine.campaign, "ruleset", "") == "coc7":
-            o = engine.coc_check(
-                spec["actor"], spec["ability"],
-                difficulty=spec.get("difficulty") or "regular",
-                bonus=int(spec.get("bonus") or 0),
-                penalty=int(spec.get("penalty") or 0),
-                purpose=spec.get("purpose"),
-            )
-        else:
-            difficulty = str(spec.get("difficulty") or "").lower()
-            named = {"easy": "dc_easy", "medium": "dc_medium", "hard": "dc_hard"}
-            if difficulty in named and spec.get("dc") is None:
-                dc = int(engine._rules().get(named[difficulty], 15))
-            else:
-                dc = int(spec["dc"])
-            o = engine.ability_check(spec["actor"], spec["ability"], dc,
-                                     formula=spec.get("formula", "1d20"),
-                                     purpose=spec.get("purpose"))
+        o = engine.system_check(
+            spec["actor"], spec["ability"],
+            difficulty=spec.get("difficulty"),
+            dc=spec.get("dc"),
+            bonus=int(spec.get("bonus") or 0),
+            penalty=int(spec.get("penalty") or 0),
+            spend=int(spec.get("spend") or 0),
+            invokes=int(spec.get("invokes") or 0),
+            pool=spec.get("pool"),
+            position=str(spec.get("position") or "risky"),
+            effect=str(spec.get("effect") or "standard"),
+            focus=bool(spec.get("focus")),
+            footing_changed=bool(spec.get("footing_changed")),
+            target_rank=spec.get("target_rank"),
+            purpose=spec.get("purpose"),
+        )
         out = o.to_dict()
         out["ability"] = spec["ability"]  # the skill/characteristic rolled, for the readout
         return {"ok": True, "kind": "check", "result": out}
@@ -195,13 +564,26 @@ def execute_action(spec: dict, engine: Engine) -> dict:
         return {"ok": True, "kind": "heal", "new_hp": new}
     if t == "roll_round":  # dicebound: roll the actor's dice into a fresh pool
         actor = spec.get("actor", "pc")
-        pool = engine.roll_round(actor, purpose=spec.get("purpose"))
+        # Preamble rolls that only open a pool for look/spend pass tick_clock=False
+        # so they do not start the slipway dock clock; the Roll button leaves it True.
+        tick_clock = spec.get("tick_clock", True)
+        if tick_clock is not True and tick_clock is not False:
+            tick_clock = True
+        pool = engine.roll_round(actor, purpose=spec.get("purpose"),
+                                 tick_clock=bool(tick_clock))
         # The pool is what the engine returns; the per-die faces live in the
-        # roll_round result it just recorded. Pass them through so a phone (or the
-        # GM) can show *which* faces landed, not just the totals.
-        shown = (engine.last_result or {}).get("shown") or []
-        return {"ok": True, "kind": "roll_round", "actor": actor,
-                "pool": pool, "shown": shown}
+        # roll_round result it just recorded. A later result (the place's Sanity
+        # toll) must not hide those faces or the clock line.
+        rolled = next((r for r in reversed(engine._results)
+                       if r.get("kind") == "roll_round"), {})
+        out = {"ok": True, "kind": "roll_round", "actor": actor,
+               "pool": pool, "shown": rolled.get("shown") or [],
+               "clock": rolled.get("clock") or ""}
+        if engine._results and engine._results[-1].get("kind") == "sanity":
+            toll = engine._results[-1]
+            out["sanity_from"] = toll.get("from")
+            out["sanity_to"] = toll.get("to")
+        return out
     if t == "use_ability":  # dicebound: play a card by spending its dice-cost
         # Flattened (not nested under "result"): the engine's payload already carries
         # "kind": "use_ability", and a phone UI wants the gate/effect at the top level.
@@ -230,19 +612,31 @@ def execute_action(spec: dict, engine: Engine) -> dict:
     if t == "remain":  # the player stays; the captain casts off and the threat wakes
         r = engine.remain(spec.get("actor", "pc"))
         return {"ok": True, **r}
+    if t == "glance":  # look around: no roll, only what is lying in the open
+        r = engine.glance(spec.get("actor", "pc"))
+        return {"ok": True, **r}
     if t == "look":  # spend Vision to notice what the fog is hiding
         r = engine.look(spec.get("actor", "pc"))
         return {"ok": True, **r}
     if t == "examine":  # one place the player can already see; no second Vision roll
         r = engine.examine(spec.get("actor", "pc"), spec.get("feature", ""))
         return {"ok": True, **r}
+    if t == "read":  # a page in the pack, in hand, or already revealed; no roll unless it has one
+        r = engine.read(spec.get("actor", "pc"), spec.get("item", ""))
+        return {"ok": True, **r}
     if t == "talk":  # speak with the captain before the dock turns hostile
-        r = engine.talk(spec.get("actor", "pc"), spec.get("topic", "ask"))
+        r = engine.talk(spec.get("actor", "pc"), spec.get("topic", "ask"),
+                        ability=spec.get("ability"))
+        if len(engine._results) >= 2 and engine._results[-2].get("kind") == "sanity":
+            toll = engine._results[-2]
+            r = {**r, "sanity_from": toll.get("from"), "sanity_to": toll.get("to")}
         return {"ok": True, **r}
     if t == "take":  # pick up an object lying in the current location
         card = engine.take(spec.get("actor", "pc"), spec.get("item", ""))
+        world = engine._world_item(card.get("id") or "")
+        found = str((world.data.get("found") if world is not None else "") or "").strip()
         return {"ok": True, "kind": "take", "actor": spec.get("actor", "pc"),
-                "item": card.get("id"), "name": card.get("name")}
+                "item": card.get("id"), "name": card.get("name"), "found": found}
     if t == "set_dice":
         forged = engine.set_dice(spec.get("actor", "pc"), spec.get("dice") or [])
         return {"ok": True, "kind": "dice_forged", **forged}
@@ -257,13 +651,24 @@ def execute_action(spec: dict, engine: Engine) -> dict:
         gained = engine.level_up(spec.get("actor", "pc"),
                                  spec.get("hp_points", 0), spec.get("sanity_points", 0))
         return {"ok": True, "kind": "level_up", **gained}
+    if t == "spend_face":  # dicebound: spend an unspent face-point on a die face
+        spent = engine.spend_face_point(
+            spec.get("actor", "pc"),
+            spec.get("die", 0),
+            int(spec.get("face", 0)),
+            str(spec.get("attribute") or ""),
+        )
+        return {"ok": True, **spent}
+    if t == "quilp_bargain":  # trade the red-seal scrap for the third die
+        dealt = engine.complete_quilp_bargain(spec.get("actor", "pc"))
+        return {"ok": True, **dealt}
     if t == "react":  # dicebound: spend a reaction die against the pending attack
         pending = engine.react(spec.get("actor", "pc"), spec.get("reaction", ""))
         return {"ok": True, "kind": "react", "reaction": spec.get("reaction"),
                 "pending_attack": pending}
     if t == "resolve":  # dicebound: commit the pending enemy attack
         r = engine.resolve_pending(spec.get("actor", "pc"))
-        return {"ok": True, **r}
+        return {"ok": True, "kind": "enemy_attack", **r}
     if t == "transfer":
         ok = engine.transfer_item(spec["from"], spec["to"], spec["item"])
         return {"ok": ok, "kind": "transfer", "from": spec["from"], "to": spec["to"], "item": spec["item"]}
@@ -272,8 +677,16 @@ def execute_action(spec: dict, engine: Engine) -> dict:
                              **{k: v for k, v in spec.items() if k not in ("type", "name", "status")})
         return {"ok": True, "kind": "objective", "name": spec["name"]}
     if t == "move":
+        before = engine.campaign.current_location
         dest = engine.set_location(spec["location"])
-        return {"ok": True, "kind": "move", "location": dest}
+        place = engine.campaign.entities.get(dest)
+        desc = str((place.data.get("description") if place is not None else "") or "").strip()
+        woke = engine.wake_encounter_here(spec.get("actor", "pc"))
+        stayed = dest == before
+        return {"ok": True, "kind": "move", "location": dest,
+                "name": place.name if place is not None else dest,
+                "description": "" if stayed else desc, "woke": "" if stayed else woke,
+                "stayed": stayed}
     if t == "condition":
         if spec.get("add"):
             engine.add_condition(spec["target"], spec["add"])
@@ -283,6 +696,12 @@ def execute_action(spec: dict, engine: Engine) -> dict:
     if t == "fact":
         engine.record_fact(spec.get("kind", "world"), spec["text"], spec.get("known_by"))
         return {"ok": True, "kind": "fact"}
+    if t in ("propose", "challenge", "cite", "revise", "retrieve", "seal", "pass"):
+        actor = spec.get("actor", "pc")
+        r = engine.quorum_move(actor, t, **{
+            k: v for k, v in spec.items() if k not in ("type", "actor")
+        })
+        return {"ok": True, **r}
     raise EngineError(f"Unknown action type: {t!r}")
 
 
@@ -366,6 +785,8 @@ def _normalize_command(name: str, spec: dict) -> dict:
         return {"type": "use_ability", "actor": "pc", "item": item, "ability": ability, "target": target}
     if name == "take":  # dicebound: @take <item>
         return {"type": "take", "actor": "pc", "item": " ".join(words)}
+    if name == "read":  # @read <item>
+        return {"type": "read", "actor": "pc", "item": " ".join(words)}
     if name == "react":  # dicebound: @react <reaction>  (block / dodge / cover)
         return {"type": "react", "actor": "pc", "reaction": words[0] if words else ""}
     if name == "resolve":  # dicebound: commit the pending enemy attack
@@ -394,6 +815,43 @@ class Session:
         """The opening narration a participant reads aloud."""
         return (self.scenario.setup or f"{self.scenario.title}. The group gathers. "
                 f"You are at {self.scenario.starting_location}. What do you do?").strip()
+
+    def _keep_asked_handling(self, text: str, actions: list, named: "str | None") -> list:
+        """Drop a take or an examine the player did not ask for.
+
+        The model narrates freely. Picking something up, or opening a place, is
+        the player's action. A line that only talks does not empty the dock.
+        """
+        take_asked = player_wants_to_take(text)
+        takes = [a for a in actions if a.get("type") == "take"]
+        keep_takes: list = []
+        if take_asked and takes:
+            named_takes = []
+            for a in takes:
+                world = self.engine._world_item(str(a.get("item") or ""))
+                label = world.name if world is not None else str(a.get("item") or "")
+                if text_names_item(text, str(a.get("item") or ""), label):
+                    named_takes.append(a)
+            keep_takes = named_takes or takes
+        kept = []
+        for a in actions:
+            if a.get("type") == "take":
+                continue
+            if a.get("type") == "examine":
+                feature = str(a.get("feature") or "")
+                record = _feature_record(self.engine, feature)
+                if feature and _asked_to_inspect(text, feature, str(record.get("name") or "")):
+                    kept.append(a)
+                continue
+            if a.get("type") == "read":
+                item = str(a.get("item") or "")
+                world = self.engine._world_item(item)
+                label = world.name if world is not None else item
+                if item and _player_wants_to_read(text) and text_names_item(text, item, label):
+                    kept.append(a)
+                continue
+            kept.append(a)
+        return kept + keep_takes
 
     def _needs_round_roll(self, actor: str) -> bool:
         """Whether ``actor`` has not rolled this round and a roll is lawful.
@@ -426,10 +884,17 @@ class Session:
         return bool(ent and (ent.data.get("dice") or ent.data.get("pool")))
 
     # -- one turn --
-    def turn(self, player_text: str, *, log_player: bool = True) -> TurnResult:
+    def turn(self, player_text: str, *, log_player: bool = True,
+             actor: str | None = None) -> TurnResult:
         """Process one player utterance. In manual mode the human types @commands;
         in AI mode the GM interprets intent and proposes actions.
+
+        Atomicity is **per action**, not per turn: each action either applies or
+        lands in ``rejections`` with the world unchanged for that action. If the
+        model proposes several actions and action N fails, actions 1..N−1 stay
+        committed. Callers that need all-or-nothing must snapshot before ``turn``.
         """
+        who = _party_actor(self.engine, actor) or "pc"
         actions: list[dict] = []
         narration = ""
 
@@ -437,30 +902,95 @@ class Session:
             narration, actions = parse_human_commands(player_text)
         else:
             assert self.gm is not None, "AI mode needs a GM/provider"
-            resp = self.gm.turn(player_text, log_player=log_player)
+            resp = self.gm.turn(player_text, log_player=log_player, phase="decide")
             narration = resp.narration
             actions = list(resp.actions)
+
+        # Multi-seat tables: rewrite bare / legacy ``pc`` actors onto the seated PC.
+        for a in actions:
+            if not isinstance(a, dict):
+                continue
+            raw = a.get("actor")
+            if raw in (None, "", "pc") and who != "pc":
+                a["actor"] = who
+
+        # Quorum: inject protocol moves from clear player verbs when the small
+        # decider returned nothing (or forgot propose/seal/pass).
+        if not self.manual:
+            from .quorum_intent import quorum_actions_from_text
+            q_types = {"propose", "challenge", "cite", "revise", "retrieve", "seal", "pass"}
+            if not any(a.get("type") in q_types for a in actions):
+                injected_q = quorum_actions_from_text(player_text, self.engine, who)
+                if injected_q:
+                    actions = list(actions) + injected_q
 
         # Looking is an engine roll, not a sentence the model may invent. If the
         # player tried to see and the model forgot the action, roll anyway.
         injected_look = False
-        named = _place_already_seen(self.engine, player_text)
-        if named and not self.manual:
-            # A named place turns a forgotten look into an examine — but only when
-            # the GM proposed no other action. "Study the diaries" is a card play,
-            # not a second look at the cupboard; a word match alone must not inject
-            # an action on top of the model's own.
-            looks = [a for a in actions if a.get("type") == "look"]
-            if looks:
-                actions = [a for a in actions if a.get("type") != "look"]
-                actions.append({"type": "examine", "actor": "pc", "feature": named})
-            elif not actions:
-                actions.append({"type": "examine", "actor": "pc", "feature": named})
+        named = _place_already_seen(self.engine, player_text, who)
+        wants_glance = (not self.manual and player_wants_to_glance(player_text)
+                        and not player_wants_to_search(player_text))
+        if wants_glance:
+            # "Look around" notices what is lying in the open. Naming the skiff
+            # they stepped out of does not turn it into an examination, and a
+            # model look does not spend Vision for a glance.
+            actions = [a for a in actions if a.get("type") not in ("look", "examine", "glance")]
+            actions.append({"type": "glance", "actor": who})
+        elif named and not self.manual and _asked_to_inspect(
+                player_text, named, str(_feature_record(self.engine, named).get("name") or "")):
+            # Opening or studying one place they can see is the examine, even
+            # when the model only narrated it.
+            actions = [a for a in actions if a.get("type") not in ("look", "examine")]
+            actions.append({"type": "examine", "actor": who, "feature": named})
         elif (not self.manual and player_wants_to_look(player_text)
+                and _knife_approach(player_text) is None
                 and not any(a.get("type") == "look" for a in actions)
-                and self._actor_can_look("pc")):
-            actions.append({"type": "look", "actor": "pc"})
+                and self._actor_can_look(who)):
+            actions.append({"type": "look", "actor": who})
             injected_look = True
+
+        # A model that loots while the player was only talking does not get to
+        # empty the room. Take and examine land when the player's own words ask.
+        if not self.manual:
+            actions = self._keep_asked_handling(player_text, actions, named)
+        if not self.manual and _mentions_knife(player_text):
+            # The words choose the act. A model that names the other stat, or
+            # sails away, does not get to decide. Asking him is not a search:
+            # a look would open a pool roll; keep the knife talk clean.
+            approach = _knife_approach(player_text)
+            drop = {"depart", "remain", "take"}
+            if approach:
+                drop |= {"look", "roll_round"}
+            actions = [a for a in actions
+                       if a.get("type") not in drop
+                       and not (a.get("type") == "talk" and a.get("topic") == "knife")]
+            spec = {"type": "talk", "actor": who, "topic": "knife"}
+            if approach:
+                spec["ability"] = approach
+            actions.append(spec)
+        elif (not self.manual and _player_speaks_to_captain(self.engine, player_text, who)
+                and not any(a.get("type") == "talk" for a in actions)):
+            # Dock talk must use his authored ask line. Free narration invents
+            # bell/abbey lore he does not know.
+            busy = {"look", "glance", "examine", "read", "take", "depart", "remain",
+                    "use_ability", "strike", "improvise"}
+            if not any(a.get("type") in busy for a in actions):
+                actions = [a for a in actions if a.get("type") != "move"]
+                actions.append({"type": "talk", "actor": who, "topic": "ask"})
+        if (not self.manual and player_wants_to_take(player_text)
+                and not any(a.get("type") == "take" for a in actions)
+                and not any(a.get("type") == "talk" and a.get("topic") == "knife"
+                            for a in actions)):
+            item = _revealed_item_named(self.engine, player_text)
+            if item:
+                actions.append({"type": "take", "actor": who, "item": item})
+        if not self.manual:
+            actions = _drop_unasked_departure(player_text, actions)
+            # Journal section names and other invented verbs never reach the engine.
+            actions = [a for a in actions
+                       if isinstance(a.get("type"), str)
+                       and a.get("type") in KNOWN_ACTION_TYPES]
+            actions = _drop_placeholder_actions(actions)
 
         # Movement is an engine event: the model must emit a `move`, but a small
         # model narrates a crossing without emitting it. When the player's words
@@ -474,8 +1004,31 @@ class Session:
                 and player_wants_to_move(player_text)):
             dest = _exit_named(self.engine, player_text)
             if dest and dest != self.engine.campaign.current_location:
-                actions = [{"type": "move", "actor": "pc", "location": dest}] + actions
+                actions = [{"type": "move", "actor": who, "location": dest}] + actions
                 injected_move = True
+
+        # Reading a page is speech, not a search of the fog and not a round roll.
+        # The skiff leaves on the second counted roll; opening a letter must not.
+        if not self.manual:
+            docs = _documents_named(self.engine, player_text)
+            if docs:
+                actions = [a for a in actions
+                           if a.get("type") not in ("look", "glance", "read")]
+                place_id = named if named and _asked_to_inspect(
+                    player_text, named,
+                    str(_feature_record(self.engine, named).get("name") or "")) else ""
+                if not place_id:
+                    actions = [a for a in actions if a.get("type") != "examine"]
+                spending = {"look", "use_ability", "react", "strike", "improvise"}
+                if not any(a.get("type") in spending for a in actions):
+                    actions = [a for a in actions if a.get("type") != "roll_round"]
+                # Study / use_ability already opens the page; do not also inject
+                # read for the same document (that burns a narrate follow-up).
+                have = {str(a.get("item") or "") for a in actions
+                        if a.get("type") in ("read", "use_ability")}
+                for doc in docs:
+                    if doc not in have:
+                        actions.append({"type": "read", "actor": who, "item": doc})
 
         # dicebound: the pool is rolled per round, not assumed. The state tells the
         # GM "(empty — roll_round first)" and a small local model still spends a
@@ -485,12 +1038,15 @@ class Session:
         # never *re-rolls* an existing pool — "cannot afford" is a game state, not
         # a bookkeeping failure.
         if not self.manual and not any(a.get("type") == "roll_round" for a in actions):
-            spending = {a.get("actor", "pc") for a in actions
+            spending = {a.get("actor", who) for a in actions
                         if a.get("type") in ("look", "use_ability", "react",
                                              "strike", "improvise")}
-            rolls = [{"type": "roll_round", "actor": actor,
-                      "purpose": "the round this action belongs to"}
-                     for actor in sorted(spending) if self._needs_round_roll(actor)]
+            # tick_clock=False: opening a pool for look/spend is not a player Round
+            # on the dock clock. Only /api/round (and combat) count those beats.
+            rolls = [{"type": "roll_round", "actor": actor_id,
+                      "purpose": "the round this action belongs to",
+                      "tick_clock": False}
+                     for actor_id in sorted(spending) if self._needs_round_roll(actor_id)]
             if rolls:
                 actions = rolls + actions
 
@@ -501,10 +1057,15 @@ class Session:
             for spec in specs:
                 try:
                     results.append(execute_action(spec, self.engine))
+                    for extra in self.engine._results:
+                        if extra.get("kind") == "omen" and extra not in results:
+                            results.append(extra)
                 except EngineError as e:
                     # Rejected action: the world is unchanged. Surface it for narration.
                     rejections.append({"action": spec, "reason": str(e)})
-                except (KeyError, DiceError) as e:
+                except (KeyError, DiceError, ValueError, TypeError) as e:
+                    # Bad amount/bonus (or other non-numeric LLM fields) must not
+                    # crash the turn — treat like a rejected action.
                     rejections.append({"action": spec, "reason": f"bad action: {e}"})
 
         _run(actions)
@@ -517,10 +1078,24 @@ class Session:
         # pickup) still needs a voice: the GM narrates the crossing the engine just
         # recorded. This is what turns a one-line JSON action into a scene.
         silent = any(r.get("ok") for r in results) and not (narration or "").strip()
+        # A routed provider's decider writes no narration: the scene is spoken by the
+        # narrator in the follow-up, so fire it for every routed turn, not only the
+        # outcome-bearing ones. For a single model this stays False and the follow-up
+        # fires only when there is an outcome to narrate, exactly as before.
+        separate = getattr(self.provider, "needs_separate_narration", False)
         if not self.manual and (
-                any(r.get("kind") in ("check", "look", "examine") for r in results)
+                separate
+                or any(r.get("kind") in (
+                    "check", "look", "examine", "read", "glance", "move", "omen", "clock")
+                    for r in results)
+                or any(r.get("kind") == "roll_round" and str(r.get("clock") or "").strip()
+                       for r in results)
                 or look_refused or silent or injected_move):
-            follow = self.gm.turn(_consequence(results, rejections), log_player=False)
+            from .gm import resolve_voice
+            voice, _src = resolve_voice(self.scenario)
+            follow = self.gm.turn(
+                _consequence(results, rejections, voice=voice),
+                log_player=False, phase="narrate")
             follow_text = follow.narration or ""
             if looked:
                 # The model's reply was a guess. Keep only the scene it set
@@ -535,8 +1110,11 @@ class Session:
             elif follow_text:
                 narration = (narration + "\n\n" + follow_text).strip()
             actions = actions + list(follow.actions)
-            _run([a for a in follow.actions if a.get("type") in ("depart", "remain")])
+            _run(_drop_unasked_departure(
+                player_text,
+                [a for a in follow.actions if a.get("type") in ("depart", "remain")]))
 
+        narration = _align_narration(narration, results)
         tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
                         results=results, rejections=rejections)
         self.turns.append(tr)

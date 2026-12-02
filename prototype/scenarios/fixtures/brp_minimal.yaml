@@ -1,0 +1,43 @@
+id: brp-minimal
+title: BRP Minimal
+ruleset: brp
+
+description: >
+  A one-room fixture that exercises a percentile skill check.
+
+starting_location: study
+
+setup: >
+  Dust hangs in the lamplight. Something moved behind the bookcase.
+
+locations:
+  - id: study
+    name: Study
+    description: A narrow study with a locked bookcase and one shuttered window.
+
+objectives:
+  - name: Spot the movement
+    description: Succeed on a Spot Hidden roll.
+
+party:
+  - id: pc
+    name: Investigator
+    hp: 11
+    max_hp: 11
+    sanity: 60
+    max_sanity: 60
+    luck: 50
+    characteristics:
+      STR: 50
+      CON: 55
+      SIZ: 55
+      DEX: 60
+      APP: 50
+      INT: 65
+      POW: 60
+      EDU: 70
+    skills:
+      Spot Hidden: 55
+      Listen: 40
+      Fighting: 45
+      Dodge: 30

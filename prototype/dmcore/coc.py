@@ -10,6 +10,19 @@ is a fumble when the rating is under 50.
 
 A bonus die rolls an extra tens digit and keeps the lower one. A penalty die
 keeps the higher one. One bonus and one penalty cancel.
+
+Party YAML keys (full investigator sheet): ``occupation``, ``age``, ``sex``,
+``residence``, ``birthplace``, ``characteristics`` (STR CON SIZ DEX APP INT
+POW EDU), ``skills`` (percent map; standard 7e list plus extras),
+``occupation_skills``, ``hp`` / ``max_hp``, ``sanity`` / ``max_sanity``,
+``luck``, ``magic_points`` / ``max_magic_points``, ``mov``, ``build``,
+``damage_bonus``, ``weapons`` (name/skill/damage/range/attacks/ammo/malf),
+``gear``, ``spending_level`` / ``cash`` / ``assets``, ``backstory`` (personal,
+ideology, people, locations, possessions, traits, injuries, phobias, arcane,
+encounters). Combat is a Fighting/Firearms check plus flat damage (no AC path).
+
+Deferred (runs=False): ``chase`` — line-of-locations MOV chase needs a scene
+runner the table does not yet drive; keep as authored text until then.
 """
 from __future__ import annotations
 
@@ -18,6 +31,7 @@ from dataclasses import dataclass
 LEVELS = ("fumble", "fail", "regular", "hard", "extreme", "critical")
 _RANK = {name: i for i, name in enumerate(LEVELS)}
 DIFFICULTIES = ("regular", "hard", "extreme")
+DEFENCE_MODES = ("dodge", "fight_back")
 
 # STR + SIZ, then the damage adjustment and Build those totals use.
 _DAMAGE_BONUS = (
@@ -104,6 +118,8 @@ def opposed(a_level: str, a_value: int, a_roll: int,
     Higher level wins. The same level goes to the higher rating. The same
     rating goes to the lower roll already made.
     """
+    if a_level not in _RANK or b_level not in _RANK:
+        raise ValueError(f"levels must be one of {LEVELS}")
     if _RANK[a_level] != _RANK[b_level]:
         return "a" if _RANK[a_level] > _RANK[b_level] else "b"
     if int(a_value) != int(b_value):
@@ -125,6 +141,65 @@ def damage_bonus(strength: int, size: int, table=None) -> tuple[str, int]:
         steps = (total - 365) // 80
         return f"{4 + steps}d6", 5 + steps
     return "-2", -2
+
+
+def temporary_insanity(loss: int, *, threshold: int = 5) -> bool:
+    """True when a single Sanity loss calls for an INT roll (temporary insanity).
+
+    Losing 5 or more Sanity from one roll triggers the bout check.
+    """
+    return int(loss) >= int(threshold)
+
+
+def indefinite_insanity(day_loss: int, current: int) -> bool:
+    """True when day's Sanity loss is at least one fifth of current Sanity.
+
+    Uses integer fifths: ``day_loss * 5 >= current`` when current > 0.
+    """
+    current = int(current)
+    day_loss = int(day_loss)
+    if current <= 0:
+        return day_loss > 0
+    return day_loss * 5 >= current
+
+
+def skill_tick_check(roll: int, skill: int) -> bool:
+    """True when the improvement d100 is strictly over the skill rating."""
+    return int(roll) > int(skill)
+
+
+def skill_tick_gain(die: int) -> int:
+    """Points gained after a successful tick (a 1d10 face, clamped 1–10)."""
+    return max(1, min(10, int(die)))
+
+
+def act_order(combatants: list[tuple[str, int]]) -> list[str]:
+    """Highest DEX acts first. Ties keep input order among equal DEX."""
+    indexed = [(i, cid, int(dex)) for i, (cid, dex) in enumerate(combatants)]
+    indexed.sort(key=lambda row: (-row[2], row[0]))
+    return [cid for _, cid, _ in indexed]
+
+
+def defence(attacker_level: str, attacker_value: int, attacker_roll: int,
+            defender_level: str, defender_value: int, defender_roll: int,
+            *, mode: str = "dodge") -> str:
+    """Compare an attack against a dodge or fight-back.
+
+    Returns ``attacker``, ``defender``, or ``tie``. ``mode`` is ``dodge`` or
+    ``fight_back`` (same comparison; the Keeper applies the fiction).
+    """
+    mode = str(mode or "dodge").strip().lower()
+    if mode not in DEFENCE_MODES:
+        raise ValueError(f"mode must be one of {DEFENCE_MODES}")
+    who = opposed(
+        attacker_level, attacker_value, attacker_roll,
+        defender_level, defender_value, defender_roll,
+    )
+    if who == "a":
+        return "attacker"
+    if who == "b":
+        return "defender"
+    return "tie"
 
 
 @dataclass(frozen=True)

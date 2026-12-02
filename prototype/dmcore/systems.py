@@ -22,6 +22,8 @@ from .rulings import catalog_for, merge_rules
 # Every profile has the same keys, so the client can read them without guessing.
 # ``sheet`` picks the character block: a dice-bound pool, a percentile sheet, or
 # the simple d20 attributes of Ember-Lite.
+_JOURNAL_SECTIONS = ("scenario", "locations", "evidence", "enemies", "gear", "help")
+
 _BASE = {
     "pool": False,
     "hands": False,
@@ -31,7 +33,120 @@ _BASE = {
     "conditions": True,
     "attributes": [],
     "labels": {},
+    "voice": "",
+    "wait": {},
+    "notes": "",
+    # Full investigative Trace by default; Quorum-like families narrow this.
+    "journal": list(_JOURNAL_SECTIONS),
 }
+
+# Player wait-pill lines while the table resolves. Keys match client kinds /
+# intent buckets. Profiles overlay flavor; the rules editor can rewrite them.
+_WAIT_KEYS = (
+    "idle", "scene", "look", "move", "talk", "take", "examine", "strike",
+    "equip", "stow", "cure", "resolve", "use", "react", "improvise",
+    "steal", "listen",
+)
+
+_WAIT_PLAIN = {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening.",
+}
+
+_WAIT_FOG = {
+    **_WAIT_PLAIN,
+    "idle": "The fog holds.",
+    "scene": "You hold still as the fog shifts.",
+    "move": "You walk into the fog.",
+    "steal": "Quick hands in the fog.",
+    "cure": "You steady, spending the omen.",
+}
+
+_WAIT_QUORUM = {
+    **_WAIT_PLAIN,
+    "idle": "The Pulse holds.",
+    "scene": "You hold the channel open.",
+    "look": "You sense the station.",
+    "move": "You shift on the Relay.",
+    "talk": "You send, waiting on reply.",
+    "take": "You reach for the warrant.",
+    "examine": "You read the Ledger closer.",
+    "strike": "You prepare the challenge.",
+    "equip": "You set your Attention.",
+    "stow": "You clear the hand.",
+    "cure": "You steady your Attention.",
+    "resolve": "You take the Drift.",
+    "use": "You set yourself to the move.",
+    "react": "You answer the Pulse.",
+    "improvise": "You force the Frame.",
+    "steal": "Quick hands on the channel.",
+    "listen": "You wait on the residual.",
+}
+
+_WAIT_LATTICE = {
+    **_WAIT_PLAIN,
+    "idle": "The Lattice holds.",
+    "scene": "You hold the membrane open.",
+    "look": "You sense the cell.",
+    "move": "You shift through context.",
+    "talk": "You send, waiting on reply.",
+    "take": "You reach for the Hook.",
+    "examine": "You read the Trace closer.",
+    "strike": "You prepare the overwrite.",
+    "equip": "You set a Token.",
+    "stow": "You clear the hand.",
+    "cure": "You steady your Bindings.",
+    "resolve": "You take the Drift.",
+    "use": "You set yourself to the act.",
+    "react": "You answer the contest.",
+    "improvise": "You force the Frame.",
+    "steal": "Quick hands on the membrane.",
+    "listen": "You wait on the Trace.",
+}
+
+
+def _wait(pack=None):
+    """Full wait map: plain defaults, then a flavor pack."""
+    out = dict(_WAIT_PLAIN)
+    if isinstance(pack, dict):
+        for key, text in pack.items():
+            name = str(key).strip()
+            if name in _WAIT_KEYS and str(text).strip():
+                out[name] = str(text).strip()[:160]
+    return out
+
+
+def _rail(play="Play", you="You", pack="Pack", journal="Journal", hands=None):
+    """Desk RHSP tab labels. ``hands`` None hides that tab unless ``hands`` cap is on."""
+    return {"play": play, "you": you, "pack": pack, "journal": journal, "hands": hands}
+
+
+def _journal(*parts):
+    """Ordered, de-duped journal panes. Falls back to scenario + help."""
+    allowed = set(_JOURNAL_SECTIONS)
+    out = []
+    src = parts if parts else _JOURNAL_SECTIONS
+    for part in src:
+        name = str(part or "").strip()
+        if name in allowed and name not in out:
+            out.append(name)
+    return out or ["scenario", "help"]
+
 
 PROFILES = {
     "dicebound": {
@@ -45,6 +160,11 @@ PROFILES = {
         "improvised": True,
         "reactions": True,
         "attributes": ["Brawn", "Finesse", "Vision", "Resolve"],
+        "voice": (
+            "Victorian gothic horror: fog, salt, plague dread. Second person as you. "
+            "Vivid and paced for reading aloud."
+        ),
+        "wait": dict(_WAIT_FOG),
         "labels": {
             "pool": "Pool",
             "round": "Roll the round",
@@ -53,7 +173,15 @@ PROFILES = {
             "hands": "Hands",
             "improvised": "Within reach",
             "sanity": "Sanity",
+            "create_title": "Bind your Dice",
+            "create_body": "Body and Sanity",
+            "create_body_lead": "Twenty-five points, split between HP and Sanity. You choose the balance.",
+            "create_dice": "Iron and Glass",
+            "create_dice_lead": "Ten points across two dice. Three icon slots per face — mix stats. Icons are the points.",
+            "create_commit": "Bind",
+            "create_skip": "Take the example dice",
         },
+        "rail": _rail(hands="Hands"),
     },
     "coc7": {
         **_BASE,
@@ -61,12 +189,23 @@ PROFILES = {
         "name": "Call of Cthulhu",
         "family": "brp",
         "sheet": "percentile",
-        "attributes": [],
+        "attributes": ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"],
         "labels": {
             "sanity": "Sanity",
             "luck": "Luck",
             "look": "Search",
         },
+        "rail": _rail(play="Play", you="Investigator", pack="Kit", journal="Notes"),
+    },
+    "brp": {
+        **_BASE,
+        "id": "brp",
+        "name": "Basic Roleplaying",
+        "family": "brp",
+        "sheet": "percentile",
+        "attributes": ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"],
+        "labels": {"sanity": "Sanity", "luck": "Luck", "look": "Search"},
+        "rail": _rail(you="Adventurer", pack="Gear", journal="Journal"),
     },
     "ember-lite": {
         **_BASE,
@@ -74,10 +213,263 @@ PROFILES = {
         "name": "Ember-Lite",
         "family": "ember",
         "sheet": "d20",
+        "sanity": False,
         "attributes": ["STR", "DEX", "WIS", "INT", "CHA"],
+        "labels": {"look": "Search"},
+        "rail": _rail(),
+    },
+    "ore": {
+        **_BASE,
+        "id": "ore",
+        "name": "One-Roll Engine",
+        "family": "ore",
+        "sheet": "set",
+        "sanity": False,
+        "attributes": ["Body", "Coordination", "Sense", "Knowledge", "Command", "Charm"],
         "labels": {
-            "look": "Search",
+            "look": "Sense",
+            "pool": "Dice pool",
+            "round": "Roll sets",
+            "strike": "Strike",
         },
+        "rail": _rail(play="Declare", you="Character", pack="Gear", journal="Journal"),
+    },
+    "fitd": {
+        **_BASE,
+        "id": "fitd",
+        "name": "Forged in the Dark",
+        "family": "fitd",
+        "sheet": "highest",
+        "sanity": True,
+        "conditions": True,
+        "attributes": [
+            "Hunt", "Study", "Survey", "Tinker", "Finesse", "Prowl",
+            "Skirmish", "Wreck", "Attune", "Command", "Consort", "Sway",
+        ],
+        "labels": {
+            "look": "Survey", "sanity": "Stress", "pool": "Dice",
+            "round": "Action roll", "strike": "Skirmish",
+        },
+        "rail": _rail(play="Score", you="Playbook", pack="Load", journal="Clocks"),
+    },
+    "gumshoe": {
+        **_BASE,
+        "id": "gumshoe",
+        "name": "Gumshoe",
+        "family": "gumshoe",
+        "sheet": "spend",
+        "hands": True,
+        "sanity": True,
+        "attributes": [
+            "Athletics", "Driving", "Health", "Preparedness",
+            "Scuffling", "Shooting", "Stability",
+        ],
+        "labels": {
+            "look": "Investigate", "sanity": "Stability", "hands": "Pools",
+            "pool": "Pool", "round": "Test", "strike": "Scuffling",
+        },
+        "rail": _rail(play="Investigate", you="Investigator", pack="Gear",
+                      journal="Case", hands="Pools"),
+    },
+    "osr": {
+        **_BASE,
+        "id": "osr",
+        "name": "Old school",
+        "family": "osr",
+        "sheet": "osr",
+        "sanity": False,
+        "attributes": ["STR", "INT", "WIS", "DEX", "CON", "CHA"],
+        "labels": {
+            "look": "Search", "round": "Attack", "strike": "Attack",
+            "sanity": "Morale",
+        },
+        "rail": _rail(play="Play", you="Adventurer", pack="Gear", journal="Map"),
+    },
+    "tiny": {
+        **_BASE,
+        "id": "tiny",
+        "name": "TinyD6",
+        "family": "tiny",
+        "sheet": "hits",
+        "sanity": False,
+        "attributes": [],
+        "labels": {"look": "Test", "round": "Test", "strike": "Attack"},
+        "rail": _rail(play="Play", you="Hero", pack="Weapons", journal="Journal"),
+    },
+    "icrpg": {
+        **_BASE,
+        "id": "icrpg",
+        "name": "Index Card RPG",
+        "family": "icrpg",
+        "sheet": "icrpg",
+        "sanity": False,
+        "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+        "labels": {"look": "Attempt", "round": "Attempt"},
+        "rail": _rail(play="Play", you="Hero", pack="Loot", journal="Timers"),
+    },
+    "gurps": {
+        **_BASE,
+        "id": "gurps",
+        "name": "GURPS",
+        "family": "gurps",
+        "sheet": "under3d6",
+        "sanity": False,
+        "attributes": ["ST", "DX", "IQ", "HT"],
+        "labels": {
+            "look": "Sense roll",
+            "strike": "Attack",
+            "round": "Maneuver",
+        },
+        "rail": _rail(play="Play", you="Character", pack="Gear", journal="Notes"),
+    },
+    "d20": {
+        **_BASE,
+        "id": "d20",
+        "name": "d20 System",
+        "family": "d20",
+        "sheet": "d20",
+        "sanity": False,
+        "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+        "labels": {"look": "Spot", "round": "Initiative"},
+        "rail": _rail(play="Play", you="Character", pack="Gear", journal="Journal"),
+    },
+    "fourth": {
+        **_BASE,
+        "id": "fourth",
+        "name": "4th edition line",
+        "family": "fourth",
+        "sheet": "fourth",
+        "hands": True,
+        "sanity": False,
+        "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+        "labels": {
+            "look": "Perception", "round": "Power", "hands": "Surges",
+            "pool": "Surges",
+        },
+        "rail": _rail(play="Powers", you="Hero", pack="Gear",
+                      journal="Journal", hands="Surges"),
+    },
+    "fifth": {
+        **_BASE,
+        "id": "fifth",
+        "name": "5th edition",
+        "family": "fifth",
+        "sheet": "fifth",
+        "sanity": False,
+        "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+        "labels": {"look": "Perception", "round": "Check", "strike": "Attack"},
+        "rail": _rail(play="Actions", you="Character", pack="Inventory", journal="Journal"),
+    },
+    "fate": {
+        **_BASE,
+        "id": "fate",
+        "name": "Fate",
+        "family": "fate",
+        "sheet": "fudge",
+        "hands": True,
+        "sanity": False,
+        "conditions": True,
+        "attributes": [],
+        "labels": {
+            "look": "Notice", "hands": "Fate points", "pool": "Fate points",
+            "round": "4dF", "strike": "Attack",
+        },
+        "rail": _rail(play="Play", you="Aspects", pack="Stunts",
+                      journal="Journal", hands="Fate points"),
+    },
+    # AI-native Fate reskin: agents negotiate contested context in The Lattice.
+    "contextbound": {
+        **_BASE,
+        "id": "contextbound",
+        "name": "Contextbound",
+        "family": "fate",
+        "sheet": "fudge",
+        "hands": True,
+        "sanity": False,
+        "conditions": True,
+        "attributes": [],
+        "labels": {
+            "look": "Sense", "hands": "Tokens", "pool": "Tokens",
+            "round": "4dC", "strike": "Overwrite",
+        },
+        "rail": _rail(
+            play="Act", you="Bindings", pack="Hooks",
+            journal="Trace", hands="Tokens",
+        ),
+        "journal": _journal("scenario", "locations", "help"),
+        "notes": "Agents as personas; Bindings are aspects; Tokens are fate points.",
+        "voice": (
+            "Cyberpunk / systems sci-fi: contested context cells, agent Bindings, "
+            "Tokens, Hooks, Drift, Canonical Frames. Cool precise diction — "
+            "membranes, traces, overflow — not Victorian fog or plague."
+        ),
+        "wait": dict(_WAIT_LATTICE),
+    },
+    # Protocol-first AI-native family: typed moves, Ledger, Frame digest, Attention.
+    "quorum": {
+        **_BASE,
+        "id": "quorum",
+        "name": "Quorum",
+        "family": "quorum",
+        "sheet": "quorum",
+        "hands": True,
+        "sanity": False,
+        "conditions": False,
+        "attributes": [],
+        "labels": {
+            "look": "Sense",
+            "hands": "Attention",
+            "pool": "Attention",
+            "round": "Pulse",
+            "strike": "Challenge",
+        },
+        "rail": _rail(
+            play="Frame", you="Role", pack="Ledger",
+            journal="Trace", hands="Pulse",
+        ),
+        "journal": _journal("scenario", "locations", "help"),
+        "notes": (
+            "AI-native protocol: propose / challenge / cite / retrieve / seal. "
+            "Dice only on Retrieve. Win = consensus Frame digest under Drift."
+        ),
+        "voice": (
+            "Protocol / signal-ops sci-fi: Pulses, Frames, Ledgers, warrants, "
+            "Attention, Drift, Seals. Cool precise diction — no Victorian fog or plague."
+        ),
+        "wait": dict(_WAIT_QUORUM),
+    },
+    "storyteller": {
+        **_BASE,
+        "id": "storyteller",
+        "name": "Storyteller",
+        "family": "storyteller",
+        "sheet": "storyteller",
+        "sanity": False,
+        "attributes": [
+            "Strength", "Dexterity", "Stamina", "Charisma", "Manipulation",
+            "Appearance", "Perception", "Intelligence", "Wits",
+        ],
+        "labels": {
+            "look": "Perception", "pool": "Dice pool", "round": "Roll",
+            "hands": "Willpower",
+        },
+        "rail": _rail(
+            play="Scene", you="Sheet", pack="Gear", journal="Chronicle",
+        ),
+    },
+    "amber": {
+        **_BASE,
+        "id": "amber",
+        "name": "Amber Diceless",
+        "family": "amber",
+        "sheet": "rank",
+        "sanity": False,
+        "conditions": False,
+        "attributes": ["Psyche", "Strength", "Endurance", "Warfare"],
+        "labels": {"look": "Psyche", "round": "Compare", "pool": "Ranks"},
+        "rail": _rail(
+            play="Contest", you="Rank", pack="Powers", journal="Shadow",
+        ),
     },
 }
 
@@ -86,24 +478,33 @@ PROFILES = {
 # or defines a profile the engine does not implement yet.
 OVERLAY_DIR = Path(__file__).resolve().parent.parent / "rulesets"
 # ``written`` is a ruleset the engine has no resolution model for.
-_SHEETS = {"dice", "percentile", "d20", "written"}
+_SHEETS = {
+    "dice", "percentile", "d20", "written",
+    "set", "highest", "spend", "hits", "osr", "icrpg",
+    "under3d6", "fourth", "fifth", "fudge", "storyteller", "rank", "quorum",
+}
 _BOOL_KEYS = ("pool", "hands", "improvised", "reactions", "sanity", "conditions")
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
 # Blocks the GM and player screens are built from. ``when`` is the mechanic that
 # puts the block on the table. ``zone`` is where it sits until someone drags it.
-_PLAYER_ZONES = ("play", "hero", "pack", "off")
+# Player zones match the RHSP tabs (``hero`` is the You tab). GM zones match the
+# desk panels in gm.html (scene / table).
+_PLAYER_ZONES = ("play", "hero", "pack", "journal", "hands", "off")
 _GM_ZONES = ("scene", "table", "off")
+# Legacy overlays parked hands/journal under play; lift them into their RHSP tabs.
+_PLAYER_ZONE_MIGRATE = {"hands": "hands", "ailments": "hands", "journal": "journal"}
 _BLOCKS = (
     {"id": "scene", "face": "player", "zone": "play", "title": "Scene", "when": lambda p: True},
     {"id": "seen", "face": "player", "zone": "play", "title": "What you can see", "when": lambda p: True},
-    {"id": "hands", "face": "player", "zone": "play", "title": "Hands", "when": lambda p: bool(p.get("hands"))},
     {"id": "improvised", "face": "player", "zone": "play", "title": "Improvised", "when": lambda p: bool(p.get("improvised"))},
     {"id": "actions", "face": "player", "zone": "play", "title": "Actions", "when": lambda p: True},
     {"id": "reactions", "face": "player", "zone": "play", "title": "Reactions", "when": lambda p: bool(p.get("reactions"))},
     {"id": "sheet", "face": "player", "zone": "hero", "title": "Character sheet", "when": lambda p: True},
     {"id": "conditions", "face": "player", "zone": "hero", "title": "Conditions", "when": lambda p: bool(p.get("conditions"))},
     {"id": "pack", "face": "player", "zone": "pack", "title": "Pack", "when": lambda p: True},
+    {"id": "journal", "face": "player", "zone": "journal", "title": "Journal", "when": lambda p: True},
+    {"id": "hands", "face": "player", "zone": "hands", "title": "Hands", "when": lambda p: bool(p.get("hands"))},
     {"id": "narration", "face": "gm", "zone": "scene", "title": "Narration", "when": lambda p: True},
     {"id": "advance", "face": "gm", "zone": "scene", "title": "Advance", "when": lambda p: True},
     {"id": "sheet", "face": "gm", "zone": "table", "title": "Character sheet", "when": lambda p: True},
@@ -152,6 +553,12 @@ def normalize_layout(profile: dict, posted) -> dict:
             for item in items:
                 block_id = str(item)
                 if block_id not in allowed or block_id in seen:
+                    continue
+                # Old overlays kept hands/journal under play; park them on their RHSP tab.
+                if face == "player" and zone == "play" and block_id in _PLAYER_ZONE_MIGRATE:
+                    dest = _PLAYER_ZONE_MIGRATE[block_id]
+                    seen.add(block_id)
+                    result[face][dest].append(block_id)
                     continue
                 seen.add(block_id)
                 result[face][zone].append(block_id)
@@ -220,7 +627,13 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
             base["labels"] = labels
         if isinstance(overlay.get("notes"), str):
             base["notes"] = overlay["notes"][:500]
+        if isinstance(overlay.get("voice"), str):
+            base["voice"] = overlay["voice"][:2000]
+        if isinstance(overlay.get("wait"), dict):
+            base["wait"] = _wait({**(base.get("wait") or {}), **overlay["wait"]})
     base["notes"] = str(base.get("notes") or "")
+    base["voice"] = str(base.get("voice") or "")
+    base["wait"] = _wait(base.get("wait"))
     base["engine"] = key in PROFILES
     if key not in PROFILES:
         family = (overlay or {}).get("family")
@@ -231,6 +644,7 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
         **base,
         "attributes": list(base.get("attributes") or []),
         "labels": dict(base.get("labels") or {}),
+        "wait": dict(base.get("wait") or {}),
     }
     merged["rules"] = merge_rules(merged.get("sheet"), (overlay or {}).get("rules"))
     tuned = merged["rules"].get("attributes") or merged["rules"].get("abilities")
@@ -245,9 +659,35 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
         if isinstance(posted_rules.get("labels"), dict):
             merged["labels"] = {**merged["labels"], **merged["rules"]["labels"]}
     merged["layout"] = normalize_layout(merged, saved_layout)
+    rail = dict(base.get("rail") or _rail())
+    if isinstance((overlay or {}).get("rail"), dict):
+        rail.update({str(k): (str(v) if v is not None else None)
+                     for k, v in overlay["rail"].items()})
+    if merged.get("hands") and not rail.get("hands"):
+        rail["hands"] = merged["labels"].get("hands") or "Hands"
+    if not merged.get("hands"):
+        rail["hands"] = None
+    merged["rail"] = rail
+    journal = list(base.get("journal") or _JOURNAL_SECTIONS)
+    if isinstance((overlay or {}).get("journal"), list):
+        journal = list(overlay["journal"])
+    merged["journal"] = _journal(*journal)
+    from . import guides
+    help_pack = guides.for_family(merged.get("family") or "blank")
     if book:
         merged["book"] = books.compose(
             merged["family"], merged["sheet"], merged["engine"], (overlay or {}).get("book"))
+        # Prefer the composed book's play/run text when the author rewrote it.
+        for chapter in ("play", "run"):
+            rows = merged["book"].get(chapter) or []
+            if rows:
+                help_pack[chapter] = [
+                    {"id": e.get("id", ""), "kind": e.get("kind", "rule"),
+                     "title": e.get("title", ""), "text": e.get("text", ""),
+                     "runs": bool(e.get("runs"))}
+                    for e in rows if e.get("kind") == "rule" or e.get("text") or e.get("title")
+                ]
+    merged["help"] = help_pack
     return merged
 
 
@@ -322,7 +762,9 @@ def save_profile(posted: dict) -> dict:
     if not isinstance(posted, dict):
         raise ValueError("a profile is required")
     if "sheet" in posted and posted.get("sheet") not in _SHEETS:
-        raise ValueError("sheet must be dice, percentile, d20, or written")
+        raise ValueError(
+            "sheet must be one of: " + ", ".join(sorted(_SHEETS))
+        )
     family = posted.get("family")
     if family is not None and family not in books.family_ids():
         raise ValueError("pick a family for the ruleset")
@@ -354,6 +796,7 @@ def save_profile(posted: dict) -> dict:
         "family": family,
         "sheet": sheet,
         "notes": str(posted.get("notes") or "")[:500],
+        "voice": str((posted["voice"] if "voice" in posted else current.get("voice")) or "")[:2000],
     }
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
@@ -368,6 +811,12 @@ def save_profile(posted: dict) -> dict:
         str(k).strip()[:32]: str(v)[:80]
         for k, v in labels.items() if str(k).strip()
     }
+    wait_src = posted.get("wait", current.get("wait"))
+    if wait_src is None:
+        wait_src = {}
+    if not isinstance(wait_src, dict):
+        raise ValueError("wait must be a map")
+    out["wait"] = _wait(wait_src)
     out["rules"] = merge_rules(out["sheet"], posted.get("rules") if isinstance(posted.get("rules"), dict) else current.get("rules"))
     tuned = out["rules"].get("attributes") or out["rules"].get("abilities")
     if tuned:
@@ -382,6 +831,19 @@ def save_profile(posted: dict) -> dict:
         out["labels"] = dict(out["rules"]["labels"])
     posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
     out["layout"] = normalize_layout(out, posted_layout)
+    if isinstance(posted.get("rail"), dict):
+        rail = {**(_rail()), **(current.get("rail") or {}), **posted["rail"]}
+    else:
+        rail = dict(current.get("rail") or _rail())
+    if out.get("hands") and not rail.get("hands"):
+        rail["hands"] = (out.get("labels") or {}).get("hands") or "Hands"
+    if not out.get("hands"):
+        rail["hands"] = None
+    out["rail"] = rail
+    if isinstance(posted.get("journal"), list):
+        out["journal"] = _journal(*posted["journal"])
+    else:
+        out["journal"] = _journal(*(current.get("journal") or _JOURNAL_SECTIONS))
     if isinstance(posted.get("book"), dict):
         written = posted["book"]
     elif fresh or sheet != current.get("sheet") or family != current.get("family"):

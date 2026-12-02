@@ -64,26 +64,60 @@
   .ent i, .ent-sub i { font-style: normal; color: var(--muted); font-size: .75rem; }
   #board { position: relative; overflow: hidden; background:
     radial-gradient(circle at 1px 1px, rgba(232,214,184,.08) 1px, transparent 0) 0 0 / 22px 22px; }
-  #world { position: absolute; left: 0; top: 0; width: 4200px; height: 2800px; transform-origin: 0 0; }
-  #wires { position: absolute; inset: 0; width: 4200px; height: 2800px; pointer-events: none; }
+  #world { position: absolute; left: 0; top: 0; width: 4200px; height: 6400px; transform-origin: 0 0; }
+  #wires { position: absolute; inset: 0; width: 4200px; height: 6400px; pointer-events: none; }
   .node {
     position: absolute; width: 196px; min-height: 72px; padding: 10px 12px 12px;
     background: var(--cream); color: var(--ink); border-radius: 14px;
     box-shadow: 0 10px 18px rgba(0,0,0,.28); cursor: grab; user-select: none;
+    z-index: 2;
   }
   .node.on { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .node.holds { outline: 1px dashed var(--gold); outline-offset: 3px; }
   .node .kicker { font: 700 .62rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: #8a7360; }
   .node .name { font: 650 .98rem var(--serif); }
   .node .meta { color: var(--ink-soft); font-size: .75rem; }
-  .node.location { border-top: 3px solid var(--gold); }
-  .node.feature { width: 176px; }
+  .node.feature .meta, .node.item .meta, .node.npc .meta {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .node.location { width: 228px; border-top: 3px solid var(--gold); }
+  .node .nest { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+  .node .nest.empty { margin-top: 6px; color: var(--ink-soft); font-size: .72rem; }
+  .node .nest-row {
+    display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left;
+    border: 0; border-radius: 7px; padding: 3px 6px; margin: 0; cursor: pointer;
+    background: rgba(36, 24, 15, .06); color: var(--ink);
+    font: 500 .72rem/1.3 var(--sans); letter-spacing: 0; text-transform: none;
+  }
+  .node .nest-row .tag {
+    flex: 0 0 auto; font: 700 .58rem var(--sans); letter-spacing: .08em;
+    text-transform: uppercase; color: #8a7360;
+  }
+  .node .nest-row .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node .nest-row.on { background: rgba(226, 182, 87, .42); }
+  .node.feature { width: 196px; }
   .node.item.tucked { background: #e7dccb; }
-  .node.door { width: 168px; background: #2a2118; color: var(--cream); border: 1px dashed var(--gold); }
-  .node.door .kicker, .node.door .meta { color: var(--gold); }
+  .node.door {
+    width: 100px; min-height: 0; padding: 8px 10px 7px; z-index: 3;
+    background: #2a2118; color: var(--cream); border: 1px solid var(--gold);
+    border-radius: 50px 50px 7px 7px; box-shadow: none; text-align: center;
+  }
+  .node.door .kicker { color: var(--gold); font-size: .56rem; }
+  .node.door .name { font: 650 .72rem/1.15 var(--serif); }
+  .node.door .meta { display: none; }
   .node.fact { background: #2a2118; color: var(--cream); }
   .node.fact .kicker { color: var(--gold); }
   .node.pool { border: 1px solid #8a7360; }
   .node.npc { border-top: 3px solid #8a7360; }
+  .focusbar {
+    position: absolute; z-index: 4; left: 10px; right: 10px; top: 10px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: rgba(26, 20, 15, .94); border: 1px solid var(--line);
+    border-radius: 14px; padding: 8px 10px;
+  }
+  .focusbar[hidden] { display: none; }
+  .focusbar strong { font: 650 .95rem var(--serif); }
+  .focusbar .grow { flex: 1 1 12px; }
   .port {
     position: absolute; right: -8px; top: 28px; width: 16px; height: 16px; border-radius: 50%;
     background: var(--gold); border: 2px solid var(--ink); padding: 0; cursor: crosshair;
@@ -110,6 +144,35 @@
   .issues .hard { color: #ffb1a6; margin: 0 0 6px; font-size: .82rem; }
   .issues .warn { color: var(--gold); margin: 0 0 6px; font-size: .82rem; }
   .gap { color: var(--gold); font: .85rem/1.35 var(--serif); margin: 0 0 10px; }
+  .audio-tools { display: flex; gap: 8px; margin: -4px 0 10px; }
+  #inspector audio { width: 100%; margin: 0 0 10px; height: 36px; }
+  .portrait-field { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
+  .portrait-preview {
+    width: 96px; height: 128px; border-radius: 8px; border: 1px solid var(--line);
+    background: rgba(0,0,0,.2); overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font: 650 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase;
+  }
+  .portrait-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .portrait-preview.empty { opacity: .7; }
+  .struct {
+    border: 1px solid #e4d3bc; border-radius: 12px; padding: 10px 10px 2px;
+    margin: 0 0 12px; background: #fffaf3;
+  }
+  .struct > .struct-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin: 0 0 8px; font: 700 .72rem var(--sans); letter-spacing: .06em;
+    text-transform: uppercase; color: var(--ink-soft);
+  }
+  .struct .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .struct .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+  .struct .mini-tools { display: flex; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
+  .struct .mini-tools button, .struct-head button {
+    font-size: .72rem; padding: 4px 8px; border-radius: 8px;
+  }
+  .gain-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+  .gain-row input[type="range"] { width: 100%; }
+  .gain-row span { font: 650 .78rem var(--sans); color: var(--ink-soft); min-width: 2.4em; text-align: right; }
   .pages { display: flex; gap: 6px; }
   .pages button.on { background: var(--gold); color: var(--ink); border-color: transparent; font-weight: 700; }
   #pages { min-height: 0; }
@@ -125,6 +188,40 @@
   .form-card h3 { margin: 0 0 8px; font: 650 1.05rem var(--serif); display: flex; justify-content: space-between; align-items: center; }
   .form-card .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
   .sheet-page .tools, .form-card .tools { display: flex; gap: 8px; margin: 0 0 12px; }
+  .attr-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    gap: 8px; margin: 0 0 12px;
+  }
+  .attr-grid label { display: flex; flex-direction: column; gap: 4px; font-size: .78rem; color: var(--muted); }
+  .attr-grid input { min-width: 0; }
+  .sheet-block { margin: 0 0 14px; }
+  .sheet-block h4 { margin: 0 0 8px; font: 650 .95rem var(--serif); color: var(--gold); }
+  .coc-derived {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 8px; margin: 0 0 12px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 12px; background: rgba(0,0,0,.18);
+  }
+  .coc-derived .d { display: flex; flex-direction: column; gap: 2px; }
+  .coc-derived .d span { font-size: .72rem; color: var(--muted); }
+  .coc-derived .d b { font: 650 1.05rem var(--serif); color: var(--gold); }
+  .coc-skills {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 6px 10px; max-height: 420px; overflow: auto; padding: 4px 2px 8px;
+  }
+  .coc-skills label {
+    display: grid; grid-template-columns: 1fr 64px; gap: 6px; align-items: center;
+    font-size: .78rem; color: var(--muted);
+  }
+  .coc-skills input[type="number"] { width: 64px; }
+  .coc-weapons { display: flex; flex-direction: column; gap: 8px; }
+  .coc-weapons .weapon-row {
+    display: grid; grid-template-columns: 1.4fr 1fr 0.8fr 0.7fr 0.6fr 0.6fr auto;
+    gap: 6px; align-items: end;
+  }
+  .coc-weapons .weapon-row label { font-size: .72rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  @media (max-width: 900px) {
+    .coc-weapons .weapon-row { grid-template-columns: 1fr 1fr; }
+  }
   .die-block { margin: 0 0 12px; }
   .die-block h4 { margin: 0 0 6px; font: 650 .85rem var(--serif); }
   @media (max-width: 980px) {
@@ -137,7 +234,7 @@
 <header>
   <div>
     <h1 id="title">Scenario</h1>
-    <div class="sub">Folders hold each entity. The board connects places. A new game uses a save. This game keeps the dock it already has.</div>
+    <div class="sub">The board is the locations and the doors between them. Double-click a location to edit what is inside. A new game uses a save.</div>
   </div>
   <nav class="pages">
     <a class="navlink" href="/app">Library</a>
@@ -163,10 +260,19 @@
 <div id="page-scenario" class="page layout on">
   <aside id="folders"></aside>
   <div id="board">
+    <div id="focusbar" class="focusbar" hidden>
+      <button type="button" id="back-overview" class="primary">All locations</button>
+      <strong id="focus-title"></strong>
+      <span class="grow"></span>
+      <button type="button" class="tiny" data-add-here="feature">Add a place</button>
+      <button type="button" class="tiny" data-add-here="item">Add item</button>
+      <button type="button" class="tiny" data-add-here="npc">Add person</button>
+      <button type="button" class="tiny" data-add-here="threat">Add threat</button>
+    </div>
     <div id="world">
       <svg id="wires"></svg>
     </div>
-    <div class="hint-board">Drag the gold dot from one place to another to connect them. A partial look reveals the first place on a location. A success reveals every place. Only an untucked thing is within reach.</div>
+    <div class="hint-board" id="hint-board">Drag the gold dot from one place to another to connect them. Double-click a location to edit what is inside.</div>
   </div>
   <aside id="inspector"></aside>
 </div>
@@ -182,6 +288,17 @@ const pan = { x: 24, y: 20 };
 let linking = null;
 let drag = null;
 let panning = null;
+let focus = "";
+let focusPos = {};
+let focusMoved = false;
+let focusNarrow = null;
+let overviewPacked = false;
+let overviewMoved = false;
+let packedSig = "";
+let doorSpots = {};
+let doorPinned = {};
+let clickArm = null;
+const DBL_MS = 450;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -320,8 +437,10 @@ function paintFolders() {
   $("folders").innerHTML = (order || []).map((key) => groups[key]).join("");
 }
 
-function nodeHtml(ref, cls, pos, kicker, name, meta, extra) {
-  return `<div class="node ${cls} ${ref === sel ? "on" : ""}" data-ref="${esc(ref)}" style="left:${pos.x}px;top:${pos.y}px">
+function nodeHtml(ref, cls, pos, kicker, name, meta, extra, title) {
+  const tip = title ? ` title="${esc(title)}"` : "";
+  const at = pos || { x: 40, y: 40 };
+  return `<div class="node ${cls} ${ref === sel ? "on" : ""}" data-ref="${esc(ref)}"${tip} style="left:${at.x}px;top:${at.y}px">
     <div class="kicker">${esc(kicker)}</div>
     <div class="name">${esc(name)}</div>
     <div class="meta">${esc(meta)}</div>
@@ -329,113 +448,331 @@ function nodeHtml(ref, cls, pos, kicker, name, meta, extra) {
   </div>`;
 }
 
-function keepNode(kind, isGear) {
-  if (section === "flow") return true;
-  if (section === "locations") return kind === "location" || kind === "feature" || kind === "door" || kind === "pool";
-  if (section === "npcs") return kind === "npc";
-  if (section === "items") return kind === "item" && !isGear;
-  if (section === "gear") return kind === "item" && !!isGear;
-  return true;
+function spotKey(locId, to) { return `${locId}\0${to}`; }
+function boardWidth() { return $("board").clientWidth || 1000; }
+function locName(id) {
+  const loc = locBy(id);
+  return (loc && (loc.name || loc.id)) || id || "";
 }
-
-function paintCanvas() {
-  placeDefaults();
-  const bits = [];
-  arr(doc.locations).forEach((loc) => {
-    if (keepNode("location")) {
-      bits.push(nodeHtml(`loc:${loc.id}`, "location", loc.pos, "Location", loc.name || loc.id,
-        `${arr(loc.features).length} places`,
-        `<button type="button" class="port" data-from="${esc(loc.id)}" title="Connect to another place"></button>`));
+function locationOf(ref) {
+  const [kind, a] = String(ref || "").split(":");
+  if (kind === "loc" || kind === "feat" || kind === "pool" || kind === "door") return a || "";
+  if (kind === "item") {
+    const it = arr(doc.items).find((i) => i.id === a);
+    return (it && it.at) || "";
+  }
+  if (kind === "npc") {
+    const n = arr(doc.npcs).find((i) => i.id === a);
+    return (n && n.location) || "";
+  }
+  if (kind === "threat") {
+    const e = arr(doc.encounters).find((i) => i.id === a);
+    return (e && e.location) || "";
+  }
+  return "";
+}
+function nestRows(locId) {
+  const loc = locBy(locId);
+  if (!loc) return [];
+  const want = (kind, gear) => {
+    if (section === "locations") return kind === "feature" || kind === "pool";
+    if (section === "npcs") return kind === "npc" || kind === "threat";
+    if (section === "items") return kind === "item" && !gear;
+    if (section === "gear") return kind === "item" && !!gear;
+    return true;
+  };
+  const rows = [];
+  arr(loc.features).forEach((f) => {
+    if (want("feature")) rows.push({ ref: `feat:${locId}:${f.id}`, tag: "Place", name: f.name || f.id });
+    if (Array.isArray(f.pool) && want("pool")) {
+      rows.push({ ref: `pool:${locId}:${f.id}`, tag: "Pool", name: f.name || f.id });
     }
-    arr(loc.features).forEach((f, j) => {
-      if (keepNode("feature")) {
-        bits.push(nodeHtml(`feat:${loc.id}:${f.id}`, "feature", f.pos,
-          j === 0 ? "Place · first look" : "Place", f.name || f.id, f.text || ""));
-      }
-      if (Array.isArray(f.pool) && keepNode("pool")) {
-        bits.push(nodeHtml(`pool:${loc.id}:${f.id}`, "pool", f.pool_pos, "Item pool",
-          f.name || f.id, arr(f.pool).join(", ") || "Empty"));
-      }
-    });
-    arr(loc.exits).forEach((to) => {
-      if (!keepNode("door")) return;
-      const door = doorOf(loc, to, false);
-      const pos = (door && door.pos) || midpoint(loc, to);
-      const locked = !!(door && door.locked);
-      bits.push(nodeHtml(`door:${loc.id}:${to}`, "door", pos, locked ? "Locked door" : "Door",
-        `To ${to}`, door && door.opens_with ? `Opens with ${door.opens_with}` : "Not enforced in play"));
-    });
   });
   arr(doc.items).forEach((it) => {
+    if (it.at !== locId) return;
     const gear = gearItem(it);
-    if (!keepNode("item", gear)) return;
-    const aside = !it.at;
-    const where = it.feature ? it.feature : (it.at || "not on a place");
-    const kicker = aside ? "Held aside" : (it.tucked ? "Tucked" : "In the open");
-    bits.push(nodeHtml(`item:${it.id}`, `item ${gear ? "gear" : "key"} ${aside ? "aside" : (it.tucked ? "tucked" : "open")}`,
-      it.pos || { x: 40, y: 800 }, kicker, it.name || it.id, where));
+    if (!want("item", gear)) return;
+    rows.push({ ref: `item:${it.id}`, tag: gear ? "Gear" : "Item", name: it.name || it.id });
   });
   arr(doc.npcs).forEach((n) => {
-    if (!keepNode("npc")) return;
-    bits.push(nodeHtml(`npc:${n.id}`, "npc", n.pos, "Person", n.name || n.id, n.personality || ""));
+    if ((n.location || "") !== locId) return;
+    if (!want("npc")) return;
+    rows.push({ ref: `npc:${n.id}`, tag: "Person", name: n.name || n.id });
   });
-  if (section === "flow") {
-    arr(doc.facts).forEach((f) => {
-      bits.push(nodeHtml(`fact:${f.id}`, "fact", f.pos, f.kind === "gm_secret" ? "GM secret" : "Variable",
-        f.id || "secret", f.text || ""));
-    });
-    arr(doc.objectives).forEach((o, i) => {
-      bits.push(nodeHtml(`aim:${i}`, "fact", o.pos, o.when === "noticed" ? "Aim · after notice" : "Aim",
-        o.name || "Aim", o.description || ""));
-    });
-  }
   arr(doc.encounters).forEach((e) => {
-    if (!keepNode("npc")) return;
-    bits.push(nodeHtml(`threat:${e.id}`, "npc", e.pos, "Threat", e.name || e.id, e.trigger || ""));
+    if ((e.location || "") !== locId) return;
+    if (!want("threat")) return;
+    rows.push({ ref: `threat:${e.id}`, tag: "Threat", name: e.name || e.id });
   });
-  const world = $("world");
-  const svg = $("wires");
-  [...world.querySelectorAll(".node")].forEach((n) => n.remove());
-  world.insertAdjacentHTML("beforeend", bits.join(""));
-  drawWires();
+  return rows;
+}
+function nestHtml(locId) {
+  const rows = nestRows(locId);
+  if (!rows.length) return `<div class="nest empty">Nothing in here yet</div>`;
+  return `<div class="nest">${rows.map((r) =>
+    `<button type="button" class="nest-row ${r.ref === sel ? "on" : ""}" data-ref="${esc(r.ref)}"><span class="tag">${esc(r.tag)}</span><span class="nm">${esc(r.name)}</span></button>`
+  ).join("")}</div>`;
+}
+function cardHeight(loc) {
+  const rows = nestRows(loc.id).length;
+  return 86 + (rows ? 12 + rows * 26 : 18);
+}
+function doorBand(loc) {
+  const n = arr(loc.exits).length;
+  return n ? 12 + Math.ceil(n / 2) * 64 : 0;
+}
+function seatDoors(loc, measured) {
+  if (!loc || !loc.pos) return;
+  const el = measured ? worldNode(`loc:${loc.id}`) : null;
+  const h = el && el.offsetHeight ? el.offsetHeight : cardHeight(loc);
+  arr(loc.exits).forEach((to, i) => {
+    const key = spotKey(loc.id, to);
+    if (doorPinned[key] && doorSpots[key]) return;
+    doorSpots[key] = {
+      x: loc.pos.x + (i % 2) * 118,
+      y: loc.pos.y + h + 12 + Math.floor(i / 2) * 64,
+    };
+  });
+}
+function packOverview() {
+  const sig = `${section}:${boardWidth()}:${arr(doc.locations).map((loc) =>
+    `${loc.id}:${nestRows(loc.id).length}:${arr(loc.exits).length}`).join("|")}`;
+  if (overviewMoved) return;
+  if (overviewPacked && packedSig === sig) return;
+  overviewPacked = true;
+  packedSig = sig;
+  const w = boardWidth();
+  const cols = w < 520 ? 1 : (w < 900 ? 2 : 3);
+  const colW = cols === 1 ? Math.max(260, Math.min(360, w - 36)) : 390;
+  const colY = Array.from({ length: cols }, () => 28);
+  arr(doc.locations).forEach((loc, i) => {
+    const c = i % cols;
+    loc.pos = { x: 28 + c * colW, y: colY[c] };
+    colY[c] += cardHeight(loc) + doorBand(loc) + 36;
+  });
+  doorPinned = {};
+  doorSpots = {};
+  arr(doc.locations).forEach((loc) => seatDoors(loc, false));
+}
+function doorSpot(loc, to) {
+  const key = spotKey(loc.id, to);
+  if (!doorSpots[key]) seatDoors(loc, false);
+  return doorSpots[key] || { x: (loc.pos && loc.pos.x) || 28, y: ((loc.pos && loc.pos.y) || 28) + 120 };
+}
+function contextLocation() {
+  if (focus && locBy(focus)) return focus;
+  if (sel && sel.startsWith("loc:") && locBy(sel.slice(4))) return sel.slice(4);
+  const of = sel ? locationOf(sel) : "";
+  if (of && locBy(of)) return of;
+  return (arr(doc.locations)[0] && doc.locations[0].id) || "";
 }
 
-function center(pos, w, h) {
-  return { x: (pos?.x || 0) + w / 2, y: (pos?.y || 0) + h / 2 };
-}
-function drawWires() {
-  if (section !== "flow" && section !== "locations") {
-    $("wires").innerHTML = "";
-    return;
-  }
-  const lines = [];
-  const line = (a, b) => `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#e2b657" stroke-width="2" opacity="0.7"/>`;
+function paintOverview(bits) {
+  packOverview();
   arr(doc.locations).forEach((loc) => {
-    const lc = center(loc.pos, 196, 72);
-    arr(loc.features).forEach((f) => {
-      lines.push(line(lc, center(f.pos, 176, 72)));
-      if (Array.isArray(f.pool)) lines.push(line(center(f.pos, 176, 72), center(f.pool_pos, 196, 72)));
-    });
+    const sound = (loc.ambience || loc.music) ? " · sound" : "";
+    const owner = locationOf(sel);
+    const holds = owner === loc.id && sel !== `loc:${loc.id}` ? " holds" : "";
+    bits.push(nodeHtml(`loc:${loc.id}`, `location${holds}`, loc.pos, `Location${sound}`,
+      loc.name || loc.id, "Double-click to open",
+      nestHtml(loc.id) + `<button type="button" class="port" data-from="${esc(loc.id)}" title="Connect to another place"></button>`,
+      "Double-click to open"));
     arr(loc.exits).forEach((to) => {
-      const other = locBy(to);
       const door = doorOf(loc, to, false);
-      const dp = center((door && door.pos) || midpoint(loc, to), 168, 64);
-      lines.push(line(lc, dp));
-      if (other) lines.push(line(dp, center(other.pos, 196, 72)));
+      const locked = !!(door && door.locked);
+      bits.push(nodeHtml(`door:${loc.id}:${to}`, "door", doorSpot(loc, to),
+        locked ? "Locked" : "Door", locName(to),
+        door && door.opens_with ? `Opens with ${door.opens_with}` : ""));
     });
+  });
+  if (section === "items" || section === "gear") {
+    let i = 0;
+    arr(doc.items).forEach((it) => {
+      if (it.at) return;
+      const gear = gearItem(it);
+      if (section === "items" && gear) return;
+      if (section === "gear" && !gear) return;
+      bits.push(nodeHtml(`item:${it.id}`, `item ${gear ? "gear" : "key"} aside`,
+        it.pos || { x: 28, y: 40 + i * 96 }, "Held aside", it.name || it.id, "Not in a location"));
+      i += 1;
+    });
+  }
+  if (section === "npcs") {
+    let i = 0;
+    arr(doc.npcs).forEach((n) => {
+      if (n.location) return;
+      bits.push(nodeHtml(`npc:${n.id}`, "npc", n.pos || { x: 28, y: 40 + i * 110 },
+        "Person", n.name || n.id, "Not in a location"));
+      i += 1;
+    });
+    arr(doc.encounters).forEach((e) => {
+      if (e.location) return;
+      bits.push(nodeHtml(`threat:${e.id}`, "npc", e.pos || { x: 250, y: 40 + i * 110 },
+        "Threat", e.name || e.id, "Not in a location"));
+      i += 1;
+    });
+  }
+}
+function ensureFocusPos() {
+  const loc = locBy(focus);
+  if (!loc) { focus = ""; return; }
+  const width = boardWidth();
+  const narrow = width < 560;
+  if (focusNarrow !== null && focusNarrow !== narrow && !focusMoved) focusPos = {};
+  focusNarrow = narrow;
+  const cols = Math.max(1, Math.min(4, Math.floor((width - 20) / 210)));
+  const used = new Set();
+  const place = (ref, x, y) => {
+    used.add(ref);
+    if (!focusPos[ref]) focusPos[ref] = { x, y };
+  };
+  place(`loc:${focus}`, 16, 8);
+  let i = 0;
+  const cell = (ref) => {
+    place(ref, 16 + (i % cols) * 210, 130 + Math.floor(i / cols) * 112);
+    i += 1;
+  };
+  arr(loc.features).forEach((f) => {
+    cell(`feat:${focus}:${f.id}`);
+    if (Array.isArray(f.pool)) cell(`pool:${focus}:${f.id}`);
+  });
+  arr(doc.items).forEach((it) => { if (it.at === focus) cell(`item:${it.id}`); });
+  arr(doc.npcs).forEach((n) => { if ((n.location || "") === focus) cell(`npc:${n.id}`); });
+  arr(doc.encounters).forEach((e) => { if ((e.location || "") === focus) cell(`threat:${e.id}`); });
+  if (narrow) {
+    arr(loc.exits).forEach((to) => cell(`door:${focus}:${to}`));
+  } else {
+    arr(loc.exits).forEach((to, di) => {
+      place(`door:${focus}:${to}`, 260 + (di % 4) * 112, 8 + Math.floor(di / 4) * 58);
+    });
+  }
+  Object.keys(focusPos).forEach((ref) => { if (!used.has(ref)) delete focusPos[ref]; });
+}
+function paintFocus(bits) {
+  const loc = locBy(focus);
+  if (!loc) return;
+  ensureFocusPos();
+  const at = (ref, fallback) => focusPos[ref] || fallback || { x: 16, y: 8 };
+  bits.push(nodeHtml(`loc:${loc.id}`, "location", at(`loc:${loc.id}`), "Location",
+    loc.name || loc.id, arr(loc.exits).length ? `${arr(loc.exits).length} doors out` : "No doors",
+    "", "This location is open"));
+  arr(loc.features).forEach((f, j) => {
+    bits.push(nodeHtml(`feat:${loc.id}:${f.id}`, "feature", at(`feat:${loc.id}:${f.id}`),
+      j === 0 ? "Place · first look" : "Place", f.name || f.id, f.text || ""));
+    if (Array.isArray(f.pool)) {
+      bits.push(nodeHtml(`pool:${loc.id}:${f.id}`, "pool", at(`pool:${loc.id}:${f.id}`, f.pool_pos),
+        "Item pool", f.name || f.id, arr(f.pool).join(", ") || "Empty"));
+    }
   });
   arr(doc.items).forEach((it) => {
-    const loc = locBy(it.at);
-    const feat = loc && arr(loc.features).find((f) => f.id === it.feature);
-    const from = feat ? center(feat.pos, 176, 72) : (loc ? center(loc.pos, 196, 72) : null);
-    if (from) lines.push(line(from, center(it.pos, 196, 72)));
+    if (it.at !== loc.id) return;
+    const gear = gearItem(it);
+    bits.push(nodeHtml(`item:${it.id}`, `item ${gear ? "gear" : "key"} ${it.tucked ? "tucked" : "open"}`,
+      at(`item:${it.id}`, it.pos), it.tucked ? "Tucked" : "In the open", it.name || it.id,
+      it.feature || "In this location"));
   });
-  arr(doc.facts).forEach((f) => {
-    arr(f.known_by).forEach((id) => {
-      const npc = arr(doc.npcs).find((n) => n.id === id);
-      if (npc) lines.push(line(center(f.pos, 196, 72), center(npc.pos, 196, 72)));
+  arr(doc.npcs).forEach((n) => {
+    if ((n.location || "") !== loc.id) return;
+    bits.push(nodeHtml(`npc:${n.id}`, "npc", at(`npc:${n.id}`, n.pos), "Person", n.name || n.id, n.personality || ""));
+  });
+  arr(doc.encounters).forEach((e) => {
+    if ((e.location || "") !== loc.id) return;
+    bits.push(nodeHtml(`threat:${e.id}`, "npc", at(`threat:${e.id}`, e.pos), "Threat", e.name || e.id, e.trigger || ""));
+  });
+  arr(loc.exits).forEach((to) => {
+    const door = doorOf(loc, to, false);
+    const locked = !!(door && door.locked);
+    bits.push(nodeHtml(`door:${loc.id}:${to}`, "door", at(`door:${loc.id}:${to}`),
+      locked ? "Locked" : "Door", locName(to), ""));
+  });
+}
+function paintFocusBar() {
+  const bar = $("focusbar");
+  const hint = $("hint-board");
+  if (!bar) return;
+  const loc = focus && locBy(focus);
+  if (!loc) {
+    bar.hidden = true;
+    if (hint) hint.textContent = "Drag the gold dot from one place to another to connect them. Double-click a location to edit what is inside.";
+    return;
+  }
+  bar.hidden = false;
+  $("focus-title").textContent = loc.name || loc.id;
+  if (hint) hint.textContent = "Everything in this location is on the board. All locations, or Esc, returns to the overview.";
+}
+function paintCanvas() {
+  placeDefaults();
+  if (focus && !locBy(focus)) focus = "";
+  const bits = [];
+  if (focus) paintFocus(bits);
+  else paintOverview(bits);
+  const world = $("world");
+  [...world.querySelectorAll(".node")].forEach((n) => n.remove());
+  world.insertAdjacentHTML("beforeend", bits.join(""));
+  if (!focus) {
+    arr(doc.locations).forEach((loc) => seatDoors(loc, true));
+    arr(doc.locations).forEach((loc) => {
+      arr(loc.exits).forEach((to) => {
+        const el = worldNode(`door:${loc.id}:${to}`);
+        const pos = doorSpots[spotKey(loc.id, to)];
+        if (el && pos) {
+          el.style.left = `${pos.x}px`;
+          el.style.top = `${pos.y}px`;
+        }
+      });
     });
-  });
+  }
+  drawWires();
+  paintFocusBar();
+}
+function worldNode(ref) {
+  const nodes = document.querySelectorAll("#world .node");
+  for (const el of nodes) if (el.dataset.ref === ref) return el;
+  return null;
+}
+function nodeCenter(ref) {
+  const el = worldNode(ref);
+  if (!el) return null;
+  return { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2 };
+}
+function drawWires() {
+  const lines = [];
+  const line = (a, b) => {
+    if (!a || !b) return;
+    lines.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#e2b657" stroke-width="2" opacity="0.7"/>`);
+  };
+  if (focus) {
+    const loc = locBy(focus);
+    const lc = nodeCenter(`loc:${focus}`);
+    if (loc && lc) {
+      arr(loc.features).forEach((f) => {
+        const fc = nodeCenter(`feat:${focus}:${f.id}`);
+        line(lc, fc);
+        if (Array.isArray(f.pool)) line(fc, nodeCenter(`pool:${focus}:${f.id}`));
+      });
+      arr(doc.items).forEach((it) => {
+        if (it.at !== focus) return;
+        const feat = it.feature ? nodeCenter(`feat:${focus}:${it.feature}`) : null;
+        line(feat || lc, nodeCenter(`item:${it.id}`));
+      });
+      arr(doc.npcs).forEach((n) => {
+        if ((n.location || "") === focus) line(lc, nodeCenter(`npc:${n.id}`));
+      });
+      arr(doc.encounters).forEach((e) => {
+        if ((e.location || "") === focus) line(lc, nodeCenter(`threat:${e.id}`));
+      });
+      arr(loc.exits).forEach((to) => line(lc, nodeCenter(`door:${focus}:${to}`)));
+    }
+  } else {
+    arr(doc.locations).forEach((loc) => {
+      const lc = nodeCenter(`loc:${loc.id}`);
+      arr(loc.exits).forEach((to) => {
+        const door = nodeCenter(`door:${loc.id}:${to}`);
+        line(lc, door);
+        line(door, nodeCenter(`loc:${to}`));
+      });
+    });
+  }
   $("wires").innerHTML = lines.join("");
 }
 
@@ -454,6 +791,106 @@ function objOf(ref) {
   return null;
 }
 
+let audioLibrary = [];
+let portraitLibrary = [];
+function audioChoices(current) {
+  const rows = audioLibrary.slice();
+  if (current && !rows.some((f) => f.id === current)) rows.push({ id: current, name: current });
+  return [`<option value="">Silence</option>`].concat(rows.map((f) =>
+    `<option value="${esc(f.id)}" ${f.id === current ? "selected" : ""}>${esc(f.name || f.id)}</option>`)).join("");
+}
+function audioField(label, key, current) {
+  const preview = current
+    ? `<audio controls loop preload="none" src="/audio/${encodeURIComponent(current)}"></audio>`
+    : "";
+  return `<label>${label}<select data-audio="${key}">${audioChoices(current)}</select></label>
+    <div class="audio-tools"><button type="button" data-upload="${key}">Upload a loop</button></div>
+    ${preview}`;
+}
+function portraitSrc(ref) {
+  const raw = String(ref || "").trim();
+  if (!raw) return "";
+  if (/^(https?:|data:)/i.test(raw)) return raw;
+  return "/portrait/" + encodeURIComponent(raw.replace(/^.*\//, ""));
+}
+function portraitField(current, mode) {
+  // mode: "bind" (inspector data-bind) or "member" (party sheet data-k)
+  const src = portraitSrc(current);
+  const preview = src
+    ? `<div class="portrait-preview"><img src="${esc(src)}" alt=""></div>`
+    : `<div class="portrait-preview empty">No portrait</div>`;
+  const selectedFile = current && !/^(https?:|data:)/i.test(current) ? current : "";
+  const urlVal = current && /^(https?:|data:)/i.test(current) ? current : "";
+  const choices = [`<option value="">No file</option>`].concat(
+    portraitLibrary.map((f) =>
+      `<option value="${esc(f.id)}" ${f.id === selectedFile ? "selected" : ""}>${esc(f.name || f.id)}</option>`));
+  if (selectedFile && !portraitLibrary.some((f) => f.id === selectedFile)) {
+    choices.push(`<option value="${esc(selectedFile)}" selected>${esc(selectedFile)}</option>`);
+  }
+  return `<div class="portrait-field" data-portrait-host="${esc(mode)}">
+    ${preview}
+    <label>Portrait file<select data-portrait-file="1">${choices.join("")}</select></label>
+    <label>Or image URL<input type="text" data-portrait-url="1" value="${esc(urlVal)}" placeholder="https://…"></label>
+    <div class="audio-tools"><button type="button" data-portrait-upload="1">Upload portrait</button></div>
+  </div>`;
+}
+
+function wirePortraitField(host, getTarget, onDone) {
+  if (!host) return;
+  const apply = (value) => {
+    const target = typeof getTarget === "function" ? getTarget() : getTarget;
+    if (!target) return;
+    const next = String(value || "").trim();
+    if (next) target.portrait = next;
+    else delete target.portrait;
+    if (typeof onDone === "function") onDone();
+  };
+  const fileEl = host.querySelector("[data-portrait-file]");
+  const urlEl = host.querySelector("[data-portrait-url]");
+  if (fileEl) {
+    fileEl.addEventListener("change", () => {
+      if (urlEl) urlEl.value = "";
+      apply(fileEl.value);
+    });
+  }
+  if (urlEl) {
+    const writeUrl = () => {
+      if (urlEl.value.trim() && fileEl) fileEl.value = "";
+      apply(urlEl.value.trim() || (fileEl && fileEl.value) || "");
+    };
+    urlEl.addEventListener("change", writeUrl);
+    urlEl.addEventListener("input", writeUrl);
+  }
+  const uploadBtn = host.querySelector("[data-portrait-upload]");
+  if (uploadBtn) {
+    uploadBtn.addEventListener("click", () => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif";
+      input.onchange = async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        try {
+          const res = await fetch("/api/portraits?name=" + encodeURIComponent(file.name), {
+            method: "POST",
+            headers: { "Content-Type": file.type || "application/octet-stream" },
+            body: file,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || res.statusText);
+          if (!portraitLibrary.some((f) => f.id === data.id)) {
+            portraitLibrary.push({ id: data.id, name: data.name || data.id, url: data.url });
+          }
+          apply(data.id);
+        } catch (err) {
+          $("status").textContent = err.message || "Portrait upload failed";
+        }
+      };
+      input.click();
+    });
+  }
+}
+
 function field(label, bind, value, tag) {
   if (tag === "area") return `<label>${label}<textarea data-bind="${bind}">${esc(value || "")}</textarea></label>`;
   if (tag === "check") return `<label class="toggle"><input data-bind="${bind}" type="checkbox" ${value ? "checked" : ""}> ${label}</label>`;
@@ -462,6 +899,116 @@ function field(label, bind, value, tag) {
 function jsonField(label, bind, value, fallback) {
   const text = JSON.stringify(value === undefined ? fallback : value, null, 2);
   return `<label>${label}<textarea data-bind="${bind}" class="json">${esc(text)}</textarea></label>`;
+}
+
+function soundFileOf(raw) {
+  if (raw && typeof raw === "object") return raw.file || raw.name || "";
+  return raw ? String(raw) : "";
+}
+function soundGainOf(raw, fallback) {
+  if (raw && typeof raw === "object" && raw.gain != null) {
+    const n = Number(raw.gain);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+function gainSlider(bind, value) {
+  const v = Number.isFinite(Number(value)) ? Number(value) : 0.7;
+  return `<div class="gain-row">`
+    + `<input type="range" min="0" max="1" step="0.01" data-gain="${esc(bind)}" value="${v}">`
+    + `<span data-gain-label="${esc(bind)}">${v.toFixed(2)}</span>`
+    + `</div>`;
+}
+function soundMapEditor(prefix, sounds, keys) {
+  const map = sounds && typeof sounds === "object" ? sounds : {};
+  return keys.map((key) => {
+    const file = soundFileOf(map[key]);
+    const gain = soundGainOf(map[key], 0.7);
+    return `<label>${esc(key)} sound`
+      + `<select data-sound-file="${esc(prefix)}.${esc(key)}">${audioChoices(file)}</select></label>`
+      + `<label>Gain${gainSlider(`${prefix}.${key}`, gain)}</label>`;
+  }).join("");
+}
+function proseEditor(prose) {
+  const p = prose && typeof prose === "object" ? prose : {};
+  return `<div class="struct"><div class="struct-head">Outcome prose</div>`
+    + `<label>Fail<textarea data-prose="fail">${esc(p.fail || "")}</textarea></label>`
+    + `<label>Partial<textarea data-prose="partial">${esc(p.partial || "")}</textarea></label>`
+    + `<label>Open<textarea data-prose="open">${esc(p.open || "")}</textarea></label>`
+    + `</div>`;
+}
+function checkEditor(check) {
+  const c = check && typeof check === "object" ? check : {};
+  return `<div class="struct"><div class="struct-head">Check</div>`
+    + `<div class="row2">`
+    + `<label>Ability<input data-check="ability" type="text" value="${esc(c.ability || "")}"></label>`
+    + `<label>Tag<input data-check="tag" type="text" value="${esc(c.tag || "")}"></label>`
+    + `</div><div class="row2">`
+    + `<label>DC<input data-check="dc" type="number" value="${esc(c.dc ?? "")}"></label>`
+    + `<label>Partial width<input data-check="partial" type="number" value="${esc(c.partial ?? "")}"></label>`
+    + `</div></div>`;
+}
+function layersEditor(layers) {
+  const rows = Array.isArray(layers) ? layers : [];
+  const body = rows.map((row, i) => {
+    const file = typeof row === "string" ? row : (row && (row.file || row.name)) || "";
+    const gain = typeof row === "object" && row && row.gain != null ? row.gain : 0.32;
+    return `<div class="struct" data-layer-card="${i}">`
+      + `<div class="struct-head"><span>Layer ${i + 1}</span>`
+      + `<button type="button" data-layer-remove="${i}">Remove</button></div>`
+      + `<label>File<select data-layer-file="${i}">${audioChoices(file)}</select></label>`
+      + `<label>Gain${gainSlider(`layer:${i}`, gain)}</label>`
+      + `</div>`;
+  }).join("");
+  return `<div class="struct"><div class="struct-head"><span>Ambience layers</span>`
+    + `<button type="button" id="add-layer">Add layer</button></div>`
+    + `<p class="prose">Extra loops under the main ambience bed.</p>`
+    + body
+    + `</div>`;
+}
+const CLOCK_DOS = ["note", "cast_off", "close_in", "draw"];
+function clockEditor(clock) {
+  const rows = Array.isArray(clock) ? clock : [];
+  const body = rows.map((beat, i) => {
+    const verb = String((beat && beat.do) || "note");
+    const opts = CLOCK_DOS.slice();
+    if (verb && !opts.includes(verb)) opts.unshift(verb);
+    return `<div class="struct" data-clock-card="${i}">`
+      + `<div class="struct-head"><span>Beat ${i + 1}</span>`
+      + `<button type="button" data-clock-remove="${i}">Remove</button></div>`
+      + `<div class="row3">`
+      + `<label>After round<input data-clock="after_round" data-i="${i}" type="number" min="1" value="${esc((beat && beat.after_round) ?? "")}"></label>`
+      + `<label>Do<select data-clock="do" data-i="${i}">${opts.map((d) =>
+        `<option value="${esc(d)}" ${d === verb ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label>`
+      + `<label>Encounter<input data-clock="encounter" data-i="${i}" type="text" value="${esc((beat && beat.encounter) || "")}" placeholder="optional"></label>`
+      + `</div>`
+      + `<label>Text<textarea data-clock="text" data-i="${i}">${esc((beat && beat.text) || "")}</textarea></label>`
+      + `</div>`;
+  }).join("");
+  return `<div class="struct"><div class="struct-head"><span>Place clock</span>`
+    + `<button type="button" id="add-clock">Add beat</button></div>`
+    + `<p class="prose">Fires after counted player rounds here. Do: note, cast_off, close_in, draw.</p>`
+    + body
+    + `</div>`;
+}
+const NPC_LINE_KEYS = [
+  "ask", "stay", "plea_success", "plea_fail",
+  "knife_resolve", "knife_finesse", "knife_hold", "knife_fail",
+];
+const NPC_DC_KEYS = ["plea_dc", "knife_dc"];
+function linesEditor(lines) {
+  const map = lines && typeof lines === "object" ? lines : {};
+  const keys = [...new Set(NPC_LINE_KEYS.concat(
+    Object.keys(map).filter((k) => typeof map[k] === "string")
+  ))];
+  const dcs = NPC_DC_KEYS.map((key) =>
+    `<label>${esc(key)}<input data-line-dc="${esc(key)}" type="number" value="${esc(map[key] ?? "")}"></label>`
+  ).join("");
+  const texts = keys.map((key) =>
+    `<label>${esc(key)}<textarea data-line="${esc(key)}">${esc(map[key] || "")}</textarea></label>`
+  ).join("");
+  return `<div class="struct"><div class="struct-head">Lines</div>`
+    + `<div class="row2">${dcs}</div>${texts}</div>`;
 }
 
 function paintInspector() {
@@ -479,20 +1026,44 @@ function paintInspector() {
       + field("Description", "description", doc.description, "area")
       + `<label>Starting place <select data-bind="starting_location"><option value="">Choose…</option>${locOpts}</select></label>`
       + field("Opening (read aloud)", "setup", doc.setup, "area")
-      + `<p class="prose">The opening is read before the first turn. The starting place must be a real place.</p>`;
+      + field("Narration voice (overwrite)", "voice", doc.voice || "", "area")
+      + `<p class="prose">The opening is read before the first turn. The starting place must be a real place. Voice overwrites the ruleset's default narration register when set; leave blank to use the ruleset voice.</p>`;
   } else if (kind === "loc") {
     title = obj.name || "Location";
     body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
       + field("Description", "description", obj.description, "area")
+      + audioField("Ambience", "ambience", obj.ambience || "")
+      + field("Ambience gain (0–1)", "ambience_gain", obj.ambience_gain != null ? obj.ambience_gain : "")
+      + layersEditor(obj.ambience_layers)
+      + audioField("Music", "music", obj.music || "")
+      + field("Music gain (0–1)", "music_gain", obj.music_gain != null ? obj.music_gain : "")
+      + `<label>Walking surface <select data-bind="surface">`
+      + ["", "wood", "stone", "gravel", "leaves", "mud"].map((s) =>
+        `<option value="${s}" ${(obj.surface || "") === s ? "selected" : ""}>${s || "None"}</option>`).join("")
+      + `</select></label>`
+      + `<p class="prose">Ambience and music loop here; a move crossfades them. Surface plays footsteps-<em>surface</em> on the way in.</p>`
+      + clockEditor(obj.clock)
       + jsonField("Environment shifts (JSON)", "modifies", obj.modifies, {})
-      + `<p class="prose">The player does not see this until a look. Exits: ${esc(arr(obj.exits).join(", ") || "none")}.</p>`
-      + `<button type="button" id="add-feature">Add a place</button> <button type="button" id="remove">Remove</button>`;
+      + `<p class="prose">${focus === obj.id
+        ? "This location is open on the board. All locations returns to the overview."
+        : "Double-click the location to edit what is inside it."} Exits: ${esc(arr(obj.exits).join(", ") || "none")}.</p>`
+      + `<button type="button" id="open-location">Open location</button> `
+      + `<button type="button" id="add-feature">Add a place</button> `
+      + `<button type="button" id="add-item-here">Add item</button> `
+      + `<button type="button" id="add-npc-here">Add person</button> `
+      + `<button type="button" id="add-threat-here">Add threat</button> `
+      + `<button type="button" id="remove">Remove</button>`;
   } else if (kind === "feat") {
     title = obj.name || "Place";
     const loc = locBy(a);
     const idx = loc ? arr(loc.features).indexOf(obj) : 0;
     body = field("Name", "name", obj.name) + field("What a look shows", "text", obj.text, "area")
       + field("Words", "words", arr(obj.words).join(", "))
+      + checkEditor(obj.check)
+      + proseEditor(obj.prose)
+      + `<div class="struct"><div class="struct-head">Outcome sounds</div>`
+      + soundMapEditor("feat", obj.sounds, ["fail", "partial", "open"])
+      + `</div>`
       + `<p class="prose">${idx === 0 ? "A partial look reveals this place first." : "A success reveals this with the other places."}</p>`
       + `<button type="button" id="up">Move up</button> <button type="button" id="down">Move down</button> `
       + `<button type="button" id="add-pool">Add item pool</button> <button type="button" id="remove">Remove</button>`;
@@ -501,7 +1072,7 @@ function paintInspector() {
     const feats = locBy(obj.at);
     const opts = [`<option value="">No place</option>`].concat(arr(feats && feats.features).map((f) =>
       `<option value="${esc(f.id)}" ${f.id === obj.feature ? "selected" : ""}>${esc(f.name || f.id)}</option>`)).join("");
-    const kinds = ["weapon", "tool", "clue", "collectable", "armor", "consumable", "generic"];
+    const kinds = ["weapon", "tool", "document", "clue", "collectable", "armor", "consumable", "generic"];
     body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
       + `<label>Kind <select data-bind="kind">${kinds.map((k) => `<option value="${k}" ${k === (obj.kind || "generic") ? "selected" : ""}>${k}</option>`).join("")}</select></label>`
       + `<label>Location <select data-bind="at">${arr(doc.locations).map((l) => `<option value="${esc(l.id)}" ${l.id === obj.at ? "selected" : ""}>${esc(l.name || l.id)}</option>`).join("")}</select></label>`
@@ -509,6 +1080,12 @@ function paintInspector() {
       + field("Tucked away until they look at that place", "tucked", obj.tucked, "check")
       + `<p class="prose">Leave this off for the one thing in the open.</p>`
       + field("When they can take it", "found", obj.found, "area")
+      + field("What it says", "text", obj.text, "area")
+      + field("Journal line", "journal", obj.journal, "area")
+      + `<div class="struct"><div class="struct-head">Sounds</div>`
+      + soundMapEditor("item", obj.sounds, ["read", "take"])
+      + `</div>`
+      + field("Ways it teaches (ids, comma-separated)", "discovers", arr(obj.discovers).join(", "))
       + jsonField("Effect (JSON)", "effect", obj.effect, null)
       + jsonField("Abilities (JSON)", "abilities", obj.abilities, [])
       + `<button type="button" id="remove">Remove</button>`;
@@ -528,12 +1105,20 @@ function paintInspector() {
     body = `<p class="gap">A set of things this place can yield. Their abilities stay on the things. Play does not draw from this pool yet.</p>${checks}<button type="button" id="drop-pool">Remove pool</button>`;
   } else if (kind === "npc") {
     title = obj.name || "Person";
+    const npcLocs = [`<option value="">Not in a location</option>`].concat(arr(doc.locations).map((l) =>
+      `<option value="${esc(l.id)}" ${l.id === (obj.location || "") ? "selected" : ""}>${esc(l.name || l.id)}</option>`)).join("");
     body = field("Name", "name", obj.name) + field("Id", "id", obj.id)
+      + `<label>Location <select data-bind="location">${npcLocs}</select></label>`
+      + portraitField(obj.portrait, "bind")
       + field("Personality", "personality", obj.personality, "area")
       + field("What they want", "motivations", obj.motivations, "area")
       + field("What they know", "knowledge", lines(obj.knowledge), "area")
       + field("Relationships", "relationships", lines(obj.relationships), "area")
       + field("Reacts to secrets (ids, comma-separated)", "reacts_to", arr(obj.reacts_to).join(", "))
+      + linesEditor(obj.lines)
+      + `<div class="struct"><div class="struct-head">Sounds for lines</div>`
+      + soundMapEditor("npc", obj.sounds, NPC_LINE_KEYS)
+      + `</div>`
       + `<button type="button" id="remove">Remove</button>`;
   } else if (kind === "fact") {
     title = obj.id || "Secret";
@@ -575,6 +1160,35 @@ function bindInspector(obj, kind, a, b) {
     return obj;
   };
   const JSON_KEYS = new Set(["effect", "abilities", "modifies", "enemies", "reward"]);
+  const writeSoundMap = (target, prefix, keys) => {
+    if (!target) return;
+    const sounds = {};
+    keys.forEach((key) => {
+      const fileEl = root.querySelector(`[data-sound-file="${prefix}.${key}"]`);
+      const gainEl = root.querySelector(`[data-gain="${prefix}.${key}"]`);
+      const file = fileEl ? fileEl.value.trim() : "";
+      if (!file) return;
+      const gain = gainEl ? Number(gainEl.value) : 0.7;
+      sounds[key] = Number.isFinite(gain) && gain !== 0.7
+        ? { file, gain: Math.max(0, Math.min(1, gain)) }
+        : file;
+    });
+    if (Object.keys(sounds).length) target.sounds = sounds;
+    else delete target.sounds;
+  };
+  const syncLayersFromDom = (target) => {
+    const layers = [];
+    root.querySelectorAll("[data-layer-file]").forEach((el) => {
+      const i = Number(el.dataset.layerFile);
+      const gainEl = root.querySelector(`[data-gain="layer:${i}"]`);
+      const file = el.value.trim();
+      if (!file) return;
+      const gain = gainEl ? Number(gainEl.value) : 0.32;
+      layers.push(Number.isFinite(gain) ? { file, gain: Math.max(0, Math.min(1, gain)) } : { file });
+    });
+    if (layers.length) target.ambience_layers = layers;
+    else delete target.ambience_layers;
+  };
   root.querySelectorAll("[data-bind]").forEach((el) => {
     const write = () => {
       const target = live();
@@ -591,16 +1205,26 @@ function bindInspector(obj, kind, a, b) {
         }
       } else if (key === "knowledge" || key === "relationships") {
         target[key] = el.value.split("\n").map((s) => s.trim()).filter(Boolean);
-      } else if (key === "known_by" || key === "words" || key === "reacts_to") {
+      } else if (key === "known_by" || key === "words" || key === "reacts_to" || key === "discovers") {
         target[key] = el.value.split(",").map((s) => s.trim()).filter(Boolean);
       } else if (el.type === "checkbox") target[key] = el.checked;
       else if (el.type === "number") target[key] = Number(el.value || 0);
-      else target[key] = el.value;
+      else if (key === "ambience_gain" || key === "music_gain") {
+        const raw = String(el.value || "").trim();
+        if (!raw) delete target[key];
+        else {
+          const n = Number(raw);
+          if (Number.isFinite(n)) target[key] = Math.max(0, Math.min(1, n));
+          else delete target[key];
+        }
+      } else target[key] = el.value;
       if (key === "name" || key === "title") $("title").textContent = doc.title || "Scenario";
-      if (key === "at") {
-        const still = arr((locBy(target.at) || {}).features).some((f) => f.id === target.feature);
-        if (!still) target.feature = "";
-        paintInspector();
+      if (key === "at" || key === "location") {
+        if (key === "at") {
+          const still = arr((locBy(target.at) || {}).features).some((f) => f.id === target.feature);
+          if (!still) target.feature = "";
+        }
+        paintAll();
         return;
       }
       paintFolders();
@@ -608,6 +1232,146 @@ function bindInspector(obj, kind, a, b) {
     };
     el.addEventListener("change", write);
     if (el.tagName !== "SELECT" && !JSON_KEYS.has(el.dataset.bind)) el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-prose]").forEach((el) => {
+    const write = () => {
+      const target = live();
+      if (!target.prose) target.prose = {};
+      const key = el.dataset.prose;
+      if (!el.value.trim()) delete target.prose[key];
+      else target.prose[key] = el.value;
+      if (!Object.keys(target.prose).length) delete target.prose;
+    };
+    el.addEventListener("change", write);
+    el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-check]").forEach((el) => {
+    const write = () => {
+      const target = live();
+      if (!target.check) target.check = {};
+      const key = el.dataset.check;
+      const raw = String(el.value || "").trim();
+      if (!raw) delete target.check[key];
+      else if (key === "ability" || key === "tag") target.check[key] = raw;
+      else target.check[key] = Number(raw);
+      if (!Object.keys(target.check).length) delete target.check;
+    };
+    el.addEventListener("change", write);
+    el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-line]").forEach((el) => {
+    const write = () => {
+      const target = live();
+      if (!target.lines) target.lines = {};
+      const key = el.dataset.line;
+      if (!el.value.trim()) delete target.lines[key];
+      else target.lines[key] = el.value;
+      if (!Object.keys(target.lines).length) delete target.lines;
+    };
+    el.addEventListener("change", write);
+    el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-line-dc]").forEach((el) => {
+    const write = () => {
+      const target = live();
+      if (!target.lines) target.lines = {};
+      const key = el.dataset.lineDc;
+      const raw = String(el.value || "").trim();
+      if (!raw) delete target.lines[key];
+      else target.lines[key] = Number(raw);
+      if (!Object.keys(target.lines).length) delete target.lines;
+    };
+    el.addEventListener("change", write);
+    el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-sound-file]").forEach((el) => {
+    el.addEventListener("change", () => {
+      const target = live();
+      const prefix = el.dataset.soundFile.split(".")[0];
+      if (prefix === "feat") writeSoundMap(target, "feat", ["fail", "partial", "open"]);
+      else if (prefix === "item") writeSoundMap(target, "item", ["read", "take"]);
+      else if (prefix === "npc") writeSoundMap(target, "npc", NPC_LINE_KEYS);
+    });
+  });
+  root.querySelectorAll("[data-gain]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const key = el.dataset.gain;
+      const label = root.querySelector(`[data-gain-label="${key}"]`);
+      if (label) label.textContent = Number(el.value).toFixed(2);
+      const target = live();
+      if (key.startsWith("layer:")) syncLayersFromDom(target);
+      else {
+        const prefix = key.split(".")[0];
+        if (prefix === "feat") writeSoundMap(target, "feat", ["fail", "partial", "open"]);
+        else if (prefix === "item") writeSoundMap(target, "item", ["read", "take"]);
+        else if (prefix === "npc") writeSoundMap(target, "npc", NPC_LINE_KEYS);
+      }
+    });
+  });
+  root.querySelectorAll("[data-layer-file]").forEach((el) => {
+    el.addEventListener("change", () => syncLayersFromDom(live()));
+  });
+  root.querySelectorAll("[data-clock]").forEach((el) => {
+    const write = () => {
+      const target = live();
+      const i = Number(el.dataset.i);
+      if (!Array.isArray(target.clock)) target.clock = [];
+      if (!target.clock[i]) target.clock[i] = { after_round: 1, do: "note", text: "" };
+      const key = el.dataset.clock;
+      const raw = String(el.value || "").trim();
+      if (key === "after_round") target.clock[i].after_round = Number(raw || 0);
+      else if (key === "do") target.clock[i].do = raw || "note";
+      else if (key === "encounter") {
+        if (!raw) delete target.clock[i].encounter;
+        else target.clock[i].encounter = raw;
+      } else if (key === "text") {
+        if (!raw) delete target.clock[i].text;
+        else target.clock[i].text = el.value;
+      }
+    };
+    el.addEventListener("change", write);
+    if (el.tagName !== "SELECT") el.addEventListener("input", write);
+  });
+  root.querySelectorAll("[data-audio]").forEach((el) => {
+    el.addEventListener("change", () => {
+      obj[el.dataset.audio] = el.value;
+      paintInspector();
+      paintCanvas();
+    });
+  });
+  root.querySelectorAll("[data-portrait-host]").forEach((host) => {
+    wirePortraitField(host, () => live(), () => { paintInspector(); paintCanvas(); });
+  });
+  root.querySelectorAll("[data-upload]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "audio/*,.mp3,.ogg,.wav,.m4a,.aac,.flac,.webm";
+      input.onchange = async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        $("status").textContent = "Uploading the loop…";
+        try {
+          const res = await fetch("/api/audio?name=" + encodeURIComponent(file.name), {
+            method: "POST",
+            headers: { "Content-Type": file.type || "application/octet-stream" },
+            body: file,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "the loop could not be stored");
+          if (!audioLibrary.some((f) => f.id === data.id)) {
+            audioLibrary.push({ id: data.id, name: data.name || data.id });
+          }
+          obj[el.dataset.upload] = data.id;
+          $("status").textContent = "Loop added. Save to keep it on this place.";
+          paintInspector();
+          paintCanvas();
+        } catch (err) {
+          $("status").textContent = err.message;
+        }
+      };
+      input.click();
+    });
   });
   root.querySelectorAll("[data-pool]").forEach((el) => {
     el.addEventListener("change", () => {
@@ -619,13 +1383,11 @@ function bindInspector(obj, kind, a, b) {
   });
   const click = (id, fn) => { const n = $(id); if (n) n.onclick = fn; };
   click("remove", () => removeRef(sel));
-  click("add-feature", () => {
-    obj.features = arr(obj.features);
-    const id = uniqueId(obj.features, "place");
-    obj.features.push({ id, name: "New place", text: "", words: [], pos: { x: obj.pos.x + 240, y: obj.pos.y + obj.features.length * 100 } });
-    sel = `feat:${obj.id}:${id}`;
-    paintAll();
-  });
+  click("open-location", () => enterLocation(obj.id));
+  click("add-feature", () => addInside(obj.id, "feature"));
+  click("add-item-here", () => addInside(obj.id, "item"));
+  click("add-npc-here", () => addInside(obj.id, "npc"));
+  click("add-threat-here", () => addInside(obj.id, "threat"));
   click("add-pool", () => {
     if (!Array.isArray(obj.pool)) obj.pool = [];
     if (!obj.pool_pos) obj.pool_pos = { x: obj.pos.x + 220, y: obj.pos.y };
@@ -633,11 +1395,41 @@ function bindInspector(obj, kind, a, b) {
     paintAll();
   });
   click("drop-pool", () => { delete obj.pool; delete obj.pool_pos; sel = `feat:${a}:${b}`; paintAll(); });
+  click("add-layer", () => {
+    if (!Array.isArray(obj.ambience_layers)) obj.ambience_layers = [];
+    obj.ambience_layers.push({ file: "", gain: 0.32 });
+    paintInspector();
+  });
+  click("add-clock", () => {
+    if (!Array.isArray(obj.clock)) obj.clock = [];
+    obj.clock.push({ after_round: (obj.clock.length || 0) + 1, do: "note", text: "" });
+    paintInspector();
+  });
+  root.querySelectorAll("[data-layer-remove]").forEach((btn) => {
+    btn.onclick = () => {
+      const i = Number(btn.dataset.layerRemove);
+      if (!Array.isArray(obj.ambience_layers)) return;
+      obj.ambience_layers.splice(i, 1);
+      if (!obj.ambience_layers.length) delete obj.ambience_layers;
+      paintInspector();
+    };
+  });
+  root.querySelectorAll("[data-clock-remove]").forEach((btn) => {
+    btn.onclick = () => {
+      const i = Number(btn.dataset.clockRemove);
+      if (!Array.isArray(obj.clock)) return;
+      obj.clock.splice(i, 1);
+      if (!obj.clock.length) delete obj.clock;
+      paintInspector();
+    };
+  });
   click("unlink", () => {
     const loc = locBy(a);
     if (!loc) return;
     loc.exits = arr(loc.exits).filter((to) => to !== b);
     loc.doors = arr(loc.doors).filter((d) => d.to !== b);
+    delete doorSpots[spotKey(a, b)];
+    delete doorPinned[spotKey(a, b)];
     sel = `loc:${a}`;
     paintAll();
   });
@@ -661,7 +1453,10 @@ function removeRef(ref) {
     const i = arr(list).findIndex(pred);
     if (i >= 0) list.splice(i, 1);
   };
-  if (kind === "loc") drop(doc.locations, (l) => l.id === a);
+  if (kind === "loc") {
+    drop(doc.locations, (l) => l.id === a);
+    if (focus === a) { focus = ""; focusPos = {}; focusMoved = false; }
+  }
   else if (kind === "feat") { const loc = locBy(a); if (loc) drop(loc.features, (f) => f.id === b); }
   else if (kind === "item") drop(doc.items, (i) => i.id === a);
   else if (kind === "npc") drop(doc.npcs, (n) => n.id === a);
@@ -672,31 +1467,114 @@ function removeRef(ref) {
   paintAll();
 }
 
+function enterLocation(locId) {
+  if (!locBy(locId)) return;
+  const same = focus === locId;
+  focus = locId;
+  if (!same) {
+    focusPos = {};
+    focusMoved = false;
+    focusNarrow = null;
+    pan.x = 12;
+    pan.y = boardWidth() < 560 ? 118 : 72;
+    applyPan();
+  }
+  if (!sel || locationOf(sel) !== locId) sel = `loc:${locId}`;
+  paintAll();
+}
+function leaveLocation() {
+  const back = focus;
+  if (!back) return;
+  focus = "";
+  focusPos = {};
+  focusMoved = false;
+  focusNarrow = null;
+  sel = `loc:${back}`;
+  const pos = locBy(back) && locBy(back).pos;
+  if (pos) { pan.x = 36 - pos.x; pan.y = 28 - pos.y; applyPan(); }
+  paintAll();
+}
+function addInside(locId, kind) {
+  const loc = locBy(locId);
+  if (!loc) return;
+  if (focus !== locId) {
+    focus = locId;
+    focusPos = {};
+    focusMoved = false;
+    focusNarrow = null;
+    pan.x = 12;
+    pan.y = boardWidth() < 560 ? 118 : 72;
+    applyPan();
+  }
+  if (kind === "feature") {
+    loc.features = arr(loc.features);
+    const id = uniqueId(loc.features, "place");
+    loc.features.push({ id, name: "New place", text: "", words: [], pos: { x: 0, y: 0 } });
+    sel = `feat:${loc.id}:${id}`;
+  } else if (kind === "item" || kind === "key" || kind === "gear") {
+    const id = uniqueId(doc.items, kind === "gear" ? "gear" : "item");
+    doc.items.push({
+      id, name: kind === "gear" ? "New weapon" : "New item",
+      kind: kind === "gear" ? "weapon" : "clue",
+      at: loc.id, feature: "", tucked: true, found: "", abilities: [], pos: { x: 0, y: 0 },
+    });
+    sel = `item:${id}`;
+  } else if (kind === "npc") {
+    const id = uniqueId(doc.npcs, "person");
+    doc.npcs.push({
+      id, name: "New person", personality: "", motivations: "", knowledge: [],
+      relationships: [], location: loc.id, pos: { x: 0, y: 0 },
+    });
+    sel = `npc:${id}`;
+  } else if (kind === "threat") {
+    const id = uniqueId(doc.encounters, "threat");
+    doc.encounters.push({
+      id, name: "New threat", location: loc.id, trigger: "", note: "",
+      enemies: [{ name: "", hp: 4, ac: 10, damage: "1d4" }], pos: { x: 0, y: 0 },
+    });
+    sel = `threat:${id}`;
+  } else return;
+  paintAll();
+}
 function connect(fromId, toId) {
   const loc = locBy(fromId);
   if (!loc || fromId === toId) return;
   if (!arr(loc.exits).includes(toId)) loc.exits.push(toId);
-  const door = doorOf(loc, toId, true);
-  if (!door.pos) door.pos = midpoint(loc, toId);
+  doorOf(loc, toId, true);
   sel = `door:${fromId}:${toId}`;
+  if (!overviewMoved) overviewPacked = false;
   paintAll();
 }
 
 function addKind(kind) {
   if (kind === "location") {
     const id = uniqueId(doc.locations, "place");
-    doc.locations.push({ id, name: "New place", description: "", exits: [], features: [], pos: { x: 80, y: 80 } });
+    doc.locations.push({ id, name: "New location", description: "", exits: [], features: [], pos: { x: 28, y: 28 } });
     sel = `loc:${id}`;
-  } else if (kind === "npc") {
-    const id = uniqueId(doc.npcs, "person");
-    doc.npcs.push({ id, name: "New person", personality: "", motivations: "", knowledge: [], relationships: [], pos: { x: 80, y: 980 } });
-    sel = `npc:${id}`;
-  } else if (kind === "item" || kind === "key" || kind === "gear") {
-    const id = uniqueId(doc.items, kind === "key" ? "item" : "gear");
-    const at = (doc.locations[0] && doc.locations[0].id) || "";
-    const itemKind = kind === "key" ? "clue" : (kind === "gear" ? "weapon" : "tool");
-    doc.items.push({ id, name: kind === "key" ? "New item" : "New weapon", kind: itemKind, at, feature: "", tucked: true, found: "", abilities: [], pos: { x: 400, y: 800 } });
-    sel = `item:${id}`;
+    focus = "";
+    focusPos = {};
+    focusMoved = false;
+    overviewPacked = false;
+  } else if (kind === "npc" || kind === "threat" || kind === "item" || kind === "key" || kind === "gear") {
+    const at = contextLocation();
+    if (at) { addInside(at, kind); return; }
+    if (kind === "npc") {
+      const id = uniqueId(doc.npcs, "person");
+      doc.npcs.push({ id, name: "New person", personality: "", motivations: "", knowledge: [], relationships: [], pos: { x: 80, y: 80 } });
+      sel = `npc:${id}`;
+    } else if (kind === "threat") {
+      const id = uniqueId(doc.encounters, "threat");
+      doc.encounters.push({ id, name: "New threat", location: "", trigger: "", note: "", enemies: [{ name: "", hp: 4, ac: 10, damage: "1d4" }], pos: { x: 280, y: 80 } });
+      sel = `threat:${id}`;
+    } else {
+      const id = uniqueId(doc.items, kind === "gear" ? "gear" : "item");
+      doc.items.push({
+        id, name: kind === "gear" ? "New weapon" : "New item",
+        kind: kind === "gear" ? "weapon" : "clue",
+        at: "", feature: "", tucked: true, found: "", abilities: [], pos: { x: 80, y: 80 },
+      });
+      sel = `item:${id}`;
+    }
   } else if (kind === "fact") {
     const id = uniqueId(doc.facts, "secret");
     doc.facts.push({ id, kind: "gm_secret", text: "", known_by: [], pos: { x: 1280, y: 80 } });
@@ -704,11 +1582,6 @@ function addKind(kind) {
   } else if (kind === "aim") {
     doc.objectives.push({ name: "New aim", description: "", when: "start", pos: { x: 1520, y: 80 } });
     sel = `aim:${doc.objectives.length - 1}`;
-  } else if (kind === "threat") {
-    const id = uniqueId(doc.encounters, "threat");
-    const at = (doc.locations[0] && doc.locations[0].id) || "";
-    doc.encounters.push({ id, name: "New threat", location: at, trigger: "", note: "", enemies: [{ name: "", hp: 4, ac: 10, damage: "1d4" }], pos: { x: 1760, y: 80 } });
-    sel = `threat:${id}`;
   }
   paintAll();
 }
@@ -745,35 +1618,113 @@ function posOf(ref, createDoor) {
     const loc = locBy(a);
     const door = doorOf(loc, b, !!createDoor);
     if (door && door.pos) return door.pos;
-    return midpoint(loc, b);
+    return loc ? midpoint(loc, b) : null;
   }
   if (kind === "item") { const it = arr(doc.items).find((i) => i.id === a); return it && it.pos; }
   const obj = objOf(ref);
   return obj && obj.pos;
 }
+function livePos(ref) {
+  if (focus) {
+    if (!focusPos[ref]) ensureFocusPos();
+    if (focusPos[ref]) return focusPos[ref];
+  }
+  const [kind, a, b] = String(ref || "").split(":");
+  if (kind === "loc") return locBy(a) && locBy(a).pos;
+  if (kind === "door") {
+    const loc = locBy(a);
+    return loc ? doorSpot(loc, b) : null;
+  }
+  return posOf(ref, true);
+}
+function followDoors(loc) {
+  if (!loc) return;
+  seatDoors(loc, true);
+  arr(loc.exits).forEach((to) => {
+    const pos = doorSpots[spotKey(loc.id, to)];
+    const el = worldNode(`door:${loc.id}:${to}`);
+    if (el && pos) {
+      el.style.left = `${pos.x}px`;
+      el.style.top = `${pos.y}px`;
+    }
+  });
+}
+function selectRef(ref) {
+  sel = ref;
+  const owner = locationOf(sel);
+  document.querySelectorAll("#world .node").forEach((n) => {
+    n.classList.toggle("on", n.dataset.ref === sel);
+    n.classList.toggle("holds", !!owner && n.dataset.ref === `loc:${owner}` && n.dataset.ref !== sel);
+  });
+  document.querySelectorAll("#world .nest-row").forEach((n) => n.classList.toggle("on", n.dataset.ref === sel));
+  paintFolders();
+  paintInspector();
+}
+function armClick(ref, e) {
+  const now = performance.now();
+  const dbl = !!(clickArm && clickArm.ref === ref && (now - clickArm.t) < DBL_MS
+    && Math.hypot(e.clientX - clickArm.x, e.clientY - clickArm.y) < 14);
+  clickArm = dbl ? null : { ref, t: now, x: e.clientX, y: e.clientY };
+  return dbl;
+}
 
 $("board").addEventListener("pointerdown", (e) => {
+  if (e.target.closest("#focusbar")) return;
   const port = e.target.closest(".port");
   if (port) { linking = port.dataset.from; e.preventDefault(); e.stopPropagation(); return; }
+  const nest = e.target.closest(".nest-row");
+  if (nest) {
+    e.preventDefault();
+    const ref = nest.dataset.ref;
+    const dbl = armClick(ref, e);
+    selectRef(ref);
+    if (dbl) {
+      const locId = locationOf(ref);
+      if (locId) enterLocation(locId);
+    }
+    return;
+  }
   const node = e.target.closest(".node");
   if (node) {
-    sel = node.dataset.ref;
-    paintFolders();
-    paintInspector();
-    document.querySelectorAll(".node").forEach((n) => n.classList.toggle("on", n.dataset.ref === sel));
-    const pos = posOf(sel, true);
+    const ref = node.dataset.ref;
+    const dbl = armClick(ref, e);
+    selectRef(ref);
+    if (dbl) {
+      if (ref.startsWith("loc:")) enterLocation(ref.slice(4));
+      return;
+    }
+    const pos = livePos(ref);
+    if (!pos) return;
     const p = worldPoint(e);
-    drag = { ref: sel, ox: p.x - (pos?.x || 0), oy: p.y - (pos?.y || 0), node };
+    drag = { ref, ox: p.x - (pos.x || 0), oy: p.y - (pos.y || 0), node, x: e.clientX, y: e.clientY };
     node.setPointerCapture(e.pointerId);
     return;
   }
+  clickArm = null;
   panning = { x: e.clientX - pan.x, y: e.clientY - pan.y };
 });
 window.addEventListener("pointermove", (e) => {
   if (drag) {
     const p = worldPoint(e);
-    const pos = posOf(drag.ref);
-    if (pos) { pos.x = p.x - drag.ox; pos.y = p.y - drag.oy; drag.node.style.left = pos.x + "px"; drag.node.style.top = pos.y + "px"; drawWires(); }
+    const pos = livePos(drag.ref);
+    if (pos) {
+      pos.x = p.x - drag.ox;
+      pos.y = p.y - drag.oy;
+      drag.node.style.left = `${pos.x}px`;
+      drag.node.style.top = `${pos.y}px`;
+    }
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 5) {
+      clickArm = null;
+      if (focus) focusMoved = true;
+      else {
+        overviewMoved = true;
+        if (drag.ref.startsWith("door:")) {
+          const [, locId, to] = drag.ref.split(":");
+          doorPinned[spotKey(locId, to)] = true;
+        } else if (drag.ref.startsWith("loc:")) followDoors(locBy(drag.ref.slice(4)));
+      }
+    }
+    drawWires();
   } else if (panning) {
     pan.x = e.clientX - panning.x; pan.y = e.clientY - panning.y; applyPan();
   }
@@ -792,16 +1743,55 @@ window.addEventListener("pointerup", (e) => {
 });
 
 document.addEventListener("click", (e) => {
-  const ref = e.target.closest("[data-ref]");
-  if (ref && ref.closest("#folders")) {
-    sel = ref.dataset.ref;
-    const pos = posOf(sel);
-    if (pos) { pan.x = 280 - pos.x; pan.y = 80 - pos.y; applyPan(); }
+  const here = e.target.closest("[data-add-here]");
+  if (here && focus) { addInside(focus, here.dataset.addHere); return; }
+  const refEl = e.target.closest("[data-ref]");
+  if (refEl && refEl.closest("#folders")) {
+    const ref = refEl.dataset.ref;
+    const locId = locationOf(ref);
+    if (locId && !ref.startsWith("loc:")) {
+      sel = ref;
+      if (focus !== locId) enterLocation(locId);
+      else {
+        const pos = livePos(ref);
+        if (pos) { pan.x = 48 - pos.x; pan.y = 88 - pos.y; applyPan(); }
+        paintAll();
+      }
+      return;
+    }
+    if (focus && (!locId || (ref.startsWith("loc:") && focus !== ref.slice(4)))) {
+      focus = "";
+      focusPos = {};
+      focusMoved = false;
+    }
+    sel = ref;
+    if (ref.startsWith("loc:")) {
+      const pos = locBy(ref.slice(4)) && locBy(ref.slice(4)).pos;
+      if (pos) { pan.x = 36 - pos.x; pan.y = 28 - pos.y; applyPan(); }
+    }
     paintAll();
     return;
   }
   const add = e.target.closest("[data-add]");
-  if (add) addKind(add.dataset.add);
+  if (add && add.closest("#folders")) addKind(add.dataset.add);
+});
+$("back-overview").onclick = () => leaveLocation();
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !focus) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  leaveLocation();
+});
+window.addEventListener("resize", () => {
+  if (!doc) return;
+  if (focus && !focusMoved) {
+    focusPos = {};
+    focusNarrow = null;
+    paintCanvas();
+  } else if (!focus && !overviewMoved) {
+    overviewPacked = false;
+    paintCanvas();
+  }
 });
 
 async function check(dry) {
@@ -817,6 +1807,14 @@ async function check(dry) {
       for (const key of ["locations", "items", "npcs", "facts", "objectives", "encounters"]) {
         if (!Array.isArray(doc[key])) doc[key] = [];
       }
+      overviewPacked = false;
+      overviewMoved = false;
+      packedSig = "";
+      doorSpots = {};
+      doorPinned = {};
+      focusPos = {};
+      focusMoved = false;
+      focusNarrow = null;
     }
     $("status").textContent = !dry && data.ok ? "Saved. Start a new game to play it from the top." : (issues.length ? "Fix the errors before saving." : "");
     paintAll();
@@ -837,11 +1835,653 @@ function syncRuleset() {
 }
 
 const FACE_ATTRS = ["Brawn", "Finesse", "Vision", "Resolve"];
-const RULESET_NOTES = {
-  dicebound: "Solo. Two hands, a dice pool, and a 25-point split between HP and Sanity. Defence reactions spend leftover dice. The session plays the first sheet.",
-  coc7: "Solo or a team. Percentile characteristics and skills. Pack items can be used in combat. The first sheet is at the table; the others are ready investigators.",
-  "ember-lite": "A small d20 sheet. No dice pool and no hands.",
+const SIX = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+const BRP_CHARS = ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"];
+const FITD_ACTIONS = [
+  "Hunt", "Study", "Survey", "Tinker", "Finesse", "Prowl",
+  "Skirmish", "Wreck", "Attune", "Command", "Consort", "Sway",
+];
+const ORE_STATS = ["Body", "Coordination", "Sense", "Knowledge", "Command", "Charm"];
+const GUMSHOE_GENERAL = [
+  "Athletics", "Driving", "Health", "Preparedness", "Scuffling", "Shooting", "Stability",
+];
+const STORY_ATTRS = [
+  "Strength", "Dexterity", "Stamina", "Charisma", "Manipulation", "Appearance",
+  "Perception", "Intelligence", "Wits",
+];
+const AMBER_RANKS = ["Psyche", "Strength", "Endurance", "Warfare"];
+const GURPS_ATTRS = ["ST", "DX", "IQ", "HT"];
+/** Per-ruleset character sheet editor. Mirrors engine party YAML + book sheet chapters. */
+const SHEET_SPECS = {
+  dicebound: {
+    name: "Dicebound",
+    lead: "Solo. Two hands, a dice pool, and a 25-point HP/Sanity split at start. Defence reactions spend leftover dice.",
+    idHint: "pc",
+    vitals: [
+      { key: "hp", label: "HP", def: 15 },
+      { key: "sanity", label: "Sanity", def: 10 },
+      { key: "ac", label: "AC", def: 10 },
+    ],
+    dice: true,
+    defaults() {
+      return {
+        hp: 15, sanity: 10, ac: 10,
+        dice: [
+          { id: "iron", faces: ["blank", "blank", "blank", "blank", "blank", "blank"] },
+          { id: "glass", faces: ["blank", "blank", "blank", "blank", "blank", "blank"] },
+        ],
+      };
+    },
+  },
+  coc7: {
+    name: "Call of Cthulhu",
+    lead: "Full investigator sheet: identity, eight characteristics, derived scores, the standard skill list, weapons, backstory, gear, and cash.",
+    idHint: "investigator",
+    custom: "coc",
+    defaults() { return defaultCocInvestigator(); },
+  },
+  brp: {
+    name: "Basic Roleplaying",
+    lead: "Percentile characteristics and skills — the BRP procedure without CoC-specific chrome.",
+    idHint: "adventurer",
+    vitals: [
+      { key: "hp", label: "HP", def: 12 },
+      { key: "max_hp", label: "Max HP", def: 12 },
+      { key: "sanity", label: "POW / Sanity", def: 50 },
+      { key: "luck", label: "Luck", def: 50 },
+    ],
+    grids: [{ key: "characteristics", label: "Characteristics", fields: BRP_CHARS, def: 50 }],
+    maps: [{ key: "skills", label: "Skills (Name: %)" }],
+    defaults() {
+      return {
+        hp: 12, max_hp: 12, sanity: 50, luck: 50,
+        characteristics: Object.fromEntries(BRP_CHARS.map((k) => [k, 50])),
+        skills: {},
+      };
+    },
+  },
+  "ember-lite": {
+    name: "Ember-Lite",
+    lead: "A small d20 sheet: ability modifiers, AC, to-hit, and a damage die.",
+    idHint: "pc",
+    vitals: [
+      { key: "hp", label: "HP", def: 10 },
+      { key: "max_hp", label: "Max HP", def: 10 },
+      { key: "ac", label: "AC", def: 12 },
+      { key: "to_hit", label: "To hit", def: 2 },
+    ],
+    grids: [{ key: "abilities", label: "Ability modifiers", fields: ["STR", "DEX", "WIS", "INT", "CHA"], def: 0 }],
+    text: [{ key: "damage", label: "Damage die", placeholder: "1d6" }],
+    defaults() {
+      return {
+        hp: 10, max_hp: 10, ac: 12, to_hit: 2, damage: "1d6",
+        abilities: { STR: 1, DEX: 1, WIS: 0, INT: 0, CHA: 0 },
+      };
+    },
+  },
+  ore: {
+    name: "One-Roll Engine",
+    lead: "Stats and skills are dice pools (1–5). The pool is stat + skill, capped at ten.",
+    idHint: "pc",
+    vitals: [{ key: "hp", label: "Hit boxes (total)", def: 20 }],
+    grids: [{ key: "stats", label: "Stats (dice)", fields: ORE_STATS, def: 2 }],
+    maps: [{ key: "skills", label: "Skills (0–5 under a stat)" }],
+    defaults() {
+      return {
+        hp: 20,
+        stats: Object.fromEntries(ORE_STATS.map((k) => [k, 2])),
+        skills: { Fight: 2, Empathy: 1 },
+      };
+    },
+  },
+  fitd: {
+    name: "Forged in the Dark",
+    lead: "Action ratings 0–4. Stress, trauma, and harm lines. Attributes are derived from action rows.",
+    idHint: "scoundrel",
+    vitals: [
+      { key: "stress", label: "Stress", def: 0 },
+      { key: "max_stress", label: "Stress max", def: 9 },
+      { key: "trauma", label: "Trauma", def: 0 },
+      { key: "hp", label: "HP (optional)", def: 9 },
+    ],
+    grids: [{ key: "actions", label: "Actions (dots)", fields: FITD_ACTIONS, def: 0 }],
+    text: [{ key: "harm", label: "Harm (levelled lines)", placeholder: "2: Battered ribs" }],
+    lists: [{ key: "traits", label: "Special abilities / playbook advances" }],
+    defaults() {
+      return {
+        stress: 0, max_stress: 9, trauma: 0, hp: 9,
+        actions: Object.fromEntries(FITD_ACTIONS.map((k) => [k, 0])),
+        harm: "",
+        traits: [],
+      };
+    },
+  },
+  gumshoe: {
+    name: "Gumshoe",
+    lead: "Investigative ratings find clues; general pools spend then roll 1d6. Health and Stability sit with general abilities.",
+    idHint: "investigator",
+    vitals: [
+      { key: "hp", label: "Health", def: 6 },
+      { key: "sanity", label: "Stability", def: 6 },
+    ],
+    maps: [{ key: "investigative", label: "Investigative abilities (Name: points)" }],
+    grids: [{ key: "general", label: "General ability pools", fields: GUMSHOE_GENERAL, def: 4 }],
+    defaults() {
+      return {
+        hp: 6, sanity: 6,
+        investigative: { "Streetwise": 1, Occult: 1, Assess: 1 },
+        general: Object.fromEntries(GUMSHOE_GENERAL.map((k) => [k, 4])),
+      };
+    },
+  },
+  osr: {
+    name: "Old school",
+    lead: "Ability scores 3–18, class, level, saving throws, and optional thief percentages.",
+    idHint: "adventurer",
+    vitals: [
+      { key: "hp", label: "HP", def: 6 },
+      { key: "max_hp", label: "Max HP", def: 6 },
+      { key: "ac", label: "AC", def: 7 },
+      { key: "level", label: "Level", def: 1 },
+      { key: "to_hit", label: "Attack bonus", def: 0 },
+    ],
+    grids: [
+      { key: "abilities", label: "Abilities", fields: ["STR", "INT", "WIS", "DEX", "CON", "CHA"], def: 10 },
+      { key: "skills", label: "Saving throws (d20 target)", fields: ["Death", "Wands", "Paralysis", "Breath", "Spells"], def: 15 },
+    ],
+    text: [
+      { key: "background", label: "Class", placeholder: "Fighter" },
+      { key: "damage", label: "Damage", placeholder: "1d8" },
+    ],
+    maps: [{ key: "pools", label: "Thief skills % (optional)" }],
+    defaults() {
+      return {
+        hp: 6, max_hp: 6, ac: 7, level: 1, to_hit: 0, damage: "1d8",
+        background: "Fighter",
+        abilities: { STR: 12, INT: 10, WIS: 10, DEX: 11, CON: 12, CHA: 9 },
+        skills: { Death: 14, Wands: 15, Paralysis: 16, Breath: 17, Spells: 18 },
+        pools: {},
+      };
+    },
+  },
+  tiny: {
+    name: "TinyD6",
+    lead: "Heritage, traits, and weapon group. Hit points are the only number — tests succeed on 5–6.",
+    idHint: "hero",
+    vitals: [
+      { key: "hp", label: "HP", def: 6 },
+      { key: "max_hp", label: "Max HP", def: 6 },
+    ],
+    text: [
+      { key: "heritage", label: "Heritage", placeholder: "Human" },
+      { key: "weapon_group", label: "Weapon group", placeholder: "light melee" },
+    ],
+    lists: [{ key: "traits", label: "Traits (one per line)" }],
+    defaults() {
+      return {
+        hp: 6, max_hp: 6, heritage: "Human", weapon_group: "light melee",
+        traits: ["Tough", "Sneaky", "Educated"],
+      };
+    },
+  },
+  icrpg: {
+    name: "Index Card RPG",
+    lead: "Stat bonuses, effort dice, and hearts (HP). Loot cards carry most special moves.",
+    idHint: "hero",
+    vitals: [
+      { key: "hp", label: "HP (hearts × 10)", def: 10 },
+      { key: "max_hp", label: "Max HP", def: 10 },
+    ],
+    grids: [
+      { key: "stats", label: "Stats (bonus)", fields: SIX, def: 0 },
+      { key: "effort", label: "Effort die sides", fields: ["Basic", "Weapons", "Guns", "Magic", "Ultimate"], def: 4 },
+    ],
+    lists: [{ key: "loot", label: "Loot cards (one per line)" }],
+    defaults() {
+      return {
+        hp: 10, max_hp: 10,
+        stats: Object.fromEntries(SIX.map((k) => [k, 0])),
+        effort: { Basic: 4, Weapons: 6, Guns: 8, Magic: 10, Ultimate: 12 },
+        loot: [],
+      };
+    },
+  },
+  gurps: {
+    name: "GURPS",
+    lead: "Attributes around 10, secondary characteristics, and skills as effective levels for 3d6 rolls.",
+    idHint: "pc",
+    vitals: [
+      { key: "hp", label: "HP", def: 10 },
+      { key: "max_hp", label: "Max HP", def: 10 },
+      { key: "fp", label: "FP", def: 10 },
+    ],
+    grids: [
+      { key: "attributes", label: "Attributes", fields: GURPS_ATTRS, def: 10 },
+      { key: "stats", label: "Secondary", fields: ["Will", "Per", "Basic Speed", "Basic Move", "Dodge", "DR"], def: 10 },
+    ],
+    maps: [{ key: "skills", label: "Skills (Name: level)" }],
+    text: [{ key: "background", label: "Advantages / disadvantages", placeholder: "Combat Reflexes; Curious" }],
+    defaults() {
+      return {
+        hp: 10, max_hp: 10, fp: 10,
+        attributes: { ST: 10, DX: 11, IQ: 11, HT: 10 },
+        stats: { Will: 11, Per: 11, "Basic Speed": 5.25, "Basic Move": 5, Dodge: 8, DR: 0 },
+        skills: { Guns: 12, Stealth: 11 },
+        background: "",
+      };
+    },
+  },
+  d20: {
+    name: "d20 System",
+    lead: "Ability modifiers, saves, skill bonuses, BAB, AC, and class/level.",
+    idHint: "pc",
+    vitals: [
+      { key: "hp", label: "HP", def: 10 },
+      { key: "max_hp", label: "Max HP", def: 10 },
+      { key: "ac", label: "AC", def: 14 },
+      { key: "to_hit", label: "Base attack", def: 1 },
+      { key: "level", label: "Level", def: 1 },
+    ],
+    grids: [
+      { key: "abilities", label: "Ability modifiers", fields: SIX, def: 0 },
+      { key: "pools", label: "Saves", fields: ["Fortitude", "Reflex", "Will"], def: 0 },
+    ],
+    maps: [{ key: "skills", label: "Skills (Name: total bonus)" }],
+    text: [
+      { key: "background", label: "Class / feats", placeholder: "Fighter 1; Power Attack" },
+      { key: "damage", label: "Damage", placeholder: "1d8+1" },
+    ],
+    defaults() {
+      return {
+        hp: 10, max_hp: 10, ac: 14, to_hit: 1, level: 1, damage: "1d8+1",
+        abilities: Object.fromEntries(SIX.map((k) => [k, 0])),
+        pools: { Fortitude: 2, Reflex: 0, Will: 0 },
+        skills: {},
+        background: "",
+      };
+    },
+  },
+  fourth: {
+    name: "4th edition line",
+    lead: "Abilities, four defences, and power lists. Half-level is folded into the bonuses you enter.",
+    idHint: "hero",
+    vitals: [
+      { key: "hp", label: "HP", def: 24 },
+      { key: "max_hp", label: "Max HP", def: 24 },
+      { key: "level", label: "Level", def: 1 },
+      { key: "ac", label: "AC", def: 16 },
+    ],
+    grids: [
+      { key: "abilities", label: "Ability modifiers", fields: SIX, def: 0 },
+      { key: "stats", label: "Defences", fields: ["AC", "Fortitude", "Reflex", "Will"], def: 12 },
+    ],
+    maps: [{ key: "skills", label: "Skill / attack bonuses" }],
+    lists: [{ key: "traits", label: "Powers (at-will / encounter / daily)" }],
+    text: [{ key: "background", label: "Class / role", placeholder: "Fighter (defender)" }],
+    defaults() {
+      return {
+        hp: 24, max_hp: 24, level: 1, ac: 16,
+        abilities: Object.fromEntries(SIX.map((k) => [k, 0])),
+        stats: { AC: 16, Fortitude: 14, Reflex: 12, Will: 12 },
+        skills: { Athletics: 5, Endurance: 4 },
+        traits: ["Cleave (at-will)", "Passing Attack (encounter)"],
+        background: "Fighter (defender)",
+      };
+    },
+  },
+  fifth: {
+    name: "5th edition",
+    lead: "Ability scores or modifiers, proficiency, skills, AC, and class features.",
+    idHint: "pc",
+    vitals: [
+      { key: "hp", label: "HP", def: 10 },
+      { key: "max_hp", label: "Max HP", def: 10 },
+      { key: "ac", label: "AC", def: 14 },
+      { key: "to_hit", label: "Attack bonus", def: 4 },
+      { key: "level", label: "Level", def: 1 },
+    ],
+    grids: [{ key: "abilities", label: "Ability modifiers", fields: SIX, def: 0 }],
+    maps: [{ key: "skills", label: "Skills / saves (Name: total bonus)" }],
+    text: [
+      { key: "background", label: "Class / species / background", placeholder: "Fighter 1, human, soldier" },
+      { key: "damage", label: "Damage", placeholder: "1d8+2" },
+    ],
+    defaults() {
+      return {
+        hp: 10, max_hp: 10, ac: 14, to_hit: 4, level: 1, damage: "1d8+2",
+        abilities: { STR: 2, DEX: 1, CON: 2, INT: 0, WIS: 0, CHA: 0 },
+        skills: { Athletics: 4, Perception: 2 },
+        background: "Fighter 1",
+      };
+    },
+  },
+  fate: {
+    name: "Fate",
+    lead: "Aspects, a skill pyramid, stunts, and fate points. Stress boxes absorb shifts.",
+    idHint: "pc",
+    vitals: [
+      { key: "fate_points", label: "Fate points", def: 3 },
+      { key: "refresh", label: "Refresh", def: 3 },
+      { key: "hp", label: "Physical stress boxes", def: 2 },
+    ],
+    lists: [
+      { key: "aspects", label: "Aspects (high concept, trouble, …)" },
+      { key: "stunts", label: "Stunts" },
+    ],
+    maps: [
+      { key: "skills", label: "Skills pyramid (Name: +bonus) — e.g. Shoot: 4" },
+      { key: "consequences", label: "Consequences (mild/moderate/severe: aspect)" },
+    ],
+    defaults() {
+      return {
+        fate_points: 3, refresh: 3, hp: 2,
+        aspects: ["Seasoned Operative", "Trouble: Always in Over My Head"],
+        stunts: ["Because I am a sharpshooter, I get +2 to Shoot when aiming"],
+        skills: { Shoot: 4, Notice: 3, Will: 3, Athletics: 2, Fight: 2, Stealth: 2, Empathy: 1, Investigate: 1, Lore: 1, Rapport: 1 },
+        consequences: {},
+      };
+    },
+  },
+  contextbound: {
+    name: "Contextbound",
+    lead: "Fate reskin for The Lattice: Bindings (aspects), Hooks (stunts), Tokens (fate points).",
+    idHint: "agent",
+    vitals: [
+      { key: "fate_points", label: "Tokens", def: 3 },
+      { key: "refresh", label: "Refresh", def: 3 },
+      { key: "hp", label: "Stress boxes", def: 2 },
+    ],
+    lists: [
+      { key: "aspects", label: "Bindings (high concept, trouble, …)" },
+      { key: "stunts", label: "Hooks" },
+    ],
+    maps: [
+      { key: "skills", label: "Skills pyramid (Name: +bonus)" },
+      { key: "consequences", label: "Consequences (mild/moderate/severe: aspect)" },
+    ],
+    defaults() {
+      return {
+        fate_points: 3, refresh: 3, hp: 2,
+        aspects: ["Bound Operator", "Trouble: Drift Always Wins"],
+        stunts: ["Because I hold the Frame, I get +2 when Overwriting contested cells"],
+        skills: { Notice: 4, Will: 3, Investigate: 3, Rapport: 2, Stealth: 2, Lore: 2 },
+        consequences: {},
+      };
+    },
+  },
+  quorum: {
+    name: "Quorum",
+    lead: "Protocol agents: Role, Attention pool, and Ledger tags. Dice only on Retrieve.",
+    idHint: "agent",
+    vitals: [
+      { key: "fp", label: "Attention", def: 5 },
+      { key: "hp", label: "Stability", def: 5 },
+    ],
+    text: [
+      { key: "background", label: "Role / clearance", placeholder: "Archivist" },
+    ],
+    lists: [
+      { key: "traits", label: "Ledger tags / warrants" },
+    ],
+    defaults() {
+      return {
+        fp: 5, hp: 5,
+        background: "Archivist",
+        traits: ["cite", "retrieve"],
+      };
+    },
+  },
+  storyteller: {
+    name: "Storyteller",
+    lead: "Attributes and abilities as dots. Willpower and blood (or equivalent) sit beside Health.",
+    idHint: "pc",
+    vitals: [
+      { key: "hp", label: "Health levels", def: 7 },
+      { key: "max_hp", label: "Max health", def: 7 },
+      { key: "fp", label: "Willpower", def: 5 },
+      { key: "luck", label: "Blood / fuel", def: 10 },
+    ],
+    grids: [{ key: "attributes", label: "Attributes (dots)", fields: STORY_ATTRS, def: 2 }],
+    maps: [{ key: "skills", label: "Abilities (Name: dots)" }],
+    text: [{ key: "background", label: "Clan / tribe / notes" }],
+    defaults() {
+      return {
+        hp: 7, max_hp: 7, fp: 5, luck: 10,
+        attributes: Object.fromEntries(STORY_ATTRS.map((k) => [k, 2])),
+        skills: { Alertness: 2, Brawl: 1, Occult: 1 },
+        background: "",
+      };
+    },
+  },
+  amber: {
+    name: "Amber Diceless",
+    lead: "Four ranked attributes (lower number is better). Powers and Stuff are notes for the GM.",
+    idHint: "prince",
+    vitals: [
+      { key: "hp", label: "Endurance reserve (optional)", def: 1 },
+      { key: "stuff", label: "Stuff (+ good / − bad)", def: 0 },
+    ],
+    grids: [{ key: "ranks", label: "Ranks (1st is best)", fields: AMBER_RANKS, def: 5 }],
+    lists: [{ key: "powers", label: "Powers" }],
+    text: [{ key: "background", label: "Notes" }],
+    defaults() {
+      return {
+        hp: 1, stuff: 0,
+        ranks: { Psyche: 4, Strength: 6, Endurance: 3, Warfare: 2 },
+        powers: ["Pattern"],
+        background: "",
+      };
+    },
+  },
 };
+
+let profileCatalog = [];
+
+/** Standard CoC 7e investigator skills and their base percentages. */
+const COC_SKILL_BASES = {
+  "Accounting": 5, "Anthropology": 1, "Appraise": 5, "Archaeology": 1,
+  "Art/Craft": 5, "Charm": 15, "Climb": 20, "Credit Rating": 0,
+  "Cthulhu Mythos": 0, "Disguise": 5, "Dodge": 0, "Drive Auto": 20,
+  "Elec. Repair": 10, "Fast Talk": 5, "Fighting (Brawl)": 25,
+  "Firearms (Handgun)": 20, "Firearms (Rifle/Shotgun)": 25, "First Aid": 30,
+  "History": 5, "Intimidate": 15, "Jump": 20, "Language (Other)": 1,
+  "Language (Own)": 0, "Law": 5, "Library Use": 20, "Listen": 20,
+  "Locksmith": 1, "Mech. Repair": 10, "Medicine": 1, "Natural World": 10,
+  "Navigate": 10, "Occult": 5, "Op. Heavy Machinery": 1, "Persuade": 10,
+  "Pilot": 1, "Psychology": 10, "Psychoanalysis": 1, "Ride": 5,
+  "Science": 1, "Sleight of Hand": 10, "Spot Hidden": 25, "Stealth": 20,
+  "Survival": 10, "Swim": 20, "Throw": 20, "Track": 10,
+};
+const COC_BACKSTORY = [
+  ["personal", "Personal description"],
+  ["ideology", "Ideology / beliefs"],
+  ["people", "Significant people"],
+  ["locations", "Meaningful locations"],
+  ["possessions", "Treasured possessions"],
+  ["traits", "Traits"],
+  ["injuries", "Injuries & scars"],
+  ["phobias", "Phobias & manias"],
+  ["arcane", "Arcane tomes, spells & artifacts"],
+  ["encounters", "Encounters with strange entities"],
+];
+
+function cocDerived(ch) {
+  ch = ch || {};
+  const str = Number(ch.STR) || 0;
+  const con = Number(ch.CON) || 0;
+  const siz = Number(ch.SIZ) || 0;
+  const dex = Number(ch.DEX) || 0;
+  const pow = Number(ch.POW) || 0;
+  const edu = Number(ch.EDU) || 0;
+  const total = str + siz;
+  let db = "0", build = 0;
+  if (total <= 64) { db = "-2"; build = -2; }
+  else if (total <= 84) { db = "-1"; build = -1; }
+  else if (total <= 124) { db = "0"; build = 0; }
+  else if (total <= 164) { db = "1d4"; build = 1; }
+  else if (total <= 204) { db = "1d6"; build = 2; }
+  else if (total <= 284) { db = "2d6"; build = 3; }
+  else { db = "3d6"; build = 4; }
+  let mov = 8;
+  if (dex < siz && str < siz) mov = 7;
+  if (dex > siz && str > siz) mov = 9;
+  return {
+    hp: Math.floor((con + siz) / 10) || 0,
+    mp_max: pow, // 7e: Magic Points equal POW
+    san_start: pow,
+    dodge: Math.floor(dex / 2),
+    language_own: edu,
+    mov, build, db,
+  };
+}
+
+function defaultCocInvestigator() {
+  const characteristics = { STR: 50, CON: 50, SIZ: 50, DEX: 50, APP: 50, INT: 50, POW: 50, EDU: 60 };
+  const derived = cocDerived(characteristics);
+  const skills = {};
+  for (const [name, base] of Object.entries(COC_SKILL_BASES)) {
+    if (name === "Dodge") skills[name] = derived.dodge;
+    else if (name === "Language (Own)") skills[name] = derived.language_own;
+    else skills[name] = base;
+  }
+  return {
+    occupation: "", age: 30, sex: "", residence: "", birthplace: "",
+    hp: derived.hp, max_hp: derived.hp,
+    sanity: derived.san_start, max_sanity: 99,
+    luck: 50, magic_points: derived.mp_max, max_magic_points: derived.mp_max,
+    mov: derived.mov, build: derived.build, damage_bonus: derived.db,
+    characteristics, skills,
+    occupation_skills: [],
+    weapons: [{ name: "Unarmed", skill: "Fighting (Brawl)", damage: "1d3 + DB", range: "", attacks: "1", ammo: "", malf: "" }],
+    gear: [],
+    spending_level: "", cash: "", assets: "",
+    backstory: Object.fromEntries(COC_BACKSTORY.map(([k]) => [k, ""])),
+    background: "",
+  };
+}
+
+function sheetSpec(ruleset) {
+  return SHEET_SPECS[ruleset] || SHEET_SPECS["ember-lite"];
+}
+
+function cocInvestigatorFields(member) {
+  if (!member.characteristics) member.characteristics = {};
+  for (const k of BRP_CHARS) {
+    if (member.characteristics[k] == null) member.characteristics[k] = 50;
+  }
+  if (!member.skills || typeof member.skills !== "object") member.skills = {};
+  if (!Array.isArray(member.weapons)) member.weapons = [];
+  if (!member.backstory || typeof member.backstory !== "object") member.backstory = {};
+  if (!Array.isArray(member.gear)) {
+    member.gear = member.gear ? String(member.gear).split("\n").filter(Boolean) : [];
+  }
+  if (!Array.isArray(member.occupation_skills)) member.occupation_skills = [];
+
+  const ch = member.characteristics;
+  const derived = cocDerived(ch);
+  // Keep derived mirrors fresh for the scenario file.
+  if (member.mov == null) member.mov = derived.mov;
+  if (member.build == null) member.build = derived.build;
+  if (member.damage_bonus == null) member.damage_bonus = derived.db;
+  if (member.max_magic_points == null) member.max_magic_points = derived.mp_max;
+  if (member.magic_points == null) member.magic_points = derived.mp_max;
+
+  const identity = `
+    <div class="sheet-block"><h4>Investigator</h4>
+      <div class="row2">
+        <label>Occupation<input type="text" data-k="occupation" value="${esc(member.occupation || member.background || "")}"></label>
+        <label>Age<input type="number" data-k="age" value="${esc(member.age ?? "")}"></label>
+      </div>
+      <div class="row2">
+        <label>Sex / gender<input type="text" data-k="sex" value="${esc(member.sex || "")}"></label>
+        <label>Residence<input type="text" data-k="residence" value="${esc(member.residence || "")}"></label>
+      </div>
+      <label>Birthplace<input type="text" data-k="birthplace" value="${esc(member.birthplace || "")}"></label>
+    </div>`;
+
+  const chars = `<div class="sheet-block"><h4>Characteristics</h4>
+    <div class="attr-grid">${BRP_CHARS.map((name) =>
+      `<label>${esc(name)}<input type="number" min="0" max="100" data-grid="characteristics" data-gkey="${esc(name)}" data-coc-char="1" value="${esc(ch[name] ?? 50)}"></label>`
+    ).join("")}</div>
+    <div class="coc-derived" data-coc-derived>
+      <div class="d"><span>Hit points</span><b data-d="hp">${derived.hp}</b></div>
+      <div class="d"><span>Magic points</span><b data-d="mp">${derived.mp_max}</b></div>
+      <div class="d"><span>Sanity start</span><b data-d="san">${derived.san_start}</b></div>
+      <div class="d"><span>Move</span><b data-d="mov">${derived.mov}</b></div>
+      <div class="d"><span>Build</span><b data-d="build">${derived.build}</b></div>
+      <div class="d"><span>Damage bonus</span><b data-d="db">${esc(derived.db)}</b></div>
+      <div class="d"><span>Dodge half DEX</span><b data-d="dodge">${derived.dodge}</b></div>
+    </div>
+    <div class="row2">
+      ${numField("Current HP", member.hp ?? derived.hp, "hp")}
+      ${numField("Max HP", member.max_hp ?? derived.hp, "max_hp")}
+      ${numField("Sanity", member.sanity ?? derived.san_start, "sanity")}
+      ${numField("Max Sanity", member.max_sanity ?? 99, "max_sanity")}
+    </div>
+    <div class="row2">
+      ${numField("Luck", member.luck ?? 50, "luck")}
+      ${numField("Magic points", member.magic_points ?? derived.mp_max, "magic_points")}
+      ${numField("Max MP", member.max_magic_points ?? derived.mp_max, "max_magic_points")}
+      ${numField("MOV", member.mov ?? derived.mov, "mov")}
+    </div>
+  </div>`;
+
+  const occ = new Set(member.occupation_skills || []);
+  const skillNames = Object.keys(COC_SKILL_BASES);
+  // Seed any missing standard skill so a save writes the full list.
+  for (const name of skillNames) {
+    if (member.skills[name] != null) continue;
+    if (name === "Dodge") member.skills[name] = derived.dodge;
+    else if (name === "Language (Own)") member.skills[name] = derived.language_own;
+    else member.skills[name] = COC_SKILL_BASES[name];
+  }
+  const extras = Object.keys(member.skills).filter((n) => !Object.prototype.hasOwnProperty.call(COC_SKILL_BASES, n));
+  const skillCells = skillNames.map((name) => {
+    const val = member.skills[name];
+    return `<label><span><input type="checkbox" data-occ-skill="${esc(name)}" ${occ.has(name) ? "checked" : ""}> ${esc(name)}</span>
+      <input type="number" min="0" max="100" data-skill="${esc(name)}" value="${esc(val)}"></label>`;
+  }).join("");
+  const skillsBlock = `<div class="sheet-block"><h4>Skills</h4>
+    <p class="lead" style="margin-top:0">Tick occupational skills. Values are percentages. Dodge and Language (Own) follow DEX/EDU until you override them.</p>
+    <div class="coc-skills">${skillCells}</div>
+    <label>Additional skills (Name: %)<textarea class="json" data-map="skills_extra">${esc(mapLines(
+      Object.fromEntries(extras.map((n) => [n, member.skills[n]]))
+    ))}</textarea></label>
+  </div>`;
+
+  const weapons = (member.weapons.length ? member.weapons : [{ name: "", skill: "", damage: "", range: "", attacks: "1", ammo: "", malf: "" }]);
+  member.weapons = weapons;
+  const weaponRows = weapons.map((w, i) => `
+    <div class="weapon-row" data-weapon="${i}">
+      <label>Weapon<input type="text" data-w="name" value="${esc(w.name || "")}"></label>
+      <label>Skill<input type="text" data-w="skill" value="${esc(w.skill || "")}" placeholder="Fighting (Brawl)"></label>
+      <label>Damage<input type="text" data-w="damage" value="${esc(w.damage || "")}" placeholder="1d3 + DB"></label>
+      <label>Range<input type="text" data-w="range" value="${esc(w.range || "")}"></label>
+      <label>Attacks<input type="text" data-w="attacks" value="${esc(w.attacks ?? "1")}"></label>
+      <label>Ammo<input type="text" data-w="ammo" value="${esc(w.ammo || "")}"></label>
+      <button type="button" class="tiny" data-drop-weapon="${i}">Remove</button>
+    </div>`).join("");
+  const weaponsBlock = `<div class="sheet-block"><h4>Weapons</h4>
+    <div class="coc-weapons" data-weapons>${weaponRows}</div>
+    <div class="tools"><button type="button" data-add-weapon="1">Add weapon</button></div>
+  </div>`;
+
+  const backstory = COC_BACKSTORY.map(([key, label]) =>
+    `<label>${esc(label)}<textarea data-backstory="${esc(key)}">${esc((member.backstory || {})[key] || "")}</textarea></label>`
+  ).join("");
+  const storyBlock = `<div class="sheet-block"><h4>Backstory</h4>${backstory}</div>`;
+
+  const gearBlock = `<div class="sheet-block"><h4>Gear &amp; possessions</h4>
+    <label>Gear (one item per line)<textarea data-list="gear">${esc(listLines(member.gear))}</textarea></label>
+    <div class="row2">
+      <label>Spending level<input type="text" data-k="spending_level" value="${esc(member.spending_level || "")}" placeholder="Average"></label>
+      <label>Cash<input type="text" data-k="cash" value="${esc(member.cash || "")}"></label>
+    </div>
+    <label>Assets<input type="text" data-k="assets" value="${esc(member.assets || "")}"></label>
+  </div>`;
+
+  return identity + chars + skillsBlock + weaponsBlock + storyBlock + gearBlock;
+}
 function markSection() {
   document.querySelectorAll("[data-section]").forEach((el) => {
     el.classList.toggle("on", el.dataset.section === section);
@@ -850,6 +2490,10 @@ function markSection() {
 function setSection(name) {
   section = name;
   sel = "";
+  focus = "";
+  focusPos = {};
+  focusMoved = false;
+  focusNarrow = null;
   markSection();
   if (name === "sheets") showPage("characters");
   else if (page !== "scenario") showPage("scenario");
@@ -905,10 +2549,119 @@ function numField(label, value, on) {
   return `<label>${esc(label)}<input type="number" value="${esc(value ?? "")}" data-field="${esc(on)}"></label>`;
 }
 
+function rulesetOptionsHtml(selected) {
+  const ids = Object.keys(SHEET_SPECS);
+  const fromApi = (profileCatalog || [])
+    .filter((p) => p && p.engine && p.id)
+    .map((p) => p.id);
+  const all = Array.from(new Set([...ids, ...fromApi])).sort();
+  return all.map((id) => {
+    const spec = SHEET_SPECS[id];
+    const api = (profileCatalog || []).find((p) => p.id === id);
+    const label = (spec && spec.name) || (api && api.name) || id;
+    return `<option value="${esc(id)}" ${selected === id ? "selected" : ""}>${esc(label)}</option>`;
+  }).join("");
+}
+
+function listLines(arr) {
+  return (Array.isArray(arr) ? arr : []).join("\n");
+}
+function linesToList(text) {
+  return String(text || "").split("\n").map((s) => s.trim()).filter(Boolean);
+}
+function gridEditor(block, member) {
+  const src = member[block.key] || {};
+  const cells = block.fields.map((name) => {
+    const val = src[name] ?? block.def ?? 0;
+    return `<label>${esc(name)}<input type="number" data-grid="${esc(block.key)}" data-gkey="${esc(name)}" value="${esc(val)}"></label>`;
+  }).join("");
+  return `<div class="sheet-block"><h4>${esc(block.label)}</h4><div class="attr-grid">${cells}</div></div>`;
+}
+function memberSheetFields(spec, member) {
+  if (spec.custom === "coc") return cocInvestigatorFields(member);
+  let html = "";
+  const vitals = (spec.vitals || []).map((v) => numField(v.label, member[v.key] ?? v.def, v.key)).join("");
+  if (vitals) html += `<div class="row2">${vitals}</div>`;
+  for (const g of spec.grids || []) html += gridEditor(g, member);
+  for (const m of spec.maps || []) {
+    html += `<div class="sheet-block"><label>${esc(m.label)}<textarea class="json" data-map="${esc(m.key)}">${esc(mapLines(member[m.key]))}</textarea></label></div>`;
+  }
+  for (const t of spec.text || []) {
+    const isLong = t.key === "background" || t.key === "harm";
+    if (isLong) {
+      html += `<div class="sheet-block"><label>${esc(t.label)}<textarea data-k="${esc(t.key)}" placeholder="${esc(t.placeholder || "")}">${esc(member[t.key] || "")}</textarea></label></div>`;
+    } else {
+      html += `<div class="sheet-block"><label>${esc(t.label)}<input type="text" data-k="${esc(t.key)}" value="${esc(member[t.key] || "")}" placeholder="${esc(t.placeholder || "")}"></label></div>`;
+    }
+  }
+  for (const l of spec.lists || []) {
+    html += `<div class="sheet-block"><label>${esc(l.label)}<textarea data-list="${esc(l.key)}" placeholder="One per line">${esc(listLines(member[l.key]))}</textarea></label></div>`;
+  }
+  if (spec.dice) html += diceEditor(member);
+  return html;
+}
+
+function syncCocDerived(card, member) {
+  const derived = cocDerived(member.characteristics || {});
+  member.mov = derived.mov;
+  member.build = derived.build;
+  member.damage_bonus = derived.db;
+  member.max_magic_points = derived.mp_max;
+  const box = card.querySelector("[data-coc-derived]");
+  if (box) {
+    const set = (key, val) => {
+      const el = box.querySelector(`[data-d="${key}"]`);
+      if (el) el.textContent = String(val);
+    };
+    set("hp", derived.hp);
+    set("mp", derived.mp_max);
+    set("san", derived.san_start);
+    set("mov", derived.mov);
+    set("build", derived.build);
+    set("db", derived.db);
+    set("dodge", derived.dodge);
+  }
+  // Refresh Dodge / Language (Own) inputs when still at auto values.
+  const dodgeEl = card.querySelector('input[data-skill="Dodge"]');
+  if (dodgeEl && !dodgeEl.dataset.touched) {
+    dodgeEl.value = String(derived.dodge);
+    if (!member.skills) member.skills = {};
+    member.skills.Dodge = derived.dodge;
+  }
+  const ownEl = card.querySelector('input[data-skill="Language (Own)"]');
+  if (ownEl && !ownEl.dataset.touched) {
+    ownEl.value = String(derived.language_own);
+    if (!member.skills) member.skills = {};
+    member.skills["Language (Own)"] = derived.language_own;
+  }
+  const movField = card.querySelector('input[data-field="mov"]');
+  if (movField) movField.value = String(derived.mov);
+}
+
+function helpCardsHtml(profile) {
+  const help = (profile && profile.help) || {};
+  const play = help.play || [];
+  const run = help.run || [];
+  if (!play.length && !run.length) {
+    return `<p class="lead">Open the rules book for How to play / How to run once this ruleset is saved.</p>`;
+  }
+  const block = (title, rows) => {
+    if (!rows.length) return "";
+    return `<div class="form-card"><h3>${esc(title)}</h3>${rows.map((e) =>
+      `<details><summary>${esc(e.title || "Help")}</summary><p>${esc(e.text || "")}</p></details>`
+    ).join("")}</div>`;
+  };
+  return `${block("How to play", play)}${block("How to run", run)}`
+    + `<p class="lead"><a href="/rules">Edit full play/run chapters in the rules book</a></p>`;
+}
+
 function paintRuleset() {
   if (!doc) return;
   if (!Array.isArray(doc.reactions)) doc.reactions = [];
-  const notes = RULESET_NOTES[doc.ruleset] || "This ruleset uses the fields on the character and scenario pages.";
+  const spec = sheetSpec(doc.ruleset);
+  const notes = spec.lead || "This ruleset uses the fields on the character and scenario pages.";
+  const showReactions = (doc.ruleset || "") === "dicebound";
+  const profile = (profileCatalog || []).find((p) => p.id === (doc.ruleset || "")) || null;
   const cards = doc.reactions.map((r, i) => {
     const cost = Object.entries(r.cost || {}).map(([k, v]) => `${k} ${v}`).join(", ");
     return `<div class="form-card" data-reaction="${i}">
@@ -924,30 +2677,42 @@ function paintRuleset() {
       <label>Text<textarea data-r="text">${esc(r.text || "")}</textarea></label>
     </div>`;
   }).join("");
+  const rulesVoice = (profile && profile.voice) || "";
   $("page-ruleset").innerHTML = `
     <h2>Ruleset</h2>
     <p class="lead">${esc(notes)}</p>
     <div class="form-card">
       <label>Ruleset
-        <select id="ruleset">
-          <option value="dicebound">Dicebound</option>
-          <option value="ember-lite">Ember-Lite</option>
-          <option value="coc7">Call of Cthulhu</option>
-        </select>
+        <select id="ruleset">${rulesetOptionsHtml(doc.ruleset || "dicebound")}</select>
       </label>
     </div>
-    <div class="tools"><button type="button" id="add-reaction">Add reaction</button></div>
-    ${cards}`;
+    <div class="form-card">
+      <h3>Narration voice</h3>
+      <p class="lead">Ruleset default (edit in Rules). Scenario overwrite wins when filled.</p>
+      <label>Ruleset default<textarea id="rules-voice-view" readonly rows="3">${esc(rulesVoice)}</textarea></label>
+      <label>Scenario overwrite<textarea id="scenario-voice" rows="4" placeholder="Leave blank to use the ruleset voice">${esc(doc.voice || "")}</textarea></label>
+    </div>
+    <h2>Play &amp; run help</h2>
+    ${helpCardsHtml(profile)}
+    ${showReactions ? `<div class="tools"><button type="button" id="add-reaction">Add reaction</button></div>${cards}` : `<p class="lead">Defence reactions belong to Dicebound. Other rulesets resolve defence in play.</p>`}`;
   syncRuleset();
   $("ruleset").onchange = () => {
     doc.ruleset = $("ruleset").value;
     paintRuleset();
+    if (page === "characters") paintCharacters();
   };
-  $("add-reaction").onclick = () => {
-    doc.reactions.push({ id: uniqueId(doc.reactions, "reaction"), name: "New reaction",
-      cost: { Brawn: 1 }, defence: 2, text: "" });
-    paintRuleset();
-  };
+  const voiceBox = $("scenario-voice");
+  if (voiceBox) {
+    voiceBox.oninput = () => { doc.voice = voiceBox.value; };
+  }
+  const addReaction = $("add-reaction");
+  if (addReaction) {
+    addReaction.onclick = () => {
+      doc.reactions.push({ id: uniqueId(doc.reactions, "reaction"), name: "New reaction",
+        cost: { Brawn: 1 }, defence: 2, text: "" });
+      paintRuleset();
+    };
+  }
   $("page-ruleset").querySelectorAll("[data-drop-reaction]").forEach((btn) => {
     btn.onclick = () => {
       doc.reactions.splice(Number(btn.dataset.dropReaction), 1);
@@ -981,15 +2746,8 @@ function paintCharacters() {
   if (!doc) return;
   if (!Array.isArray(doc.party)) doc.party = [];
   const ruleset = doc.ruleset || "dicebound";
-  const dicebound = ruleset === "dicebound";
-  const percentile = ruleset === "coc7";
+  const spec = sheetSpec(ruleset);
   const cards = doc.party.map((member, i) => {
-    let extra = "";
-    if (dicebound) extra = diceEditor(member);
-    if (percentile) {
-      extra = `<label>Characteristics<textarea class="json" data-map="characteristics">${esc(mapLines(member.characteristics))}</textarea></label>
-        <label>Skills<textarea class="json" data-map="skills">${esc(mapLines(member.skills))}</textarea></label>`;
-    }
     const drop = doc.party.length > 1
       ? `<button type="button" class="tiny" data-drop-member="${i}">Remove</button>` : "";
     return `<div class="form-card" data-member="${i}">
@@ -998,42 +2756,21 @@ function paintCharacters() {
         <label>Id<input type="text" data-k="id" value="${esc(member.id || "")}"></label>
         <label>Name<input type="text" data-k="name" value="${esc(member.name || "")}"></label>
       </div>
-      <div class="row2">
-        ${numField("HP", member.hp, "hp")}
-        ${numField("Sanity", member.sanity, "sanity")}
-        ${percentile ? numField("Max HP", member.max_hp, "max_hp") : ""}
-        ${percentile ? numField("Luck", member.luck, "luck") : ""}
-        ${dicebound ? numField("AC", member.ac, "ac") : ""}
-      </div>
-      ${extra}
+      ${portraitField(member.portrait, "member")}
+      ${memberSheetFields(spec, member)}
     </div>`;
   }).join("");
-  const lead = dicebound
-    ? "Nightmare is solo. The session plays the first sheet, and that sheet splits HP and Sanity when the game starts."
-    : (percentile
-      ? "Call of Cthulhu can be one investigator or a team. The first sheet is the one at the table."
-      : "These are the default sheets a new game starts from.");
   $("page-characters").innerHTML = `
-    <h2>Default characters</h2>
-    <p class="lead">${esc(lead)}</p>
+    <h2>Default characters — ${esc(spec.name || ruleset)}</h2>
+    <p class="lead">${esc(spec.lead || "These are the default sheets a new game starts from.")}</p>
     <div class="tools"><button type="button" id="add-member">Add sheet</button></div>
     ${cards || `<p class="lead">No default character yet.</p>`}`;
   $("add-member").onclick = () => {
-    const id = uniqueId(doc.party, percentile ? "investigator" : "pc");
-    const row = { id, name: "New character", hp: 10, sanity: percentile ? 60 : 10 };
-    if (dicebound) {
-      row.ac = 10;
-      row.dice = [
-        { id: "iron", faces: ["blank", "blank", "blank", "blank", "blank", "blank"] },
-        { id: "glass", faces: ["blank", "blank", "blank", "blank", "blank", "blank"] },
-      ];
-    }
-    if (percentile) {
-      row.max_hp = 10;
-      row.luck = 50;
-      row.characteristics = { STR: 50, CON: 50, DEX: 50, INT: 50, POW: 50, APP: 50, EDU: 50 };
-      row.skills = {};
-    }
+    const base = typeof spec.defaults === "function" ? spec.defaults() : {};
+    const row = Object.assign(
+      { id: uniqueId(doc.party, spec.idHint || "pc"), name: "New character" },
+      base,
+    );
     doc.party.push(row);
     paintCharacters();
   };
@@ -1045,22 +2782,97 @@ function paintCharacters() {
   });
   $("page-characters").querySelectorAll("[data-member]").forEach((card) => {
     const member = doc.party[Number(card.dataset.member)];
+    const bind = (el, write) => { el.oninput = write; el.onchange = write; };
+    card.querySelectorAll("[data-portrait-host]").forEach((host) => {
+      wirePortraitField(host, member, () => paintCharacters());
+    });
     card.querySelectorAll("[data-k]").forEach((el) => {
-      const write = () => {
+      bind(el, () => {
         const key = el.dataset.k;
         if (el.type === "number") member[key] = el.value === "" ? null : Number(el.value);
         else member[key] = el.value;
-      };
-      el.oninput = write;
-      el.onchange = write;
+        if (key === "occupation") member.background = el.value;
+      });
+    });
+    card.querySelectorAll("[data-field]").forEach((el) => {
+      bind(el, () => {
+        member[el.dataset.field] = el.value === "" ? null : Number(el.value);
+      });
     });
     card.querySelectorAll("[data-map]").forEach((el) => {
-      const write = () => { member[el.dataset.map] = linesToMap(el.value); };
-      el.oninput = write;
-      el.onchange = write;
+      bind(el, () => {
+        if (el.dataset.map === "skills_extra") {
+          if (!member.skills) member.skills = {};
+          // Drop previous extras, keep standard + typed extras.
+          for (const name of Object.keys(member.skills)) {
+            if (!COC_SKILL_BASES.hasOwnProperty(name)) delete member.skills[name];
+          }
+          Object.assign(member.skills, linesToMap(el.value));
+          return;
+        }
+        member[el.dataset.map] = linesToMap(el.value);
+      });
     });
+    card.querySelectorAll("[data-list]").forEach((el) => {
+      bind(el, () => { member[el.dataset.list] = linesToList(el.value); });
+    });
+    card.querySelectorAll("[data-grid]").forEach((el) => {
+      bind(el, () => {
+        const mapKey = el.dataset.grid;
+        if (!member[mapKey] || typeof member[mapKey] !== "object") member[mapKey] = {};
+        member[mapKey][el.dataset.gkey] = el.value === "" ? 0 : Number(el.value);
+        if (el.dataset.cocChar) syncCocDerived(card, member);
+      });
+    });
+    card.querySelectorAll("[data-skill]").forEach((el) => {
+      bind(el, () => {
+        el.dataset.touched = "1";
+        if (!member.skills) member.skills = {};
+        member.skills[el.dataset.skill] = el.value === "" ? 0 : Number(el.value);
+      });
+    });
+    card.querySelectorAll("[data-occ-skill]").forEach((el) => {
+      bind(el, () => {
+        const name = el.dataset.occSkill;
+        const set = new Set(member.occupation_skills || []);
+        if (el.checked) set.add(name); else set.delete(name);
+        member.occupation_skills = Array.from(set);
+      });
+    });
+    card.querySelectorAll("[data-backstory]").forEach((el) => {
+      bind(el, () => {
+        if (!member.backstory || typeof member.backstory !== "object") member.backstory = {};
+        member.backstory[el.dataset.backstory] = el.value;
+      });
+    });
+    card.querySelectorAll("[data-weapon]").forEach((row) => {
+      const index = Number(row.dataset.weapon);
+      row.querySelectorAll("[data-w]").forEach((el) => {
+        bind(el, () => {
+          if (!Array.isArray(member.weapons)) member.weapons = [];
+          if (!member.weapons[index]) member.weapons[index] = {};
+          member.weapons[index][el.dataset.w] = el.value;
+        });
+      });
+    });
+    card.querySelectorAll("[data-drop-weapon]").forEach((btn) => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.dropWeapon);
+        if (!Array.isArray(member.weapons)) return;
+        member.weapons.splice(i, 1);
+        paintCharacters();
+      };
+    });
+    const addW = card.querySelector("[data-add-weapon]");
+    if (addW) {
+      addW.onclick = () => {
+        if (!Array.isArray(member.weapons)) member.weapons = [];
+        member.weapons.push({ name: "", skill: "", damage: "", range: "", attacks: "1", ammo: "", malf: "" });
+        paintCharacters();
+      };
+    }
     card.querySelectorAll("[data-die]").forEach((el) => {
-      const write = () => {
+      bind(el, () => {
         const die = (member.dice || [])[Number(el.dataset.die)];
         if (!die) return;
         if (!Array.isArray(die.faces)) die.faces = [];
@@ -1072,9 +2884,7 @@ function paintCharacters() {
         const pts = Math.max(1, Math.min(3, Number(ptsEl && ptsEl.value) || 1));
         die.faces[index] = attr ? { [attr]: pts } : "blank";
         if (ptsEl) ptsEl.disabled = !attr;
-      };
-      el.oninput = write;
-      el.onchange = write;
+      });
     });
   });
 }
@@ -1100,6 +2910,19 @@ function diceEditor(member) {
   }).join("");
 }
 
+api("/api/audio").then((data) => {
+  audioLibrary = Array.isArray(data.files) ? data.files : [];
+  if (sel) paintInspector();
+}).catch(() => {});
+api("/api/portraits").then((data) => {
+  portraitLibrary = Array.isArray(data.files) ? data.files : [];
+  if (sel) paintInspector();
+  if ($("page-characters") && !$("page-characters").hidden) paintCharacters();
+}).catch(() => {});
+api("/api/rulesets").then((data) => {
+  profileCatalog = Array.isArray(data.profiles) ? data.profiles : [];
+  if (doc && page === "ruleset") paintRuleset();
+}).catch(() => {});
 api("/api/scenario").then((data) => {
   doc = data.document;
   syncRuleset();

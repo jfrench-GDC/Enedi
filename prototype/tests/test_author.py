@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from dmcore.author import check_document, read_document, save_document
+from ._util import copy_scenario
 
 
 DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
@@ -13,8 +14,7 @@ DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dic
 class TestAuthor(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.path = os.path.join(self.tmp, "dock.yaml")
-        shutil.copyfile(DOCK, self.path)
+        self.path = copy_scenario(DOCK, self.tmp, "dock.yaml")
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -48,6 +48,22 @@ class TestAuthor(unittest.TestCase):
         checked = check_document(doc)
         self.assertTrue(checked["ok"], checked["issues"])
         self.assertTrue(any("in the open" in w for w in checked["warnings"]), checked["warnings"])
+
+    def test_a_place_keeps_its_ambience_and_music(self):
+        from dmcore.scenario import load_scenario
+        doc = read_document(self.path)
+        dock = next(l for l in doc["locations"] if l["id"] == "the-dock")
+        dock["ambience"] = "slipway-fog.ogg"
+        dock["music"] = "requiem.ogg"
+        saved = save_document(self.path, doc)
+        self.assertTrue(saved["ok"], saved.get("issues"))
+        again = read_document(self.path)
+        dock = next(l for l in again["locations"] if l["id"] == "the-dock")
+        self.assertEqual(dock["ambience"], "slipway-fog.ogg")
+        self.assertEqual(dock["music"], "requiem.ogg")
+        loc = load_scenario(self.path).location("the-dock")
+        self.assertEqual(loc.ambience, "slipway-fog.ogg")
+        self.assertEqual(loc.music, "requiem.ogg")
 
     def test_a_door_and_a_pool_round_trip_without_becoming_rules(self):
         doc = read_document(self.path)
@@ -95,6 +111,34 @@ class TestAuthor(unittest.TestCase):
         self.assertIn("the-nowhere", warnings)
         self.assertIn("nobody", warnings)
         self.assertIn("no-such-secret", warnings)
+
+    def test_a_page_keeps_what_it_says(self):
+        doc = read_document(self.path)
+        letter = next(i for i in doc["items"] if i["id"] == "jamersons-letter")
+        chart = next(i for i in doc["items"] if i["id"] == "harbour-chart")
+        self.assertIn("Minster-on-Sea", letter["text"])
+        self.assertIn("missing", letter["journal"])
+        self.assertEqual(
+            chart["discovers"],
+            ["the-causeway", "the-town-square", "the-side-street",
+             "the-fish-market", "the-inn", "the-warehouse", "the-garden"])
+        self.assertIn("side street", chart["journal"].lower())
+        self.assertIn("inn", chart["text"].lower())
+        self.assertIn("warehouse", chart["text"].lower())
+        self.assertIn("fish market", chart["text"].lower())
+        letter["text"] = letter["text"] + " A postscript."
+        saved = save_document(self.path, doc)
+        self.assertTrue(saved["ok"], saved.get("issues"))
+        again = read_document(self.path)
+        letter = next(i for i in again["items"] if i["id"] == "jamersons-letter")
+        chart = next(i for i in again["items"] if i["id"] == "harbour-chart")
+        self.assertIn("postscript", letter["text"])
+        self.assertIn("missing", letter["journal"])
+        self.assertEqual(
+            chart["discovers"],
+            ["the-causeway", "the-town-square", "the-side-street",
+             "the-fish-market", "the-inn", "the-warehouse", "the-garden"])
+        self.assertEqual(chart["kind"], "document")
 
     def test_a_duplicate_place_id_is_called_out(self):
         doc = read_document(self.path)

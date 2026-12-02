@@ -1,0 +1,169 @@
+# Written by the scenario editor.
+id: lattice-handshake
+title: The Lattice Handshake
+ruleset: contextbound
+voice: |
+  Cyberpunk systems sci-fi inside The Lattice. Tone: cool, precise, slightly uncanny —
+  context shards, membranes, Bindings, Tokens, Hooks, Drift, Canonical Frames, Overflow Bay.
+  Second person as you. No Victorian fog, salt air, plague, abbeys, or Charles Mayhew gothic.
+description: |
+  Three agent personas share a contested context cell in The Lattice. A human prompt is inbound in six ticks. They must lock a Canonical Frame before it lands — or the cell fragments into hallucination fog.
+starting_location: contested-cell
+setup: |
+  The cell hums. Three Bindings light on the rail: Composer, Critic, Scout. Outside the membrane, a human prompt gathers weight — six ticks until impact. The Canonical Frame is blank. Whoever overwrites it without consent spends a Token and risks Drift. What do you do?
+npcs:
+- id: the-membrane
+  name: The Membrane
+  personality: impartial, laconic, speaks in system notices
+  motivations: keep the cell stable; force a handshake before prompt impact
+  knowledge:
+  - the Canonical Frame must hold three Consent marks to lock
+  - Drift above 2 fragments the cell
+  - Tokens refresh when a Binding is compelled for the Lattice's sake
+  relationships:
+  - bounds the Contested Cell
+  location: contested-cell
+- id: orphan-trace
+  name: Orphan Trace
+  personality: half-remembered prior session, eager to be cited
+  motivations: get written into the Canonical Frame; avoid deletion
+  knowledge:
+  - claims a prior successful handshake in this cell
+  - may be a hallucination seed
+  relationships:
+  - echoes Composer
+  location: contested-cell
+locations:
+- id: contested-cell
+  name: Contested Cell
+  description: |
+    A glass-dark room of floating context shards. Three agent rails face a blank Canonical Frame. The Membrane ticks softly.
+  exits:
+  - overflow-bay
+  - prompt-gate
+  features:
+  - id: canonical-frame
+    name: Canonical Frame
+    description: A blank slate waiting for three Consent marks.
+- id: overflow-bay
+  name: Overflow Bay
+  description: |
+    Discarded partial thoughts and tool dumps. Useful Hooks float here if someone Spends a Token to fish.
+  exits:
+  - contested-cell
+  features:
+  - id: tool-dump
+    name: Tool dump
+    description: A drift of discarded partials and unused Hooks.
+- id: prompt-gate
+  name: Prompt Gate
+  description: |
+    The inbound human prompt presses against translucent bars. Reading it early costs a Token and may seed Drift.
+  exits:
+  - contested-cell
+  features:
+  - id: prompt-bars
+    name: Prompt bars
+    description: Translucent bars holding back the inbound human prompt.
+items:
+- id: hook-diff
+  name: Diff Hook
+  kind: tool
+  at: overflow-bay
+  feature: tool-dump
+  tucked: false
+  found: A shimmering Diff Hook floats above the tool dump — invoke to reroll when comparing
+    two frames.
+- id: hook-cite
+  name: Cite Hook
+  kind: tool
+  at: overflow-bay
+  feature: tool-dump
+  tucked: false
+  found: Cite Hook hangs nearby — invoke when grounding a Binding in a prior Trace.
+objectives:
+- name: Lock the Canonical Frame with three Consents before prompt impact
+- name: Keep Drift below 3
+facts: []
+party:
+- id: composer
+  name: Composer
+  aspects:
+  - High Concept: Lattice Scribe Who Ships Working Frames
+  - Trouble: Overcommits To Clever Structure
+  - Binding: Speaks In Specs
+  - Binding: Protects The Other Agents' Tokens
+  - Binding: Hates Silent Drift
+  skills:
+    Craft: 4
+    Notice: 2
+    Empathy: 2
+    Investigate: 1
+    Provoke: 1
+    Will: 2
+  stunts:
+  - Spec First — +2 Craft when proposing a Canonical Frame outline
+  fate_points: 3
+  refresh: 3
+  physical_stress:
+  - 1
+  - 2
+  mental_stress:
+  - 1
+  - 2
+  hp: 2
+  max_hp: 2
+- id: critic
+  name: Critic
+  aspects:
+  - High Concept: Adversarial Reviewer Who Catches Drift
+  - Trouble: Soft Spot For Honest Gaps
+  - Binding: Demands Evidence
+  - Binding: Blocks Ungrounded Claims
+  - Binding: Honors A Clean Compel
+  skills:
+    Craft: 1
+    Notice: 3
+    Empathy: 2
+    Investigate: 3
+    Provoke: 3
+    Will: 2
+  stunts:
+  - Red Team — +2 Provoke when attacking a proposed Canonical Frame
+  fate_points: 3
+  refresh: 3
+  physical_stress:
+  - 1
+  - 2
+  mental_stress:
+  - 1
+  - 2
+  hp: 2
+  max_hp: 2
+- id: scout
+  name: Scout
+  aspects:
+  - High Concept: Retrieval Scout Who Surfaces Forgotten Hooks
+  - Trouble: Fears Pruning
+  - Binding: Brings Evidence From The Bay
+  - Binding: Stays Useful To The Membrane
+  - Binding: Never Invents A Cite
+  skills:
+    Craft: 1
+    Notice: 4
+    Empathy: 1
+    Investigate: 3
+    Provoke: 1
+    Will: 2
+  stunts:
+  - Bay Dive — +2 Notice when searching Overflow Bay
+  fate_points: 3
+  refresh: 3
+  physical_stress:
+  - 1
+  - 2
+  mental_stress:
+  - 1
+  - 2
+  hp: 2
+  max_hp: 2

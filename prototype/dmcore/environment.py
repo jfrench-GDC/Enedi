@@ -11,11 +11,14 @@ The light of a place sits on a *severity ladder*, higher = darker = worse:
 A **lit** room is its own case: it imposes no Vision penalty and no drain, but it is
 a place the mind can rest — it heals a flat amount of Sanity the moment you step in.
 
-A **lightsource** the player carries (a candle, a lantern) *downgrades* the bad
-statuses by its tier, floored at ``dim``. Light makes a dark place easier to bear and
-clearer to see; it does **not** make a dark place *lit* — that is a property of the
-room, not of your flame. So a lantern in a lit room is no better than the room itself,
-and a candle in darkness only lifts it to fog.
+A **lightsource** (a candle, a lantern) *downgrades* the bad statuses by its tier,
+floored at ``dim`` — but only when it is *active*: readied in a hand, or burning
+in the room beside the player. An open (not tucked) flame counts even before the
+player looks; a tucked light waits until it is found. Sitting in the pack does not
+count. Light makes a dark place easier to bear and clearer to see; it does **not**
+make a dark place *lit* — that is a property of the room, not of your flame. So a
+lantern in a lit room is no better than the room itself, and a candle in darkness
+only lifts it to fog.
 """
 from __future__ import annotations
 

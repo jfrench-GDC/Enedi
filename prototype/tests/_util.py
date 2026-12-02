@@ -8,6 +8,7 @@ seed landing on a useful number. This is what lets us assert, e.g., that a natur
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import unittest
 
@@ -15,6 +16,29 @@ from dmcore.dice import Roll
 from dmcore.engine import Engine
 from dmcore.scenario import load_scenario
 from dmcore.state import StateStore
+
+
+def copy_scenario(src: str, dest_dir: str, name: str | None = None) -> str:
+    """Copy a scenario YAML into ``dest_dir``, including a sibling ``journal_file``.
+
+    Slipway (and any scenario with ``journal_file:``) refuses to load unless the
+    journal sits next to the scenario path.
+    """
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, name or os.path.basename(src))
+    shutil.copyfile(src, dest)
+    try:
+        import yaml
+        with open(src, encoding="utf-8") as fh:
+            head = yaml.safe_load(fh) or {}
+    except Exception:
+        head = {}
+    rel = str((head or {}).get("journal_file") or "").strip()
+    if rel and not os.path.isabs(rel):
+        sibling = os.path.join(os.path.dirname(os.path.abspath(src)), rel)
+        if os.path.isfile(sibling):
+            shutil.copyfile(sibling, os.path.join(dest_dir, os.path.basename(rel)))
+    return dest
 
 # Keep open SQLite stores referenced until the test ends (prevents the
 # "unclosed database" ResourceWarning from garbage collection), then close them.
@@ -73,15 +97,21 @@ class FakeRoller:
 
     def roll(self, formula):
         import re
-        m = re.match(r"^(\d*)d(\d+)", formula.strip())
+        text = str(formula or "").strip()
+        m = re.match(r"^(\d*)d(\d+)([+-]\d+)?$", text, re.I)
+        if not m:
+            # Flat number or unknown — still consume nothing useful.
+            m = re.match(r"^(\d*)d(\d+)", text, re.I)
         count = int(m.group(1)) if m and m.group(1) else 1
         sides = int(m.group(2)) if m else 20
+        mod = int(m.group(3)) if m and m.group(3) else 0
         faces = []
         for _ in range(count):
-            # A fallback face must be legal for the die: 10 on a d20, but 4 on a d4
-            # (a '10' on a d4 would silently make enemy damage absurd).
-            faces.append(self.queue.pop(0) if self.queue else min(10, sides))
-        r = Roll(formula=formula, dice=tuple(faces), modifier=0, kept=tuple(faces))
+            # Every face must be legal for the die: clamp queued values too, so a
+            # leftover '10' meant for a d20 cannot silently become 10 damage on a d4.
+            raw = self.queue.pop(0) if self.queue else min(10, sides)
+            faces.append(max(1, min(int(raw), sides)))
+        r = Roll(formula=text, dice=tuple(faces), modifier=mod, kept=tuple(faces))
         self.history.append(r)
         return r
 

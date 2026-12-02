@@ -36,6 +36,20 @@ _LOOK_INTENT_RE = re.compile(
     r"gaze|gazing|gazed|stare|staring|stared|search(?:ing|ed)?)\b",
     re.IGNORECASE,
 )
+_GLANCE_INTENT_RE = re.compile(
+    r"\b(look around|look about|glance(?:d|s|ing)?|see what)\b",
+    re.IGNORECASE,
+)
+_SEARCH_INTENT_RE = re.compile(
+    r"\b(search(?:ing|ed)?|harder|carefully|hidden|peer(?:ing|ed)?|"
+    r"squint(?:ing|ed)?|into the fog|make out)\b",
+    re.IGNORECASE,
+)
+_TAKE_INTENT_RE = re.compile(
+    r"\b(take|takes|taking|took|grab(?:s|bing|bed)?|pick(?:\s+up)?|"
+    r"pocket|snatch|seize)\b",
+    re.IGNORECASE,
+)
 _MOVE_INTENT_RE = re.compile(
     r"\b(go(?:es|ing|t)?|move(?:s|d|ing)?|walk(?:s|ed|ing)?|head(?:s|ed|ing)?|"
     r"enter(?:s|ed|ing)?|approach(?:es|ed|ing)?|climb(?:s|ed|ing)?|"
@@ -51,9 +65,11 @@ _MOVE_INTENT_RE = re.compile(
 # contains braces is never mistaken for an engine action.
 KNOWN_ACTION_TYPES = frozenset({
     "roll", "check", "attack", "damage", "heal", "roll_round", "use_ability",
-    "depart", "remain", "look", "examine", "talk", "take", "set_dice",
+    "depart", "remain", "look", "glance", "examine", "read", "talk", "take", "set_dice",
     "accept_dice", "react", "resolve", "transfer", "objective", "move",
-    "condition", "fact",
+    "condition", "fact", "spend_face", "quilp_bargain",
+    # Quorum protocol moves
+    "propose", "challenge", "cite", "revise", "retrieve", "seal", "pass",
 })
 
 
@@ -90,6 +106,35 @@ class Provider(ABC):
 def player_wants_to_look(text: str) -> bool:
     """True when the player is trying to see, not merely talking about seeing."""
     return bool(_LOOK_INTENT_RE.search(text or ""))
+
+
+def player_wants_to_glance(text: str) -> bool:
+    """True when the player is looking around, not searching for what is hidden."""
+    return bool(_GLANCE_INTENT_RE.search(text or ""))
+
+
+def player_wants_to_search(text: str) -> bool:
+    """True when the player is trying to find what a casual look would miss."""
+    return bool(_SEARCH_INTENT_RE.search(text or ""))
+
+
+def player_wants_to_take(text: str) -> bool:
+    """True when the player is trying to pick something up."""
+    return bool(_TAKE_INTENT_RE.search(text or ""))
+
+
+def text_names_item(text: str, item_id: str, item_name: str) -> bool:
+    """Whether the player's words name this object or place."""
+    low = (text or "").lower()
+    if not low:
+        return False
+    ident = (item_id or "").replace("-", " ").strip().lower()
+    if ident and ident in low:
+        return True
+    for word in re.split(r"[^a-z0-9]+", (item_name or "").lower()):
+        if len(word) >= 4 and re.search(rf"\b{re.escape(word)}\b", low):
+            return True
+    return False
 
 
 def player_wants_to_move(text: str) -> bool:
@@ -161,7 +206,14 @@ def _extract_actions(text: str) -> tuple[list, int | None]:
             return
         raw = block.get("actions") if isinstance(block, dict) else None
         if isinstance(raw, list):
-            actions.extend(a for a in raw if isinstance(a, dict))
+            # A missing type is not an action. The small decider emits {} and
+            # {"type": null}; running those only produces "Unknown action type: None".
+            actions.extend(
+                a for a in raw
+                if isinstance(a, dict)
+                and isinstance(a.get("type"), str)
+                and a.get("type") in KNOWN_ACTION_TYPES
+            )
             spans.append((start, end))
 
     i = 0
@@ -325,16 +377,31 @@ class _HttpProvider(Provider):
             msgs = [{"role": "system", "content": system}, *messages]
         payload = {"model": self.model, "messages": msgs, "stream": False,
                    "options": {"temperature": kwargs.get("temperature", 0.7)}}
+        # Qwen3-class models default to a thinking channel and often return empty
+        # ``content`` unless think is disabled — that looked like "GM did not answer".
+        if kwargs.get("think") is not None:
+            payload["think"] = bool(kwargs.get("think"))
+        else:
+            payload["think"] = False
+        # A JSON constraint for a structured decision call (the routed decider):
+        # Ollama honours "json" or a JSON schema, so the model cannot leak prose.
+        fmt = kwargs.get("format")
+        if fmt is not None:
+            payload["format"] = fmt
         _dbg = bool(os.environ.get("DM_PROVIDER_DEBUG"))
         _t0 = time.perf_counter()
         try:
             data = self._post(payload)
             msg = data.get("message") or {}
-            content = msg.get("content", "")
+            content = msg.get("content", "") or ""
+            thinking = msg.get("thinking", "") or ""
+            # Fallback: if content is empty but thinking holds the answer, use it.
+            if not str(content).strip() and str(thinking).strip():
+                content = thinking
             if _dbg:
                 print(f"[provider] OK  {time.perf_counter()-_t0:.1f}s "
                       f"reason={data.get('done_reason')} "
-                      f"content={len(content)}c thinking={len(msg.get('thinking','') or '')}c",
+                      f"content={len(content)}c thinking={len(thinking)}c",
                       file=sys.stderr, flush=True)
         except Exception as _e:
             content = ""
@@ -404,10 +471,68 @@ class OpenAICompatibleProvider(_HttpProvider):
         return {"message": {"content": (data.get("choices") or [{}])[0].get("message", {}).get("content", "")}}
 
 
+class RoutedProvider(Provider):
+    """Two models, one turn: a small, fast, JSON-constrained model *decides* the
+    engine actions; a larger model *narrates* the engine's resolved result.
+
+    The decision is authoritative and is made *before* the engine resolves it, so the
+    narrator never guesses an outcome it cannot know — the 'guess-then-discard' path
+    of a single free-form model is retired. The two back-ends are independent
+    Providers, so each can be a different local model: a 230M decider + an 8B
+    narrator, for example. The decider emits actions only (no narration); the
+    narrator writes the scene from the resolved result.
+
+    ``is_routed`` / ``needs_separate_narration`` let the session run the
+    decide → resolve → narrate sequence: the decider's empty narration is always
+    replaced by the narrator's prose, so a routed turn still speaks.
+    """
+
+    name = "routed"
+    is_routed = True
+    needs_separate_narration = True
+
+    def __init__(self, decider: Provider, narrator: Provider, *,
+                 decision_format: str | None = "json") -> None:
+        self.decider = decider
+        self.narrator = narrator
+        self.decision_format = decision_format
+        # A composite model label, for the startup banner and logs.
+        self.model = f"{getattr(decider, 'model', '?')} \u2192 {getattr(narrator, 'model', '?')}"
+
+    def chat(self, messages: list[dict], *, system: str | None = None,
+             phase: str = "decide", **kwargs) -> ProviderResponse:
+        if phase == "narrate":
+            r = self.narrator.chat(messages, system=system, **kwargs)
+            return ProviderResponse(narration=r.narration, actions=r.actions, raw=r.raw)
+        # decide: the small model picks the engine actions, JSON-constrained, and
+        # writes nothing for the player to read — the narrator does that after the
+        # engine resolves the actions.
+        r = self.decider.chat(messages, system=system,
+                              format=self.decision_format, **kwargs)
+        return ProviderResponse(narration="", actions=r.actions, raw=r.raw)
+
+
 def build_provider(name: str | None = None, *, model: str | None = None,
+                   decider_model: str | None = None,
+                   narrator_model: str | None = None,
                    auto_local: bool = True) -> Provider:
-    """Pick a provider. Defaults to local Ollama if reachable, else Scripted."""
+    """Pick a provider. Defaults to local Ollama if reachable, else Scripted.
+
+    ``routed`` splits a turn across two models: a fast, JSON-constrained *decider*
+    (default the 230M) and a *narrator* (default ``model``, e.g. an 8B) — the
+    decider decides the engine actions, the narrator narrates the resolved result.
+    """
     name = (name or os.environ.get("DM_PROVIDER", "auto")).lower()
+    if name in ("routed", "split"):
+        dec = OllamaProvider.if_available(model=decider_model
+                                          or os.environ.get("DM_DECIDER_MODEL"))
+        nar = OllamaProvider.if_available(model=narrator_model or model
+                                          or os.environ.get("DM_NARRATOR_MODEL"))
+        if dec is None or nar is None:
+            if auto_local:
+                return ScriptedProvider()  # degrade: no server, no model
+            raise RuntimeError("routed provider needs a reachable decider and narrator")
+        return RoutedProvider(dec, nar)
     if name in ("scripted", "offline"):
         return ScriptedProvider()
     if name in ("ollama", "local"):

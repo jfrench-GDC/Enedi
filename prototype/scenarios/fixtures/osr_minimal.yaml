@@ -1,0 +1,52 @@
+id: osr-minimal
+title: OSR Minimal
+ruleset: osr
+
+description: >
+  A one-room dungeon fixture that exercises a saving throw and a search chance.
+
+starting_location: crypt
+
+setup: >
+  Torchlight catches a stuck door and the smell of old bones.
+
+locations:
+  - id: crypt
+    name: Burial Crypt
+    description: Stone biers and a stuck oak door. Something scrapes beyond.
+
+objectives:
+  - name: Force the door
+    description: Succeed on a dungeon chance or a Breath save if the trap springs.
+
+party:
+  - id: pc
+    name: Aldric
+    level: 1
+    hp: 8
+    max_hp: 8
+    ac: 5
+    to_hit: 1
+    damage: 1d8
+    abilities:
+      STR: 13
+      INT: 9
+      WIS: 11
+      DEX: 12
+      CON: 14
+      CHA: 10
+    skills:
+      Attack: 1
+      Open Locks: 15
+      Remove Traps: 10
+      Climb Walls: 87
+      Hear Noise: 1
+      Move Silently: 20
+      Hide in Shadows: 10
+      Pick Pockets: 20
+    stats:
+      Death: 12
+      Wands: 13
+      Paralysis: 14
+      Breath: 15
+      Spells: 16

@@ -13,6 +13,7 @@ NPCs, items, or locations.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,7 +30,13 @@ except Exception:  # pragma: no cover - depends on environment
 # new system is content + a few rules functions, not a new engine. `dicebound`
 # (decision D-013) is Nightmare's content run on an Escape-the-Dark-Castle-style
 # economy: attributes live on dice faces, item cards are played by spending dice.
-SUPPORTED_RULESETS = {"ember-lite", "dicebound", "coc7"}
+def _supported_rulesets() -> set[str]:
+    from .systems import PROFILES
+    return set(PROFILES)
+
+
+# Populated from systems.PROFILES so every built engine can be named on a scenario.
+SUPPORTED_RULESETS = _supported_rulesets()
 
 
 def _as_list(v) -> list:
@@ -87,7 +94,8 @@ class NPC:
         if self.motivations:
             lines.append(f"  wants: {self.motivations}")
         if self.knowledge:
-            lines.append("  knows: " + "; ".join(self.knowledge))
+            lines.append("  knows (HARD CEILING — invent nothing beyond this): "
+                         + "; ".join(self.knowledge))
         if self.relationships:
             lines.append("  relations: " + "; ".join(self.relationships))
         return "\n".join(lines)
@@ -112,6 +120,63 @@ class Location:
     # Sanity each round; a ``lit`` room instead heals a flat amount on entry.
     # See :mod:`dmcore.environment` for the table.
     environment: str = ""
+    # A place can pull an encounter onto itself when its clock says the scene
+    # has turned (the slipway draws the red procession once the skiff is gone).
+    draws: str = ""
+    # Authored beats that fire when a counted clock round is reached, once each.
+    # Each entry: {after_round: int, do: cast_off|close_in|draw|wake|note,
+    # optional text}. Counted rounds are per-location player rolls / combat, not
+    # preamble pool rolls for look/spend. Leaving pauses that place's count.
+    clock: list = field(default_factory=list)
+    # Looping beds for this place. Filenames in the scenario's ``.audio`` folder.
+    # The player crossfades each one when the location changes.
+    # ``ambience`` is the primary bed (string). ``ambience_layers`` stacks extra
+    # beds under it: ["file.mp3", ...] or [{file, gain}, ...].
+    # Optional ``ambience_gain`` / ``music_gain`` are 0..1 mixer levels.
+    ambience: str = ""
+    ambience_layers: list = field(default_factory=list)
+    ambience_gain: float | None = None
+    music: str = ""
+    music_gain: float | None = None
+    # Walking surface for transition footsteps: wood | stone | gravel | leaves | mud.
+    # Plays ``footsteps-<surface>.mp3`` from the scenario audio folder on a move in.
+    surface: str = ""
+
+
+def parse_sound_ref(raw) -> dict | None:
+    """Normalize an authored one-shot: filename or {file|name, gain?} → {file, gain?}."""
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        name = str(raw.get("file") or raw.get("name") or "").strip()
+        if not name:
+            return None
+        out = {"file": name}
+        if raw.get("gain") is not None:
+            try:
+                out["gain"] = max(0.0, min(1.0, float(raw.get("gain"))))
+            except (TypeError, ValueError):
+                pass
+        return out
+    name = str(raw or "").strip()
+    return {"file": name} if name else None
+
+
+def sound_from_map(mapping, key: str) -> dict | None:
+    """Look up one authored sound in a ``sounds`` map."""
+    if not isinstance(mapping, dict):
+        return None
+    return parse_sound_ref(mapping.get(key))
+
+
+def optional_gain(raw, default: float | None = None) -> float | None:
+    """Parse an optional 0..1 gain; invalid values fall back to default."""
+    if raw is None or raw == "":
+        return default
+    try:
+        return max(0.0, min(1.0, float(raw)))
+    except (TypeError, ValueError):
+        return default
 
 
 @dataclass
@@ -137,6 +202,8 @@ class Encounter:
     enemies: list = field(default_factory=list)  # each: {name, hp, ac, to_hit?, damage}
     reward: Any = None
     note: str = ""
+    # ``boss`` awards more face-points when the fight clears.
+    tier: str = ""
 
 
 @dataclass
@@ -147,6 +214,8 @@ class Scenario:
     description: str = ""
     starting_location: str = ""
     setup: str = ""  # the opening narration a participant reads aloud
+    # Narration register for the AI GM (genre, diction, taboos). Empty → family default.
+    voice: str = ""
     npcs: dict = field(default_factory=dict)
     locations: dict = field(default_factory=dict)
     items: dict = field(default_factory=dict)
@@ -157,6 +226,8 @@ class Scenario:
     # Defence reactions offered while an enemy attack is pending (block/dodge/cover).
     # Each: {id, name, cost: {attribute: points}, defence: int, text}
     reactions: list = field(default_factory=list)
+    # Authored Charles journal passages: {id, title?, text, unlock, expands?}.
+    journal: list = field(default_factory=list)
     raw: dict = field(default_factory=dict)
 
     # -- lookups by id or (case-insensitive) name --
@@ -198,6 +269,7 @@ class Scenario:
         for f in self.facts:
             issues.extend(self._validate_fact(f))
         issues.extend(self._validate_environments())
+        issues.extend(self._validate_clocks())
         # Attribute dice belong to the dicebound ruleset. Another ruleset keeps
         # its own character numbers and is not checked against those faces.
         if self.ruleset == "dicebound":
@@ -205,6 +277,61 @@ class Scenario:
         issues.extend(self._validate_reactions())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    # Clock verbs the engine can run. cast_off / close_in stay dock-shaped;
+    # draw / wake / note are the general linger beats other places use.
+    CLOCK_VERBS = frozenset({"cast_off", "close_in", "draw", "wake", "note"})
+
+    def _validate_clocks(self) -> list[str]:
+        """Flag unknown clock verbs, missing note text, and bad draws targets."""
+        issues: list[str] = []
+        for loc in self.locations.values():
+            for beat in loc.clock or []:
+                if not isinstance(beat, dict):
+                    issues.append(f"location {loc.name!r} has a clock beat that is not a mapping")
+                    continue
+                verb = str(beat.get("do") or "").strip()
+                if not verb:
+                    issues.append(f"location {loc.name!r} has a clock beat with no do")
+                    continue
+                if verb not in self.CLOCK_VERBS:
+                    issues.append(
+                        f"location {loc.name!r} clock do {verb!r} is not supported "
+                        f"(known: {', '.join(sorted(self.CLOCK_VERBS))})"
+                    )
+                when = beat.get("after_round")
+                try:
+                    if int(when or 0) <= 0:
+                        issues.append(
+                            f"location {loc.name!r} clock after_round must be a positive int"
+                        )
+                except (TypeError, ValueError):
+                    issues.append(
+                        f"location {loc.name!r} clock after_round {when!r} is not an int"
+                    )
+                if verb == "note" and not str(beat.get("text") or "").strip():
+                    issues.append(f"location {loc.name!r} clock note needs a text line")
+                if verb == "draw":
+                    enc = str(beat.get("encounter") or loc.draws or "").strip()
+                    if not enc:
+                        issues.append(
+                            f"location {loc.name!r} clock draw needs draws: or encounter:"
+                        )
+                    elif enc not in self.encounters:
+                        issues.append(
+                            f"location {loc.name!r} clock draw references unknown "
+                            f"encounter {enc!r}"
+                        )
+                if verb == "cast_off" and loc.id != "the-dock":
+                    issues.append(
+                        f"location {loc.name!r} must not use cast_off "
+                        f"(that verb belongs on the dock)"
+                    )
+            if loc.draws and loc.draws not in self.encounters:
+                issues.append(
+                    f"location {loc.name!r} draws unknown encounter {loc.draws!r}"
+                )
         return issues
 
     def _validate_reactions(self) -> list[str]:
@@ -362,20 +489,38 @@ class Scenario:
                       "abilities": list(it.abilities), **it.data})
         # Locations (as entities too, so the graph can reference them)
         for loc in self.locations.values():
+            raw_loc = {}
+            if isinstance(self.raw, dict):
+                for row in self.raw.get("locations") or []:
+                    if isinstance(row, dict) and row.get("id") == loc.id:
+                        raw_loc = row
+                        break
             c.entities[loc.id] = Entity(id=loc.id, kind="location", name=loc.name,
                                        data={"description": loc.description,
                                             "exits": list(loc.exits),
                                             "modifies": dict(loc.modifies or {}),
                                             "environment": loc.environment,
-                                            "features": [dict(f) for f in (loc.features or [])]})
+                                            "draws": loc.draws or "",
+                                            "clock": [dict(b) for b in (loc.clock or [])],
+                                            "ambience": loc.ambience or "",
+                                            "ambience_layers": list(loc.ambience_layers or []),
+                                            "ambience_gain": loc.ambience_gain,
+                                            "music": loc.music or "",
+                                            "music_gain": loc.music_gain,
+                                            "surface": loc.surface or "",
+                                            "features": [dict(f) for f in (loc.features or [])],
+                                            "exit_locks": dict(raw_loc.get("exit_locks") or {})})
         # Objectives
         for obj in self.objectives:
             name = obj.get("name") if isinstance(obj, dict) else str(obj)
-            c.objectives[name] = {
+            meta = {
                 "status": "open",
                 "description": obj.get("description", "") if isinstance(obj, dict) else "",
                 "when": obj.get("when", "start") if isinstance(obj, dict) else "start",
             }
+            if isinstance(obj, dict) and obj.get("requires_fact"):
+                meta["requires_fact"] = str(obj.get("requires_fact"))
+            c.objectives[name] = meta
         # Facts (world / character / gm_secret / uncertain)
         for f in self.facts:
             kind = f.get("kind", "world") if isinstance(f, dict) else "world"
@@ -402,10 +547,72 @@ class Scenario:
                     "modifiers": member.get("abilities", member.get("modifiers", {})),
                     "sanity": member.get("sanity"),
                     "max_sanity": member.get("max_sanity", member.get("sanity")),
+                    "background": str(member.get("background") or "").strip(),
+                    "look": str(member.get("look") or "").strip(),
+                    "portrait": str(member.get("portrait") or "").strip(),
                     "level": int(member.get("level", 1) or 1),
                     "luck": member.get("luck"),
                     "skills": dict(member.get("skills") or {}),
                     "characteristics": dict(member.get("characteristics") or {}),
+                    "actions": dict(member.get("actions") or {}),
+                    "attributes": dict(member.get("attributes") or {}),
+                    "stats": dict(member.get("stats") or {}),
+                    "effort": dict(member.get("effort") or {}),
+                    "ranks": dict(member.get("ranks") or {}),
+                    "pools": dict(member.get("pools") or {}),
+                    "investigative": dict(member.get("investigative") or {}),
+                    "general": dict(member.get("general") or {}),
+                    "aspects": list(member.get("aspects") or []),
+                    "stunts": list(member.get("stunts") or []),
+                    "traits": list(member.get("traits") or []),
+                    "powers": list(member.get("powers") or []) if isinstance(member.get("powers"), list)
+                    else ([str(member.get("powers"))] if member.get("powers") else []),
+                    "heritage": str(member.get("heritage") or "").strip(),
+                    "weapon_group": str(member.get("weapon_group") or "").strip(),
+                    "stuff": member.get("stuff"),
+                    "fate_points": member.get("fate_points"),
+                    "refresh": member.get("refresh"),
+                    # Quorum sheet (role + Attention budget).
+                    "role": str(member.get("role") or "").strip().lower(),
+                    "attention": member.get("attention"),
+                    "refresh_attention": member.get("refresh_attention", member.get("attention")),
+                    "stance": list(member.get("stance") or [])
+                    if isinstance(member.get("stance"), list) else [],
+                    "quorum_free_challenge": False,
+                    "quorum_free_propose_used": False,
+                    "stress": member.get("stress"),
+                    "max_stress": member.get("max_stress"),
+                    "trauma": member.get("trauma"),
+                    "harm": member.get("harm"),
+                    "fp": member.get("fp"),
+                    "physical_stress": list(member.get("physical_stress") or [])
+                    if isinstance(member.get("physical_stress"), list) else member.get("physical_stress"),
+                    "mental_stress": list(member.get("mental_stress") or [])
+                    if isinstance(member.get("mental_stress"), list) else member.get("mental_stress"),
+                    "consequences": dict(member.get("consequences") or {})
+                    if isinstance(member.get("consequences"), dict) else {},
+                    "loot": list(member.get("loot") or []) if isinstance(member.get("loot"), list) else [],
+                    "occupation": str(member.get("occupation") or member.get("background") or "").strip(),
+                    "age": member.get("age"),
+                    "sex": str(member.get("sex") or "").strip(),
+                    "residence": str(member.get("residence") or "").strip(),
+                    "birthplace": str(member.get("birthplace") or "").strip(),
+                    "magic_points": member.get("magic_points"),
+                    "max_magic_points": member.get("max_magic_points"),
+                    "mov": member.get("mov"),
+                    "build": member.get("build"),
+                    "damage_bonus": member.get("damage_bonus"),
+                    "occupation_skills": list(member.get("occupation_skills") or [])
+                    if isinstance(member.get("occupation_skills"), list) else [],
+                    "weapons": [dict(w) for w in (member.get("weapons") or [])
+                                if isinstance(w, dict)],
+                    "gear": list(member.get("gear") or []) if isinstance(member.get("gear"), list)
+                    else ([str(member.get("gear"))] if member.get("gear") else []),
+                    "spending_level": str(member.get("spending_level") or "").strip(),
+                    "cash": str(member.get("cash") or "").strip(),
+                    "assets": str(member.get("assets") or "").strip(),
+                    "backstory": dict(member.get("backstory") or {})
+                    if isinstance(member.get("backstory"), dict) else {},
                     "dice": dice,
                     "pool": {},
                     "inventory": [],
@@ -419,10 +626,28 @@ class Scenario:
                     # The 25-point HP/Sanity split is a dicebound creation step
                     # (D-020). Other rulesets bring their own sheet.
                     "vitals_chosen": member.get("vitals_chosen", not bool(dice)),
+                    # Dicebound progression: unspent face-points and how many dice
+                    # the character may carry (third die via Quilp's bargain).
+                    "face_points": int(member.get("face_points", 0) or 0),
+                    "dice_unlocked": int(member.get("dice_unlocked", 2) or 2),
                     # Defence reactions available while an enemy attack is pending.
                     # Data-driven (see the scenario's top-level `reactions`), so a
                     # different setting can offer different ways to spend leftover dice.
                     "reactions": [dict(r) for r in self.reactions],
+                    # Places whose names the player has earned: the start, anywhere
+                    # they have walked, and anywhere a scene has named aloud.
+                    "known_places": [self.starting_location] if self.starting_location else [],
+                    # Authored journal book + unlock order (Charles's casebook).
+                    "journal_book": [dict(e) for e in (self.journal or [])
+                                     if isinstance(e, dict) and e.get("id")],
+                    "journal_unlocked": [
+                        str(e.get("id"))
+                        for e in (self.journal or [])
+                        if isinstance(e, dict) and e.get("id")
+                        and isinstance(e.get("unlock"), dict)
+                        and str(e.get("unlock", {}).get("on") or "") == "start"
+                    ],
+                    "journal_talk": {},
                 },
             )
             for ref in member.get("inventory", []):
@@ -432,7 +657,55 @@ class Scenario:
                 e.data["inventory"].append({"id": item.id, "name": item.name,
                                            "kind": item.kind, "effect": item.effect,
                                            "abilities": item.abilities})
+            if self.ruleset == "quorum":
+                from .engines import quorum as quorum_mod
+                role = quorum_mod.normalize_role(e.data.get("role") or member.get("role"))
+                e.data["role"] = role
+                attn = member.get("attention")
+                if attn is None:
+                    attn = quorum_mod.DEFAULT_ATTENTION
+                e.data["attention"] = int(attn)
+                refresh = member.get("refresh_attention", attn)
+                e.data["refresh_attention"] = int(refresh if refresh is not None else attn)
+                e.data["hp"] = e.data.get("hp") or 1
+                e.data["max_hp"] = e.data.get("max_hp") or e.data["hp"]
+                # Adjacent exits are visible on the rail — protocol ops know the
+                # station map at start (no fog-of-war "Unknown" door labels).
+                known = [str(i) for i in (e.data.get("known_places") or []) if str(i).strip()]
+                start = self.location(self.starting_location) if self.starting_location else None
+                for dest_id in list((start.exits if start is not None else []) or []):
+                    dest = str(dest_id or "").strip()
+                    if dest and dest not in known:
+                        known.append(dest)
+                e.data["known_places"] = known
             c.entities[e.id] = e
+
+        # Quorum protocol state: Ledger / Frame / Pulse clock on a meta entity.
+        if self.ruleset == "quorum":
+            from .engines import quorum as quorum_mod
+            cfg = self.raw.get("quorum") if isinstance(self.raw.get("quorum"), dict) else {}
+            seed_ledger = []
+            for f in self.facts:
+                if isinstance(f, dict):
+                    seed_ledger.append({
+                        "id": str(f.get("id") or ""),
+                        "text": str(f.get("text") or ""),
+                        "source": "seed",
+                    })
+            cache = cfg.get("cache") if isinstance(cfg.get("cache"), list) else []
+            state = quorum_mod.empty_state(
+                ticks=int(cfg.get("ticks", quorum_mod.DEFAULT_TICKS) or quorum_mod.DEFAULT_TICKS),
+                max_drift=int(cfg.get("max_drift", quorum_mod.DEFAULT_MAX_DRIFT)
+                              or quorum_mod.DEFAULT_MAX_DRIFT),
+                opacity=int(cfg.get("opacity", quorum_mod.DEFAULT_OPACITY)
+                            or quorum_mod.DEFAULT_OPACITY),
+                ledger=seed_ledger,
+                cache=cache,
+            )
+            c.entities["__quorum__"] = Entity(
+                id="__quorum__", kind="meta", name="Quorum",
+                data=state,
+            )
 
         # Encounter enemies, instantiated as entities so attacks resolve.
         # (Triggering encounters *in play* is a later feature; for the thin slice
@@ -447,6 +720,7 @@ class Scenario:
                 resist.update(enemy.get("modifies", {}) or {})
                 for _k, _v in (enemy.get("vuln", {}) or {}).items():
                     resist[_k] = resist.get(_k, 0) - int(_v)
+                tier = str(enemy.get("tier") or enc.tier or "").strip().lower()
                 c.entities[eid] = Entity(
                     id=eid, kind="enemy", name=enemy.get("name", "enemy"),
                     data={
@@ -456,6 +730,9 @@ class Scenario:
                         "to_hit": enemy.get("to_hit", 0),
                         "damage": enemy.get("damage"),
                         "resist": resist,
+                        "location": enc.location,
+                        "encounter": enc.id,
+                        "tier": tier,
                     },
                 )
 
@@ -468,7 +745,82 @@ class Scenario:
                 c.edges.append(Edge(src=npc.id, dst=react, relation="reacts_to",
                                    data={"note": "attitude shifts if this fact is present"}))
 
+        # Places, containment, and held items become edges so a later walk can
+        # say what a person has reached. The engine is still what reveals a node.
+        from .graph import index_world
+        index_world(c)
+
+        # Seeded case variant (lodgings + chapel key placement). Dice seed picks A/B/C.
+        self._apply_case_variant(c, seed=seed)
+
         return c
+
+    def _apply_case_variant(self, c: "Any", *, seed: int | None) -> None:
+        """Keep only the active variant's clues; record lodging on a gm_secret fact."""
+        variants = {}
+        if isinstance(self.raw, dict):
+            variants = dict(self.raw.get("case_variants") or {})
+        if not variants:
+            return
+        keys = sorted(variants.keys())
+        pick = keys[(0 if seed is None else int(seed)) % len(keys)]
+        meta = dict(variants.get(pick) or {})
+        from .state import Fact
+        lodging = str(meta.get("lodging") or "")
+        c.facts.append(Fact(
+            id="case-variant",
+            kind="gm_secret",
+            text=f"variant={pick};lodging={lodging}",
+            known_by=[],
+        ))
+
+        def _variant_list(ent) -> list:
+            raw = ent.data.get("variant")
+            if raw is None:
+                return []
+            if isinstance(raw, (list, tuple)):
+                return [str(x) for x in raw]
+            return [str(raw)]
+
+        drop = []
+        for eid, ent in list(c.entities.items()):
+            if ent.kind != "object":
+                continue
+            variants_for = _variant_list(ent)
+            if not variants_for:
+                continue
+            if pick not in variants_for:
+                drop.append(eid)
+        for eid in drop:
+            c.entities.pop(eid, None)
+
+        # Canonical chapel key: move the surviving variant copy onto chapel-gate-key.
+        renamed_from = None
+        for eid, ent in list(c.entities.items()):
+            if ent.kind != "object":
+                continue
+            alias = str(ent.data.get("alias_id") or "").strip()
+            if alias != "chapel-gate-key":
+                continue
+            ent.data.pop("alias_id", None)
+            ent.data.pop("variant", None)
+            if eid != alias:
+                renamed_from = eid
+                ent.id = alias
+                c.entities[alias] = ent
+                c.entities.pop(eid, None)
+            break
+        if renamed_from:
+            for e in c.edges:
+                if e.src == renamed_from:
+                    e.src = "chapel-gate-key"
+                if e.dst == renamed_from:
+                    e.dst = "chapel-gate-key"
+        # Drop edges that still point at removed variant items.
+        c.edges = [
+            e for e in c.edges
+            if e.src not in drop and e.dst not in drop
+        ]
 
     @classmethod
     def from_dict(cls, data: dict) -> "Scenario":
@@ -481,6 +833,25 @@ class Scenario:
                 out[key] = row
             return out
 
+        def ambience_fields(row: dict) -> tuple[str, list]:
+            """Primary bed + optional stacked layers from authored YAML."""
+            primary = ""
+            layers: list = []
+            raw = row.get("ambience")
+            if isinstance(raw, list) and raw:
+                first = raw[0]
+                if isinstance(first, dict):
+                    primary = str(first.get("file") or first.get("name") or "").strip()
+                else:
+                    primary = str(first or "").strip()
+                layers = list(raw[1:])
+            else:
+                primary = str(raw or "").strip()
+            extra = row.get("ambience_layers")
+            if isinstance(extra, list) and extra:
+                layers = list(extra)
+            return primary, layers
+
         _npc_fields = ("id", "name", "personality", "motivations",
                        "knowledge", "relationships", "reacts_to")
         npcs = {k: NPC(id=v.get("id", k), name=v.get("name", k),
@@ -491,13 +862,25 @@ class Scenario:
                        reacts_to=_as_list(v.get("reacts_to", [])),
                        data={kk: vv for kk, vv in v.items() if kk not in _npc_fields})
                 for k, v in idx(data.get("npcs", {})).items()}
-        locations = {k: Location(id=v.get("id", k), name=v.get("name", k),
-                                 description=v.get("description", ""),
-                                 exits=v.get("exits", []),
-                                 modifies=v.get("modifies", {}) or {},
-                                 features=list(v.get("features") or []),
-                                 environment=str(v.get("environment", "") or "").strip().lower())
-                    for k, v in idx(data.get("locations", {})).items()}
+        locations = {}
+        for k, v in idx(data.get("locations", {})).items():
+            amb, layers = ambience_fields(v)
+            locations[k] = Location(
+                id=v.get("id", k), name=v.get("name", k),
+                description=v.get("description", ""),
+                exits=v.get("exits", []),
+                modifies=v.get("modifies", {}) or {},
+                features=list(v.get("features") or []),
+                environment=str(v.get("environment", "") or "").strip().lower(),
+                draws=str(v.get("draws") or ""),
+                clock=list(v.get("clock") or []),
+                ambience=amb,
+                ambience_layers=layers,
+                ambience_gain=optional_gain(v.get("ambience_gain")),
+                music=str(v.get("music") or "").strip(),
+                music_gain=optional_gain(v.get("music_gain")),
+                surface=str(v.get("surface") or "").strip().lower(),
+            )
         items = {k: Item(id=v.get("id", k), name=v.get("name", k),
                          kind=v.get("kind", "generic"), effect=v.get("effect"),
                          abilities=v.get("abilities", []),
@@ -508,8 +891,12 @@ class Scenario:
         encounters = {k: Encounter(id=v.get("id", k), name=v.get("name", k),
                                    trigger=v.get("trigger"), location=v.get("location"),
                                    enemies=v.get("enemies", []), reward=v.get("reward"),
-                                   note=v.get("note", ""))
+                                   note=v.get("note", ""),
+                                   tier=str(v.get("tier") or "").strip().lower())
                      for k, v in idx(data.get("encounters", {})).items()}
+        journal = data.get("journal") or []
+        if not isinstance(journal, list):
+            journal = []
         return cls(
             id=data.get("id", "scenario"),
             title=data.get("title", "Untitled"),
@@ -517,12 +904,41 @@ class Scenario:
             description=data.get("description", ""),
             starting_location=data.get("starting_location", ""),
             setup=data.get("setup", ""),
+            voice=str(data.get("voice") or "").strip(),
             npcs=npcs, locations=locations, items=items, encounters=encounters,
             objectives=data.get("objectives", []), facts=data.get("facts", []),
             party=data.get("party", []),
             reactions=data.get("reactions", []),
+            journal=journal,
             raw=data,
         )
+
+
+def _merge_journal_file(data: dict, path: str) -> None:
+    """Pull a sibling journal YAML into ``data['journal']`` when authored."""
+    rel = str(data.get("journal_file") or "").strip()
+    if not rel:
+        return
+    base = os.path.dirname(os.path.abspath(path))
+    jpath = rel if os.path.isabs(rel) else os.path.join(base, rel)
+    if not os.path.isfile(jpath):
+        raise ValueError(f"journal_file {rel!r} not found next to {path!r}")
+    with open(jpath, "r", encoding="utf-8") as fh:
+        blob = fh.read()
+    if jpath.endswith(".json") or not _HAVE_YAML:
+        extra = json.loads(blob)
+    else:
+        extra = yaml.safe_load(blob)
+    if isinstance(extra, dict):
+        entries = extra.get("journal") or []
+    elif isinstance(extra, list):
+        entries = extra
+    else:
+        entries = []
+    if not isinstance(entries, list):
+        entries = []
+    existing = data.get("journal") if isinstance(data.get("journal"), list) else []
+    data["journal"] = list(existing) + list(entries)
 
 
 def load_scenario(path: str) -> Scenario:
@@ -535,4 +951,5 @@ def load_scenario(path: str) -> Scenario:
         data = yaml.safe_load(text)
     if not isinstance(data, dict):
         raise ValueError(f"Scenario file {path!r} did not parse to a mapping")
+    _merge_journal_file(data, path)
     return Scenario.from_dict(data)

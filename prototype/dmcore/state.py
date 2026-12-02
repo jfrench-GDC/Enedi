@@ -1,16 +1,19 @@
 """Authoritative, persistent world state — the SQLite graph baseline.
 
-This is the "simple SQLite implementation" the concept says to evaluate Mnestic
-against (open question O-012). It is a deliberately lightweight graph:
+SQLite remains the engine source of truth. A Mnestic mirror dual-writes the
+campaign graph for Datalog evidence packs and NPC knowledge ceilings (D-002b /
+O-012). It is a deliberately lightweight graph:
 
     entities  characters, objects, locations, factions, enemies, ...
     edges     relationships between entities (e.g. guard -> sister -> "was rescued")
     facts     world truth / character knowledge / GM-only secrets / uncertain signals
-    roll_log  every validated roll, append-only
-    event_log every consequential change, append-only
+    roll_log     every validated roll (outcome may update after the fact)
+    event_log    every consequential change, append-only
+    utterances   speech memory (graph spine P0); rewritten to match memory
 
 **The store is the source of truth. Only the engine writes to it, and every
 write is validated and logged.** The AI DM never writes here directly.
+Mutable graph rows (entities / edges / facts) are delete-aware on save.
 """
 from __future__ import annotations
 
@@ -62,6 +65,8 @@ class Entity:
         return self.data.get("conditions", [])
 
     def alive(self) -> bool:
+        if "dead" in (self.conditions or []):
+            return False
         return self.hp is None or self.hp > 0
 
     def to_dict(self) -> dict:
@@ -134,6 +139,8 @@ class Campaign:
     facts: list = field(default_factory=list)
     roll_log: list = field(default_factory=list)
     event_log: list = field(default_factory=list)
+    # Speech memory (P0 graph spine): {id, role, who, text, ts}. Not engine SoT for legality.
+    utterances: list = field(default_factory=list)
 
     # -- lookups --
     def entity(self, ref: str) -> "Entity | None":
@@ -142,6 +149,10 @@ class Campaign:
             return self.entities[ref]
         key = ref.lower()
         for e in self.entities.values():
+            # Feature nodes share the graph but are not characters or objects.
+            # A name lookup stays on the thing a player can act on.
+            if e.kind == "feature":
+                continue
             if e.name.lower() == key:
                 return e
         return None
@@ -163,6 +174,7 @@ class Campaign:
             "facts": sorted((f.to_dict() for f in self.facts), key=lambda f: f["id"]),
             "rolls": sorted((r.to_dict() for r in self.roll_log), key=lambda r: r["id"]),
             "events": sorted((ev.to_dict() for ev in self.event_log), key=lambda ev: ev["id"]),
+            "utterances": list(self.utterances or []),
         }
 
     def to_dict(self) -> dict:
@@ -180,7 +192,8 @@ class StateStore:
     full rewrite of mutable rows), so closing and reopening recovers exactly.
     """
 
-    def __init__(self, path: str = ":memory:") -> None:
+    def __init__(self, path: str = ":memory:", *, mirror=None,
+                 mirror_path: "str | None" = None) -> None:
         self.path = path
         # The phone server handles one request at a time (single-threaded), so writes
         # are serialised. The flag lets a test harness drive the server from another
@@ -191,6 +204,19 @@ class StateStore:
             self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self._create()
+        # Dual-write: Mnestic mirrors the graph for Datalog evidence / knowledge.
+        # SQLite remains the engine source of truth. Missing mnestic → no-op mirror.
+        if mirror is not None:
+            self.mirror = mirror
+        else:
+            from .mnestic_store import open_mirror
+            if mirror_path is not None:
+                mpath = mirror_path
+            elif path and path != ":memory:":
+                mpath = path + ".mnestic.db" if not path.endswith(".mnestic.db") else path
+            else:
+                mpath = ":memory:"
+            self.mirror = open_mirror(mpath)
 
     def _create(self) -> None:
         c = self.conn
@@ -249,6 +275,14 @@ class StateStore:
                 type        TEXT NOT NULL,
                 payload     TEXT NOT NULL DEFAULT '{}'
             );
+            CREATE TABLE IF NOT EXISTS utterances (
+                id          TEXT PRIMARY KEY,
+                campaign_id TEXT NOT NULL,
+                ts          TEXT NOT NULL DEFAULT '',
+                role        TEXT NOT NULL DEFAULT '',
+                who         TEXT NOT NULL DEFAULT '',
+                text        TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         c.commit()
@@ -268,7 +302,18 @@ class StateStore:
         )
         self._upsert_entities(c)
         self.conn.commit()
+        self._mirror(c)
         return c.id
+
+    def _mirror(self, c: Campaign) -> None:
+        mirror = getattr(self, "mirror", None)
+        if mirror is None:
+            return
+        try:
+            mirror.replace_campaign(c)
+        except Exception:
+            # Mirror must never break engine saves.
+            pass
 
     def _upsert_entities(self, c: Campaign) -> None:
         for e in c.entities.values():
@@ -295,11 +340,46 @@ class StateStore:
                      kind=excluded.kind, text=excluded.text, known_by=excluded.known_by""",
                 (f.id, c.id, f.kind, f.text, json.dumps(f.known_by)),
             )
+        # Drop rows removed during play so they cannot resurrect on load_campaign.
+        live_ids = set(c.entities)
+        for row in self.conn.execute(
+            "SELECT id FROM entities WHERE campaign_id=?", (c.id,)
+        ):
+            if row["id"] not in live_ids:
+                self.conn.execute(
+                    "DELETE FROM entities WHERE campaign_id=? AND id=?",
+                    (c.id, row["id"]),
+                )
+        live_edges = {(e.src, e.dst, e.relation) for e in c.edges}
+        for row in self.conn.execute(
+            "SELECT src, dst, relation FROM edges WHERE campaign_id=?", (c.id,)
+        ):
+            key = (row["src"], row["dst"], row["relation"])
+            if key not in live_edges:
+                self.conn.execute(
+                    "DELETE FROM edges WHERE campaign_id=? AND src=? AND dst=? AND relation=?",
+                    (c.id, key[0], key[1], key[2]),
+                )
+        live_facts = {f.id for f in c.facts}
+        for row in self.conn.execute(
+            "SELECT id FROM facts WHERE campaign_id=?", (c.id,)
+        ):
+            if row["id"] not in live_facts:
+                self.conn.execute(
+                    "DELETE FROM facts WHERE campaign_id=? AND id=?",
+                    (c.id, row["id"]),
+                )
         for r in c.roll_log:
             self.conn.execute(
-                """INSERT OR IGNORE INTO roll_log
+                """INSERT INTO roll_log
                    (id, campaign_id, ts, actor, formula, total, dice, modifier, purpose, outcome)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     outcome=excluded.outcome,
+                     total=excluded.total,
+                     dice=excluded.dice,
+                     modifier=excluded.modifier,
+                     purpose=excluded.purpose""",
                 (r.id, c.id, r.ts, r.actor, r.formula, r.total, json.dumps(r.dice),
                  r.modifier, r.purpose, r.outcome),
             )
@@ -308,6 +388,29 @@ class StateStore:
                 """INSERT OR IGNORE INTO event_log
                    (id, campaign_id, ts, type, payload) VALUES (?,?,?,?,?)""",
                 (ev.id, c.id, ev.ts, ev.type, json.dumps(ev.payload)),
+            )
+        # Speech memory: rewrite to match the in-memory list (capped by the server).
+        self.conn.execute("DELETE FROM utterances WHERE campaign_id=?", (c.id,))
+        for u in (c.utterances or []):
+            if not isinstance(u, dict):
+                continue
+            uid = str(u.get("id") or "").strip()
+            if not uid:
+                continue
+            self.conn.execute(
+                """INSERT INTO utterances (id, campaign_id, ts, role, who, text)
+                   VALUES (?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     ts=excluded.ts, role=excluded.role,
+                     who=excluded.who, text=excluded.text,
+                     campaign_id=excluded.campaign_id""",
+                (
+                    uid, c.id,
+                    str(u.get("ts") or ""),
+                    str(u.get("role") or ""),
+                    str(u.get("who") or ""),
+                    str(u.get("text") or "")[:2000],
+                ),
             )
 
     def save(self, c: Campaign) -> None:
@@ -362,6 +465,21 @@ class StateStore:
                 EventRecord(id=ev["id"], campaign_id=ev["campaign_id"], ts=ev["ts"],
                             type=ev["type"], payload=json.loads(ev["payload"] or "{}"))
             )
+        try:
+            utt_rows = self.conn.execute(
+                "SELECT * FROM utterances WHERE campaign_id=? ORDER BY rowid",
+                (campaign_id,),
+            )
+        except sqlite3.OperationalError:
+            utt_rows = []
+        for u in utt_rows:
+            c.utterances.append({
+                "id": u["id"],
+                "role": u["role"] or "",
+                "who": u["who"] or "",
+                "text": u["text"] or "",
+                "ts": u["ts"] or "",
+            })
         return c
 
     def list_campaigns(self) -> list[dict]:
@@ -371,6 +489,12 @@ class StateStore:
         return [dict(r) for r in rows]
 
     def close(self) -> None:
+        mirror = getattr(self, "mirror", None)
+        if mirror is not None:
+            try:
+                mirror.close()
+            except Exception:
+                pass
         self.conn.close()
 
     def __enter__(self) -> "StateStore":

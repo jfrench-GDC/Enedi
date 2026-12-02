@@ -86,8 +86,94 @@ _D20 = {
     "labels": {"look": "Search"},
 }
 
-# ``written`` is a ruleset the engine has no model for. It has no numbers to tune.
-DEFAULTS = {"dice": _DICE, "percentile": _PERCENTILE, "d20": _D20, "written": {}}
+_SET = {
+    "pool_cap": 10, "difficulty_default": 0,
+    "attributes": ["Body", "Coordination", "Sense", "Knowledge", "Command", "Charm"],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Sense", "pool": "Dice pool"},
+}
+_HIGHEST = {
+    "stress_max": 9, "trauma_max": 4,
+    "attributes": [
+        "Hunt", "Study", "Survey", "Tinker", "Finesse", "Prowl",
+        "Skirmish", "Wreck", "Attune", "Command", "Consort", "Sway",
+    ],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Survey", "sanity": "Stress", "round": "Action roll"},
+}
+_SPEND = {
+    "default_difficulty": 4, "die": "1d6",
+    "attributes": [
+        "Athletics", "Driving", "Health", "Preparedness",
+        "Scuffling", "Shooting", "Stability",
+    ],
+    "sanity": True, "conditions": True, "hand_slots": 1,
+    "labels": {"look": "Investigate", "sanity": "Stability", "hands": "Pools"},
+}
+_HITS = {
+    "dice": 2, "success_on": 5, "focus_on": 4,
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Test", "round": "Test"},
+}
+_OSR = {
+    "die": "1d20", "chance_die": "1d6", "chance_success": 1,
+    "abilities": ["STR", "INT", "WIS", "DEX", "CON", "CHA"],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Search"},
+}
+_ICRPG = {
+    "die": "1d20", "target_default": 12, "easy_mod": -3, "hard_mod": 3,
+    "abilities": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Attempt", "round": "Attempt"},
+}
+_UNDER3D6 = {
+    "dice": 3, "die": "3d6",
+    "attributes": ["ST", "DX", "IQ", "HT"],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Sense roll"},
+}
+_FOURTH = {
+    "die": "1d20", "degrees": False,
+    "abilities": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Perception", "round": "Power"},
+}
+_FIFTH = {
+    "die": "1d20", "dc_easy": 10, "dc_medium": 15, "dc_hard": 20,
+    "crit_natural": 20, "fumble_natural": 1,
+    "abilities": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Perception"},
+}
+_FUDGE = {
+    "dice": 4, "refresh": 3,
+    "sanity": False, "conditions": True, "hand_slots": 1,
+    "labels": {"look": "Notice", "hands": "Fate points", "pool": "Fate points"},
+}
+_STORYTELLER = {
+    "difficulty": 6, "again": None,
+    "attributes": [
+        "Strength", "Dexterity", "Stamina", "Charisma", "Manipulation",
+        "Appearance", "Perception", "Intelligence", "Wits",
+    ],
+    "sanity": False, "conditions": True,
+    "labels": {"look": "Perception", "pool": "Dice pool"},
+}
+_RANK = {
+    "attributes": ["Psyche", "Strength", "Endurance", "Warfare"],
+    "sanity": False, "conditions": False,
+    "labels": {"look": "Psyche", "round": "Compare"},
+}
+
+# ``written`` remains for blank custom books with no numbers yet.
+DEFAULTS = {
+    "dice": _DICE, "percentile": _PERCENTILE, "d20": _D20, "written": {},
+    "set": _SET, "highest": _HIGHEST, "spend": _SPEND, "hits": _HITS,
+    "osr": _OSR, "icrpg": _ICRPG, "under3d6": _UNDER3D6,
+    "fourth": _FOURTH, "fifth": _FIFTH, "fudge": _FUDGE,
+    "storyteller": _STORYTELLER, "rank": _RANK,
+}
 
 # What the rules page shows. ``sentence`` is the rule, with field values filled in.
 CATALOG = [
@@ -147,7 +233,7 @@ CATALOG = [
         "id": "vitals",
         "title": "Vitals",
         "sheets": ["dice"],
-        "sentence": "Level 1 splits {starting_vitals} points between HP and Sanity. Each level adds {vitals_per_level}. HP and Sanity each stay at least {min_hp}.",
+        "sentence": "Level 1 splits {starting_vitals} points between HP and Sanity. Each level adds {vitals_per_level}. HP and Sanity each stay at least {min_hp}. At 0 Body or 0 Sanity the player dies.",
         "fields": [
             {"key": "starting_vitals", "label": "Level 1 budget", "kind": "int"},
             {"key": "vitals_per_level", "label": "Per level", "kind": "int"},
@@ -213,14 +299,22 @@ CATALOG = [
     {
         "id": "sheet",
         "title": "Character sheet",
-        "sheets": ["dice", "percentile", "d20"],
+        "sheets": [
+            "dice", "percentile", "d20", "set", "highest", "spend", "hits",
+            "osr", "icrpg", "under3d6", "fourth", "fifth", "fudge",
+            "storyteller", "rank",
+        ],
         "sentence": "",
         "fields": [],
     },
     {
         "id": "words",
         "title": "Words",
-        "sheets": ["dice", "percentile", "d20"],
+        "sheets": [
+            "dice", "percentile", "d20", "set", "highest", "spend", "hits",
+            "osr", "icrpg", "under3d6", "fourth", "fifth", "fudge",
+            "storyteller", "rank",
+        ],
         "sentence": "The words on the table's controls.",
         "fields": [
             {"key": "labels", "label": "Labels", "kind": "map"},
@@ -232,6 +326,18 @@ _SHEET_SENTENCE = {
     "dice": "The sheet shows the dice pool, the attributes, and the points left this round.",
     "percentile": "The sheet shows characteristics, skills, Luck, and Sanity as percentages.",
     "d20": "The sheet shows the abilities and a d20 check.",
+    "set": "The sheet shows stats and skills as dice, and reads matching sets.",
+    "highest": "The sheet shows action ratings, stress, harm, and trauma.",
+    "spend": "The sheet shows investigative ratings and general ability pools.",
+    "hits": "The sheet shows traits and hit points; tests succeed on 5 or 6.",
+    "osr": "The sheet shows abilities, class, level, and saving throws.",
+    "icrpg": "The sheet shows stats, effort dice, hearts, and loot cards.",
+    "under3d6": "The sheet shows attributes, secondary characteristics, and skills.",
+    "fourth": "The sheet shows abilities, defences, and at-will / encounter / daily powers.",
+    "fifth": "The sheet shows abilities, proficiency, skills, and class features.",
+    "fudge": "The sheet shows aspects, a skill pyramid, stunts, and fate points.",
+    "storyteller": "The sheet shows attributes, abilities, and advantages as dots.",
+    "rank": "The sheet shows ranked attributes and powers — no dice.",
 }
 
 

@@ -27,7 +27,7 @@ import urllib.request
 
 from dmcore.author import check_document, read_document
 from dmcore.engine import EngineError
-from dmcore.provider import ScriptedProvider
+from dmcore.provider import ScriptedProvider, RoutedProvider
 from dmcore.serve import build_app, make_server
 from dmcore.session import Session, execute_action
 from ._util import FakeRoller, make_campaign, signature, BaseTest
@@ -155,14 +155,23 @@ def _haunting_gm() -> ScriptedProvider:
     the diaries (a cost-free play whose effect costs Sanity and unlocks the
     buried secret), break into the basement, put down the Rat Pack and the Undead
     Fiend by flat damage, and close the objective. No d20 anywhere — CoC has no
-    such economy."""
+    such economy.
+
+    After each engine outcome that triggers a narrate follow-up (move, read, …),
+    the session consumes a second provider reply. Interleave plain narration so
+    the next decide line is not burned by that follow-up.
+    """
+    beat = "The moment settles. You take in the place."
     return ScriptedProvider([
         _gm("You step out of Mr. Knott's office into the Boston night.",
             {"type": "move", "location": "the-neighborhood"}),
+        beat,
         _gm("You cross the quiet street and enter the old Corbitt Place.",
             {"type": "move", "location": "corbitt-house"}),
+        beat,
         _gm("You go up into the house's ground floor.",
             {"type": "move", "location": "house-ground"}),
+        beat,
         _gm("You pocket the bound diaries from where they lie open.",
             {"type": "take", "actor": "pc", "item": "corbitt-diaries"}),
         _gm("You read the diaries. The Macario tragedy is clear; one fact "
@@ -171,6 +180,7 @@ def _haunting_gm() -> ScriptedProvider:
              "ability": "study"}),
         _gm("You go down into the dark below.",
             {"type": "move", "location": "house-basement"}),
+        beat,
         _gm("You turn on the rat pack. The keeper rolls 1D3 plus 1D4 for the "
             "blow: nine.",
             {"type": "damage", "target": "rat-pack", "amount": 9}),
@@ -218,6 +228,13 @@ class TestTheHauntingPlaysThroughTheAiGm(unittest.TestCase):
 
     def _login(self) -> None:
         with self.opener.open(self._url(f"/?k=haunting-ai-token")) as r:
+            r.read()
+        # Multi-seat party: claim the lead investigator before turns.
+        req = urllib.request.Request(
+            self._url("/api/seats/claim"),
+            data=json.dumps({"seat": "pc"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with self.opener.open(req) as r:
             r.read()
 
     def _post_turn(self, text: str) -> dict:
@@ -365,7 +382,78 @@ class TestTheHauntingMoveInject(BaseTest):
         self.assertEqual(eng.campaign.current_location, "knott-office")
 
 
-class TestTheHauntingOnTheServer(unittest.TestCase):
+class TestTheHauntingRoutesDecideAndNarrate(BaseTest):
+    """The routed provider splits a turn across two models: a small, JSON-constrained
+    model *decides* the engine action; a larger model *narrates* the resolved result.
+
+    The decider writes no prose (its output is JSON-only), so the narration the player
+    reads is the *narrator's* — proof the decide -> resolve -> narrate sequence fired
+    and that a take the decider picked lands in the Pack, not guessed by a single
+    free-form model. This is the deterministic proof of the live split (the 230M
+    decides, the 8B narrates) that the flaky 14B run could not show.
+    """
+
+    def setUp(self) -> None:
+        sc, eng, self.store = make_campaign(HAUNTING, campaign_id="haunting-routed")
+        self.sc = sc
+        self.eng = eng
+
+    @staticmethod
+    def _decide(*actions: dict) -> dict:
+        """A decider turn: JSON actions only, no narration the player can read."""
+        return {"actions": list(actions)}
+
+    def test_the_decider_decides_the_narrator_narrates(self) -> None:
+        # Four crossings plus the pickup, each split: the decider picks the engine
+        # action, the narrator speaks the scene the engine just resolved.
+        decider = ScriptedProvider([
+            self._decide({"type": "move", "location": "the-neighborhood"}),
+            self._decide({"type": "move", "location": "corbitt-house"}),
+            self._decide({"type": "move", "location": "house-ground"}),
+            self._decide({"type": "take", "actor": "pc", "item": "corbitt-diaries"}),
+        ])
+        narrator = ScriptedProvider([
+            "The Boston night closes over you.",
+            "The old Corbitt Place waits at the end of the street.",
+            "Upstairs, the floorboards hold their breath.",
+            "You fold the diaries into your coat.",
+        ])
+        self.s = Session(self.sc, self.eng,
+                         provider=RoutedProvider(decider, narrator))
+
+        self.s.turn("Move out into the dark.")
+        self.s.turn("Enter the old Corbitt Place.")
+        self.s.turn("Go up into the house.")
+        last = self.s.turn("Pocket the papers.")
+
+        # the decider's actions moved the party and took the diaries (bug #1 via routing)
+        self.assertEqual(self.eng.campaign.current_location, "house-ground")
+        self.assertTrue(self.eng.has_item("pc", "corbitt-diaries"))
+        # the narration the player reads is the *narrator's* prose, not the decider's
+        # (the decider wrote nothing) — the guess-then-discard path is gone
+        self.assertIn("diaries into your coat", last.narration)
+        self.assertNotIn("{", last.narration)  # the decider's JSON never leaks
+        # the take the decider chose is in the turn's actions, resolved by the engine
+        self.assertTrue(any(a.get("type") == "take" and
+                            a.get("item") == "corbitt-diaries" for a in last.actions))
+
+    def test_the_decider_writes_no_narration_itself(self) -> None:
+        # The decider is JSON-only: a decide call carries actions and no prose; the
+        # prose is the narrator's, on the narrate call.
+        routed = RoutedProvider(
+            ScriptedProvider([self._decide({"type": "move", "location": "the-neighborhood"})]),
+            ScriptedProvider(["A crossing into the dark."]),
+        )
+        self.assertTrue(routed.needs_separate_narration)
+        self.assertTrue(routed.is_routed)
+        decided = routed.chat([], system="x", phase="decide")
+        self.assertEqual(decided.narration, "")
+        self.assertEqual(decided.actions, [{"type": "move", "location": "the-neighborhood"}])
+        narrated = routed.chat([], system="x", phase="narrate")
+        self.assertEqual(narrated.narration, "A crossing into the dark.")
+
+
+class TestTheHauntingServerLoads(BaseTest):
     """The server loads the same file the editor checks: ``/api/scenario`` runs the
     editor's validator over the loaded document."""
 

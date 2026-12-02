@@ -79,6 +79,7 @@ class Gate:
     partial: int = 0
     spent: int = 0
     excess: int = 0
+    omen: int = 0
     crit_at: int = CRIT_AT
 
     @property
@@ -108,7 +109,7 @@ class Gate:
         change the damage. A natural 20, or a modified total at ``crit_at``,
         is a critical success even when it also clears the DC.
         """
-        total = natural + self.proficiency + self.excess
+        total = natural + self.proficiency + self.excess - self.omen
         dc = self.effective_dc
         low = dc - self.partial
         if natural == 20 or total >= self.crit_at:
@@ -123,7 +124,7 @@ class Gate:
             outcome=outcome, natural=natural, total=total, dc=dc,
             env_mod=self.env_mod, target_mod=self.target_mod,
             choice=self.choice, spent_mod=self.spent_mod,
-            proficiency=self.proficiency, excess=self.excess, base=self.base,
+            proficiency=self.proficiency, excess=self.excess, omen=self.omen, base=self.base,
             tag=self.tag, ability=self.ability,
         )
 
@@ -142,6 +143,8 @@ class Gate:
             "d20": o.natural,
             "proficiency": o.proficiency,
             "excess": o.excess,
+            "omen": self.omen,
+            "partial": self.partial,
             "total": o.total,
             "crit_at": self.crit_at,
             "outcome": o.outcome,
@@ -161,6 +164,7 @@ class GateOutcome:
     spent_mod: int
     proficiency: int
     excess: int
+    omen: int
     base: int
     tag: str
     ability: str

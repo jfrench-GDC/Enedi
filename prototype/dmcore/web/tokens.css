@@ -1,0 +1,257 @@
+/* Player design tokens + layout primitives.
+   Roles follow Carbon; values are Teenage Engineering brutalist (te-dark).
+   See DESIGN.md. */
+
+:root,
+html[data-theme="te-dark"] {
+  /* —— Color (roles) —— */
+  --background: #0e0d0c;
+  --layer-01: #1a1816;
+  --layer-02: #24211e;
+  --field-01: #1f1c19;
+  --text-primary: #f4ecdd;
+  --text-secondary: #a89b88;
+  --text-helper: #7a6f62;
+  --text-on-layer: #1a1410;
+  --text-secondary-on-layer: #5c5146;
+  --border-subtle: rgba(244, 236, 221, .10);
+  --border-strong: rgba(244, 236, 221, .28);
+  --border-interactive: rgba(255, 92, 0, .55);
+  --icon-primary: #f4ecdd;
+  /* TE orange for CTAs / active only — labels keep a warmer gold. */
+  --interactive: #ff5c00;
+  --interactive-ink: #1a0a00;
+  --label-accent: #e0a33a;
+  --support-error: #c44a3a;
+  --support-info: #3d6f9a;
+  --support-success: #3d7a52;
+  --layer-inverse: #f4ecdd;
+  --layer-inverse-soft: #e7dcc8;
+
+  /* —— Spacing (4px base) —— */
+  --space-01: 2px;
+  --space-02: 4px;
+  --space-03: 6px;
+  --space-04: 8px;
+  --space-05: 12px;
+  --space-06: 16px;
+  --space-07: 24px;
+  --space-08: 32px;
+
+  /* —— Radius (hard) —— */
+  --radius-none: 0;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+
+  /* —— Border —— */
+  --border-width: 1px;
+  --border-width-strong: 2px;
+
+  /* —— Type —— */
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: ui-serif, Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --font-gothic: "UnifrakturMaguntia", "UnifrakturCook", "Old English Text MT", var(--font-serif);
+  --type-label-size: .66rem;
+  --type-label-track: .12em;
+  --type-ui-size: .84rem;
+  --type-body-size: 1.05rem;
+  --type-title-size: 1.15rem;
+  --type-display-size: 1.7rem;
+  --type-label: 650 var(--type-label-size) / 1.2 var(--font-sans);
+  --type-ui: 650 var(--type-ui-size) / 1.3 var(--font-sans);
+  --type-body: 400 var(--type-body-size) / 1.45 var(--font-serif);
+  --type-title: 650 var(--type-title-size) / 1.2 var(--font-serif);
+  --type-display: 650 var(--type-display-size) / 1.1 var(--font-serif);
+
+  /* —— Runtime (set in JS) —— */
+  --playbar: 0px;
+
+  /* —— Legacy aliases (existing rules) —— */
+  --bg: var(--background);
+  --bg-2: var(--layer-01);
+  --cream: var(--text-primary);
+  --cream-2: var(--layer-inverse-soft);
+  --ink: var(--text-on-layer);
+  --ink-soft: var(--text-secondary-on-layer);
+  --gold: var(--label-accent);
+  --gold-ink: #2a1c08;
+  --muted: var(--text-secondary);
+  --line: var(--border-subtle);
+  --danger: var(--support-error);
+  --omen: var(--support-error);
+  --good: var(--support-success);
+  --sans: var(--font-sans);
+  --serif: var(--font-serif);
+  --gothic: var(--font-gothic);
+
+  /* —— Scrollbar —— */
+  --scrollbar-size: 10px;
+  --scrollbar-track: var(--background);
+  --scrollbar-thumb: #3a342e;
+  --scrollbar-thumb-hover: #52483f;
+}
+
+/* Thin TE-dark scrollbars (Firefox + WebKit). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+*::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+*::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border: 2px solid var(--scrollbar-track);
+  border-radius: var(--radius-sm);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+*::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
+}
+
+/* Fine-pointer hover for controls. Touch skips this to avoid sticky hover. */
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled),
+  a.lib,
+  .tab,
+  .seat-pill,
+  .journal-tab,
+  .journal-chip,
+  .header-menu,
+  .rail-tab,
+  .skill,
+  button.way,
+  button.chip,
+  .chip {
+    transition:
+      background-color .12s ease,
+      border-color .12s ease,
+      color .12s ease,
+      filter .12s ease;
+  }
+
+  /* Ghost / outline on dark ground */
+  button.way:not(:disabled):hover,
+  button.sound:not(:disabled):hover,
+  button.new-game:not(:disabled):hover,
+  button.edit-mode:not(:disabled):hover:not([aria-pressed="true"]),
+  button.secondary:not(:disabled):hover,
+  .composer .voice:not(:disabled):hover:not(.recording),
+  .header-menu:not(:disabled):hover,
+  a.lib:hover,
+  .journal-chip:not(:disabled):hover:not(.journal-chip-on),
+  .seat-pill:not(:disabled):hover:not(.mine),
+  .party-strip .seat-pill:hover:not(.mine),
+  .chip:hover {
+    color: var(--text-primary);
+    border-color: var(--interactive);
+    background: var(--layer-02);
+  }
+
+  button.primary:not(:disabled):hover,
+  .composer-actions .primary:not(:disabled):hover {
+    background: #ff7033;
+    color: var(--interactive-ink);
+  }
+
+  button.say:not(:disabled):hover,
+  .skill:not(:disabled):hover,
+  .tab.active:hover {
+    filter: brightness(0.96);
+  }
+
+  .tab:not(.active):hover,
+  .rail-tab:not(.rail-on):hover,
+  .journal-tab:not(.journal-tab-on):hover,
+  .story-switch button:not([aria-pressed="true"]):hover {
+    color: var(--text-primary);
+    background: #2e2a26;
+    border-color: var(--border-strong);
+  }
+
+  .journal-tab-on:hover,
+  .story-switch button[aria-pressed="true"]:hover,
+  button.edit-mode[aria-pressed="true"]:hover,
+  .seat-pill.mine:hover {
+    filter: brightness(1.06);
+  }
+}
+
+/* —— Layout primitives —— */
+
+.stack,
+.stack-md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-05);
+  min-width: 0;
+}
+.stack-xs { display: flex; flex-direction: column; gap: var(--space-02); min-width: 0; }
+.stack-sm { display: flex; flex-direction: column; gap: var(--space-03); min-width: 0; }
+.stack-lg { display: flex; flex-direction: column; gap: var(--space-06); min-width: 0; }
+
+.cluster,
+.cluster-sm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-03);
+  min-width: 0;
+}
+.cluster-xs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-02); min-width: 0; }
+.cluster-md { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-04); min-width: 0; }
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--layer-01);
+}
+
+.band {
+  display: flex;
+  align-items: center;
+  gap: var(--space-05);
+  width: 100%;
+  padding: var(--space-04) var(--space-06);
+  box-sizing: border-box;
+}
+.band-safe {
+  padding-top: calc(var(--space-04) + env(safe-area-inset-top));
+}
+
+.frame {
+  background: var(--layer-01);
+  color: var(--text-primary);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-05) var(--space-06);
+  box-shadow: none;
+}
+.frame-inverse {
+  background: var(--layer-inverse);
+  color: var(--text-on-layer);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  padding: var(--space-05) var(--space-06);
+  box-shadow: none;
+}
+
+.kicker,
+.label-type {
+  font: var(--type-label);
+  letter-spacing: var(--type-label-track);
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}

@@ -1,0 +1,28 @@
+id: tiny-minimal
+title: Tiny Corridor
+ruleset: tiny
+description: A one-room TinyD6 smoke test.
+starting_location: corridor
+setup: A short stone corridor. Something scrapes ahead.
+
+locations:
+  - id: corridor
+    name: Corridor
+    description: Narrow stone, torch smoke, one closed door at the far end.
+
+objectives:
+  - name: Reach the door
+    description: Cross the corridor and open the door.
+
+party:
+  - id: mira
+    name: Mira
+    heritage: Human
+    traits:
+      - Brave
+      - Quick
+      - Sharp-eyed
+      - Heritage Trait
+    weapon_group: light melee
+    hp: 6
+    max_hp: 6

@@ -1,0 +1,31 @@
+id: d20-minimal
+title: d20 Minimal
+ruleset: d20
+description: Tiny fixture for d20 System skill checks and saves.
+starting_location: hall
+
+locations:
+  - id: hall
+    name: Guard Hall
+    description: A stone hall with a locked chest and a watchful sentry.
+
+objectives:
+  - name: Open the chest
+    description: Pick the lock or force it open.
+
+party:
+  - id: pc
+    name: Mara
+    hp: 12
+    max_hp: 12
+    ac: 16
+    to_hit: 3
+    damage: 1d8+2
+    level: 2
+    abilities: { STR: 2, DEX: 3, CON: 1, INT: 0, WIS: 1, CHA: -1 }
+    skills:
+      Open Lock: 7
+      Spot: 4
+      Fortitude: 3
+      Reflex: 5
+      Will: 1

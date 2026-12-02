@@ -13,13 +13,17 @@ is exchanged for an HttpOnly cookie. This is LAN-grade access control, not
 internet-grade: bind to ``127.0.0.1`` if you do not want other devices to reach it.
 
 Why stdlib: the prototype's whole point is a thin, dependency-light core. The
-server is threaded so a fast, local action (roll · play · react · resolve) is not
-blocked behind a slow AI-GM turn: each request runs in its own thread, and a
-single re-entrant engine lock serialises *state mutations* so the engine graph is
-never half-written by two actions at once. The lock is the only shared lock in the
-program, and it is held only for the duration of an engine call — not, yet, for the
-~35-second model call inside a turn (that split — snapshot, release, model,
-re-acquire, apply — is the next latency win; see open-questions O-020).
+server is threaded so each request runs in its own thread, and a single
+re-entrant engine lock serialises state mutations so the engine graph is never
+half-written by two actions at once. **Today the lock is held for the whole
+``/api/turn`` path**, including the ~35–120s model call — so other seats queue
+behind one turn. Splitting that (snapshot → release → model → re-acquire → apply)
+is still the next multi-seat latency win; not yet implemented.
+
+Host vs player (multi-seat): opening ``/gm``, ``/edit``, ``/app``, or ``/rules``
+sets an HttpOnly ``dm_gm`` cookie. Player faces (``/``, ``/play``, ``/join``)
+clear it. Solo tables (one PC) treat the token holder as host. Player action
+APIs require a claimed seat when the party has more than one PC.
 
 NOTE: this supersedes the earlier "single-threaded HTTPServer ⇒ serialised, no
 locks" design. That model made every fast action *feel* as slow as a GM turn —
@@ -40,23 +44,39 @@ import traceback
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import environment
+from .audio import content_type, list_loops, resolve_loop, store_loop
 from .author import check_document, read_document, save_document
 from .dice import Roller, attribute_points, validate_character_dice
 from .engine import (Engine, EngineError, affordability_gaps, validate_vitals,
                      VITALS_PER_LEVEL, vitals_budget)
 from .provider import Provider, build_provider
 from .scenario import load_scenario
+from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry
 from .session import Session, execute_action
 from .state import StateStore
+from .portraits import (
+    content_type as portrait_content_type,
+    list_portraits,
+    public_url as portrait_public_url,
+    resolve_portrait,
+    store_portrait,
+)
 from .systems import delete_profile, profile_for, rulesets_payload, save_profile
+from .theater import as_gate_alias, from_incoming, theater_from_result
 from .voice import MAX_AUDIO_BYTES, get_transcriber
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "dm_token"
+GM_COOKIE = "dm_gm"
 ATTRS = ("Brawn", "Finesse", "Vision", "Resolve")
+_request_ctx = threading.local()
+# Host-only faces: set dm_gm so multi-seat players holding the join token
+# cannot read every sheet or call scenario/reset/ruleset mutations.
+_GM_PATHS = frozenset({"/gm", "/edit", "/app", "/rules"})
+_PLAYER_PATHS = frozenset({"/", "/play", "/console", "/join"})
 
 
 # --------------------------------------------------------------------------- #
@@ -113,15 +133,34 @@ def describe_result(r: dict) -> str:
     if kind == "roll_round":
         shown = r.get("shown") or []
         bits = ", ".join(f"{d.get('die')} → {_face_label(d.get('face'))}" for d in shown)
-        return f"Rolled {bits}. Pool: {_pool_label(r.get('pool') or {})}."
+        line = f"Rolled {bits}. Pool: {_pool_label(r.get('pool') or {})}."
+        # Place-clock beats are spoken by the DM — never pasted onto the dice line.
+        if r.get("sanity_to") is not None and r.get("sanity_from") != r.get("sanity_to"):
+            line += f" Sanity {r.get('sanity_from')} → {r.get('sanity_to')}."
+        return line
+    if kind == "clock":
+        return r.get("line") or r.get("note") or r.get("clock") or ""
     if kind == "use_ability":
         label = r.get("item_name") or r.get("item")
         text = f"{label}.{r.get('ability')}: {r.get('result')}"
         effect = r.get("effect") or {}
-        if effect:
+        dealt = int(r.get("damage") or 0)
+        if dealt:
+            who = r.get("target_name") or r.get("target") or "them"
+            text += f" — {dealt} damage to {who}"
+            if r.get("new_hp") is not None:
+                text += f" (now {r.get('new_hp')} hp)"
+            dice = r.get("damage_dice")
+            if dice:
+                text += f" [{', '.join(str(d) for d in dice)}]"
+        elif effect:
             text += f" — {_effect_label(effect)}"
+        elif r.get("result") in ("fail", "failure"):
+            text += " — no damage"
         return text + "."
     if kind == "equip":
+        if r.get("from_take"):
+            return f"Took {r.get('item')} into hand."
         replaced = f" (stowed {r.get('replaced')})" if r.get("replaced") else ""
         return f"Readied {r.get('item')}{replaced}. It becomes active next round."
     if kind == "unequip":
@@ -134,7 +173,13 @@ def describe_result(r: dict) -> str:
         label = r.get("item_name") or r.get("item")
         text = f"{label}.{r.get('ability')}: {r.get('result')}"
         effect = r.get("effect") or {}
-        if effect:
+        dealt = int(r.get("damage") or 0)
+        if dealt:
+            who = r.get("target_name") or r.get("target") or "them"
+            text += f" — {dealt} damage to {who}"
+            if r.get("new_hp") is not None:
+                text += f" (now {r.get('new_hp')} hp)"
+        elif effect:
             text += f" — {_effect_label(effect)}"
         return text + (" It breaks." if r.get("broken") else "") + "."
     if kind == "check":
@@ -153,40 +198,154 @@ def describe_result(r: dict) -> str:
         p = r.get("pending_attack") or {}
         return (f"You {r.get('reaction')}: effective AC {p.get('effective_ac')} "
                 f"({'would hit' if p.get('would_hit') else 'dodged'}).")
+    if kind == "omen":
+        return r.get("line") or r.get("effect") or "An omen takes hold."
+    if kind == "death":
+        return r.get("line") or "You die."
+    if kind == "victory":
+        return r.get("line") or "The case is closed."
+    if kind == "rout":
+        return r.get("line") or "The town comes apart. Run."
+    if kind == "cure":
+        spent = ", ".join(f"{n} {k}" for k, n in (r.get("cost") or {}).items())
+        return f"{r.get('name') or 'The omen'} clears. Spent {spent}."
     if kind == "enemy_attack":
         hit = "hit" if r.get("hit") else "miss"
-        dice = r.get("damage_dice") or []
-        dice_str = f" (1d4 = {r.get('damage')})" if dice else ""
+        ac = r.get("effective_ac", r.get("ac"))
+        dealt = int(r.get("damage") or 0)
+        extra = f", {dealt} damage" if hit and dealt else ""
         return (f"{r.get('attacker_name') or 'An enemy'} strikes: d20 {r.get('d20')} "
-                f"vs AC {r.get('ac')} → {hit}{dice_str}.")
+                f"vs AC {ac} → {hit}{extra}.")
     if kind in ("damage", "heal"):
         return f"{r.get('kind')}: now {r.get('new_hp')} hp."
     if kind == "transfer":
         return (f"{r.get('item')}: {r.get('from')} → {r.get('to')}."
                 if r.get("ok", True) else f"{r.get('item')}: transfer rejected.")
     if kind == "take":
-        return f"Picked up {r.get('name') or r.get('item')}."
+        name = r.get("name") or r.get("item")
+        return f"You take the {name}."
     if kind == "depart":
-        return "The captain casts off, and the dock falls behind."
+        return "He casts off with you. The slipway falls behind."
     if kind == "remain":
         return "The captain leaves you on the dock."
+    if kind == "glance":
+        return r.get("note") or "You look around."
     if kind == "look":
         return r.get("note") or "You look into the fog."
     if kind == "examine":
         return r.get("note") or "You look closer."
+    if kind == "read":
+        return r.get("note") or "You read it."
     if kind == "talk":
-        return r.get("text") or "The captain speaks."
+        text = r.get("text") or "The captain speaks."
+        if r.get("sanity_to") is not None and r.get("sanity_from") != r.get("sanity_to"):
+            text += f" Sanity {r.get('sanity_from')} → {r.get('sanity_to')}."
+        return text
     if kind == "roll":
         return f"{r.get('formula')} = {r.get('total')}."
     if kind == "move":
-        return f"Moved to {r.get('location')}."
+        if r.get("stayed"):
+            return ""
+        name = r.get("name") or r.get("location")
+        desc = str(r.get("description") or "").strip()
+        woke = str(r.get("woke") or "").strip()
+        # Offline fallback only — live play narrates via the DM. Never "You come to".
+        bits = []
+        if name:
+            bits.append(str(name))
+        if desc:
+            bits.append(desc)
+        if woke:
+            bits.append(woke)
+        return " ".join(bits)
     if kind == "objective":
-        return f"Objective {r.get('name')}: {r.get('status')}."
+        status = r.get("status") or "open"
+        name = r.get("name") or "aim"
+        if status == "complete":
+            return f"{name} — complete."
+        return f"Objective {name}: {status}."
     if kind == "condition":
         return "Condition changed."
     if kind == "fact":
         return "A fact was recorded."
+    if kind == "face_points":
+        n = r.get("amount") or 0
+        why = r.get("reason") or "progress"
+        return f"You earn {n} face-point{'s' if n != 1 else ''} ({why})."
+    if kind == "spend_face":
+        return (f"You spend a face-point on the {r.get('die') or 'die'} die "
+                f"({r.get('attribute')}).")
+    if kind == "third_die":
+        if r.get("already"):
+            return "A third die is already yours."
+        return "A third die unlocks — blank faces waiting for face-points."
+    if kind == "quilp_bargain":
+        return r.get("text") or "Quilp keeps his bargain."
+    if kind == "quorum_move":
+        return _describe_quorum_move(r)
     return json.dumps(r, ensure_ascii=False)
+
+
+def _describe_quorum_move(r: dict) -> str:
+    """Human line for a Quorum protocol result — never raw JSON in the log."""
+    move = str(r.get("move") or "").strip().lower()
+    actor = str(r.get("actor") or "a seat").strip() or "a seat"
+    role = str(r.get("role") or "").strip()
+    who = f"{actor}" + (f" ({role})" if role and role != actor else "")
+    bits: list[str] = []
+    if move == "propose":
+        warrant = r.get("warrant") or {}
+        text = str(warrant.get("text") or "").strip() or "a warrant"
+        cites = warrant.get("cites") or []
+        cite = ", ".join(str(c) for c in cites if str(c).strip()) if cites else (
+            "honest Gap" if warrant.get("gap") else "no cites")
+        bits.append(f"{who} proposes: {text} [{cite}].")
+    elif move == "challenge":
+        ch = r.get("challenge") or {}
+        bits.append(f"{who} challenges warrant {ch.get('warrant') or '?'}.")
+    elif move == "cite":
+        cites = r.get("cites") or []
+        bits.append(
+            f"{who} cites {', '.join(str(c) for c in cites) or 'Ledger facts'} "
+            f"onto {r.get('warrant_id') or 'a warrant'}.")
+    elif move == "revise":
+        if r.get("struck"):
+            bits.append(f"{who} strikes warrant {r.get('warrant_id') or '?'} from the Frame.")
+        else:
+            bits.append(f"{who} revises warrant {r.get('warrant_id') or '?'}.")
+    elif move == "retrieve":
+        check = r.get("check") or {}
+        if check.get("success") and r.get("fact"):
+            fact = r.get("fact") or {}
+            bits.append(
+                f"{who} retrieves into the Ledger: "
+                f"{fact.get('id') or '?'} — {fact.get('text') or 'a fact'}.")
+        else:
+            bits.append(f"{who} retrieves — cache undisturbed.")
+    elif move == "seal":
+        dig = r.get("digest") or "?"
+        seals = r.get("seals") or {}
+        n = len(seals) if isinstance(seals, dict) else 0
+        bits.append(f"{who} Seals digest {dig} ({n} Seal{'s' if n != 1 else ''} on the Frame).")
+    elif move == "pass":
+        bits.append(f"{who} passes this Pulse.")
+    else:
+        bits.append(f"{who} plays {move or 'a move'}.")
+    if r.get("attention_spent"):
+        bits.append(f"Attention −{r.get('attention_spent')} (now {r.get('attention')}).")
+    if r.get("struck"):
+        struck = r.get("struck") or []
+        if isinstance(struck, list) and struck and move != "revise":
+            bits.append(f"Struck unanswered: {', '.join(str(x) for x in struck)}.")
+    if r.get("pulse_closed"):
+        bits.append(
+            f"Pulse closes — ticks {r.get('ticks', '?')}, "
+            f"drift {r.get('drift', '?')}.")
+    if r.get("locked"):
+        bits.append(f"Frame locked on digest {r.get('digest') or '?'}.")
+    if r.get("failed"):
+        bits.append(str(r.get("fail_reason") or "The cell fails."))
+    return " ".join(bits).strip()
 
 
 def _check_info(check) -> dict | None:
@@ -210,10 +369,18 @@ def _needs_target(ab: dict) -> bool:
 # --------------------------------------------------------------------------- #
 # The app: one campaign, one session, one in-memory transcript
 # --------------------------------------------------------------------------- #
+def _cookie_flags(*, secure: bool = False) -> str:
+    """Cookie attributes for LAN HTTP or WWW HTTPS (via TLS terminator)."""
+    flags = "Path=/; HttpOnly; SameSite=Lax"
+    if secure:
+        flags += "; Secure"
+    return flags
+
+
 class App:
     def __init__(self, scenario, engine: Engine, store: StateStore, provider: Provider,
                  token: str, base_campaign: str, seed: int | None = None,
-                 transcriber=None) -> None:
+                 transcriber=None, public_url: str | None = None) -> None:
         self.scenario = scenario
         self.engine = engine
         self.store = store
@@ -221,9 +388,13 @@ class App:
         self.token = token
         self.base_campaign = base_campaign
         self.seed = seed
+        self.public_url = (public_url or "").rstrip("/") or None
         self.session = Session(scenario, engine, provider=provider, manual=False)
         self.transcript: list[dict] = []
         self.last_gate: dict | None = None
+        self.last_theater: dict | None = None
+        self.last_incoming: dict | None = None
+        self.last_omen: dict | None = None
         self.last_shown: list | None = None
         self.last_check: dict | None = None
         self.last_attack: dict | None = None
@@ -234,6 +405,8 @@ class App:
         self.transcriber = transcriber or get_transcriber()
         self.index_html = self._load_index()
         self.gm_html = self._load_gm()
+        self.seats = SeatRegistry.for_store(getattr(store, "path", None))
+        self.seats.prune_unknown({e.id for e in self.seats.party_entities(engine.campaign)})
         # One re-entrant lock over all engine mutations/reads, so a threaded request
         # can never see or write a half-applied campaign. See module docstring.
         self.lock = threading.RLock()
@@ -267,6 +440,12 @@ class App:
                 self.last_shown = saved["last_shown"]
             if isinstance(saved.get("last_gate"), dict):
                 self.last_gate = saved["last_gate"]
+            if isinstance(saved.get("last_theater"), dict):
+                self.last_theater = saved["last_theater"]
+            elif self.last_gate:
+                self.last_theater = dict(self.last_gate)
+            if isinstance(saved.get("last_omen"), dict):
+                self.last_omen = saved["last_omen"]
 
     def _persist_transcript(self) -> None:
         path = self._transcript_path()
@@ -278,6 +457,8 @@ class App:
                 "transcript": self.transcript[-80:],
                 "last_shown": self.last_shown,
                 "last_gate": self.last_gate,
+                "last_theater": self.last_theater,
+                "last_omen": self.last_omen,
             }, ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
@@ -318,11 +499,204 @@ class App:
                     "<h1>dmcore/web/gm.html is missing</h1>")
 
     # -- payloads --
+    def _cookie_header(self, *pairs: tuple[str, str], secure: bool = False,
+                       clear: tuple[str, ...] = ()) -> list[str]:
+        flags = _cookie_flags(secure=secure)
+        out = [f"{name}={value}; {flags}" for name, value in pairs if value]
+        for name in clear:
+            out.append(f"{name}=; {flags}; Max-Age=0")
+        return out
+
+    def join_url(self, host_header: str = "") -> str:
+        """Absolute URL for the QR / phone lobby."""
+        if self.public_url:
+            return f"{self.public_url}/join?k={self.token}"
+        bases = _join_bases(host_header)
+        # Prefer a LAN IP when available so phones on Wi-Fi can open the QR.
+        base = next((b for b in bases if "127.0.0.1" not in b), bases[0])
+        return f"{base}/join?k={self.token}"
+
+    def _party_pcs(self) -> list:
+        return self.seats.party_entities(self.engine.campaign)
+
     def _pc(self):
-        pc = self.engine.campaign.entity("pc")
-        if pc is None:
-            raise RuntimeError("this scenario has no entity with id 'pc'")
-        return pc
+        """The seated player character for this request (or the solo/default PC)."""
+        seat = getattr(_request_ctx, "seat", None)
+        gm = bool(getattr(_request_ctx, "gm", False))
+        party = self._party_pcs()
+        if seat:
+            ent = self.engine.campaign.entity(seat)
+            if ent is None or ent.kind != "pc":
+                raise RuntimeError(f"no seat {seat!r}")
+            return ent
+        legacy = self.engine.campaign.entity("pc")
+        if legacy is not None:
+            return legacy
+        if len(party) == 1:
+            return party[0]
+        if gm and party:
+            return party[0]
+        raise RuntimeError("claim a seat at /join before playing")
+
+    def _actor(self) -> str:
+        return self._pc().id
+
+    def _public_party(self) -> list[dict]:
+        rows = []
+        for e in self._party_pcs():
+            claim = self.seats.claims.get(e.id)
+            rows.append({
+                "id": e.id,
+                "name": e.name,
+                "open": claim is None,
+                "filled": claim is not None,
+                "hp": e.hp,
+                "max_hp": e.max_hp,
+                "conditions": list(e.conditions or []),
+                "portrait": portrait_public_url(str(e.data.get("portrait") or "")),
+            })
+        return rows
+
+    def _pc_sheet_public(self, e) -> dict:
+        """GM / roster sheet without private pack contents."""
+        return {
+            "id": e.id, "name": e.name, "hp": e.hp, "max_hp": e.max_hp,
+            "ac": e.ac, "sanity": e.data.get("sanity"),
+            "max_sanity": e.data.get("max_sanity"),
+            "conditions": list(e.conditions or []),
+            "aspects": list(e.data.get("aspects") or []),
+            "fate_points": e.data.get("fate_points"),
+            "stress": e.data.get("stress"),
+            "physical_stress": e.data.get("physical_stress"),
+            "mental_stress": e.data.get("mental_stress"),
+            "skills": dict(e.data.get("skills") or {}),
+            "role": e.data.get("role") or "",
+            "attention": e.data.get("attention"),
+            "refresh_attention": e.data.get("refresh_attention"),
+            "portrait": portrait_public_url(str(e.data.get("portrait") or "")),
+            "look": str(e.data.get("look") or ""),
+            "background": str(e.data.get("background") or ""),
+        }
+
+    def seats_payload(self, host_header: str = "", *, gm: bool = False) -> dict:
+        return {
+            "ok": True,
+            "join_url": self.join_url(host_header),
+            "public_url": self.public_url,
+            "seats": self.seats.roster(self.engine.campaign, reveal_claims=False),
+            "party": (
+                [self._pc_sheet_public(e) for e in self._party_pcs()] if gm else self._public_party()
+            ),
+        }
+
+    def claim_seat(self, seat_id: str, *, reclaim_id: str | None = None,
+                   label: str = "") -> tuple[bool, str | None, dict | None]:
+        try:
+            claim = self.seats.claim(
+                str(seat_id or "").strip(), self.engine.campaign,
+                label=label, reclaim_id=reclaim_id)
+        except KeyError:
+            return False, "no such seat", None
+        except PermissionError:
+            return False, "seat taken", None
+        return True, None, {"seat": claim.seat_id, "claim_id": claim.claim_id, "name": claim.label}
+
+    def release_seat(self, seat_id: str) -> tuple[bool, str | None]:
+        if not self.seats.release(str(seat_id or "").strip()):
+            return False, "seat was already open"
+        return True, None
+
+    def _loop_url(self, name: str) -> str:
+        """A playable URL for a location loop, or empty when the file is absent."""
+        found = resolve_loop(getattr(self, "scenario_path", "") or "", name)
+        return f"/audio/{found.name}" if found is not None else ""
+
+    def _footsteps_url(self, surface: str) -> str:
+        """One-shot footsteps for a walking surface, or empty when absent."""
+        kind = re.sub(r"[^a-z0-9]+", "", str(surface or "").strip().lower())
+        if not kind:
+            return ""
+        return self._loop_url(f"footsteps-{kind}.mp3")
+
+    def _sfx_url(self, ref) -> dict | None:
+        """Turn an authored {file, gain?} into a playable {url, file, gain?}."""
+        from .scenario import parse_sound_ref
+        parsed = parse_sound_ref(ref)
+        if not parsed:
+            return None
+        url = self._loop_url(parsed["file"])
+        if not url:
+            return None
+        out = {"url": url, "file": parsed["file"]}
+        if "gain" in parsed:
+            out["gain"] = parsed["gain"]
+        return out
+
+    def _resolve_result_sfx(self, result: dict) -> dict:
+        """Rewrite engine sfx file refs on a result (and its gate bands) to URLs."""
+        if not isinstance(result, dict):
+            return result
+        out = dict(result)
+        if out.get("sfx"):
+            resolved = self._sfx_url(out["sfx"])
+            if resolved:
+                out["sfx"] = resolved
+            else:
+                out.pop("sfx", None)
+        gate = out.get("gate")
+        if isinstance(gate, dict):
+            gate = dict(gate)
+            band_sfx = gate.get("band_sfx")
+            if isinstance(band_sfx, dict):
+                resolved_bands = {}
+                for key, raw in band_sfx.items():
+                    hit = self._sfx_url(raw)
+                    if hit:
+                        resolved_bands[str(key)] = hit
+                if resolved_bands:
+                    gate["band_sfx"] = resolved_bands
+                else:
+                    gate.pop("band_sfx", None)
+            out["gate"] = gate
+        return out
+
+    def _ambience_layer_payload(self, loc) -> list[dict]:
+        """Primary ambience plus optional stacked beds for the phone mixer."""
+        rows: list[dict] = []
+        seen: set[str] = set()
+
+        def add(name: str, gain: float | None = None) -> None:
+            url = self._loop_url(name)
+            if not url or url in seen:
+                return
+            seen.add(url)
+            row = {"url": url, "file": name}
+            if gain is not None:
+                row["gain"] = float(gain)
+            rows.append(row)
+
+        if loc is None:
+            return rows
+        primary = str(getattr(loc, "ambience", "") or "").strip()
+        if primary:
+            gain = getattr(loc, "ambience_gain", None)
+            try:
+                primary_gain = float(gain) if gain is not None else 0.82
+            except (TypeError, ValueError):
+                primary_gain = 0.82
+            add(primary, primary_gain)
+        for raw in list(getattr(loc, "ambience_layers", None) or []):
+            if isinstance(raw, dict):
+                name = str(raw.get("file") or raw.get("name") or "").strip()
+                gain = raw.get("gain")
+                try:
+                    gain_f = float(gain) if gain is not None else 0.32
+                except (TypeError, ValueError):
+                    gain_f = 0.32
+                add(name, gain_f)
+            else:
+                add(str(raw or "").strip(), 0.32)
+        return rows
 
     def _location_name(self) -> str:
         c = self.engine.campaign
@@ -374,10 +748,15 @@ class App:
                 }
             if not isinstance(card, dict):
                 continue
+            world = self.engine._world_item(str(card.get("id") or ""))
+            readable = bool(world is not None and self.engine._page_note(world))
+            unread = bool(world is not None and self.engine._pack_item_unread(pc, world))
             hand.append({
                 "id": card.get("id"),
                 "name": card.get("name"),
                 "kind": card.get("kind"),
+                "readable": readable,
+                "unread": unread,
                 "abilities": _ability_rows(card.get("abilities")),
             })
 
@@ -424,16 +803,20 @@ class App:
                 if e.data.get("tucked"):
                     if e.id not in revealed and e.id not in held:
                         tucked.append(e.id)
-                else:
+                elif e.id not in held and e.data.get("at") == c.current_location:
+                    # A held lantern is not still sitting on the barrel.
                     open_item = True
             if tucked:
-                places.append({
+                row = {
                     "id": fid,
                     "name": f.get("name") or fid,
                     "text": f.get("text") or "",
                     "closer": fid not in examined,
-                })
-            elif not open_item and fid not in examined:
+                }
+                places.append(row)
+            elif not open_item:
+                # Scenery stays on the table after you have looked at it. Examining
+                # the arch or the skiff must not wipe the place down to nothing.
                 places.append({
                     "id": fid,
                     "name": f.get("name") or fid,
@@ -482,48 +865,104 @@ class App:
                  "conditions": e.conditions}
                 for e in c.entities.values()
                 if e.kind == "enemy" and e.alive()
+                and e.data.get("location") == c.current_location
             ]
 
         facts = []
         for f in c.facts:
             if f.kind == "gm_secret":
                 continue
-            if f.known_by and pc.id not in f.known_by:
+            # Empty known_by means nobody has learned it yet — not "everyone knows".
+            if pc.id not in (f.known_by or []):
                 continue
-            facts.append({"kind": f.kind, "text": f.text})
+            facts.append({"kind": f.kind, "text": f.text, "id": f.id})
 
-        noticed = bool(revealed)
+        known_places = {str(i) for i in (pc.data.get("known_places") or [])}
+        noticed = bool(revealed or seen_places)
+        known_facts = {
+            f.id for f in c.facts
+            if pc.id in (f.known_by or [])
+        }
         objectives = []
         for name, meta in c.objectives.items():
             when = meta.get("when", "start")
             if when == "noticed" and not noticed:
+                continue
+            req = str(meta.get("requires_fact") or "").strip()
+            if req and req not in known_facts:
                 continue
             objectives.append({
                 "name": name, "status": meta.get("status", "open"),
                 "description": meta.get("description", ""),
             })
 
+        seat_id = getattr(_request_ctx, "seat", None)
         payload = {
             "ok": True,
             "campaign_id": c.id,
+            "status": c.status,
             "scenario": self.scenario.title,
             "scenario_id": self.scenario.id,
+            "scenario_description": str(self.scenario.description or "").strip(),
             "ruleset": self.scenario.ruleset,
+            "seat": seat_id or pc.id,
+            "seated": bool(seat_id),
+            "party": self._public_party(),
             # The modular UI contract: capabilities and labels, not ruleset names.
             "system": profile,
             "provider": self.provider.name,
             "location": ({
                 "id": loc.id, "name": loc.name, "description": loc.description,
+                "ambience": self._loop_url(loc.ambience),
+                "ambience_file": loc.ambience or "",
+                "ambience_gain": (
+                    float(loc.ambience_gain)
+                    if getattr(loc, "ambience_gain", None) is not None else 0.82),
+                "ambience_layers": self._ambience_layer_payload(loc),
+                "music": self._loop_url(loc.music),
+                "music_file": loc.music or "",
+                "music_gain": (
+                    float(loc.music_gain)
+                    if getattr(loc, "music_gain", None) is not None else 0.55),
+                "surface": loc.surface or "",
+                "footsteps": self._footsteps_url(loc.surface),
                 "modifies": dict(loc.modifies or {}),
                 "environment": loc.environment or "",
                 "effective_environment": environment.effective_status(
                     loc.environment or "", light_tier),
                 "light": light_tier,
+                "exits": [
+                    {"id": dest.id,
+                     # GM screen is omniscient — never "Unknown" for authored exits.
+                     "name": (
+                         dest.name
+                         if (getattr(_request_ctx, "gm", False) or dest.id in known_places)
+                         else "Unknown"),
+                     "known": (
+                         True if getattr(_request_ctx, "gm", False)
+                         else dest.id in known_places)}
+                    for dest_id in (loc.exits or [])
+                    if (dest := (c.entities.get(dest_id) or self.scenario.location(dest_id)))
+                ],
             } if loc else None),
+            "present": sorted(
+                (
+                    {
+                        "id": e.id,
+                        "name": e.name,
+                        "portrait": portrait_public_url(str(e.data.get("portrait") or "")),
+                    }
+                    for e in c.entities.values()
+                    if e.kind == "npc" and e.data.get("location") == c.current_location
+                    and not (e.id == "the-captain" and self.engine.captain_state(pc.id) not in (None, "here"))
+                ),
+                key=lambda row: row["name"],
+            ),
             "pc": {
                 "id": pc.id, "name": pc.name, "hp": pc.hp, "max_hp": pc.max_hp,
                 "ac": pc.ac, "sanity": pc.data.get("sanity"),
                 "max_sanity": pc.data.get("max_sanity"),
+                "ailments": list(pc.data.get("ailments") or []),
                 "level": int(pc.data.get("level", 1) or 1),
                 "vitals_chosen": bool(pc.data.get("vitals_chosen")),
                 "vitals_budget": (vitals_budget(
@@ -537,43 +976,133 @@ class App:
                 # the ruleset has.
                 "characteristics": pc.data.get("characteristics") or {},
                 "skills": pc.data.get("skills") or {},
+                "modifiers": dict(pc.data.get("modifiers") or {}),
+                "luck": pc.data.get("luck"),
+                "occupation": pc.data.get("occupation") or pc.data.get("background") or "",
+                "age": pc.data.get("age"),
+                "sex": pc.data.get("sex") or "",
+                "residence": pc.data.get("residence") or "",
+                "birthplace": pc.data.get("birthplace") or "",
+                "magic_points": pc.data.get("magic_points"),
+                "max_magic_points": pc.data.get("max_magic_points"),
+                "mov": pc.data.get("mov"),
+                "build": pc.data.get("build"),
+                "damage_bonus": pc.data.get("damage_bonus"),
+                "occupation_skills": list(pc.data.get("occupation_skills") or []),
+                "weapons": list(pc.data.get("weapons") or []),
+                "gear": list(pc.data.get("gear") or []),
+                "spending_level": pc.data.get("spending_level") or "",
+                "cash": pc.data.get("cash") or "",
+                "assets": pc.data.get("assets") or "",
+                "backstory": dict(pc.data.get("backstory") or {}),
                 "sheet": profile["sheet"],
                 "pool": {a: int(pool.get(a, 0)) for a in ATTRS},
-                "stats": attribute_points(pc.data.get("dice") or []),
+                "pool_at_roll": {
+                    a: int((pc.data.get("pool_at_roll") or {}).get(a, 0) or 0)
+                    for a in ATTRS
+                },
+                "stats": (
+                    dict(pc.data.get("stats") or {})
+                    if profile.get("sheet") != "dice"
+                    else attribute_points(pc.data.get("dice") or [])
+                ),
                 "proficiency": pc.data.get("proficiency") or {},
                 "dice_chosen": bool(pc.data.get("dice_chosen")),
+                "face_points": int(pc.data.get("face_points", 0) or 0),
+                "dice_unlocked": int(pc.data.get("dice_unlocked", 2) or 2),
                 "conditions": pc.conditions,
+                "dead": "dead" in (pc.conditions or []),
                 "dice": pc.data.get("dice") or [],
                 # The defence reactions offered while an enemy attack is pending,
                 # and the attack itself (None when the player is not being struck).
                 "reactions": [dict(r) for r in (pc.data.get("reactions") or [])],
                 "pending_attack": pc.data.get("pending_attack"),
-                # Dicebound only; the profile's `hands` capability gates the UI.
+                # Dicebound ready-slots; other hands panels read family fields below.
                 "hands": hands,
                 "in_combat": in_combat,
                 "round": token,
+                "combat_round": (
+                    self.engine.combat_round(pc.id) if in_combat else 0
+                ),
+                # Family sheet fields for RHSP You / Pack / Hands / Play panels.
+                "actions": dict(pc.data.get("actions") or {}),
+                "attributes": dict(pc.data.get("attributes") or {}),
+                "abilities": dict(pc.data.get("modifiers") or pc.data.get("abilities") or {}),
+                "effort": dict(pc.data.get("effort") or {}),
+                "ranks": dict(pc.data.get("ranks") or {}),
+                "pools": dict(pc.data.get("pools") or {}),
+                "investigative": dict(pc.data.get("investigative") or {}),
+                "general": dict(pc.data.get("general") or {}),
+                "aspects": list(pc.data.get("aspects") or []),
+                "stunts": list(pc.data.get("stunts") or []),
+                "traits": list(pc.data.get("traits") or []),
+                "powers": list(pc.data.get("powers") or [])
+                    if isinstance(pc.data.get("powers"), list)
+                    else ([str(pc.data.get("powers"))] if pc.data.get("powers") else []),
+                "heritage": str(pc.data.get("heritage") or ""),
+                "weapon_group": str(pc.data.get("weapon_group") or ""),
+                "background": str(pc.data.get("background") or ""),
+                "look": str(pc.data.get("look") or ""),
+                "portrait": portrait_public_url(str(pc.data.get("portrait") or "")),
+                "stuff": pc.data.get("stuff"),
+                "fate_points": pc.data.get("fate_points"),
+                "refresh": pc.data.get("refresh"),
+                "role": pc.data.get("role") or "",
+                "attention": pc.data.get("attention"),
+                "refresh_attention": pc.data.get("refresh_attention"),
+                "stance": list(pc.data.get("stance") or [])
+                    if isinstance(pc.data.get("stance"), list) else [],
+                "stress": pc.data.get("stress"),
+                "max_stress": pc.data.get("max_stress"),
+                "trauma": pc.data.get("trauma"),
+                "harm": pc.data.get("harm"),
+                "fp": pc.data.get("fp"),
+                "physical_stress": pc.data.get("physical_stress"),
+                "mental_stress": pc.data.get("mental_stress"),
+                "consequences": dict(pc.data.get("consequences") or {})
+                    if isinstance(pc.data.get("consequences"), dict) else {},
+                "loot": list(pc.data.get("loot") or [])
+                    if isinstance(pc.data.get("loot"), list) else [],
+                "to_hit": pc.data.get("to_hit"),
+                "damage": pc.data.get("damage"),
+                "surges": pc.data.get("surges"),
+                "max_surges": pc.data.get("max_surges"),
             },
             "intro": self.scenario.setup or "",
             "scene": {
                 "captain": self.engine.captain_state(pc.id),
                 "threat": threat,
+                "needs_glance": self.engine.needs_glance(pc.id),
+                "ask_knife": self._knife_is_on_his_belt(pc),
                 "revealed": sorted(revealed),
                 "sight": scene.get("sight") or ("all" if revealed else "none"),
             },
             "places": places,
             "ground": ground,
+            "tracked": self._tracked(scene, places, ground, improvised, known_places),
             "improvised": improvised,
             "hand": hand,
             "enemies": enemies,
             "objectives": objectives,
             "facts": facts,
-            "transcript": self.transcript[-40:],
+            "journal": self.engine.journal_for(pc.id),
+            "journal_codex": self.engine.journal_codex(pc.id),
+            "transcript": list(self.transcript),
             "last_gate": self.last_gate,
+            "last_theater": self.last_theater or self.last_gate,
+            "last_incoming": self.last_incoming,
+            "last_omen": self.last_omen,
             "last_check": self.last_check,
             "last_shown": self.last_shown,
             "last_attack": self.last_attack,
             "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
+            "quorum": (
+                self.engine.quorum_snapshot()
+                if getattr(self.engine, "quorum_snapshot", None)
+                and profile.get("family") == "quorum"
+                else None
+            ),
         }
         self._persist_transcript()
         return payload
@@ -618,7 +1147,11 @@ class App:
         pc = self._pc()
         for r in results:
             kind = r.get("kind")
-            if kind == "take":
+            if kind == "talk" and r.get("granted"):
+                out = {"kind": "received",
+                       "item": r.get("item") or self._item_display(str(r.get("granted"))),
+                       "by": r.get("who")}
+            elif kind == "take":
                 if not r.get("ok", True) or r.get("rejected"):
                     continue
                 out = {"kind": "received",
@@ -636,24 +1169,30 @@ class App:
                            "by": self._entity_name(to)}
         return out
 
-    def _split_dialogue(self, narration: str) -> tuple[str, list]:
-        """Pull NPC speech out of the GM's narration into {who, text} bubbles.
+    def _split_dialogue(self, narration: str, player_text: str = "",
+                        speaker_hint: str = "") -> tuple[str, list]:
+        """Pull NPC speech out of narration into {who, text} bubbles.
 
-        A dialogue segment reads ``Name: "speech"`` and names an NPC present in the
-        scene; the rest stays prose. A line the *player* is quoted is kept as prose
-        (the echo the prompt forbids), never turned into a bubble. A segment is split
-        whether it owns its line or trails prose on the same line.
+        A dialogue segment reads ``Name: "speech"`` and names an NPC; the rest
+        stays prose. The player's own words are never a bubble, even when the
+        model writes them as ``The Skiffman: "Please?"``. A quote keeps the
+        speaker already established in the paragraph, and a line the engine
+        attributes (``speaker_hint``) or a lone NPC who is here ("his hand…")
+        is his as well. Surrounding narration stays.
         """
         text = narration or ""
-        c = self.engine.campaign
         pc = self._pc()
         pc_key = pc.name.strip().lower()
-        # Canonical NPC names, with the surname as a loose match key.
         roster = []
         for n in self.scenario.npcs.values():
             nm = n.name.strip()
             key = nm.lower()
             roster.append((key, key.split()[-1], nm))
+        hint = self._canonical_speaker(speaker_hint, roster)
+        present = self._present_roster()
+        present_names = {p[2] for p in present}
+        if hint:
+            present_names.add(hint)
         full_re = re.compile(
             r'^\s*([A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3})\s*:\s*["“](.+?)["”]\s*$')
         inline_re = re.compile(
@@ -670,13 +1209,214 @@ class App:
                         disp = full
                         break
                 if disp and who_key != pc_key:
+                    if self._is_player_line(quote, player_text):
+                        # The model echoed the ask as his line. Drop it.
+                        continue
+                    if disp not in present_names:
+                        # Gone from this place — do not keep speaking as them.
+                        prose_lines.append(raw)
+                        continue
                     if lead:
                         prose_lines.append(lead)
                     bubbles.append({"who": disp, "text": quote})
                     continue
             prose_lines.append(raw)
         prose = "\n".join(prose_lines).strip()
+        prose, extra = self._lift_quoted_speech(
+            prose, roster, pc_key, player_text=player_text, speaker_hint=hint,
+            present=present)
+        bubbles.extend(extra)
         return prose, bubbles
+
+    def _present_roster(self) -> list:
+        """NPCs standing here, as (full key, last word, display name)."""
+        c = self.engine.campaign
+        pc = self._pc()
+        rows = []
+        for e in c.entities.values():
+            if e.kind != "npc" or e.data.get("location") != c.current_location:
+                continue
+            if e.id == "the-captain" and self.engine.captain_state(pc.id) not in (None, "here"):
+                continue
+            nm = (e.name or "").strip()
+            if not nm:
+                continue
+            key = nm.lower()
+            rows.append((key, key.split()[-1], nm))
+        return rows
+
+    def _canonical_speaker(self, hint: str, roster: list) -> str | None:
+        if not hint or not str(hint).strip():
+            return None
+        key = str(hint).strip().lower()
+        for full_key, last, full in roster:
+            if key == full_key or key == last or key == full.lower():
+                return full
+        return str(hint).strip()
+
+    def _lift_quoted_speech(self, prose: str, roster: list, pc_key: str,
+                            player_text: str = "", speaker_hint: str | None = None,
+                            present: list | None = None) -> tuple[str, list]:
+        """Pull quotes out of prose when a present NPC is the one speaking.
+
+        The labelled form ``Name: "line"`` is handled first. Models also bury
+        two speeches in one paragraph — the name up front, then a later quote
+        with no new speaker. That second quote is still his. ``His hand stays
+        on the blade. "…"`` belongs to the NPC who is here. A quote that is
+        the player's own line is not a bubble.
+        """
+        quote_re = re.compile(r'["“”„‟]([^"“”„‟]+)["“”„‟]')
+        bare_name = re.compile(
+            r"[A-Z][\w.'’\-]+(?:\s+[A-Z][\w.'’\-]+){0,3}")
+        present = present or []
+        allowed = {p[2] for p in present}
+        if speaker_hint:
+            allowed.add(speaker_hint)
+        bubbles = []
+        paragraphs = []
+        for para in (prose or "").split("\n"):
+            speaker = None
+            pieces = []
+            pos = 0
+            for m in quote_re.finditer(para):
+                before = para[pos:m.start()]
+                quote = m.group(1).strip()
+                if self._is_inscription(before):
+                    pieces.append(para[pos:m.end()])
+                    speaker = None
+                    pos = m.end()
+                    continue
+                if self._is_player_line(quote, player_text):
+                    named = self._speaker_before(before, roster, pc_key)
+                    if named:
+                        speaker = named
+                    lead = re.sub(r"[:]\s*$", "", before).rstrip()
+                    if lead and not bare_name.fullmatch(lead.strip()):
+                        pieces.append(lead + " ")
+                    pos = m.end()
+                    continue
+                who = self._speaker_before(before, roster, pc_key)
+                if (who is None and speaker and not self._player_cue(before)
+                        and self._speaker_before(before, roster, "") is None):
+                    who = speaker
+                if (who is None and speaker_hint and not self._player_cue(before)):
+                    who = speaker_hint
+                if (who is None and len(present) == 1 and self._pronoun_lead(before)
+                        and not self._player_cue(before)):
+                    who = present[0][2]
+                if who and who.strip().lower() != pc_key and who in allowed:
+                    lead = re.sub(r"[:]\s*$", "", before).rstrip()
+                    if lead:
+                        pieces.append(lead + " ")
+                    bubbles.append({"who": who, "text": quote})
+                    speaker = who
+                else:
+                    pieces.append(para[pos:m.end()])
+                    speaker = None
+                pos = m.end()
+            pieces.append(para[pos:])
+            paragraphs.append(re.sub(r"[ \t]{2,}", " ", "".join(pieces)).strip())
+        prose = "\n".join(paragraphs).strip()
+        prose = self._drop_dangling_speech(prose)
+        return prose, bubbles
+
+    @staticmethod
+    def _is_player_line(quote: str, player_text: str) -> bool:
+        """True when the quote is the player's utterance, not an NPC's sentence."""
+        def norm(text: str) -> str:
+            s = (text or "").strip().lower().strip("\"'“”„‟«»")
+            s = re.sub(r"[^\w\s]", "", s)
+            return re.sub(r"\s+", " ", s).strip()
+
+        q, p = norm(quote), norm(player_text)
+        return bool(q and p and q == p)
+
+    @staticmethod
+    def _player_cue(text: str) -> bool:
+        """The player is the one speaking. "You'd think" is not a cue."""
+        return bool(re.search(
+            r"\byou\b(?:\s+\w+){0,4}\s+(?:say|says|said|ask|asks|asked|whisper|"
+            r"whispers|tell|tells|mutter|mutters|call|calls|shout|shouts)\b",
+            text or "", re.IGNORECASE))
+
+    @staticmethod
+    def _pronoun_lead(text: str) -> bool:
+        return bool(re.search(r"\b(?:he|his|him|she|her|they|their)\b", text or "", re.IGNORECASE))
+
+    @staticmethod
+    def _is_inscription(before: str) -> bool:
+        """A sign or letter, not someone talking.
+
+        Bare ``word`` / ``words`` is too broad (\"the word tasting like ash\"
+        is speech cueing, not ink on a page).
+        """
+        return bool(re.search(
+            r"\b(?:marked|reads|read|written|inscribed|labeled|labelled|"
+            r"letter|page|note|scrap|ink|paper|vellum)\b|"
+            r"\b(?:the|these|those)\s+words\b|"
+            r"\bwords?\s+(?:on|upon|across|read|written|say|said|are)\b",
+            before or "", re.IGNORECASE))
+
+    def _strip_invented_speech(self, text: str) -> str:
+        """Drop labelled NPC lines from page/place theater (quotes are ink, not chat)."""
+        if not text:
+            return ""
+        roster = []
+        for n in self.scenario.npcs.values():
+            nm = (n.name or "").strip()
+            if nm:
+                roster.append(nm)
+        if not roster:
+            return text
+        names = "|".join(re.escape(n) for n in sorted(roster, key=len, reverse=True))
+        labelled = re.compile(
+            rf'(?:^|\n)\s*(?:{names})\s*:\s*["“].*?["”]\s*(?=\n|$)',
+            re.IGNORECASE | re.DOTALL)
+        cleaned = labelled.sub("\n", text)
+        return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+    @staticmethod
+    def _drop_dangling_speech(prose: str) -> str:
+        """A quote that moved into a bubble should not leave 'he mutters.' behind."""
+        kept = []
+        for sentence in re.split(r"(?<=[.!?])\s+", prose or ""):
+            bare = sentence.strip()
+            if re.fullmatch(
+                    r"(?:he|she|they)\s+(?:mutters?|says?|said|whispers?|warns?|"
+                    r"asks?|replies|replied|calls|called|shouts)\s*[,.]?",
+                    bare, flags=re.IGNORECASE):
+                continue
+            if bare:
+                kept.append(bare)
+        return " ".join(kept)
+
+    def _speaker_before(self, before: str, roster: list, pc_key: str):
+        """The NPC named closest to the end of ``before``, unless the player is speaking."""
+        low = (before or "").lower()
+        if not low.strip():
+            return None
+        you = None
+        # "You'd think" is not the player speaking. Only a speech cue is.
+        for m in re.finditer(
+                r"\byou\b(?:\s+\w+){0,4}\s+(?:say|says|said|ask|asks|asked|whisper|"
+                r"whispers|tell|tells|mutter|mutters|call|calls|shout|shouts)\b",
+                low):
+            you = m
+        best = None
+        best_at = -1
+        for key, last, full in roster:
+            if full.strip().lower() == pc_key:
+                continue
+            for token in (key, last):
+                if len(token) < 3:
+                    continue
+                for m in re.finditer(rf"\b{re.escape(token)}\b", low):
+                    if m.end() > best_at:
+                        best_at = m.end()
+                        best = full
+        if you is not None and you.end() > best_at:
+            return None
+        return best
 
     @staticmethod
     def _peel_dialogue(raw: str, full_re, inline_re):
@@ -689,17 +1429,396 @@ class App:
             return raw[:m.start(1)].strip(), m.group(1).strip(), m.group(2).strip()
         return raw, None, None
 
+    def _record_speech(self, result: dict, player_text: str = "") -> None:
+        """The scene stays prose. A quote in it is the NPC's dialogue card.
+
+        The player's own words are not that card. Engine talk lines are still
+        role system for the narration; each quote is its own npc line.
+        """
+        text = describe_result(result)
+        who = str(result.get("who") or "").strip()
+        prose, bubbles = self._split_dialogue(
+            text, player_text=player_text, speaker_hint=who)
+        bubbles = [b for b in bubbles
+                   if not self._is_player_line(b.get("text") or "", player_text)]
+        prose = (prose or "").strip()
+        if prose:
+            self.transcript.append({"role": "system", "text": prose, "meta": result})
+        elif not bubbles:
+            self.transcript.append({"role": "system", "text": text, "meta": result})
+        for bubble in bubbles:
+            self.transcript.append({
+                "role": "npc", "who": bubble["who"], "text": bubble["text"],
+                "meta": result,
+            })
+
+    def _narrate_engine_results(self, results: list, player_cue: str = "") -> str:
+        """Ask the DM to speak a consequence the engine already resolved."""
+        sess = getattr(self, "session", None)
+        gm = getattr(sess, "gm", None) if sess is not None else None
+        if gm is None or getattr(sess, "manual", False):
+            return ""
+        from .gm import resolve_voice
+        from .session import _consequence
+        voice, _src = resolve_voice(getattr(self, "scenario", None))
+        prompt = _consequence(results, [], voice=voice)
+        if player_cue:
+            prompt = f"The player: {player_cue}\n\n{prompt}"
+        try:
+            follow = gm.turn(prompt, log_player=False, phase="narrate")
+        except Exception:
+            return ""
+        return self._address_by_name((follow.narration or "").strip())
+
+    @staticmethod
+    def _narration_touches_page(spoken: str, page: str) -> bool:
+        """True when the DM's line seems to use the page, not a generic filler."""
+        if not spoken or not page:
+            return False
+        stop = {
+            "the", "and", "that", "this", "with", "from", "have", "will", "your",
+            "you", "for", "not", "are", "was", "were", "into", "onto", "then",
+            "than", "them", "they", "what", "when", "where", "which", "while",
+        }
+        words = [
+            w for w in re.findall(r"[A-Za-z']{4,}", page.lower())
+            if w not in stop
+        ]
+        if not words:
+            return len(spoken) > 80
+        hit = sum(1 for w in words if w in spoken.lower())
+        return hit >= max(2, min(5, len(set(words)) // 4))
+
+    @staticmethod
+    def _result_facts(result: dict) -> str:
+        """Authored / engine lines the DM must ground a beat in."""
+        bits = []
+        for key in ("name", "description", "note", "text", "line", "woke", "effect", "clock"):
+            bit = str(result.get(key) or "").strip()
+            if bit:
+                bits.append(bit)
+        return "\n".join(bits)
+
+    def _scene_theater(self, results: list, player_cue: str = "") -> str:
+        """Gothic DM prose for engine beats; authored text is knowledge, not the dump."""
+        batch = [r for r in results if r and not r.get("stayed")]
+        if not batch:
+            return ""
+        spoken = self._narrate_engine_results(batch, player_cue)
+        facts = "\n".join(self._result_facts(r) for r in batch).strip()
+        if spoken and self._narration_touches_page(spoken, facts):
+            return spoken
+        bits = []
+        for r in batch:
+            if r.get("kind") == "read":
+                page = str(r.get("text") or r.get("note") or "").strip()
+                name = str(r.get("name") or r.get("item") or "the page").strip()
+                bits.append(f"You read {name}.\n\n{page}" if page else describe_result(r))
+            else:
+                line = describe_result(r)
+                if line:
+                    bits.append(line)
+        return "\n\n".join(b for b in bits if b).strip()
+
+    def _document_theater(self, result: dict) -> str:
+        """Gothic read aloud of a page: LLM fed the words, else the page itself."""
+        name = str(result.get("name") or result.get("item") or "the page").strip()
+        return self._scene_theater([result], f"I read {name}.")
+
+    @staticmethod
+    def _page_fields(result: dict) -> tuple[str, str]:
+        """Authoritative document body + display name for a read result."""
+        page = str(result.get("text") or result.get("note") or "").strip()
+        name = str(result.get("name") or result.get("item") or "Document").strip()
+        return page, name
+
+    @staticmethod
+    def _strip_page_echo(narration: str, page: str) -> str:
+        """Drop framing sentences that are really the letter pasted back in."""
+        if not narration or not page:
+            return narration or ""
+        page_norm = re.sub(r"\s+", " ", page.lower())
+        page_norm = re.sub(r"[^\w\s]", "", page_norm)
+        kept = []
+        for sentence in re.split(r"(?<=[.!?])\s+", narration):
+            bare = sentence.strip()
+            if not bare:
+                continue
+            snip = re.sub(r"\s+", " ", bare.lower())
+            snip = re.sub(r"[^\w\s]", "", snip)
+            if len(snip) >= 18 and snip in page_norm:
+                continue
+            words = [w for w in snip.split() if len(w) > 3]
+            if len(words) >= 4:
+                hits = sum(1 for w in words if w in page_norm)
+                if hits >= max(3, int(len(words) * 0.65)):
+                    continue
+            kept.append(bare)
+        return " ".join(kept).strip()
+
+    def _with_page(self, entry: dict, results: list) -> dict:
+        """Attach the engine page so the UI can show ink apart from framing."""
+        for r in results or []:
+            if str(r.get("kind") or "") != "read":
+                continue
+            page, name = self._page_fields(r)
+            if not page:
+                continue
+            entry["page"] = page
+            entry["page_name"] = name
+            entry["text"] = self._strip_page_echo(entry.get("text") or "", page)
+            break
+        return entry
+
+    def _speak_theater(self, results: list, player_cue: str = "",
+                       meta: dict | None = None) -> None:
+        """Put one GM theater line on the transcript for resolved engine beats."""
+        theater = self._scene_theater(results, player_cue)
+        if not theater:
+            # Still surface the page when the model stays silent on a read.
+            page_only = {"role": "gm", "text": ""}
+            if meta is not None:
+                page_only["meta"] = meta
+            elif len(results) == 1:
+                page_only["meta"] = results[0]
+            page_only = self._with_page(page_only, results)
+            if page_only.get("page"):
+                self.transcript.append(page_only)
+            return
+        kinds = {str(r.get("kind") or "") for r in results if r}
+        # Letter / place-clock ink stays prose. Arrival and look-around speech
+        # still belongs in dialogue bubbles when someone here is talking.
+        ink = bool(kinds & {"read", "clock"})
+        if ink:
+            theater = self._strip_invented_speech(theater)
+        if not theater and not any(r.get("kind") == "read" for r in results):
+            return
+        if ink:
+            entry = {"role": "gm", "text": theater or ""}
+        else:
+            prose, bubbles = self._split_dialogue(theater)
+            entry = {"role": "gm", "text": prose, "bubbles": bubbles}
+        if meta is not None:
+            entry["meta"] = self._resolve_result_sfx(meta)
+        elif len(results) == 1:
+            entry["meta"] = self._resolve_result_sfx(results[0])
+        entry = self._with_page(entry, results)
+        if not (entry.get("text") or "").strip() and not entry.get("page"):
+            return
+        self.transcript.append(entry)
+
+    def _speak_clock_beat(self, result: dict, *, spoken: str = "") -> None:
+        """Narrate an authored place-clock line; skip if the DM already covered it."""
+        clock = str(result.get("clock") or "").strip()
+        if not clock:
+            return
+        if spoken and self._narration_touches_page(spoken, clock):
+            return
+        beat = {"kind": "clock", "line": clock, "note": clock, "name": "the place"}
+        self._speak_theater([beat], "The place stirs.", meta=beat)
+
+    def _address_by_name(self, text: str) -> str:
+        """The model sometimes speaks the actor id. The player is you."""
+        if not text:
+            return ""
+        text = re.sub(r"\bpc's\b", "your", text, flags=re.IGNORECASE)
+        return re.sub(r"\bpc\b", "you", text, flags=re.IGNORECASE)
+
+    def _tracked(self, scene: dict, places: list, ground: list,
+                 improvised: list, known_places: set) -> list:
+        """Labels for what a reply has already named. Not a menu of actions."""
+        noted = {str(i) for i in (scene.get("noted") or [])}
+        rows = []
+        for place in places:
+            if str(place.get("id") or "") in noted:
+                rows.append({"id": place["id"], "name": place["name"], "kind": "place"})
+        for item in (*ground, *improvised):
+            if str(item.get("id") or "") in noted:
+                rows.append({"id": item["id"], "name": item["name"], "kind": "item"})
+        loc = self.engine.campaign.entities.get(self.engine.campaign.current_location or "")
+        for dest_id in ((loc.data.get("exits") or []) if loc is not None else []):
+            if dest_id not in known_places:
+                continue
+            dest = self.engine.campaign.entities.get(dest_id)
+            if dest is None:
+                continue
+            rows.append({"id": dest.id, "name": dest.name, "kind": "way"})
+        return rows
+
+    def _notice(self, results: list, prose: str = "") -> None:
+        """Remember what this reply actually said, so the table can label it."""
+        ids = []
+        bits = [prose or ""]
+        for result in results or []:
+            bits.append(str(result.get("note") or ""))
+            bits.append(str(result.get("text") or ""))
+            bits.append(describe_result(result))
+            kind = result.get("kind")
+            if kind == "examine" and result.get("feature"):
+                ids.append(result["feature"])
+            if kind == "look":
+                ids.extend(result.get("found_places") or [])
+            ids.extend(result.get("found") or [])
+            if kind == "take" and result.get("item"):
+                ids.append(result["item"])
+        self.engine.remember(self._pc().id, ids)
+        self.engine.note_mentions(self._pc().id, " ".join(bits))
+
+    def _campaign_family(self) -> str:
+        ruleset = getattr(self.engine.campaign, "ruleset", "") or ""
+        return str((profile_for(ruleset) or {}).get("family") or ruleset or "")
+
+    def _remember_theater(self, result: dict) -> None:
+        """Store a family theater envelope; keep last_gate as the d20/legacy alias."""
+        family = self._campaign_family()
+        theater = theater_from_result(result, family=family)
+        if not theater and result.get("gate"):
+            theater = theater_from_result({"gate": result["gate"], "sfx": result.get("sfx")},
+                                         family=family or "dicebound")
+        if not theater:
+            return
+        note = result.get("note") or result.get("text") or ""
+        if note and not theater.get("note"):
+            theater["note"] = note
+        enriched = self._resolve_result_sfx({"gate": theater, "sfx": result.get("sfx") or theater.get("sfx")})
+        if enriched.get("sfx"):
+            theater["sfx"] = enriched["sfx"]
+        self.last_theater = theater
+        # Dicebound / d20 clients still read last_gate.
+        self.last_gate = as_gate_alias(theater)
+
+    def _remember_incoming(self, pending: dict | None) -> None:
+        """Queue the enemy counter d20 for theater after the player's blow."""
+        if not pending:
+            self.last_incoming = None
+            return
+        env = from_incoming(pending, family=self._campaign_family() or "dicebound")
+        self.last_incoming = env
+
+    def _remember_gate(self, result: dict) -> None:
+        # Prefer the family theater adapter; fall back to raw gate only.
+        if result.get("gate") or result.get("kind") in ("check", "attack", "quorum_move"):
+            self._remember_theater(result)
+            return
+        gate = result.get("gate")
+        if not gate:
+            return
+        enriched = self._resolve_result_sfx({"gate": gate, "sfx": result.get("sfx")})
+        gate = dict(enriched.get("gate") or gate)
+        note = result.get("note") or result.get("text") or ""
+        if note:
+            gate["note"] = note
+        if enriched.get("sfx"):
+            gate["sfx"] = enriched["sfx"]
+        self.last_gate = gate
+        self.last_theater = dict(gate)
+
+    def run_act(self, body: dict) -> tuple[bool, str | None, dict]:
+        """Engine-backed panel act: chip → execute_action → theater → transcript."""
+        spec = dict(body or {})
+        act_type = str(spec.get("type") or "").strip()
+        if not act_type:
+            return False, "an act type is required", self.state_payload()
+        spec["actor"] = spec.get("actor") or self._actor()
+        family = self._campaign_family()
+
+        # Fate invoke spend: decrement fate points before the check.
+        invokes = int(spec.get("invokes") or 0)
+        purpose = str(spec.get("purpose") or "").lower()
+        spend_fate = act_type == "check" and family in ("fate",) and (
+            invokes > 0 or purpose.startswith("invoke"))
+        if spend_fate:
+            if invokes <= 0:
+                spec["invokes"] = 1
+                invokes = 1
+            pc = self._pc()
+            fp = int(pc.data.get("fate_points") or 0)
+            if fp < invokes:
+                return False, f"need {invokes} fate point(s) (have {fp})", self.state_payload()
+            pc.data["fate_points"] = fp - invokes
+            self.engine._save()
+
+        # Ember/d20 checks need a DC when the chip only names an ability.
+        if act_type == "check" and family in ("ember", "d20", "fifth", "osr", "tiny"):
+            if spec.get("dc") is None and not spec.get("difficulty"):
+                tuned = profile_for(self.engine.campaign.ruleset).get("rules") or {}
+                spec["difficulty"] = "medium"
+                spec["dc"] = int(tuned.get("dc_medium") or 15)
+
+        try:
+            r = execute_action(spec, self.engine)
+            r = self._enrich(r)
+        except EngineError as e:
+            # Refund fate points if the check never ran.
+            if spend_fate:
+                pc = self._pc()
+                pc.data["fate_points"] = int(pc.data.get("fate_points") or 0) + invokes
+                self.engine._save()
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e), self.state_payload()
+
+        self._remember_theater(r)
+        if r.get("kind") == "check" and r.get("result"):
+            self.last_check = r["result"]
+        if r.get("kind") == "attack" and r.get("result"):
+            self.last_attack = r["result"]
+        if r.get("kind") == "roll_round":
+            self.last_shown = r.get("shown")
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._append_omens()
+        self._notice([r])
+        return True, None, self.state_payload()
+
     def roll_round(self) -> dict:
-        r = execute_action({"type": "roll_round", "actor": "pc"}, self.engine)
+        r = execute_action({"type": "roll_round", "actor": self._actor()}, self.engine)
         self.last_shown = r.get("shown") or []
         self.last_gate = None
+        self.last_theater = None
+        self.last_callout = None
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._speak_clock_beat(r)
+        self._append_omens()
         return self.state_payload()
+
+    def _remember_omen(self, result: dict) -> None:
+        """Surface the Red Die roll for the phone theater, distinct from action d20s."""
+        if result.get("kind") != "omen":
+            return
+        self.last_omen = {
+            "kind": "omen",
+            "die": result.get("die") or "red",
+            "die_label": result.get("die_label") or "Red Die",
+            "d20": result.get("d20"),
+            "dice": list(result.get("dice") or ([result["d20"]] if result.get("d20") is not None else [])),
+            "name": result.get("name") or "",
+            "table": result.get("table") or "",
+            "line": result.get("line") or result.get("effect") or "",
+            "tier": result.get("tier") or "",
+            "does": result.get("does") or "",
+        }
+
+    def _append_omens(self) -> None:
+        """A loss of hit points or Sanity may have rolled a table the action did not return."""
+        for result in self.engine._results:
+            kind = result.get("kind")
+            if kind not in ("omen", "death", "victory", "rout", "objective") or result.get("_shown"):
+                continue
+            result["_shown"] = True
+            if kind == "omen":
+                self._remember_omen(result)
+                self._speak_theater([result], "Something takes hold.")
+                continue
+            self.transcript.append({
+                "role": "system", "text": describe_result(result), "meta": result,
+            })
 
     def use_ability(self, item: str, ability: str, target: str | None,
                     spend: dict | None = None) -> tuple[bool, str | None]:
         try:
-            spec = {"type": "use_ability", "actor": "pc", "item": item,
+            spec = {"type": "use_ability", "actor": self._actor(), "item": item,
                     "ability": ability, "target": target or None}
             if spend:
                 spec["spend"] = spend
@@ -711,15 +1830,20 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
-        if r.get("gate"):
-            self.last_gate = r["gate"]
+        self._remember_theater(r)
+        # Counter d20 is staged after a connecting blow — queue it for a second theater.
+        pending = r.get("pending_attack") or (self._pc().data.get("pending_attack")
+                                              if r.get("damage") else None)
+        self._remember_incoming(pending if isinstance(pending, dict) else None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._speak_clock_beat(r)
+        self._append_omens()
         return True, None
 
     def equip(self, item: str, replace: str | None = None) -> tuple[bool, str | None]:
         """Ready an item into a hand (D-019). It is active next round."""
         try:
-            r = execute_action({"type": "equip", "actor": "pc", "item": item,
+            r = execute_action({"type": "equip", "actor": self._actor(), "item": item,
                                 "replace": replace}, self.engine)
         except EngineError as e:
             self.transcript.append({
@@ -733,7 +1857,7 @@ class App:
     def unequip(self, item: str) -> tuple[bool, str | None]:
         """Stow a hand item back into the pack."""
         try:
-            r = execute_action({"type": "unequip", "actor": "pc", "item": item},
+            r = execute_action({"type": "unequip", "actor": self._actor(), "item": item},
                                self.engine)
         except EngineError as e:
             self.transcript.append({
@@ -747,7 +1871,7 @@ class App:
     def strike(self, target: str, attribute: str | None = None) -> tuple[bool, str | None]:
         """A bare-fisted attack — the fallback when no weapon is in hand."""
         try:
-            r = execute_action({"type": "strike", "actor": "pc", "target": target,
+            r = execute_action({"type": "strike", "actor": self._actor(), "target": target,
                                 "attribute": attribute or None}, self.engine)
         except EngineError as e:
             self.transcript.append({
@@ -755,14 +1879,19 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        self._remember_theater(r)
+        pending = self._pc().data.get("pending_attack") if r.get("hit") else None
+        self._remember_incoming(pending if isinstance(pending, dict) else None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._speak_clock_beat(r)
+        self._append_omens()
         return True, None
 
     def improvise(self, item: str, ability: str | None = None,
                   target: str | None = None) -> tuple[bool, str | None]:
         """Grab a room object and use it in the same round (D-019)."""
         try:
-            r = execute_action({"type": "improvise", "actor": "pc", "item": item,
+            r = execute_action({"type": "improvise", "actor": self._actor(), "item": item,
                                 "ability": ability or None, "target": target or None},
                                self.engine)
         except EngineError as e:
@@ -771,17 +1900,19 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
-        if r.get("gate"):
-            self.last_gate = r["gate"]
         world = self.engine._world_item(item)
         if world is not None:
             r["item_name"] = world.name
+        self._remember_theater(r)
+        pending = r.get("pending_attack") or (
+            self._pc().data.get("pending_attack") if r.get("damage") else None)
+        self._remember_incoming(pending if isinstance(pending, dict) else None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return True, None
 
     def take(self, item: str) -> tuple[bool, str | None]:
         try:
-            r = execute_action({"type": "take", "actor": "pc", "item": item}, self.engine)
+            r = execute_action({"type": "take", "actor": self._actor(), "item": item}, self.engine)
         except EngineError as e:
             self.transcript.append({
                 "role": "system", "text": f"Rejected — {e}",
@@ -790,38 +1921,71 @@ class App:
             return False, str(e)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         self.last_callout = self._callout_from_results([r]) or self.last_callout
+        self._notice([r])
         return True, None
 
     def look(self) -> tuple[bool, str | None]:
         try:
-            r = execute_action({"type": "look", "actor": "pc"}, self.engine)
+            r = execute_action({"type": "look", "actor": self._actor()}, self.engine)
         except EngineError as e:
             self.transcript.append({
                 "role": "system", "text": f"Rejected — {e}",
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
-        if r.get("gate"):
-            self.last_gate = r["gate"]
-        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._remember_gate(r)
+        self.last_callout = None
+        self._speak_theater([r], "I look harder into the fog.")
+        self._notice([r])
+        self._append_omens()
+        return True, None
+
+    def glance(self) -> tuple[bool, str | None]:
+        """Look around. No roll: open objects become something the player can take."""
+        try:
+            r = execute_action({"type": "glance", "actor": self._actor()}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.last_callout = None
+        self._speak_theater([r], "I look around.")
+        self._notice([r])
         return True, None
 
     def examine(self, feature: str) -> tuple[bool, str | None]:
         try:
             r = execute_action(
-                {"type": "examine", "actor": "pc", "feature": feature}, self.engine)
+                {"type": "examine", "actor": self._actor(), "feature": feature}, self.engine)
         except EngineError as e:
             self.transcript.append({
                 "role": "system", "text": f"Rejected — {e}",
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
-        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._remember_gate(r)
+        self.last_callout = None
+        label = str(r.get("name") or feature or "it").strip()
+        self._speak_theater([r], f"I examine {label}.")
+        self._notice([r])
+        self._append_omens()
         return True, None
 
-    def talk(self, topic: str) -> tuple[bool, str | None]:
+    def review_journal(self, entry_id: str) -> tuple[bool, str | None]:
+        """Mark a Journal codex row as reviewed (clears new/updated)."""
         try:
-            r = execute_action({"type": "talk", "actor": "pc", "topic": topic}, self.engine)
+            self.engine.review_journal_entry(self._actor(), entry_id)
+        except EngineError as e:
+            return False, str(e)
+        return True, None
+
+    def read(self, item: str) -> tuple[bool, str | None]:
+        """Re-read a document or clue in the pack / hand / on the ground."""
+        try:
+            r = execute_action(
+                {"type": "read", "actor": self._actor(), "item": item}, self.engine)
         except EngineError as e:
             self.transcript.append({
                 "role": "system", "text": f"Rejected — {e}",
@@ -829,10 +1993,75 @@ class App:
             })
             return False, str(e)
         if r.get("gate"):
-            self.last_gate = r["gate"]
-        self.transcript.append({
-            "role": "npc", "who": r.get("who") or "the captain", "text": r.get("text") or "", "meta": r,
-        })
+            self._remember_gate(r)
+        self.last_callout = None
+        self._speak_theater(
+            [r], f"I read {r.get('name') or item}.", meta=r)
+        self._notice([r])
+        self._append_omens()
+        return True, None
+
+    def move(self, location: str) -> tuple[bool, str | None]:
+        try:
+            r = execute_action(
+                {"type": "move", "actor": self._actor(), "location": location}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.last_callout = None
+        if not r.get("stayed"):
+            name = str(r.get("name") or location).strip()
+            self._speak_theater([r], f"I go to {name}.")
+        self._append_omens()
+        return True, None
+
+    def depart(self) -> tuple[bool, str | None]:
+        """Cast off — with the skiffman, or alone on the abandoned skiff."""
+        try:
+            r = execute_action({"type": "depart", "actor": self._actor()}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.last_callout = None
+        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._notice([r])
+        return True, None
+
+    def _knife_is_on_his_belt(self, pc) -> bool:
+        """The blade stays his until a Resolve or Finesse check talks it off him."""
+        if self.engine.captain_state(pc.id) != "here":
+            return False
+        if self.engine.has_item(pc.id, "knife"):
+            return False
+        world = self.engine._world_item("knife")
+        return bool(world is not None and world.data.get("held_by") == "the-captain")
+
+    def talk(self, topic: str, ability: str | None = None) -> tuple[bool, str | None]:
+        try:
+            spec = {"type": "talk", "actor": self._actor(), "topic": topic}
+            if ability:
+                spec["ability"] = ability
+            r = execute_action(spec, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self._remember_gate(r)
+        if r.get("granted"):
+            self.last_callout = {"kind": "received", "item": r.get("item") or r["granted"],
+                                 "by": r.get("who")}
+        else:
+            self.last_callout = None
+        self._record_speech(r)
+        self._notice([r])
         return True, None
 
     def _creation_error(self, hp, sanity, dice=None) -> str | None:
@@ -862,7 +2091,7 @@ class App:
         if hp is None or sanity is None:
             return True, None
         try:
-            execute_action({"type": "set_vitals", "actor": "pc", "hp": hp,
+            execute_action({"type": "set_vitals", "actor": self._actor(), "hp": hp,
                             "sanity": sanity}, self.engine)
         except EngineError as e:
             return False, str(e)
@@ -877,7 +2106,7 @@ class App:
         if not ok:
             return False, err
         try:
-            r = execute_action({"type": "set_dice", "actor": "pc", "dice": dice}, self.engine)
+            r = execute_action({"type": "set_dice", "actor": self._actor(), "dice": dice}, self.engine)
         except EngineError as e:
             return False, str(e)
         self.transcript.append({
@@ -895,7 +2124,7 @@ class App:
         if not ok:
             return False, err
         try:
-            r = execute_action({"type": "accept_dice", "actor": "pc"}, self.engine)
+            r = execute_action({"type": "accept_dice", "actor": self._actor()}, self.engine)
         except EngineError as e:
             return False, str(e)
         self.transcript.append({
@@ -908,7 +2137,7 @@ class App:
     def react(self, reaction_id: str) -> tuple[bool, str | None]:
         """Spend a defence reaction's dice against the pending enemy attack."""
         try:
-            r = execute_action({"type": "react", "actor": "pc", "reaction": reaction_id},
+            r = execute_action({"type": "react", "actor": self._actor(), "reaction": reaction_id},
                                self.engine)
         except EngineError as e:
             self.transcript.append({
@@ -916,13 +2145,18 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        # Keep the incoming theater envelope in sync with the new AC preview.
+        pending = r.get("pending_attack") if isinstance(r, dict) else None
+        if not isinstance(pending, dict):
+            pending = self._pc().data.get("pending_attack")
+        self._remember_incoming(pending if isinstance(pending, dict) else None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return True, None
 
     def resolve_attack(self) -> tuple[bool, str | None]:
         """Commit the pending enemy attack: hit/miss, then the damage die."""
         try:
-            r = execute_action({"type": "resolve", "actor": "pc"}, self.engine)
+            r = execute_action({"type": "resolve", "actor": self._actor()}, self.engine)
         except EngineError as e:
             self.transcript.append({
                 "role": "system", "text": f"Rejected — {e}",
@@ -930,56 +2164,154 @@ class App:
             })
             return False, str(e)
         self.last_attack = r
+        self.last_incoming = None
+        self._remember_theater(r)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        self._append_omens()
         return True, None
+
+    def _remember_utterance(self, entry: dict) -> None:
+        """Project speech into campaign + Mnestic memory (graph spine P0)."""
+        from .state import new_id, now
+        text = str((entry or {}).get("text") or "").strip()
+        if not text:
+            return
+        row = {
+            "id": new_id("utt"),
+            "role": str(entry.get("role") or ""),
+            "who": str(entry.get("who") or entry.get("seat") or ""),
+            "text": text[:2000],
+            "ts": now(),
+        }
+        utts = getattr(self.engine.campaign, "utterances", None)
+        if utts is None:
+            self.engine.campaign.utterances = []
+            utts = self.engine.campaign.utterances
+        utts.append(row)
+        if len(utts) > 400:
+            del utts[:-400]
+        mirror = getattr(getattr(self.engine, "store", None), "mirror", None)
+        if mirror is not None and getattr(mirror, "ok", False):
+            try:
+                mirror.record_utterance(self.engine.campaign.id, row)
+            except Exception:
+                pass
 
     def turn(self, text: str) -> dict:
         start = time.perf_counter()
-        tr = self.session.turn(text)
+        pc = self._pc()
+        tr = self.session.turn(text, actor=pc.id)
         self.last_turn_ms = int((time.perf_counter() - start) * 1000)
-        self.transcript.append({"role": "player", "text": text})
         if tr.narration:
-            # Split NPC speech out of the narration into its own bubble(s), so an NPC
-            # line shows with a name + avatar instead of being folded into the scene.
-            prose, bubbles = self._split_dialogue(tr.narration)
-            self.transcript.append({"role": "gm", "text": prose, "bubbles": bubbles})
-        elif tr.results or tr.rejections:
-            # The model produced no words this round, but the engine resolved the
-            # player's action — that is a thin narration, not a broken GM.
-            self.transcript.append({
-                "role": "system",
-                "text": "Your action went through; the GM's voice is caught in the fog this round.",
-            })
-        else:
+            self.engine.learn_places_mentioned(pc.id, tr.narration)
+        player_entry = {
+            "role": "player", "text": text,
+            "who": pc.name, "seat": pc.id,
+        }
+        self.transcript.append(player_entry)
+        self._remember_utterance(player_entry)
+        spoken = self._address_by_name(tr.narration)
+        if spoken:
+            # Only letter / place-clock ink skips bubbles. A move or look that
+            # carries Skiffman speech must still lift into dialogue cards —
+            # treating those as page-ink was folding talk into the narrative.
+            ink_kinds = {"read", "clock"}
+            kinds = {str(r.get("kind") or "") for r in tr.results}
+            if kinds and kinds <= ink_kinds:
+                spoken = self._strip_invented_speech(spoken)
+                meta = tr.results[0] if len(tr.results) == 1 else {"kind": next(iter(kinds))}
+                entry = {"role": "gm", "text": spoken, "meta": meta}
+                entry = self._with_page(entry, tr.results)
+                self.transcript.append(entry)
+                self._remember_utterance(entry)
+            else:
+                # Split NPC speech out of the narration into its own bubble(s), so an NPC
+                # line shows with a name + avatar instead of being folded into the scene.
+                prose, bubbles = self._split_dialogue(spoken, player_text=text)
+                entry = {"role": "gm", "text": prose, "bubbles": bubbles}
+                entry = self._with_page(entry, tr.results)
+                self.transcript.append(entry)
+                self._remember_utterance(entry)
+        elif not tr.results and not tr.rejections:
             self.transcript.append({
                 "role": "system",
                 "text": "The GM did not answer. Is Ollama still running on the PC?",
             })
         for r in tr.results:
             r = self._enrich(r)
-            if r.get("gate"):
-                self.last_gate = r["gate"]
+            self._remember_gate(r)
             if r.get("kind") == "check" and r.get("result"):
                 self.last_check = r["result"]
             if r.get("kind") == "roll_round":
                 self.last_shown = r.get("shown")
-            self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+            if r.get("kind") == "talk":
+                self._record_speech(r, player_text=text)
+                continue
+            if r.get("kind") in ("read", "move", "examine", "glance", "look", "omen", "clock"):
+                if r.get("kind") == "omen":
+                    r["_shown"] = True
+                    self._remember_omen(r)
+                facts = self._result_facts(r)
+                # Look/glance keep the session's colour; the engine note is a
+                # feature dump for the scene, not a second speech bubble that
+                # would shadow "step to the edge" / "fog stays shut".
+                keep_spoken = bool(spoken) and (
+                    self._narration_touches_page(spoken, facts)
+                    or r.get("kind") in ("look", "glance"))
+                if keep_spoken:
+                    for e in reversed(self.transcript):
+                        if e.get("role") == "gm" and "meta" not in e:
+                            e["meta"] = r
+                            self._with_page(e, [r])
+                            break
+                    # Read already spoken: ensure the page block is attached somewhere.
+                    if r.get("kind") == "read" and not any(
+                            e.get("page") for e in self.transcript
+                            if (e.get("meta") or {}).get("kind") == "read"):
+                        for e in reversed(self.transcript):
+                            if e.get("role") == "gm":
+                                e["meta"] = e.get("meta") or r
+                                self._with_page(e, [r])
+                                break
+                    continue
+                # Session narration missed this beat — last resort is the engine line.
+                line = describe_result(r)
+                if line or r.get("kind") == "read":
+                    entry = {"role": "gm", "text": line or "", "meta": r}
+                    self.transcript.append(self._with_page(entry, [r]))
+                continue
+            line = describe_result(r)
+            if line:
+                self.transcript.append({"role": "system", "text": line, "meta": r})
+            self._speak_clock_beat(r, spoken=spoken)
         for rej in tr.rejections:
+            reason = str(rej.get("reason") or "")
+            # Model noise (invented verbs / prompt placeholders) stays out of theater.
+            if reason.startswith("Unknown action type:"):
+                continue
+            if "<" in reason and ">" in reason:
+                continue
+            if "id from Ways out" in reason or "Ways out" in reason:
+                continue
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {rej['reason']}",
-                "meta": {"kind": "rejection", "reason": rej["reason"]},
+                "role": "system", "text": f"Rejected — {reason}",
+                "meta": {"kind": "rejection", "reason": reason},
             })
         # Keep memory bounded; the engine's logs remain the durable record.
         if len(self.transcript) > 200:
             self.transcript = self.transcript[-200:]
-        # Surface the most recent item the player gained or lost this turn as a
-        # callout on the phone; it persists until the next movement.
-        moved = self._callout_from_results(tr.results)
-        if moved:
-            self.last_callout = moved
+        # Surface the most recent item gained or lost this turn as a short toast.
+        # Cleared on the next turn with no item change (phone also auto-dismisses).
+        self.last_callout = self._callout_from_results(tr.results)
+        self._notice(tr.results, spoken if tr.narration else "")
         return self.state_payload()
 
     def reset(self) -> dict:
+        """Wipe the live table to a fresh campaign of the scenario on disk.
+
+        The previous campaign row stays in the store ("this one stays saved").
+        The phone must re-forge dicebound vitals/dice before play continues.
+        """
         cid = f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
         campaign = self.scenario.build_campaign(cid, seed=self.seed)
         self.store.create_campaign(campaign)
@@ -990,11 +2322,16 @@ class App:
             "text": f"A new game begins at {self._location_name()}.",
         }]
         self.last_gate = None
+        self.last_theater = None
+        self.last_incoming = None
+        self.last_omen = None
         self.last_shown = None
         self.last_check = None
         self.last_attack = None
         self.last_turn_ms = None
         self.last_callout = None
+        self.seats.clear()
+        self._persist_transcript()
         return self.state_payload()
 
     def library_payload(self, host: str) -> dict:
@@ -1019,6 +2356,14 @@ class App:
                 entry["title"] = path.stem
                 scenarios.append(entry)
                 continue
+            # Journal sidecars and incomplete YAML parse as empty scenarios —
+            # keep them out of the launch shelf.
+            hard = [
+                issue for issue in scenario.validate()
+                if not str(issue).startswith("warning:")
+            ]
+            if hard or not scenario.locations or not scenario.starting_location:
+                continue
             entry.update({
                 "id": scenario.id,
                 "title": scenario.title,
@@ -1032,6 +2377,8 @@ class App:
             "running_title": self.scenario.title,
             "token": self.token,
             "bases": _join_bases(host),
+            "join_url": self.join_url(host),
+            "public_url": self.public_url,
             "scenarios": scenarios,
         }
 
@@ -1071,11 +2418,14 @@ class App:
             "text": f"Launched {scenario.title}. Campaign {campaign_id}.",
         }]
         self.last_gate = None
+        self.last_omen = None
         self.last_shown = None
         self.last_check = None
         self.last_attack = None
         self.last_turn_ms = None
         self.last_callout = None
+        self.seats.clear()
+        self.seats.prune_unknown({e.id for e in self.seats.party_entities(campaign)})
         self._persist_transcript()
         return True, None
 
@@ -1112,11 +2462,59 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         server_version = "DungeonMaster/0.1"
 
         # -- plumbing --
-        def _token_ok(self) -> bool:
+        def _cookies(self) -> SimpleCookie:
             cookie = SimpleCookie()
             cookie.load(self.headers.get("Cookie", ""))
-            morsel = cookie.get(COOKIE)
+            return cookie
+
+        def _token_ok(self) -> bool:
+            morsel = self._cookies().get(COOKIE)
             return bool(morsel and secrets.compare_digest(str(morsel.value), app.token))
+
+        def _token_matches(self, supplied: str | None) -> bool:
+            if not supplied or not app.token:
+                return False
+            a, b = str(supplied), str(app.token)
+            if len(a) != len(b):
+                return False
+            return secrets.compare_digest(a, b)
+
+        def _seat_claim(self) -> tuple[str | None, str | None]:
+            jar = self._cookies()
+            seat = jar.get(SEAT_COOKIE)
+            claim = jar.get(CLAIM_COOKIE)
+            seat_id = str(seat.value) if seat else None
+            claim_id = str(claim.value) if claim else None
+            if seat_id and claim_id and app.seats.verify(seat_id, claim_id):
+                return seat_id, claim_id
+            return None, None
+
+        def _is_gm(self) -> bool:
+            """True for the table host.
+
+            Solo tables (one PC): the shared token holder is the host.
+            Multi-seat: only browsers that opened /gm or /edit (dm_gm cookie).
+            """
+            if len(app._party_pcs()) <= 1:
+                return True
+            morsel = self._cookies().get(GM_COOKIE)
+            return bool(morsel and secrets.compare_digest(str(morsel.value), "1"))
+
+        def _bind_ctx(self, *, gm: bool = False) -> None:
+            seat_id, _claim = self._seat_claim()
+            _request_ctx.seat = seat_id
+            _request_ctx.gm = gm
+            if seat_id is None and not gm:
+                solo = app.seats.auto_solo(app.engine.campaign)
+                if solo is not None:
+                    _request_ctx.seat = solo.seat_id
+
+        def _player_ready(self) -> bool:
+            """True when this client may call player action APIs."""
+            self._bind_ctx(gm=False)
+            if getattr(_request_ctx, "seat", None):
+                return True
+            return len(app._party_pcs()) <= 1
 
         def _send(self, status: int, body: bytes, ctype: str,
                   extra: dict | None = None) -> None:
@@ -1125,9 +2523,35 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             for k, v in (extra or {}).items():
-                self.send_header(k, v)
+                if isinstance(v, (list, tuple)):
+                    for item in v:
+                        self.send_header(k, item)
+                else:
+                    self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+
+        def _secure_cookies(self) -> bool:
+            # Plain ThreadingHTTPServer is HTTP; WWW TLS terminators set this.
+            return self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+
+        def _set_auth_cookies(self, *, seat: str | None = None,
+                              claim_id: str | None = None,
+                              include_token: bool = True,
+                              gm: bool | None = None) -> list[str]:
+            pairs = []
+            clear: list[str] = []
+            if include_token:
+                pairs.append((COOKIE, app.token))
+            if seat and claim_id:
+                pairs.append((SEAT_COOKIE, seat))
+                pairs.append((CLAIM_COOKIE, claim_id))
+            if gm is True:
+                pairs.append((GM_COOKIE, "1"))
+            elif gm is False:
+                clear.append(GM_COOKIE)
+            return app._cookie_header(
+                *pairs, secure=self._secure_cookies(), clear=tuple(clear))
 
         def _json(self, status: int, obj: dict) -> None:
             self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
@@ -1138,6 +2562,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = 0
+            # Cap JSON bodies so a forged Content-Length cannot fill memory.
+            if length > 1_000_000:
+                return {}
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 return json.loads(raw or b"{}")
@@ -1153,26 +2580,87 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/": app._load_index(),
                 "/play": app._load_index(),
                 "/console": app._load_index(),
-                "/gm": app.gm_html,
+                "/join": app._load_page("join.html"),
+                "/gm": app._load_gm(),
                 "/edit": app._load_editor(),
                 "/app": app._load_page("app.html"),
                 "/rules": app._load_page("rules.html"),
+                "/ui.js": app._load_page("ui.js"),
+                "/tokens.css": app._load_page("tokens.css"),
+                "/ui.css": app._load_page("ui.css"),
+                "/qr.js": app._load_page("qr.js"),
+                "/qrcode-lib.min.js": app._load_page("qrcode-lib.min.js"),
+                "/design_mode.js": app._load_page("design_mode.js"),
+                "/panels.js": app._load_page("panels.js"),
             }.get(parsed.path)
+            if page is None and parsed.path.startswith("/panels/") and parsed.path.endswith(".js"):
+                stem = parsed.path[len("/panels/"):]
+                if re.fullmatch(r"[a-z][a-z0-9-]*\.js", stem):
+                    page = app._load_page(f"panels/{stem}")
             if page is not None:
+                is_asset = parsed.path.endswith(".js") or parsed.path.endswith(".css")
                 supplied = (parse_qs(parsed.query).get("k") or [None])[0]
-                if supplied != app.token and not self._token_ok():
+                # Static CSS/JS must load without the table cookie — otherwise the
+                # first paint races Set-Cookie and ships an unstyled shell.
+                tok_ok = self._token_matches(supplied)
+                if not is_asset and not tok_ok and not self._token_ok():
                     self._send(403, b"Open the tokenised URL printed by the server "
                                     b"(it contains ?k=...).", "text/plain; charset=utf-8")
                     return
                 extra = {}
-                if supplied == app.token:
-                    extra["Set-Cookie"] = f"{COOKIE}={app.token}; Path=/; HttpOnly; SameSite=Lax"
-                self._send(200, page.encode("utf-8"),
-                           "text/html; charset=utf-8", extra)
+                cookies = []
+                if tok_ok:
+                    cookies.extend(self._set_auth_cookies(include_token=True))
+                # Solo tables auto-bind the only party seat on first open.
+                with app.lock:
+                    if self._token_ok() or tok_ok:
+                        solo = app.seats.auto_solo(app.engine.campaign)
+                        if solo is not None and not self._seat_claim()[0]:
+                            cookies.extend(self._set_auth_cookies(
+                                seat=solo.seat_id, claim_id=solo.claim_id,
+                                include_token=False))
+                # Role cookie: /gm and /edit mark the host; player faces clear it
+                # so a prior master-screen visit cannot leak GM APIs to a phone.
+                if not is_asset and (self._token_ok() or tok_ok):
+                    if parsed.path in _GM_PATHS:
+                        cookies.extend(self._set_auth_cookies(
+                            include_token=False, gm=True))
+                    elif parsed.path in _PLAYER_PATHS:
+                        cookies.extend(self._set_auth_cookies(
+                            include_token=False, gm=False))
+                if cookies:
+                    extra["Set-Cookie"] = cookies
+                if parsed.path.endswith(".js"):
+                    mime = "text/javascript; charset=utf-8"
+                elif parsed.path.endswith(".css"):
+                    mime = "text/css; charset=utf-8"
+                else:
+                    mime = "text/html; charset=utf-8"
+                self._send(200, page.encode("utf-8"), mime, extra)
+                return
+            if parsed.path.startswith("/audio/"):
+                if not self._token_ok():
+                    self._send(403, b"unauthorized", "text/plain; charset=utf-8")
+                    return
+                found = resolve_loop(app.scenario_path, unquote(parsed.path[len("/audio/"):]))
+                if found is None:
+                    self._json(404, {"error": "no such loop"})
+                    return
+                self._send(200, found.read_bytes(), content_type(found.name))
+                return
+            if parsed.path.startswith("/portrait/"):
+                if not self._token_ok():
+                    self._send(403, b"unauthorized", "text/plain; charset=utf-8")
+                    return
+                found = resolve_portrait(
+                    app.scenario_path, unquote(parsed.path[len("/portrait/"):]))
+                if found is None:
+                    self._json(404, {"error": "no such portrait"})
+                    return
+                self._send(200, found.read_bytes(), portrait_content_type(found.name))
                 return
             if parsed.path == "/healthz":
-                with app.lock:
-                    self._json(200, {"ok": True, "campaign": app.engine.campaign.id})
+                self._json(200, {"ok": True})
                 return
             if parsed.path == "/api/scenario":
                 if not self._token_ok():
@@ -1205,7 +2693,74 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(403, {"error": "unauthorized"})
                     return
                 with app.lock:
-                    self._json(200, app.state_payload())
+                    seat_id, _ = self._seat_claim()
+                    cookies = []
+                    host = self._is_gm()
+                    if not seat_id:
+                        solo = app.seats.auto_solo(app.engine.campaign)
+                        if solo is not None:
+                            cookies = self._set_auth_cookies(
+                                seat=solo.seat_id, claim_id=solo.claim_id,
+                                include_token=False)
+                            _request_ctx.seat = solo.seat_id
+                            _request_ctx.gm = False
+                        elif host:
+                            self._bind_ctx(gm=True)
+                        else:
+                            # Unseated multi-seat client: lobby only — no PC sheets.
+                            lobby = {
+                                "ok": True,
+                                "seated": False,
+                                "join": "/join",
+                                "seats": app.seats.roster(
+                                    app.engine.campaign, reveal_claims=False),
+                                "join_url": app.join_url(
+                                    self.headers.get("Host", "")),
+                                "campaign_id": app.engine.campaign.id,
+                                "scenario": app.scenario.title,
+                            }
+                            self._json(200, lobby)
+                            return
+                    else:
+                        self._bind_ctx(gm=False)
+                    payload = app.state_payload()
+                    # Only the host context (unseated + dm_gm / solo) sees every sheet.
+                    if getattr(_request_ctx, "gm", False):
+                        payload["party_sheets"] = [
+                            app._pc_sheet_public(e) for e in app._party_pcs()
+                        ]
+                        payload["join_url"] = app.join_url(
+                            self.headers.get("Host", ""))
+                    extra = {"Set-Cookie": cookies} if cookies else None
+                    if extra:
+                        self._send(
+                            200,
+                            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8",
+                            extra,
+                        )
+                    else:
+                        self._json(200, payload)
+                return
+            if parsed.path == "/api/seats":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                with app.lock:
+                    self._json(200, app.seats_payload(
+                        self.headers.get("Host", ""), gm=self._is_gm()))
+                return
+            if parsed.path == "/api/audio":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                self._json(200, {"files": list_loops(app.scenario_path)})
+                return
+            if parsed.path == "/api/portraits":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                self._json(200, {"files": list_portraits(app.scenario_path)})
                 return
             if parsed.path == "/api/voice":
                 if not self._token_ok():
@@ -1220,9 +2775,50 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 self._json(403, {"error": "unauthorized"})
                 return
             path = urlparse(self.path).path
-            # Voice is the one upload route: raw audio, no JSON, and deliberately
-            # outside the engine lock — Hex may take a few seconds and must never
-            # stall a fast action at the table.
+            # Voice and place-loops are raw audio, not JSON, and stay outside the
+            # engine lock so a long upload never stalls a roll.
+            if path == "/api/audio":
+                name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if length <= 0:
+                    self._json(400, {"error": "the file was empty"})
+                    return
+                from .audio import MAX_LOOP_BYTES
+                if length > MAX_LOOP_BYTES:
+                    self._json(413, {"error": "that loop is too large (24 MB max)"})
+                    return
+                raw = self.rfile.read(length)
+                try:
+                    saved = store_loop(app.scenario_path, unquote(name), raw)
+                except ValueError as e:
+                    self._json(400, {"error": str(e)})
+                    return
+                self._json(200, saved)
+                return
+            if path == "/api/portraits":
+                name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if length <= 0:
+                    self._json(400, {"error": "the file was empty"})
+                    return
+                from .portraits import MAX_PORTRAIT_BYTES
+                if length > MAX_PORTRAIT_BYTES:
+                    self._json(413, {"error": "that portrait is too large (8 MB max)"})
+                    return
+                raw = self.rfile.read(length)
+                try:
+                    saved = store_portrait(app.scenario_path, unquote(name), raw)
+                except ValueError as e:
+                    self._json(400, {"error": str(e)})
+                    return
+                self._json(200, saved)
+                return
             if path == "/api/transcribe":
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
@@ -1243,6 +2839,75 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             body = self._body()
             with app.lock:
                 try:
+                    if path == "/api/seats/claim":
+                        seat = str(body.get("seat") or "").strip()
+                        reclaim = None
+                        cur_seat, cur_claim = self._seat_claim()
+                        if cur_seat == seat:
+                            reclaim = cur_claim
+                        ok, err, claimed = app.claim_seat(
+                            seat, reclaim_id=reclaim,
+                            label=str(body.get("label") or "").strip())
+                        if not ok:
+                            status = 409 if err == "seat taken" else 400
+                            self._json(status, {"error": err, "seats": app.seats.roster(
+                                app.engine.campaign)})
+                            return
+                        cookies = self._set_auth_cookies(
+                            seat=claimed["seat"], claim_id=claimed["claim_id"],
+                            include_token=True)
+                        _request_ctx.seat = claimed["seat"]
+                        _request_ctx.gm = False
+                        payload = {
+                            "ok": True,
+                            "seat": claimed["seat"],
+                            "name": claimed["name"],
+                            "state": app.state_payload(),
+                            "seats": app.seats.roster(app.engine.campaign),
+                        }
+                        self._send(
+                            200,
+                            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8",
+                            {"Set-Cookie": cookies},
+                        )
+                        return
+                    if path == "/api/seats/release":
+                        if not self._is_gm():
+                            self._json(403, {"error": "open /gm to free seats"})
+                            return
+                        ok, err = app.release_seat(str(body.get("seat") or ""))
+                        if not ok:
+                            self._json(400, {"error": err})
+                            return
+                        self._json(200, {
+                            "ok": True,
+                            "seats": app.seats.roster(app.engine.campaign),
+                        })
+                        return
+                    _GM_MUTATIONS = (
+                        "/api/scenario", "/api/launch", "/api/reset",
+                        "/api/ruleset", "/api/ruleset/delete",
+                    )
+                    # Player mutations need a claimed seat when the table is multi-seat.
+                    if path.startswith("/api/") and path not in (
+                        *_GM_MUTATIONS,
+                        "/api/seats/claim", "/api/seats/release",
+                    ):
+                        if not self._player_ready():
+                            self._json(403, {
+                                "error": "claim a seat at /join before playing",
+                                "join": "/join",
+                                "seats": app.seats.roster(app.engine.campaign),
+                            })
+                            return
+                    elif path in _GM_MUTATIONS:
+                        if not self._is_gm():
+                            self._json(403, {
+                                "error": "open /gm (or /edit) to change the table",
+                            })
+                            return
+                        self._bind_ctx(gm=True)
                     if path == "/api/scenario":
                         posted = body.get("document")
                         dry = bool(body.get("dry"))
@@ -1279,6 +2944,25 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "that message is too long"})
                             return
                         self._json(200, app.turn(text))
+                        return
+                    if path == "/api/act":
+                        ok, err, payload = app.run_act(body if isinstance(body, dict) else {})
+                        if not ok:
+                            self._json(400, {"error": err or "act failed", "state": payload})
+                        else:
+                            self._json(200, payload)
+                        return
+                    if path == "/api/cure":
+                        try:
+                            cured = app.engine.cure_ailment(
+                                app._actor(), str(body.get("id") or ""))
+                        except EngineError as e:
+                            self._json(400, {"error": str(e), "state": app.state_payload()})
+                            return
+                        app.transcript.append({
+                            "role": "system", "text": describe_result(cured), "meta": cured,
+                        })
+                        self._json(200, app.state_payload())
                         return
                     if path == "/api/round":
                         self._json(200, app.roll_round())
@@ -1345,6 +3029,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         else:
                             self._json(200, app.state_payload())
                         return
+                    if path == "/api/glance":
+                        ok, err = app.glance()
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
                     if path == "/api/look":
                         ok, err = app.look()
                         if not ok:
@@ -1363,12 +3054,53 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         else:
                             self._json(200, app.state_payload())
                         return
+                    if path == "/api/read":
+                        item = str(body.get("item") or "").strip()
+                        if not item:
+                            self._json(400, {"error": "an item is required"})
+                            return
+                        ok, err = app.read(item)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/journal/review":
+                        entry_id = str(body.get("id") or "").strip()
+                        if not entry_id:
+                            self._json(400, {"error": "an entry is required"})
+                            return
+                        ok, err = app.review_journal(entry_id)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
                     if path == "/api/talk":
                         topic = str(body.get("topic") or "").strip()
                         if not topic:
                             self._json(400, {"error": "a topic is required"})
                             return
-                        ok, err = app.talk(topic)
+                        ability = str(body.get("ability") or "").strip() or None
+                        ok, err = app.talk(topic, ability)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/move":
+                        location = str(body.get("location") or "").strip()
+                        if not location:
+                            self._json(400, {"error": "a location is required"})
+                            return
+                        ok, err = app.move(location)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/depart":
+                        ok, err = app.depart()
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -1400,6 +3132,35 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
                             self._json(200, app.state_payload())
+                        return
+                    if path == "/api/upgrade":
+                        die = body.get("die")
+                        face = body.get("face")
+                        attribute = str(body.get("attribute") or "").strip()
+                        if die is None or face is None or not attribute:
+                            self._json(400, {"error": "die, face, and attribute are required"})
+                            return
+                        try:
+                            spent = app.engine.spend_face_point(
+                                app._actor(), die, int(face), attribute)
+                        except EngineError as e:
+                            self._json(400, {"error": str(e), "state": app.state_payload()})
+                            return
+                        app.transcript.append({
+                            "role": "system", "text": describe_result(spent), "meta": spent,
+                        })
+                        self._json(200, app.state_payload())
+                        return
+                    if path == "/api/quilp":
+                        try:
+                            dealt = app.engine.complete_quilp_bargain(app._actor())
+                        except EngineError as e:
+                            self._json(400, {"error": str(e), "state": app.state_payload()})
+                            return
+                        app.transcript.append({
+                            "role": "system", "text": describe_result(dealt), "meta": dealt,
+                        })
+                        self._json(200, app.state_payload())
                         return
                     if path == "/api/react":
                         reaction = str(body.get("reaction") or "").strip()
@@ -1448,8 +3209,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(404, {"error": "not found"})
                 except Exception as e:  # a bug, not a rejected action
                     traceback.print_exc()
-                    self._json(500, {"error": f"server error: {e}",
-                                     "state": app.state_payload()})
+                    self._json(500, {"error": "server error"})
 
         def log_message(self, fmt: str, *args) -> None:
             # Keep the terminal readable: one line per request, no timestamps.
@@ -1485,7 +3245,7 @@ def lan_ips() -> list[str]:
 def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "solo",
               provider: Provider | None = None, seed: int | None = None,
               reset: bool = False, token: str | None = None,
-              transcriber=None) -> App:
+              transcriber=None, public_url: str | None = None) -> App:
     scenario = load_scenario(scenario_path)
     store = StateStore(db)
     base_campaign = campaign_id
@@ -1499,8 +3259,10 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
     engine = Engine(campaign, store=store, roller=Roller(seed=seed))
     prov = provider or build_provider(None)
     app = App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
-              base_campaign, seed, transcriber=transcriber)
+              base_campaign, seed, transcriber=transcriber, public_url=public_url)
     app.scenario_path = os.path.abspath(scenario_path)
+    if reset:
+        app.seats.clear()
     return app
 
 
@@ -1514,12 +3276,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--campaign", default="solo", help="campaign id (resumed if it exists)")
     p.add_argument("--host", default="0.0.0.0", help="bind address (127.0.0.1 = this PC only)")
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--provider", choices=["auto", "ollama", "openai", "scripted"],
+    p.add_argument("--provider", choices=["auto", "ollama", "openai", "scripted", "routed"],
                    default="auto")
-    p.add_argument("--model", help="override the model name")
+    p.add_argument("--model", help="override the model name (the narrator, in routed mode)")
+    p.add_argument("--decider",
+                   help="model for the structured decision, in --provider routed "
+                        "(default: a small JSON model such as LFM2.5-230M)")
     p.add_argument("--seed", type=int, default=None, help="seed dice for reproducible play")
     p.add_argument("--reset", action="store_true", help="start a fresh campaign")
     p.add_argument("--token", help="fixed access token (default: random each start)")
+    p.add_argument("--public-url",
+                   help="public base URL for WWW join/QR links "
+                        "(e.g. https://table.example.com)")
     p.add_argument("--force", action="store_true", help="run despite scenario warnings")
     args = p.parse_args(argv)
 
@@ -1537,38 +3305,46 @@ def main(argv: list[str] | None = None) -> int:
     if args.db != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(args.db)), exist_ok=True)
 
-    provider = build_provider(args.provider, model=args.model, auto_local=True)
+    provider = build_provider(args.provider, model=args.model,
+                              decider_model=args.decider, auto_local=True)
     app = build_app(args.scenario, db=args.db, campaign_id=args.campaign,
                     provider=provider, seed=args.seed, reset=args.reset,
-                    token=args.token)
+                    token=args.token, public_url=args.public_url)
     httpd = make_server(app, args.host, args.port)
     port = httpd.server_address[1]
     token = app.token
+    seats = app._party_pcs()
 
-    print("\nDungeonMaster — solo phone server")
+    print("\nDungeonMaster — multiplayer phone server")
     print(f"  campaign: {app.engine.campaign.id}")
+    print(f"  seats: {len(seats)} ({', '.join(e.name for e in seats) or 'none'})")
     print(f"  provider: {provider.name}"
           + (f" ({getattr(provider, 'model', '')})" if getattr(provider, "model", "") else ""))
     if provider.name == "scripted":
         print("  [!] No local model reachable — using the scripted GM. "
               "Start Ollama for the real GM.")
-    print("\nOpen on your phone (same Wi-Fi):")
-    if args.host in ("0.0.0.0", ""):
+    print("\nPlayers join (scan QR on GM screen, or open):")
+    if app.public_url:
+        print(f"  {app.join_url()}")
+    elif args.host in ("0.0.0.0", ""):
         ips = lan_ips()
         if ips:
             for ip in ips:
-                print(f"  http://{ip}:{port}/?k={token}        (player console)")
+                print(f"  http://{ip}:{port}/join?k={token}")
         else:
-            print(f"  http://<this-PC's-LAN-IP>:{port}/?k={token}   (player console)")
-    print(f"  http://127.0.0.1:{port}/app?k={token}     (library — start here)")
-    print(f"  http://127.0.0.1:{port}/?k={token}        (player console, this PC)")
-    print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen, this PC)")
-    print(f"  http://127.0.0.1:{port}/edit?k={token}    (scenario editor, this PC)")
-    print(f"  http://127.0.0.1:{port}/rules?k={token}   (rules editor, this PC)")
+            print(f"  http://<this-PC's-LAN-IP>:{port}/join?k={token}")
+    else:
+        print(f"  http://127.0.0.1:{port}/join?k={token}")
+    print(f"\n  http://127.0.0.1:{port}/app?k={token}     (library — start here)")
+    print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen + QR)")
+    print(f"  http://127.0.0.1:{port}/?k={token}        (desk / seated play)")
+    print(f"  http://127.0.0.1:{port}/edit?k={token}    (scenario editor)")
+    print(f"  http://127.0.0.1:{port}/rules?k={token}   (rules editor)")
     print("\nKeep this terminal open. Ctrl-C stops the server.")
-    if args.host == "0.0.0.0":
+    if args.host == "0.0.0.0" and not app.public_url:
         print("If the phone cannot connect, allow Python through the macOS firewall "
-              "and check both devices are on the same network.")
+              "and check both devices are on the same network. "
+              "For WWW play, pass --public-url https://your-host.")
     print()
 
     try:

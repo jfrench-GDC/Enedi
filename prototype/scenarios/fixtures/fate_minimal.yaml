@@ -1,0 +1,35 @@
+# Tiny Fate scenario: one alley, one PC with a real sheet, one objective.
+id: fate-minimal
+title: Fate minimal
+ruleset: fate
+starting_location: alley
+description: A rainy alley and a single oppose check.
+
+locations:
+  - id: alley
+    name: Rainy Alley
+    description: Wet brick, one exit, one thug in the way.
+
+objectives:
+  - name: Get past the thug
+
+party:
+  - id: pc
+    name: Ace Rivera
+    aspects:
+      - Hard-Boiled PI
+      - Always in Debt
+      - Never Leaves a Client
+    skills:
+      Fight: 3
+      Notice: 2
+      Investigate: 4
+      Empathy: 1
+    stunts:
+      - Danger Sense
+    fate_points: 3
+    refresh: 3
+    physical_stress: [1, 2]
+    mental_stress: [1, 2]
+    hp: 2
+    max_hp: 2

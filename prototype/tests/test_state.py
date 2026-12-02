@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 
-from dmcore.state import StateStore, Campaign, Entity, Edge, Fact
+from dmcore.state import StateStore, Campaign, Entity, Edge, Fact, RollRecord
 from ._util import signature
 
 
@@ -65,6 +65,50 @@ class TestStoreRoundTrip(unittest.TestCase):
         c2 = s.load_campaign("c1")
         self.assertEqual(c2.entities["pc"].inventory, [{"id": "ring", "name": "Ring"}])
         self.assertEqual(c2.facts[0].known_by, ["halven"])
+        s.close()
+
+    def test_deleted_entities_edges_facts_do_not_resurrect(self):
+        c = self._build()
+        c.entities["ghost"] = Entity(id="ghost", kind="npc", name="Ghost")
+        s = StateStore(":memory:")
+        s.save(c)
+        del c.entities["ghost"]
+        c.edges.clear()
+        c.facts.clear()
+        s.save(c)
+        c2 = s.load_campaign("c1")
+        self.assertNotIn("ghost", c2.entities)
+        self.assertEqual(c2.edges, [])
+        self.assertEqual(c2.facts, [])
+        s.close()
+
+    def test_utterances_round_trip(self):
+        c = self._build()
+        c.utterances.append({
+            "id": "utt_1", "role": "player", "who": "Vessa",
+            "text": "I look around.", "ts": "2026-01-01T00:00:00Z",
+        })
+        s = StateStore(":memory:")
+        s.save(c)
+        c2 = s.load_campaign("c1")
+        self.assertEqual(len(c2.utterances), 1)
+        self.assertEqual(c2.utterances[0]["text"], "I look around.")
+        self.assertEqual(signature(c), signature(c2))
+        s.close()
+
+    def test_roll_outcome_updates_on_resave(self):
+        c = self._build()
+        c.roll_log.append(RollRecord(
+            id="r1", campaign_id="c1", ts="t", actor="pc",
+            formula="1d20", total=15, dice=[15], purpose="strike",
+            outcome=None,
+        ))
+        s = StateStore(":memory:")
+        s.save(c)
+        c.roll_log[0].outcome = "hit"
+        s.save(c)
+        c2 = s.load_campaign("c1")
+        self.assertEqual(c2.roll_log[0].outcome, "hit")
         s.close()
 
 

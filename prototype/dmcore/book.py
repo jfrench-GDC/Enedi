@@ -1,14 +1,16 @@
 """A ruleset written as a book: chapters, and the entries on each page.
 
-The rules editor shows a ruleset the way a rulebook is read. Eight chapters cover
+The rules editor shows a ruleset the way a rulebook is read. Ten chapters cover
 what every family of tabletop game has to say: what a character is, how an
 attempt is rolled, how the result is read, what it costs, who acts, what else is
-counting, how a character grows, and what a room is made of.
+counting, how a character grows, what a room is made of, how to play at this
+table, and how to run the session.
 
-A book is written down. It is not an engine. An entry the engine runs for a
-built-in ruleset is fixed here and marked ``runs``; its numbers live in the
-profile's ``rules`` and are edited through a ``bound`` entry. Everything else is
-the author's text, stored as given.
+A book is written down. Each family also has a runnable engine in
+``dmcore.engines`` (decision D-022). An entry the engine runs for a built-in
+ruleset is fixed here and marked ``runs``; its numbers live in the profile's
+``rules`` and are edited through a ``bound`` entry. Everything else is the
+author's text, stored as given. Play and run chapters come from ``guides``.
 """
 from __future__ import annotations
 
@@ -26,6 +28,8 @@ CHAPTERS = [
     {"id": "clocks", "title": "Other clocks", "about": "What else is counting."},
     {"id": "growth", "title": "Growth", "about": "How a character changes."},
     {"id": "scene", "title": "Scene", "about": "What a room is made of."},
+    {"id": "play", "title": "How to play", "about": "Sitting at this table as a player."},
+    {"id": "run", "title": "How to run", "about": "Preparing and running the session."},
 ]
 CHAPTER_IDS = tuple(chapter["id"] for chapter in CHAPTERS)
 
@@ -92,8 +96,14 @@ def card(id, title, type, text, plays=(), cure="", runs=False):
             "plays": [dict(p) for p in plays], "cure": cure, "runs": runs}
 
 
-def row(band, name, effect, cure="", to=""):
-    return {"band": band, "name": name, "to": to, "effect": effect, "cure": cure}
+def row(band, name, effect, cure="", to="", does="", line="", cost=None, tier=""):
+    out = {"band": band, "name": name, "to": to, "effect": effect, "cure": cure,
+           "does": does, "line": line}
+    if cost:
+        out["cost"] = dict(cost)
+    if tier:
+        out["tier"] = tier
+    return out
 
 
 def table(id, title, die, when, rows, text="", runs=False, ailments=False):
@@ -143,21 +153,236 @@ FAMILIES = [
             "price": [
                 bound("vitals"),
                 table("omen-physical", "Physical omen", "d20", "A character loses hit points", [
-                    row("16–20", "", "No effect beyond the hit points lost."),
-                    row("", "Dislocated Shoulder", "One arm is disabled. That hand cannot be used.",
-                        cure="Spend 2 Brawn on it during a round.", to="A hand"),
-                    row("", "", "Later d20 rolls are reduced.", to="The d20"),
-                    row("", "", "A Brawn or Finesse face is damaged.", to="A die face"),
-                    row("", "", "A blank face becomes a damage face. Rolling it deals hit points again.",
-                        to="A die face"),
-                ], text="Each result is an ailment. It stays in play as a card until it is cured, "
-                        "by an item or by a spend.", ailments=True),
+                    # Master List Trauma/Jinx/Curse (body). Red Die 1d20; pins:
+                    # 18 Sign/none; 10 Fractured Shin damage-face; 6 Stiff Achilles d20-1;
+                    # 2 Dislocated Elbow disable-hand.
+                    row("20", "Bruised Muscles",
+                        "No effect beyond the hit points lost.",
+                        does="none", tier="Sign",
+                        line="The bruise settles, and nothing further takes hold."),
+                    row("19", "Haggard Breath",
+                        "No effect beyond the hit points lost.",
+                        does="none", tier="Sign",
+                        line="Breath rasps once, then steadies, and nothing further takes hold."),
+                    row("18", "Twisted Ankle",
+                        "No effect beyond the hit points lost.",
+                        does="none", tier="Sign",
+                        line="The ankle turns and catches, and nothing further takes hold."),
+                    row("17", "Numbed Fingers",
+                        "No effect beyond the hit points lost.",
+                        does="none", tier="Sign",
+                        line="Fingers go numb for a breath, and nothing further takes hold."),
+                    row("16", "Contorted Joint",
+                        "No effect beyond the hit points lost.",
+                        does="none", tier="Sign",
+                        line="A joint twists wrong and then eases, and nothing further takes hold."),
+                    row("15", "Tremors",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Brawn to still the shake.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="The hands tremble. The next throws come up short.",
+                        cost={"Brawn": 1}),
+                    row("14", "Jitters",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Finesse to settle the nerves.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="A nervous jitter spoils aim. The next throws come up short.",
+                        cost={"Finesse": 1}),
+                    row("13", "Queasy",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Brawn to swallow it down.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="The gut turns. The next throws come up short.",
+                        cost={"Brawn": 1}),
+                    row("12", "Leadend Legs",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Finesse to lift the feet.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Legs feel poured of lead. The next throws come up short.",
+                        cost={"Finesse": 1}),
+                    row("11", "Scratched Body",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Finesse to ignore the sting.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Scratches burn. The next throws come up short.",
+                        cost={"Finesse": 1}),
+                    row("10", "Fractured Shin",
+                        "A Brawn or Finesse face cracks and will not show.",
+                        cure="Spend 2 Brawn to set the face.", to="A die face",
+                        does="damage-face:Brawn,Finesse", tier="Trauma",
+                        line="The shin gives. Strength and quickness thin out of that limb.",
+                        cost={"Brawn": 2}),
+                    row("9", "Dislocated Thumb",
+                        "A Brawn or Finesse face cracks and will not show.",
+                        cure="Spend 2 Brawn to seat the thumb.", to="A die face",
+                        does="damage-face:Brawn,Finesse", tier="Trauma",
+                        line="The thumb pops wrong. Grip and force will not answer there.",
+                        cost={"Brawn": 2}),
+                    row("8", "Hand Spasms",
+                        "A Brawn or Finesse face cracks and will not show.",
+                        cure="Spend 1 Brawn to unclench the hand.", to="A die face",
+                        does="damage-face:Brawn,Finesse", tier="Jinx",
+                        line="The hand spasms shut. Strength and quickness dull in the fingers.",
+                        cost={"Brawn": 1}),
+                    row("7", "Nausea",
+                        "A Brawn or Finesse face cracks and will not show.",
+                        cure="Spend 1 Brawn to ride it out.", to="A die face",
+                        does="damage-face:Brawn,Finesse", tier="Jinx",
+                        line="Nausea hollows the gut. Strength and quickness will not rise.",
+                        cost={"Brawn": 1}),
+                    row("6", "Stiff Achilles",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Finesse to work the tendon.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="The Achilles locks stiff. The next throws come up short.",
+                        cost={"Finesse": 1}),
+                    row("5", "Chilled Bones",
+                        "A Brawn or Finesse face cracks and will not show.",
+                        cure="Spend 1 Finesse to warm the joints.", to="A die face",
+                        does="damage-face:Brawn,Finesse", tier="Jinx",
+                        line="Cold settles in the bones. Strength and quickness will not answer.",
+                        cost={"Finesse": 1}),
+                    row("4", "Photemortis",
+                        "A blank face darkens. Rolling it deals a hit point.",
+                        cure="Spend 1 Resolve to look away from the mark.", to="A die face",
+                        does="curse-blank", tier="Jinx",
+                        line="A dark mark drinks light. Empty luck turns and hurts.",
+                        cost={"Resolve": 1}),
+                    row("3", "Crippled Grasp",
+                        "One arm is disabled. That hand cannot be used.",
+                        cure="Spend 2 Brawn on it during a round.", to="A hand",
+                        does="disable-hand", tier="Trauma",
+                        line="The grasp fails. That hand will not answer.",
+                        cost={"Brawn": 2}),
+                    row("2", "Dislocated Elbow",
+                        "One arm is disabled. That hand cannot be used.",
+                        cure="Spend 2 Brawn on it during a round.", to="A hand",
+                        does="disable-hand", tier="Trauma",
+                        line="The elbow slips its seat. That hand will not answer.",
+                        cost={"Brawn": 2}),
+                    row("1", "Collapsed Lung",
+                        "One arm is disabled. That hand cannot be used.",
+                        cure="Spend 2 Brawn on it during a round.", to="A hand",
+                        does="disable-hand", tier="Trauma",
+                        line="Breath fails on one side; the arm goes with it. That hand will not answer.",
+                        cost={"Brawn": 2}),
+                ], text="Roll one Red Die (d20). Each face 1–20 is a Master List body Trauma/Jinx/Curse. "
+                        "High faces are Signs — only the wound. Mid faces shorten throws or crack "
+                        "Brawn/Finesse faces. Low faces disable a hand. Spending the cost clears "
+                        "the omen and restores a cracked or darkened face.",
+                        ailments=True),
                 table("omen-sanity", "Sanity omen", "d20", "A character loses Sanity", [
-                    row("", "", "Another enemy enters the room.", to="The room"),
-                    row("", "", "A later d20 is rolled more than once and the lowest is kept.", to="The d20"),
-                    row("", "", "A Vision or Resolve face is damaged.", to="A die face"),
-                ], text="Each result is an ailment. It stays in play as a card until it is cured, "
-                        "by an item or by a spend.", ailments=True),
+                    # Master List mind Trauma/Jinx/Curse + Spawn Maggot. Pins:
+                    # 18 Sign/none; 10 The Worse Roll; 3 Spawn Maggot.
+                    row("20", "Mental Fog",
+                        "The mind leans in, and nothing else comes of it.",
+                        does="none", tier="Sign",
+                        line="Thought thins like mist. Then it is only the quiet."),
+                    row("19", "Muddled Thoughts",
+                        "The mind leans in, and nothing else comes of it.",
+                        does="none", tier="Sign",
+                        line="Thoughts tangle and slip. Then only the quiet."),
+                    row("18", "Restless Mind",
+                        "The mind leans in, and nothing else comes of it.",
+                        does="none", tier="Sign",
+                        line="The mind will not sit still — and then it is only the quiet."),
+                    row("17", "Clouded Reason",
+                        "The mind leans in, and nothing else comes of it.",
+                        does="none", tier="Sign",
+                        line="Reason fogs over. Then only the quiet."),
+                    row("16", "Corrupted Memory",
+                        "The mind leans in, and nothing else comes of it.",
+                        does="none", tier="Sign",
+                        line="A memory spoils at the edges. Then only the quiet."),
+                    row("15", "Creeping Anxiety",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Vision to name the fear.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Anxiety creeps in. The next throws come up short.",
+                        cost={"Vision": 1}),
+                    row("14", "Fleeting Distraction",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Vision to catch the thread.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Attention skitters. The next throws come up short.",
+                        cost={"Vision": 1}),
+                    row("13", "Mental Dissonance",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Resolve to hold one note.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Thoughts ring out of tune. The next throws come up short.",
+                        cost={"Resolve": 1}),
+                    row("12", "Whispered Doubts",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Vision to silence them.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Doubts whisper at the ear. The next throws come up short.",
+                        cost={"Vision": 1}),
+                    row("11", "Startled",
+                        "A Vision or Resolve face goes dull and will not show.",
+                        cure="Spend 1 Resolve to gather yourself.", to="A die face",
+                        does="damage-face:Vision,Resolve", tier="Jinx",
+                        line="A start steals the breath. Sight and will thin to nothing for a stretch.",
+                        cost={"Resolve": 1}),
+                    row("10", "The Worse Roll",
+                        "A later d20 is rolled twice and the lower is kept.",
+                        cure="Spend 1 Vision to trust the first roll.", to="The d20",
+                        does="d20-lowest", tier="Jinx",
+                        line="You see the moment twice, and the worse one is the one that counts.",
+                        cost={"Vision": 1}),
+                    row("9", "Sudden Bells",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Vision to shut out the peal.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Bells crash in the skull. The next throws come up short.",
+                        cost={"Vision": 1}),
+                    row("8", "Twisted Reason",
+                        "Later throws are short by 1.",
+                        cure="Spend 1 Resolve to straighten the thought.", to="The d20",
+                        does="d20-1", tier="Jinx",
+                        line="Reason twists. The next throws come up short.",
+                        cost={"Resolve": 1}),
+                    row("7", "Dulled Senses",
+                        "A Vision or Resolve face goes dull and will not show.",
+                        cure="Spend 2 Resolve to bring the face back.", to="A die face",
+                        does="damage-face:Vision,Resolve", tier="Trauma",
+                        line="Senses blunt. Sight and will will not answer.",
+                        cost={"Resolve": 2}),
+                    row("6", "Tunnel Vision",
+                        "A Vision or Resolve face goes dull and will not show.",
+                        cure="Spend 2 Resolve to widen the world.", to="A die face",
+                        does="damage-face:Vision,Resolve", tier="Jinx",
+                        line="The world pinches to a tube. Sight and will go dull at the edges.",
+                        cost={"Resolve": 2}),
+                    row("5", "Blinding Migraine",
+                        "A Vision or Resolve face goes dull and will not show.",
+                        cure="Spend 2 Resolve to endure the light.", to="A die face",
+                        does="damage-face:Vision,Resolve", tier="Trauma",
+                        line="Light spears the skull. Sight and will will not answer.",
+                        cost={"Resolve": 2}),
+                    row("4", "Brain Shock",
+                        "A Vision or Resolve face goes dull and will not show.",
+                        cure="Spend 2 Resolve to stop the ringing.", to="A die face",
+                        does="damage-face:Vision,Resolve", tier="Trauma",
+                        line="A shock blanks the mind. Sight and will will not answer.",
+                        cost={"Resolve": 2}),
+                    row("3", "Spawn Maggot",
+                        "Another enemy enters the room. Nothing you spend sends it back.",
+                        to="The room", does="spawn-enemy", tier="Manifest",
+                        line="A maggot-thing pushes into the room — something else steps out of the fog."),
+                    row("2", "Dread Memories",
+                        "Another enemy enters the room. Nothing you spend sends it back.",
+                        to="The room", does="spawn-enemy", tier="Manifest",
+                        line="Old dread opens a door — something else steps out of the fog."),
+                    row("1", "Abyssal Dread",
+                        "Another enemy enters the room. Nothing you spend sends it back.",
+                        to="The room", does="spawn-enemy", tier="Manifest",
+                        line="The abyss answers — something else steps out of the fog."),
+                ], text="Roll one Red Die (d20). Each face 1–20 is a Master List mind Trauma/Jinx/Curse "
+                        "(plus Spawn Maggot). High faces are Signs. Face 10 is The Worse Roll. "
+                        "Mid faces shorten throws or dull Vision/Resolve. Faces 1–3 spawn an "
+                        "enemy that cannot be spent away.",
+                        ailments=True),
             ],
             "turn": [
                 rule("round", "The round",
@@ -272,7 +497,7 @@ FAMILIES = [
     {
         "id": "ore", "name": "One-Roll Engine", "games": "Reign, Wild Talents, Godlike",
         "says": "Roll a handful of d10s and look for dice that match.",
-        "shape": "set", "sheet": "written",
+        "shape": "set", "sheet": "set",
         "book": {
             "sheet": [
                 stats("stats", "Stats", "1–5 dice",
@@ -315,7 +540,7 @@ FAMILIES = [
     {
         "id": "fitd", "name": "Forged in the Dark", "games": "Blades in the Dark, Scum and Villainy, Band of Blades",
         "says": "Roll d6s for your action rating and keep the highest.",
-        "shape": "highest", "sheet": "written",
+        "shape": "highest", "sheet": "highest",
         "book": {
             "sheet": [
                 stats("actions", "Actions", "0–4 dots",
@@ -382,7 +607,7 @@ FAMILIES = [
     {
         "id": "gumshoe", "name": "Gumshoe", "games": "Trail of Cthulhu, Night's Black Agents, The Esoterrorists",
         "says": "If you have the ability and you look, you find the clue.",
-        "shape": "spend", "sheet": "written",
+        "shape": "spend", "sheet": "spend",
         "book": {
             "sheet": [
                 stats("investigative", "Investigative abilities", "0–4 points", [],
@@ -432,7 +657,7 @@ FAMILIES = [
     {
         "id": "osr", "name": "Old school", "games": "Basic/Expert D&D, Old-School Essentials, Labyrinth Lord",
         "says": "Roll d20 to hit, d6 to find the door, 2d6 to see whether they flee.",
-        "shape": "over", "sheet": "written",
+        "shape": "over", "sheet": "osr",
         "book": {
             "sheet": [
                 stats("abilities", "Abilities", "3–18", ["STR", "INT", "WIS", "DEX", "CON", "CHA"]),
@@ -494,7 +719,7 @@ FAMILIES = [
     {
         "id": "tiny", "name": "TinyD6", "games": "Tiny Dungeon, Tiny Frontiers, Tiny Supers",
         "says": "Roll 2d6. A 5 or a 6 on any die succeeds.",
-        "shape": "hits", "sheet": "written",
+        "shape": "hits", "sheet": "hits",
         "book": {
             "sheet": [
                 rule("heritage", "Heritage and traits",
@@ -531,7 +756,7 @@ FAMILIES = [
     {
         "id": "icrpg", "name": "Index Card RPG", "games": "Index Card RPG",
         "says": "One target number for the whole room. Roll d20 and a stat to meet it.",
-        "shape": "over", "sheet": "written",
+        "shape": "over", "sheet": "icrpg",
         "book": {
             "sheet": [
                 stats("stats", "Stats", "bonus", _SIX),
@@ -571,7 +796,7 @@ FAMILIES = [
     {
         "id": "gurps", "name": "GURPS", "games": "GURPS, Dungeon Fantasy RPG",
         "says": "Roll 3d6 at or under your skill.",
-        "shape": "under", "sheet": "written",
+        "shape": "under", "sheet": "under3d6",
         "book": {
             "sheet": [
                 stats("attributes", "Attributes", "around 10", ["ST", "DX", "IQ", "HT"]),
@@ -620,7 +845,7 @@ FAMILIES = [
     {
         "id": "d20", "name": "d20 System", "games": "D&D 3.5, d20 Modern, Star Wars d20, Pathfinder 1e",
         "says": "Roll d20, add your modifiers, meet the DC.",
-        "shape": "over", "sheet": "written",
+        "shape": "over", "sheet": "d20",
         "book": {
             "sheet": [
                 stats("abilities", "Abilities", "score and modifier", _SIX),
@@ -667,7 +892,7 @@ FAMILIES = [
     {
         "id": "fourth", "name": "4th edition line", "games": "D&D 4e, Lancer, Pathfinder 2e, Draw Steel, Trespasser",
         "says": "Pick a power, roll against a defence, and read how well it landed.",
-        "shape": "over", "sheet": "written",
+        "shape": "over", "sheet": "fourth",
         "book": {
             "sheet": [
                 stats("abilities", "Abilities", "score and modifier", _SIX),
@@ -727,7 +952,7 @@ FAMILIES = [
     {
         "id": "fifth", "name": "5th edition", "games": "D&D 5e, Level Up: Advanced 5e, Tales of the Valiant",
         "says": "Roll d20, add a modifier and proficiency, meet the DC. Advantage rolls twice.",
-        "shape": "over", "sheet": "written",
+        "shape": "over", "sheet": "fifth",
         "book": {
             "sheet": [
                 stats("abilities", "Abilities", "score and modifier", _SIX),
@@ -775,7 +1000,7 @@ FAMILIES = [
     {
         "id": "fate", "name": "Fate", "games": "Fate Core, Fate Accelerated, The Dresden Files",
         "says": "Roll four Fate dice, add a skill, and invoke an aspect for +2.",
-        "shape": "over", "sheet": "written",
+        "shape": "over", "sheet": "fudge",
         "book": {
             "sheet": [
                 rule("aspects", "Aspects",
@@ -825,7 +1050,7 @@ FAMILIES = [
     {
         "id": "storyteller", "name": "Storyteller", "games": "Vampire: The Masquerade, Werewolf, Chronicles of Darkness",
         "says": "Roll d10s for attribute plus ability and count successes.",
-        "shape": "hits", "sheet": "written",
+        "shape": "hits", "sheet": "storyteller",
         "book": {
             "sheet": [
                 stats("attributes", "Attributes", "1–5 dots",
@@ -873,7 +1098,7 @@ FAMILIES = [
     {
         "id": "amber", "name": "Amber Diceless", "games": "Amber Diceless, Lords of Gossamer & Shadow",
         "says": "No dice. The higher rank wins unless the story changes the footing.",
-        "shape": "rank", "sheet": "written",
+        "shape": "rank", "sheet": "rank",
         "book": {
             "sheet": [
                 stats("attributes", "Attributes", "rank", ["Psyche", "Strength", "Endurance", "Warfare"],
@@ -900,6 +1125,59 @@ FAMILIES = [
         },
     },
     {
+        "id": "quorum", "name": "Quorum", "games": "Quorum (AI-native protocol)",
+        "says": "Commit typed moves. Cite the Ledger. Seal one Frame digest together.",
+        "shape": "over", "sheet": "quorum",
+        "book": {
+            "sheet": [
+                rule("role", "Role",
+                     "Composer, Critic, or Scout. Role cheapens one move per Pulse "
+                     "(propose, challenge, or retrieve)."),
+                track("attention", "Attention", 3,
+                      "Spend to propose (non-Composer), challenge (non-Critic), or retrieve. "
+                      "Cite, revise, seal, and pass cost nothing."),
+                rule("stance", "Stance tags",
+                     "Optional tags that colour fiction. They do not change the math."),
+            ],
+            "resolution": [
+                resolution("moves", "Protocol moves", "over", "typed", "The Pulse",
+                           "propose, challenge, cite, revise, retrieve, seal, pass. "
+                           "Resolved in that order when a Pulse closes."),
+            ],
+            "reading": [
+                table("retrieve", "Retrieve", "d6+bonus", "Retrieve from cache", [
+                    row("Under opacity", "Fail", "Cache undisturbed."),
+                    row("Meet or beat", "Succeed", "One cache fact joins the Ledger."),
+                    row("Beat by 3+", "Succeed with style", "Same as succeed — fact joins the Ledger."),
+                ], text="Only Retrieve rolls. Scout adds +2."),
+            ],
+            "price": [
+                track("drift", "Drift", 3,
+                      "Ungrounded warrants raise Drift. Peeking the inbound signal early adds 2. "
+                      "At max Drift the cell fails."),
+                rule("ticks", "Inbound ticks",
+                     "Each closed Pulse spends one tick. At zero without a locked Frame, the cell fails."),
+                rule("seals", "Seals",
+                     "Seal the current Frame digest. All seats must Seal the same digest on a "
+                     "fully grounded Frame to lock."),
+            ],
+            "turn": [
+                rule("pulse", "The Pulse",
+                     "Each seat commits one move. When every seat has acted, challenges due "
+                     "are struck if unanswered, Drift recounts, ticks decrement, win/lose check runs."),
+            ],
+            "growth": [
+                rule("refresh", "Refresh Attention",
+                     "Between scenarios, Attention returns to refresh_attention. No skill pyramid."),
+            ],
+            "scene": [
+                rule("frame", "Frame and Ledger",
+                     "The Frame holds warrants. The Ledger holds citable facts. "
+                     "Propose with cites or an honest Gap. Challenge forces cite or revise next Pulse."),
+            ],
+        },
+    },
+    {
         "id": "blank", "name": "Blank book", "games": "Your own",
         "says": "No chapters yet. Write each one.",
         "shape": "none", "sheet": "written",
@@ -907,7 +1185,13 @@ FAMILIES = [
     },
 ]
 _FAMILY = {family["id"]: family for family in FAMILIES}
-_BY_SHEET = {"dice": "dicebound", "percentile": "brp", "d20": "ember", "written": "blank"}
+_BY_SHEET = {
+    "dice": "dicebound", "percentile": "brp", "d20": "ember", "written": "blank",
+    "set": "ore", "highest": "fitd", "spend": "gumshoe", "hits": "tiny",
+    "osr": "osr", "icrpg": "icrpg", "under3d6": "gurps", "fourth": "fourth",
+    "fifth": "fifth", "fudge": "fate", "storyteller": "storyteller", "rank": "amber",
+    "quorum": "quorum",
+}
 _SECTION = {section["id"]: section for section in CATALOG}
 
 
@@ -925,11 +1209,16 @@ def family_for_sheet(sheet: str) -> str:
 
 def family_list() -> list[dict]:
     """The families the New screen offers, without their full books."""
+    from . import guides
+
     return [
         {
             "id": family["id"], "name": family["name"], "games": family["games"],
             "says": family["says"], "shape": family["shape"], "sheet": family["sheet"],
-            "chapters": [chapter for chapter in CHAPTER_IDS if family["book"].get(chapter)],
+            "chapters": [
+                chapter for chapter in CHAPTER_IDS
+                if family["book"].get(chapter) or guides.has_chapter(family["id"], chapter)
+            ],
         }
         for family in FAMILIES
     ]
@@ -952,6 +1241,8 @@ def _sections_for(sheet: str) -> list[str]:
 
 def _template(family: str, sheet: str) -> dict:
     """The family's book, holding exactly the tunable sections ``sheet`` has."""
+    from . import guides
+
     source = _FAMILY.get(family, _FAMILY["blank"])["book"]
     valid = _sections_for(sheet)
     placed: set[str] = set()
@@ -968,6 +1259,15 @@ def _template(family: str, sheet: str) -> dict:
     for section in valid:
         if section not in placed:
             book[_HOME[section]].append(bound(section))
+    # Play/run support sits in every book; authors may rewrite them on save.
+    for chapter, entries in guides.book_chapters(family).items():
+        if chapter in book and not book[chapter]:
+            book[chapter] = entries
+        elif chapter in book:
+            known = {entry["id"] for entry in book[chapter]}
+            book[chapter] = entries + [e for e in book[chapter] if e["id"] not in known]
+        else:
+            book[chapter] = entries
     return book
 
 
@@ -984,6 +1284,40 @@ def _count(value, low: int, high: int, default: int) -> int:
         return max(low, min(high, int(value)))
     except (TypeError, ValueError):
         return default
+
+
+def _clean_omen_row(item: dict) -> dict:
+    """Keep the fields the engine reads, and drop a cost that is not a spend."""
+    kept = {
+        "band": _line(item.get("band"), 24),
+        "name": _line(item.get("name"), 60),
+        "to": item.get("to") if item.get("to") in LANDS_ON else "",
+        "effect": _prose(item.get("effect"), 300),
+        "cure": _prose(item.get("cure"), 200),
+    }
+    does = _line(item.get("does"), 80)
+    line = _prose(item.get("line"), 300)
+    tier = _line(item.get("tier"), 24)
+    if does:
+        kept["does"] = does
+    if line:
+        kept["line"] = line
+    if tier:
+        kept["tier"] = tier
+    cost = item.get("cost")
+    if isinstance(cost, dict):
+        spent = {}
+        for key, value in cost.items():
+            name = _line(key, 24)
+            try:
+                amount = int(value)
+            except (TypeError, ValueError):
+                continue
+            if name and amount > 0:
+                spent[name] = amount
+        if spent:
+            kept["cost"] = spent
+    return kept
 
 
 def _clean(raw: dict) -> dict | None:
@@ -1020,12 +1354,7 @@ def _clean(raw: dict) -> dict | None:
         entry["when"] = _line(raw.get("when"), 120)
         entry["ailments"] = bool(raw.get("ailments"))
         rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
-        entry["rows"] = [
-            {"band": _line(item.get("band"), 24), "name": _line(item.get("name"), 60),
-             "to": item.get("to") if item.get("to") in LANDS_ON else "",
-             "effect": _prose(item.get("effect"), 300), "cure": _prose(item.get("cure"), 200)}
-            for item in rows if isinstance(item, dict)
-        ][:40]
+        entry["rows"] = [_clean_omen_row(item) for item in rows if isinstance(item, dict)][:40]
     return entry
 
 
@@ -1080,6 +1409,14 @@ def compose(family: str, sheet: str, engine: bool, stored=None) -> dict:
                 entry["runs"] = bool(engine and section.get("runs", True))
             else:
                 entry["runs"] = bool(engine and entry["locked"])
+    # Every ruleset keeps play/run support even if a saved book left them empty.
+    from . import guides
+    for chapter, entries in guides.book_chapters(family).items():
+        if not book.get(chapter):
+            book[chapter] = [
+                {**copy.deepcopy(entry), "locked": False, "runs": False}
+                for entry in entries
+            ]
     return book
 
 

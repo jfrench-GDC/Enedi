@@ -116,6 +116,13 @@
   }
   .rail .bookname:hover { background: var(--wash); }
   .rail .bookname:focus { background: var(--wash-2); }
+  .rail .bookvoice {
+    width: 100%; min-height: 6.5rem; resize: vertical; margin: 0 0 10px;
+    background: var(--wash); color: var(--cream);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; font: .78rem/1.4 var(--sans);
+  }
+  .rail .bookvoice:focus { border-color: var(--gold); outline: none; }
   .rail .state { display: flex; gap: 8px; align-items: baseline; font-size: .8rem; color: var(--muted); line-height: 1.45; }
   .rail .state .dot { position: relative; top: -1px; }
   .rail h2 { margin: 30px 0 8px; }
@@ -288,6 +295,17 @@
   .pairs { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 6px; }
   .pairs label { display: inline-flex; align-items: baseline; gap: 6px; font: 1rem var(--serif); color: var(--soft); }
   .pairs input.wordv { min-width: 8ch; color: var(--cream); font: 1rem var(--serif); border-bottom: 1px dashed var(--line-2); border-radius: 4px 4px 0 0; }
+  .wait-lines { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; max-width: 42rem; }
+  .wait-lines label {
+    display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 10px; align-items: baseline;
+    font: 1rem var(--serif); color: var(--soft);
+  }
+  .wait-lines input {
+    width: 100%; color: var(--cream); font: .92rem var(--serif);
+    background: var(--wash); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 10px;
+  }
+  .wait-lines input:focus { border-color: var(--gold); outline: none; }
 
   .adder { margin-top: 8px; padding-top: 26px; border-top: 1px solid var(--line); }
   .adder .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -296,30 +314,66 @@
   .turn small { display: block; font: 650 .66rem var(--sans); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 2px; }
   .turn .next { text-align: right; margin-left: auto; }
 
-  /* Screens */
+  /* Screens — live Player RHSP + GM desk previews */
   .faces { display: flex; gap: 8px; margin: 6px 0 22px; }
   .faces .pill.on { background: var(--gold); color: var(--ink); border-color: transparent; }
-  .frame { display: grid; gap: 14px; }
-  .frame.player { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .frame.gm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .zone { min-height: 240px; padding: 14px; border: 1px dashed var(--line-2); border-radius: 14px; display: flex; flex-direction: column; gap: 8px; }
-  .zone.off { border-color: var(--line); background: rgba(0, 0, 0, .14); }
-  .zone h3 { margin: 0 0 6px; }
   .block {
     padding: 9px 12px; border-radius: 10px; background: var(--cream); color: var(--ink); font: 650 .98rem var(--serif);
     cursor: grab; user-select: none; touch-action: none; box-shadow: 0 6px 12px rgba(0, 0, 0, .25);
   }
-  .zone.off .block { background: #cdbfa9; }
-  .zone.over { border-color: var(--gold); border-style: solid; }
+  .zone.off .block, .shelf-off .block { background: #cdbfa9; }
+  .zone.over, .rhsp-tab.over, .gm-panel.over, .shelf-off.over { border-color: var(--gold) !important; border-style: solid !important; }
   .page h2.sub { margin: 52px 0 6px; font: 500 1.5rem var(--serif); }
   .page p.note { margin: 0 0 14px; color: var(--muted); font: italic 1rem var(--serif); }
+
+  .rhsp {
+    display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0; max-width: 420px;
+    min-height: 420px; border: 1px solid var(--line-2); border-radius: 18px; overflow: hidden;
+    background: #120e0a; box-shadow: 0 18px 40px rgba(0, 0, 0, .35);
+  }
+  .rhsp-rail {
+    display: flex; flex-direction: column; gap: 4px; padding: 10px 6px; border-right: 1px solid var(--line);
+    background: rgba(0, 0, 0, .28);
+  }
+  .rhsp-tab {
+    display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 6px; border-radius: 10px;
+    border: 1px solid transparent; color: var(--muted); text-align: center;
+  }
+  .rhsp-tab.on { background: rgba(226, 182, 87, .14); border-color: rgba(226, 182, 87, .35); color: var(--gold); }
+  .rhsp-tab .kick { font-size: .58rem; letter-spacing: .1em; }
+  .rhsp-tab input {
+    width: 100%; background: none; border: 0; border-bottom: 1px dashed transparent; border-radius: 4px;
+    padding: 2px 0; font: 650 .72rem var(--sans); color: inherit; text-align: center; outline: none;
+  }
+  .rhsp-tab input:hover, .rhsp-tab input:focus { border-bottom-color: var(--line-2); background: var(--wash); }
+  .rhsp-body {
+    min-height: 360px; padding: 16px 14px; display: flex; flex-direction: column; gap: 8px;
+    border: 1px dashed transparent;
+  }
+  .rhsp-body h3 { margin: 0 0 4px; }
+  .rhsp-empty { margin: auto 0; color: var(--muted); font: italic .95rem var(--serif); text-align: center; }
+
+  .gmdesk {
+    display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; max-width: 720px;
+  }
+  .gm-panel {
+    min-height: 280px; padding: 14px; border: 1px solid var(--line-2); border-radius: 16px;
+    background: rgba(0, 0, 0, .22); display: flex; flex-direction: column; gap: 8px;
+  }
+  .gm-panel h3 { margin: 0 0 4px; }
+  .shelf-off {
+    margin-top: 16px; max-width: 720px; min-height: 88px; padding: 14px; border: 1px dashed var(--line);
+    border-radius: 14px; background: rgba(0, 0, 0, .14); display: flex; flex-direction: column; gap: 8px;
+  }
+  .shelf-off .blocks { display: flex; flex-wrap: wrap; gap: 8px; min-height: 36px; }
 
   @media (max-width: 860px) {
     .book { grid-template-columns: 1fr; height: auto; }
     .rail { overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
     .scroll { overflow: visible; }
     .page { padding: 36px 22px 120px; }
-    .frame.player, .frame.gm { grid-template-columns: 1fr 1fr; }
+    .gmdesk { grid-template-columns: 1fr; }
+    .rhsp { max-width: none; }
     .tools { opacity: 1; }
     .top { gap: 10px; padding: 12px 14px; }
     .top nav { gap: 5px; }
@@ -568,6 +622,13 @@ function paintRail() {
   const name = h("input", { class: "bookname", value: current.name, maxLength: 80, spellcheck: false, "aria-label": "Ruleset name",
     oninput: () => { current.name = name.value; touch(); } });
   const missing = absent();
+  const voice = h("textarea", {
+    class: "bookvoice", rows: 5, maxLength: 2000, spellcheck: true,
+    "aria-label": "Narration voice",
+    placeholder: "Default GM narration register for scenarios on this ruleset…",
+    oninput: () => { current.voice = voice.value; touch(); },
+  });
+  voice.value = current.voice || "";
   fill(rail, 
     h("a", { class: "back", href: "#/", text: "← Rulesets" }),
     name,
@@ -575,6 +636,10 @@ function paintRail() {
       h("span", { text: family(current.family).name + ". " + (current.engine
         ? "Runs on this table."
         : "Written down. The engine does not roll it yet.") })),
+    h("h2", { class: "kick", text: "Narration voice" }),
+    h("p", { class: "lede", style: "margin:0 0 8px;font-size:.78rem",
+      text: "Default tone for every scenario on this ruleset. A scenario can overwrite it." }),
+    voice,
     h("h2", { class: "kick", text: "Contents" }),
     h("nav", { class: "toc" },
       present().map((ch, i) => h("a", { href: link(ch.id), class: current.at === ch.id ? "on" : "" },
@@ -1033,42 +1098,86 @@ function paintPage() {
   }
 }
 
-// -- screens: where each block sits on the player's and the GM's screen -------
+// -- screens: live Player RHSP + GM desk --------------------------------------
 const BLOCKS = [
   { id: "scene", face: "player", title: "Scene", when: () => true },
   { id: "seen", face: "player", title: "What you can see", when: () => true },
-  { id: "hands", face: "player", title: "Hands", when: () => !!current.hands },
   { id: "improvised", face: "player", title: "Improvised", when: () => !!current.improvised },
   { id: "actions", face: "player", title: "Actions", when: () => true },
   { id: "reactions", face: "player", title: "Reactions", when: () => !!current.reactions },
   { id: "sheet", face: "player", title: "Character sheet", when: () => true },
   { id: "conditions", face: "player", title: "Conditions", when: () => !!current.conditions },
   { id: "pack", face: "player", title: "Pack", when: () => true },
+  { id: "journal", face: "player", title: "Journal", when: () => true },
+  { id: "hands", face: "player", title: "Hands", when: () => !!current.hands },
   { id: "narration", face: "gm", title: "Narration", when: () => true },
   { id: "advance", face: "gm", title: "Advance", when: () => true },
   { id: "sheet", face: "gm", title: "Character sheet", when: () => true },
   { id: "readouts", face: "gm", title: "Readouts", when: () => true },
   { id: "combatants", face: "gm", title: "Combatants", when: () => true },
 ];
-const ZONES = {
-  player: [["play", "Play"], ["hero", "Hero"], ["pack", "Pack"], ["off", "Not on screen"]],
-  gm: [["scene", "Scene"], ["table", "Table"], ["off", "Not on screen"]],
+const PLAYER_ZONES = ["play", "hero", "pack", "journal", "hands", "off"];
+const GM_ZONES = ["scene", "table", "off"];
+const RAIL_KEYS = ["play", "you", "pack", "journal", "hands"];
+const RAIL_TO_ZONE = { play: "play", you: "hero", pack: "pack", journal: "journal", hands: "hands" };
+const HOME = {
+  scene: "play", seen: "play", improvised: "play", actions: "play", reactions: "play",
+  sheet: "hero", conditions: "hero", pack: "pack", journal: "journal", hands: "hands",
+  narration: "scene", advance: "scene", readouts: "table", combatants: "table",
 };
-const HOME = { scene: "play", seen: "play", hands: "play", improvised: "play", actions: "play", reactions: "play", sheet: "hero", conditions: "hero", pack: "pack" };
+const GM_SHEET_HOME = "table";
 const FLAGS = [["hands", "Hands"], ["improvised", "Objects within reach"], ["reactions", "Reactions"], ["sanity", "Sanity"], ["conditions", "Conditions"]];
+const WAIT_KEYS = [
+  "idle", "scene", "look", "move", "talk", "take", "examine", "strike",
+  "equip", "stow", "cure", "resolve", "use", "react", "improvise",
+  "steal", "listen",
+];
 let drag = null;
+let screenTab = "play";
+
+function ensureScreensShape() {
+  if (!current.layout || typeof current.layout !== "object") current.layout = {};
+  if (!current.layout.player || typeof current.layout.player !== "object") current.layout.player = {};
+  if (!current.layout.gm || typeof current.layout.gm !== "object") current.layout.gm = {};
+  for (const zone of PLAYER_ZONES) {
+    if (!Array.isArray(current.layout.player[zone])) current.layout.player[zone] = [];
+  }
+  for (const zone of GM_ZONES) {
+    if (!Array.isArray(current.layout.gm[zone])) current.layout.gm[zone] = [];
+  }
+  if (!current.rail || typeof current.rail !== "object") {
+    current.rail = { play: "Play", you: "You", pack: "Pack", journal: "Journal", hands: current.hands ? "Hands" : null };
+  }
+  for (const key of RAIL_KEYS) {
+    if (!(key in current.rail)) current.rail[key] = key === "hands" ? (current.hands ? "Hands" : null) : key[0].toUpperCase() + key.slice(1);
+  }
+  if (current.hands && !current.rail.hands) current.rail.hands = "Hands";
+  if (!current.hands) current.rail.hands = null;
+  if (!current.wait || typeof current.wait !== "object") current.wait = {};
+}
+
+function blockChip(id, zone) {
+  const b = BLOCKS.find((row) => row.id === id && row.face === face);
+  return b && b.when() ? h("div", { class: "block", "data-block": id, "data-zone": zone, text: b.title }) : null;
+}
 
 function moveBlock(id, zone) {
   const layout = current.layout[face];
   for (const ids of Object.values(layout)) {
+    if (!Array.isArray(ids)) continue;
     const at = ids.indexOf(id);
     if (at >= 0) ids.splice(at, 1);
   }
   (layout[zone] || (layout[zone] = [])).push(id);
+  if (face === "player" && zone !== "off" && RAIL_TO_ZONE[screenTab] !== zone) {
+    const railKey = Object.keys(RAIL_TO_ZONE).find((k) => RAIL_TO_ZONE[k] === zone);
+    if (railKey) screenTab = railKey;
+  }
   touch();
 }
 
 document.addEventListener("pointerdown", (e) => {
+  if (e.target.closest && e.target.closest("input, textarea, button, a, select")) return;
   const hit = e.target.closest && e.target.closest(".block");
   if (hit) drag = { id: hit.dataset.block, zone: hit.dataset.zone, x: e.clientX, y: e.clientY };
 });
@@ -1076,64 +1185,138 @@ document.addEventListener("pointermove", (e) => {
   if (!drag) return;
   const under = document.elementFromPoint(e.clientX, e.clientY);
   const zone = under && under.closest("[data-drop]");
-  document.querySelectorAll(".zone.over").forEach((el) => el.classList.remove("over"));
+  document.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));
   if (zone && zone.dataset.drop !== drag.zone) zone.classList.add("over");
 });
 document.addEventListener("pointerup", (e) => {
   if (!drag) return;
   const start = drag;
   drag = null;
+  document.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));
   const under = document.elementFromPoint(e.clientX, e.clientY);
   const zone = under && under.closest("[data-drop]");
-  if (!zone || zone.dataset.drop === start.zone) { document.querySelectorAll(".zone.over").forEach((el) => el.classList.remove("over")); return; }
+  if (!zone || zone.dataset.drop === start.zone) return;
   moveBlock(start.id, zone.dataset.drop);
   paintPage();
 });
 
 function paintScreens(page) {
-  const layout = current.layout[face] || {};
+  ensureScreensShape();
+  const layout = current.layout[face];
   const placed = new Set(Object.values(layout).flat());
-  // A block a switch has just turned on has no place yet. Put it where it starts.
-  if (face === "player") {
-    for (const b of BLOCKS) {
-      if (b.face === "player" && b.when() && !placed.has(b.id)) (layout[HOME[b.id]] || (layout[HOME[b.id]] = [])).push(b.id);
-    }
+  for (const b of BLOCKS) {
+    if (b.face !== face || !b.when() || placed.has(b.id)) continue;
+    const home = (b.face === "gm" && b.id === "sheet") ? GM_SHEET_HOME : HOME[b.id];
+    if (!home) continue;
+    (layout[home] || (layout[home] = [])).push(b.id);
   }
-  const free = FLAGS.filter(([flag]) => !(flag in (current.rules || {})) && !(flag === "hands" && "hand_slots" in (current.rules || {})));
-  const words = Object.keys(current.labels || {});
-  fill(page, 
+  const free = face === "player"
+    ? FLAGS.filter(([flag]) => !(flag in (current.rules || {})) && !(flag === "hands" && "hand_slots" in (current.rules || {})))
+    : [];
+  const words = Object.keys(current.labels || {}).filter((key) => !RAIL_KEYS.includes(key));
+  const visibleRail = RAIL_KEYS.filter((key) => key !== "hands" || current.rail.hands);
+  if (!visibleRail.includes(screenTab)) screenTab = visibleRail[0] || "play";
+  const activeZone = RAIL_TO_ZONE[screenTab] || "play";
+
+  const playerPreview = h("div", { class: "rhsp" },
+    h("div", { class: "rhsp-rail" }, visibleRail.map((key) => {
+      const zone = RAIL_TO_ZONE[key];
+      const label = current.rail[key] || key;
+      const input = h("input", {
+        value: label, spellcheck: false, "aria-label": key + " tab label",
+        onclick: (e) => e.stopPropagation(),
+        onfocus: () => { screenTab = key; },
+        oninput: () => {
+          const next = input.value.trim() || label;
+          current.rail[key] = next;
+          input.value = next;
+          touch();
+        },
+      });
+      return h("button", {
+        type: "button",
+        class: "rhsp-tab" + (screenTab === key ? " on" : ""),
+        "data-drop": zone,
+        onclick: () => { screenTab = key; paintPage(); },
+      }, h("span", { class: "kick", text: key }), input);
+    })),
+    h("div", { class: "rhsp-body", "data-drop": activeZone },
+      h("h3", { class: "kick", text: current.rail[screenTab] || screenTab }),
+      (() => {
+        const chips = (layout[activeZone] || []).map((id) => blockChip(id, activeZone)).filter(Boolean);
+        return chips.length ? chips : h("p", { class: "rhsp-empty", text: "No blocks on this tab. Drag one here from another tab or the shelf." });
+      })()),
+  );
+
+  const gmPreview = h("div", { class: "gmdesk" },
+    [["scene", "The scene"], ["table", "The table"]].map(([zone, title]) =>
+      h("div", { class: "gm-panel", "data-drop": zone },
+        h("h3", { class: "kick", text: title }),
+        (layout[zone] || []).map((id) => blockChip(id, zone)))),
+  );
+
+  const offShelf = h("div", { class: "shelf-off", "data-drop": "off" },
+    h("h3", { class: "kick", text: "Not on screen" }),
+    h("div", { class: "blocks" }, (layout.off || []).map((id) => blockChip(id, "off"))));
+
+  fill(page,
     h("header", {},
       h("span", { class: "kick gold", text: current.name }),
       h("h1", { text: "Screens" }),
-      h("p", { text: "Where each block sits on the player's phone and the GM's desk. Drag a block to move it." })),
+      h("p", { text: face === "player"
+        ? "The player's RHSP. Rename a rail tab, pick a panel, and drag blocks between tabs or off the screen."
+        : "The GM desk. Drag blocks between The scene, The table, or off the screen." })),
     h("div", { class: "faces" },
       [["player", "Player"], ["gm", "GM"]].map(([id, label]) =>
         h("button", { type: "button", class: "pill" + (face === id ? " on" : ""), "data-face": id, text: label,
           onclick: () => { face = id; paintPage(); } }))),
-    h("div", { class: "frame " + face },
-      ZONES[face].map(([zone, label]) => h("div", { class: "zone" + (zone === "off" ? " off" : ""), "data-drop": zone },
-        h("h3", { class: "kick", text: label }),
-        (layout[zone] || []).map((id) => {
-          const b = BLOCKS.find((row) => row.id === id && row.face === face);
-          return b && b.when() ? h("div", { class: "block", "data-block": id, "data-zone": zone, text: b.title }) : null;
-        })))),
+    face === "player" ? playerPreview : gmPreview,
+    offShelf,
     free.length ? [
       h("h2", { class: "sub", text: "On the table" }),
       h("p", { class: "note", text: "What this ruleset puts in front of a player. Each switch adds or removes a block above." }),
       h("div", { class: "extras" }, h("div", { class: "switches" }, free.map(([flag, label]) =>
-        toggle(label, current[flag], (now) => { current[flag] = now; paintPage(); })))),
-    ] : null,
-    h("h2", { class: "sub", text: "Words" }),
-    h("p", { class: "note", text: words.length ? "What the table's controls are called." : "This ruleset has not renamed any control." }),
-    words.length ? h("div", { class: "pairs" }, words.map((key) => {
-      const el = h("input", { class: "f wordv", value: current.labels[key], spellcheck: false, size: Math.max(8, String(current.labels[key]).length),
-        oninput: () => {
-          current.labels[key] = el.value;
-          if (current.rules && current.rules.labels) current.rules.labels[key] = el.value;
+        toggle(label, current[flag], (now) => {
+          current[flag] = now;
+          if (flag === "hands") {
+            ensureScreensShape();
+            if (now && !current.rail.hands) current.rail.hands = "Hands";
+            if (!now) current.rail.hands = null;
+          }
           touch();
-        } });
-      return h("label", {}, h("span", { class: "kick", text: key }), el);
-    })) : null,
+          paintPage();
+        })))),
+    ] : null,
+    words.length ? [
+      h("h2", { class: "sub", text: "Words" }),
+      h("p", { class: "note", text: "What the table's controls are called." }),
+      h("div", { class: "pairs" }, words.map((key) => {
+        const el = h("input", { class: "f wordv", value: current.labels[key], spellcheck: false, size: Math.max(8, String(current.labels[key]).length),
+          oninput: () => {
+            current.labels[key] = el.value;
+            if (current.rules && current.rules.labels) current.rules.labels[key] = el.value;
+            touch();
+          } });
+        return h("label", {}, h("span", { class: "kick", text: key }), el);
+      })),
+    ] : null,
+    [
+      h("h2", { class: "sub", text: "Wait lines" }),
+      h("p", { class: "note", text: "What the player sees while the table resolves. Match the ruleset's voice — idle is the default." }),
+      h("div", { class: "wait-lines" }, WAIT_KEYS.map((key) => {
+        const el = h("input", {
+          value: current.wait[key] || "",
+          maxLength: 160,
+          spellcheck: true,
+          "aria-label": "Wait line " + key,
+          oninput: () => {
+            current.wait[key] = el.value;
+            touch();
+          },
+        });
+        return h("label", {}, h("span", { class: "kick", text: key }), el);
+      })),
+    ],
   );
 }
 

@@ -25,8 +25,9 @@ except Exception:  # pragma: no cover
 
 # Fields the editor is allowed to replace. Everything else on the file is kept.
 EDITABLE = (
-    "title", "description", "setup", "starting_location",
+    "title", "description", "setup", "voice", "starting_location",
     "npcs", "locations", "items", "facts", "objectives", "encounters",
+    "journal",
 )
 
 
@@ -246,11 +247,37 @@ def _dump(doc: dict) -> str:
     return "# Written by the scenario editor.\n" + body
 
 
+def _journal_file_path(scenario_path: str, rel: str) -> str:
+    base = os.path.dirname(os.path.abspath(scenario_path))
+    return rel if os.path.isabs(rel) else os.path.join(base, rel)
+
+
+def _write_journal_file(scenario_path: str, rel: str, entries: list) -> None:
+    """Persist authored journal entries to the sibling ``journal_file``."""
+    jpath = _journal_file_path(scenario_path, rel)
+    bak = jpath + ".bak"
+    if os.path.isfile(jpath) and not os.path.exists(bak):
+        shutil.copyfile(jpath, bak)
+    payload = {"journal": list(entries or [])}
+    tmp = jpath + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(_dump(payload).replace(
+            "# Written by the scenario editor.\n",
+            "# Written by the scenario editor (journal).\n",
+            1,
+        ))
+    os.replace(tmp, jpath)
+
+
 def save_document(path: str, posted: dict) -> dict[str, Any]:
     """Merge the editor's changes, check them, and write the file.
 
     Refused when the result has a hard problem. The first successful save
     keeps the previous file beside it as ``<name>.bak``.
+
+    When the scenario points at a ``journal_file``, journal rows are written
+    there and stripped from the main YAML so the pointer stays the source of
+    truth.
     """
     if not isinstance(posted, dict):
         return {"ok": False, "issues": ["the editor sent no scenario"], "warnings": []}
@@ -263,9 +290,18 @@ def save_document(path: str, posted: dict) -> dict[str, Any]:
     bak = path + ".bak"
     if not os.path.exists(bak):
         shutil.copyfile(path, bak)
+
+    journal_rel = str(merged.get("journal_file") or "").strip()
+    journal_rows = merged.get("journal") if isinstance(merged.get("journal"), list) else None
+    main = dict(merged)
+    if journal_rel and journal_rows is not None:
+        _write_journal_file(path, journal_rel, journal_rows)
+        # Keep the pointer; do not inline the book into the scenario file.
+        main.pop("journal", None)
+
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(_dump(merged))
+        fh.write(_dump(main))
     os.replace(tmp, path)
     checked["document"] = read_document(path)
     return checked

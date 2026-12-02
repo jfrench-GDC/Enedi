@@ -27,13 +27,15 @@ class BookCase(unittest.TestCase):
 class TestFamilies(unittest.TestCase):
     def test_every_family_has_a_book_the_page_can_draw(self) -> None:
         shapes = {shape["id"] for shape in book.SHAPES}
-        self.assertEqual(len(book.CHAPTERS), 8)
-        self.assertEqual(len(book.FAMILIES), 17)  # fourteen studied, Dicebound, plain d20, blank
+        self.assertEqual(len(book.CHAPTERS), 10)
+        self.assertEqual(len(book.FAMILIES), 18)  # fourteen studied, Dicebound, d20, Quorum, blank
         for family in book.FAMILIES:
             composed = book.compose(family["id"], family["sheet"], False)
             self.assertEqual(set(composed), set(book.CHAPTER_IDS), family["id"])
             ids = [entry["id"] for rows in composed.values() for entry in rows]
             self.assertEqual(len(ids), len(set(ids)), family["id"])
+            self.assertTrue(composed["play"], family["id"])
+            self.assertTrue(composed["run"], family["id"])
             for rows in composed.values():
                 for entry in rows:
                     self.assertIn(entry["kind"], book.KINDS)
@@ -43,8 +45,12 @@ class TestFamilies(unittest.TestCase):
             if family["id"] != "blank":
                 self.assertTrue(composed["sheet"], family["id"])
                 self.assertTrue(composed["resolution"], family["id"])
-        self.assertEqual(book.compose("blank", "written", False),
-                         {chapter: [] for chapter in book.CHAPTER_IDS})
+        blank = book.compose("blank", "written", False)
+        for chapter in book.CHAPTER_IDS:
+            if chapter in ("play", "run"):
+                self.assertTrue(blank[chapter], chapter)
+            else:
+                self.assertEqual(blank[chapter], [], chapter)
 
     def test_some_games_resolve_in_more_than_one_way(self) -> None:
         for family in ("dicebound", "fitd", "gumshoe", "osr"):
@@ -57,7 +63,10 @@ class TestFamilies(unittest.TestCase):
         self.assertNotIn("clocks", listed["amber"]["chapters"])
         self.assertNotIn("scene", listed["storyteller"]["chapters"])
         self.assertIn("clocks", listed["fitd"]["chapters"])
-        self.assertEqual(listed["blank"]["chapters"], [])
+        self.assertEqual(listed["blank"]["chapters"], ["play", "run"])
+        for family in book.FAMILIES:
+            self.assertIn("play", listed[family["id"]]["chapters"], family["id"])
+            self.assertIn("run", listed[family["id"]]["chapters"], family["id"])
 
     def test_a_name_becomes_an_id(self) -> None:
         self.assertEqual(book.slug("Night Shift!"), "night-shift")
@@ -80,10 +89,23 @@ class TestBuiltInBooks(BookCase):
             self.assertEqual(entries[entry_id]["die"], "d20")
             self.assertFalse(entries[entry_id]["locked"])
             self.assertFalse(entries[entry_id]["runs"], "the engine does not roll omens")
-        shoulder = next(r for r in entries["omen-physical"]["rows"] if r["name"] == "Dislocated Shoulder")
-        self.assertEqual(shoulder["to"], "A hand")
-        self.assertIn("2 Brawn", shoulder["cure"])
-        self.assertEqual(entries["omen-physical"]["rows"][0]["band"], "16–20")
+        elbow = next(r for r in entries["omen-physical"]["rows"] if r["name"] == "Dislocated Elbow")
+        self.assertEqual(elbow["to"], "A hand")
+        self.assertIn("2 Brawn", elbow["cure"])
+        self.assertEqual(elbow["band"], "2")
+        physical = entries["omen-physical"]["rows"]
+        self.assertEqual(len(physical), 20)
+        self.assertEqual(physical[0]["band"], "20")
+        self.assertEqual({r["band"] for r in physical}, {str(n) for n in range(1, 21)})
+        worse = next(r for r in entries["omen-sanity"]["rows"] if r["name"] == "The Worse Roll")
+        self.assertEqual(worse["band"], "10")
+        self.assertEqual(worse["does"], "d20-lowest")
+        spawn = next(r for r in entries["omen-sanity"]["rows"] if r["name"] == "Spawn Maggot")
+        self.assertEqual(spawn["band"], "3")
+        self.assertEqual(spawn["does"], "spawn-enemy")
+        sanity = entries["omen-sanity"]["rows"]
+        self.assertEqual(len(sanity), 20)
+        self.assertEqual({r["band"] for r in sanity}, {str(n) for n in range(1, 21)})
 
     def test_call_of_cthulhu_says_which_rules_are_only_written(self) -> None:
         entries = _entries(systems.profile_for("coc7", book=True))
@@ -95,8 +117,26 @@ class TestBuiltInBooks(BookCase):
             self.assertFalse(entries[entry_id]["locked"], entry_id)
 
     def test_the_table_is_not_sent_the_book(self) -> None:
-        self.assertNotIn("book", systems.profile_for("dicebound"))
-        self.assertEqual(systems.profile_for("dicebound")["family"], "dicebound")
+        profile = systems.profile_for("dicebound")
+        self.assertNotIn("book", profile)
+        self.assertEqual(profile["family"], "dicebound")
+        self.assertTrue(profile["help"]["play"])
+        self.assertTrue(profile["help"]["run"])
+
+    def test_every_profile_carries_play_and_run_help(self) -> None:
+        from dmcore import guides
+        self.assertEqual(set(guides.GUIDES), {family["id"] for family in book.FAMILIES})
+        for family in book.FAMILIES:
+            pack = guides.for_family(family["id"])
+            self.assertGreaterEqual(len(pack["play"]), 4, family["id"])
+            self.assertGreaterEqual(len(pack["run"]), 4, family["id"])
+        for ruleset in ("dicebound", "coc7", "ember-lite", "fitd", "amber", "brp"):
+            help_pack = systems.profile_for(ruleset)["help"]
+            self.assertTrue(help_pack["play"], ruleset)
+            self.assertTrue(help_pack["run"], ruleset)
+            with_book = systems.profile_for(ruleset, book=True)
+            self.assertTrue(with_book["book"]["play"], ruleset)
+            self.assertTrue(with_book["book"]["run"], ruleset)
 
 
 class TestSavingABook(BookCase):
@@ -104,9 +144,9 @@ class TestSavingABook(BookCase):
         made = systems.save_profile({"name": "Night Shift", "family": "fitd"})
         self.assertEqual(made["id"], "night-shift")
         self.assertEqual(made["family"], "fitd")
-        self.assertEqual(made["sheet"], "written")
-        self.assertFalse(made["engine"])
-        self.assertEqual(made["rules"], {})
+        self.assertEqual(made["sheet"], "highest")
+        self.assertFalse(made["engine"], "a custom overlay is not a built-in engine id")
+        self.assertEqual(made["rules"].get("stress_max"), 9)
         entries = _entries(made)
         self.assertEqual(entries["stress"]["size"], 9)
         self.assertFalse(any(entry["locked"] for entry in entries.values()))
@@ -135,7 +175,12 @@ class TestSavingABook(BookCase):
 
     def test_a_written_book_keeps_resolutions_cards_and_omen_rows(self) -> None:
         made = systems.save_profile({"name": "Lantern", "family": "blank"})
-        self.assertEqual(sum(len(rows) for rows in made["book"].values()), 0)
+        self.assertTrue(made["book"]["play"])
+        self.assertTrue(made["book"]["run"])
+        self.assertEqual(
+            sum(len(rows) for chapter, rows in made["book"].items()
+                if chapter not in ("play", "run")),
+            0)
         made["book"]["resolution"] = [
             {"kind": "resolution", "title": "The draw", "shape": "table", "dice": "A card", "job": "Fate", "text": "Turn one."},
             {"kind": "resolution", "title": "The push", "shape": "nonsense", "dice": "2d6", "job": "Force", "text": ""},
@@ -177,7 +222,7 @@ class TestSavingABook(BookCase):
         profile["book"]["turn"] = []
         profile["book"]["price"] = [e for e in profile["book"]["price"] if e["id"] != "omen-sanity"]
         physical = next(e for e in profile["book"]["price"] if e["id"] == "omen-physical")
-        physical["rows"][0]["band"] = "17–20"
+        physical["rows"][0]["band"] = "19"
         profile["rules"]["fist_damage"] = 3
         saved = systems.save_profile(profile)
         entries = _entries(saved)
@@ -186,11 +231,11 @@ class TestSavingABook(BookCase):
         self.assertIn("round", entries)
         self.assertIn("swing-back", entries)
         self.assertNotIn("omen-sanity", entries, "an unrun entry can be taken out")
-        self.assertEqual(entries["omen-physical"]["rows"][0]["band"], "17–20")
+        self.assertEqual(entries["omen-physical"]["rows"][0]["band"], "19")
         self.assertEqual(saved["rules"]["fist_damage"], 3)
         # A later save that does not send the book keeps it.
         kept = systems.save_profile({"id": "dicebound", "name": "Dicebound"})
-        self.assertEqual(_entries(kept)["omen-physical"]["rows"][0]["band"], "17–20")
+        self.assertEqual(_entries(kept)["omen-physical"]["rows"][0]["band"], "19")
         self.assertNotIn("omen-sanity", _entries(kept))
 
     def test_delete_removes_a_made_ruleset_and_resets_a_built_in(self) -> None:

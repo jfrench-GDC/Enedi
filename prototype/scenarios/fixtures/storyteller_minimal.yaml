@@ -1,0 +1,37 @@
+id: storyteller-minimal
+title: Storyteller minimal
+ruleset: storyteller
+description: Tiny fixture — one alley, one Kindred, one check.
+starting_location: alley
+setup: >
+  Rain on brick. A locked service door. What do you do?
+
+locations:
+  - id: alley
+    name: Service Alley
+    description: Wet asphalt, a steel door, one flickering light.
+    exits: []
+
+objectives:
+  - name: Open the door
+    description: Force or finesse the service door.
+
+party:
+  - id: pc
+    name: Alex
+    hp: 7
+    max_hp: 7
+    attributes:
+      Strength: 3
+      Dexterity: 2
+      Stamina: 2
+      Perception: 2
+      Wits: 2
+    skills:
+      Athletics: 2
+      Brawl: 1
+      Awareness: 2
+    pools:
+      willpower: 5
+      blood: 10
+      humanity: 7
