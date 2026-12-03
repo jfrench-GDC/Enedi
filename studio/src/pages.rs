@@ -103,13 +103,6 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 .pb(40.0)
                 .pl(shell::PAGE_INSET)
                 .gap(12.0)
-                .child(
-                    row()
-                        .w_full()
-                        .items_center()
-                        .child(rune::el().grow(1.0))
-                        .child(shell::archived_pill(k, s.archived_view)),
-                )
                 .child(shell::prose(
                     k,
                     "The scenarios on this machine. Open one to edit it. Come back here to choose another.",
@@ -181,7 +174,6 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 .build(k)
                 .key("filter-docs"),
         );
-        filters = filters.child(shell::archived_pill(k, s.archived_view));
         if !s.archived_view {
             filters = filters.child(
                 Button::new("Add")

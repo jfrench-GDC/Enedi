@@ -636,6 +636,10 @@ fn serif(k: &Kit, size: f32) -> TextStyle {
 
 fn actions(s: &Studio, k: &Kit) -> El {
     let document = matches!(s.surface, Surface::Board | Surface::Rules);
+    let archive = matches!(
+        s.surface,
+        Surface::Library | Surface::Custom | Surface::Rules
+    ) || (s.surface == Surface::Assets && s.assets_mine);
     let mut band = row().gap(8.0).center_y().min_w(0.0).key("document-actions");
     if s.dirty && document {
         band = band.child(kicker(k, "Unsaved"));
@@ -662,6 +666,9 @@ fn actions(s: &Studio, k: &Kit) -> El {
                 .build(k)
                 .key("edit-mode"),
         );
+    }
+    if archive {
+        band = band.child(archived_pill(k, s.archived_view));
     }
     if !document {
         return band;

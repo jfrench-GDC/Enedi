@@ -63,13 +63,6 @@ fn cards(s: &Studio, k: &Kit) -> El {
             .pb(32.0)
             .pl(shell::PAGE_INSET)
             .gap(16.0)
-            .child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .child(rune::el().grow(1.0))
-                    .child(shell::archived_pill(k, s.archived_view)),
-            )
             .child(join_table(s, k))
             .child(if covers.is_empty() {
                 shell::prose(

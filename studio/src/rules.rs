@@ -121,23 +121,17 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 )),
         );
     }
+    let mut page = col()
+        .w_full()
+        .padding(16.0)
+        .pb(32.0)
+        .pl(shell::PAGE_INSET)
+        .gap(16.0);
+    if !s.rules_mine {
+        page = page.child(shell::kicker(k, "On this machine"));
+    }
     shell::scrolling(
-        col()
-            .w_full()
-            .padding(16.0)
-            .pb(32.0)
-            .pl(shell::PAGE_INSET)
-            .gap(16.0)
-            .child({
-                let mut header = row().w_full().items_center();
-                if !s.rules_mine {
-                    header = header.child(shell::kicker(k, "On this machine").grow(1.0));
-                } else {
-                    header = header.child(rune::el().grow(1.0));
-                }
-                header.child(shell::archived_pill(k, s.archived_view))
-            })
-            .child(shell::cover_rows(s, cards))
+        page.child(shell::cover_rows(s, cards))
             .child(status(s, k)),
     )
 }
