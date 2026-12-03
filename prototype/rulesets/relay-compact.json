@@ -1,0 +1,393 @@
+{
+  "id": "relay-compact",
+  "name": "Relay Compact",
+  "family": "quorum",
+  "sheet": "quorum",
+  "notes": "P3 fixture: quorum_v1 protocol config variant (costs/win/lose only).",
+  "voice": "Protocol / signal-ops sci-fi: Pulses, Frames, Ledgers, warrants, Attention, Drift, Seals. Cool precise diction — no Victorian fog or plague.",
+  "pool": false,
+  "hands": true,
+  "improvised": false,
+  "reactions": false,
+  "sanity": false,
+  "conditions": true,
+  "attributes": [
+    "STR",
+    "DEX",
+    "WIS",
+    "INT",
+    "CHA"
+  ],
+  "labels": {
+    "look": "Sense",
+    "hands": "Attention",
+    "pool": "Attention",
+    "round": "Pulse",
+    "strike": "Challenge"
+  },
+  "wait": {
+    "idle": "The Pulse holds.",
+    "scene": "You hold the channel open.",
+    "look": "You sense the station.",
+    "move": "You shift on the Relay.",
+    "talk": "You send, waiting on reply.",
+    "take": "You reach for the warrant.",
+    "examine": "You read the Ledger closer.",
+    "strike": "You prepare the challenge.",
+    "equip": "You set your Attention.",
+    "stow": "You clear the hand.",
+    "cure": "You steady your Attention.",
+    "resolve": "You take the Drift.",
+    "use": "You set yourself to the move.",
+    "react": "You answer the Pulse.",
+    "improvise": "You force the Frame.",
+    "steal": "Quick hands on the channel.",
+    "listen": "You wait on the residual."
+  },
+  "rules": {
+    "die": "1d20",
+    "dc_easy": 10,
+    "dc_medium": 15,
+    "dc_hard": 20,
+    "crit_natural": 20,
+    "fumble_natural": 1,
+    "crit_multiplier": 2,
+    "abilities": [
+      "STR",
+      "DEX",
+      "WIS",
+      "INT",
+      "CHA"
+    ],
+    "sanity": false,
+    "conditions": true,
+    "labels": {
+      "look": "Sense",
+      "hands": "Attention",
+      "pool": "Attention",
+      "round": "Pulse",
+      "strike": "Challenge"
+    }
+  },
+  "rail": {
+    "play": "Frame",
+    "you": "Role",
+    "pack": "Ledger",
+    "journal": "Trace",
+    "hands": "Pulse"
+  },
+  "journal": [
+    "scenario",
+    "locations",
+    "help"
+  ],
+  "book": {
+    "sheet": [
+      {
+        "id": "role",
+        "kind": "rule",
+        "title": "Role",
+        "text": "Composer, Critic, or Scout. Role cheapens one move per Pulse (propose, challenge, or retrieve)."
+      },
+      {
+        "id": "attention",
+        "kind": "track",
+        "title": "Attention",
+        "size": 3,
+        "text": "Spend to propose (non-Composer), challenge (non-Critic), or retrieve. Cite, revise, seal, and pass cost nothing."
+      },
+      {
+        "id": "stance",
+        "kind": "rule",
+        "title": "Stance tags",
+        "text": "Optional tags that colour fiction. They do not change the math."
+      }
+    ],
+    "resolution": [
+      {
+        "id": "moves",
+        "kind": "resolution",
+        "title": "Protocol moves",
+        "shape": "over",
+        "dice": "typed",
+        "job": "The Pulse",
+        "text": "propose, challenge, cite, revise, retrieve, seal, pass. Resolved in that order when a Pulse closes."
+      }
+    ],
+    "reading": [
+      {
+        "id": "retrieve",
+        "kind": "table",
+        "title": "Retrieve",
+        "die": "d6+bonus",
+        "when": "Retrieve from cache",
+        "text": "Only Retrieve rolls. Scout adds +2.",
+        "ailments": false,
+        "rows": [
+          {
+            "band": "Under opacity",
+            "name": "Fail",
+            "to": "",
+            "effect": "Cache undisturbed.",
+            "cure": "",
+            "does": "",
+            "line": ""
+          },
+          {
+            "band": "Meet or beat",
+            "name": "Succeed",
+            "to": "",
+            "effect": "One cache fact joins the Ledger.",
+            "cure": "",
+            "does": "",
+            "line": ""
+          },
+          {
+            "band": "Beat by 3+",
+            "name": "Succeed with style",
+            "to": "",
+            "effect": "Same as succeed — fact joins the Ledger.",
+            "cure": "",
+            "does": "",
+            "line": ""
+          }
+        ]
+      }
+    ],
+    "price": [
+      {
+        "id": "drift",
+        "kind": "track",
+        "title": "Drift",
+        "size": 3,
+        "text": "Ungrounded warrants raise Drift. Peeking the inbound signal early adds 2. At max Drift the cell fails."
+      },
+      {
+        "id": "ticks",
+        "kind": "rule",
+        "title": "Inbound ticks",
+        "text": "Each closed Pulse spends one tick. At zero without a locked Frame, the cell fails."
+      },
+      {
+        "id": "seals",
+        "kind": "rule",
+        "title": "Seals",
+        "text": "Seal the current Frame digest. All seats must Seal the same digest on a fully grounded Frame to lock."
+      }
+    ],
+    "turn": [
+      {
+        "id": "pulse",
+        "kind": "rule",
+        "title": "The Pulse",
+        "text": "Each seat commits one move. When every seat has acted, challenges due are struck if unanswered, Drift recounts, ticks decrement, win/lose check runs."
+      }
+    ],
+    "growth": [
+      {
+        "id": "refresh",
+        "kind": "rule",
+        "title": "Refresh Attention",
+        "text": "Between scenarios, Attention returns to refresh_attention. No skill pyramid."
+      }
+    ],
+    "scene": [
+      {
+        "id": "frame",
+        "kind": "rule",
+        "title": "Frame and Ledger",
+        "text": "The Frame holds warrants. The Ledger holds citable facts. Propose with cites or an honest Gap. Challenge forces cite or revise next Pulse."
+      }
+    ],
+    "play": [
+      {
+        "id": "play-desk",
+        "kind": "rule",
+        "title": "At this table",
+        "text": "Speak what your character tries. The story answers in the log. When the fiction needs a procedure, use Act / the play rail: pick the attempt the desk offers, confirm targets if asked, and read the outcome the engine returns. You never invent the numbers — the table rolls them."
+      },
+      {
+        "id": "play-rail",
+        "kind": "rule",
+        "title": "The five panels",
+        "text": "Play holds the scene, what you can see, actions, and dice. You is your sheet. Pack is carried gear and load. Journal is aims, places, evidence, enemies, gear notes, and this Help. Hands (when the ruleset uses them) holds fate points, willpower, or the round's pool. Labels follow the active ruleset."
+      },
+      {
+        "id": "play-sheet",
+        "kind": "rule",
+        "title": "Your sheet",
+        "text": "Keep ratings, tracks, conditions, and notes honest. The editor's character page and the You panel show the same fields the engine reads. If a number is not on the sheet, the table cannot spend or test it."
+      },
+      {
+        "id": "play-when",
+        "kind": "rule",
+        "title": "When to roll",
+        "text": "Say the attempt in plain language first. Roll only when the outcome is uncertain and interesting. On a clear success or failure with no stake, the keeper narrates and you move on. Pushes, spends, and second chances only apply when this family's procedures name them."
+      },
+      {
+        "id": "play-pulse",
+        "kind": "rule",
+        "title": "One move per Pulse",
+        "text": "Each Pulse you commit exactly one protocol move: propose, challenge, cite, revise, retrieve, seal, or pass. When every seat has acted, the Pulse closes — unanswered challenges strike, Drift recounts, ticks fall."
+      },
+      {
+        "id": "play-frame",
+        "kind": "rule",
+        "title": "Frame, Ledger, Seal",
+        "text": "Propose warrants onto the Frame with Ledger cites or an honest Gap. Challenge forces the author to cite or revise next Pulse. Seal the current digest only when every warrant is grounded. All seats must Seal the same digest to lock before ticks run out — and keep Drift under the max."
+      },
+      {
+        "id": "play-retrieve",
+        "kind": "rule",
+        "title": "Retrieve is the only roll",
+        "text": "Spend Attention to Retrieve. Roll d6 (+2 if Scout) against opacity. Success pulls one cache fact into the Ledger. Everything else is checkable protocol — no vibe successes."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-prep",
+        "kind": "rule",
+        "title": "Preparing a scenario",
+        "text": "Author rooms, ways, facts, objectives, and a party whose sheet matches the ruleset. Validate before play. Every PC needs the ratings this family's engine reads (skills, actions, abilities, ranks, and so on). Start the party in a real location with at least one open aim."
+      },
+      {
+        "id": "run-session",
+        "kind": "rule",
+        "title": "Running the session",
+        "text": "Describe the place and who is present. Ask what they do. When a procedure applies, call for the matching check or spend on the desk — do not hand-wave numbers the engine owns. Advance rooms and aims when the fiction moves; keep Journal entries when clues or gear matter later."
+      },
+      {
+        "id": "run-checks",
+        "kind": "rule",
+        "title": "Calling for checks",
+        "text": "Name the ability or skill, the difficulty or opposition the family uses, and what success, partial, and failure change in the fiction. Prefer one clear stake. Stack only the modifiers this engine applies (bonus/penalty dice, difficulty steps, assists) — leave the rest in prose."
+      },
+      {
+        "id": "run-outcomes",
+        "kind": "rule",
+        "title": "Reading outcomes",
+        "text": "Apply the engine's result, then narrate. Tracks (HP, Sanity, stress, fate consequences) change only through the procedures wired for this ruleset. Soften fiction around a hard number; do not rewrite the number."
+      },
+      {
+        "id": "run-author",
+        "kind": "rule",
+        "title": "Authoring tips",
+        "text": "Write encounters the sheet can actually meet. Put clues where investigative spends or Look actions can find them. Leave empty space for failure that still moves the story. Use the rules editor's book for written procedures; use this Help for how to play and run them here."
+      },
+      {
+        "id": "run-quorum",
+        "kind": "rule",
+        "title": "Engine owns win/lose",
+        "text": "Seed the Ledger and cache in the scenario. Let the engine mark objectives when the Frame locks or when Drift/ticks fail the cell. Do not hand-wave Seals — emit propose / challenge / cite / retrieve / seal actions. Roles cheapen moves; they are not Fate aspects."
+      }
+    ]
+  },
+  "kernels": {
+    "version": 1,
+    "host": "quorum_v1",
+    "protocol": {
+      "id": "quorum_v1",
+      "moves": [
+        {
+          "id": "propose",
+          "cost": {
+            "Attention": 3
+          },
+          "discounts": {
+            "scout": 2
+          }
+        },
+        {
+          "id": "cite",
+          "cost": {
+            "Attention": 0
+          }
+        },
+        {
+          "id": "challenge",
+          "cost": {
+            "Attention": 1
+          },
+          "discounts": {
+            "critic": 1
+          }
+        },
+        {
+          "id": "revise",
+          "cost": {
+            "Attention": 0
+          }
+        },
+        {
+          "id": "retrieve",
+          "cost": {
+            "Attention": 2
+          }
+        },
+        {
+          "id": "seal",
+          "cost": {
+            "Attention": 0
+          }
+        },
+        {
+          "id": "pass",
+          "cost": {
+            "Attention": 0
+          }
+        }
+      ],
+      "win": {
+        "min_seals": 1,
+        "max_open_challenges": 0
+      },
+      "lose": {
+        "ticks_lte": 2,
+        "drift_gte": 2
+      }
+    }
+  },
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [
+        "hands"
+      ],
+      "off": [
+        "portrait",
+        "character_name",
+        "quorum_frame"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name",
+        "quorum_frame"
+      ]
+    }
+  }
+}

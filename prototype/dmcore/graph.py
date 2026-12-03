@@ -494,15 +494,56 @@ def _on_frame_warrant_ids(campaign) -> set[str]:
     return out
 
 
+def _pack_provenance(
+    campaign,
+    *,
+    source: str,
+    node_id: str = "",
+    event_id: str = "",
+    utterance_id: str = "",
+    at: str = "",
+) -> dict:
+    """Stable cite fields for a pack line / structured row (P3 / O-012 resume).
+
+    Ids are graph-stable across save/reopen (``qev:…``, ``qutt:…``, ``qwarrant:…``).
+    ``scenario_id`` is the campaign's scenario identity when present.
+    """
+    return {
+        "campaign_id": str(getattr(campaign, "id", "") or ""),
+        "scenario_id": str(getattr(campaign, "scenario_id", "") or ""),
+        "source": source,
+        "node_id": node_id or "",
+        "event_id": event_id or "",
+        "utterance_id": utterance_id or "",
+        "at": at or "",
+    }
+
+
 def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
     """Build Frame/Ledger/seal/challenge slice + last-N events from the graph + SoT."""
     ids: list[str] = []
     lines: list[str] = []
+    entries: list[dict] = []
     frame_rows: list[dict] = []
     ledger_rows: list[dict] = []
     seal_rows: list[dict] = []
     challenge_rows: list[dict] = []
     event_rows: list[dict] = []
+    utterance_rows: list[dict] = []
+
+    def _section(title: str) -> None:
+        lines.append(title)
+        entries.append({
+            "line": title,
+            "kind": "section",
+            "provenance": _pack_provenance(campaign, source="engine"),
+        })
+
+    def _content(line: str, kind: str, prov: dict, *, pack_id: str | None = None) -> None:
+        lines.append(line)
+        entries.append({"line": line, "kind": kind, "provenance": prov})
+        if pack_id:
+            ids.append(pack_id)
 
     meta = campaign.entities.get("__quorum__")
     state = meta.data if meta is not None and meta.kind == "meta" and isinstance(meta.data, dict) else None
@@ -511,7 +552,7 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
     # --- Frame warrants (on_frame only; never invent off-Frame warrants) ---
     cite_ledger_ids: set[str] = set()
     if frame_ids:
-        lines.append("Quorum Frame (current warrants only):")
+        _section("Quorum Frame (current warrants only):")
         for wid in sorted(frame_ids):
             ent = campaign.entities.get(wid)
             if ent is None or ent.kind != "warrant":
@@ -522,8 +563,11 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
                 cite_ledger_ids.add(f"qledger:{c}" if not str(c).startswith("qledger:") else str(c))
             gap = bool(ent.data.get("gap"))
             cite_bit = f" cites=[{', '.join(cites)}]" if cites else (" gap" if gap else "")
-            lines.append(f"  - {wid}: {text}{cite_bit}")
-            ids.append(wid)
+            line = f"  - {wid}: {text}{cite_bit}"
+            prov = _pack_provenance(
+                campaign, source="engine", node_id=wid,
+            )
+            _content(line, "warrant", prov, pack_id=wid)
             frame_rows.append({
                 "id": wid,
                 "warrant_id": str(ent.data.get("warrant_id") or ""),
@@ -531,6 +575,7 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
                 "cites": cites,
                 "gap": gap,
                 "author": str(ent.data.get("author") or ""),
+                "provenance": prov,
             })
 
     # --- Cite closure: Ledger facts cited by Frame warrants ---
@@ -539,21 +584,32 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
         raw_id = lid.split(":", 1)[-1]
         text = ""
         ledger_id = raw_id
+        src_hint = ""
         if ent is not None and ent.kind == "ledger_fact":
             text = str(ent.data.get("text") or "").strip()
             ledger_id = str(ent.data.get("ledger_id") or raw_id)
+            src_hint = str(ent.data.get("source") or "").strip()
         elif state:
             for fact in state.get("ledger") or []:
                 if isinstance(fact, dict) and str(fact.get("id")) == raw_id:
                     text = str(fact.get("text") or "").strip()
+                    src_hint = str(fact.get("source") or "").strip()
                     break
         if not text:
             continue
         if not ledger_rows:
-            lines.append("Cite closure (Ledger facts cited by Frame):")
-        lines.append(f"  - {lid}: {text}")
-        ids.append(lid)
-        ledger_rows.append({"id": lid, "ledger_id": ledger_id, "text": text})
+            _section("Cite closure (Ledger facts cited by Frame):")
+        # Seeded Ledger cites the scenario; engine/speech/gm overrides when set.
+        if src_hint in ("engine", "speech", "gm"):
+            source = src_hint
+        else:
+            source = "scenario"
+        line = f"  - {lid}: {text}"
+        prov = _pack_provenance(campaign, source=source, node_id=lid)
+        _content(line, "ledger_fact", prov, pack_id=lid)
+        ledger_rows.append({
+            "id": lid, "ledger_id": ledger_id, "text": text, "provenance": prov,
+        })
 
     # --- Seals → digest ---
     digest_ids = {
@@ -561,7 +617,7 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
     }
     sealed_edges = [e for e in campaign.edges if e.relation == "sealed"]
     if sealed_edges or (state and state.get("seals")):
-        lines.append("Seals:")
+        _section("Seals:")
         seen_seal: set[tuple[str, str]] = set()
         for e in sealed_edges:
             key = (e.src, e.dst)
@@ -571,17 +627,25 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
             dig = e.dst
             ent = campaign.entities.get(dig)
             digest = str((ent.data if ent else {}).get("digest") or dig)
-            lines.append(f"  - {e.src} sealed → {digest}")
-            ids.append(dig)
-            seal_rows.append({"actor": e.src, "digest_id": dig, "digest": digest})
+            line = f"  - {e.src} sealed → {digest}"
+            prov = _pack_provenance(campaign, source="engine", node_id=dig)
+            _content(line, "seal", prov, pack_id=dig)
+            seal_rows.append({
+                "actor": e.src, "digest_id": dig, "digest": digest, "provenance": prov,
+            })
         if not sealed_edges and state:
             for actor, dig in (state.get("seals") or {}).items():
                 dig = str(dig or "").strip()
                 if not actor or not dig:
                     continue
-                lines.append(f"  - {actor} sealed → {dig}")
-                seal_rows.append({"actor": str(actor), "digest_id": f"qdigest:{dig}", "digest": dig})
-                ids.append(f"qdigest:{dig}")
+                dig_id = f"qdigest:{dig}"
+                line = f"  - {actor} sealed → {dig}"
+                prov = _pack_provenance(campaign, source="engine", node_id=dig_id)
+                _content(line, "seal", prov, pack_id=dig_id)
+                seal_rows.append({
+                    "actor": str(actor), "digest_id": dig_id, "digest": dig,
+                    "provenance": prov,
+                })
 
     # --- Open challenges (SoT; not invented) ---
     if state:
@@ -595,20 +659,25 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
             nid = f"qwarrant:{wid}"
             if nid not in frame_ids and wid not in frame_ids:
                 continue
+            node = nid if nid in frame_ids else wid
+            if not str(node).startswith("qwarrant:"):
+                node = f"qwarrant:{wid}"
             row = {
                 "warrant": wid,
                 "by": str(ch.get("by") or ""),
                 "author": str(ch.get("author") or ""),
                 "due_pulse": int(ch.get("due_pulse") or 0),
+                "provenance": _pack_provenance(
+                    campaign, source="engine", node_id=node,
+                ),
             }
             challenge_rows.append(row)
         if challenge_rows:
-            lines.append("Open challenges:")
+            _section("Open challenges:")
             for row in challenge_rows:
                 due = f" due_pulse={row['due_pulse']}" if row["due_pulse"] else ""
-                lines.append(
-                    f"  - warrant {row['warrant']} by {row['by'] or '?'}{due}"
-                )
+                line = f"  - warrant {row['warrant']} by {row['by'] or '?'}{due}"
+                _content(line, "challenge", row["provenance"])
 
     # --- Last-N play/protocol events linked to reached / Frame / pulse ---
     reached = evidence(campaign, knower, mirror=None)
@@ -650,7 +719,7 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
     n = max(0, int(last_n))
     recent = linked[-n:] if n else []
     if recent:
-        lines.append(f"Recent protocol events (last {len(recent)}):")
+        _section(f"Recent protocol events (last {len(recent)}):")
         for ent in recent:
             move = str(ent.data.get("move") or "").strip()
             actor = str(ent.data.get("actor") or "").strip()
@@ -658,25 +727,76 @@ def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
             tgt = f" → {', '.join(targets)}" if targets else ""
             label = move or str(ent.data.get("type") or "event")
             who = f" by {actor}" if actor else ""
-            lines.append(f"  - {label}{who}{tgt}")
-            ids.append(ent.id)
+            line = f"  - {label}{who}{tgt}"
+            event_id = str(ent.data.get("event_id") or "")
+            prov = _pack_provenance(
+                campaign,
+                source=str(ent.data.get("source") or "engine"),
+                node_id=ent.id,
+                event_id=event_id,
+                at=str(ent.data.get("ts") or ""),
+            )
+            _content(line, "event", prov, pack_id=ent.id)
             event_rows.append({
                 "id": ent.id,
-                "event_id": str(ent.data.get("event_id") or ""),
+                "event_id": event_id,
                 "move": move,
                 "actor": actor,
                 "targets": targets,
                 "pulse": ent.data.get("pulse"),
+                "provenance": prov,
+            })
+
+    # --- Last-N utterances (speech provenance; bounded like events) ---
+    utt_ents = [e for e in campaign.entities.values() if e.kind == "utterance"]
+    by_uid = {str(e.data.get("utterance_id") or ""): e for e in utt_ents}
+    utt_ordered: list = []
+    for u in list(getattr(campaign, "utterances", None) or []):
+        if not isinstance(u, dict):
+            continue
+        uid = str(u.get("id") or "").strip()
+        ent = by_uid.get(uid)
+        if ent is not None:
+            utt_ordered.append(ent)
+    seen_utt = {e.id for e in utt_ordered}
+    for e in utt_ents:
+        if e.id not in seen_utt:
+            utt_ordered.append(e)
+    recent_utt = utt_ordered[-n:] if n else []
+    if recent_utt:
+        _section(f"Recent utterances (last {len(recent_utt)}):")
+        for ent in recent_utt:
+            who = str(ent.data.get("who") or "").strip()
+            text = str(ent.data.get("text") or "").strip()
+            uid = str(ent.data.get("utterance_id") or "")
+            speaker = f"{who}: " if who else ""
+            line = f"  - {speaker}{text}" if text else f"  - {ent.id}"
+            prov = _pack_provenance(
+                campaign,
+                source=str(ent.data.get("source") or "speech"),
+                node_id=ent.id,
+                utterance_id=uid,
+                at=str(ent.data.get("ts") or ""),
+            )
+            _content(line, "utterance", prov, pack_id=ent.id)
+            utterance_rows.append({
+                "id": ent.id,
+                "utterance_id": uid,
+                "who": who,
+                "text": text,
+                "provenance": prov,
             })
 
     return {
         "ids": ids,
         "lines": lines,
+        "entries": entries,
         "frame": frame_rows,
         "ledger_cites": ledger_rows,
         "seals": seal_rows,
         "challenges": challenge_rows,
         "events": event_rows,
+        "utterances": utterance_rows,
     }
 
 
@@ -688,8 +808,11 @@ def protocol_pack(campaign, knower: str = "pc", *,
     When ``mirror`` is live it may supply Frame ``on_frame`` id sets; those are
     intersected so the pack never treats off-Frame warrants as Frame.
 
-    Returns a dict: ``ids``, ``lines``, ``frame``, ``ledger_cites``, ``seals``,
-    ``challenges``, ``events``. Empty lists when Quorum/play projection is absent.
+    Returns a dict: ``ids``, ``lines``, ``entries`` (line + provenance),
+    ``frame``, ``ledger_cites``, ``seals``, ``challenges``, ``events``,
+    ``utterances``. Provenance fields (``node_id`` / ``event_id`` /
+    ``utterance_id`` / ``scenario_id``) are stable across save/reopen.
+    Empty lists when Quorum/play projection is absent.
     """
     pack = _protocol_pack_python(campaign, knower, last_n=last_n)
     if mirror is None or not getattr(mirror, "ok", False):
@@ -706,7 +829,7 @@ def protocol_pack(campaign, knower: str = "pc", *,
     dropped = {w["id"] for w in pack["frame"]} - {w["id"] for w in kept}
     pack["frame"] = kept
     pack["ids"] = [i for i in pack["ids"] if i not in dropped]
-    # Drop Frame section lines for removed warrants; keep other sections.
+    # Drop Frame section lines / entries for removed warrants; keep other sections.
     rebuilt: list[str] = []
     in_frame = False
     for line in pack["lines"]:
@@ -723,6 +846,27 @@ def protocol_pack(campaign, knower: str = "pc", *,
             in_frame = False
         rebuilt.append(line)
     pack["lines"] = rebuilt
+    rebuilt_entries: list[dict] = []
+    in_frame = False
+    for entry in pack.get("entries") or []:
+        kind = entry.get("kind")
+        line = str(entry.get("line") or "")
+        if kind == "section" and line.startswith("Quorum Frame"):
+            in_frame = True
+            if kept:
+                rebuilt_entries.append(entry)
+            continue
+        if in_frame and kind == "warrant":
+            node = (entry.get("provenance") or {}).get("node_id") or ""
+            if node in {w["id"] for w in kept}:
+                rebuilt_entries.append(entry)
+            continue
+        if in_frame and kind == "section":
+            in_frame = False
+        elif in_frame and kind != "warrant":
+            in_frame = False
+        rebuilt_entries.append(entry)
+    pack["entries"] = rebuilt_entries
     return pack
 
 

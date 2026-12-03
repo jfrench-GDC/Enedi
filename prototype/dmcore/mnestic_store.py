@@ -392,6 +392,32 @@ class MnesticMirror:
             return [str(r[0]) for r in (out.get("rows") or []) if r]
         except Exception:
             return []
+
+    def utterance_ids(self, campaign_id: str) -> set[str]:
+        """Mirrored ``dm_utterance`` ids (speech provenance / resume parity)."""
+        if not self.ok:
+            return set()
+        try:
+            out = self._run(
+                """?[id] := *dm_utterance{campaign: $cid, id}""",
+                {"cid": campaign_id},
+            )
+            return {str(r[0]) for r in (out.get("rows") or []) if r and r[0]}
+        except Exception:
+            return set()
+
+    def entity_ids_by_kind(self, campaign_id: str, kind: str) -> set[str]:
+        """Mirrored ``dm_entity`` ids filtered by kind (warrant, event, …)."""
+        if not self.ok:
+            return set()
+        try:
+            out = self._run(
+                """?[id] := *dm_entity{campaign: $cid, id, kind: $kind}""",
+                {"cid": campaign_id, "kind": kind},
+            )
+            return {str(r[0]) for r in (out.get("rows") or []) if r and r[0]}
+        except Exception:
+            return set()
     def _put_rows(self, relation: str, head: str, put_spec: str, rows: list) -> None:
         consts = ", ".join(
             "[" + ", ".join(self._lit(v) for v in row) + "]" for row in rows

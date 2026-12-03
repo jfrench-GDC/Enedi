@@ -1,0 +1,47 @@
+# P3 fixture: quorum_v1 protocol config variant (no fork of engines/quorum.py).
+# Differs from Signal Accord / quorum_minimal by kernels.protocol costs and win/lose only.
+id: relay-compact
+title: Relay Compact
+ruleset: relay-compact
+starting_location: relay
+description: A thin protocol table — one Seal wins, Attention costs are steeper.
+setup: |
+  Cite the seed Ledger, propose once, Seal. Retrieve costs two Attention;
+  Drift fails at 2; ticks fail at 2.
+voice: |
+  Protocol / signal-ops. Cool precise diction. Pulses, Ledger, Frame, Seal.
+
+quorum:
+  ticks: 6
+  opacity: 1
+  max_drift: 9
+  cache:
+    - id: arrival.vector
+      text: Bearing 041
+      source: cache
+
+locations:
+  - id: relay
+    name: Relay Core
+    description: A glass rack and a compact Beacon Frame.
+    exits: []
+
+facts:
+  - id: relay.status
+    kind: world
+    text: Relay online
+
+objectives:
+  - name: Lock the Frame
+
+party:
+  - id: pc
+    name: Scout
+    role: scout
+    attention: 2
+    refresh_attention: 2
+  - id: wing
+    name: Wing
+    role: composer
+    attention: 3
+    refresh_attention: 3

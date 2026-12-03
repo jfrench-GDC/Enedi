@@ -5343,7 +5343,12 @@ class Engine:
 
     # -- a human-readable view of the world, for the GM / a player's sheet --
     def view(self, who: str | None = None) -> dict:
-        """Shared table view. When ``who`` is a PC id, other PCs' inventories stay private."""
+        """Shared table view. When ``who`` is a PC id, other PCs' private fields stay hidden.
+
+        Private per seat (inventory / kernel hand / Attention): empty or omitted for
+        other PCs. GM/omniscient callers pass ``who=None``. Quorum Frame/Ledger and
+        cache *counts* are table-public via ``quorum_snapshot``, not this row shape.
+        """
         c = self.campaign
         chars = [e for e in c.entities.values() if e.kind in ("pc", "npc", "enemy")]
         viewer = c.entity(who) if who else None
@@ -5360,13 +5365,20 @@ class Engine:
                 "ac": e.ac,
                 "conditions": e.conditions,
             }
-            show_inv = viewer is None or e.id == viewer.id or e.kind != "pc"
-            if show_inv:
+            show_private = viewer is None or e.id == viewer.id or e.kind != "pc"
+            if show_private:
                 row["inventory"] = [
                     i.get("name", i) if isinstance(i, dict) else i for i in e.inventory
                 ]
+                hand = e.data.get("kernel_hand")
+                if isinstance(hand, list):
+                    row["kernel_hand"] = list(hand)
+                if e.data.get("attention") is not None:
+                    row["attention"] = e.data.get("attention")
+                    row["refresh_attention"] = e.data.get("refresh_attention")
             else:
                 row["inventory"] = []
+                row["kernel_hand"] = []
             return row
 
         return {

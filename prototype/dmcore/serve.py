@@ -23,7 +23,9 @@ pending without taking the engine lock or reading campaign data.
 Host vs player (multi-seat): opening ``/gm``, ``/edit``, ``/app``, or ``/rules``
 sets an HttpOnly ``dm_gm`` cookie. Player faces (``/``, ``/play``, ``/join``)
 clear it. Solo tables (one PC) treat the token holder as host. Player action
-APIs require a claimed seat when the party has more than one PC.
+APIs require a claimed seat when the party has more than one PC. A claimed seat
+always binds ``/api/act`` to that party id (client ``actor`` is ignored); only
+unseated host/GM tooling may name another actor.
 
 NOTE: this supersedes the earlier "single-threaded HTTPServer ⇒ serialised, no
 locks" design. That model made every fast action *feel* as slow as a GM turn —
@@ -1841,7 +1843,12 @@ class App:
         return panel
 
     def run_act(self, body: dict, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
-        """Engine-backed panel act: chip → execute_action → theater → transcript."""
+        """Engine-backed panel act: chip → execute_action → theater → transcript.
+
+        Actor binding (P3 / D-014b): a claimed seat always acts as that party id.
+        Client-supplied ``actor`` is ignored while seated. Unseated host/GM
+        tooling and unit tests may still name an actor explicitly.
+        """
         spec = dict(body or {})
         act_type = str(spec.get("type") or "").strip()
         if not act_type:
@@ -1860,6 +1867,7 @@ class App:
         if self.engine.runtime_host == kernels.HOST:
             return False, "Use an action from this ruleset", self.state_payload()
         family = self._campaign_family()
+        claimed_seat = getattr(_request_ctx, "seat", None)
         if player_only:
             fields = {
                 "check": {"ability", "difficulty", "purpose", "dc", "invokes"},
@@ -1895,7 +1903,11 @@ class App:
             if act_type == "challenge" and not isinstance(spec.get("warrant"), str):
                 return False, "choose a warrant", self.state_payload()
             spec["actor"] = self._actor()
+        elif claimed_seat:
+            # Shared join token (no guest scope) still must not spoof another seat.
+            spec["actor"] = claimed_seat
         else:
+            # Host/GM exception: unseated tooling may direct a named party id.
             spec["actor"] = spec.get("actor") or self._actor()
 
         # Fate invoke spend: decrement fate points before the check.

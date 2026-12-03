@@ -1,0 +1,30 @@
+# P3 fixture: author-composed card/icon struggle profile (no native engines/<id>.py).
+id: lantern-struggle
+title: Lantern Struggle
+ruleset: lantern-struggle
+starting_location: archive
+description: A sealed archive desk where one card play settles the mark.
+setup: |
+  The lantern notes are already in hand. Interpret the mark on the opposition card,
+  or refuse an unaffordable spend. No Python required.
+voice: |
+  Quiet archival. Short sentences. Icons and spends are literal.
+
+locations:
+  - id: archive
+    name: Sealed Archive
+    description: A reading desk, a lantern, and a tangled mark across the blotter.
+    exits: []
+
+objectives:
+  - name: Settle the mark
+
+party:
+  - id: pc
+    name: Archivist
+    attributes: {STR: 10, DEX: 12, WIS: 14, INT: 13, CHA: 10}
+
+npcs:
+  - id: mark
+    name: Tangled Mark
+    location: archive
