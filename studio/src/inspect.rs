@@ -1,10 +1,11 @@
 //! The scenario inspector. Each entity keeps the fields the original editor writes.
 
-use rune::{El, FileDialogOptions, SurfaceFit, TextStyle, Tx, col, el, row, text};
+use rune::{El, FileDialogOptions, SurfaceFit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Select, SelectAppearance, Slider, TextArea, TextInput,
 };
 
+use crate::icons;
 use crate::model::{Selection, Studio};
 use crate::shell;
 
@@ -14,15 +15,16 @@ mod fields;
 const TAB: &str = "@inspector.tab";
 
 fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
-    // Same vertical RHSP shape as the player desk: a narrow labeled rail.
+    // Match the desk RHSP: fixed icon rail, page column scrolls beside it.
     let mut rail = col()
-        .w(72.0)
+        .w(54.0)
         .grow(0.0)
         .h_full()
         .items_center()
+        .justify_center()
         .gap(6.0)
-        .py(4.0)
-        .pr(8.0)
+        .py(12.0)
+        .px(6.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10))
         .role("tablist")
         .label("Inspector");
@@ -36,7 +38,7 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
         rail = rail.child(
             col()
                 .w_full()
-                .min_h(52.0)
+                .min_h(58.0)
                 .items_center()
                 .justify_center()
                 .gap(4.0)
@@ -56,8 +58,9 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
                         shell::cream().alpha(0.0)
                     },
                 )
+                .child(icon(tab_mark(tab), 22.0).color(ink))
                 .child(
-                    text(tab.to_uppercase())
+                    text(tab_short(tab).to_uppercase())
                         .font(TextStyle {
                             weight: 750.0,
                             size: 8.5,
@@ -78,6 +81,37 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
         );
     }
     rail
+}
+
+fn tab_short(tab: &str) -> &str {
+    match tab {
+        "Outcomes" => "Result",
+        "Visibility" => "Shown",
+        "Opening" => "Open",
+        "Environment" => "Env",
+        other => other,
+    }
+}
+
+fn tab_mark(tab: &str) -> &'static rune::Icon {
+    match tab {
+        "Basics" => &icons::SCROLL,
+        "Audio" => &icons::LANTERN,
+        "Clocks" => &icons::FACE_RESOLVE,
+        "Doors" => &icons::MAP,
+        "Check" => &icons::JOURNAL_EVIDENCE,
+        "Outcomes" => &icons::FACE_RESOLVE,
+        "Story" => &icons::RAIL_JOURNAL,
+        "Lines" => &icons::QUILL,
+        "Text" => &icons::SCROLL,
+        "Effects" => &icons::CHEST,
+        "Enemies" => &icons::JOURNAL_ENEMIES,
+        "Reward" => &icons::CHEST,
+        "Visibility" => &icons::JOURNAL_EVIDENCE,
+        "Sheet" => &icons::RAIL_YOU,
+        "Opening" => &icons::JOURNAL_SCENARIO,
+        _ => &icons::JOURNAL_HELP,
+    }
 }
 
 // Model operations that change structure reload the entity's drafts.
@@ -113,10 +147,17 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         Selection::Scenario(id) => ("Scenario", id.clone(), &["Basics", "Opening"]),
         _ if s.open_scenario().is_some() => ("Scenario", String::new(), &["Basics", "Opening"]),
         _ => {
-            return col().padding(16.0).child(shell::prose(
-                k,
-                "Select a location, person, item, threat, or sheet.",
-            ));
+            return col()
+                .key("board-inspector")
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .fill(shell::color("#1a1816"))
+                .padding(16.0)
+                .child(shell::prose(
+                    k,
+                    "Select a location, person, item, threat, or sheet.",
+                ));
         }
     };
     let tab = s
@@ -125,14 +166,15 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .map(|edit| edit.text.as_str())
         .and_then(|current| tabs.iter().copied().find(|tab| *tab == current))
         .unwrap_or(tabs[0]);
-    let mut column = col()
-        .key("board-inspector")
+    let mut page = col()
         .w_full()
-        .padding(16.0)
         .gap(12.0)
+        .pt(6.0)
+        .px(16.0)
+        .pb(16.0)
         .child(shell::stack_title(k, title));
     if !id.is_empty() {
-        column = column.child(shell::kicker(k, &id));
+        page = page.child(shell::kicker(k, &id));
     }
     let body = col()
         .w_full()
@@ -308,14 +350,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(area(k, s, "Description", "description"))
             .child(scenario_ruleset(s, k, layer)),
     };
-    column = column.child(
-        row()
-            .w_full()
-            .min_h(0.0)
-            .gap(0.0)
-            .child(tab_rail(k, tabs, tab))
-            .child(body.grow(1.0).min_w(0.0)),
-    );
+    page = page.child(body);
     if matches!(
         s.selection,
         Selection::Place(_)
@@ -327,7 +362,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             | Selection::Fact(_)
             | Selection::Aim(_)
     ) {
-        column = column
+        page = page
             .child(
                 row()
                     .gap(6.0)
@@ -358,7 +393,24 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     .key("board-row-remove"),
             );
     }
-    column.child(shell::prose(k, &s.status))
+    if !s.status.is_empty() {
+        page = page.child(shell::prose(k, &s.status));
+    }
+    let page = col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .fill(shell::color("#1a1816"))
+        .child(shell::scrolling(page).grow(1.0).min_w(0.0).min_h(0.0));
+    row()
+        .key("board-inspector")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .child(tab_rail(k, tabs, tab))
+        .child(page.grow(1.0).min_w(0.0))
 }
 
 fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {

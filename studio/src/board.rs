@@ -415,7 +415,8 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
 }
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
-    shell::scrolling(crate::inspect::column(s, k, layer))
+    // The inspector owns its rail + scrolling page, like the desk RHSP.
+    crate::inspect::column(s, k, layer)
 }
 
 fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) {
