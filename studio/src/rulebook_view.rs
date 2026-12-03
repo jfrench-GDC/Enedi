@@ -69,30 +69,17 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
                 }));
             }
         }
-        let cards = chapter
-            .entries
-            .iter()
-            .map(|entry| {
-                let id = entry.id.clone();
-                let on = s.selected_rule_entry().is_some_and(|row| row.id == id);
-                let detail = if entry.runs {
-                    "Runs on this table"
-                } else {
-                    "Written, not run"
-                };
-                shell::cover(
-                    k,
-                    entry.display_title(),
-                    &format!("{} · {detail}", entry.kind),
-                    on,
-                )
-                .on_press(move |s: &mut Studio| {
-                    s.select_entry(&id);
-                    s.inspector.set_open(true);
-                })
-                .key(format!("entry-{}", entry.id))
-            })
-            .collect::<Vec<_>>();
+        let mut entries = col().w_full().max_w(720.0).gap(18.0).key("chapter-entries");
+        if chapter.entries.is_empty() {
+            entries = entries.child(shell::prose(
+                k,
+                "Nothing is written here yet. Add a rule, resolution, table, or other entry below.",
+            ));
+        } else {
+            for entry in &chapter.entries {
+                entries = entries.child(entry_article(s, k, entry));
+            }
+        }
         let mut choices = row().gap(6.0).flex_wrap();
         for kind in EntryKind::ALL {
             choices = choices.child(button(
@@ -104,20 +91,145 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
             ));
         }
         page = page
+            .child(shell::kicker(k, "Chapter"))
             .child(shell::stack_title(k, &chapter.title))
             .child(shell::prose(k, &chapter.about))
             .child(tools)
-            .child(if cards.is_empty() {
-                shell::prose(k, "Nothing is written here yet.")
-            } else {
-                shell::cover_rows(s, cards)
-            })
+            .child(entries)
             .child(shell::kicker(k, "Add entry"))
             .child(choices);
     } else {
         page = page.child(shell::stack_title(k, "An empty book"));
     }
     shell::scrolling(page.child(add))
+}
+
+/// One ruleset entry as readable document content (HTML `paintPage` style), not a shelf cover.
+fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
+    let id = entry.id.clone();
+    let on = s.selected_rule_entry().is_some_and(|row| row.id == id);
+    let status = if entry.locked {
+        "Protected"
+    } else if entry.runs {
+        "Runs on this table"
+    } else {
+        "Written"
+    };
+    let kind = match entry.kind.as_str() {
+        "rule" => "Rule",
+        "resolution" => "Resolution",
+        "stats" => "Stats",
+        "track" => "Track",
+        "clock" => "Clock",
+        "card" => "Card",
+        "table" => "Table",
+        "bound" => "Bound",
+        other => other,
+    };
+    let mut block = col()
+        .w_full()
+        .gap(8.0)
+        .padding(16.0)
+        .radius(2.0)
+        .fill(if on {
+            shell::color("#2a1810")
+        } else {
+            shell::color("#1a1816")
+        })
+        .border(
+            if on { 2.0 } else { 1.0 },
+            if on {
+                shell::color("#ff5c00")
+            } else {
+                shell::color("#3a342c")
+            },
+        )
+        .child(shell::kicker(k, &format!("{kind} · {status}")))
+        .child(shell::stack_title(k, entry.display_title()));
+    if !entry.text.trim().is_empty() {
+        block = block.child(shell::prose(k, &entry.text));
+    }
+    block = block.child(entry_summary(k, entry));
+    block
+        .on_press(move |s: &mut Studio| {
+            s.select_entry(&id);
+            s.inspector.set_open(true);
+        })
+        .help("Select to edit in the inspector")
+        .key(format!("entry-{}", entry.id))
+}
+
+fn entry_summary(k: &Kit, entry: &Entry) -> El {
+    let d = &entry.details;
+    let mut lines = Vec::new();
+    match entry.kind.as_str() {
+        "bound" if !d.section.is_empty() => {
+            lines.push(format!("Bound to {}", d.section));
+        }
+        "resolution" => {
+            if !d.shape.is_empty() {
+                let shape = SHAPES
+                    .iter()
+                    .find(|(id, _)| *id == d.shape)
+                    .map_or(d.shape.as_str(), |(_, label)| *label);
+                lines.push(format!("Shape: {shape}"));
+            }
+            if !d.dice.is_empty() {
+                lines.push(format!("Dice: {}", d.dice));
+            }
+            if !d.job.is_empty() {
+                lines.push(format!("Decides: {}", d.job));
+            }
+        }
+        "stats" => {
+            if !d.rating.is_empty() {
+                lines.push(format!("Rating: {}", d.rating));
+            }
+            let names: Vec<_> = d
+                .names
+                .iter()
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+                .collect();
+            if !names.is_empty() {
+                lines.push(format!("Names: {}", names.join(", ")));
+            }
+        }
+        "track" => lines.push(format!("{} boxes", d.size)),
+        "clock" => lines.push(format!("{} segments", d.size)),
+        "card" => {
+            if !d.card_type.is_empty() {
+                lines.push(d.card_type.clone());
+            }
+            if !d.plays.is_empty() {
+                lines.push(format!(
+                    "{} play{}",
+                    d.plays.len(),
+                    if d.plays.len() == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        "table" => {
+            if !d.die.is_empty() {
+                lines.push(format!("Die: {}", d.die));
+            }
+            if !d.when.is_empty() {
+                lines.push(format!("When: {}", d.when));
+            }
+            if !d.rows.is_empty() {
+                lines.push(format!(
+                    "{} result{}",
+                    d.rows.len(),
+                    if d.rows.len() == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        _ => {}
+    }
+    if lines.is_empty() {
+        return col();
+    }
+    shell::prose(k, &lines.join(" · "))
 }
 
 pub(super) fn entry_inspector(s: &Studio, k: &Kit) -> El {
