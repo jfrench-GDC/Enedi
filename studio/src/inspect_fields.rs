@@ -202,6 +202,10 @@ fn value_input(
         .build(k)
 }
 
+pub(super) fn ability_choices(s: &Studio, tags: bool) -> Vec<(String, String)> {
+    keys(s, tags)
+}
+
 fn keys(s: &Studio, tags: bool) -> Vec<(String, String)> {
     let mut names = [
         "Brawn", "Finesse", "Vision", "Resolve", "STR", "DEX", "CON", "INT", "WIS", "CHA",
@@ -808,6 +812,172 @@ pub(super) fn item(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             }
         }))
         .child(raw(s, k, root, false))
+}
+
+
+pub(super) fn enemies(s: &Studio, k: &Kit, _layer: &mut Vec<El>) -> El {
+    let root = "enemies";
+    let parsed = parse(draft(s, root));
+    let mut panel = col().w_full().gap(8.0).child(shell::prose(
+        k,
+        "Each enemy needs a name. Hit points, armor, to-hit, and damage are optional.",
+    ));
+    match parsed {
+        Ok(Value::Array(rows)) => {
+            for (i, row) in rows.iter().enumerate() {
+                let target = format!("/{i}");
+                let name = row.get("name").and_then(Value::as_str).unwrap_or("Enemy");
+                let mut card = group(k, name);
+                for (key, label, kind) in [
+                    ("name", "Name", Input::Text),
+                    ("hp", "Hit points", Input::Integer),
+                    ("ac", "Armor", Input::Integer),
+                    ("to_hit", "To hit", Input::Integer),
+                    ("damage", "Damage", Input::Damage),
+                ] {
+                    let value = match (kind, row.get(key)) {
+                        (_, Some(value)) => value.clone(),
+                        (Input::Integer, None) => json!(0),
+                        _ => json!(""),
+                    };
+                    let path = format!("{target}/{key}");
+                    card = card.child(value_input(s, k, root, path, label, &value, kind));
+                }
+                card = card.child(button(k, "Remove enemy", format!("remove-enemy-{i}"), move |s| {
+                    update(s, root, true, |doc| {
+                        if let Some(rows) = doc.as_array_mut() {
+                            if i < rows.len() {
+                                rows.remove(i);
+                            }
+                        }
+                    });
+                }));
+                panel = panel.child(card);
+            }
+            panel = panel.child(button(k, "Add enemy", "add-enemy".into(), |s| {
+                update(s, root, true, |doc| {
+                    let rows = match doc {
+                        Value::Array(rows) => rows,
+                        _ => {
+                            *doc = json!([]);
+                            doc.as_array_mut().unwrap()
+                        }
+                    };
+                    rows.push(json!({"name": "Enemy", "hp": 6, "ac": 10, "to_hit": 0, "damage": "1d4"}));
+                });
+            }));
+            panel.child(raw(s, k, root, false))
+        }
+        Ok(Value::Null) => panel
+            .child(button(k, "Add enemy", "add-enemy".into(), |s| {
+                s.set_draft(root, "[{\"name\":\"Enemy\",\"hp\":6,\"ac\":10,\"to_hit\":0,\"damage\":\"1d4\"}]");
+            }))
+            .child(raw(s, k, root, false)),
+        _ => panel
+            .child(shell::prose(k, "Enemies use an authored shape or invalid JSON."))
+            .child(raw(s, k, root, true)),
+    }
+}
+
+pub(super) fn reward(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let root = "reward";
+    let parsed = parse(draft(s, root));
+    let mut panel = col().w_full().gap(8.0).child(shell::prose(
+        k,
+        "Rewards can name items from this scenario or free-form notes.",
+    ));
+    let items = s
+        .open_scenario()
+        .map(|scene| {
+            scene
+                .items
+                .iter()
+                .map(|item| (item.id.clone(), if item.name.is_empty() { item.id.clone() } else { item.name.clone() }))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    match parsed {
+        Ok(Value::Array(rows)) => {
+            for (i, row) in rows.iter().enumerate() {
+                let current = row.as_str().unwrap_or_default();
+                let mut options = items.clone();
+                if !current.is_empty() && options.iter().all(|(id, _)| id != current) {
+                    options.push((current.to_owned(), format!("{current} (authored)")));
+                }
+                let idx = i;
+                panel = panel.child(select(
+                    k,
+                    s,
+                    layer,
+                    &format!("Reward {}", i + 1),
+                    &format!("reward-{i}"),
+                    current,
+                    options,
+                    move |s, value| {
+                        update(s, root, false, |doc| {
+                            if let Some(rows) = doc.as_array_mut() {
+                                if let Some(slot) = rows.get_mut(idx) {
+                                    *slot = json!(value);
+                                }
+                            }
+                        });
+                    },
+                )).child(button(k, "Remove", format!("remove-reward-{i}"), move |s| {
+                    update(s, root, true, |doc| {
+                        if let Some(rows) = doc.as_array_mut() {
+                            if i < rows.len() {
+                                rows.remove(i);
+                            }
+                        }
+                    });
+                }));
+            }
+            let options = items;
+            panel = panel.child(select(
+                k,
+                s,
+                layer,
+                "Add item reward",
+                "add-reward-item",
+                "",
+                options,
+                move |s, value| {
+                    update(s, root, true, |doc| {
+                        let rows = match doc {
+                            Value::Array(rows) => rows,
+                            _ => {
+                                *doc = json!([]);
+                                doc.as_array_mut().unwrap()
+                            }
+                        };
+                        rows.push(json!(value));
+                    });
+                },
+            ));
+            panel
+                .child(button(k, "Add note", "add-reward-note".into(), |s| {
+                    update(s, root, true, |doc| {
+                        let rows = match doc {
+                            Value::Array(rows) => rows,
+                            _ => {
+                                *doc = json!([]);
+                                doc.as_array_mut().unwrap()
+                            }
+                        };
+                        rows.push(json!("reward"));
+                    });
+                }))
+                .child(raw(s, k, root, false))
+        }
+        Ok(Value::Null) => panel
+            .child(button(k, "Add note", "add-reward-note".into(), |s| {
+                s.set_draft(root, "[\"reward\"]");
+            }))
+            .child(raw(s, k, root, false)),
+        _ => panel
+            .child(shell::prose(k, "Rewards use an authored shape or invalid JSON."))
+            .child(raw(s, k, root, true)),
+    }
 }
 
 #[cfg(test)]

@@ -13,52 +13,71 @@ mod fields;
 
 const TAB: &str = "@inspector.tab";
 
-fn tab_bar(k: &Kit, tabs: &[&'static str], current: &str) -> El {
-    let mut bar = row().w_full().gap(4.0).role("tablist").label("Inspector");
+fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
+    // Same vertical RHSP shape as the player desk: a narrow labeled rail.
+    let mut rail = col()
+        .w(72.0)
+        .grow(0.0)
+        .h_full()
+        .items_center()
+        .gap(6.0)
+        .py(4.0)
+        .pr(8.0)
+        .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10))
+        .role("tablist")
+        .label("Inspector");
     for &tab in tabs {
         let on = tab == current;
-        bar = bar.child(
-            row()
-                .grow(1.0)
-                .h(32.0)
-                .min_w(0.0)
-                .radius(4.0)
+        let ink = if on {
+            shell::color("#ff5c00")
+        } else {
+            shell::color("#a89b88")
+        };
+        rail = rail.child(
+            col()
+                .w_full()
+                .min_h(52.0)
                 .items_center()
                 .justify_center()
-                .fill(shell::color(if on { "#ff5c00" } else { "#24211e" }))
+                .gap(4.0)
+                .pt(8.0)
+                .pb(7.0)
+                .radius(8.0)
+                .fill(if on {
+                    shell::cream().alpha(0.06)
+                } else {
+                    shell::color("#1a1816").alpha(0.0)
+                })
                 .border(
                     1.0,
                     if on {
                         shell::color("#ff5c00")
                     } else {
-                        shell::cream().alpha(0.10)
+                        shell::cream().alpha(0.0)
                     },
                 )
                 .child(
                     text(tab.to_uppercase())
                         .font(TextStyle {
-                            weight: 650.0,
-                            size: 10.0,
-                            tracking: 0.6,
+                            weight: 750.0,
+                            size: 8.5,
+                            tracking: 0.8,
                             ..k.ty.small
                         })
-                        .color(if on {
-                            shell::color("#1a0a00")
-                        } else {
-                            shell::cream().alpha(0.65)
-                        }),
+                        .color(if on { shell::cream() } else { ink }),
                 )
                 .key(format!("inspector-tab-{tab}"))
                 .role("tab")
                 .label(tab)
                 .checked(on)
+                .help(tab)
                 .on_press(move |s: &mut Studio| {
                     s.audio_menu.clear();
                     s.draft_mut(TAB).text = tab.into();
                 }),
         );
     }
-    bar
+    rail
 }
 
 // Model operations that change structure reload the entity's drafts.
@@ -185,11 +204,16 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(area(k, s, "What a look shows", "text"))
             .child(line(k, s, "Words", "words"))
             .child(flag(k, s, "Hidden until they look", "hidden")),
-        (Selection::Feature { .. }, "Check") => body
-            .child(line(k, s, "Ability", "ability"))
-            .child(line(k, s, "Tag", "tag"))
-            .child(line(k, s, "DC", "dc"))
-            .child(line(k, s, "Partial width", "partial")),
+        (Selection::Feature { .. }, "Check") => {
+            let mut abilities = vec![pair("", "None")];
+            abilities.extend(fields::ability_choices(s, false));
+            let mut tags = vec![pair("", "None")];
+            tags.extend(fields::ability_choices(s, true));
+            body.child(draft_select(k, s, layer, "Ability", "ability", abilities))
+                .child(draft_select(k, s, layer, "Tag", "tag", tags))
+                .child(line(k, s, "DC", "dc"))
+                .child(line(k, s, "Partial width", "partial"))
+        }
         (Selection::Feature { .. }, "Outcomes") => body
             .child(area(k, s, "Fail", "prose.fail"))
             .child(area(k, s, "Partial", "prose.partial"))
@@ -203,7 +227,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         (Selection::Person(_), "Basics") => body
             .child(line(k, s, "Name", "name"))
             .child(place_choice(k, s, layer, "Location", "place"))
-            .child(line(k, s, "Portrait", "portrait")),
+            .child(portrait_choice(k, s, layer)),
         (Selection::Person(_), "Story") => body
             .child(area(k, s, "Personality", "personality"))
             .child(area(k, s, "What they want", "motivations"))
@@ -251,13 +275,8 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(place_choice(k, s, layer, "Where", "place"))
             .child(area(k, s, "What brings it on", "trigger"))
             .child(area(k, s, "Note", "note")),
-        (Selection::Threat(_), "Enemies") => body
-            .child(area(k, s, "Enemies (JSON)", "enemies"))
-            .child(shell::prose(
-                k,
-                "Each enemy carries a name, hp, ac, to_hit, damage, and resist.",
-            )),
-        (Selection::Threat(_), _) => body.child(area(k, s, "Reward (JSON)", "reward")),
+        (Selection::Threat(_), "Enemies") => body.child(fields::enemies(s, k, layer)),
+        (Selection::Threat(_), _) => body.child(fields::reward(s, k, layer)),
         (Selection::Fact(_), "Basics") => body.child(area(k, s, "Text", "text")),
         (Selection::Fact(_), _) => body
             .child(flag(k, s, "GM only", "gm"))
@@ -289,7 +308,14 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(area(k, s, "Description", "description"))
             .child(scenario_ruleset(s, k, layer)),
     };
-    column = column.child(tab_bar(k, tabs, tab)).child(body);
+    column = column.child(
+        row()
+            .w_full()
+            .min_h(0.0)
+            .gap(0.0)
+            .child(tab_rail(k, tabs, tab))
+            .child(body.grow(1.0).min_w(0.0)),
+    );
     if matches!(
         s.selection,
         Selection::Place(_)
@@ -1035,17 +1061,33 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
             .unwrap_or_else(|| exit.clone());
         let to = exit.clone();
         let from_id = from.to_string();
+        let locked_key = format!("door.{exit}.locked");
+        let locked = s
+            .drafts
+            .get(&locked_key)
+            .map(|edit| edit.text == "true")
+            .unwrap_or_else(|| {
+                place
+                    .doors
+                    .iter()
+                    .find(|door| &door.to == exit)
+                    .is_some_and(|door| door.locked)
+            });
         column = column
             .child(shell::kicker(k, &format!("Door · {name}")))
-            .child(flag_owned(k, s, "Locked", format!("door.{exit}.locked")))
-            .child(draft_select(
-                k,
-                s,
-                layer,
-                "Key or item",
-                &format!("door.{exit}.opens"),
-                items.clone(),
-            ))
+            .child(door_lock(k, s, locked_key, format!("door.{exit}.opens")))
+            .child(if locked {
+                draft_select(
+                    k,
+                    s,
+                    layer,
+                    "Key or item",
+                    &format!("door.{exit}.opens"),
+                    items.clone(),
+                )
+            } else {
+                shell::prose(k, "Unlocked doors keep the existing map edge.")
+            })
             .child(
                 Button::new(format!("Disconnect {name}"))
                     .variant(ButtonVariant::Ghost)
@@ -1085,6 +1127,41 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
             })
         },
     ))
+}
+
+fn door_lock(k: &Kit, s: &Studio, locked_key: String, opens_key: String) -> El {
+    let on = s.drafts.get(&locked_key).is_some_and(|edit| edit.text == "true");
+    let shown = if on { "Locked: on" } else { "Locked: off" };
+    let key = format!("door-lock-{locked_key}");
+    Button::new(shown)
+        .variant(if on {
+            ButtonVariant::Submit
+        } else {
+            ButtonVariant::Outline
+        })
+        .on_press(move |s: &mut Studio| {
+            if on {
+                s.set_draft(&locked_key, "false");
+                s.set_draft(&opens_key, "");
+            } else {
+                s.set_draft(&locked_key, "true");
+            }
+        })
+        .build(k)
+        .key(key)
+}
+
+fn portrait_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>) -> El {
+    let mut options = vec![pair("", "No portrait")];
+    for file in crate::assets::on_machine(&s.scenarios) {
+        if file.portrait {
+            options.push((
+                file.name.clone(),
+                format!("{} · {}", file.name, file.scenario),
+            ));
+        }
+    }
+    draft_select(k, s, layer, "Portrait", "portrait", options)
 }
 
 fn place_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>, label: &str, key: &'static str) -> El {
@@ -1418,11 +1495,16 @@ mod tests {
         assert_eq!(rt.state.open_scenario().unwrap().places[0].exits, ["there"]);
         assert!(rt.state.dirty);
         assert!(rt.find("inspector-page-Location-Doors").is_some());
+        // Keys are only offered for locked doors; unlocking clears the key.
+        press(&mut rt, "door-lock-door.there.locked");
         press(&mut rt, "inspect-select-door.there.opens-trigger");
         press(&mut rt, "option1");
-        assert_eq!(
-            rt.state.open_scenario().unwrap().places[0].doors[0].opens_with,
-            "key"
-        );
+        rt.state.commit_selection();
+        let door = &rt.state.open_scenario().unwrap().places[0].doors[0];
+        assert!(door.locked);
+        assert_eq!(door.opens_with, "key");
+        press(&mut rt, "door-lock-door.there.locked");
+        rt.state.commit_selection();
+        assert!(rt.state.open_scenario().unwrap().places[0].doors.is_empty());
     }
 }

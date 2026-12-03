@@ -5378,18 +5378,28 @@ impl Studio {
                         beat.encounter = get(&format!("clock.{index}.encounter"));
                         beat.text = get(&format!("clock.{index}.text"));
                     }
+                    // Unlocked exits stay as plain map edges; only locked doors keep metadata.
+                    place.doors.retain(|door| place.exits.contains(&door.to));
                     for exit in place.exits.clone() {
                         let locked = get(&format!("door.{exit}.locked")) == "true";
-                        let opens_with = get(&format!("door.{exit}.opens"));
-                        if let Some(door) = place.doors.iter_mut().find(|door| door.to == exit) {
-                            door.locked = locked;
-                            door.opens_with = opens_with;
+                        let opens_with = if locked {
+                            get(&format!("door.{exit}.opens"))
                         } else {
-                            place.doors.push(Door {
-                                to: exit,
-                                locked,
-                                opens_with,
-                            });
+                            String::new()
+                        };
+                        if locked {
+                            if let Some(door) = place.doors.iter_mut().find(|door| door.to == exit) {
+                                door.locked = true;
+                                door.opens_with = opens_with;
+                            } else {
+                                place.doors.push(Door {
+                                    to: exit,
+                                    locked: true,
+                                    opens_with,
+                                });
+                            }
+                        } else {
+                            place.doors.retain(|door| door.to != exit);
                         }
                     }
                 }
