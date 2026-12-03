@@ -117,6 +117,18 @@ Pin with existing suites (`test_mnestic_parity`, Quorum/engine tests, `test_book
 
 Exit: O-021 decided; desktop backup green; U3 cues in desk state/UI; dry-run notes filed (pass/fail).
 
+### Simulated dry-run (2026-12-03, this host)
+
+Automated stand-ins for U1/U3/U4 (cookie clients + engine/API, not real phones):
+
+| Script | Simulation | Result |
+| --- | --- | --- |
+| **U1** Seal win | `test_signal_accord_desk_smoke` + `test_seat_privacy` — host + Composer/Critic/Scout claim, propose→cite→seal, no actor spoof | **pass** |
+| **U3** Frame/Ledger find | `test_desk_frame_ledger_find` — `/api/state` `quorum.desk` + RHSP labels; no facilitator strings | **pass** |
+| **U4** Struggle editor→desk | `test_struggle_schema` + `test_composed_kernels` — check/preview, unknown icon refuse, legal spend + unaffordable refuse on `lantern-struggle` | **pass** |
+
+Still **not** covered by simulation: QR/camera join, touch layout, cold human timing (30s / 45m), or facilitator-free orientation with strangers.
+
 ---
 
 ## 6. Open questions (roadmap-facing)
