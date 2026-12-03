@@ -56,17 +56,21 @@ pub fn rules() -> (Vec<Family>, Vec<Book>) {
 }
 
 pub fn save_rules(book: &Book) -> Result<Book, String> {
-    studio_catalog(Some(book))
+    studio_catalog(Some(("--save", book)))
 }
 
-fn studio_catalog<T: serde::de::DeserializeOwned>(book: Option<&Book>) -> Result<T, String> {
+pub fn reset_rules(book: &Book) -> Result<Book, String> {
+    studio_catalog(Some(("--reset", book)))
+}
+
+fn studio_catalog<T: serde::de::DeserializeOwned>(book: Option<(&str, &Book)>) -> Result<T, String> {
     let studio = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut command = Command::new("python3");
     command.arg(studio.join("build_catalog.py"));
-    if book.is_some() {
-        command.arg("--save");
+    if let Some((action, _)) = book {
+        command.arg(action);
     }
-    let payload = book.map(serde_json::to_vec).transpose().map_err(|err| err.to_string())?;
+    let payload = book.map(|(_, book)| serde_json::to_vec(book)).transpose().map_err(|err| err.to_string())?;
     run_author(&mut command, payload.as_deref())
 }
 

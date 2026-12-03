@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from dmcore import systems
-from studio.build_catalog import project, save_studio_book
+from studio.build_catalog import project, reset_studio_book, save_studio_book
 
 
 class TestStudioRules(unittest.TestCase):
@@ -57,3 +57,24 @@ class TestStudioRules(unittest.TestCase):
             self.assertIn("plain-rule", {
                 entry["id"] for chapter in saved["chapters"] for entry in chapter["entries"]
             })
+
+    def test_typed_mechanics_and_wait_lines_are_shared_and_validated(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            original = systems.profile_for("dicebound", book=True)
+            draft = project(original, {})
+            wait_key = next(iter(draft["wait_lines"]))
+            draft["mechanics"] = {**draft["mechanics"], "prof_divisor": "4"}
+            with self.assertRaisesRegex(ValueError, "incorrectly typed"):
+                save_studio_book(draft, {})
+            self.assertFalse(list(Path(directory).iterdir()))
+            draft["mechanics"]["prof_divisor"] = 4
+            draft["wait_lines"] = {**draft["wait_lines"], wait_key: "Listening for the bell."}
+            result = save_studio_book(draft, {})
+            live = systems.profile_for("dicebound")
+            self.assertEqual(live["rules"]["prof_divisor"], 4)
+            self.assertEqual(live["wait"][wait_key], "Listening for the bell.")
+            self.assertEqual(result["mechanics"], live["rules"])
+            with self.assertRaisesRegex(ValueError, "changed on disk"):
+                reset_studio_book(draft, {})
+            restored = reset_studio_book(result, {})
+            self.assertEqual(restored, project(original, {}))

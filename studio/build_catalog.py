@@ -5,7 +5,7 @@ import json
 import sys
 
 from dmcore.book import CHAPTERS, family_list
-from dmcore.systems import list_profiles, save_profile
+from dmcore.systems import PROFILES, delete_profile, list_profiles, profile_for, save_profile
 
 
 def entry_text(entry: dict) -> str:
@@ -148,10 +148,13 @@ def project(profile: dict, says: dict) -> dict:
         "family": family,
         "says": says.get(family) or str(profile.get("voice") or ""),
         "runs": bool(profile.get("engine")),
+        "built_in": profile["id"] in PROFILES,
         "chapters": chapters,
         "screens": screens_of(profile),
         "revision": revision(profile),
         "flags": {key: bool(profile.get(key)) for key in ("hands", "reactions", "improvised", "sanity", "conditions")},
+        "mechanics": profile.get("rules") or {},
+        "wait_lines": profile.get("wait") or {},
     }
 
 
@@ -196,6 +199,18 @@ def save_studio_book(draft: dict, says: dict) -> dict:
     for key in ("hands", "reactions", "improvised", "sanity", "conditions"):
         if key in draft.get("flags", {}):
             profile[key] = bool(draft["flags"][key])
+    for field, target in (("mechanics", "rules"), ("wait_lines", "wait")):
+        if field not in draft:
+            continue
+        values = draft[field]
+        if not isinstance(values, dict):
+            raise ValueError(f"{field} must be a mapping.")
+        defaults = (current or {}).get(target) or {}
+        for key, value in values.items():
+            if key not in defaults or type(value) is not type(defaults[key]):
+                raise ValueError(f"Unknown or incorrectly typed {field} field: {key}")
+        if values:
+            profile[target] = {**defaults, **values}
     return project(save_profile(profile), says)
 
 
@@ -205,15 +220,27 @@ def main() -> None:
         for row in family_list()
     ]
     says = {row["id"]: row["says"] for row in families}
-    if sys.argv[1:] == ["--save"]:
+    if sys.argv[1:] in (["--save"], ["--reset"]):
         try:
-            json.dump(save_studio_book(json.load(sys.stdin), says), sys.stdout)
+            draft = json.load(sys.stdin)
+            result = reset_studio_book(draft, says) if sys.argv[1] == "--reset" else save_studio_book(draft, says)
+            json.dump(result, sys.stdout)
         except (KeyError, OSError, TypeError, ValueError) as err:
             raise SystemExit(str(err)) from None
         return
     books = [project(profile, says) for profile in list_profiles()]
     books.sort(key=lambda book: (not book["runs"], book["name"].lower()))
     json.dump({"families": families, "books": books}, sys.stdout)
+
+def reset_studio_book(draft: dict, says: dict) -> dict:
+    key = draft["id"]
+    if key not in PROFILES:
+        raise ValueError("Only built-in rules profiles have defaults to restore.")
+    current = profile_for(key, book=True)
+    if revision(current) != draft["revision"]:
+        raise ValueError("This ruleset changed on disk. Reload it before restoring defaults.")
+    delete_profile(key)
+    return project(profile_for(key, book=True), says)
 
 
 if __name__ == "__main__":

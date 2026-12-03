@@ -28,6 +28,8 @@ The browser reference bound the example dice through its UI and replayed the see
 
 Studio can import a recording into the active table's editable composer using the shared host transcription service. Import and transcription run off the UI thread, retain existing draft text, and never send a turn automatically. Native microphone capture and real Hex verification remain open. Account settings now resolve Ollama hostnames without blocking the UI, surface save errors, and omit API keys from newly saved settings; keys may be supplied in memory or through `DM_OPENAI_KEY`.
 
+Rules Screens exposes editable engine values and waiting lines with type validation. Save writes the shared profile; restoring a built-in removes its saved override after confirmation and rejects stale revisions. The desk can mute scene audio without changing the mix, consuming cues silently while muted and allowing successive uses of the same cue.
+
 - **Ember:** attribute chips, attack target/prompt, Search, AC/to-hit/damage panel, known exits and d20 Theater. The play-rail regression now asserts the real browser chips and keeps reactions/glance gated.
 - **Dicebound:** creation, pool, ready/replace/stow, target and spend, bare fist, improvised moves, reaction/resolve, face upgrades and journal.
 - **Quorum:** suggested Propose/Cite, direct Challenge/Retrieve/Seal/Pass, Role/Ledger/Pulse/Frame and terminal/deadline gating; Signal Accord host plus three phones.

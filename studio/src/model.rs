@@ -409,6 +409,8 @@ pub struct Book {
     pub family: String,
     pub says: String,
     pub runs: bool,
+    #[serde(default)]
+    pub built_in: bool,
     pub chapters: Vec<Chapter>,
     #[serde(default)]
     pub screens: Screens,
@@ -416,6 +418,10 @@ pub struct Book {
     pub revision: String,
     #[serde(default)]
     pub flags: std::collections::BTreeMap<String, bool>,
+    #[serde(default)]
+    pub mechanics: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub wait_lines: std::collections::BTreeMap<String, String>,
 }
 
 /// A family a new ruleset can open from. `id` is what gets stored; `name` is the shelf label.
@@ -452,6 +458,7 @@ pub struct Studio {
     /// The open book is showing Screens, the player and GM desks, rather than a chapter.
     pub screens: bool,
     pub rules_rail_drafts: HashMap<String, TextEdit>,
+    pub rules_value_drafts: HashMap<(bool, String), TextEdit>,
     /// Your Stuff → Rules, rather than the shop's rule sets.
     pub rules_mine: bool,
     pub asset: AssetKind,
@@ -569,6 +576,7 @@ pub struct Studio {
     pub editor_menu: String,
     pub editor_text: HashMap<String, TextEdit>,
     scene_beds: Vec<SceneBed>,
+    pub scene_muted: bool,
     scene_shot: Option<Player>,
     /// A cue louder than the recording. The clip player cannot carry that gain.
     scene_boost: Option<crate::voice::Voice>,
@@ -665,6 +673,7 @@ impl Studio {
             chapter: "resolution".into(),
             screens: false,
             rules_rail_drafts: HashMap::new(),
+            rules_value_drafts: HashMap::new(),
             rules_mine: false,
             asset: AssetKind::Shelf,
             assets_mine: false,
@@ -753,6 +762,7 @@ impl Studio {
             editor_menu: String::new(),
             editor_text: HashMap::new(),
             scene_beds: Vec::new(),
+            scene_muted: false,
             scene_shot_source: String::new(),
             scene_shot: None,
             scene_boost: None,
@@ -1207,7 +1217,7 @@ impl Studio {
         let moved = !self.scene_place.is_empty() && !id.is_empty() && self.scene_place != id;
         // The in-play editor owns the beds until it closes. A table refresh must not
         // put the saved mix back over the sliders.
-        if !self.editor_open && mark != self.scene_mark {
+        if !self.scene_muted && !self.editor_open && mark != self.scene_mark {
             self.scene_mark = mark;
             let mut beds = layers;
             if !music.is_empty() {
@@ -1228,6 +1238,9 @@ impl Studio {
     }
 
     pub fn set_scene_beds(&mut self, mark: String, beds: Vec<(String, f32)>) {
+        if self.scene_muted {
+            return;
+        }
         if mark == self.scene_mark {
             return;
         }
@@ -1268,7 +1281,7 @@ impl Studio {
     }
 
     pub fn play_oneshot(&mut self, source: &str, gain: f32) {
-        if source.is_empty() {
+        if self.scene_muted || source.is_empty() {
             return;
         }
         if let Some(player) = self.scene_shot.take() {
@@ -1368,6 +1381,17 @@ impl Studio {
         }
     }
 
+    pub fn toggle_scene_mute(&mut self) {
+        self.scene_muted = !self.scene_muted;
+        if self.scene_muted {
+            self.hush_scene();
+        } else {
+            // Resume the current mix without replaying footsteps from a previous place.
+            self.scene_place.clear();
+            self.sync_scene_audio();
+        }
+    }
+
     fn stop_beds(&mut self) {
         for bed in self.scene_beds.drain(..) {
             bed.player.pause();
@@ -1416,14 +1440,14 @@ impl Studio {
         let Some(rows) = state.get("transcript").and_then(|value| value.as_array()) else {
             return;
         };
-        for row in rows.iter().rev() {
+        for (index, row) in rows.iter().enumerate().rev() {
             let Some(sfx) = row.get("meta").and_then(|meta| meta.get("sfx")) else {
                 continue;
             };
             if sfx.is_null() {
                 continue;
             }
-            let mark = sfx.to_string();
+            let mark = format!("{}:{index}:{sfx}", json_str(state, "campaign_id"));
             if mark == self.scene_sfx {
                 return;
             }
@@ -2057,6 +2081,9 @@ impl Studio {
     }
 
     pub fn show_rules(&mut self) {
+        if !self.keep_rules_draft() {
+            return;
+        }
         self.community_open = true;
         self.surface = Surface::Rules;
         self.rules_mine = false;
@@ -2071,12 +2098,49 @@ impl Studio {
         self.screens = true;
         self.selection = Selection::None;
         self.load_fields();
-        self.seed_rules_rail();
     }
 
     fn seed_rules_rail(&mut self) {
         self.rules_rail_drafts = self.open_book_doc().map(|book| book.screens.rail.iter()
             .map(|tab| (tab.id.clone(), TextEdit::new(&tab.label))).collect()).unwrap_or_default();
+        self.rules_value_drafts = self.open_book_doc().map(|book| {
+            book.mechanics.iter().map(|(key, value)| {
+                let text = value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string());
+                ((false, key.clone()), TextEdit::new(&text))
+            }).chain(book.wait_lines.iter().map(|(key, value)| {
+                ((true, key.clone()), TextEdit::new(value))
+            })).collect()
+        }).unwrap_or_default();
+    }
+
+    pub fn edit_rules_value(&mut self, wait: bool, key: &str) -> &mut TextEdit {
+        self.rules_value_drafts.entry((wait, key.to_string())).or_insert_with(|| TextEdit::new(""))
+    }
+
+    fn rules_with_drafts(&self, book: &Book) -> Result<Book, String> {
+        let mut book = book.clone();
+        for ((wait, key), draft) in &self.rules_value_drafts {
+            let text = draft.text.trim();
+            if *wait {
+                if text.is_empty() || text.chars().count() > 160 {
+                    return Err(format!("Wait line {key} must contain 1–160 characters."));
+                }
+                book.wait_lines.insert(key.clone(), text.to_string());
+            } else if let Some(value) = book.mechanics.get_mut(key) {
+                if value.is_string() {
+                    *value = text.into();
+                } else {
+                    let next: serde_json::Value = serde_json::from_str(text)
+                        .map_err(|_| format!("Enter valid JSON for {key}."))?;
+                    if std::mem::discriminant(value) != std::mem::discriminant(&next) ||
+                        (value.is_i64() && !next.is_i64()) {
+                        return Err(format!("Keep the same value type for {key}."));
+                    }
+                    *value = next;
+                }
+            }
+        }
+        Ok(book)
     }
 
     pub fn edit_rules_rail(&mut self, id: &str) -> &mut TextEdit {
@@ -2101,8 +2165,16 @@ impl Studio {
     }
 
     pub fn open_rules_book(&mut self, id: &str) {
+        let changed = self.book.as_deref() != Some(id);
+        if changed && !self.keep_rules_draft() {
+            return;
+        }
         self.surface = Surface::Rules;
         self.book = Some(id.to_string());
+        if changed {
+            self.seed_rules_rail();
+            self.pending_delete = None;
+        }
         let chapter = self
             .books
             .iter()
@@ -2115,6 +2187,19 @@ impl Studio {
             })
             .unwrap_or_else(|| "sheet".into());
         self.open_chapter(&chapter);
+    }
+
+    fn keep_rules_draft(&mut self) -> bool {
+        let Some(book) = self.open_book_doc() else { return true; };
+        match self.rules_with_drafts(book) {
+            Ok(draft) => {
+                if let Some(stored) = self.books.iter_mut().find(|book| book.id == draft.id) {
+                    *stored = draft;
+                }
+                true
+            }
+            Err(error) => { self.status = error; false }
+        }
     }
 
     pub fn open_chapter(&mut self, id: &str) {
@@ -2465,6 +2550,15 @@ impl Studio {
     }
 
     pub fn check(&mut self) {
+        if self.surface == Surface::Rules {
+            if let Some(book) = self.open_book_doc() {
+                self.status = match self.rules_with_drafts(book) {
+                    Ok(_) => "Draft field types look valid. Save to apply the shared profile.".into(),
+                    Err(error) => error,
+                };
+                return;
+            }
+        }
         if self.surface == Surface::Board && self.open_scenario().is_some_and(|s| !s.file.is_empty()) {
             self.apply_board(true);
             return;
@@ -2482,7 +2576,11 @@ impl Studio {
                 self.status = "Not written. Use an isolated rules profile to test saving.".into();
                 return;
             }
-            match crate::catalog::save_rules(book) {
+            let book = match self.rules_with_drafts(book) {
+                Ok(book) => book,
+                Err(error) => { self.status = error; return; }
+            };
+            match crate::catalog::save_rules(&book) {
                 Ok(saved) => {
                     if let Some(book) = self.books.iter_mut().find(|book| book.id == saved.id) {
                         *book = saved;
@@ -2500,6 +2598,31 @@ impl Studio {
             self.apply_board(false);
         } else {
             self.status = "Not written. Use an isolated scenario to test saving.".into();
+        }
+    }
+
+    pub fn reset_rules_profile(&mut self) {
+        let Some(book) = self.open_book_doc().filter(|book| book.built_in).cloned() else { return; };
+        let confirmation = format!("reset-rules:{}", book.id);
+        if self.pending_delete.as_deref() != Some(&confirmation) {
+            self.pending_delete = Some(confirmation);
+            self.status = "Restore the built-in profile? This removes the saved override and this draft.".into();
+            return;
+        }
+        self.pending_delete = None;
+        if cfg!(test) { return; }
+        match crate::catalog::reset_rules(&book) {
+            Ok(restored) => {
+                if let Some(book) = self.books.iter_mut().find(|book| book.id == restored.id) {
+                    *book = restored;
+                }
+                self.dirty = false;
+                self.selection = Selection::None;
+                self.load_fields();
+                self.seed_rules_rail();
+                self.status = "Built-in Rules defaults restored.".into();
+            }
+            Err(error) => self.status = format!("Not reset. {error}"),
         }
     }
 
@@ -2595,6 +2718,9 @@ impl Studio {
             screens: Screens::default(),
             revision: String::new(),
             flags: Default::default(),
+            built_in: false,
+            mechanics: Default::default(),
+            wait_lines: Default::default(),
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
@@ -4387,6 +4513,9 @@ fn card_struggle() -> Book {
         screens: Screens::default(),
         revision: String::new(),
         flags: Default::default(),
+        built_in: false,
+        mechanics: Default::default(),
+        wait_lines: Default::default(),
     }
 }
 
@@ -4427,6 +4556,35 @@ fn shelf_of(path: &std::path::Path) -> AssetKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muted_table_consumes_cues_and_distinguishes_repeated_sounds() {
+        let mut studio = Studio::sample();
+        studio.toggle_scene_mute();
+        let cue = serde_json::json!({"meta":{"sfx":"bell.wav"}});
+        let mut state = serde_json::json!({"campaign_id":"dicebound","transcript":[cue]});
+        studio.sync_sfx(&state);
+        let first = studio.scene_sfx.clone();
+        assert!(!first.is_empty());
+        assert!(studio.scene_shot_source.is_empty());
+        state["transcript"].as_array_mut().unwrap().push(serde_json::json!({"meta":{"sfx":"bell.wav"}}));
+        studio.sync_sfx(&state);
+        assert_ne!(studio.scene_sfx, first);
+        assert!(studio.scene_shot_source.is_empty());
+    }
+
+    #[test]
+    fn rules_value_drafts_preserve_types_and_report_invalid_input() {
+        let mut studio = Studio::sample();
+        let id = studio.books[0].id.clone();
+        studio.books[0].mechanics.insert("prof_divisor".into(), 3.into());
+        studio.open_rules_book(&id);
+        *studio.edit_rules_value(false, "prof_divisor") = TextEdit::new("4.5");
+        assert!(studio.rules_with_drafts(studio.open_book_doc().unwrap()).is_err());
+        *studio.edit_rules_value(false, "prof_divisor") = TextEdit::new("4");
+        assert_eq!(studio.rules_with_drafts(studio.open_book_doc().unwrap()).unwrap()
+            .mechanics["prof_divisor"], 4);
+    }
 
     #[test]
     fn board_reorders_rows_and_keeps_the_starting_place() {

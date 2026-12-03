@@ -287,7 +287,7 @@ fn screens(s: &Studio, k: &Kit) -> El {
         .child(shell::kicker(k, "Screens"))
         .child(shell::prose(
             k,
-            "Shared components for every ruleset. This page places them on the player panel and the GM desk. A flag on the ruleset can keep a component off the table, and the live scene decides when its contents appear.",
+            "This is a draft preview. Save to publish these settings to the shared player and GM desks. Reference rulesets remain reference-only.",
         ))
         .child(rail)
         .child(shell::kicker(k, "Mechanics and visibility"))
@@ -295,8 +295,45 @@ fn screens(s: &Studio, k: &Kit) -> El {
         .child(shell::kicker(k, "Player"))
         .child(zone_strip(s, k, "player", &book.screens.player))
         .child(shell::kicker(k, "GM"))
-        .child(zone_strip(s, k, "gm", &book.screens.gm));
+        .child(zone_strip(s, k, "gm", &book.screens.gm))
+        .child(profile_fields(s, k, book));
+    let page = if book.built_in {
+        let confirm = s.pending_delete.as_deref() == Some(&format!("reset-rules:{}", book.id));
+        let mut actions = row().gap(8.0).child(Button::new(if confirm { "Confirm restore defaults" } else { "Restore built-in defaults" })
+            .variant(ButtonVariant::Outline).on_press(|s: &mut Studio| s.reset_rules_profile())
+            .build(k).key("restore-rules"));
+        if confirm {
+            actions = actions.child(Button::new("Cancel").variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.pending_delete = None).build(k));
+        }
+        page.child(actions)
+    } else {
+        page
+    };
     shell::scrolling(page.child(status(s, k)))
+}
+
+fn profile_fields(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
+    let mut group = col().w_full().gap(8.0);
+    for (wait, heading) in [(false, "Engine values"), (true, "Waiting lines")] {
+        group = group.child(shell::kicker(k, heading));
+        if !wait {
+            group = group.child(shell::prose(k, "Keep the original value type: numbers, true/false, and lists or maps use JSON. Text values do not need quotes."));
+        }
+        let keys: Vec<_> = if wait { book.wait_lines.keys().collect() } else { book.mechanics.keys().collect() };
+        for key in keys {
+            let Some(draft) = s.rules_value_drafts.get(&(wait, key.clone())) else { continue; };
+            let id = key.clone();
+            let label = key.replace('_', " ");
+            group = group.child(Field::new().label(&label).control(
+                TextInput::new(draft).label(&label).width(None)
+                    .on_edit(move |s: &mut Studio| s.edit_rules_value(wait, &id))
+                    .on_change(|s: &mut Studio, _| s.dirty = true)
+                    .build(k).key(format!("profile-{wait}-{key}")),
+            ).build(k));
+        }
+    }
+    group
 }
 
 fn block_gate(id: &str) -> &'static str {

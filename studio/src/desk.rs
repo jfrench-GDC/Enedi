@@ -879,7 +879,11 @@ fn rail(s: &Studio, k: &Kit) -> El {
         .pt(if play_page { 8.0 } else { 6.0 })
         .px(if play_page { 12.0 } else { 16.0 })
         .pb(if play_page { 12.0 } else { 16.0 })
-        .child(faces(s, k));
+        .child(faces(s, k))
+        .child(Button::new(if s.scene_muted { "Unmute table" } else { "Mute table" })
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.toggle_scene_mute())
+            .build(k).key("table-sound"));
     let zone = if current == "you" { "hero" } else { current.as_str() };
     let blocks = zone_blocks(s, s.desk_face, zone);
     // Scene and "what you can see" are the story column. The rail keeps the play strip.
