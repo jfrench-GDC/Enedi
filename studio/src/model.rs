@@ -4110,7 +4110,13 @@ impl Studio {
             };
         }
         if !warnings.is_empty() {
-            self.status.push_str(&format!(" Warnings: {warnings}"));
+            // Full warning list lives in status for the inspector; the toolbar summarizes it.
+            self.status.push_str("\n\nWarnings:\n");
+            for warning in warnings.split(" · ").filter(|part| !part.is_empty()) {
+                self.status.push_str("• ");
+                self.status.push_str(warning.trim());
+                self.status.push('\n');
+            }
         }
     }
 

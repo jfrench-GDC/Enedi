@@ -636,15 +636,20 @@ fn serif(k: &Kit, size: f32) -> TextStyle {
 
 fn actions(s: &Studio, k: &Kit) -> El {
     let document = matches!(s.surface, Surface::Board | Surface::Rules);
-    let mut band = row().gap(8.0).center_y().key("document-actions");
+    let mut band = row().gap(8.0).center_y().min_w(0.0).key("document-actions");
     if s.dirty && document {
         band = band.child(kicker(k, "Unsaved"));
     }
     if document && !s.status.is_empty() {
+        let summary = toolbar_status(&s.status);
         band = band.child(
-            text(s.status.clone())
+            text(summary)
                 .font(k.ty.small)
                 .color(status_color(&s.status))
+                .max_w(260.0)
+                .min_w(0.0)
+                .truncate_fade()
+                .help(s.status.clone())
                 .key("toolbar-status"),
         );
     }
@@ -677,7 +682,46 @@ fn actions(s: &Studio, k: &Kit) -> El {
     )
 }
 
-/// Green for quiet success notes; warm tone when something failed or needs another press.
+/// Short toolbar line for save/check notes. Full detail stays in `status` (inspector / hover).
+pub fn toolbar_status(status: &str) -> String {
+    let status = status.trim();
+    if status.is_empty() {
+        return String::new();
+    }
+    let (head, warnings) = status
+        .split_once("\n\nWarnings:")
+        .or_else(|| status.split_once(" Warnings:"))
+        .map(|(head, rest)| (head.trim(), Some(rest.trim())))
+        .unwrap_or((status, None));
+    let head = if let Some(rest) = head.strip_prefix("Saved revision ") {
+        let rev = rest.split(['.', ' ']).next().unwrap_or(rest);
+        format!("Saved · {rev}")
+    } else if head.starts_with("Check ") {
+        "Check complete".into()
+    } else if head.len() > 40 {
+        format!("{}…", head.chars().take(39).collect::<String>())
+    } else {
+        head.to_string()
+    };
+    match warnings {
+        Some(rest) if !rest.is_empty() => {
+            let count = rest
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.starts_with('•') || line.starts_with("warning:"))
+                .count()
+                .max(rest.matches("warning:").count())
+                .max(1);
+            format!(
+                "{head} · {count} warning{}",
+                if count == 1 { "" } else { "s" }
+            )
+        }
+        _ => head,
+    }
+}
+
+/// Green for quiet success; amber when warnings rode along; warm red for failures.
 pub fn status_color(status: &str) -> rune::Color {
     let lower = status.to_ascii_lowercase();
     if lower.contains("not written")
@@ -692,6 +736,8 @@ pub fn status_color(status: &str) -> rune::Color {
         || lower.contains("only in this window")
     {
         color("#c44a3a")
+    } else if lower.contains("warning") {
+        color("#e0a33a")
     } else {
         color("#3d7a52")
     }
@@ -714,13 +760,25 @@ pub fn color(hex: &str) -> rune::Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{COVER_CARD_W, COVER_GAP, cover_columns, cover_initials, ui_zoom};
+    use super::{
+        COVER_CARD_W, COVER_GAP, cover_columns, cover_initials, toolbar_status, ui_zoom,
+    };
 
     #[test]
     fn cover_initials_take_the_first_letters_of_title_words() {
         assert_eq!(cover_initials("Ember Hollow"), "EH");
         assert_eq!(cover_initials("The Haunting"), "TH");
         assert_eq!(cover_initials("   "), "·");
+    }
+
+    #[test]
+    fn toolbar_status_summarizes_save_warnings() {
+        let full = "Saved revision abcdef12. Start a new campaign to rebuild from the saved scenario.\n\nWarnings:\n• warning: Loose Plank is at The Warehouse\n• warning: The Harbour Inn has 3 things\n";
+        assert_eq!(toolbar_status(full), "Saved · abcdef12 · 2 warnings");
+        assert_eq!(
+            toolbar_status("Saved revision deadbeef. Live scenario: cafe."),
+            "Saved · deadbeef"
+        );
     }
 
     #[test]
