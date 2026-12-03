@@ -69,6 +69,8 @@ pub fn frame(
     let title = text(s.toolbar_title())
         .font(serif(k, 18.0))
         .color(color("#f4ecdd"))
+        .min_w(0.0)
+        .truncate_fade()
         .selection_enabled(false);
     let toolbar = Toolbar::new().leading(title).trailing(actions(s, k));
     let mut split = SplitView::new(page)
@@ -324,13 +326,17 @@ pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option
             text(title.to_owned())
                 .font(cover_title(k))
                 .color(cream())
-                .wrap(),
+                .wrap()
+                .w_full()
+                .min_w(0.0),
         )
         .child(
             text(foot.to_owned())
                 .font(k.ty.small)
                 .color(color("#a89b88"))
-                .wrap(),
+                .wrap()
+                .w_full()
+                .min_w(0.0),
         )
 }
 
@@ -365,18 +371,23 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
             .pin(Some(0.0), None, Some(0.0), Some(0.0))
             .padding(14.0)
             .gap(4.0)
+            .min_w(0.0)
             .fill(color("#0e0d0c").alpha(0.78))
             .child(
                 text(title.to_owned())
                     .font(cover_title(k))
                     .color(cream())
-                    .wrap(),
+                    .wrap()
+                    .w_full()
+                    .min_w(0.0),
             )
             .child(
                 text(foot.to_owned())
                     .font(k.ty.small)
                     .color(color("#a89b88"))
-                    .wrap(),
+                    .wrap()
+                    .w_full()
+                    .min_w(0.0),
             ),
     )
 }
@@ -602,9 +613,22 @@ pub fn prose(k: &Kit, value: &str) -> El {
         .font(k.ty.body)
         .color(color("#a89b88"))
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 pub fn kicker(k: &Kit, value: &str) -> El {
+    text(value.to_owned())
+        .font(label_style(k))
+        .color(color("#e0a33a"))
+        .wrap()
+        .w_full()
+        .min_w(0.0)
+}
+
+/// Kicker for toolbars and other rows. The block `kicker` is `w_full` and will
+/// shove later siblings (zoom +, Fit, Check/Save) out of the band.
+pub fn kicker_inline(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(label_style(k))
         .color(color("#e0a33a"))
@@ -615,6 +639,8 @@ pub fn stack_title(k: &Kit, value: &str) -> El {
         .font(serif(k, 18.0))
         .color(color("#f4ecdd"))
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 pub fn ink() -> rune::Color {
@@ -640,22 +666,41 @@ fn actions(s: &Studio, k: &Kit) -> El {
         s.surface,
         Surface::Library | Surface::Custom | Surface::Rules
     ) || (s.surface == Surface::Assets && s.assets_mine);
-    let mut band = row().gap(8.0).center_y().min_w(0.0).key("document-actions");
+    // Trailing must stay compact: `kicker` is `w_full` and blew this band across the
+    // main pane into the inspector, burying Check/Save under the RHSP title.
+    let mut band = row()
+        .gap(8.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .clip_soft(0.0)
+        .key("document-actions");
     if s.dirty && document {
-        band = band.child(kicker(k, "Unsaved"));
+        band = band.child(
+            text("Unsaved".to_owned())
+                .font(label_style(k))
+                .color(color("#e0a33a"))
+                .min_w(0.0)
+                .truncate_fade()
+                .key("toolbar-unsaved"),
+        );
     }
     if document && !s.status.is_empty() {
         let summary = toolbar_status(&s.status);
-        band = band.child(
-            text(summary)
-                .font(k.ty.small)
-                .color(status_color(&s.status))
-                .max_w(260.0)
-                .min_w(0.0)
-                .truncate_fade()
-                .help(s.status.clone())
-                .key("toolbar-status"),
-        );
+        if !summary.is_empty() {
+            // Prefer room for Check/Save over a long status; full text stays in the inspector.
+            let status_cap = if s.dirty { 140.0 } else { 220.0 };
+            band = band.child(
+                text(summary)
+                    .font(k.ty.small)
+                    .color(status_color(&s.status))
+                    .max_w(status_cap)
+                    .min_w(0.0)
+                    .truncate_fade()
+                    .help(s.status.clone())
+                    .key("toolbar-status"),
+            );
+        }
     }
     if s.surface == Surface::Desk {
         let open = s.editor_open;
@@ -700,11 +745,33 @@ pub fn toolbar_status(status: &str) -> String {
         .or_else(|| status.split_once(" Warnings:"))
         .map(|(head, rest)| (head.trim(), Some(rest.trim())))
         .unwrap_or((status, None));
+    // Audio preview chatter stays in the inspector / asset card, not the toolbar.
+    if head.starts_with("Playing ") || head.starts_with("Stopped") {
+        return String::new();
+    }
     let head = if let Some(rest) = head.strip_prefix("Saved revision ") {
         let rev = rest.split(['.', ' ']).next().unwrap_or(rest);
         format!("Saved · {rev}")
-    } else if head.starts_with("Check ") {
-        "Check complete".into()
+    } else if head.starts_with("Check ")
+        || head.contains(" places.")
+        || head.contains("Starting place")
+        || head.contains("Names and doors")
+        || head.starts_with("Draft field types")
+        || head.starts_with("Engine draft is valid")
+        || head.starts_with("Rules profile saved")
+    {
+        if head.to_ascii_lowercase().contains("warning") {
+            // Keep the warning path below.
+            if head.len() > 40 {
+                format!("{}…", head.chars().take(39).collect::<String>())
+            } else {
+                head.to_string()
+            }
+        } else if head.starts_with("Rules profile saved") {
+            "Saved".into()
+        } else {
+            "Check complete".into()
+        }
     } else if head.len() > 40 {
         format!("{}…", head.chars().take(39).collect::<String>())
     } else {
@@ -785,6 +852,15 @@ mod tests {
         assert_eq!(
             toolbar_status("Saved revision deadbeef. Live scenario: cafe."),
             "Saved · deadbeef"
+        );
+        assert_eq!(toolbar_status("Playing abbey-wind.mp3."), "");
+        assert_eq!(toolbar_status("Stopped."), "");
+        assert_eq!(toolbar_status("Stopped playing."), "");
+        assert_eq!(
+            toolbar_status(
+                "Ember Hollow: 4 places. Starting place is The Square. Names and doors line up."
+            ),
+            "Check complete"
         );
     }
 

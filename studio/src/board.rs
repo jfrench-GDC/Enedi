@@ -4,16 +4,20 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rune::{
-    Drag, El, LineCap, MagnifyEvent, Phase, Shape, Spring, Tx, WheelEvent, col, el, row, text,
+    Drag, El, LineCap, MagnifyEvent, Phase, PointerPress, Shape, Spring, Tx, WheelEvent, col, el,
+    row, text,
 };
 use rune_kit::shell::Sidebar;
-use rune_kit::{Button, ButtonVariant, Kit, SidebarRow, SidebarSection};
+use rune_kit::{
+    Button, ButtonVariant, Field, Kit, Menu, MenuItem, SidebarRow, SidebarSection, TextInput,
+    context_menu,
+};
 
-use crate::model::{Place, Scenario, Section, Selection, Studio};
+use crate::model::{BoardMenuKind, Place, Scenario, Section, Selection, Studio};
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
-    (sidebar(s, k), main(s, k), inspector(s, k, layer))
+    (sidebar(s, k), main(s, k, layer), inspector(s, k, layer))
 }
 
 fn sidebar(s: &Studio, k: &Kit) -> El {
@@ -55,9 +59,13 @@ fn place_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sidebar
     for place in &scene.places {
         let id = place.id.clone();
         let selected = s.selection == Selection::Place(place.id.clone());
+        let mut subtitle = place.id.clone();
+        if let Some(mark) = location_mark(scene, &place.id) {
+            subtitle = format!("{subtitle} · {mark}");
+        }
         section = section.row(
             SidebarRow::new(place.name.clone())
-                .subtitle(place.id.clone())
+                .subtitle(subtitle)
                 .selected(selected)
                 .on_select(move |s: &mut Studio, _| s.select_place(&id))
                 .build(k)
@@ -213,7 +221,7 @@ fn aim_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarSe
     section
 }
 
-fn main(s: &Studio, k: &Kit) -> El {
+fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(scene) = s.open_scenario() else {
         return col()
             .w_full()
@@ -249,27 +257,30 @@ fn main(s: &Studio, k: &Kit) -> El {
                 .child(shell::kicker(k, &name)),
         );
     }
-    col()
+    let body = col()
         .key("board")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
         .child(head)
-        .child(camera_bar(s, k))
+        .child(camera_bar(s, k, layer))
         .child({
             let (world, bounds) = graph(s, k, scene);
             camera(s, world, bounds).grow(1.0).min_h(0.0).min_w(0.0)
-        })
+        });
+    mount_board_context_menu(s, k, layer, body)
 }
 
-fn camera_bar(s: &Studio, k: &Kit) -> El {
+fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let zoom = format!("{:.0}%", s.graph_zoom * 100.0);
-    let controls = row()
-        .w_full()
+    let mut strip = row()
+        .key("camera-zoom-row")
         .px(12.0)
         .gap(8.0)
         .center_y()
+        .w_full()
+        .min_w(0.0)
         .child(
             Button::new("−")
                 .variant(ButtonVariant::Ghost)
@@ -277,7 +288,7 @@ fn camera_bar(s: &Studio, k: &Kit) -> El {
                 .build(k)
                 .key("zoom-out"),
         )
-        .child(shell::kicker(k, &zoom))
+        .child(shell::kicker_inline(k, &zoom).key("camera-zoom-label"))
         .child(
             Button::new("+")
                 .variant(ButtonVariant::Ghost)
@@ -292,19 +303,134 @@ fn camera_bar(s: &Studio, k: &Kit) -> El {
                 .build(k)
                 .key("zoom-fit"),
         )
-        .child(shell::prose(
-            k,
-            "Drag a card to move it. Drag empty space to pan. Scroll to zoom.",
-        ));
-    if s.section != Section::Locations {
-        return controls;
+        .child(
+            Button::new("Tidy")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.tidy_board())
+                .build(k)
+                .key("board-tidy"),
+        );
+
+    if s.section == Section::Locations {
+        strip = strip.child(
+            Button::new("Place")
+                .variant(ButtonVariant::Submit)
+                .on_press(|s: &mut Studio| s.stamp_place_at_center())
+                .build(k)
+                .key("board-stamp-place"),
+        );
+        let can_restore = s.board_views.contains_key(&s.board_view_key());
+        let view_open = s.board_view_menu;
+        let view_trigger = Button::new("View")
+            .variant(ButtonVariant::Ghost)
+            .expanded(view_open)
+            .on_press(|s: &mut Studio| {
+                s.board_menu = None;
+                s.board_view_menu = !s.board_view_menu;
+            })
+            .build(k)
+            .key("board-view-menu");
+        let view = Menu::new("board-view-menu")
+            .standard()
+            .surface_fill(shell::color("#1a1612"))
+            .inner_border(1.0)
+            .min_width(168.0)
+            .trigger(view_trigger)
+            .open(view_open)
+            .item(
+                MenuItem::new(if s.board_filter_locked {
+                    "Show all places"
+                } else {
+                    "Locked exits only"
+                })
+                .key("board-filter-locked")
+                .checked(s.board_filter_locked)
+                .on_select(|s: &mut Studio| {
+                    s.toggle_board_filter_locked();
+                    s.board_view_menu = false;
+                }),
+            )
+            .separator()
+            .item(
+                MenuItem::new("Save view")
+                    .key("board-save-view")
+                    .on_select(|s: &mut Studio| {
+                        s.save_board_view();
+                        s.board_view_menu = false;
+                    }),
+            )
+            .item(
+                MenuItem::new("Restore view")
+                    .key("board-restore-view")
+                    .disabled(!can_restore)
+                    .on_select(|s: &mut Studio| {
+                        s.restore_board_view();
+                        s.board_view_menu = false;
+                    }),
+            )
+            .on_close(|s: &mut Studio| s.board_view_menu = false);
+        strip = strip.child(view.build(k, layer));
     }
-    col()
-        .child(controls)
-        .child(el().px(12.0).child(shell::prose(
-            k,
-            "A padlock marks a locked connection. An arrow shows which way it is locked.",
-        )))
+
+    if s.board_reverse.is_some() {
+        strip = strip.child(
+            Button::new("Link back")
+                .variant(ButtonVariant::Submit)
+                .on_press(|s: &mut Studio| s.board_accept_reverse())
+                .build(k)
+                .key("board-link-back"),
+        );
+    }
+    if !s.focus.is_empty()
+        && matches!(
+            s.selection,
+            Selection::Person(_) | Selection::Item(_) | Selection::Threat(_)
+        )
+    {
+        strip = strip.child(
+            Button::new("Place here")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.place_selection_on_focus())
+                .build(k)
+                .key("board-place-here"),
+        );
+    }
+
+    let mut bar = col()
+        .key("camera-bar")
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .child(strip);
+
+    if let Some((from, to)) = s.graph_edge.clone() {
+        let locked = s.graph_edge_locked();
+        bar = bar.child(
+            row()
+                .key("camera-edge-row")
+                .px(12.0)
+                .gap(8.0)
+                .center_y()
+                .w_full()
+                .min_w(0.0)
+                .child(shell::kicker_inline(k, &format!("{from} → {to}")))
+                .child(
+                    Button::new(if locked { "Unlock" } else { "Lock" })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut Studio| s.toggle_graph_edge_lock())
+                        .build(k)
+                        .key("board-edge-lock"),
+                )
+                .child(
+                    Button::new("Disconnect")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut Studio| s.disconnect_graph_edge())
+                        .build(k)
+                        .key("board-edge-disconnect"),
+                ),
+        );
+    }
+    bar
 }
 
 fn camera(s: &Studio, world: El, bounds: [f32; 4]) -> El {
@@ -343,6 +469,10 @@ fn camera(s: &Studio, world: El, bounds: [f32; 4]) -> El {
             }
             s.drag_board(d);
             tx.instant();
+        })
+        .on_secondary_press_local(|s: &mut Studio, press, _| {
+            let world = s.board_world_from_view((press.x, press.y));
+            s.open_board_menu(BoardMenuKind::Canvas { world }, press.window());
         })
         .child(
             world
@@ -435,7 +565,18 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
         Section::Sheets => lay_notes(s, sheet_nodes(s, scene)),
     };
     let bounds = card_bounds(&laid.cards);
-    let wires = paint_wires(&laid);
+    let mut wires = paint_wires(&laid);
+    if let Some(connect) = &s.board_connect {
+        if let Some(card) = laid
+            .cards
+            .iter()
+            .find(|card| matches!(&card.press, Press::Place(id) | Press::Keep(id) if id == &connect.from))
+        {
+            let start = [card.x + card.w, card.y + card.h * 0.5];
+            let end = [connect.tip.0, connect.tip.1];
+            wires = wires.line(start, end, 2.0, LineCap::Round, shell::color("#ff5c00"));
+        }
+    }
     let z = s.graph_zoom.max(0.05);
     let cover_x = ((s.graph_view[2] - s.graph_pan.0) / z).max(bounds[2]);
     let cover_y = ((s.graph_view[3] - s.graph_pan.1) / z).max(bounds[3]);
@@ -443,10 +584,127 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
         .key("graph-world")
         .size(cover_x.max(640.0), cover_y.max(480.0))
         .shape(wires);
+    let place_ids: Vec<(String, f32, f32, f32, f32)> = laid
+        .cards
+        .iter()
+        .filter_map(|card| match &card.press {
+            Press::Place(id) | Press::Keep(id) | Press::Enter(id) => {
+                Some((id.clone(), card.x, card.y, card.w, card.h))
+            }
+            _ => None,
+        })
+        .collect();
+    for (index, wire) in laid.wires.iter().enumerate() {
+        let Some(a) = laid.cards.get(wire.from) else {
+            continue;
+        };
+        let Some(b) = laid.cards.get(wire.to) else {
+            continue;
+        };
+        let (Some(from_id), Some(to_id)) = (place_id_of(&a.press), place_id_of(&b.press)) else {
+            continue;
+        };
+        // Prefer the directed exit that exists on `from`.
+        let (edge_from, edge_to) = if scene
+            .places
+            .iter()
+            .find(|place| place.id == from_id)
+            .is_some_and(|place| place.exits.iter().any(|exit| exit == &to_id))
+        {
+            (from_id, to_id)
+        } else {
+            (to_id, from_id)
+        };
+        let mx = (a.x + a.w * 0.5 + b.x + b.w * 0.5) * 0.5 - 12.0;
+        let my = (a.y + a.h * 0.5 + b.y + b.h * 0.5) * 0.5 - 12.0;
+        let selected = s
+            .graph_edge
+            .as_ref()
+            .is_some_and(|(f, t)| f == &edge_from && t == &edge_to);
+        let label = format!("Exit {edge_from} to {edge_to}");
+        let press_from = edge_from.clone();
+        let press_to = edge_to.clone();
+        let menu_from = edge_from.clone();
+        let menu_to = edge_to.clone();
+        world = world.child(
+            Button::new(if selected { "•" } else { "·" })
+                .variant(if selected {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .on_press(move |s: &mut Studio| s.select_graph_edge(&press_from, &press_to))
+                .build(k)
+                .on_secondary_press(move |s: &mut Studio, press: PointerPress, _| {
+                    s.select_graph_edge(&menu_from, &menu_to);
+                    s.open_board_menu(
+                        BoardMenuKind::Edge {
+                            from: menu_from.clone(),
+                            to: menu_to.clone(),
+                        },
+                        press,
+                    );
+                })
+                .absolute(mx, my)
+                .size(24.0, 24.0)
+                .label(label)
+                .key(format!("graph-edge-{index}")),
+        );
+    }
     for card in laid.cards {
-        world = world.child(paint_card(k, card));
+        world = world.child(paint_card(s, k, card, &place_ids));
+    }
+    if let Some(draft) = &s.board_draft {
+        world = world.child(paint_draft(s, k, draft.x, draft.y));
     }
     (world, bounds)
+}
+
+fn place_id_of(press: &Press) -> Option<String> {
+    match press {
+        Press::Place(id) | Press::Keep(id) | Press::Enter(id) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+fn paint_draft(s: &Studio, k: &Kit, x: f32, y: f32) -> El {
+    let edit = s
+        .board_draft
+        .as_ref()
+        .map(|draft| &draft.name)
+        .expect("draft");
+    col()
+        .absolute(x, y)
+        .size(248.0, 92.0)
+        .padding(8.0)
+        .gap(6.0)
+        .radius(2.0)
+        .fill(shell::cream())
+        .border(2.0, shell::color("#ff5c00"))
+        .child(shell::kicker(k, "New place"))
+        .child(
+            Field::new()
+                .label("Name")
+                .control(
+                    TextInput::new(edit)
+                        .label("Name")
+                        .width(None)
+                        .on_edit(|s: &mut Studio| {
+                            s.board_draft_mut().expect("draft")
+                        })
+                        .on_submit(|s: &mut Studio, _| s.commit_place_draft())
+                        .build(k),
+                )
+                .build(k),
+        )
+        .child(
+            Button::new("Create")
+                .variant(ButtonVariant::Submit)
+                .on_press(|s: &mut Studio| s.commit_place_draft())
+                .build(k)
+                .key("board-draft-commit"),
+        )
+        .key("board-draft-card")
 }
 
 fn card_bounds(cards: &[Card]) -> [f32; 4] {
@@ -604,7 +862,10 @@ fn paint_wires(laid: &Laid) -> Shape {
     let mut shape = Shape::new();
     let mut locks = Vec::new();
     for wire in &laid.wires {
-        let Some((a, b)) = wire_endpoints(&laid.cards[wire.from], &laid.cards[wire.to]) else {
+        let (Some(from), Some(to)) = (laid.cards.get(wire.from), laid.cards.get(wire.to)) else {
+            continue;
+        };
+        let Some((a, b)) = wire_endpoints(from, to) else {
             continue;
         };
         shape = if wire.lock == Lock::None {
@@ -673,14 +934,19 @@ struct Card {
     w: f32,
     h: f32,
     kind: &'static str,
+    /// Start / End badge for location nodes.
+    mark: Option<&'static str>,
     title: String,
     detail: String,
     selected: bool,
     key: String,
     press: Press,
     enter: Option<String>,
+    /// Show a connect port on location cards.
+    port: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Press {
     Place(String),
     Keep(String),
@@ -692,22 +958,48 @@ enum Press {
     Fact(String),
     Aim(usize),
     Sheet(String),
+    GhostFeature { place: String },
+    GhostReturn { place: String, from: String },
 }
 
-fn location_card(s: &Studio, place: &Place, press: Press, enter: Option<String>) -> Card {
+fn location_mark(scene: &Scenario, place_id: &str) -> Option<&'static str> {
+    let start = !scene.starting.is_empty() && scene.starting == place_id;
+    let end = !scene.ending.is_empty() && scene.ending == place_id;
+    match (start, end) {
+        (true, true) => Some("Start · End"),
+        (true, false) => Some("Start"),
+        (false, true) => Some("End"),
+        _ => None,
+    }
+}
+
+fn location_card(
+    s: &Studio,
+    scene: &Scenario,
+    place: &Place,
+    press: Press,
+    enter: Option<String>,
+    port: bool,
+) -> Card {
     Card {
         x: 0.0,
         y: 0.0,
         w: 0.0,
         h: 0.0,
         kind: "Location",
+        mark: location_mark(scene, &place.id),
         title: place.name.clone(),
         detail: brief(&place.description),
         selected: matches!(&s.selection, Selection::Place(id) if id == &place.id),
         key: format!("graph-place-{}", place.id),
         press,
         enter,
+        port: port.then(|| place.id.clone()),
     }
+}
+
+fn place_has_lock(place: &Place) -> bool {
+    place.doors.iter().any(|door| door.locked)
 }
 
 fn lay_map(s: &Studio, scene: &Scenario) -> Laid {
@@ -717,8 +1009,28 @@ fn lay_map(s: &Studio, scene: &Scenario) -> Laid {
     const GAP_Y: f32 = 36.0;
     const PAD: f32 = 20.0;
     const CARD_H: f32 = 92.0;
+    let locked_ids: std::collections::HashSet<&str> = if s.board_filter_locked {
+        scene
+            .places
+            .iter()
+            .flat_map(|place| {
+                place
+                    .doors
+                    .iter()
+                    .filter(|door| door.locked)
+                    .flat_map(|door| [place.id.as_str(), door.to.as_str()])
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
     let mut cards = Vec::new();
-    for (index, place) in scene.places.iter().enumerate() {
+    let mut index = 0usize;
+    for place in &scene.places {
+        if s.board_filter_locked && !locked_ids.contains(place.id.as_str()) && !place_has_lock(place)
+        {
+            continue;
+        }
         let laid_x = PAD + (index % cols) as f32 * (COL_W + GAP_X);
         let laid_y = PAD + (index / cols) as f32 * (CARD_H + GAP_Y);
         let (x, y) = s
@@ -731,16 +1043,41 @@ fn lay_map(s: &Studio, scene: &Scenario) -> Laid {
             h: CARD_H,
             ..location_card(
                 s,
+                scene,
                 place,
                 Press::Place(place.id.clone()),
                 Some(place.id.clone()),
+                true,
             )
         });
+        index += 1;
     }
-    Laid {
-        cards,
-        wires: location_wires(s, scene),
-    }
+    // `location_wires` indexes the full place list; remap onto the (possibly filtered) cards.
+    let wires = wires_for_cards(s, scene, &cards);
+    Laid { cards, wires }
+}
+
+fn wires_for_cards(s: &Studio, scene: &Scenario, cards: &[Card]) -> Vec<Wire> {
+    let card_index = |id: &str| -> Option<usize> {
+        cards.iter().position(|card| {
+            matches!(
+                &card.press,
+                Press::Place(place) | Press::Keep(place) | Press::Enter(place) if place == id
+            )
+        })
+    };
+    location_wires(s, scene)
+        .into_iter()
+        .filter_map(|wire| {
+            let from_id = scene.places.get(wire.from)?.id.as_str();
+            let to_id = scene.places.get(wire.to)?.id.as_str();
+            Some(Wire {
+                from: card_index(from_id)?,
+                to: card_index(to_id)?,
+                lock: wire.lock,
+            })
+        })
+        .collect()
 }
 
 fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
@@ -757,10 +1094,11 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
         y: ly,
         w: 260.0,
         h: 110.0,
-        ..location_card(s, place, Press::Keep(place.id.clone()), None)
+        ..location_card(s, scene, place, Press::Keep(place.id.clone()), None, true)
     });
     let mut extras: Vec<Card> = Vec::new();
     let mut wires = Vec::new();
+    let mut missing_returns: Vec<Card> = Vec::new();
     for wire in location_wires(s, scene) {
         let neighbor = if wire.from == focus_index {
             wire.to
@@ -780,10 +1118,52 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
         extras.push(Card {
             w: 220.0,
             h: 84.0,
-            ..location_card(s, other, Press::Enter(other.id.clone()), None)
+            ..location_card(s, scene, other, Press::Enter(other.id.clone()), None, true)
         });
+        // Neighbor already walks here; offer an exit back from this place.
+        let walks_out = place.exits.iter().any(|exit| exit == &other.id);
+        if !walks_out {
+            missing_returns.push(Card {
+                x: 0.0,
+                y: 0.0,
+                w: 220.0,
+                h: 64.0,
+                kind: "Ghost",
+                mark: None,
+                title: format!("Add return to {}", other.name),
+                detail: String::new(),
+                selected: false,
+                key: format!("graph-ghost-return-{}-{}", place.id, other.id),
+                press: Press::GhostReturn {
+                    place: place.id.clone(),
+                    from: other.id.clone(),
+                },
+                enter: None,
+                port: None,
+            });
+        }
     }
     let neighbor_count = extras.len();
+    extras.extend(missing_returns);
+    if place.features.is_empty() {
+        extras.push(Card {
+            x: 0.0,
+            y: 0.0,
+            w: 220.0,
+            h: 64.0,
+            kind: "Ghost",
+            mark: None,
+            title: "Add feature".into(),
+            detail: String::new(),
+            selected: false,
+            key: format!("graph-ghost-feature-{}", place.id),
+            press: Press::GhostFeature {
+                place: place.id.clone(),
+            },
+            enter: None,
+            port: None,
+        });
+    }
     for feature in &place.features {
         let on = s.selection
             == Selection::Feature {
@@ -796,6 +1176,7 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             w: 220.0,
             h: 84.0,
             kind: "In the place",
+            mark: None,
             title: feature.name.clone(),
             detail: brief(&feature.text),
             selected: on,
@@ -805,6 +1186,7 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
                 id: feature.id.clone(),
             },
             enter: None,
+            port: None,
         });
     }
     for person in scene
@@ -818,12 +1200,14 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             w: 220.0,
             h: 84.0,
             kind: "Person",
+            mark: None,
             title: person.name.clone(),
             detail: brief(&person.personality),
             selected: s.selection == Selection::Person(person.id.clone()),
             key: format!("graph-person-{}", person.id),
             press: Press::Person(person.id.clone()),
             enter: None,
+            port: None,
         });
     }
     for item in scene.items.iter().filter(|item| item.at == place.id) {
@@ -833,12 +1217,14 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             w: 220.0,
             h: 84.0,
             kind: if item.is_gear() { "Weapon" } else { "Item" },
+            mark: None,
             title: item.name.clone(),
             detail: brief(&item.note),
             selected: s.selection == Selection::Item(item.id.clone()),
             key: format!("graph-item-{}", item.id),
             press: Press::Item(item.id.clone()),
             enter: None,
+            port: None,
         });
     }
     for threat in scene
@@ -852,12 +1238,14 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             w: 220.0,
             h: 84.0,
             kind: "Threat",
+            mark: None,
             title: threat.name.clone(),
             detail: brief(&threat.note),
             selected: s.selection == Selection::Threat(threat.id.clone()),
             key: format!("graph-threat-{}", threat.id),
             press: Press::Threat(threat.id.clone()),
             enter: None,
+            port: None,
         });
     }
     for (index, card) in extras.iter_mut().enumerate() {
@@ -872,7 +1260,12 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             .unwrap_or(fallback);
         card.x = at.0;
         card.y = at.1;
-        if index >= neighbor_count {
+        if index >= neighbor_count
+            && !matches!(
+                card.press,
+                Press::GhostFeature { .. } | Press::GhostReturn { .. }
+            )
+        {
             wires.push(Wire {
                 from: 0,
                 to: index + 1,
@@ -912,12 +1305,14 @@ fn lay_notes(s: &Studio, notes: Vec<Note>) -> Laid {
             w: 230.0,
             h: 96.0,
             kind: note.kind,
+            mark: None,
             title: note.title,
             detail: note.detail,
             selected: note.selected,
             key: note.key,
             press: note.press,
             enter: None,
+            port: None,
         });
     }
     Laid {
@@ -937,7 +1332,7 @@ fn node_key(press: &Press) -> Option<String> {
         Press::Fact(id) => Some(format!("fact:{id}")),
         Press::Aim(index) => Some(format!("aim:{index}")),
         Press::Sheet(id) => Some(format!("sheet:{id}")),
-        Press::Enter(_) => None,
+        Press::Enter(_) | Press::GhostFeature { .. } | Press::GhostReturn { .. } => None,
     }
 }
 
@@ -1026,41 +1421,137 @@ fn sheet_nodes(s: &Studio, scene: &crate::model::Scenario) -> Vec<Note> {
         .collect()
 }
 
-fn paint_card(k: &Kit, card: Card) -> El {
-    let border = if card.selected { "#ff5c00" } else { "#c4a574" };
+fn paint_card(
+    s: &Studio,
+    k: &Kit,
+    card: Card,
+    place_hits: &[(String, f32, f32, f32, f32)],
+) -> El {
+    let ghost = matches!(
+        card.press,
+        Press::GhostFeature { .. } | Press::GhostReturn { .. }
+    );
+    let border = if card.selected {
+        "#ff5c00"
+    } else if ghost {
+        "#8a7a60"
+    } else {
+        "#c4a574"
+    };
     let width = if card.selected { 2.0 } else { 1.0 };
+    let mut head = row().w_full().gap(6.0).items_center().child(
+        text(card.kind.to_owned())
+            .font(k.ty.small)
+            .color(shell::color("#7a5a20")),
+    );
+    if let Some(mark) = card.mark {
+        head = head.child(
+            text(mark.to_owned())
+                .font(k.ty.small)
+                .color(shell::color("#ff5c00")),
+        );
+    }
+    let connecting = s
+        .board_connect
+        .as_ref()
+        .is_some_and(|c| card.port.as_ref() == Some(&c.from));
+    let mut body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(2.0)
+        .grow(1.0)
+        .child(head)
+        .child(
+            text(card.title.clone())
+                .font(shell_title(k))
+                .color(shell::ink())
+                .wrap()
+                .w_full()
+                .min_w(0.0),
+        );
+    if !card.detail.is_empty() {
+        body = body.child(
+            text(card.detail)
+                .font(k.ty.small)
+                .color(shell::color("#5c5146"))
+                .wrap()
+                .w_full()
+                .min_w(0.0),
+        );
+    }
     let mut node = col()
         .absolute(card.x, card.y)
         .size(card.w, card.h)
         .padding(8.0)
-        .gap(2.0)
+        .gap(4.0)
         .radius(2.0)
-        .fill(shell::cream())
-        .border(width, shell::color(border))
-        .clip_soft(0.0)
-        .child(
-            text(card.kind.to_owned())
-                .font(k.ty.small)
-                .color(shell::color("#7a5a20")),
+        .fill(if ghost {
+            shell::cream().alpha(0.55)
+        } else {
+            shell::cream()
+        })
+        .border(
+            width,
+            if connecting {
+                shell::color("#ff5c00")
+            } else {
+                shell::color(border)
+            },
         )
-        .child(
-            text(card.title)
-                .font(shell_title(k))
-                .color(shell::ink())
-                .wrap(),
-        );
-    if !card.detail.is_empty() {
+        .clip_soft(0.0)
+        .child(body);
+    if let Some(from) = card.port.clone() {
+        let port_origin = (card.x + card.w, card.y + card.h * 0.5);
+        let hits = place_hits.to_vec();
+        let from_press = from.clone();
+        let from_drag = from.clone();
+        let from_key = from.clone();
         node = node.child(
-            text(card.detail)
-                .font(k.ty.small)
-                .color(shell::color("#5c5146"))
-                .wrap(),
+            Button::new("→")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| {
+                    s.board_begin_connect(&from_press, port_origin);
+                })
+                .build(k)
+                .on_drag(move |s: &mut Studio, d: &mut Drag, tx: &mut Tx| {
+                    let z = s.graph_zoom.max(0.05);
+                    match d.phase {
+                        Phase::Down => s.board_begin_connect(&from_drag, port_origin),
+                        Phase::Move => {
+                            s.board_connect_tip((
+                                port_origin.0 + d.dx / z,
+                                port_origin.1 + d.dy / z,
+                            ));
+                        }
+                        Phase::Up => {
+                            if d.cancelled() || d.escaped() {
+                                s.board_cancel_connect();
+                            } else {
+                                let tip = (
+                                    port_origin.0 + d.dx / z,
+                                    port_origin.1 + d.dy / z,
+                                );
+                                if let Some(to) = s.board_hit_place(tip, &hits) {
+                                    s.board_try_complete_connect(&to);
+                                } else {
+                                    s.board_cancel_connect();
+                                }
+                            }
+                        }
+                    }
+                    tx.instant();
+                })
+                .key(format!("graph-port-{from_key}")),
         );
     }
     let enter = card.enter.clone();
+    let enter_neighbor = matches!(card.press, Press::Enter(_)).then(|| match &card.press {
+        Press::Enter(id) => id.clone(),
+        _ => unreachable!(),
+    });
     let shown = (card.x, card.y);
     let drag_node = node_key(&card.press);
-    node = match card.press {
+    node = match card.press.clone() {
         Press::Place(id) => node.on_press(move |s: &mut Studio| s.select_place(&id)),
         Press::Keep(id) => node.on_press(move |s: &mut Studio| s.select_place_here(&id)),
         Press::Enter(id) => node.on_press(move |s: &mut Studio| s.enter_place(&id)),
@@ -1073,9 +1564,18 @@ fn paint_card(k: &Kit, card: Card) -> El {
         Press::Fact(id) => node.on_press(move |s: &mut Studio| s.select_fact(&id)),
         Press::Aim(index) => node.on_press(move |s: &mut Studio| s.select_aim(index)),
         Press::Sheet(id) => node.on_press(move |s: &mut Studio| s.select_sheet(&id)),
+        Press::GhostFeature { .. } => node.on_press(|s: &mut Studio| s.add_feature_here()),
+        Press::GhostReturn { place, from } => node.on_press(move |s: &mut Studio| {
+            // `place` is the focused room; `from` is the neighbor to walk back to.
+            s.connect(&place, &from);
+            s.status = format!("Linked {place} → {from}.");
+        }),
     };
     if let Some(id) = drag_node {
         node = node.on_drag(move |s: &mut Studio, d: &mut Drag, tx: &mut Tx| {
+            if s.board_connect.is_some() {
+                return;
+            }
             if d.phase == Phase::Down {
                 s.select_node(&id);
             }
@@ -1083,10 +1583,289 @@ fn paint_card(k: &Kit, card: Card) -> El {
             tx.instant();
         });
     }
-    if let Some(id) = enter {
+    if let Some(id) = enter.or(enter_neighbor) {
         node = node.on_double_press(move |s: &mut Studio| s.enter_place(&id));
     }
+    node = match card.press {
+        Press::Place(id) | Press::Keep(id) | Press::Enter(id) => {
+            node.on_secondary_press(move |s: &mut Studio, press: PointerPress, _| {
+                s.select_place(&id);
+                s.open_board_menu(BoardMenuKind::Place { id: id.clone() }, press);
+            })
+        }
+        Press::Person(id) => node.on_secondary_press(move |s: &mut Studio, press, _| {
+            s.select_person(&id);
+            s.open_board_menu(BoardMenuKind::Person(id.clone()), press);
+        }),
+        Press::Item(id) => node.on_secondary_press(move |s: &mut Studio, press, _| {
+            s.select_item(&id);
+            s.open_board_menu(BoardMenuKind::Item(id.clone()), press);
+        }),
+        Press::Threat(id) => node.on_secondary_press(move |s: &mut Studio, press, _| {
+            s.select_threat(&id);
+            s.open_board_menu(BoardMenuKind::Threat(id.clone()), press);
+        }),
+        Press::Feature { place, id } => {
+            node.on_secondary_press(move |s: &mut Studio, press, _| {
+                s.select_feature(&place, &id);
+                s.open_board_menu(
+                    BoardMenuKind::Feature {
+                        place: place.clone(),
+                        id: id.clone(),
+                    },
+                    press,
+                );
+            })
+        }
+        Press::Fact(id) => node.on_secondary_press(move |s: &mut Studio, press, _| {
+            s.select_fact(&id);
+            s.open_board_menu(BoardMenuKind::Fact(id.clone()), press);
+        }),
+        Press::Sheet(id) => node.on_secondary_press(move |s: &mut Studio, press, _| {
+            s.select_sheet(&id);
+            s.open_board_menu(BoardMenuKind::Sheet(id.clone()), press);
+        }),
+        _ => node,
+    };
     node.key(card.key)
+}
+
+fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
+    let point = s.board_menu.as_ref().map(|menu| menu.at);
+    let kind = s.board_menu.as_ref().map(|menu| menu.kind.clone());
+    let mut menu = context_menu("board-ctx", trigger, point)
+        .standard()
+        .surface_fill(shell::color("#1a1612"))
+        .inner_border(1.0)
+        .min_width(180.0)
+        .on_close(|s: &mut Studio| s.board_menu = None);
+
+    match kind {
+        Some(BoardMenuKind::Canvas { world }) => {
+            if s.section == Section::Locations && s.focus.is_empty() {
+                menu = menu.item(
+                    MenuItem::new("New place here")
+                        .key("board-ctx-place-new")
+                        .on_select(move |s: &mut Studio| {
+                            s.start_place_draft(Some(world));
+                            s.board_menu = None;
+                        }),
+                );
+            }
+            menu = menu
+                .item(
+                    MenuItem::new("Tidy up")
+                        .key("board-ctx-tidy")
+                        .on_select(|s: &mut Studio| {
+                            s.tidy_board();
+                            s.board_menu = None;
+                        }),
+                )
+                .item(
+                    MenuItem::new("Fit all")
+                        .key("board-ctx-fit")
+                        .on_select(|s: &mut Studio| {
+                            s.fit_board();
+                            s.board_menu = None;
+                        }),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("Save view")
+                        .key("board-ctx-save-view")
+                        .on_select(|s: &mut Studio| {
+                            s.save_board_view();
+                            s.board_menu = None;
+                        }),
+                )
+                .item({
+                    let can = s.board_views.contains_key(&s.board_view_key());
+                    MenuItem::new("Restore view")
+                        .key("board-ctx-restore-view")
+                        .disabled(!can)
+                        .on_select(|s: &mut Studio| {
+                            s.restore_board_view();
+                            s.board_menu = None;
+                        })
+                });
+        }
+        Some(BoardMenuKind::Place { id }) => {
+            let is_start = s
+                .open_scenario()
+                .is_some_and(|scene| scene.starting == id);
+            let is_end = s.open_scenario().is_some_and(|scene| scene.ending == id);
+            let can_remove = s
+                .open_scenario()
+                .is_some_and(|scene| scene.places.len() > 1 && scene.starting != id);
+            let enter_label = if s.focus.is_empty() {
+                "Enter place"
+            } else {
+                "Focus this place"
+            };
+            let place = id.clone();
+            let place_connect = id.clone();
+            let place_start = id.clone();
+            let place_end = id.clone();
+            let place_doors = id.clone();
+            let place_remove = id.clone();
+            menu = menu
+                .item(
+                    MenuItem::new(enter_label)
+                        .key("board-ctx-enter")
+                        .on_select(move |s: &mut Studio| {
+                            s.enter_place(&place);
+                            s.board_menu = None;
+                        }),
+                )
+                .item(
+                    MenuItem::new("Connect from here")
+                        .key("board-ctx-connect")
+                        .on_select(move |s: &mut Studio| {
+                            let tip = s
+                                .node_pos
+                                .get(&s.pos_key(&format!("place:{place_connect}")))
+                                .copied()
+                                .unwrap_or((0.0, 0.0));
+                            s.board_begin_connect(
+                                &place_connect,
+                                (tip.0 + 140.0, tip.1 + 40.0),
+                            );
+                            s.board_menu = None;
+                        }),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("Set as start")
+                        .key("board-ctx-start")
+                        .checked(is_start)
+                        .on_select(move |s: &mut Studio| {
+                            s.mark_place_as_start(&place_start);
+                            s.board_menu = None;
+                        }),
+                )
+                .item(
+                    MenuItem::new("Set as ending")
+                        .key("board-ctx-end")
+                        .checked(is_end)
+                        .on_select(move |s: &mut Studio| {
+                            s.mark_place_as_end(&place_end);
+                            s.board_menu = None;
+                        }),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("Edit doors…")
+                        .key("board-ctx-doors")
+                        .on_select(move |s: &mut Studio| {
+                            s.open_place_doors(&place_doors);
+                            s.board_menu = None;
+                        }),
+                )
+                .item(
+                    MenuItem::new("Remove place")
+                        .key("board-ctx-remove")
+                        .danger(true)
+                        .disabled(!can_remove)
+                        .on_select(move |s: &mut Studio| {
+                            s.board_remove_place(&place_remove);
+                            s.board_menu = None;
+                        }),
+                );
+        }
+        Some(BoardMenuKind::Edge { from, to }) => {
+            let locked = s
+                .open_scenario()
+                .and_then(|scene| scene.places.iter().find(|place| place.id == from))
+                .and_then(|place| place.doors.iter().find(|door| door.to == to))
+                .is_some_and(|door| door.locked);
+            let lock_from = from.clone();
+            let lock_to = to.clone();
+            let doors_from = from.clone();
+            let doors_to = to.clone();
+            let cut_from = from.clone();
+            let cut_to = to.clone();
+            menu = menu
+                .item(
+                    MenuItem::new(if locked {
+                        "Unlock exit"
+                    } else {
+                        "Lock exit"
+                    })
+                    .key("board-ctx-edge-lock")
+                    .on_select(move |s: &mut Studio| {
+                        s.graph_edge = Some((lock_from.clone(), lock_to.clone()));
+                        s.toggle_graph_edge_lock();
+                        s.board_menu = None;
+                    }),
+                )
+                .item(
+                    MenuItem::new("Edit door…")
+                        .key("board-ctx-edge-doors")
+                        .on_select(move |s: &mut Studio| {
+                            s.select_graph_edge(&doors_from, &doors_to);
+                            s.board_menu = None;
+                        }),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("Disconnect")
+                        .key("board-ctx-edge-cut")
+                        .danger(true)
+                        .on_select(move |s: &mut Studio| {
+                            s.graph_edge = Some((cut_from.clone(), cut_to.clone()));
+                            s.disconnect_graph_edge();
+                            s.board_menu = None;
+                        }),
+                );
+        }
+        Some(
+            BoardMenuKind::Person(_)
+            | BoardMenuKind::Item(_)
+            | BoardMenuKind::Threat(_)
+            | BoardMenuKind::Feature { .. }
+            | BoardMenuKind::Fact(_)
+            | BoardMenuKind::Sheet(_),
+        ) => {
+            let can_place = !s.focus.is_empty()
+                && matches!(
+                    kind,
+                    Some(
+                        BoardMenuKind::Person(_)
+                            | BoardMenuKind::Item(_)
+                            | BoardMenuKind::Threat(_)
+                    )
+                );
+            menu = menu.item(
+                MenuItem::new("Inspect")
+                    .key("board-ctx-inspect")
+                    .on_select(|s: &mut Studio| s.board_menu = None),
+            );
+            if can_place {
+                menu = menu.item(
+                    MenuItem::new("Place in this room")
+                        .key("board-ctx-at-focus")
+                        .on_select(|s: &mut Studio| {
+                            s.place_selection_on_focus();
+                            s.board_menu = None;
+                        }),
+                );
+            }
+            menu = menu
+                .separator()
+                .item(
+                    MenuItem::new("Remove")
+                        .key("board-ctx-entity-remove")
+                        .danger(true)
+                        .on_select(|s: &mut Studio| {
+                            s.edit_entity_order(None);
+                            s.board_menu = None;
+                        }),
+                );
+        }
+        None => {}
+    }
+
+    menu.build(k, layer)
 }
 
 fn shell_title(k: &Kit) -> rune::TextStyle {
@@ -1152,6 +1931,7 @@ mod tests {
             voice: String::new(),
             art: String::new(),
             starting: "a".into(),
+            ending: "d".into(),
             places,
             people: vec![],
             items: vec![],
@@ -1160,6 +1940,20 @@ mod tests {
             threats: vec![],
             sheets: vec![],
         }
+    }
+
+    #[test]
+    fn map_marks_start_and_end_locations() {
+        let s = Studio::sample();
+        let scene = scene(vec![
+            place("a", &["b"], &[]),
+            place("b", &["a"], &[]),
+            place("d", &[], &[]),
+        ]);
+        let laid = lay_map(&s, &scene);
+        assert_eq!(laid.cards[0].mark, Some("Start"));
+        assert_eq!(laid.cards[1].mark, None);
+        assert_eq!(laid.cards[2].mark, Some("End"));
     }
 
     #[test]
@@ -1214,9 +2008,14 @@ mod tests {
         });
         let scene = scene(vec![a, place("b", &["a"], &["a"]), place("c", &[], &[])]);
         let laid = lay_inside(&s, &scene, "a");
-        assert_eq!(laid.cards.len(), 3);
+        // keep + neighbor b + return ghost + feature desk
+        assert_eq!(laid.cards.len(), 4);
         assert!(matches!(&laid.cards[1].press, Press::Enter(id) if id == "b"));
         assert_eq!(laid.cards[1].kind, "Location");
+        assert!(matches!(
+            &laid.cards[2].press,
+            Press::GhostReturn { place, from } if place == "a" && from == "b"
+        ));
         assert_eq!(
             laid.wires,
             [
@@ -1227,7 +2026,7 @@ mod tests {
                 },
                 Wire {
                     from: 0,
-                    to: 2,
+                    to: 3,
                     lock: Lock::None
                 },
             ]
@@ -1290,5 +2089,177 @@ mod tests {
         assert_eq!(forward.ops.len(), both.ops.len() + 1);
         assert_eq!(reverse.ops.len(), both.ops.len() + 1);
         assert_ne!(forward.ops.last(), reverse.ops.last());
+    }
+
+    #[test]
+    fn camera_bar_keeps_zoom_and_fit_controls() {
+        use rune::{Env, Runtime};
+
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![
+            place("a", &["b"], &[]),
+            place("b", &["a"], &[]),
+        ])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.section = Section::Locations;
+        s.select_place("a");
+        // Narrow board width used to clip + / Fit when they shared a row with tools.
+        let width = 360.0;
+        let mut rt = Runtime::new(
+            s,
+            |s, _| {
+                let k = Kit::neutral(true);
+                let mut layer = vec![];
+                let (_, main, _) = panes(s, &k, &mut layer);
+                main
+            },
+            (width, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        for key in [
+            "zoom-out",
+            "zoom-in",
+            "zoom-fit",
+            "board-tidy",
+            "board-stamp-place",
+            "board-view-menu",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        for key in ["zoom-out", "zoom-in", "zoom-fit", "board-tidy", "board-view-menu"] {
+            let (x, _) = rt.find(key).unwrap();
+            assert!(
+                (0.0..width).contains(&x),
+                "{key} at x={x} is outside the {width}pt board pane"
+            );
+        }
+    }
+
+    #[test]
+    fn board_menu_escape_clears_context_menu() {
+        use rune::PointerPress;
+
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![place("a", &[], &[])])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.open_board_menu(
+            BoardMenuKind::Canvas {
+                world: (10.0, 20.0),
+            },
+            PointerPress { x: 40.0, y: 50.0 },
+        );
+        assert!(s.board_menu.is_some());
+        assert!(s.board_escape());
+        assert!(s.board_menu.is_none());
+    }
+
+    #[test]
+    fn locked_filter_remaps_wires_onto_visible_cards() {
+        let mut s = Studio::sample();
+        s.board_filter_locked = true;
+        let scene = scene(vec![
+            place("a", &["b"], &[]),
+            place("b", &["a", "c"], &["c"]),
+            place("c", &["b"], &["b"]),
+            place("d", &[], &[]),
+        ]);
+        let laid = lay_map(&s, &scene);
+        assert!(laid.cards.len() < scene.places.len());
+        assert!(laid.wires.iter().all(|wire| {
+            wire.from < laid.cards.len() && wire.to < laid.cards.len()
+        }));
+        let _ = paint_wires(&laid);
+    }
+
+    #[test]
+    fn port_connect_links_places_and_offers_reverse() {
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![place("a", &[], &[]), place("b", &[], &[])])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.board_begin_connect("a", (0.0, 0.0));
+        assert!(s.board_try_complete_connect("b"));
+        assert_eq!(s.open_scenario().unwrap().places[0].exits, ["b"]);
+        assert_eq!(s.board_reverse, Some(("b".into(), "a".into())));
+        s.board_accept_reverse();
+        assert_eq!(s.open_scenario().unwrap().places[1].exits, ["a"]);
+        assert!(s.board_reverse.is_none());
+    }
+
+    #[test]
+    fn focus_stack_escape_pops_then_returns_to_map() {
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![
+            place("a", &["b"], &[]),
+            place("b", &["a"], &[]),
+        ])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.enter_place("a");
+        s.enter_place("b");
+        assert_eq!(s.focus, "b");
+        assert!(s.board_escape());
+        assert_eq!(s.focus, "a");
+        assert!(s.board_escape());
+        assert!(s.focus.is_empty());
+    }
+
+    #[test]
+    fn place_draft_commits_at_point() {
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![place("a", &[], &[])])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.start_place_draft(Some((120.0, 80.0)));
+        s.board_draft_mut().unwrap().text = "Dock".into();
+        s.commit_place_draft();
+        let scene = s.open_scenario().unwrap();
+        assert_eq!(scene.places.len(), 2);
+        assert_eq!(scene.places[1].name, "Dock");
+        assert_eq!(
+            s.node_at(&format!("place:{}", scene.places[1].id)),
+            Some((120.0, 80.0))
+        );
+    }
+
+    #[test]
+    fn inside_view_shows_feature_and_return_ghosts() {
+        let s = Studio::sample();
+        let scene = scene(vec![place("a", &[], &[]), place("b", &["a"], &[])]);
+        let laid = lay_inside(&s, &scene, "a");
+        assert!(
+            laid.cards
+                .iter()
+                .any(|card| matches!(card.press, Press::GhostFeature { .. }))
+        );
+        assert!(
+            laid.cards
+                .iter()
+                .any(|card| matches!(card.press, Press::GhostReturn { .. }))
+        );
+    }
+
+    #[test]
+    fn mark_start_and_end_from_context_actions() {
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![
+            place("a", &["b"], &[]),
+            place("b", &["a"], &[]),
+        ])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.mark_place_as_end("a");
+        s.mark_place_as_start("b");
+        let scene = s.open_scenario().unwrap();
+        assert_eq!(scene.starting, "b");
+        assert_eq!(scene.ending, "a");
+    }
+
+    #[test]
+    fn board_world_from_view_respects_pan_and_zoom() {
+        let mut s = Studio::sample();
+        s.graph_pan = (40.0, 20.0);
+        s.graph_zoom = 2.0;
+        assert_eq!(s.board_world_from_view((140.0, 120.0)), (50.0, 50.0));
     }
 }

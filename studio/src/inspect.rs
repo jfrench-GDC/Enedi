@@ -1067,6 +1067,24 @@ fn gain(k: &Kit, s: &Studio, key: &str, fallback: f32) -> El {
         .build(k)
 }
 
+fn door_flag(s: &Studio, place: &crate::model::Place, exit: &str, field: &str) -> bool {
+    let key = format!("door.{exit}.{field}");
+    s.drafts
+        .get(&key)
+        .map(|edit| edit.text == "true")
+        .unwrap_or_else(|| {
+            place
+                .doors
+                .iter()
+                .find(|door| door.to == exit)
+                .is_some_and(|door| match field {
+                    "locked" => door.locked,
+                    "force" => door.force,
+                    _ => false,
+                })
+        })
+}
+
 fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -> El {
     let Some(scene) = s.open_scenario() else {
         return column;
@@ -1074,13 +1092,26 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
     let Some(place) = scene.places.iter().find(|place| place.id == from) else {
         return column;
     };
-    let items = std::iter::once(pair("", "No item"))
+    let items = std::iter::once(pair("", "None"))
         .chain(
             scene
                 .items
                 .iter()
                 .map(|item| reference(&item.id, &item.name)),
         )
+        .collect::<Vec<_>>();
+    let features = std::iter::once(pair("", "None"))
+        .chain(place.features.iter().map(|feature| {
+            let label = if feature.name.trim().is_empty() {
+                feature.id.clone()
+            } else {
+                feature.name.clone()
+            };
+            reference(&feature.id, &label)
+        }))
+        .collect::<Vec<_>>();
+    let abilities = std::iter::once(pair("", "None"))
+        .chain(fields::ability_choices(s, false))
         .collect::<Vec<_>>();
     for exit in &place.exits {
         let name = scene
@@ -1091,46 +1122,132 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
             .unwrap_or_else(|| exit.clone());
         let to = exit.clone();
         let from_id = from.to_string();
-        let locked_key = format!("door.{exit}.locked");
-        let locked = s
-            .drafts
-            .get(&locked_key)
-            .map(|edit| edit.text == "true")
-            .unwrap_or_else(|| {
-                place
-                    .doors
-                    .iter()
-                    .find(|door| &door.to == exit)
-                    .is_some_and(|door| door.locked)
-            });
-        column = column
-            .child(shell::kicker(k, &format!("Door · {name}")))
-            .child(door_lock(k, s, locked_key, format!("door.{exit}.opens")))
-            .child(if locked {
-                draft_select(
+        let locked = door_flag(s, place, exit, "locked");
+        let force = door_flag(s, place, exit, "force");
+        let mut card = col()
+            .w_full()
+            .min_w(0.0)
+            .gap(6.0)
+            .child(shell::kicker(k, &name))
+            .child(door_lock(k, s, place, exit));
+        if locked {
+            card = card
+                .child(line_owned(k, s, "Hint", format!("door.{exit}.hint")))
+                .child(shell::kicker(k, "Opens with"))
+                .child(draft_select(
                     k,
                     s,
                     layer,
-                    "Key or item",
+                    "Key",
                     &format!("door.{exit}.opens"),
                     items.clone(),
-                )
+                ))
+                .child(draft_select(
+                    k,
+                    s,
+                    layer,
+                    "Puzzle",
+                    &format!("door.{exit}.feature"),
+                    features.clone(),
+                ))
+                .child(door_force_toggle(k, s, place, exit));
+            if force {
+                card = card
+                    .child(line_owned(
+                        k,
+                        s,
+                        "Action",
+                        format!("door.{exit}.force.label"),
+                    ))
+                    .child(draft_select(
+                        k,
+                        s,
+                        layer,
+                        "Ability",
+                        &format!("door.{exit}.force.ability"),
+                        abilities.clone(),
+                    ))
+                    .child(line_owned(k, s, "Cost", format!("door.{exit}.force.cost")))
+                    .child(line_owned(k, s, "DC", format!("door.{exit}.force.dc")))
+                    .child(line_owned(
+                        k,
+                        s,
+                        "Hurt on partial",
+                        format!("door.{exit}.force.partial_damage"),
+                    ))
+                    .child(line_owned(
+                        k,
+                        s,
+                        "Hurt on fail",
+                        format!("door.{exit}.force.fail_damage"),
+                    ))
+                    .child(area_owned(
+                        k,
+                        s,
+                        "Success",
+                        format!("door.{exit}.force.success"),
+                    ))
+                    .child(area_owned(
+                        k,
+                        s,
+                        "Partial",
+                        format!("door.{exit}.force.partial_line"),
+                    ))
+                    .child(area_owned(
+                        k,
+                        s,
+                        "Fail",
+                        format!("door.{exit}.force.fail"),
+                    ));
+            }
+        }
+        card = card.child(
+            Button::new(format!("Remove {name}"))
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut Studio| {
+                    keep_tab(s, |s| {
+                        s.audio_menu.clear();
+                        s.disconnect(&from_id, &to);
+                        s.dirty = true;
+                    })
+                })
+                .build(k)
+                .key(format!("door-{from}-{exit}")),
+        );
+        column = column.child(card);
+    }
+    let inbound = scene
+        .places
+        .iter()
+        .filter(|other| other.id != from && other.exits.iter().any(|exit| exit == from))
+        .collect::<Vec<_>>();
+    if !inbound.is_empty() {
+        column = column
+            .child(shell::kicker(k, "Ways in"))
+            .child(shell::prose(
+                k,
+                "Other places already walk here. Add a return door if this place should walk back.",
+            ));
+        for other in inbound {
+            let name = reference(&other.id, &other.name).1;
+            let already = place.exits.iter().any(|exit| exit == &other.id);
+            let from_id = from.to_string();
+            let back = other.id.clone();
+            column = column.child(if already {
+                shell::prose(k, &format!("From {name} (return already linked)"))
             } else {
-                shell::prose(k, "Unlocked doors keep the existing map edge.")
-            })
-            .child(
-                Button::new(format!("Disconnect {name}"))
-                    .variant(ButtonVariant::Ghost)
+                Button::new(format!("Add return from {name}"))
+                    .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut Studio| {
                         keep_tab(s, |s| {
-                            s.audio_menu.clear();
-                            s.disconnect(&from_id, &to);
+                            s.connect(&from_id, &back);
                             s.dirty = true;
                         })
                     })
                     .build(k)
-                    .key(format!("door-{from}-{exit}")),
-            );
+                    .key(format!("door-return-{from}-{}", other.id))
+            });
+        }
     }
     let destinations = scene
         .places
@@ -1139,7 +1256,7 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
         .map(|to| reference(&to.id, &to.name))
         .collect::<Vec<_>>();
     if destinations.is_empty() {
-        return column.child(shell::prose(k, "No other destinations to connect."));
+        return column;
     }
     let from = from.to_string();
     column.child(select(
@@ -1159,26 +1276,92 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
     ))
 }
 
-fn door_lock(k: &Kit, s: &Studio, locked_key: String, opens_key: String) -> El {
-    let on = s.drafts.get(&locked_key).is_some_and(|edit| edit.text == "true");
-    let shown = if on { "Locked: on" } else { "Locked: off" };
-    let key = format!("door-lock-{locked_key}");
-    Button::new(shown)
+fn door_draft_keys(exit: &str) -> impl Iterator<Item = String> + '_ {
+    [
+        "opens",
+        "feature",
+        "fact",
+        "hint",
+        "force",
+        "force.label",
+        "force.ability",
+        "force.tag",
+        "force.dc",
+        "force.partial",
+        "force.cost_ability",
+        "force.cost",
+        "force.fail",
+        "force.partial_line",
+        "force.success",
+        "force.partial_damage",
+        "force.fail_damage",
+    ]
+    .into_iter()
+    .map(move |suffix| format!("door.{exit}.{suffix}"))
+}
+
+fn door_lock(k: &Kit, s: &Studio, place: &crate::model::Place, exit: &str) -> El {
+    let locked_key = format!("door.{exit}.locked");
+    let on = door_flag(s, place, exit, "locked");
+    let exit = exit.to_string();
+    Button::new(if on { "Locked" } else { "Unlocked" })
         .variant(if on {
             ButtonVariant::Submit
         } else {
             ButtonVariant::Outline
         })
         .on_press(move |s: &mut Studio| {
+            let locked_key = format!("door.{exit}.locked");
             if on {
                 s.set_draft(&locked_key, "false");
-                s.set_draft(&opens_key, "");
+                for key in door_draft_keys(&exit) {
+                    s.set_draft(&key, "");
+                }
             } else {
                 s.set_draft(&locked_key, "true");
+                for key in door_draft_keys(&exit) {
+                    if !s.drafts.contains_key(&key) {
+                        s.set_draft(&key, "");
+                    }
+                }
             }
         })
         .build(k)
-        .key(key)
+        .key(format!("door-lock-{locked_key}"))
+}
+
+fn door_force_toggle(k: &Kit, s: &Studio, place: &crate::model::Place, exit: &str) -> El {
+    let force_key = format!("door.{exit}.force");
+    let on = door_flag(s, place, exit, "force");
+    let exit = exit.to_string();
+    Button::new(if on { "Force: on" } else { "Force: off" })
+        .variant(if on {
+            ButtonVariant::Submit
+        } else {
+            ButtonVariant::Outline
+        })
+        .on_press(move |s: &mut Studio| {
+            let force_key = format!("door.{exit}.force");
+            s.set_draft(&force_key, if on { "false" } else { "true" });
+            if !on {
+                // Cost spends the same ability as the check unless authored otherwise.
+                let ability = s
+                    .drafts
+                    .get(&format!("door.{exit}.force.ability"))
+                    .map(|edit| edit.text.clone())
+                    .unwrap_or_default();
+                let cost_key = format!("door.{exit}.force.cost_ability");
+                if s.drafts
+                    .get(&cost_key)
+                    .is_none_or(|edit| edit.text.trim().is_empty())
+                    && !ability.trim().is_empty()
+                {
+                    s.set_draft(&cost_key, &ability);
+                }
+            }
+        })
+        .build(k)
+        .key(format!("door-force-{force_key}"))
 }
 
 fn portrait_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>) -> El {
@@ -1454,6 +1637,7 @@ mod tests {
             voice: String::new(),
             art: String::new(),
             starting: "here".into(),
+            ending: String::new(),
             places: vec![
                 Place {
                     id: "here".into(),
@@ -1527,8 +1711,7 @@ mod tests {
         assert!(rt.find("inspector-page-Location-Doors").is_some());
         // Keys are only offered for locked doors; unlocking clears the key.
         press(&mut rt, "door-lock-door.there.locked");
-        press(&mut rt, "inspect-select-door.there.opens-trigger");
-        press(&mut rt, "option1");
+        rt.state.set_draft("door.there.opens", "key");
         rt.state.commit_selection();
         let door = &rt.state.open_scenario().unwrap().places[0].doors[0];
         assert!(door.locked);
@@ -1536,5 +1719,74 @@ mod tests {
         press(&mut rt, "door-lock-door.there.locked");
         rt.state.commit_selection();
         assert!(rt.state.open_scenario().unwrap().places[0].doors.is_empty());
+    }
+
+    #[test]
+    fn doors_force_draft_commits_into_the_door_model() {
+        let mut rt = runtime();
+        press(&mut rt, "inspector-tab-Doors");
+        press(&mut rt, "inspect-select-exit:here-trigger");
+        press(&mut rt, "option0");
+        press(&mut rt, "door-lock-door.there.locked");
+        press(&mut rt, "door-force-door.there.force");
+        rt.state.set_draft("door.there.force.ability", "Brawn");
+        rt.state.set_draft("door.there.force.cost", "2");
+        rt.state.set_draft("door.there.force.dc", "12");
+        rt.state.set_draft("door.there.force.partial_damage", "1");
+        rt.state.set_draft("door.there.hint", "Barred.");
+        rt.state.commit_selection();
+        let door = &rt.state.open_scenario().unwrap().places[0].doors[0];
+        assert!(door.locked);
+        assert!(door.force);
+        assert_eq!(door.force_ability, "Brawn");
+        assert_eq!(door.force_cost_ability, "Brawn");
+        assert_eq!(door.force_cost, "2");
+        assert_eq!(door.force_dc, "12");
+        assert_eq!(door.force_partial_damage, "1");
+        assert_eq!(door.hint, "Barred.");
+    }
+
+    #[test]
+    fn doors_tab_renders_causeway_kiosk_force_lock() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prototype/scenarios/nightmare_dicebound.yaml");
+        let scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
+        let door = scene
+            .places
+            .iter()
+            .find(|place| place.id == "the-causeway")
+            .expect("causeway")
+            .doors
+            .iter()
+            .find(|door| door.to == "the-kiosk")
+            .expect("kiosk lock from exit_locks");
+        assert!(door.locked);
+        assert!(door.force);
+        assert_eq!(door.opens_with, "kiosk-door-key");
+        assert_eq!(door.force_ability, "Brawn");
+
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.select_place("the-causeway");
+        let mut rt = Runtime::new(
+            s,
+            inspector,
+            (360.0, 1400.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        press(&mut rt, "inspector-tab-Doors");
+        assert!(rt.find("door-lock-door.the-kiosk.locked").is_some());
+        assert!(rt.find("door-force-door.the-kiosk.force").is_some());
+        // Expand force fields and keep framing — catches layout panics on the full lock.
+        press(&mut rt, "door-force-door.the-kiosk.force");
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("door-force-door.the-kiosk.force").is_some());
     }
 }

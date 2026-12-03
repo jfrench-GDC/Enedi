@@ -34,9 +34,19 @@ use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Tx};
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let zoom = shell::ui_zoom(s.ui_zoom.get(), cx.env().scale, cx.window_size());
     s.ui_zoom.set(zoom);
+    // Prefer the measured shelf; otherwise seed from the window so the first
+    // paint does not lock to a single column while the inspector is open.
     if let Some([w, _]) = cx.layout_size("cover-shelf") {
         if w > 1.0 && (w - s.cover_shelf_w.get()).abs() > 0.5 {
             s.cover_shelf_w.set(w);
+        }
+    } else {
+        let window_w = cx.window_size().0;
+        if window_w > 400.0 {
+            let seeded = (window_w * 0.55).clamp(shell::COVER_CARD_W, 1400.0);
+            if (seeded - s.cover_shelf_w.get()).abs() > 40.0 {
+                s.cover_shelf_w.set(seeded);
+            }
         }
     }
     cx.zoom(zoom);
@@ -82,6 +92,31 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, _: &mut Tx) -> bool {
     if ev.is_command('i') && ev.mods.alt {
         s.inspector.toggle();
         return true;
+    }
+    if s.surface == model::Surface::Board {
+        use rune::Key;
+        match &ev.key {
+            Key::Escape => return s.board_escape(),
+            Key::Delete | Key::Backspace
+                if s.graph_edge.is_some() && s.board_draft.is_none() =>
+            {
+                s.disconnect_graph_edge();
+                return true;
+            }
+            Key::Text(ch)
+                if ch.eq_ignore_ascii_case("n")
+                    && !ev.mods.alt
+                    && !ev.mods.ctrl
+                    && !ev.mods.cmd
+                    && !ev.mods.shift
+                    && s.board_draft.is_none()
+                    && s.section == model::Section::Locations =>
+            {
+                s.stamp_place_at_center();
+                return true;
+            }
+            _ => {}
+        }
     }
     false
 }

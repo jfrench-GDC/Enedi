@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rune::{Drag, Phase, Player, TextEdit};
+use rune::{Drag, Phase, Player, PointerPress, TextEdit};
 use rune_kit::NumberFieldState;
 use rune_kit::shell::PaneState;
 use serde::{Deserialize, Serialize};
@@ -206,7 +206,27 @@ pub struct ClockBeat {
 pub struct Door {
     pub to: String,
     pub locked: bool,
+    /// Item id that unlocks (OR with force / puzzle when those are set).
     pub opens_with: String,
+    /// Feature id that must be examined open (`requires_feature_open`).
+    pub opens_with_feature: String,
+    /// Scenario fact that must be known (AND with other requirements when alone
+    /// with an item; part of `any` when force/puzzle also apply).
+    pub requires_fact: String,
+    pub hint: String,
+    pub force: bool,
+    pub force_label: String,
+    pub force_ability: String,
+    pub force_tag: String,
+    pub force_dc: String,
+    pub force_partial: String,
+    pub force_cost_ability: String,
+    pub force_cost: String,
+    pub force_fail: String,
+    pub force_partial_line: String,
+    pub force_success: String,
+    pub force_partial_damage: String,
+    pub force_fail_damage: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -347,6 +367,9 @@ pub struct Scenario {
     /// Picture from the asset library, stored as `scenario.yaml|image.jpg`.
     pub art: String,
     pub starting: String,
+    /// Climax or finale place marked on the map. Empty until set.
+    #[serde(default)]
+    pub ending: String,
     pub places: Vec<Place>,
     pub people: Vec<Person>,
     pub items: Vec<Item>,
@@ -1523,6 +1546,52 @@ pub struct AbilityDraft {
     pub extra: i64,
 }
 
+/// Pending port-connect on the Places board.
+#[derive(Clone, Debug)]
+pub struct BoardConnect {
+    pub from: String,
+    /// Rubber-band tip in world points.
+    pub tip: (f32, f32),
+}
+
+/// Inline canvas draft for a new place.
+#[derive(Clone, Debug)]
+pub struct BoardDraft {
+    pub x: f32,
+    pub y: f32,
+    pub name: TextEdit,
+}
+
+/// Saved camera for one scenario.
+#[derive(Clone, Debug)]
+pub struct BoardView {
+    pub pan: (f32, f32),
+    pub zoom: f32,
+    pub focus: String,
+    pub section: usize,
+}
+
+/// Target for a branded board context menu.
+#[derive(Clone, Debug)]
+pub enum BoardMenuKind {
+    Canvas { world: (f32, f32) },
+    Place { id: String },
+    Edge { from: String, to: String },
+    Person(String),
+    Item(String),
+    Threat(String),
+    Feature { place: String, id: String },
+    Fact(String),
+    Sheet(String),
+}
+
+/// In-app context menu (Studio kit), not the native OS menu.
+#[derive(Clone, Debug)]
+pub struct BoardMenu {
+    pub kind: BoardMenuKind,
+    pub at: PointerPress,
+}
+
 pub struct Studio {
     pub surface: Surface,
     pub scenarios: Vec<Scenario>,
@@ -1697,6 +1766,24 @@ pub struct Studio {
     pub node_pos: HashMap<String, (f32, f32)>,
     pan_grab: Option<(f32, f32)>,
     node_grab: Option<(String, f32, f32)>,
+    /// Port-drag / click-to-connect in progress on the Places map.
+    pub board_connect: Option<BoardConnect>,
+    /// After a one-way link, offer linking the return exit.
+    pub board_reverse: Option<(String, String)>,
+    /// Inline “new place” draft on the canvas.
+    pub board_draft: Option<BoardDraft>,
+    /// Selected map wire as `(from_place_id, to_place_id)`.
+    pub graph_edge: Option<(String, String)>,
+    /// Focus breadcrumb; `focus` is the current (last) entry when non-empty.
+    pub focus_stack: Vec<String>,
+    /// Map filter: show only places involved in a locked exit.
+    pub board_filter_locked: bool,
+    /// Saved camera per scenario id.
+    pub board_views: HashMap<String, BoardView>,
+    /// Branded right-click menu on the board canvas.
+    pub board_menu: Option<BoardMenu>,
+    /// Compact View ▾ menu on the camera strip.
+    pub board_view_menu: bool,
 }
 
 pub const CHAPTERS: &[(&str, &str, &str)] = &[
@@ -1862,7 +1949,7 @@ impl Studio {
             scene_sfx: String::new(),
             forge_hp: 15,
             forge_sanity: 10,
-            forge_slots: vec![String::new(); 36],
+            forge_slots: Vec::new(),
             forge_seeded: false,
             dice_mark: String::new(),
             dice_until: None,
@@ -1879,6 +1966,15 @@ impl Studio {
             node_pos: HashMap::new(),
             pan_grab: None,
             node_grab: None,
+            board_connect: None,
+            board_reverse: None,
+            board_draft: None,
+            graph_edge: None,
+            focus_stack: Vec::new(),
+            board_filter_locked: false,
+            board_views: HashMap::new(),
+            board_menu: None,
+            board_view_menu: false,
         };
         studio.load_fields();
         studio
@@ -2156,7 +2252,8 @@ impl Studio {
             self.forge_seeded = false;
             self.forge_hp = 15;
             self.forge_sanity = 10;
-            self.forge_slots = vec![String::new(); 36];
+            self.forge_slots.clear();
+            self.ensure_forge_slots();
             self.dice_mark.clear();
             self.dice_until = None;
             crate::table::clear_seat();
@@ -2783,6 +2880,7 @@ impl Studio {
             self.forge_hp = (budget - 1).min(15).max(1);
             self.forge_sanity = budget - self.forge_hp;
         }
+        self.ensure_forge_slots();
         self.forge_seeded = true;
     }
 
@@ -2814,12 +2912,65 @@ impl Studio {
         self.forge_hp = budget - sanity;
     }
 
+    /// Die count, faces per die, icon slots per face, and point budget from the live book.
+    pub fn forge_shape(&self) -> (usize, usize, usize, i32) {
+        let book = crate::desk::rules_book_for(self);
+        let int = |key: &str, fallback: i64| {
+            book.and_then(|book| book.mechanics.get(key))
+                .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|n| n as i64)))
+                .unwrap_or(fallback)
+                .max(1) as usize
+        };
+        let budget = book
+            .and_then(|book| book.mechanics.get("point_budget"))
+            .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|n| n as i64)))
+            .unwrap_or(10)
+            .max(0) as i32;
+        let die_count = int("die_count", 2);
+        let die_sides = int("die_sides", 6);
+        let face_cap = int("face_cap", 3);
+        (die_count, die_sides, face_cap, budget)
+    }
+
+    pub fn forge_attrs(&self) -> Vec<String> {
+        let book = crate::desk::rules_book_for(self);
+        let mut attrs = book
+            .and_then(|book| book.mechanics.get("attributes"))
+            .and_then(|value| value.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row.as_str().map(str::to_owned))
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if attrs.is_empty() {
+            attrs = vec![
+                "Brawn".into(),
+                "Finesse".into(),
+                "Vision".into(),
+                "Resolve".into(),
+            ];
+        }
+        attrs
+    }
+
+    pub fn ensure_forge_slots(&mut self) {
+        let (dies, sides, slots, _) = self.forge_shape();
+        let need = dies * sides * slots;
+        if self.forge_slots.len() != need {
+            self.forge_slots.resize(need, String::new());
+        }
+    }
+
     pub fn cycle_forge_slot(&mut self, index: usize) {
-        const ORDER: [&str; 5] = ["", "Brawn", "Finesse", "Vision", "Resolve"];
+        self.ensure_forge_slots();
+        let mut order = vec![String::new()];
+        order.extend(self.forge_attrs());
         let current = self.forge_slots.get(index).map(String::as_str).unwrap_or("");
-        let at = ORDER.iter().position(|name| *name == current).unwrap_or(0);
+        let at = order.iter().position(|name| name == current).unwrap_or(0);
         if index < self.forge_slots.len() {
-            self.forge_slots[index] = ORDER[(at + 1) % ORDER.len()].to_string();
+            self.forge_slots[index] = order[(at + 1) % order.len()].clone();
         }
     }
 
@@ -2837,18 +2988,26 @@ impl Studio {
             );
             return;
         }
-        if self.forge_points() != 10 {
-            self.status = format!("Face points must total 10, not {}.", self.forge_points());
+        self.ensure_forge_slots();
+        let (dies, sides, slots, budget) = self.forge_shape();
+        if self.forge_points() != budget {
+            self.status = format!(
+                "Face points must total {}, not {}.",
+                budget,
+                self.forge_points()
+            );
             return;
         }
-        let names = ["iron", "glass"];
+        let names = ["iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel"];
         let mut dice = Vec::new();
-        for die in 0..2 {
+        let stride = sides * slots;
+        for die in 0..dies {
             let mut faces = Vec::new();
-            for face in 0..6 {
+            for face in 0..sides {
                 let mut marks = serde_json::Map::new();
-                for slot in 0..3 {
-                    let attr = &self.forge_slots[die * 18 + face * 3 + slot];
+                for slot in 0..slots {
+                    let index = die * stride + face * slots + slot;
+                    let attr = self.forge_slots.get(index).map(String::as_str).unwrap_or("");
                     if attr.is_empty() {
                         continue;
                     }
@@ -2857,7 +3016,7 @@ impl Studio {
                         .and_then(serde_json::Value::as_i64)
                         .unwrap_or(0)
                         + 1;
-                    marks.insert(attr.clone(), serde_json::json!(next));
+                    marks.insert(attr.to_owned(), serde_json::json!(next));
                 }
                 if marks.is_empty() {
                     faces.push(serde_json::json!("blank"));
@@ -2865,7 +3024,16 @@ impl Studio {
                     faces.push(serde_json::Value::Object(marks));
                 }
             }
-            dice.push(serde_json::json!({ "id": names[die], "faces": faces }));
+            let id = names
+                .get(die)
+                .copied()
+                .unwrap_or("die");
+            let id = if die < names.len() {
+                id.to_string()
+            } else {
+                format!("die{}", die + 1)
+            };
+            dice.push(serde_json::json!({ "id": id, "faces": faces }));
         }
         self.desk_act(
             "/api/character",
@@ -3046,28 +3214,107 @@ impl Studio {
     }
 
     pub fn select_place(&mut self, id: &str) {
+        if self.board_try_complete_connect(id) {
+            return;
+        }
+        self.focus_stack.clear();
         self.focus.clear();
+        self.graph_edge = None;
         self.selection = Selection::Place(id.to_string());
         self.section = Section::Locations;
         self.load_fields();
+        self.pan_selection_into_view();
     }
 
     /// Open one location so its doors, features, people, and items are the board.
     pub fn select_place_here(&mut self, id: &str) {
+        if self.board_try_complete_connect(id) {
+            return;
+        }
         self.selection = Selection::Place(id.to_string());
         self.section = Section::Locations;
         self.load_fields();
+        self.pan_selection_into_view();
     }
 
     pub fn enter_place(&mut self, id: &str) {
+        if self.board_try_complete_connect(id) {
+            return;
+        }
+        if self.focus != id {
+            if !self.focus.is_empty() {
+                if self.focus_stack.last().map(String::as_str) != Some(self.focus.as_str()) {
+                    self.focus_stack.push(self.focus.clone());
+                }
+            }
+            self.focus_stack.retain(|row| row != id);
+            self.focus_stack.push(id.to_string());
+        }
         self.focus = id.to_string();
+        self.graph_edge = None;
+        self.board_connect = None;
         self.selection = Selection::Place(id.to_string());
         self.section = Section::Locations;
+        self.graph_fit_for.clear();
         self.load_fields();
     }
 
     pub fn show_map(&mut self) {
         self.focus.clear();
+        self.focus_stack.clear();
+        self.graph_edge = None;
+        self.board_connect = None;
+        self.board_reverse = None;
+        self.graph_fit_for.clear();
+    }
+
+    pub fn open_board_menu(&mut self, kind: BoardMenuKind, at: PointerPress) {
+        self.board_view_menu = false;
+        self.board_menu = Some(BoardMenu { kind, at });
+    }
+
+    pub fn close_board_menus(&mut self) {
+        self.board_menu = None;
+        self.board_view_menu = false;
+    }
+
+    /// Escape / overview: cancel gesture, then pop focus, then clear selection.
+    pub fn board_escape(&mut self) -> bool {
+        if self.board_menu.is_some() || self.board_view_menu {
+            self.close_board_menus();
+            return true;
+        }
+        if self.board_connect.take().is_some() {
+            self.board_reverse = None;
+            return true;
+        }
+        if self.board_draft.take().is_some() {
+            return true;
+        }
+        if self.board_reverse.take().is_some() {
+            return true;
+        }
+        if self.graph_edge.take().is_some() {
+            return true;
+        }
+        if !self.focus_stack.is_empty() || !self.focus.is_empty() {
+            self.focus_stack.pop();
+            if let Some(prev) = self.focus_stack.last().cloned() {
+                self.focus = prev;
+                self.selection = Selection::Place(self.focus.clone());
+                self.graph_fit_for.clear();
+                self.load_fields();
+            } else {
+                self.show_map();
+            }
+            return true;
+        }
+        if !matches!(self.selection, Selection::None | Selection::Scenario(_)) {
+            self.selection = Selection::None;
+            self.load_fields();
+            return true;
+        }
+        false
     }
 
     pub fn node_at(&self, node: &str) -> Option<(f32, f32)> {
@@ -3144,7 +3391,26 @@ impl Studio {
             return;
         }
         let factor = 1.08_f32.powf(-dy / 40.0);
-        self.zoom_board_at(factor, at);
+        // Zoom toward the selected card when it is on this view; else the cursor.
+        let focal = self
+            .selection_world_point()
+            .map(|(x, y)| {
+                let z = self.graph_zoom.max(0.05);
+                (x * z + self.graph_pan.0, y * z + self.graph_pan.1)
+            })
+            .unwrap_or(at);
+        self.zoom_board_at(factor, focal);
+    }
+
+    fn selection_world_point(&self) -> Option<(f32, f32)> {
+        let id = match &self.selection {
+            Selection::Place(id) if self.focus.is_empty() => format!("place:{id}"),
+            Selection::Place(id) => format!("keep:{id}"),
+            Selection::Person(id) => format!("person:{id}"),
+            Selection::Item(id) => format!("item:{id}"),
+            _ => return None,
+        };
+        self.node_at(&id)
     }
 
     pub fn grabbing_card(&self) -> bool {
@@ -3250,8 +3516,409 @@ impl Studio {
         )
     }
 
-    fn pos_key(&self, node: &str) -> String {
+    pub(crate) fn pos_key(&self, node: &str) -> String {
         format!("{}|{node}", self.scenario.as_deref().unwrap_or(""))
+    }
+
+    pub fn board_begin_connect(&mut self, from: &str, tip: (f32, f32)) {
+        self.board_connect = Some(BoardConnect {
+            from: from.to_string(),
+            tip,
+        });
+        self.board_reverse = None;
+        self.graph_edge = None;
+        self.status = format!("Connect from {from} — drop on another place, or Esc.");
+    }
+
+    pub fn board_connect_tip(&mut self, tip: (f32, f32)) {
+        if let Some(connect) = &mut self.board_connect {
+            connect.tip = tip;
+        }
+    }
+
+    pub fn board_cancel_connect(&mut self) {
+        self.board_connect = None;
+        if self.status.starts_with("Connect from ") {
+            self.status.clear();
+        }
+    }
+
+    pub fn board_try_complete_connect(&mut self, to: &str) -> bool {
+        let Some(connect) = self.board_connect.take() else {
+            return false;
+        };
+        if connect.from == to {
+            self.board_connect = Some(connect);
+            return true;
+        }
+        let from = connect.from;
+        self.connect(&from, to);
+        let has_return = self
+            .open_scenario()
+            .and_then(|scene| scene.places.iter().find(|place| place.id == to))
+            .is_some_and(|place| place.exits.iter().any(|exit| exit == &from));
+        if has_return {
+            self.board_reverse = None;
+            self.status = format!("Linked {from} → {to}.");
+        } else {
+            self.board_reverse = Some((to.to_string(), from.clone()));
+            self.status = format!("Linked {from} → {to}. Link back?");
+        }
+        self.graph_edge = Some((from, to.to_string()));
+        true
+    }
+
+    pub fn board_accept_reverse(&mut self) {
+        if let Some((from, to)) = self.board_reverse.take() {
+            self.connect(&from, &to);
+            self.status = format!("Linked {from} → {to}.");
+        }
+    }
+
+    pub fn board_hit_place(&self, world: (f32, f32), cards: &[(String, f32, f32, f32, f32)]) -> Option<String> {
+        cards
+            .iter()
+            .rev()
+            .find(|(_, x, y, w, h)| {
+                world.0 >= *x && world.0 <= *x + *w && world.1 >= *y && world.1 <= *y + *h
+            })
+            .map(|(id, _, _, _, _)| id.clone())
+    }
+
+    pub fn select_graph_edge(&mut self, from: &str, to: &str) {
+        self.graph_edge = Some((from.to_string(), to.to_string()));
+        self.board_connect = None;
+        self.open_place_doors(from);
+    }
+
+    pub fn open_place_doors(&mut self, id: &str) {
+        self.selection = Selection::Place(id.to_string());
+        self.section = Section::Locations;
+        self.set_draft("@inspector.tab", "Doors");
+        self.load_fields();
+    }
+
+    pub fn toggle_graph_edge_lock(&mut self) {
+        let Some((from, to)) = self.graph_edge.clone() else {
+            return;
+        };
+        let locked = {
+            let Some(scene) = self.open_scenario() else {
+                return;
+            };
+            scene
+                .places
+                .iter()
+                .find(|place| place.id == from)
+                .and_then(|place| place.doors.iter().find(|door| door.to == to))
+                .is_some_and(|door| door.locked)
+        };
+        if let Some(scene) = self.open_scenario_mut() {
+            if let Some(place) = scene.places.iter_mut().find(|p| p.id == from) {
+                if let Some(door) = place.doors.iter_mut().find(|door| door.to == to) {
+                    door.locked = !locked;
+                    if !door.locked {
+                        door.opens_with.clear();
+                        door.force = false;
+                    }
+                } else if !locked {
+                    place.doors.push(Door {
+                        to: to.clone(),
+                        locked: true,
+                        ..Door::default()
+                    });
+                }
+            }
+        }
+        self.dirty = true;
+        self.load_fields();
+    }
+
+    pub fn disconnect_graph_edge(&mut self) {
+        if let Some((from, to)) = self.graph_edge.clone() {
+            self.disconnect(&from, &to);
+        }
+    }
+
+    pub fn start_place_draft(&mut self, at: Option<(f32, f32)>) {
+        let (x, y) = at.unwrap_or_else(|| self.drop_point());
+        self.board_draft = Some(BoardDraft {
+            x,
+            y,
+            name: TextEdit::new("New place"),
+        });
+        self.board_connect = None;
+        self.graph_edge = None;
+        self.section = Section::Locations;
+        self.focus_stack.clear();
+        self.focus.clear();
+    }
+
+    pub fn board_draft_mut(&mut self) -> Option<&mut TextEdit> {
+        self.board_draft.as_mut().map(|draft| &mut draft.name)
+    }
+
+    pub fn commit_place_draft(&mut self) {
+        let Some(draft) = self.board_draft.take() else {
+            return;
+        };
+        let name = draft.name.text.trim().to_string();
+        let name = if name.is_empty() {
+            "New place".into()
+        } else {
+            name
+        };
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene
+                    .places
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .collect::<Vec<_>>(),
+                "place",
+            );
+            scene.places.push(Place {
+                id: id.clone(),
+                name,
+                ..Default::default()
+            });
+            id
+        };
+        self.node_pos
+            .insert(self.pos_key(&format!("place:{id}")), (draft.x, draft.y));
+        self.dirty = true;
+        self.select_place(&id);
+    }
+
+    pub fn stamp_place_at_center(&mut self) {
+        self.start_place_draft(None);
+    }
+
+    /// World point under a board pointer press (local to `graph-view`).
+    pub fn board_world_from_view(&self, local: (f32, f32)) -> (f32, f32) {
+        let z = self.graph_zoom.max(0.05);
+        (
+            (local.0 - self.graph_pan.0) / z,
+            (local.1 - self.graph_pan.1) / z,
+        )
+    }
+
+    pub fn mark_place_as_start(&mut self, id: &str) {
+        let Some(scene) = self.open_scenario_mut() else {
+            return;
+        };
+        if !scene.places.iter().any(|place| place.id == id) {
+            return;
+        }
+        scene.starting = id.to_string();
+        self.dirty = true;
+        self.load_fields();
+        self.status = format!("Starting place is {id}.");
+    }
+
+    pub fn mark_place_as_end(&mut self, id: &str) {
+        let Some(scene) = self.open_scenario_mut() else {
+            return;
+        };
+        if !scene.places.iter().any(|place| place.id == id) {
+            return;
+        }
+        scene.ending = id.to_string();
+        self.dirty = true;
+        self.load_fields();
+        self.status = format!("Ending place is {id}.");
+    }
+
+    pub fn board_remove_place(&mut self, id: &str) {
+        self.select_place(id);
+        self.edit_entity_order(None);
+    }
+
+    pub fn add_feature_here(&mut self) {
+        let place_id = if !self.focus.is_empty() {
+            self.focus.clone()
+        } else if let Selection::Place(id) = &self.selection {
+            id.clone()
+        } else {
+            return;
+        };
+        let feature_id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let Some(place) = scene.places.iter_mut().find(|place| place.id == place_id) else {
+                return;
+            };
+            let feature_id = fresh_id(
+                &place.features.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+                "feature",
+            );
+            place.features.push(Feature {
+                id: feature_id.clone(),
+                name: "New feature".into(),
+                ..Default::default()
+            });
+            feature_id
+        };
+        self.dirty = true;
+        self.select_feature(&place_id, &feature_id);
+    }
+
+    pub fn assign_selection_to_place(&mut self, place_id: &str) {
+        match self.selection.clone() {
+            Selection::Person(id) => {
+                if let Some(scene) = self.open_scenario_mut() {
+                    if let Some(person) = scene.people.iter_mut().find(|row| row.id == id) {
+                        person.place = place_id.to_string();
+                        self.dirty = true;
+                    }
+                }
+            }
+            Selection::Item(id) => {
+                if let Some(scene) = self.open_scenario_mut() {
+                    if let Some(item) = scene.items.iter_mut().find(|row| row.id == id) {
+                        item.at = place_id.to_string();
+                        self.dirty = true;
+                    }
+                }
+            }
+            Selection::Threat(id) => {
+                if let Some(scene) = self.open_scenario_mut() {
+                    if let Some(threat) = scene.threats.iter_mut().find(|row| row.id == id) {
+                        threat.place = place_id.to_string();
+                        self.dirty = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.load_fields();
+    }
+
+    pub fn place_selection_on_focus(&mut self) {
+        if self.focus.is_empty() {
+            return;
+        }
+        let place = self.focus.clone();
+        self.assign_selection_to_place(&place);
+        self.status = format!("Moved onto {place}.");
+    }
+
+    pub fn tidy_board(&mut self) {
+        if self.section != Section::Locations || !self.focus.is_empty() {
+            // Refit current view; map tidy only on the overview.
+            self.fit_board();
+            return;
+        }
+        let places: Vec<String> = self
+            .open_scenario()
+            .map(|scene| scene.places.iter().map(|place| place.id.clone()).collect())
+            .unwrap_or_default();
+        if places.is_empty() {
+            return;
+        }
+        let cols = (places.len() as f32).sqrt().ceil().max(1.0) as usize;
+        const COL_W: f32 = 248.0;
+        const GAP_X: f32 = 48.0;
+        const GAP_Y: f32 = 36.0;
+        const PAD: f32 = 20.0;
+        const CARD_H: f32 = 92.0;
+        let scenario = self.scenario.clone().unwrap_or_default();
+        for (index, id) in places.into_iter().enumerate() {
+            let x = PAD + (index % cols) as f32 * (COL_W + GAP_X);
+            let y = PAD + (index / cols) as f32 * (CARD_H + GAP_Y);
+            let key = format!("{scenario}|place:{id}");
+            self.node_pos.insert(key, (x, y));
+        }
+        self.fit_board();
+    }
+
+    pub fn pan_selection_into_view(&mut self) {
+        let id = match &self.selection {
+            Selection::Place(id) => format!("place:{id}"),
+            Selection::Person(id) => format!("person:{id}"),
+            Selection::Item(id) => format!("item:{id}"),
+            _ => return,
+        };
+        let Some((x, y)) = self.node_at(&id) else {
+            return;
+        };
+        let z = self.graph_zoom.max(0.05);
+        let view_w = self.graph_view[2].max(1.0);
+        let view_h = self.graph_view[3].max(1.0);
+        let screen_x = x * z + self.graph_pan.0;
+        let screen_y = y * z + self.graph_pan.1;
+        let pad = 24.0;
+        let card_w = 248.0 * z;
+        let card_h = 92.0 * z;
+        let mut pan = self.graph_pan;
+        if screen_x < pad {
+            pan.0 += pad - screen_x;
+        } else if screen_x + card_w > view_w - pad {
+            pan.0 -= screen_x + card_w - (view_w - pad);
+        }
+        if screen_y < pad {
+            pan.1 += pad - screen_y;
+        } else if screen_y + card_h > view_h - pad {
+            pan.1 -= screen_y + card_h - (view_h - pad);
+        }
+        if pan != self.graph_pan {
+            self.graph_pan = pan;
+            self.graph_fit_for = self.board_view_key();
+        }
+    }
+
+    pub fn save_board_view(&mut self) {
+        let Some(id) = self.scenario.clone() else {
+            return;
+        };
+        self.board_views.insert(
+            id,
+            BoardView {
+                pan: self.graph_pan,
+                zoom: self.graph_zoom,
+                focus: self.focus.clone(),
+                section: self.section.index(),
+            },
+        );
+        self.status = "Board view saved.".into();
+    }
+
+    pub fn restore_board_view(&mut self) {
+        let Some(id) = self.scenario.clone() else {
+            return;
+        };
+        let Some(view) = self.board_views.get(&id).cloned() else {
+            self.status = "No saved board view.".into();
+            return;
+        };
+        self.graph_pan = view.pan;
+        self.graph_zoom = view.zoom;
+        self.set_section(view.section);
+        if view.focus.is_empty() {
+            self.show_map();
+        } else {
+            self.enter_place(&view.focus);
+        }
+        self.graph_fit_for = self.board_view_key();
+        self.status = "Board view restored.".into();
+    }
+
+    pub fn toggle_board_filter_locked(&mut self) {
+        self.board_filter_locked = !self.board_filter_locked;
+    }
+
+    pub fn graph_edge_locked(&self) -> bool {
+        let Some((from, to)) = &self.graph_edge else {
+            return false;
+        };
+        self.open_scenario()
+            .and_then(|scene| scene.places.iter().find(|place| place.id == *from))
+            .and_then(|place| place.doors.iter().find(|door| door.to == *to))
+            .is_some_and(|door| door.locked)
     }
 
     pub fn select_feature(&mut self, place: &str, id: &str) {
@@ -3928,6 +4595,9 @@ impl Studio {
     }
 
     pub fn connect(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
         if let Some(scene) = self.open_scenario_mut() {
             if let Some(place) = scene.places.iter_mut().find(|p| p.id == from) {
                 if !place.exits.iter().any(|exit| exit == to) {
@@ -3941,6 +4611,7 @@ impl Studio {
                 }
             }
         }
+        self.dirty = true;
         self.load_fields();
     }
 
@@ -3951,6 +4622,10 @@ impl Studio {
                 place.doors.retain(|door| door.to != to);
             }
         }
+        if self.graph_edge.as_ref().is_some_and(|(a, b)| a == from && b == to) {
+            self.graph_edge = None;
+        }
+        self.dirty = true;
         self.load_fields();
     }
 
@@ -5398,6 +6073,12 @@ impl Studio {
                     if scene.places.iter().any(|place| place.id == starting) {
                         scene.starting = starting;
                     }
+                    let ending = get("ending");
+                    if ending.is_empty()
+                        || scene.places.iter().any(|place| place.id == ending)
+                    {
+                        scene.ending = ending;
+                    }
                 }
             }
             Selection::Place(id) => {
@@ -5434,21 +6115,43 @@ impl Studio {
                     place.doors.retain(|door| place.exits.contains(&door.to));
                     for exit in place.exits.clone() {
                         let locked = get(&format!("door.{exit}.locked")) == "true";
-                        let opens_with = if locked {
-                            get(&format!("door.{exit}.opens"))
-                        } else {
-                            String::new()
-                        };
                         if locked {
-                            if let Some(door) = place.doors.iter_mut().find(|door| door.to == exit) {
-                                door.locked = true;
-                                door.opens_with = opens_with;
+                            let force_ability = get(&format!("door.{exit}.force.ability"));
+                            let force_cost_ability = {
+                                let cost = get(&format!("door.{exit}.force.cost_ability"));
+                                if cost.trim().is_empty() {
+                                    force_ability.clone()
+                                } else {
+                                    cost
+                                }
+                            };
+                            let door = Door {
+                                to: exit.clone(),
+                                locked: true,
+                                opens_with: get(&format!("door.{exit}.opens")),
+                                opens_with_feature: get(&format!("door.{exit}.feature")),
+                                requires_fact: get(&format!("door.{exit}.fact")),
+                                hint: get(&format!("door.{exit}.hint")),
+                                force: get(&format!("door.{exit}.force")) == "true",
+                                force_label: get(&format!("door.{exit}.force.label")),
+                                force_ability,
+                                force_tag: get(&format!("door.{exit}.force.tag")),
+                                force_dc: get(&format!("door.{exit}.force.dc")),
+                                force_partial: get(&format!("door.{exit}.force.partial")),
+                                force_cost_ability,
+                                force_cost: get(&format!("door.{exit}.force.cost")),
+                                force_fail: get(&format!("door.{exit}.force.fail")),
+                                force_partial_line: get(&format!("door.{exit}.force.partial_line")),
+                                force_success: get(&format!("door.{exit}.force.success")),
+                                force_partial_damage: get(&format!(
+                                    "door.{exit}.force.partial_damage"
+                                )),
+                                force_fail_damage: get(&format!("door.{exit}.force.fail_damage")),
+                            };
+                            if let Some(row) = place.doors.iter_mut().find(|door| door.to == exit) {
+                                *row = door;
                             } else {
-                                place.doors.push(Door {
-                                    to: exit,
-                                    locked: true,
-                                    opens_with,
-                                });
+                                place.doors.push(door);
                             }
                         } else {
                             place.doors.retain(|door| door.to != exit);
@@ -5609,6 +6312,12 @@ impl Studio {
                     if scene.places.iter().any(|place| place.id == starting) {
                         scene.starting = starting;
                     }
+                    let ending = get("ending");
+                    if ending.is_empty()
+                        || scene.places.iter().any(|place| place.id == ending)
+                    {
+                        scene.ending = ending;
+                    }
                 }
             }
             Selection::None | Selection::Entry { .. } | Selection::ScreenBlock { .. } => {
@@ -5734,6 +6443,7 @@ fn scene_pairs(pairs: &mut Vec<(String, String)>, scene: &Scenario) {
     pairs.push(("voice".into(), scene.voice.clone()));
     pairs.push(("art".into(), scene.art.clone()));
     pairs.push(("starting".into(), scene.starting.clone()));
+    pairs.push(("ending".into(), scene.ending.clone()));
 }
 
 fn place_pairs(pairs: &mut Vec<(String, String)>, place: &Place) {
@@ -5760,13 +6470,37 @@ fn place_pairs(pairs: &mut Vec<(String, String)>, place: &Place) {
     }
     for exit in &place.exits {
         let door = place.doors.iter().find(|door| door.to == *exit);
+        let empty = Door::default();
+        let door = door.unwrap_or(&empty);
+        pairs.push((format!("door.{exit}.locked"), bool_text(door.locked)));
+        pairs.push((format!("door.{exit}.opens"), door.opens_with.clone()));
+        pairs.push((format!("door.{exit}.feature"), door.opens_with_feature.clone()));
+        pairs.push((format!("door.{exit}.fact"), door.requires_fact.clone()));
+        pairs.push((format!("door.{exit}.hint"), door.hint.clone()));
+        pairs.push((format!("door.{exit}.force"), bool_text(door.force)));
+        pairs.push((format!("door.{exit}.force.label"), door.force_label.clone()));
+        pairs.push((format!("door.{exit}.force.ability"), door.force_ability.clone()));
+        pairs.push((format!("door.{exit}.force.tag"), door.force_tag.clone()));
+        pairs.push((format!("door.{exit}.force.dc"), door.force_dc.clone()));
+        pairs.push((format!("door.{exit}.force.partial"), door.force_partial.clone()));
         pairs.push((
-            format!("door.{exit}.locked"),
-            bool_text(door.is_some_and(|door| door.locked)),
+            format!("door.{exit}.force.cost_ability"),
+            door.force_cost_ability.clone(),
+        ));
+        pairs.push((format!("door.{exit}.force.cost"), door.force_cost.clone()));
+        pairs.push((format!("door.{exit}.force.fail"), door.force_fail.clone()));
+        pairs.push((
+            format!("door.{exit}.force.partial_line"),
+            door.force_partial_line.clone(),
+        ));
+        pairs.push((format!("door.{exit}.force.success"), door.force_success.clone()));
+        pairs.push((
+            format!("door.{exit}.force.partial_damage"),
+            door.force_partial_damage.clone(),
         ));
         pairs.push((
-            format!("door.{exit}.opens"),
-            door.map(|door| door.opens_with.clone()).unwrap_or_default(),
+            format!("door.{exit}.force.fail_damage"),
+            door.force_fail_damage.clone(),
         ));
     }
 }
@@ -5909,6 +6643,7 @@ fn vestry_lamp() -> Scenario {
         voice: String::new(),
         art: String::new(),
         starting: "vestry".into(),
+            ending: String::new(),
         places: vec![Place {
             id: "vestry".into(),
             name: "Vestry".into(),

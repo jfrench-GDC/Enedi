@@ -267,6 +267,7 @@ fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
         voice: field(map, "voice"),
         art: String::new(),
         starting,
+        ending: field(map, "ending_location"),
         places,
         people: people_of(map.get(Value::String("npcs".into()))),
         items: items_of(map.get(Value::String("items".into()))),
@@ -303,7 +304,7 @@ fn places_of(value: Option<&Value>) -> Vec<Place> {
                     _ => String::new(),
                 },
                 environment: json_text(map.get(Value::String("modifies".into()))),
-                doors: doors_of(map.get(Value::String("doors".into()))),
+                doors: doors_for_place(map),
             })
         })
         .collect()
@@ -677,10 +678,140 @@ fn doors_of(value: Option<&Value>) -> Vec<Door> {
                     to,
                     locked: flag(map, "locked"),
                     opens_with: field(map, "opens_with"),
+                    opens_with_feature: field(map, "opens_with_feature"),
+                    requires_fact: field(map, "requires_fact"),
+                    hint: field(map, "hint"),
+                    force: flag(map, "force"),
+                    force_label: field(map, "force_label"),
+                    force_ability: field(map, "force_ability"),
+                    force_tag: field(map, "force_tag"),
+                    force_dc: field(map, "force_dc"),
+                    force_partial: field(map, "force_partial"),
+                    force_cost_ability: field(map, "force_cost_ability"),
+                    force_cost: field(map, "force_cost"),
+                    force_fail: field(map, "force_fail"),
+                    force_partial_line: field(map, "force_partial_line"),
+                    force_success: field(map, "force_success"),
+                    force_partial_damage: field(map, "force_partial_damage"),
+                    force_fail_damage: field(map, "force_fail_damage"),
                 })
             }
         })
         .collect()
+}
+
+/// Prefer runtime `exit_locks` (what play enforces); fall back to Studio `doors:`.
+fn doors_for_place(map: &serde_yaml::Mapping) -> Vec<Door> {
+    let mut doors = doors_of(map.get(Value::String("doors".into())));
+    let Some(locks) = map
+        .get(Value::String("exit_locks".into()))
+        .and_then(Value::as_mapping)
+    else {
+        return doors;
+    };
+    for (key, value) in locks {
+        let to = scalar(key);
+        if to.is_empty() {
+            continue;
+        }
+        let Some(lock) = value.as_mapping() else {
+            continue;
+        };
+        let door = door_from_exit_lock(&to, lock);
+        if let Some(row) = doors.iter_mut().find(|door| door.to == to) {
+            *row = door;
+        } else {
+            doors.push(door);
+        }
+    }
+    doors
+}
+
+fn door_from_exit_lock(to: &str, lock: &serde_yaml::Mapping) -> Door {
+    let mut door = Door {
+        to: to.to_string(),
+        locked: true,
+        hint: field(lock, "hint"),
+        ..Door::default()
+    };
+    door.locked = true;
+    let mut take_branch = |branch: &serde_yaml::Mapping| {
+        let item = field(branch, "requires_item");
+        if !item.is_empty() {
+            door.opens_with = item;
+        }
+        let feature = field(branch, "requires_feature_open");
+        if !feature.is_empty() {
+            door.opens_with_feature = feature;
+        }
+        let fact = field(branch, "requires_fact");
+        if !fact.is_empty() {
+            door.requires_fact = fact;
+        }
+        if flag(branch, "requires_forced") {
+            door.force = true;
+        }
+    };
+    if let Some(Value::Sequence(rows)) = lock.get(Value::String("any".into())) {
+        for row in rows {
+            if let Some(branch) = row.as_mapping() {
+                take_branch(branch);
+            }
+        }
+    } else {
+        take_branch(lock);
+    }
+    if let Some(force) = lock
+        .get(Value::String("force".into()))
+        .and_then(Value::as_mapping)
+    {
+        door.force = true;
+        door.force_label = field(force, "label");
+        if let Some(check) = force
+            .get(Value::String("check".into()))
+            .and_then(Value::as_mapping)
+        {
+            door.force_ability = field(check, "ability");
+            door.force_tag = field(check, "tag");
+            door.force_dc = field(check, "dc");
+            door.force_partial = field(check, "partial");
+        }
+        if let Some(cost) = force
+            .get(Value::String("cost".into()))
+            .and_then(Value::as_mapping)
+        {
+            if let Some((key, value)) = cost.iter().next() {
+                door.force_cost_ability = scalar(key);
+                door.force_cost = scalar(value);
+            }
+        }
+        if let Some(prose) = force
+            .get(Value::String("prose".into()))
+            .and_then(Value::as_mapping)
+        {
+            door.force_fail = field(prose, "fail");
+            door.force_partial_line = field(prose, "partial");
+            let success = field(prose, "success");
+            door.force_success = if success.is_empty() {
+                field(prose, "open")
+            } else {
+                success
+            };
+        }
+        if let Some(effect) = force
+            .get(Value::String("partial_effect".into()))
+            .and_then(Value::as_mapping)
+        {
+            door.force_partial_damage = field(effect, "damage");
+        }
+        if let Some(effect) = force
+            .get(Value::String("fail_effect".into()))
+            .and_then(Value::as_mapping)
+        {
+            door.force_fail_damage = field(effect, "damage");
+        }
+    }
+    door
 }
 
 fn sheet_fields(map: &serde_yaml::Mapping) -> Vec<SheetField> {

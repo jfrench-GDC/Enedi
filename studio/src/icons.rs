@@ -169,3 +169,24 @@ pub static SCROLL: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M5.2 3.2h6.2c.9 0 1.6.6 1.6 1.4v6.4c0 .8-.7 1.4-1.6 1.4H5.6" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M5.2 3.2c-.9 0-1.6.5-1.6 1.2S4.3 5.6 5.2 5.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M5.2 10.4c-.9 0-1.6.5-1.6 1.2s.7 1.2 1.6 1.2H13" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M7 6.6h4M7 8.6h2.8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#,
 };
+
+/// Arched doorway — connections between places.
+pub static DOOR: Icon = Icon {
+    name: "dm-door",
+    view: 16.0,
+    body: r#"<path d="M4.2 14.2V5.4c0-1.6 1.4-3 3.8-3s3.8 1.4 3.8 3v8.8" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M4.2 14.2h7.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M8 5.2v9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><circle cx="10.4" cy="9.2" r=".7" fill="currentColor"/>"#,
+};
+
+/// Hourglass — place clocks and timed beats.
+pub static HOURGLASS: Icon = Icon {
+    name: "dm-hourglass",
+    view: 16.0,
+    body: r#"<path d="M4.2 2.4h7.6M4.2 13.6h7.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><path d="M5 2.4v1.4c0 1.6 1.2 2.6 3 3.4-1.8.8-3 1.8-3 3.4v1.4M11 2.4v1.4c0 1.6-1.2 2.6-3 3.4 1.8.8 3 1.8 3 3.4v1.4" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M6.4 11.4h3.2" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>"#,
+};
+
+/// Three outcome marks — fail / partial / open.
+pub static OUTCOMES: Icon = Icon {
+    name: "dm-outcomes",
+    view: 16.0,
+    body: r#"<path d="M3.2 11.6 5.6 4.8 8 11.6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M7.2 11.6 9.6 4.8 12 11.6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.4 8.8h7.2" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><circle cx="5.6" cy="13.2" r=".75" fill="currentColor"/><circle cx="8" cy="13.2" r=".75" fill="currentColor"/><circle cx="10.4" cy="13.2" r=".75" fill="currentColor"/>"#,
+};

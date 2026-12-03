@@ -120,6 +120,95 @@ def _sounds(row, before, after, fields):
         row.pop("sounds", None)
 
 
+def _lock_from_door(door):
+    """Runtime exit_locks entry for one Studio door (item / force / puzzle OR).
+
+    Item+fact alone stay legacy AND (both required). Force or a puzzle feature
+    opens OR mode: key, puzzle, force, and fact each become an ``any`` branch.
+    """
+    if not door.get("locked"):
+        return None
+    hint = str(door.get("hint") or "").strip() or "that way is barred"
+    item = str(door.get("opens_with") or "").strip()
+    feature = str(door.get("opens_with_feature") or "").strip()
+    fact = str(door.get("requires_fact") or "").strip()
+    force_body = None
+    if door.get("force"):
+        ability = str(door.get("force_ability") or door.get("force_cost_ability") or "").strip()
+        cost_ability = str(door.get("force_cost_ability") or ability).strip()
+        check = {}
+        if ability:
+            check["ability"] = ability
+        tag = str(door.get("force_tag") or "").strip()
+        if tag:
+            check["tag"] = tag
+        for key, src in (("dc", "force_dc"), ("partial", "force_partial")):
+            raw = door.get(src)
+            if raw in ("", None):
+                continue
+            check[key] = int(raw)
+        force_body = {}
+        if check:
+            force_body["check"] = check
+        cost_raw = door.get("force_cost")
+        if cost_ability and cost_raw not in ("", None):
+            force_body["cost"] = {cost_ability: int(cost_raw)}
+        label = str(door.get("force_label") or "").strip()
+        if label:
+            force_body["label"] = label
+        prose = {}
+        for dst, src in (("fail", "force_fail"), ("partial", "force_partial_line"),
+                         ("success", "force_success")):
+            text = str(door.get(src) or "").strip()
+            if text:
+                prose[dst] = text
+        if prose:
+            force_body["prose"] = prose
+        for effect_key, src in (("partial_effect", "force_partial_damage"),
+                                ("fail_effect", "force_fail_damage")):
+            raw = door.get(src)
+            if raw in ("", None):
+                continue
+            force_body[effect_key] = {"damage": int(raw)}
+    lock = {"hint": hint}
+    if force_body:
+        lock["force"] = force_body
+    use_any = bool(force_body) or bool(feature)
+    if use_any:
+        branches = []
+        if item:
+            branches.append({"requires_item": item})
+        if feature:
+            branches.append({"requires_feature_open": feature})
+        if fact:
+            branches.append({"requires_fact": fact})
+        if force_body:
+            branches.append({"requires_forced": True})
+        if branches:
+            lock["any"] = branches
+    else:
+        if item:
+            lock["requires_item"] = item
+        if fact:
+            lock["requires_fact"] = fact
+    return lock
+
+
+def _sync_exit_locks(row, doors, exits):
+    """Rewrite play locks from Studio doors. Unlocked exits drop their lock."""
+    authored = {str(d.get("to") or ""): d for d in doors if d.get("locked") and d.get("to")}
+    next_locks = {}
+    for dest, door in authored.items():
+        built = _lock_from_door(door)
+        if built:
+            next_locks[dest] = built
+    if next_locks:
+        row["exit_locks"] = next_locks
+    else:
+        row.pop("exit_locks", None)
+    _ = exits  # exits define the graph; locks only exist for locked doors
+
+
 def _place(row, before, after):
     special = {"features", "clock", "layers", "doors", "ambience_triggers", "exits"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
@@ -150,9 +239,28 @@ def _place(row, before, after):
         row["features"] = _rows(row.get("features"), before.get("features", []), after["features"], _feature)
     if before.get("doors", []) != after["doors"]:
         def door(existing, old, edit):
-            _fields(existing, old, edit, _spec("to", "locked", opens_with=("opens_with", None)))
+            _fields(existing, old, edit, _spec(
+                "to", "locked", "force",
+                opens_with=("opens_with", None),
+                opens_with_feature=("opens_with_feature", None),
+                requires_fact=("requires_fact", None),
+                hint=("hint", None),
+                force_label=("force_label", None),
+                force_ability=("force_ability", None),
+                force_tag=("force_tag", None),
+                force_dc=("force_dc", None),
+                force_partial=("force_partial", None),
+                force_cost_ability=("force_cost_ability", None),
+                force_cost=("force_cost", None),
+                force_fail=("force_fail", None),
+                force_partial_line=("force_partial_line", None),
+                force_success=("force_success", None),
+                force_partial_damage=("force_partial_damage", None),
+                force_fail_damage=("force_fail_damage", None),
+            ))
             return existing
         row["doors"] = _rows(row.get("doors"), before.get("doors", []), after["doors"], door, "to")
+        _sync_exit_locks(row, after["doors"], after.get("exits") or [])
     if before.get("clock", []) != after["clock"]:
         row["clock"] = _sequence(row.get("clock"), before.get("clock", []), after["clock"],
                                  _plain(_spec("text", "encounter", verb=("do", None),
@@ -286,7 +394,8 @@ def board_changes(current, before, after):
     skip = sections.keys() | session | {"aims"}
     _fields(posted, {k: v for k, v in before.items() if k not in skip},
             {k: v for k, v in after.items() if k not in skip},
-            _spec("title", "description", "setup", "voice", "ruleset", starting=("starting_location", None)))
+            _spec("title", "description", "setup", "voice", "ruleset",
+                  starting=("starting_location", None), ending=("ending_location", None)))
     for field, label in (("title", "a title"), ("starting", "a starting location"), ("ruleset", "a ruleset")):
         if before[field] != after[field] and not after[field].strip():
             raise ValueError(f"Choose {label} before saving.")

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from dmcore.author import RevisionConflict, document_revision, read_document, save_document
-from dmcore.studio_author import apply_board, board_changes
+from dmcore.studio_author import _lock_from_door, apply_board, board_changes
 
 from ._util import copy_scenario
 
@@ -87,3 +87,105 @@ def test_board_removal_and_order_preserve_unprojected_rows_and_fields():
         {"name": "Renamed Second", "requires_fact": "second-fact"},
         {"name": "First", "requires_fact": "first-fact"},
     ]
+
+
+def test_lock_from_door_item_and_fact_stay_and():
+    lock = _lock_from_door({
+        "locked": True,
+        "opens_with": "booth-key",
+        "requires_fact": "knows-code",
+        "hint": "Need the key and the code.",
+    })
+    assert lock == {
+        "hint": "Need the key and the code.",
+        "requires_item": "booth-key",
+        "requires_fact": "knows-code",
+    }
+    assert "any" not in lock
+
+
+def test_lock_from_door_kiosk_key_or_force():
+    lock = _lock_from_door({
+        "locked": True,
+        "opens_with": "kiosk-door-key",
+        "hint": "The kiosk door is locked. Shoulder it (Brawn 2) or find the booth key.",
+        "force": True,
+        "force_label": "Shoulder the kiosk door",
+        "force_ability": "Brawn",
+        "force_tag": "smash",
+        "force_dc": "12",
+        "force_partial": "2",
+        "force_cost_ability": "Brawn",
+        "force_cost": "2",
+        "force_fail": "You bounce off the kiosk door. The frame holds — your shoulder does not.",
+        "force_partial_line": "You crash through the kiosk door — splinters and a hard jar of pain.",
+        "force_success": "The kiosk door splinters inward. You step into the dark.",
+        "force_partial_damage": "1",
+        "force_fail_damage": "1",
+    })
+    assert lock["any"] == [
+        {"requires_item": "kiosk-door-key"},
+        {"requires_forced": True},
+    ]
+    assert lock["force"]["check"] == {"ability": "Brawn", "tag": "smash", "dc": 12, "partial": 2}
+    assert lock["force"]["cost"] == {"Brawn": 2}
+    assert lock["force"]["partial_effect"] == {"damage": 1}
+    assert lock["force"]["fail_effect"] == {"damage": 1}
+    assert lock["force"]["label"] == "Shoulder the kiosk door"
+
+
+def test_board_doors_rewrite_exit_locks():
+    current = {
+        "locations": [{
+            "id": "causeway",
+            "name": "Causeway",
+            "exits": ["the-kiosk"],
+            "exit_locks": {"the-kiosk": {"hint": "old", "requires_item": "stale"}},
+        }],
+    }
+    place = {
+        "id": "causeway", "name": "Causeway", "description": "",
+        "features": [], "clock": [], "layers": [], "ambience_triggers": [],
+        "exits": ["the-kiosk"],
+        "doors": [],
+    }
+    before = {
+        "title": "Test", "starting": "causeway", "ruleset": "dicebound",
+        "description": "", "setup": "", "voice": "",
+        "places": [place], "people": [], "items": [], "facts": [],
+        "threats": [], "sheets": [], "aims": [],
+    }
+    after = deepcopy(before)
+    after["places"] = [{
+        **place,
+        "doors": [{
+            "to": "the-kiosk",
+            "locked": True,
+            "opens_with": "kiosk-door-key",
+            "opens_with_feature": "",
+            "requires_fact": "",
+            "hint": "Barred.",
+            "force": True,
+            "force_label": "Shoulder",
+            "force_ability": "Brawn",
+            "force_tag": "",
+            "force_dc": "12",
+            "force_partial": "",
+            "force_cost_ability": "Brawn",
+            "force_cost": "2",
+            "force_fail": "",
+            "force_partial_line": "",
+            "force_success": "",
+            "force_partial_damage": "1",
+            "force_fail_damage": "1",
+        }],
+    }]
+    changed = board_changes(current, before, after)
+    lock = changed["locations"][0]["exit_locks"]["the-kiosk"]
+    assert lock["hint"] == "Barred."
+    assert lock["any"] == [{"requires_item": "kiosk-door-key"}, {"requires_forced": True}]
+    assert lock["force"]["cost"] == {"Brawn": 2}
+    unlocked = deepcopy(after)
+    unlocked["places"][0]["doors"] = []
+    cleared = board_changes(changed, after, unlocked)
+    assert "exit_locks" not in cleared["locations"][0]

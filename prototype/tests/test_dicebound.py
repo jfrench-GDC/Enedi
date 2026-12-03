@@ -12,7 +12,8 @@ import unittest
 
 from dmcore.dice import (Die, face_points, normalise_face, FACE_CAP,
                          FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
-                         QUILP_SEED_POINTS, attribute_points, POINT_BUDGET)
+                         QUILP_SEED_POINTS, attribute_points, POINT_BUDGET,
+                         conform_dice, validate_character_dice, dice_shape)
 from dmcore.gate import Gate, modifier_for
 from dmcore.engine import (Engine, EngineError, ActorDownError, ItemNotFoundError,
                           AbilityNotFoundError, UnaffordableError, PendingAttackError,
@@ -87,6 +88,31 @@ class TestDie(unittest.TestCase):
         totals = attribute_points(member_dice(sc.party[0]))
         self.assertEqual(sum(totals.values()), POINT_BUDGET)
 
+    def test_rules_profile_sets_die_count_and_sides(self):
+        rules = {
+            "die_count": 4, "die_sides": 4, "face_cap": 3, "point_budget": 10,
+            "attributes": ["Brawn", "Finesse", "Vision", "Insight"],
+        }
+        self.assertEqual(dice_shape(rules), (4, 4, 3, 10))
+        shaped = conform_dice([
+            {"id": "iron", "faces": [{"Brawn": 3}] * 6},
+            {"id": "glass", "faces": ["blank"] * 6},
+        ], rules)
+        self.assertEqual([d["id"] for d in shaped], ["iron", "glass", "bone", "ash"])
+        self.assertEqual([len(d["faces"]) for d in shaped], [4, 4, 4, 4])
+        forge = [
+            {"id": "iron", "faces": [{"Brawn": 3}, {"Brawn": 2}, {"Finesse": 1}, {}]},
+            {"id": "glass", "faces": [{"Vision": 1}, {"Insight": 1}, {}, {}]},
+            {"id": "bone", "faces": [{"Finesse": 1}, {}, {}, {}]},
+            {"id": "ash", "faces": [{"Brawn": 1}, {}, {}, {}]},
+        ]
+        self.assertEqual(validate_character_dice(forge, rules), [])
+        self.assertTrue(validate_character_dice(
+            [{"id": "iron", "faces": [{"Brawn": 3}] * 6},
+             {"id": "glass", "faces": ["blank"] * 6}],
+            rules,
+        ))
+
 
 # --------------------------------------------------------------------------- #
 # Rolling a round into a pool
@@ -95,9 +121,14 @@ class TestRollRound(BaseTest):
     def test_round_builds_pool_from_faces(self):
         _, eng, _ = dock()
         # iron lands on face[0] = {Brawn:3}; glass on face[0] = {Finesse:1}
-        eng.roller = FakeRoller(faces=[1, 1])
+        # Extra dice from a taller die_count pad blanks and need a roll each.
+        n = len(eng.campaign.entities["pc"].data.get("dice") or [])
+        eng.roller = FakeRoller(faces=[1] * max(2, n))
         pool = eng.roll_round("pc")
         self.assertEqual(pool, {"Brawn": 3, "Finesse": 1})
+        self.assertEqual(len(eng.campaign.entities["pc"].data["dice"]), n)
+        for die in eng.campaign.entities["pc"].data["dice"]:
+            self.assertEqual(len(die["faces"]), len(eng.campaign.entities["pc"].data["dice"][0]["faces"]))
 
     def test_faces_are_stable_between_rounds(self):
         _, eng, _ = dock()
@@ -1332,6 +1363,50 @@ class TestCaseEnding(BaseTest):
         give(eng, "chapel-gate-key")
         go(eng, "minster-abbey")
         self.assertEqual(eng.campaign.current_location, "minster-abbey")
+
+    def test_kiosk_door_needs_key_or_force(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway")
+        with self.assertRaises(EngineError) as ctx:
+            eng.set_location("the-kiosk")
+        self.assertIn("kiosk", str(ctx.exception).lower())
+        give(eng, "kiosk-door-key")
+        go(eng, "the-kiosk")
+        self.assertEqual(eng.campaign.current_location, "the-kiosk")
+
+    def test_kiosk_door_force_partial_opens_and_hurts(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway")
+        pc = eng._resolve("pc")
+        before = pc.hp
+        pc.data["pool"] = {"Brawn": 2}
+        # Brawn proficiency is 2; natural 8 → total 10 vs DC 12 (partial band 10–11).
+        eng.roller = FakeRoller(faces=[8])
+        r = eng.force_exit("pc", "the-kiosk")
+        self.assertTrue(r.get("opened"))
+        self.assertEqual(r.get("result"), "partial")
+        self.assertEqual(eng.campaign.current_location, "the-kiosk")
+        self.assertEqual(pc.hp, before - 1)
+        forced = (pc.data.get("scenes") or {}).get("the-causeway", {}).get("forced_exits") or []
+        self.assertIn("the-kiosk", forced)
+        # Coming back, the forced breach still clears the lock.
+        go(eng, "the-causeway", "the-kiosk")
+        self.assertEqual(eng.campaign.current_location, "the-kiosk")
+
+    def test_kiosk_door_force_fail_keeps_lock(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway")
+        pc = eng._resolve("pc")
+        before = pc.hp
+        pc.data["pool"] = {"Brawn": 2}
+        eng.roller = FakeRoller(faces=[5])
+        r = eng.force_exit("pc", "the-kiosk")
+        self.assertFalse(r.get("opened"))
+        self.assertEqual(r.get("result"), "fail")
+        self.assertEqual(eng.campaign.current_location, "the-causeway")
+        self.assertEqual(pc.hp, before - 1)
+        with self.assertRaises(EngineError):
+            eng.set_location("the-kiosk")
 
     def test_boat_escape_needs_the_skiffman_overboard(self):
         _, eng, _ = dock()
