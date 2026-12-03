@@ -1497,7 +1497,22 @@ mod placement_tests {
             "pc": {"name": "Mara"},
             "authored": {
                 "resources": [{"id": "spark", "label": "Spark", "current": 3, "maximum": 5}],
-                "actions": [{"id": "focus", "label": "Focus", "target": "self"}]
+                "tracks": [
+                    {"id": "resolve", "label": "Resolve", "kind": "track", "current": 2, "maximum": 3},
+                    {"id": "alarm", "label": "Alarm", "kind": "clock", "current": 4, "maximum": 4, "filled": true}
+                ],
+                "icons": ["scroll", "elder_sign"],
+                "hand": [{"id": "notes", "label": "Notes", "icons": {"scroll": 2}, "plays": ["interpret"]}],
+                "actions": [
+                    {"id": "focus", "label": "Focus", "target": "self",
+                     "roll": {"sides": 6, "outcomes": [
+                        {"id": "setback", "label": "Setback", "min": 1, "max": 5},
+                        {"id": "clear", "label": "Clear", "min": 6, "max": 6}
+                     ]}},
+                    {"id": "interpret", "label": "Interpret", "target": "actor",
+                     "card": "notes", "icon": "scroll", "icon_cost": 1,
+                     "targets": [{"id": "foe", "name": "Guard", "kind": "enemy"}]}
+                ]
             }
         })
     }
@@ -1507,9 +1522,13 @@ mod placement_tests {
         let mut rt = desk(sample());
         assert!(rt.find("block-character_name").unwrap().1 < rt.find("block-authored_actions").unwrap().1);
         assert!(rt.find("authored-send-focus-").is_some());
+        assert!(rt.find("authored-icons").is_some());
+        assert!(rt.find("authored-card-notes").is_some());
+        assert!(rt.find("authored-send-interpret-foe").is_some());
         assert!(rt.find("block-advance").is_none());
         assert!(rt.find("block-readouts").is_none());
         assert!(rt.find("block-authored_resources").is_none());
+        assert!(rt.find("authored-track-alarm").is_none());
         assert!(rt.find("block-portrait").is_none());
 
         rt.state.desk_tab = "you".into();
@@ -1534,6 +1553,8 @@ mod placement_tests {
         for id in ids {
             assert!(rt.find(&format!("block-{id}")).is_some(), "missing {id}");
         }
+        assert!(rt.find("authored-track-resolve").unwrap().1 < rt.find("authored-track-alarm").unwrap().1);
+        assert!(rt.find("authored-card-notes").is_some());
     }
 
     #[test]
@@ -1543,13 +1564,25 @@ mod placement_tests {
         let mut rt = desk(gm);
         assert!(rt.find("block-character_name").is_none());
         assert!(rt.find("block-authored_actions").is_none());
+        assert!(rt.find("authored-track-alarm").is_none());
+        assert!(rt.find("authored-card-notes").is_none());
         rt.state.desk_face = DeskFace::Gm;
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("block-advance").is_some());
         assert!(rt.find("block-character_name").is_some());
         assert!(rt.find("block-authored_resources").is_some());
+        assert!(rt.find("authored-track-alarm").is_some());
         assert!(rt.find("block-authored_actions").is_none());
+        assert!(rt.find("authored-card-notes").is_none());
+    }
+
+    #[test]
+    fn authored_roll_faces_follow_the_published_bands() {
+        let state = sample();
+        let focus = state.pointer("/authored/actions/0").unwrap();
+        assert_eq!(authored_roll(focus).as_deref(), Some("d6 · 1–5 Setback · 6 Clear"));
+        assert_eq!(authored_roll(state.pointer("/authored/actions/1").unwrap()), None);
     }
 
     #[test]
@@ -1717,6 +1750,24 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
             k, &label, int_of(&resource, "current"), int_of(&resource, "maximum"), "#e0a33a",
         ).key(format!("authored-resource-{}", string(&resource, "id"))));
     }
+    let tracks = array(authored, "tracks");
+    if !tracks.is_empty() {
+        column = column.child(shell::kicker(k, "Tracks & clocks"));
+        for track in tracks {
+            let id = string(&track, "id");
+            let label = authored_label(&track, "label");
+            let clock = string(&track, "kind") == "clock";
+            let (kind, color) = if clock {
+                (if truth(&track, "filled") { "Clock · Filled" } else { "Clock" }, "#65a9c5")
+            } else {
+                ("Track", "#e0a33a")
+            };
+            column = column.child(col().w_full().gap(4.0)
+                .key(format!("authored-track-{id}"))
+                .child(shell::prose(k, kind))
+                .child(meter(k, &label, int_of(&track, "current"), int_of(&track, "maximum"), color)));
+        }
+    }
     column
 }
 
@@ -1738,30 +1789,104 @@ fn authored_request(action: &str, target: Option<&str>) -> Value {
     }
 }
 
+fn icon_label(id: &str) -> &str {
+    match id {
+        "skull" => "Skull",
+        "elder_sign" => "Elder Sign",
+        "tentacle" => "Tentacle",
+        "scroll" => "Scroll",
+        _ => id,
+    }
+}
+
+fn authored_named(rows: &[Value], id: &str) -> String {
+    rows.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+        .map_or_else(|| id.to_string(), |row| authored_label(row, "label"))
+}
+
+fn authored_roll(action: &Value) -> Option<String> {
+    let roll = action.get("roll")?;
+    let bands: Vec<_> = array(roll, "outcomes").iter().map(|band| {
+        let min = int_of(band, "min");
+        let max = int_of(band, "max");
+        let faces = if min == max { min.to_string() } else { format!("{min}–{max}") };
+        format!("{faces} {}", authored_label(band, "label"))
+    }).collect();
+    (!bands.is_empty()).then(|| format!("d{} · {}", int_of(roll, "sides"), bands.join(" · ")))
+}
+
 fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
-    let mut column = col().w_full().gap(8.0).key("authored-actions")
-        .child(shell::kicker(k, "Actions"));
+    let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
     let resources = array(authored, "resources");
-    for action in array(authored, "actions") {
-        let id = string(&action, "id");
+    let actions = array(authored, "actions");
+    let icons = array_strings(authored.get("icons"));
+    let hand = array(authored, "hand");
+    if !icons.is_empty() {
+        let legend = icons.iter().map(|icon| icon_label(icon)).collect::<Vec<_>>().join(" · ");
+        column = column.child(col().w_full().gap(4.0).key("authored-icons")
+            .child(shell::kicker(k, "Icons"))
+            .child(shell::prose(k, &legend)));
+    }
+    if authored.get("hand").is_some_and(Value::is_array) {
+        let mut cards = col().w_full().gap(4.0).key("authored-hand")
+            .child(shell::kicker(k, "Hand"));
+        if hand.is_empty() {
+            cards = cards.child(shell::prose(k, "No cards in hand."));
+        }
+        for card in &hand {
+            let counts = icons.iter().filter_map(|icon| {
+                let count = card.get("icons")?.get(icon.as_str())?.as_i64()?;
+                Some(format!("{count} {}", icon_label(icon)))
+            }).collect::<Vec<_>>();
+            let plays = array_strings(card.get("plays")).iter()
+                .map(|id| authored_named(&actions, id)).collect::<Vec<_>>();
+            let mut item = col().w_full().gap(4.0)
+                .key(format!("authored-card-{}", string(card, "id")))
+                .child(shell::kicker(k, &authored_label(card, "label")));
+            if !counts.is_empty() {
+                item = item.child(shell::prose(k, &counts.join(" · ")));
+            }
+            if !plays.is_empty() {
+                item = item.child(shell::prose(k, &format!("Plays: {}", plays.join(" · "))));
+            }
+            cards = cards.child(item);
+        }
+        column = column.child(cards);
+    }
+    column = column.child(shell::kicker(k, "Actions"));
+    for action in &actions {
+        let id = string(action, "id");
         if id.is_empty() {
             continue;
         }
-        let label = authored_label(&action, "label");
-        let reason = string(&action, "blocked");
+        let label = authored_label(action, "label");
+        let targeted = action.get("target").and_then(Value::as_str) == Some("actor");
+        let targets = if targeted { array(action, "targets") } else { Vec::new() };
+        let mut reason = string(action, "blocked");
+        if targeted && reason.is_empty() && targets.iter().all(|target| string(target, "id").is_empty()) {
+            reason = "No available target".into();
+        }
         let disabled = pending || !reason.is_empty();
         let mut card = col().w_full().gap(4.0)
             .key(format!("authored-action-{id}"))
             .child(shell::kicker(k, &label))
-            .child(shell::prose(k, &authored_cost(&action, &resources)));
+            .child(shell::prose(k, &authored_cost(action, &resources)));
+        if let Some(card_id) = action.get("card").and_then(Value::as_str) {
+            let icon = string(action, "icon");
+            card = card.child(shell::prose(k, &format!("Card: {} · {} {}",
+                authored_named(&hand, card_id), int_of(action, "icon_cost"), icon_label(&icon))));
+        }
+        if let Some(roll) = authored_roll(action) {
+            card = card.child(shell::prose(k, &roll));
+        }
         if !reason.is_empty() {
             card = card.child(shell::prose(k, &reason));
         }
         match action.get("target").and_then(Value::as_str) {
             Some("self") => card = card.child(authored_button(k, label, &id, None, disabled, preview)),
             Some("actor") => {
-                for target in array(&action, "targets") {
+                for target in targets {
                     let target_id = string(&target, "id");
                     if !target_id.is_empty() {
                         let name = authored_label(&target, "name");

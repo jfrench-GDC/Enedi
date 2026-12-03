@@ -1,9 +1,14 @@
-//! Editor for the version-one pool, spend, and roll host.
+//! Typed editor for the version-one rules host and its extensions.
+
+use std::collections::BTreeMap;
 
 use rune::{El, TextEdit, col, row};
 use rune_kit::{Button, ButtonVariant, Field, Kit, NumberField, NumberFieldState, TextInput};
 
-use crate::model::{Book, DraftEffect, DraftRoll, EngineDraft, Studio};
+use crate::model::{
+    Book, DraftEffect, DraftQuorum, DraftRoll, EngineDraft, EngineSpec, KernelSpec, Studio,
+    number_edit,
+};
 use crate::shell;
 
 pub(super) fn runtime_label(book: &Book) -> &'static str {
@@ -30,6 +35,9 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         .child(shell::stack_title(k, "Engine"))
         .child(shell::kicker(k, runtime_label(book)));
     let Some(draft) = s.engine_draft() else {
+        let pool = s.can_start_engine();
+        let cards = s.can_start_engine_named(KernelSpec::CARD_TEMPLATE);
+        let quorum = s.can_start_engine_named(EngineSpec::QUORUM);
         let explanation = if book.built_in {
             "This ruleset uses a built-in engine. Its engine cannot be replaced here. Its existing screen settings are in Screens."
         } else if book.runtime_status == "invalid" {
@@ -38,29 +46,57 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             "This saved engine version or host cannot be edited in this version of Studio."
         } else if !s.families.iter().any(|family| family.id == book.family) {
             "This is a reference book. Create a ruleset with a supported family to configure an engine."
-        } else if s.can_start_engine() {
-            "This ruleset has no configured engine. Start with two resource pools and sample actions, then change them to fit your rules."
+        } else if pool || cards || quorum {
+            "This ruleset has no configured engine. Choose a starter, then change it to fit your rules."
         } else {
             "No compatible engine starter is available from the rules catalog."
         };
-        let page = page.child(shell::prose(k, explanation));
-        return shell::scrolling(if s.can_start_engine() {
-            page.child(button(
+        let mut starters = buttons();
+        if pool {
+            starters = starters.child(button(
                 k,
                 "Use pool, spend, and roll starter",
                 "engine-start",
                 true,
                 false,
                 |s| s.start_engine(),
-            ))
-        } else {
-            page
-        });
+            ));
+        }
+        if cards {
+            starters = starters.child(button(
+                k,
+                "Use card struggle starter",
+                "engine-start-cards",
+                false,
+                false,
+                |s| s.start_engine_named(KernelSpec::CARD_TEMPLATE),
+            ));
+        }
+        if quorum {
+            starters = starters.child(button(
+                k,
+                "Use Quorum protocol starter",
+                "engine-start-quorum",
+                false,
+                false,
+                |s| s.start_engine_named(EngineSpec::QUORUM),
+            ));
+        }
+        return shell::scrolling(page.child(shell::prose(k, explanation)).child(starters));
     };
 
     let dirty = draft.dirty();
     let mut page = page
-        .child(shell::prose(k, "Pool, spend, and roll · version 1"))
+        .child(shell::prose(
+            k,
+            if draft.quorum.is_some() {
+                "Quorum protocol · version 1"
+            } else if draft.struggle.is_some() {
+                "Pool, spend, roll, and card struggle · version 1"
+            } else {
+                "Pool, spend, and roll · version 1"
+            },
+        ))
         .child(
             buttons()
                 .child(button(k, "Save engine", "engine-save", true, !dirty, |s| {
@@ -91,6 +127,15 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     }
     if !draft.note.is_empty() {
         page = page.child(shell::prose(k, &draft.note).key("engine-note"));
+    }
+    if let Some(quorum) = &draft.quorum {
+        if book.family != "quorum" {
+            page = page.child(shell::prose(
+                k,
+                "Saving this starter changes the ruleset to the Quorum family and enables its protocol screens.",
+            ));
+        }
+        return shell::scrolling(page.child(quorum_editor(s, k, draft, quorum)));
     }
 
     let mut choices = buttons();
@@ -159,6 +204,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 k,
                 index,
                 draft.resources.len(),
+                draft.struggle.is_none() && draft.resources.len() <= 1,
                 move |s, next| {
                     let draft = s.engine_edit();
                     draft.resources.swap(index, next);
@@ -168,28 +214,43 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             ));
         page = page.child(panel);
     }
-    shell::scrolling(page.child(button(
+    page = page.child(button(
         k,
         "Add resource",
         "engine-add-resource",
         false,
         draft.resources.len() >= 32,
         |s| s.engine_edit().add_resource(),
-    )))
+    ));
+    shell::scrolling(
+        page.child(track_editor(s, k, draft))
+            .child(struggle_editor(s, k, draft)),
+    )
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
+    if let Some(draft) = s.engine_draft() {
+        if let Some(quorum) = &draft.quorum {
+            return quorum_inspector(k, draft, quorum);
+        }
+    }
     let mut panel = col().key("engine-inspector").w_full().padding(16.0).gap(10.0)
         .child(shell::stack_title(k, "Sample preview"))
         .child(shell::prose(k, "Preview uses the unsaved draft and two sample actors. It never writes to a ruleset or campaign."));
     if let Some(draft) = s.engine_draft() {
         if let Some(preview) = &draft.preview {
-            let result = match preview.roll {
-                Some(face) => format!(
+            let result = match (preview.roll, &preview.outcome) {
+                (Some(face), Some(outcome)) => format!("Rolled {face} · {}", outcome.label),
+                (None, Some(outcome)) => format!("Card struggle · {}", outcome.label),
+                (Some(face), None) => format!(
                     "Rolled {face} · {}",
-                    if preview.hit { "Hit" } else { "Miss" }
+                    if preview.hit == Some(true) {
+                        "Hit"
+                    } else {
+                        "Miss"
+                    },
                 ),
-                None => "No roll · automatic hit".into(),
+                (None, None) => "No roll · automatic hit".into(),
             };
             let target = if preview.target == "player" {
                 "acting player"
@@ -199,32 +260,71 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
             panel = panel
                 .child(shell::kicker(k, &result))
                 .child(shell::prose(k, &format!("Target: {target}")));
+            if let Some(contest) = &preview.struggle {
+                let card = draft
+                    .struggle
+                    .as_ref()
+                    .and_then(|struggle| struggle.cards.iter().find(|card| card.id == contest.card))
+                    .map_or(contest.card.as_str(), |card| label(&card.label, &card.id));
+                panel = panel.child(shell::prose(
+                    k,
+                    &format!(
+                        "{card} · {} · committed {} · strength {} vs opposition {}",
+                        icon_label(&contest.icon),
+                        contest.icon_cost,
+                        contest.strength,
+                        contest.opposition,
+                    ),
+                ));
+            }
             for (id, name) in [
                 ("player", "Acting player"),
                 ("sample_target", "Sample target"),
             ] {
                 panel = panel.child(shell::kicker(k, name));
-                for resource in &draft.resources {
-                    let amount = |balances: &std::collections::BTreeMap<
-                        String,
-                        std::collections::BTreeMap<String, i64>,
-                    >| {
-                        balances
-                            .get(id)
-                            .and_then(|row| row.get(&resource.id))
-                            .copied()
-                    };
-                    if let (Some(before), Some(after)) =
-                        (amount(&preview.before), amount(&preview.balances))
-                    {
+                let pools = draft
+                    .resources
+                    .iter()
+                    .map(|limit| (limit, &preview.before, &preview.balances));
+                let tracks = draft
+                    .tracks
+                    .iter()
+                    .map(|track| (&track.limit, &preview.before_tracks, &preview.tracks));
+                for (limit, before, after) in pools.chain(tracks) {
+                    if let (Some(before), Some(after)) = (
+                        before.get(id).and_then(|row| row.get(&limit.id)),
+                        after.get(id).and_then(|row| row.get(&limit.id)),
+                    ) {
                         panel = panel.child(shell::prose(
                             k,
-                            &format!(
-                                "{}: {before} → {after}",
-                                label(&resource.label, &resource.id)
-                            ),
+                            &format!("{}: {before} → {after}", label(&limit.label, &limit.id)),
                         ));
                     }
+                }
+                if let (Some(before), Some(after), Some(struggle)) = (
+                    preview.before_hands.get(id),
+                    preview.hands.get(id),
+                    &draft.struggle,
+                ) {
+                    let names = |hand: &[String]| {
+                        if hand.is_empty() {
+                            return "empty".to_owned();
+                        }
+                        hand.iter()
+                            .map(|id| {
+                                struggle
+                                    .cards
+                                    .iter()
+                                    .find(|card| card.id == *id)
+                                    .map_or(id.as_str(), |card| label(&card.label, &card.id))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    panel = panel.child(shell::prose(
+                        k,
+                        &format!("Hand: {} → {}", names(before), names(after)),
+                    ));
                 }
             }
         } else if !draft.note.is_empty() {
@@ -234,8 +334,179 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
     shell::scrolling(panel)
 }
 
+fn quorum_edit(s: &mut Studio) -> &mut DraftQuorum {
+    s.engine_edit().quorum.as_mut().unwrap()
+}
+
+fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum) -> El {
+    // NumberField uses f64 bounds; every displayed integer in this range is exact.
+    const MAX: i64 = (1 << 53) - 1;
+    let vocabulary = &s.kernel_catalog.protocols[EngineSpec::QUORUM];
+    let mut choices = buttons();
+    for (index, r#move) in quorum.moves.iter().enumerate() {
+        let id = r#move.id.clone();
+        choices = choices.child(button(
+            k,
+            &format!("{}. {}", index + 1, quorum_label(&id)),
+            format!("quorum-choose-{id}"),
+            draft.action == id,
+            false,
+            move |s| s.engine_edit().select(&id),
+        ));
+    }
+    let mut group = col()
+        .w_full()
+        .gap(12.0)
+        .child(shell::kicker(k, "Move priority"))
+        .child(shell::prose(k, "When several moves are submitted together, Quorum resolves them in this order. All seven moves are required."))
+        .child(choices);
+    if let Some(index) = quorum.moves.iter().position(|row| row.id == draft.action) {
+        let entry = &quorum.moves[index];
+        let mut editor = panel(k)
+            .key(format!("quorum-move-{}", entry.id))
+            .child(shell::kicker(k, quorum_label(&entry.id)))
+            .child(move_order(k, index, quorum.moves.len(), move |s, next| {
+                quorum_edit(s).moves.swap(index, next);
+                s.engine_edit().changed();
+            }))
+            .child(number_field(
+                k,
+                &entry.attention,
+                "Attention cost",
+                "quorum-attention",
+                0..=MAX,
+                move |s| &mut quorum_edit(s).moves[index].attention,
+            ));
+        if vocabulary.discount_moves.contains(&entry.id) {
+            let zero = number_edit(0);
+            let mut fields = buttons();
+            for role in &vocabulary.roles {
+                let id = role.clone();
+                fields = fields.child(number_field(
+                    k,
+                    entry.discounts.as_ref().and_then(|values| values.get(role)).unwrap_or(&zero),
+                    quorum_label(role),
+                    &format!("quorum-discount-{role}"),
+                    0..=MAX,
+                    move |s| {
+                        quorum_edit(s).moves[index].discounts
+                            .get_or_insert_with(BTreeMap::new)
+                            .entry(id.clone()).or_insert_with(|| number_edit(0))
+                    },
+                ));
+            }
+            editor = editor
+                .child(shell::kicker(k, "Role discounts"))
+                .child(shell::prose(k, "Subtract this much Attention once per seat per Pulse for this move. A discount cannot exceed the move cost."))
+                .child(fields);
+        }
+        group = group.child(editor);
+    }
+
+    let all = quorum.min_seals.is_none();
+    let uncapped = quorum.max_open_challenges.is_none();
+    let mut win = panel(k)
+        .child(shell::kicker(k, "Win · lock the Frame"))
+        .child(shell::prose(k, "A grounded Frame needs enough seats to seal its current version. A loss threshold prevents a lock."))
+        .child(buttons()
+            .child(button(k, "All seats", "quorum-all-seals", all, all, |s| {
+                quorum_edit(s).min_seals = None;
+                s.engine_edit().changed();
+            }))
+            .child(button(k, "Minimum count", "quorum-count-seals", !all, !all, |s| {
+                quorum_edit(s).min_seals = Some(number_edit(1));
+                s.engine_edit().changed();
+            })));
+    if let Some(count) = &quorum.min_seals {
+        win = win.child(number_field(k, count, "Minimum seals", "quorum-min-seals", 1..=MAX, |s| {
+            quorum_edit(s).min_seals.as_mut().unwrap()
+        }));
+    }
+    win = win.child(buttons()
+        .child(button(k, "Any number of open challenges", "quorum-any-challenges", uncapped, uncapped, |s| {
+            quorum_edit(s).max_open_challenges = None;
+            s.engine_edit().changed();
+        }))
+        .child(button(k, "Cap open challenges", "quorum-cap-challenges", !uncapped, !uncapped, |s| {
+            quorum_edit(s).max_open_challenges = Some(number_edit(0));
+            s.engine_edit().changed();
+        })));
+    if let Some(count) = &quorum.max_open_challenges {
+        win = win.child(number_field(k, count, "Maximum open challenges", "quorum-max-challenges", 0..=MAX, |s| {
+            quorum_edit(s).max_open_challenges.as_mut().unwrap()
+        }));
+    }
+    let lose = panel(k)
+        .child(shell::kicker(k, "Lose · fail the campaign"))
+        .child(shell::prose(k, "At the end of a Pulse, either threshold can cause a loss."))
+        .child(buttons()
+            .child(number_field(k, &quorum.ticks_lte, "Ticks at or below", "quorum-ticks-lte", 0..=MAX, |s| &mut quorum_edit(s).ticks_lte))
+            .child(number_field(k, &quorum.drift_gte, "Drift at or above", "quorum-drift-gte", 1..=MAX, |s| &mut quorum_edit(s).drift_gte)));
+
+    let mut roles = buttons();
+    for role in &vocabulary.roles {
+        let id = role.clone();
+        roles = roles.child(button(k, quorum_label(role), format!("quorum-role-{role}"), quorum.sample_role == *role, false, move |s| {
+            quorum_edit(s).sample_role.clone_from(&id);
+            s.engine_edit().changed();
+        }));
+    }
+    group.child(win).child(lose).child(panel(k)
+        .child(shell::kicker(k, "Preview this move"))
+        .child(shell::prose(k, "The sample seat has 3 Attention and acts last in a two-seat Pulse. Preview shows how this move and the end-of-Pulse rules affect the sample campaign."))
+        .child(roles)
+        .child(buttons()
+            .child(button(k, "Check draft", "quorum-check", false, false, |s| s.check()))
+            .child(button(k, "Preview", "engine-preview", false, false, |s| s.preview_engine()))))
+}
+
+fn quorum_label(id: &str) -> &str {
+    match id {
+        "challenge" => "Challenge",
+        "cite" => "Cite",
+        "pass" => "Pass",
+        "propose" => "Propose",
+        "retrieve" => "Retrieve",
+        "revise" => "Revise",
+        "seal" => "Seal",
+        "composer" => "Composer",
+        "critic" => "Critic",
+        "scout" => "Scout",
+        _ => id,
+    }
+}
+
+fn quorum_inspector(k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum) -> El {
+    let mut panel = col().key("engine-inspector").w_full().padding(16.0).gap(10.0)
+        .child(shell::stack_title(k, "Sample preview"))
+        .child(shell::prose(k, "The unsaved draft runs in a sample campaign. Preview never writes to a ruleset or campaign."));
+    if let Some(preview) = &quorum.preview {
+        panel = panel.child(shell::kicker(k, &format!("{} · {}", quorum_label(&draft.action), quorum_label(&quorum.sample_role))));
+        if let Some(blocked) = &preview.blocked {
+            panel = panel.child(shell::prose(k, &format!("Move blocked: {blocked}")));
+        }
+        for (label, before, after) in [
+            ("Attention", preview.before.attention, preview.after.attention),
+            ("Ticks", preview.before.ticks, preview.after.ticks),
+            ("Drift", preview.before.drift, preview.after.drift),
+            ("Seals", preview.before.seals, preview.after.seals),
+            ("Open challenges", preview.before.open_challenges, preview.after.open_challenges),
+        ] {
+            panel = panel.child(shell::prose(k, &format!("{label}: {before} → {after}")));
+        }
+        panel = panel.child(shell::prose(k, &format!("Status: {} → {}", preview.before.status, preview.after.status)));
+    } else if !draft.note.is_empty() {
+        panel = panel.child(shell::prose(k, &draft.note));
+    }
+    shell::scrolling(panel)
+}
+
 fn action_editor(s: &Studio, k: &Kit, draft: &EngineDraft, index: usize) -> El {
     let action = &draft.actions[index];
+    let table = action
+        .roll
+        .as_ref()
+        .is_some_and(|roll| roll.outcomes.is_some());
     let mut choices = buttons();
     for target in &s.kernel_catalog.targets {
         let name = match target.as_str() {
@@ -271,6 +542,7 @@ fn action_editor(s: &Studio, k: &Kit, draft: &EngineDraft, index: usize) -> El {
             k,
             index,
             draft.actions.len(),
+            draft.actions.len() <= 1 && (draft.struggle.is_none() || draft.action_count() <= 1),
             move |s, next| {
                 let draft = s.engine_edit();
                 draft.actions.swap(index, next);
@@ -298,77 +570,167 @@ fn action_editor(s: &Studio, k: &Kit, draft: &EngineDraft, index: usize) -> El {
                 ))
                 .child(button(
                     k,
-                    "Roll a die",
+                    "Hit threshold",
                     "roll-on",
-                    action.roll.is_some(),
+                    action.roll.is_some() && !table,
                     false,
                     move |s| {
                         let draft = s.engine_edit();
                         draft.actions[index]
                             .roll
-                            .get_or_insert_with(DraftRoll::default);
+                            .get_or_insert_with(DraftRoll::default)
+                            .outcomes = None;
                         draft.changed();
                     },
+                ))
+                .child(button(
+                    k,
+                    "Outcome table",
+                    "roll-table",
+                    table,
+                    table,
+                    move |s| s.engine_edit().use_outcome_table(index),
                 )),
         );
     if let Some(roll) = &action.roll {
-        editor = editor.child(
-            buttons()
-                .child(number_field(
-                    k,
-                    &roll.sides,
-                    "Die sides",
-                    "sides",
-                    2..=100,
-                    move |s| &mut s.engine_edit().actions[index].roll.as_mut().unwrap().sides,
-                ))
-                .child(number_field(
-                    k,
-                    &roll.threshold,
-                    "Hit on this face or higher",
-                    "threshold",
-                    1..=100,
-                    move |s| {
-                        &mut s.engine_edit().actions[index]
-                            .roll
-                            .as_mut()
-                            .unwrap()
-                            .threshold
-                    },
-                )),
-        );
-    }
-    let zero = NumberFieldState::new(Some(0.0));
-    let mut costs = buttons();
-    for resource in &draft.resources {
-        let id = resource.id.clone();
-        costs = costs.child(number_field(
+        let mut fields = buttons().child(number_field(
             k,
-            action.costs.get(&id).unwrap_or(&zero),
-            &format!("{} ({id})", label(&resource.label, &id)),
-            &format!("cost-{id}"),
-            0..=1000,
+            &roll.sides,
+            "Die sides",
+            "sides",
+            2..=100,
+            move |s| &mut s.engine_edit().actions[index].roll.as_mut().unwrap().sides,
+        ));
+        if !table {
+            fields = fields.child(number_field(
+                k,
+                &roll.threshold,
+                "Hit on this face or higher",
+                "threshold",
+                1..=100,
+                move |s| {
+                    &mut s.engine_edit().actions[index]
+                        .roll
+                        .as_mut()
+                        .unwrap()
+                        .threshold
+                },
+            ));
+        }
+        editor = editor.child(fields);
+    }
+    editor = editor.child(cost_editor(k, draft, &action.costs, move |s| {
+        &mut s.engine_edit().actions[index].costs
+    }));
+    if let Some(bands) = action.roll.as_ref().and_then(|roll| roll.outcomes.as_ref()) {
+        editor = editor
+            .child(shell::kicker(k, "Roll outcomes"))
+            .child(shell::prose(
+                k,
+                "Ranges include both ends. Cover every die face exactly once.",
+            ));
+        for (i, band) in bands.iter().enumerate() {
+            editor = editor.child(
+                col()
+                    .key(format!("band-{}", band.id))
+                    .w_full()
+                    .gap(8.0)
+                    .child(name_field(
+                        k,
+                        &band.label,
+                        "Outcome name",
+                        "name",
+                        move |s| &mut bands_edit(s, index)[i].label,
+                    ))
+                    .child(
+                        buttons()
+                            .child(number_field(
+                                k,
+                                &band.min,
+                                "First face",
+                                "min",
+                                1..=100,
+                                move |s| &mut bands_edit(s, index)[i].min,
+                            ))
+                            .child(number_field(
+                                k,
+                                &band.max,
+                                "Last face",
+                                "max",
+                                1..=100,
+                                move |s| &mut bands_edit(s, index)[i].max,
+                            )),
+                    )
+                    .child(outcome(
+                        s,
+                        k,
+                        draft,
+                        EffectSlot::Band(index, i),
+                        "Outcome effect",
+                        &band.effect,
+                    ))
+                    .child(order(
+                        k,
+                        i,
+                        bands.len(),
+                        bands.len() <= 1,
+                        move |s, next| {
+                            bands_edit(s, index).swap(i, next);
+                            s.engine_edit().changed();
+                        },
+                        move |s| {
+                            bands_edit(s, index).remove(i);
+                            s.engine_edit().changed();
+                        },
+                    )),
+            );
+        }
+        editor = editor.child(button(
+            k,
+            "Add outcome",
+            "add-band",
+            false,
+            bands.len() >= 32,
             move |s| {
-                s.engine_edit().actions[index]
-                    .costs
-                    .entry(id.clone())
-                    .or_insert_with(|| NumberFieldState::new(Some(0.0)))
+                s.engine_edit().add_band(index);
             },
         ));
-    }
-    editor = editor
-        .child(shell::kicker(k, "Costs"))
-        .child(shell::prose(
+    } else {
+        editor = editor.child(outcome(
+            s,
             k,
-            "Use zero for no cost. A cost cannot exceed the resource maximum.",
-        ))
-        .child(costs)
-        .child(outcome(s, k, draft, index, false));
-    if action.roll.is_some() {
-        editor = editor.child(outcome(s, k, draft, index, true));
+            draft,
+            EffectSlot::Hit(index),
+            "On hit",
+            &action.hit,
+        ));
+        if action.roll.is_some() {
+            editor = editor.child(outcome(
+                s,
+                k,
+                draft,
+                EffectSlot::Miss(index),
+                "On miss",
+                action.miss.as_ref().unwrap_or(&DraftEffect::None),
+            ));
+        }
     }
+    editor.child(preview_controls(k, draft, action.roll.is_some()))
+}
+
+fn bands_edit(s: &mut Studio, action: usize) -> &mut Vec<crate::model::DraftBand> {
+    s.engine_edit().actions[action]
+        .roll
+        .as_mut()
+        .unwrap()
+        .outcomes
+        .as_mut()
+        .unwrap()
+}
+
+fn preview_controls(k: &Kit, draft: &EngineDraft, rolled: bool) -> El {
     let mut sample = buttons();
-    if action.roll.is_some() {
+    if rolled {
         sample = sample.child(number_field(
             k,
             &draft.face,
@@ -378,7 +740,9 @@ fn action_editor(s: &Studio, k: &Kit, draft: &EngineDraft, index: usize) -> El {
             |s| &mut s.engine_edit().face,
         ));
     }
-    editor
+    col()
+        .gap(8.0)
+        .w_full()
         .child(shell::kicker(k, "Preview this action"))
         .child(
             sample.child(button(k, "Preview", "engine-preview", false, false, |s| {
@@ -388,112 +752,600 @@ fn action_editor(s: &Studio, k: &Kit, draft: &EngineDraft, index: usize) -> El {
         .child(shell::prose(
             k,
             if draft.preview.is_some() {
-                "See the roll and before/after pools in Sample preview."
+                "See the result and before/after state in Sample preview."
             } else if !draft.note.is_empty() {
                 &draft.note
             } else {
-                "Runs against sample actors at their starting balances."
+                "Runs against sample actors at their starting state."
             },
         ))
 }
 
-fn outcome(s: &Studio, k: &Kit, draft: &EngineDraft, index: usize, miss: bool) -> El {
-    let action = &draft.actions[index];
-    let effect = if miss {
-        action.miss.as_ref()
-    } else {
-        Some(&action.hit)
-    };
+#[derive(Clone, Copy)]
+enum EffectSlot {
+    Hit(usize),
+    Miss(usize),
+    Band(usize, usize),
+    Play(usize, usize, usize),
+}
+
+impl EffectSlot {
+    fn edit(self, s: &mut Studio) -> &mut DraftEffect {
+        match self {
+            Self::Hit(action) => &mut s.engine_edit().actions[action].hit,
+            Self::Miss(action) => s.engine_edit().actions[action].miss.as_mut().unwrap(),
+            Self::Band(action, band) => &mut bands_edit(s, action)[band].effect,
+            Self::Play(card, play, branch) => &mut card_edit(s, card).plays[play].effects[branch],
+        }
+    }
+
+    fn set(self, s: &mut Studio, effect: DraftEffect) {
+        match self {
+            Self::Miss(action) => {
+                s.engine_edit().actions[action].miss =
+                    (!matches!(effect, DraftEffect::None)).then_some(effect);
+            }
+            _ => *self.edit(s) = effect,
+        }
+        s.engine_edit().changed();
+    }
+}
+
+fn outcome(
+    s: &Studio,
+    k: &Kit,
+    draft: &EngineDraft,
+    slot: EffectSlot,
+    title: &str,
+    effect: &DraftEffect,
+) -> El {
     let mut kinds = buttons();
     for kind in &s.kernel_catalog.effects {
-        let (name, adjust) = match kind.as_str() {
-            "none" => ("No change", false),
-            "adjust" => ("Adjust a pool", true),
+        let (name, selected, new): (_, _, Option<DraftEffect>) = match kind.as_str() {
+            "none" => (
+                "No change",
+                matches!(effect, DraftEffect::None),
+                Some(DraftEffect::None),
+            ),
+            "adjust" => (
+                "Adjust a pool",
+                matches!(effect, DraftEffect::Adjust { .. }),
+                draft
+                    .resources
+                    .first()
+                    .map(|pool| DraftEffect::adjust(pool.id.clone())),
+            ),
+            "adjust_track" => (
+                "Adjust a track or clock",
+                matches!(effect, DraftEffect::AdjustTrack { .. }),
+                draft
+                    .tracks
+                    .first()
+                    .map(|track| DraftEffect::adjust_track(track.limit.id.clone())),
+            ),
             _ => continue,
         };
-        let seed = draft.resources.first().map(|pool| pool.id.clone());
-        let is_adjust = matches!(effect, Some(DraftEffect::Adjust { .. }));
+        let available = new.is_some();
+        let seed = match new {
+            Some(DraftEffect::Adjust { resource, .. }) => resource,
+            Some(DraftEffect::AdjustTrack { track, .. }) => track,
+            _ => String::new(),
+        };
+        let kind_id = kind.clone();
         kinds = kinds.child(button(
             k,
             name,
             kind.clone(),
-            adjust == is_adjust,
-            (adjust && seed.is_none()) || adjust == is_adjust,
+            selected,
+            selected || !available,
             move |s| {
-                let draft = s.engine_edit();
-                let row = &mut draft.actions[index];
-                let adjustment =
-                    adjust.then(|| DraftEffect::adjust(seed.clone().unwrap_or_default()));
-                if miss {
-                    row.miss = adjustment;
-                } else {
-                    row.hit = adjustment.unwrap_or(DraftEffect::None);
-                }
-                draft.changed();
+                slot.set(
+                    s,
+                    match kind_id.as_str() {
+                        "adjust" => DraftEffect::adjust(seed.clone()),
+                        "adjust_track" => DraftEffect::adjust_track(seed.clone()),
+                        _ => DraftEffect::None,
+                    },
+                );
             },
         ));
     }
     let mut form = col()
-        .key(if miss { "miss" } else { "hit" })
+        .key(title)
         .gap(8.0)
         .w_full()
-        .child(shell::kicker(k, if miss { "On miss" } else { "On hit" }))
+        .child(shell::kicker(k, title))
         .child(kinds);
-    if let Some(DraftEffect::Adjust { resource, amount }) = effect {
-        let mut pools = buttons();
-        for pool in &draft.resources {
-            let id = pool.id.clone();
-            pools = pools.child(button(
+    let (key, amount, limits) = match effect {
+        DraftEffect::None => return form,
+        DraftEffect::Adjust { resource, amount } => {
+            (resource, amount, draft.resources.iter().collect::<Vec<_>>())
+        }
+        DraftEffect::AdjustTrack { track, amount } => (
+            track,
+            amount,
+            draft.tracks.iter().map(|t| &t.limit).collect(),
+        ),
+    };
+    let mut choices = buttons();
+    for pool in limits {
+        let id = pool.id.clone();
+        choices = choices.child(button(
+            k,
+            label(&pool.label, &pool.id),
+            format!("pool-{id}"),
+            key == &id,
+            key == &id,
+            move |s| {
+                match slot.edit(s) {
+                    DraftEffect::Adjust { resource, .. } => resource.clone_from(&id),
+                    DraftEffect::AdjustTrack { track, .. } => track.clone_from(&id),
+                    DraftEffect::None => return,
+                }
+                s.engine_edit().changed();
+            },
+        ));
+    }
+    form = form
+        .child(shell::prose(
+            k,
+            "Choose what to change on the target. Use a negative amount to reduce it.",
+        ))
+        .child(choices)
+        .child(number_field(
+            k,
+            amount,
+            "Adjustment amount",
+            "amount",
+            -1000..=1000,
+            move |s| match slot.edit(s) {
+                DraftEffect::Adjust { amount, .. } | DraftEffect::AdjustTrack { amount, .. } => {
+                    amount
+                }
+                DraftEffect::None => unreachable!("number input for an adjustment"),
+            },
+        ));
+    form
+}
+
+fn cost_editor(
+    k: &Kit,
+    draft: &EngineDraft,
+    costs: &BTreeMap<String, NumberFieldState>,
+    edit: impl Fn(&mut Studio) -> &mut BTreeMap<String, NumberFieldState> + Clone + 'static,
+) -> El {
+    let zero = number_edit(0);
+    let mut fields = buttons();
+    for resource in &draft.resources {
+        let id = resource.id.clone();
+        let edit = edit.clone();
+        fields = fields.child(number_field(
+            k,
+            costs.get(&id).unwrap_or(&zero),
+            &format!("{} ({id})", label(&resource.label, &id)),
+            &format!("cost-{id}"),
+            0..=1000,
+            move |s| edit(s).entry(id.clone()).or_insert_with(|| number_edit(0)),
+        ));
+    }
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Resource costs"))
+        .child(shell::prose(
+            k,
+            if draft.resources.is_empty() {
+                "No resource pools configured."
+            } else {
+                "Use zero for no cost. A cost cannot exceed the resource maximum."
+            },
+        ))
+        .child(fields)
+}
+
+fn track_editor(s: &Studio, k: &Kit, draft: &EngineDraft) -> El {
+    let mut group = col().w_full().gap(12.0)
+        .child(shell::kicker(k, "Tracks and clocks"))
+        .child(shell::prose(k, "Every actor starts with these counters. Effects can fill or drain them; filling a clock does not trigger another action."));
+    let mut add = buttons();
+    for kind in &s.kernel_catalog.track_kinds {
+        let add_label = match kind.as_str() {
+            "track" => "Add track",
+            "clock" => "Add clock",
+            _ => continue,
+        };
+        let kind = kind.clone();
+        add = add.child(button(
+            k,
+            add_label,
+            format!("add-{kind}"),
+            false,
+            draft.tracks.len() >= 32,
+            move |s| s.engine_edit().add_track(&kind),
+        ));
+    }
+    group = group.child(add);
+    for (i, track) in draft.tracks.iter().enumerate() {
+        let limit = &track.limit;
+        let mut kinds = buttons();
+        for kind in &s.kernel_catalog.track_kinds {
+            let title = match kind.as_str() {
+                "track" => "Track",
+                "clock" => "Clock",
+                _ => continue,
+            };
+            let selected = track.kind == *kind;
+            let kind = kind.clone();
+            kinds = kinds.child(button(
                 k,
-                label(&pool.label, &pool.id),
-                format!("pool-{id}"),
-                resource == &id,
-                false,
+                title,
+                format!("kind-{kind}"),
+                selected,
+                selected,
                 move |s| {
                     let draft = s.engine_edit();
-                    if let DraftEffect::Adjust { resource, .. } = effect_edit(draft, index, miss) {
-                        resource.clone_from(&id);
-                    }
+                    draft.tracks[i].kind.clone_from(&kind);
                     draft.changed();
                 },
             ));
         }
-        form = form
-            .child(shell::prose(
-                k,
-                "Choose the target’s pool. Use a negative amount to reduce it.",
-            ))
-            .child(pools)
-            .child(number_field(
-                k,
-                amount,
-                "Adjustment amount",
-                "amount",
-                -1000..=1000,
-                move |s| match effect_edit(s.engine_edit(), index, miss) {
-                    DraftEffect::Adjust { amount, .. } => amount,
-                    DraftEffect::None => unreachable!("number input for a pool adjustment"),
-                },
-            ));
+        group = group.child(
+            panel(k)
+                .key(format!("track-{}", limit.id))
+                .child(shell::kicker(k, &limit.id))
+                .child(name_field(
+                    k,
+                    &limit.label,
+                    "Counter name",
+                    "name",
+                    move |s| &mut s.engine_edit().tracks[i].limit.label,
+                ))
+                .child(kinds)
+                .child(
+                    buttons()
+                        .child(number_field(
+                            k,
+                            &limit.initial,
+                            "Starting amount",
+                            "initial",
+                            0..=1000,
+                            move |s| &mut s.engine_edit().tracks[i].limit.initial,
+                        ))
+                        .child(number_field(
+                            k,
+                            &limit.maximum,
+                            "Maximum",
+                            "maximum",
+                            1..=1000,
+                            move |s| &mut s.engine_edit().tracks[i].limit.maximum,
+                        )),
+                )
+                .child(order(
+                    k,
+                    i,
+                    draft.tracks.len(),
+                    false,
+                    move |s, next| {
+                        s.engine_edit().tracks.swap(i, next);
+                        s.engine_edit().changed();
+                    },
+                    move |s| s.engine_edit().remove_track(i),
+                )),
+        );
     }
-    form
+    group
 }
 
-fn effect_edit(draft: &mut EngineDraft, index: usize, miss: bool) -> &mut DraftEffect {
-    let action = &mut draft.actions[index];
-    if miss {
-        action.miss.as_mut().unwrap()
-    } else {
-        &mut action.hit
+fn icon_label(icon: &str) -> &str {
+    match icon {
+        "skull" => "Skull",
+        "elder_sign" => "Elder sign",
+        "tentacle" => "Tentacle",
+        "scroll" => "Scroll",
+        _ => icon,
     }
+}
+
+fn struggle_edit(s: &mut Studio) -> &mut crate::model::DraftStruggle {
+    s.engine_edit().struggle.as_mut().unwrap()
+}
+
+fn card_edit(s: &mut Studio, card: usize) -> &mut crate::model::DraftCard {
+    &mut struggle_edit(s).cards[card]
+}
+
+fn toggle_member(members: &mut Vec<String>, id: &str) {
+    if let Some(i) = members.iter().position(|member| member == id) {
+        members.remove(i);
+    } else {
+        members.push(id.to_owned());
+    }
+}
+
+fn nonzero(value: &NumberFieldState) -> bool {
+    value.text().trim().parse::<i64>() != Ok(0)
+}
+
+fn struggle_editor(s: &Studio, k: &Kit, draft: &EngineDraft) -> El {
+    let mut group = col()
+        .w_full()
+        .gap(12.0)
+        .child(shell::kicker(k, "Card struggle"));
+    let Some(struggle) = &draft.struggle else {
+        if let Some(icon) = s.kernel_catalog.icons.first().cloned() {
+            group = group.child(button(
+                k,
+                "Enable card struggle",
+                "enable-struggle",
+                false,
+                false,
+                move |s| s.engine_edit().enable_struggle(&icon),
+            ));
+        }
+        return group;
+    };
+    group = group.child(shell::prose(k, "A play requires enough matching icons to commit and consumes the whole card. Its matching icons contest all matching icons in the target’s hand, with no die roll."));
+    let mut icons = buttons();
+    for icon in &s.kernel_catalog.icons {
+        let enabled = struggle.icons.contains(icon);
+        let used = struggle.cards.iter().any(|card| {
+            card.icons.get(icon).is_some_and(nonzero)
+                || card.plays.iter().any(|play| play.icon == *icon)
+        });
+        let icon = icon.clone();
+        icons = icons.child(button(
+            k,
+            icon_label(&icon),
+            format!("enable-icon-{icon}"),
+            enabled,
+            enabled && (struggle.icons.len() == 1 || used),
+            {
+                let icon = icon.clone();
+                move |s| {
+                    let struggle = struggle_edit(s);
+                    toggle_member(&mut struggle.icons, &icon);
+                    if !struggle.icons.contains(&icon) {
+                        for card in &mut struggle.cards {
+                            card.icons.remove(&icon);
+                        }
+                    }
+                    s.engine_edit().changed();
+                }
+            },
+        ));
+    }
+    group = group
+        .child(shell::kicker(k, "Allowed icons"))
+        .child(shell::prose(
+            k,
+            "An icon used by a card or play cannot be turned off.",
+        ))
+        .child(icons);
+
+    let custom = struggle.opposition_hand.is_some();
+    group = group.child(shell::kicker(k, "Target’s starting hand"))
+        .child(buttons()
+            .child(button(k, "Same as player", "opposition-mirror", !custom, !custom, |s| {
+                struggle_edit(s).opposition_hand = None;
+                s.engine_edit().changed();
+            }))
+            .child(button(k, "Custom hand", "opposition-custom", custom, custom, |s| {
+                let struggle = struggle_edit(s);
+                struggle.opposition_hand = Some(struggle.hand.clone());
+                s.engine_edit().changed();
+            })))
+        .child(shell::prose(k, "Set hand membership on each card below. The player’s hand must have at least one card. A custom target hand can be empty."))
+        .child(button(k, "Add card", "add-card", false, struggle.cards.len() >= 32, |s| {
+            s.engine_edit().add_card();
+        }));
+
+    for (i, card) in struggle.cards.iter().enumerate() {
+        let in_hand = struggle.hand.contains(&card.id);
+        let mut membership = buttons().child(button(
+            k,
+            "Player’s hand",
+            "player-hand",
+            in_hand,
+            in_hand && struggle.hand.len() <= 1,
+            move |s| {
+                let struggle = struggle_edit(s);
+                let id = struggle.cards[i].id.clone();
+                toggle_member(&mut struggle.hand, &id);
+                s.engine_edit().changed();
+            },
+        ));
+        if let Some(opposition) = &struggle.opposition_hand {
+            membership = membership.child(button(
+                k,
+                "Target’s hand",
+                "target-hand",
+                opposition.contains(&card.id),
+                false,
+                move |s| {
+                    let struggle = struggle_edit(s);
+                    let id = struggle.cards[i].id.clone();
+                    toggle_member(struggle.opposition_hand.as_mut().unwrap(), &id);
+                    s.engine_edit().changed();
+                },
+            ));
+        }
+        let mut counts = buttons();
+        let zero = number_edit(0);
+        for icon in &struggle.icons {
+            let icon = icon.clone();
+            counts = counts.child(number_field(
+                k,
+                card.icons.get(&icon).unwrap_or(&zero),
+                icon_label(&icon),
+                &format!("icon-count-{icon}"),
+                0..=9,
+                {
+                    let icon = icon.clone();
+                    move |s| {
+                        card_edit(s, i)
+                            .icons
+                            .entry(icon.clone())
+                            .or_insert_with(|| number_edit(0))
+                    }
+                },
+            ));
+        }
+        let mut choices = buttons();
+        for play in &card.plays {
+            let id = play.id.clone();
+            choices = choices.child(button(
+                k,
+                label(&play.label, &play.id),
+                format!("choose-{id}"),
+                draft.action == id,
+                false,
+                move |s| s.engine_edit().select(&id),
+            ));
+        }
+        let default_icon = struggle
+            .icons
+            .iter()
+            .find(|icon| {
+                card.icons
+                    .get(*icon)
+                    .is_some_and(|count| count.text().trim().parse::<i64>().is_ok_and(|n| n > 0))
+            })
+            .cloned();
+        let mut form = panel(k)
+            .key(format!("card-{}", card.id))
+            .child(shell::kicker(k, &card.id))
+            .child(name_field(k, &card.label, "Card name", "name", move |s| {
+                &mut card_edit(s, i).label
+            }))
+            .child(membership)
+            .child(shell::kicker(k, "Icon counts"))
+            .child(counts)
+            .child(order(
+                k,
+                i,
+                struggle.cards.len(),
+                struggle.cards.len() <= 1 || draft.action_count() <= card.plays.len(),
+                move |s, next| {
+                    struggle_edit(s).cards.swap(i, next);
+                    s.engine_edit().changed();
+                },
+                move |s| s.engine_edit().remove_card(i),
+            ))
+            .child(shell::kicker(k, "Plays"))
+            .child(choices)
+            .child(button(
+                k,
+                "Add play",
+                "add-play",
+                false,
+                default_icon.is_none() || card.plays.len() >= 32,
+                move |s| {
+                    if let Some(icon) = &default_icon {
+                        s.engine_edit().add_play(i, icon);
+                    }
+                },
+            ));
+        if let Some(j) = card.plays.iter().position(|play| play.id == draft.action) {
+            form = form.child(play_editor(s, k, draft, i, j));
+        }
+        group = group.child(form);
+    }
+    group.child(button(
+        k,
+        "Remove card struggle",
+        "remove-struggle",
+        false,
+        draft.resources.is_empty() || draft.actions.is_empty(),
+        |s| s.engine_edit().remove_struggle(),
+    ))
+}
+
+fn play_editor(s: &Studio, k: &Kit, draft: &EngineDraft, i: usize, j: usize) -> El {
+    let struggle = draft.struggle.as_ref().unwrap();
+    let card = &struggle.cards[i];
+    let play = &card.plays[j];
+    let mut icons = buttons();
+    for icon in &struggle.icons {
+        let selected = play.icon == *icon;
+        let available = card.icons.get(icon).is_some_and(nonzero);
+        let icon = icon.clone();
+        icons = icons.child(button(
+            k,
+            icon_label(&icon),
+            format!("play-icon-{icon}"),
+            selected,
+            selected || !available,
+            {
+                let icon = icon.clone();
+                move |s| {
+                    card_edit(s, i).plays[j].icon.clone_from(&icon);
+                    s.engine_edit().changed();
+                }
+            },
+        ));
+    }
+    let mut form = col()
+        .w_full()
+        .gap(8.0)
+        .key(format!("play-{}", play.id))
+        .child(shell::kicker(k, &play.id))
+        .child(name_field(k, &play.label, "Play name", "name", move |s| {
+            &mut card_edit(s, i).plays[j].label
+        }))
+        .child(order(
+            k,
+            j,
+            card.plays.len(),
+            draft.action_count() <= 1,
+            move |s, next| {
+                card_edit(s, i).plays.swap(j, next);
+                s.engine_edit().changed();
+            },
+            move |s| s.engine_edit().remove_play(i, j),
+        ))
+        .child(shell::kicker(k, "Contested icon"))
+        .child(icons)
+        .child(number_field(
+            k,
+            &play.icon_cost,
+            "Icons committed",
+            "icon-cost",
+            1..=9,
+            move |s| &mut card_edit(s, i).plays[j].icon_cost,
+        ))
+        .child(cost_editor(k, draft, &play.costs, move |s| {
+            &mut card_edit(s, i).plays[j].costs
+        }));
+    for (branch, name) in ["On win", "On tie", "On loss"].into_iter().enumerate() {
+        form = form.child(outcome(
+            s,
+            k,
+            draft,
+            EffectSlot::Play(i, j, branch),
+            name,
+            &play.effects[branch],
+        ));
+    }
+    form.child(preview_controls(k, draft, false))
 }
 
 fn order(
     k: &Kit,
     index: usize,
     count: usize,
+    keep: bool,
     move_row: impl Fn(&mut Studio, usize) + Clone + 'static,
     remove: impl Fn(&mut Studio) + 'static,
+) -> El {
+    move_order(k, index, count, move_row)
+        .child(button(k, "Remove", "remove", false, keep, remove))
+}
+
+fn move_order(
+    k: &Kit,
+    index: usize,
+    count: usize,
+    move_row: impl Fn(&mut Studio, usize) + Clone + 'static,
 ) -> El {
     let move_up = move_row.clone();
     buttons()
@@ -521,7 +1373,6 @@ fn order(
                 }
             },
         ))
-        .child(button(k, "Remove", "remove", false, count <= 1, remove))
 }
 
 fn label<'a>(edit: &'a TextEdit, fallback: &'a str) -> &'a str {
@@ -652,5 +1503,47 @@ mod tests {
         click(&mut rt, "engine-discard");
         assert!(rt.state.engine_draft().is_none());
         assert!(rt.find("engine-start").is_some());
+        click(&mut rt, "engine-start-cards");
+        assert!(rt.state.engine_draft().unwrap().struggle.is_some());
+        click(&mut rt, "choose-survey");
+        assert!(rt.find("band-setback").is_some());
+        assert!(rt.find("add-clock").is_some());
+        assert!(rt.find("card-lantern_notes").is_some());
+        rt.state.engine_edit().select("interpret");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("play-interpret").is_some());
+        assert!(rt.find("play-icon-scroll").is_some());
+    }
+
+    #[test]
+    fn quorum_workspace_uses_fixed_moves_and_typed_predicates() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Studio Quorum Workspace Test");
+        studio.write_ruleset();
+        studio.show_engine();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 1300.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "engine-start-quorum");
+        assert!(rt.find("engine-add-action").is_none());
+        assert!(rt.find("quorum-discount-scout").is_none());
+        click(&mut rt, "quorum-choose-propose");
+        assert!(rt.find("quorum-discount-scout").is_some());
+        click(&mut rt, "move-up");
+        assert_eq!(rt.state.engine_draft().unwrap().quorum.as_ref().unwrap().moves[2].id, "propose");
+        click(&mut rt, "quorum-count-seals");
+        assert!(rt.find("quorum-min-seals").is_some());
+        click(&mut rt, "quorum-cap-challenges");
+        assert!(rt.find("quorum-max-challenges").is_some());
+        click(&mut rt, "engine-discard");
+        assert!(rt.state.engine_draft().is_none());
     }
 }

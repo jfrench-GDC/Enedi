@@ -46,6 +46,62 @@ class TestQuorumPure(unittest.TestCase):
         scout = engines.quorum.retrieve(2, 4, bonus=2)
         self.assertTrue(scout.success)
 
+    def test_default_protocol_order_and_attention(self):
+        q = engines.quorum
+        self.assertEqual(q.validate_protocol(q.default_protocol()), q.DEFAULT_PROTOCOL)
+        expected = ("cite", "challenge", "revise", "propose", "retrieve", "seal", "pass")
+        moves = [{"type": "unknown"}, *({"type": move} for move in reversed(expected))]
+        self.assertEqual(tuple(row["type"] for row in q.sort_moves(moves)), (*expected, "unknown"))
+        for move, cost in zip(expected, (0, 1, 0, 1, 1, 0, 0)):
+            self.assertEqual(q.attention_cost("scout", move), cost)
+        self.assertEqual(q.attention_cost("critic", "challenge"), 0)
+        self.assertEqual(q.attention_cost("critic", "challenge", used_free_challenge=True), 1)
+        self.assertEqual(q.attention_cost("composer", "propose", used_free_propose=False), 0)
+        self.assertEqual(q.attention_cost("composer", "propose"), 1)
+
+    def test_variant_move_order_costs_and_discount(self):
+        q = engines.quorum
+        spec = q.default_protocol()
+        spec["moves"].insert(0, spec["moves"].pop())
+        propose = next(move for move in spec["moves"] if move["id"] == "propose")
+        propose["cost"]["Attention"] = 3
+        propose["discounts"] = {"scout": 2}
+        protocol = q.validate_protocol(spec)
+        propose["cost"]["Attention"] = 9  # compiled config is independent of the source
+
+        moves = [{"type": "CITE"}, {"type": "pass", "actor": "a"}, {"type": "pass", "actor": "b"}]
+        self.assertEqual(q.sort_moves(moves, protocol=protocol), [moves[1], moves[2], moves[0]])
+        self.assertEqual(q.attention_cost("scout", "propose", used_free_propose=False,
+                                          protocol=protocol), 1)
+        self.assertEqual(q.attention_cost("scout", "propose", used_free_propose=True,
+                                          protocol=protocol), 3)
+        self.assertEqual(q.attention_cost("composer", "propose", used_free_propose=False,
+                                          protocol=protocol), 3)
+        self.assertEqual(q.attention_cost("composer", "propose", used_free_propose=False), 0)
+
+    def test_protocol_rejects_bad_schema_and_unsupported_rules(self):
+        q = engines.quorum
+        cases = [
+            (lambda spec: spec.update(id="quorum_v2"), r"protocol\.id"),
+            (lambda spec: spec["moves"][0].update(id="intrude"), r"moves\[0\]\.id"),
+            (lambda spec: spec["moves"][0].update(id="pass"), r"known, unique"),
+            (lambda spec: spec["moves"].pop(), r"moves is missing"),
+            (lambda spec: spec["moves"][0]["cost"].update(Attention=True), r"cost\.Attention"),
+            (lambda spec: spec["moves"][0].update(discounts={"critic": 0}), r"\.discounts"),
+            (lambda spec: spec["moves"][1]["discounts"].update(observer=1), r"\.discounts"),
+            (lambda spec: spec["moves"][1]["discounts"].update(critic=2), r"exceed the move cost"),
+            (lambda spec: spec["win"].update(min_seals=0), r"win\.min_seals"),
+            (lambda spec: spec["win"].update(max_open_challenges=-1), r"win\.max_open_challenges"),
+            (lambda spec: spec["lose"].update(drift_gte=0), r"lose\.drift_gte"),
+            (lambda spec: spec["lose"].update(ticks_lte=-1), r"lose\.ticks_lte"),
+        ]
+        for edit, message in cases:
+            with self.subTest(message=message):
+                spec = q.default_protocol()
+                edit(spec)
+                with self.assertRaisesRegex(ValueError, message):
+                    q.validate_protocol(spec)
+
     def test_win_and_lose(self):
         party = ["a", "b"]
         state = engines.quorum.empty_state(ticks=3, max_drift=3)
@@ -54,11 +110,44 @@ class TestQuorumPure(unittest.TestCase):
         state["seals"] = {"a": dig, "b": dig}
         self.assertTrue(engines.quorum.win_predicate(state, party))
 
+        state["challenges"] = [{"warrant": "w"}]
+        self.assertTrue(engines.quorum.win_predicate(state, party))
         state["drift"] = 3
+        state["ticks"] = 0
+        self.assertFalse(engines.quorum.win_predicate(state, party))
         self.assertEqual(engines.quorum.lose_reason(state), "drift")
         state["drift"] = 0
-        state["ticks"] = 0
         self.assertEqual(engines.quorum.lose_reason(state), "ticks")
+
+    def test_variant_win_and_lose_thresholds(self):
+        q = engines.quorum
+        spec = q.default_protocol()
+        spec["win"] = {"min_seals": 1, "max_open_challenges": 0}
+        spec["lose"] = {"ticks_lte": 1, "drift_gte": 5}
+        protocol = q.validate_protocol(spec)
+        party = ["a", "b"]
+        state = q.empty_state(ticks=2, protocol=protocol)
+        self.assertEqual(state["max_drift"], 5)
+        self.assertEqual(q.empty_state(max_drift=2, protocol=protocol)["max_drift"], 2)
+
+        state["frame"] = [{"id": "w", "text": "ok", "gap": True}]
+        digest = q.frame_digest(state["frame"])
+        state["seals"] = {"a": "stale", "outsider": digest}
+        self.assertFalse(q.win_predicate(state, party, protocol=protocol))
+        state["seals"]["a"] = digest
+        self.assertTrue(q.win_predicate(state, party, protocol=protocol))
+        self.assertFalse(q.win_predicate(state, party))  # default still requires all seats
+        state["challenges"] = [{"warrant": "w"}]
+        self.assertFalse(q.win_predicate(state, party, protocol=protocol))
+        state["challenges"] = []
+
+        state["ticks"] = 1
+        self.assertFalse(q.win_predicate(state, party, protocol=protocol))
+        self.assertEqual(q.lose_reason(state, protocol=protocol), "ticks")
+        state["ticks"] = 2
+        state["drift"] = 5
+        self.assertFalse(q.win_predicate(state, party, protocol=protocol))
+        self.assertEqual(q.lose_reason(state, protocol=protocol), "drift")
 
     def test_describe_result_is_human(self):
         line = describe_result({
@@ -107,6 +196,7 @@ class TestQuorumLive(unittest.TestCase):
         digest = snap["digest"]
 
         # Pulse closed after propose — need Seal on a fresh Pulse.
+        eng.campaign.entities["__quorum__"].data["ticks"] = 1
         r2 = eng.quorum_move("pc", "seal")
         self.assertEqual(r2["move"], "seal")
         self.assertTrue(r2.get("locked") or eng.quorum_snapshot().get("locked"))
@@ -116,6 +206,7 @@ class TestQuorumLive(unittest.TestCase):
             "complete",
         )
         self.assertEqual(r2.get("digest") or eng.quorum_snapshot()["digest"], digest)
+        self.assertEqual(r2["ticks"], 1)  # Final-pulse win precedes the tick spend.
 
     def test_challenge_then_strike(self):
         scenario = load_scenario(FIXTURE)

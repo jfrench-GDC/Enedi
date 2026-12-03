@@ -1,15 +1,152 @@
 """Verify Studio's rules adapter without writing to the author's rules folder."""
 
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from dmcore import kernels, systems
-from studio.build_catalog import project, reset_studio_book, save_studio_book
+from dmcore import book, kernels, systems
+from studio.build_catalog import project, project_chapters, reset_studio_book, save_studio_book
 
 
 class TestStudioRules(unittest.TestCase):
+    def test_browser_and_studio_share_order_and_empty_chapters(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            original = systems.save_profile({"name": "Ordered", "family": "blank"})
+            draft = project(original, {})
+            draft["chapters"].insert(0, {"id": "scene", "entries": []})
+            saved = save_studio_book(draft, {})
+            browser = systems.profile_for(original["id"], book=True)
+            self.assertEqual(browser["chapter_order"], ["scene", *original["chapter_order"]])
+            self.assertEqual(browser["book"]["scene"], [])
+            self.assertEqual(saved, project(browser, {}))
+
+            # Browser posts the whole merged profile. Reordering alone changes the revision.
+            order = browser["chapter_order"][::-1]
+            browser_save = systems.save_profile({**browser, "chapter_order": order})
+            self.assertNotEqual(browser_save["revision"], browser["revision"])
+            self.assertEqual(browser_save["book"], browser["book"])
+            with self.assertRaisesRegex(ValueError, "changed on disk"):
+                save_studio_book(saved, {})
+            partial = systems.save_profile({"id": original["id"], "voice": "Keep the order"})
+            self.assertEqual(partial["chapter_order"], order)
+            studio = project(partial, {})
+            self.assertEqual([ch["id"] for ch in studio["chapters"]], order)
+            self.assertEqual(studio["chapters"][-1]["entries"], [])
+            studio["chapters"].pop()
+            without_empty = save_studio_book(studio, {})
+            self.assertEqual([ch["id"] for ch in without_empty["chapters"]], order[:-1])
+            self.assertNotIn("scene", systems.profile_for(original["id"], book=True)["chapter_order"])
+
+    def test_legacy_overlay_defaults_and_protected_chapters_survive_order_changes(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            (Path(directory) / "legacy.json").write_text(json.dumps({
+                "family": "blank", "sheet": "written", "book": {"scene": []},
+            }))
+            legacy = systems.profile_for("legacy", book=True)
+            self.assertEqual(legacy["chapter_order"], ["play", "run"])
+            self.assertEqual([ch["id"] for ch in project(legacy, {})["chapters"]], ["play", "run"])
+
+            path = Path(directory) / "dicebound.json"
+            builtin = systems.profile_for("dicebound", book=True)
+            default_order = [ch for ch in book.CHAPTER_IDS if builtin["book"][ch]]
+            self.assertEqual(builtin["chapter_order"], default_order)
+
+            # Even a minimal explicit order cannot suppress any composed entries.
+            saved = systems.save_profile({**builtin, "chapter_order": ["scene"]})
+            self.assertEqual(saved["chapter_order"], ["scene", *(ch for ch in default_order if ch != "scene")])
+            self.assertEqual(saved["book"], builtin["book"])
+            before = path.read_bytes()
+            for invalid in ("scene", ["screens"], ["scene", "scene"]):
+                with self.assertRaisesRegex(ValueError, "known chapters without duplicates"):
+                    systems.save_profile({**saved, "chapter_order": invalid})
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_typed_book_round_trips_with_order_removal_and_raw_prose(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            original = systems.save_profile({"name": "Typed", "family": "blank", "voice": "Keep this voice"})
+            draft = project(original, {})
+            typed = [
+                {"id": "plain", "kind": "rule", "title": "Plain", "text": "Just prose."},
+                {"id": "roll", "kind": "resolution", "title": "Check", "text": "Raw prose.", "shape": "under",
+                 "dice": "2d6", "job": "Resolve a check"},
+                {"id": "groups", "kind": "stats", "title": "Stats", "rating": "dots", "names": ["Body", "Mind"]},
+                {"id": "track", "kind": "track", "size": 0},
+                {"id": "clock", "kind": "clock", "size": 8},
+                {"id": "card", "kind": "card", "type": "Ailment", "cure": "Rest",
+                 "plays": [{"name": "Push", "cost": "2", "effect": "Take a chance."}]},
+                {"id": "table", "kind": "table", "die": "d12", "when": "When hurt", "ailments": True,
+                 "rows": [{"band": "1", "name": "Bump", "effect": "Bruise", "to": "A hand", "cure": "Sleep",
+                           "line": "It stings", "tier": "Sign", "does": "none", "cost": {"Resolve": 1}}]},
+            ]
+            draft["chapters"] += [{"id": "sheet", "entries": typed},
+                                  {"id": "scene", "entries": [{"id": "delete-me", "kind": "rule"}]}]
+            first = save_studio_book(draft, {})
+            sheet = next(chapter for chapter in first["chapters"] if chapter["id"] == "sheet")
+            for expected, actual in zip(typed, sheet["entries"], strict=True):
+                self.assertEqual(expected, {key: actual[key] for key in expected})
+            sheet["entries"].reverse()
+            sheet["entries"].pop()
+            first["chapters"] = [chapter for chapter in first["chapters"] if chapter["id"] != "scene"]
+            second = save_studio_book(first, {})
+            reopened = systems.profile_for(original["id"], book=True)
+            self.assertEqual(reopened["voice"], "Keep this voice")
+            self.assertEqual(reopened["book"]["scene"], [])
+            self.assertEqual([entry["id"] for entry in reopened["book"]["sheet"]],
+                             [entry["id"] for entry in reversed(typed[1:])])
+            self.assertEqual(second, project(reopened, {}))
+
+    def test_locked_rows_can_reorder_but_cannot_be_removed_moved_or_forged(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            make_draft = lambda: project(systems.profile_for("dicebound", book=True), {})
+            draft = make_draft()
+            chapter = next(chapter for chapter in draft["chapters"] if chapter["id"] == "resolution")
+            refs = [row["id"] for row in chapter["entries"]]
+            chapter["entries"].reverse()
+            saved = save_studio_book(draft, {})
+            self.assertEqual([row["id"] for row in next(ch for ch in saved["chapters"]
+                            if ch["id"] == "resolution")["entries"]], refs[::-1])
+            path = Path(directory) / "dicebound.json"
+            before = path.read_bytes()
+            for change, error in (("remove", "Cannot remove"), ("move", "Cannot move"),
+                                  ("forge", "Unknown or protected"), ("duplicate", "repeated entry")):
+                draft = make_draft()
+                chapter = next(chapter for chapter in draft["chapters"] if chapter["id"] == "resolution")
+                if change == "remove":
+                    chapter["entries"].pop()
+                elif change == "move":
+                    draft["chapters"][0]["entries"].append(chapter["entries"].pop())
+                elif change == "forge":
+                    chapter["entries"].append({"id": "fake-ref", "kind": "bound", "section": "dice"})
+                else:
+                    chapter["entries"].append(dict(chapter["entries"][-1]))
+                with self.assertRaisesRegex(ValueError, error):
+                    save_studio_book(draft, {})
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_validation_and_core_revision_recheck_leave_latest_file_intact(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            profile = systems.save_profile({"name": "Stale", "family": "blank"})
+            draft = project(profile, {})
+            draft["chapters"].append({"id": "sheet", "entries": [{"id": "clock", "kind": "clock", "size": True}]})
+            path = Path(directory) / f"{profile['id']}.json"
+            before = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Incorrect rulebook field type: size"):
+                save_studio_book(draft, {})
+            self.assertEqual(path.read_bytes(), before)
+            draft["chapters"][-1]["entries"][0]["size"] = 6
+
+            def browser_saves_first(posted):
+                systems.save_profile({"id": profile["id"], "revision": profile["revision"],
+                                      "voice": "New browser draft"})
+                return systems.save_profile(posted)
+
+            with patch("studio.build_catalog.save_profile", side_effect=browser_saves_first):
+                with self.assertRaisesRegex(ValueError, "changed on disk"):
+                    save_studio_book(draft, {})
+            self.assertEqual(systems.profile_for(profile["id"], book=True)["voice"], "New browser draft")
+
     def test_round_trip_preserves_profile_and_rejects_stale_draft(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
             original = systems.profile_for("dicebound", book=True)
@@ -47,16 +184,19 @@ class TestStudioRules(unittest.TestCase):
             draft = {
                 "id": "studio-fixture", "name": "Studio Fixture", "family": "ember",
                 "revision": "", "screens": {"player": [], "gm": []},
-                "chapters": [{"id": "resolution", "entries": [
-                    {"id": "plain-rule", "kind": "rule", "title": "Plain rule", "text": "Roll and compare."},
-                ]}],
+                "chapters": project_chapters(book.compose("ember", "d20", False), "ember"),
             }
+            chapter = next(chapter for chapter in draft["chapters"] if chapter["id"] == "resolution")
+            chapter["entries"].append(
+                {"id": "plain-rule", "kind": "rule", "title": "Plain rule", "text": "Roll and compare."})
             saved = save_studio_book(draft, {})
             self.assertFalse(saved["runs"])
             self.assertTrue(saved["revision"])
             self.assertIn("plain-rule", {
                 entry["id"] for chapter in saved["chapters"] for entry in chapter["entries"]
             })
+            self.assertTrue(any(entry["locked"] and not entry["runs"]
+                                for chapter in saved["chapters"] for entry in chapter["entries"]))
 
     def test_typed_mechanics_and_wait_lines_are_shared_and_validated(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
@@ -89,6 +229,7 @@ class TestStudioRules(unittest.TestCase):
                 "actions", "authored_resources", "authored_actions",
             ])
             draft = project(rule, {})
+            draft["chapters"].insert(0, {"id": "scene", "entries": []})
             hero = next(z["blocks"] for z in draft["screens"]["player"] if z["id"] == "hero")
             resources = next(b for b in hero if b["id"] == "authored_resources")
             self.assertEqual(resources["group"], "authored")
@@ -100,7 +241,9 @@ class TestStudioRules(unittest.TestCase):
             gm_off.remove(gm_resources)
             next(z["blocks"] for z in draft["screens"]["gm"] if z["id"] == "scene").insert(0, gm_resources)
             save_studio_book(draft, {})
-            live = systems.profile_for(rule["id"])
+            live = systems.profile_for(rule["id"], book=True)
+            self.assertEqual(live["chapter_order"], ["scene", *rule["chapter_order"]])
+            self.assertEqual(live["kernels"], rule["kernels"])
             self.assertIn("authored_resources", live["layout"]["player"]["off"])
             self.assertIn("authored_actions", live["layout"]["player"]["hero"])
             self.assertEqual(live["layout"]["gm"]["scene"][0], "authored_resources")

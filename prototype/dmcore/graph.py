@@ -124,10 +124,8 @@ def sync_quorum(campaign) -> None:
     Mnestic mirror and evidence walks see warrants, cites, and seals (P0 graph
     spine — docs/design-graph-memory.md).
     """
-    if str(getattr(campaign, "ruleset", "") or "") != "quorum":
-        return
     meta = campaign.entities.get("__quorum__")
-    if meta is None or not isinstance(meta.data, dict):
+    if meta is None or meta.kind != "meta" or not isinstance(meta.data, dict):
         return
     state = meta.data
     # Drop prior projection nodes (keep __quorum__ itself).

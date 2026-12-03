@@ -417,6 +417,7 @@ PROFILES = {
         "id": "quorum",
         "name": "Quorum",
         "family": "quorum",
+        "quorum": True,
         "sheet": "quorum",
         "hands": True,
         "sanity": False,
@@ -535,11 +536,9 @@ def _component_available(profile: dict, capability: str | None) -> bool:
     if capability is None:
         return True
     if capability == "authored":
-        return profile.get("runtime_status") == "declarative"
+        return profile.get("runtime_status") == "declarative" and not profile.get("quorum")
     if capability == "dicebound":
         return profile.get("id") == "dicebound" and bool(profile.get("pool"))
-    if capability == "quorum":
-        return profile.get("id") == "quorum"
     return bool(profile.get(capability))
 
 
@@ -627,7 +626,17 @@ def _read_overlay(ruleset_id: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def profile_for(ruleset: str, *, book: bool = False) -> dict:
+def _chapter_order(book: dict, order=None) -> list[str]:
+    """Keep written order and empty chapters; append any populated chapters it omits."""
+    present = []
+    if isinstance(order, list):
+        for chapter in order:
+            if chapter in books.CHAPTER_IDS and chapter not in present:
+                present.append(chapter)
+    return present + [chapter for chapter in books.CHAPTER_IDS if book.get(chapter) and chapter not in present]
+
+
+def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None = None) -> dict:
     """The capability profile for ``ruleset``.
 
     ``book`` adds the written rulebook the rules editor shows. The table and the
@@ -637,12 +646,25 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
     already refused to load it, so this is only a defensive fallback for callers
     that build a payload before validation. A saved overlay wins over the built-in
     labels and toggles. ``engine`` is true only when this process can actually run
-    a scenario that names the ruleset.
+    a scenario that names the ruleset. Live desks pass the campaign's pinned
+    spec so overlay edits cannot change which interpreter controls are shown.
     """
     key = str(ruleset or "").strip().lower()
     overlay = _read_overlay(key) if key else None
+    spec = None
+    runtime_error = ""
+    if key not in PROFILES:
+        candidate = runtime_spec if runtime_spec is not None else (overlay or {}).get("kernels")
+        if candidate is not None:
+            try:
+                spec = kernels.validate(candidate)
+            except ValueError as exc:
+                runtime_error = str(exc)
+    protocol = spec is not None and spec["host"] == kernels.PROTOCOL_HOST
     if key in PROFILES:
         base = dict(PROFILES[key])
+    elif protocol:
+        base = {**PROFILES["quorum"], "id": key, "name": key}
     elif overlay:
         base = {**_BASE, "id": key, "name": key, "sheet": "d20"}
     else:
@@ -677,15 +699,15 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
     base["wait"] = _wait(base.get("wait"))
     base["engine"] = key in PROFILES
     base["runtime_status"] = "builtin" if base["engine"] else "book_only"
-    if key not in PROFILES and overlay and overlay.get("kernels") is not None:
-        try:
-            base["kernels"] = kernels.validate(overlay["kernels"])
-            base["runtime_status"] = "declarative"
-            base["engine"] = True
-        except ValueError as exc:
-            base["runtime_status"] = "invalid"
-            base["runtime_error"] = str(exc)
-    if key not in PROFILES:
+    if spec is not None:
+        base.update(kernels=spec, kernel_host=spec["host"], runtime_status="declarative", engine=True)
+    elif runtime_error:
+        base.update(runtime_status="invalid", runtime_error=runtime_error)
+    if protocol:
+        # These fields select the actual protocol instruments, not book flavor.
+        builtin = PROFILES["quorum"]
+        base.update({field: builtin[field] for field in ("sheet", "family", *_BOOL_KEYS)})
+    elif key not in PROFILES:
         family = (overlay or {}).get("family")
         base["family"] = family if family in books.family_ids() else books.family_for_sheet(base["sheet"])
     saved_layout = (overlay or {}).get("layout") if isinstance((overlay or {}).get("layout"), dict) else None
@@ -726,7 +748,8 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
     help_pack = guides.for_family(merged.get("family") or "blank")
     if book:
         merged["book"] = books.compose(
-            merged["family"], merged["sheet"], key in PROFILES, (overlay or {}).get("book"))
+            merged["family"], merged["sheet"], key in PROFILES or protocol, (overlay or {}).get("book"))
+        merged["chapter_order"] = _chapter_order(merged["book"], (overlay or {}).get("chapter_order"))
         # Prefer the composed book's play/run text when the author rewrote it.
         for chapter in ("play", "run"):
             rows = merged["book"].get(chapter) or []
@@ -880,13 +903,25 @@ def _save_profile(posted: dict) -> dict:
     fresh = not _exists(ruleset_id)
     current = profile_for(ruleset_id, book=True)
     _check_revision(ruleset_id, posted.get("revision"))
+    engine = ruleset_id in PROFILES
+    saved = _read_overlay(ruleset_id) or {}
+    spec = posted.get("kernels", saved.get("kernels"))
+    if spec is not None:
+        if engine:
+            raise ValueError("Built-in rulesets cannot replace their engine")
+        spec = kernels.validate(spec)
+    protocol = spec is not None and spec["host"] == kernels.PROTOCOL_HOST
+    if protocol and fresh:
+        current = {**profile_for("quorum", book=True), "name": current["name"]}
     if posted.get("sheet") in _SHEETS:
         sheet = posted["sheet"]
     elif fresh and family is not None:
         sheet = books.family_sheet(family)
     else:
         sheet = current.get("sheet")
-    if ruleset_id in PROFILES:
+    if protocol:
+        family = sheet = "quorum"
+    elif engine:
         family = current["family"]
     elif family is None:
         # An overlay saved before books existed names a sheet and no family.
@@ -902,6 +937,8 @@ def _save_profile(posted: dict) -> dict:
     }
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
+    if protocol:
+        out.update({flag: PROFILES["quorum"][flag] for flag in _BOOL_KEYS})
     attributes = posted.get("attributes", current.get("attributes"))
     if not isinstance(attributes, list):
         raise ValueError("attributes must be a list")
@@ -944,23 +981,31 @@ def _save_profile(posted: dict) -> dict:
         out["journal"] = _journal(*posted["journal"])
     else:
         out["journal"] = _journal(*(current.get("journal") or _JOURNAL_SECTIONS))
+    same_book = not fresh and sheet == current.get("sheet") and family == current.get("family")
     if isinstance(posted.get("book"), dict):
         written = posted["book"]
-    elif fresh or sheet != current.get("sheet") or family != current.get("family"):
-        written = None  # the family's own book
-    else:
+    elif same_book:
         written = current["book"]
-    engine = ruleset_id in PROFILES
-    out["book"] = books.to_store(books.compose(family, sheet, engine, written))
-    saved = _read_overlay(ruleset_id) or {}
-    spec = posted.get("kernels", saved.get("kernels"))
+    else:
+        written = None  # the family's own book
+    if "chapter_order" in posted:
+        order = posted["chapter_order"]
+        if (not isinstance(order, list) or any(chapter not in books.CHAPTER_IDS for chapter in order)
+                or len(set(order)) != len(order)):
+            raise ValueError("Chapter order must list known chapters without duplicates.")
+    else:
+        # A partial or older client save must not erase the stored metadata.
+        order = saved.get("chapter_order") if same_book else None
+    composed = books.compose(family, sheet, engine or protocol, written)
+    out["book"] = books.to_store(composed)
+    if isinstance(order, list):
+        out["chapter_order"] = _chapter_order(composed, order)
     if spec is not None:
-        if engine:
-            raise ValueError("Built-in rulesets cannot replace their engine")
-        out["kernels"] = kernels.validate(spec)
+        out["kernels"] = spec
     posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
     runtime_status = ("builtin" if engine else "declarative" if "kernels" in out else "book_only")
-    layout_profile = {**out, "runtime_status": runtime_status}
+    layout_profile = {**out, "runtime_status": runtime_status,
+                      "quorum": protocol or bool(engine and current.get("quorum"))}
     out["layout"] = normalize_layout(layout_profile, posted_layout)
     path = OVERLAY_DIR / f"{ruleset_id}.json"
     tmp = None

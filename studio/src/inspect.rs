@@ -1,220 +1,338 @@
 //! The scenario inspector. Each entity keeps the fields the original editor writes.
 
-use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit, Select, SelectAppearance, Slider, TextArea, TextInput};
+use rune::{El, FileDialogOptions, SurfaceFit, TextStyle, Tx, col, el, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Field, Kit, Select, SelectAppearance, Slider, TextArea, TextInput,
+};
 
 use crate::model::{Selection, Studio};
 use crate::shell;
 
+#[path = "inspect_fields.rs"]
+mod fields;
+
+const TAB: &str = "@inspector.tab";
+
+fn tab_bar(k: &Kit, tabs: &[&'static str], current: &str) -> El {
+    let mut bar = row().w_full().gap(4.0).role("tablist").label("Inspector");
+    for &tab in tabs {
+        let on = tab == current;
+        bar = bar.child(
+            row()
+                .grow(1.0)
+                .h(32.0)
+                .min_w(0.0)
+                .radius(4.0)
+                .items_center()
+                .justify_center()
+                .fill(shell::color(if on { "#ff5c00" } else { "#24211e" }))
+                .border(
+                    1.0,
+                    if on {
+                        shell::color("#ff5c00")
+                    } else {
+                        shell::cream().alpha(0.10)
+                    },
+                )
+                .child(
+                    text(tab.to_uppercase())
+                        .font(TextStyle {
+                            weight: 650.0,
+                            size: 10.0,
+                            tracking: 0.6,
+                            ..k.ty.small
+                        })
+                        .color(if on {
+                            shell::color("#1a0a00")
+                        } else {
+                            shell::cream().alpha(0.65)
+                        }),
+                )
+                .key(format!("inspector-tab-{tab}"))
+                .role("tab")
+                .label(tab)
+                .checked(on)
+                .on_press(move |s: &mut Studio| {
+                    s.audio_menu.clear();
+                    s.draft_mut(TAB).text = tab.into();
+                }),
+        );
+    }
+    bar
+}
+
+// Model operations that change structure reload the entity's drafts.
+fn keep_tab(s: &mut Studio, edit: impl FnOnce(&mut Studio)) {
+    let tab = s.drafts.get(TAB).map(|edit| edit.text.clone());
+    let selection = s.selection.clone();
+    edit(s);
+    if s.selection == selection {
+        if let Some(tab) = tab {
+            s.draft_mut(TAB).text = tab;
+        }
+    }
+}
+
 pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let (title, id, tabs): (&str, String, &[&str]) = match &s.selection {
+        Selection::Place(id) => (
+            "Location",
+            id.clone(),
+            &["Basics", "Audio", "Clocks", "Doors"],
+        ),
+        Selection::Feature { place, id } => (
+            "Feature",
+            format!("{place} · {id}"),
+            &["Basics", "Check", "Outcomes", "Audio"],
+        ),
+        Selection::Person(id) => ("Person", id.clone(), &["Basics", "Story", "Lines", "Audio"]),
+        Selection::Item(id) => ("Item", id.clone(), &["Basics", "Text", "Effects", "Audio"]),
+        Selection::Threat(id) => ("Threat", id.clone(), &["Basics", "Enemies", "Reward"]),
+        Selection::Fact(id) => ("Fact", id.clone(), &["Basics", "Visibility"]),
+        Selection::Aim(_) => ("Aim", String::new(), &["Basics", "Visibility"]),
+        Selection::Sheet(id) => ("Character", id.clone(), &["Basics", "Sheet"]),
+        Selection::Scenario(id) => ("Scenario", id.clone(), &["Basics", "Opening"]),
+        _ if s.open_scenario().is_some() => ("Scenario", String::new(), &["Basics", "Opening"]),
+        _ => {
+            return col().padding(16.0).child(shell::prose(
+                k,
+                "Select a location, person, item, threat, or sheet.",
+            ));
+        }
+    };
+    let tab = s
+        .drafts
+        .get(TAB)
+        .map(|edit| edit.text.as_str())
+        .and_then(|current| tabs.iter().copied().find(|tab| *tab == current))
+        .unwrap_or(tabs[0]);
     let mut column = col()
         .key("board-inspector")
         .w_full()
         .padding(16.0)
-        .gap(12.0);
-    match &s.selection {
-        Selection::Place(id) => {
-            let id = id.clone();
-            column = column
-                .child(shell::stack_title(k, "Place"))
-                .child(shell::kicker(k, &id))
-                .child(line(k, s, "Name", "name"))
-                .child(area(k, s, "Description", "description"))
-                .child(audio_field(k, s, layer, "Ambience", "ambience", "ambience_gain", 1.0))
-                .child(bed_triggers(s, k, layer, "ambience"))
-                .child(layers(s, k, layer))
-                .child(audio_field(k, s, layer, "Music", "music", "music_gain", 1.0))
-                .child(choices(
-                    k,
-                    s,
-                    "Walking surface",
-                    "surface",
-                    &[
-                        ("", "None"),
-                        ("wood", "Wood"),
-                        ("stone", "Stone"),
-                        ("gravel", "Gravel"),
-                        ("leaves", "Leaves"),
-                        ("mud", "Mud"),
-                    ],
-                ))
-                .child(line(k, s, "Environment", "climate"))
-                .child(clock(s, k))
-                .child(area(k, s, "Environment shifts (JSON)", "environment"))
-                .child(shell::prose(
-                    k,
-                    "Ambience and music loop here and crossfade on a move. The walking surface plays footsteps from this scenario's audio folder.",
-                ));
-            column = doors(column, s, k, &id);
-        }
-        Selection::Feature { place, id } => {
-            column = column
-                .child(shell::stack_title(k, "In this place"))
-                .child(shell::kicker(k, &format!("{place} · {id}")))
-                .child(line(k, s, "Name", "name"))
-                .child(area(k, s, "What a look shows", "text"))
-                .child(line(k, s, "Words", "words"))
-                .child(flag(k, s, "Hidden until they look", "hidden"))
-                .child(shell::kicker(k, "Check"))
-                .child(line(k, s, "Ability", "ability"))
-                .child(line(k, s, "Tag", "tag"))
-                .child(line(k, s, "DC", "dc"))
-                .child(line(k, s, "Partial width", "partial"))
-                .child(shell::kicker(k, "Outcome prose"))
-                .child(area(k, s, "Fail", "prose.fail"))
-                .child(area(k, s, "Partial", "prose.partial"))
-                .child(area(k, s, "Open", "prose.open"))
-                .child(shell::kicker(k, "Outcome sounds"))
-                .child(sounds(
-                    k,
-                    s,
-                    layer,
-                    &[("fail", "Fail"), ("partial", "Partial"), ("open", "Open")],
-                ));
-        }
-        Selection::Person(id) => {
-            column = column
-                .child(shell::stack_title(k, "Person"))
-                .child(shell::kicker(k, id))
-                .child(line(k, s, "Name", "name"))
-                .child(place_choice(k, s, "Location", "place"))
-                .child(line(k, s, "Portrait", "portrait"))
-                .child(area(k, s, "Personality", "personality"))
-                .child(area(k, s, "What they want", "motivations"))
-                .child(area(k, s, "What they know", "knowledge"))
-                .child(area(k, s, "Relationships", "relationships"))
-                .child(line(k, s, "Reacts to secrets", "reacts"))
-                .child(shell::kicker(k, "Lines"))
-                .child(line(k, s, "plea_dc", "plea_dc"))
-                .child(line(k, s, "knife_dc", "knife_dc"))
-                .child(lines(s, k))
-                .child(shell::kicker(k, "Sounds for lines"))
-                .child(line_sounds(k, s, layer));
-        }
-        Selection::Item(id) => {
-            column = column
-                .child(shell::stack_title(k, "Item"))
-                .child(shell::kicker(k, id))
-                .child(line(k, s, "Name", "name"))
-                .child(choices(
-                    k,
-                    s,
-                    "Kind",
-                    "kind",
-                    &[
-                        ("weapon", "Weapon"),
-                        ("tool", "Tool"),
-                        ("document", "Document"),
-                        ("clue", "Clue"),
-                        ("collectable", "Collectable"),
-                        ("armor", "Armor"),
-                        ("consumable", "Consumable"),
-                        ("generic", "Generic"),
-                    ],
-                ))
-                .child(place_choice(k, s, "Location", "at"))
-                .child(feature_choice(k, s))
-                .child(flag(k, s, "Tucked away until they look", "tucked"))
-                .child(area(k, s, "When they can take it", "found"))
-                .child(area(k, s, "What it says", "text"))
-                .child(area(k, s, "Journal line", "journal"))
-                .child(line(k, s, "Ways it teaches", "discovers"))
-                .child(area(k, s, "Effect (JSON)", "effect"))
-                .child(area(k, s, "Abilities (JSON)", "abilities"))
-                .child(shell::kicker(k, "Sounds"))
-                .child(sounds(k, s, layer, &[("read", "Read"), ("take", "Take")]));
-        }
-        Selection::Threat(id) => {
-            column = column
-                .child(shell::stack_title(k, "Threat"))
-                .child(shell::kicker(k, id))
-                .child(line(k, s, "Name", "name"))
-                .child(place_choice(k, s, "Where", "place"))
-                .child(area(k, s, "What brings it on", "trigger"))
-                .child(area(k, s, "Note", "note"))
-                .child(area(k, s, "Enemies (JSON)", "enemies"))
-                .child(area(k, s, "Reward (JSON)", "reward"))
-                .child(shell::prose(
-                    k,
-                    "Each enemy carries a name, hp, ac, to_hit, damage, and resist. A threat stays off the phone until the scene wakes it.",
-                ));
-        }
-        Selection::Fact(id) => {
-            column = column
-                .child(shell::stack_title(k, "Fact"))
-                .child(shell::kicker(k, id))
-                .child(flag(k, s, "GM only", "gm"))
-                .child(line(k, s, "Known by", "known"))
-                .child(area(k, s, "Text", "text"));
-        }
-        Selection::Aim(_) => {
-            column = column
-                .child(shell::stack_title(k, "Aim"))
-                .child(line(k, s, "Name", "name"))
-                .child(area(k, s, "Description", "description"))
-                .child(choices(
-                    k,
-                    s,
-                    "Shown",
-                    "when",
-                    &[
-                        ("start", "From the start"),
-                        ("noticed", "After they notice something"),
-                    ],
-                ));
-        }
-        Selection::Sheet(id) => {
-            column = column
-                .child(shell::stack_title(k, "Character"))
-                .child(shell::kicker(k, id))
-                .child(line(k, s, "Name", "name"))
-                .child(sheet_fields(s, k));
-        }
-        Selection::Scenario(id) => {
-            column = column
-                .child(shell::stack_title(k, "Scenario"))
-                .child(shell::kicker(k, id))
-                .child(scenario_fields(s, k, layer));
-        }
-        _ => {
-            if s.open_scenario().is_some() {
-                column = column
-                    .child(shell::stack_title(k, "Scenario"))
-                    .child(scenario_fields(s, k, layer));
-            } else {
-                column = column.child(shell::prose(
-                    k,
-                    "Select a place, a person, an item, a threat, or a sheet.",
-                ));
-            }
-        }
+        .gap(12.0)
+        .child(shell::stack_title(k, title));
+    if !id.is_empty() {
+        column = column.child(shell::kicker(k, &id));
     }
-    if matches!(s.selection, Selection::Place(_) | Selection::Feature { .. } |
-        Selection::Person(_) | Selection::Item(_) | Selection::Threat(_) |
-        Selection::Sheet(_) | Selection::Fact(_) | Selection::Aim(_)) {
-        column = column
-            .child(row().gap(6.0)
-                .child(Button::new("Move up").variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut Studio| s.edit_entity_order(Some(-1))).build(k).key("board-row-up"))
-                .child(Button::new("Move down").variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut Studio| s.edit_entity_order(Some(1))).build(k).key("board-row-down")))
-            .child(Button::new("Remove from draft").variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.edit_entity_order(None)).build(k).key("board-row-remove"));
-    }
-    column.child(shell::prose(k, &s.status))
-}
-
-fn scenario_fields(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
-    col()
+    let body = col()
         .w_full()
         .gap(12.0)
-        .child(line(k, s, "Title", "name"))
-        .child(scenario_art(s, k, layer))
-        .child(area(k, s, "Description", "description"))
-        .child(scenario_ruleset(s, k, layer))
-        .child(place_choice(k, s, "Starting place", "starting"))
-        .child(area(k, s, "Opening, read aloud", "setup"))
-        .child(area(k, s, "Narration voice", "voice"))
+        .key(format!("inspector-page-{title}-{tab}"));
+    let body = match (&s.selection, tab) {
+        (Selection::Place(_), "Basics") => body
+            .child(line(k, s, "Name", "name"))
+            .child(area(k, s, "Description", "description"))
+            .child(draft_select(
+                k,
+                s,
+                layer,
+                "Environment",
+                "climate",
+                vec![
+                    pair("", "None"),
+                    pair("lit", "Lit"),
+                    pair("dim", "Dim"),
+                    pair("fog", "Fog"),
+                    pair("darkness", "Darkness"),
+                ],
+            ))
+            .child(fields::environment(s, k, layer)),
+        (Selection::Place(_), "Audio") => body
+            .child(audio_field(
+                k,
+                s,
+                layer,
+                "Ambience",
+                "ambience",
+                "ambience_gain",
+                1.0,
+            ))
+            .child(bed_triggers(s, k, layer, "ambience"))
+            .child(layers(s, k, layer))
+            .child(audio_field(
+                k,
+                s,
+                layer,
+                "Music",
+                "music",
+                "music_gain",
+                1.0,
+            ))
+            .child(draft_select(
+                k,
+                s,
+                layer,
+                "Walking surface",
+                "surface",
+                vec![
+                    pair("", "None"),
+                    pair("wood", "Wood"),
+                    pair("stone", "Stone"),
+                    pair("gravel", "Gravel"),
+                    pair("leaves", "Leaves"),
+                    pair("mud", "Mud"),
+                ],
+            ))
+            .child(shell::prose(
+                k,
+                "Ambience and music crossfade on a move. The walking surface sets the footsteps.",
+            )),
+        (Selection::Place(_), "Clocks") => body.child(clock(s, k)),
+        (Selection::Place(id), "Doors") => doors(body, s, k, layer, id),
+        (Selection::Feature { .. }, "Basics") => body
+            .child(line(k, s, "Name", "name"))
+            .child(area(k, s, "What a look shows", "text"))
+            .child(line(k, s, "Words", "words"))
+            .child(flag(k, s, "Hidden until they look", "hidden")),
+        (Selection::Feature { .. }, "Check") => body
+            .child(line(k, s, "Ability", "ability"))
+            .child(line(k, s, "Tag", "tag"))
+            .child(line(k, s, "DC", "dc"))
+            .child(line(k, s, "Partial width", "partial")),
+        (Selection::Feature { .. }, "Outcomes") => body
+            .child(area(k, s, "Fail", "prose.fail"))
+            .child(area(k, s, "Partial", "prose.partial"))
+            .child(area(k, s, "Open", "prose.open")),
+        (Selection::Feature { .. }, _) => body.child(sounds(
+            k,
+            s,
+            layer,
+            &[("fail", "Fail"), ("partial", "Partial"), ("open", "Open")],
+        )),
+        (Selection::Person(_), "Basics") => body
+            .child(line(k, s, "Name", "name"))
+            .child(place_choice(k, s, layer, "Location", "place"))
+            .child(line(k, s, "Portrait", "portrait")),
+        (Selection::Person(_), "Story") => body
+            .child(area(k, s, "Personality", "personality"))
+            .child(area(k, s, "What they want", "motivations"))
+            .child(area(k, s, "What they know", "knowledge"))
+            .child(area(k, s, "Relationships", "relationships"))
+            .child(line(k, s, "Reacts to secrets", "reacts")),
+        (Selection::Person(_), "Lines") => body
+            .child(line(k, s, "Plea DC", "plea_dc"))
+            .child(line(k, s, "Knife DC", "knife_dc"))
+            .child(lines(s, k)),
+        (Selection::Person(_), _) => body.child(line_sounds(k, s, layer)),
+        (Selection::Item(_), "Basics") => body
+            .child(line(k, s, "Name", "name"))
+            .child(draft_select(
+                k,
+                s,
+                layer,
+                "Kind",
+                "kind",
+                vec![
+                    pair("weapon", "Weapon"),
+                    pair("tool", "Tool"),
+                    pair("document", "Document"),
+                    pair("clue", "Clue"),
+                    pair("collectable", "Collectable"),
+                    pair("armor", "Armor"),
+                    pair("consumable", "Consumable"),
+                    pair("generic", "Generic"),
+                ],
+            ))
+            .child(place_choice(k, s, layer, "Location", "at"))
+            .child(feature_choice(k, s, layer))
+            .child(flag(k, s, "Tucked away until they look", "tucked")),
+        (Selection::Item(_), "Text") => body
+            .child(area(k, s, "When they can take it", "found"))
+            .child(area(k, s, "What it says", "text"))
+            .child(area(k, s, "Journal line", "journal"))
+            .child(line(k, s, "Ways it teaches", "discovers")),
+        (Selection::Item(_), "Effects") => body.child(fields::item(s, k, layer)),
+        (Selection::Item(_), _) => {
+            body.child(sounds(k, s, layer, &[("read", "Read"), ("take", "Take")]))
+        }
+        (Selection::Threat(_), "Basics") => body
+            .child(line(k, s, "Name", "name"))
+            .child(place_choice(k, s, layer, "Where", "place"))
+            .child(area(k, s, "What brings it on", "trigger"))
+            .child(area(k, s, "Note", "note")),
+        (Selection::Threat(_), "Enemies") => body
+            .child(area(k, s, "Enemies (JSON)", "enemies"))
+            .child(shell::prose(
+                k,
+                "Each enemy carries a name, hp, ac, to_hit, damage, and resist.",
+            )),
+        (Selection::Threat(_), _) => body.child(area(k, s, "Reward (JSON)", "reward")),
+        (Selection::Fact(_), "Basics") => body.child(area(k, s, "Text", "text")),
+        (Selection::Fact(_), _) => body
+            .child(flag(k, s, "GM only", "gm"))
+            .child(line(k, s, "Known by", "known")),
+        (Selection::Aim(_), "Basics") => {
+            body.child(line(k, s, "Name", "name"))
+                .child(area(k, s, "Description", "description"))
+        }
+        (Selection::Aim(_), _) => body.child(draft_select(
+            k,
+            s,
+            layer,
+            "Shown",
+            "when",
+            vec![
+                pair("start", "From the start"),
+                pair("noticed", "After they notice something"),
+            ],
+        )),
+        (Selection::Sheet(_), "Basics") => body.child(line(k, s, "Name", "name")),
+        (Selection::Sheet(_), _) => body.child(sheet_fields(s, k)),
+        (_, "Opening") => body
+            .child(place_choice(k, s, layer, "Starting location", "starting"))
+            .child(area(k, s, "Opening, read aloud", "setup"))
+            .child(area(k, s, "Narration voice", "voice")),
+        _ => body
+            .child(line(k, s, "Title", "name"))
+            .child(scenario_art(s, k, layer))
+            .child(area(k, s, "Description", "description"))
+            .child(scenario_ruleset(s, k, layer)),
+    };
+    column = column.child(tab_bar(k, tabs, tab)).child(body);
+    if matches!(
+        s.selection,
+        Selection::Place(_)
+            | Selection::Feature { .. }
+            | Selection::Person(_)
+            | Selection::Item(_)
+            | Selection::Threat(_)
+            | Selection::Sheet(_)
+            | Selection::Fact(_)
+            | Selection::Aim(_)
+    ) {
+        column = column
+            .child(
+                row()
+                    .gap(6.0)
+                    .child(
+                        Button::new("Move up")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut Studio| {
+                                keep_tab(s, |s| s.edit_entity_order(Some(-1)))
+                            })
+                            .build(k)
+                            .key("board-row-up"),
+                    )
+                    .child(
+                        Button::new("Move down")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut Studio| {
+                                keep_tab(s, |s| s.edit_entity_order(Some(1)))
+                            })
+                            .build(k)
+                            .key("board-row-down"),
+                    ),
+            )
+            .child(
+                Button::new("Remove from draft")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.edit_entity_order(None))
+                    .build(k)
+                    .key("board-row-remove"),
+            );
+    }
+    column.child(shell::prose(k, &s.status))
 }
 
 fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -224,14 +342,22 @@ fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     const MENU: &str = "pick-scenario-ruleset";
     let scene_id = scene.id.clone();
     let current = &scene.ruleset;
-    let choices: Vec<_> = s.books.iter()
+    let choices: Vec<_> = s
+        .books
+        .iter()
         .filter(|book| book.runs && !s.book_archived(&book.id))
         .map(|book| (format!("{} · {}", book.name, book.id), book.id.clone()))
         .collect();
-    let shown = choices.iter().find(|(_, id)| id == current)
-        .map_or_else(|| {
-            if current.is_empty() { "No ruleset".into() } else { current.clone() }
-        }, |(label, _)| label.clone());
+    let shown = choices.iter().find(|(_, id)| id == current).map_or_else(
+        || {
+            if current.is_empty() {
+                "No ruleset".into()
+            } else {
+                current.clone()
+            }
+        },
+        |(label, _)| label.clone(),
+    );
     let options: Vec<_> = choices.iter().map(|(label, _)| label.clone()).collect();
     let column = col().w_full().gap(6.0).child(shell::kicker(k, "Ruleset"));
     if options.is_empty() {
@@ -240,38 +366,52 @@ fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(shell::prose(k, "No runnable rulesets on the shelf."));
     }
     column
-        .child(Select::new(MENU, &options)
-            .appearance(SelectAppearance::Field)
-            .fill()
-            .label("Ruleset")
-            .current(Some(&shown))
-            .open(s.audio_menu == MENU)
-            .on_toggle(|s: &mut Studio| {
-                if s.audio_menu == MENU { s.audio_menu.clear(); }
-                else { s.audio_menu = MENU.into(); }
-            })
-            .on_close(|s: &mut Studio| {
-                if s.audio_menu == MENU { s.audio_menu.clear(); }
-            })
-            .on_choose(move |s: &mut Studio, value: &str, _| {
-                s.audio_menu.clear();
-                let Some((_, id)) = choices.iter().find(|(label, _)| label == value) else { return; };
-                if s.scenario.as_deref() != Some(&scene_id)
-                    || !s.books.iter().any(|book| book.id == *id && book.runs)
-                    || s.book_archived(id)
-                {
-                    return;
-                }
-                if let Some(scene) = s.scenarios.iter_mut().find(|scene| scene.id == scene_id) {
-                    if scene.ruleset != *id {
-                        scene.ruleset.clone_from(id);
-                        s.dirty = true;
-                        s.status = "Ruleset changed in the draft. Save to use it in a new campaign.".into();
+        .child(
+            Select::new(MENU, &options)
+                .appearance(SelectAppearance::Field)
+                .fill()
+                .label("Ruleset")
+                .current(Some(&shown))
+                .open(s.audio_menu == MENU)
+                .on_toggle(|s: &mut Studio| {
+                    if s.audio_menu == MENU {
+                        s.audio_menu.clear();
+                    } else {
+                        s.audio_menu = MENU.into();
                     }
-                }
-            })
-            .build(k, layer))
-        .child(shell::prose(k, "A new campaign uses the saved ruleset. An existing campaign keeps its rules."))
+                })
+                .on_close(|s: &mut Studio| {
+                    if s.audio_menu == MENU {
+                        s.audio_menu.clear();
+                    }
+                })
+                .on_choose(move |s: &mut Studio, value: &str, _| {
+                    s.audio_menu.clear();
+                    let Some((_, id)) = choices.iter().find(|(label, _)| label == value) else {
+                        return;
+                    };
+                    if s.scenario.as_deref() != Some(&scene_id)
+                        || !s.books.iter().any(|book| book.id == *id && book.runs)
+                        || s.book_archived(id)
+                    {
+                        return;
+                    }
+                    if let Some(scene) = s.scenarios.iter_mut().find(|scene| scene.id == scene_id) {
+                        if scene.ruleset != *id {
+                            scene.ruleset.clone_from(id);
+                            s.dirty = true;
+                            s.status =
+                                "Ruleset changed in the draft. Save to use it in a new campaign."
+                                    .into();
+                        }
+                    }
+                })
+                .build(k, layer),
+        )
+        .child(shell::prose(
+            k,
+            "A new campaign uses the saved ruleset. An existing campaign keeps its rules.",
+        ))
 }
 
 fn scenario_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -411,7 +551,7 @@ fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
         .child(
             Button::new("Add trigger")
                 .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Studio| s.add_bed_trigger(&add_bed))
+                .on_press(move |s: &mut Studio| keep_tab(s, |s| s.add_bed_trigger(&add_bed)))
                 .build(k)
                 .key(format!("add-trigger-{bed}")),
         );
@@ -448,7 +588,9 @@ fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
                 .child(
                     Button::new("Remove trigger")
                         .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut Studio| s.remove_bed_trigger(&remove_bed, index))
+                        .on_press(move |s: &mut Studio| {
+                            keep_tab(s, |s| s.remove_bed_trigger(&remove_bed, index))
+                        })
                         .build(k)
                         .key(format!("remove-trigger-{bed}-{index}")),
                 ),
@@ -509,44 +651,41 @@ fn event_select(k: &Kit, s: &Studio, overlay: &mut Vec<El>, draft_key: &str) -> 
     let toggle_key = menu.clone();
     let close_key = menu.clone();
     let choose_key = draft_key.to_string();
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(
-            Select::new(&menu, &options)
-                .appearance(SelectAppearance::Field)
-                .fill()
-                .label("Event")
-                .placeholder("Choose an event")
-                .current(Some(shown.as_str()))
-                .open(open)
-                .on_toggle(move |s: &mut Studio| {
-                    if s.audio_menu == toggle_key {
-                        s.audio_menu.clear();
-                    } else {
-                        s.audio_menu = toggle_key.clone();
-                    }
-                })
-                .on_close(move |s: &mut Studio| {
-                    if s.audio_menu == close_key {
-                        s.audio_menu.clear();
-                    }
-                })
-                .on_choose(move |s: &mut Studio, value: &str, _| {
-                    let next = if value == "Choose an event" {
-                        String::new()
-                    } else {
-                        events
-                            .iter()
-                            .find(|(_, label)| label == value)
-                            .map(|(id, _)| id.clone())
-                            .unwrap_or_default()
-                    };
+    col().w_full().gap(6.0).child(
+        Select::new(&menu, &options)
+            .appearance(SelectAppearance::Field)
+            .fill()
+            .label("Event")
+            .placeholder("Choose an event")
+            .current(Some(shown.as_str()))
+            .open(open)
+            .on_toggle(move |s: &mut Studio| {
+                if s.audio_menu == toggle_key {
                     s.audio_menu.clear();
-                    s.set_draft(&choose_key, &next);
-                })
-                .build(k, overlay),
-        )
+                } else {
+                    s.audio_menu = toggle_key.clone();
+                }
+            })
+            .on_close(move |s: &mut Studio| {
+                if s.audio_menu == close_key {
+                    s.audio_menu.clear();
+                }
+            })
+            .on_choose(move |s: &mut Studio, value: &str, _| {
+                let next = if value == "Choose an event" {
+                    String::new()
+                } else {
+                    events
+                        .iter()
+                        .find(|(_, label)| label == value)
+                        .map(|(id, _)| id.clone())
+                        .unwrap_or_default()
+                };
+                s.audio_menu.clear();
+                s.set_draft(&choose_key, &next);
+            })
+            .build(k, overlay),
+    )
 }
 
 fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -565,7 +704,7 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(
             Button::new("Add layer")
                 .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.add_layer())
+                .on_press(|s: &mut Studio| keep_tab(s, |s| s.add_layer()))
                 .build(k)
                 .key("add-layer"),
         );
@@ -587,7 +726,7 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(
                     Button::new("Remove layer")
                         .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut Studio| s.remove_layer(index))
+                        .on_press(move |s: &mut Studio| keep_tab(s, |s| s.remove_layer(index)))
                         .build(k)
                         .key(format!("remove-layer-{index}")),
                 ),
@@ -616,7 +755,7 @@ fn clock(s: &Studio, k: &Kit) -> El {
         .child(
             Button::new("Add beat")
                 .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.add_clock())
+                .on_press(|s: &mut Studio| keep_tab(s, |s| s.add_clock()))
                 .build(k)
                 .key("add-clock"),
         );
@@ -653,7 +792,7 @@ fn clock(s: &Studio, k: &Kit) -> El {
                 .child(
                     Button::new("Remove beat")
                         .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut Studio| s.remove_clock(index))
+                        .on_press(move |s: &mut Studio| keep_tab(s, |s| s.remove_clock(index)))
                         .build(k)
                         .key(format!("remove-clock-{index}")),
                 ),
@@ -832,7 +971,10 @@ fn audio_field(
                     title: "Upload a loop".into(),
                     ..Default::default()
                 }
-                .filter("Audio", &["mp3", "ogg", "wav", "m4a", "aac", "flac", "webm"]);
+                .filter(
+                    "Audio",
+                    &["mp3", "ogg", "wav", "m4a", "aac", "flac", "webm"],
+                );
                 tx.open_file(options, move |s: &mut Studio, result, _| {
                     if let Ok(Some(path)) = result {
                         s.store_loop(&key, path);
@@ -850,7 +992,10 @@ fn gain(k: &Kit, s: &Studio, key: &str, fallback: f32) -> El {
         .get(key)
         .map(|edit| edit.text.clone())
         .unwrap_or_default();
-    let value = raw.parse::<f32>().unwrap_or(fallback).clamp(0.0, crate::audio::GAIN_MAX);
+    let value = raw
+        .parse::<f32>()
+        .unwrap_or(fallback)
+        .clamp(0.0, crate::audio::GAIN_MAX);
     let write = key.to_string();
     Slider::new(format!("gain-slider-{key}"), value)
         .label("Gain")
@@ -866,105 +1011,219 @@ fn gain(k: &Kit, s: &Studio, key: &str, fallback: f32) -> El {
         .build(k)
 }
 
-fn doors(mut column: El, s: &Studio, k: &Kit, from: &str) -> El {
+fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -> El {
     let Some(scene) = s.open_scenario() else {
         return column;
     };
     let Some(place) = scene.places.iter().find(|place| place.id == from) else {
         return column;
     };
-    let exits = place.exits.clone();
-    let names: Vec<(String, String)> = scene
-        .places
-        .iter()
-        .map(|place| (place.id.clone(), place.name.clone()))
-        .collect();
-    column = column.child(shell::kicker(k, "Doors"));
-    for exit in &exits {
-        let name = names
+    let items = std::iter::once(pair("", "No item"))
+        .chain(
+            scene
+                .items
+                .iter()
+                .map(|item| reference(&item.id, &item.name)),
+        )
+        .collect::<Vec<_>>();
+    for exit in &place.exits {
+        let name = scene
+            .places
             .iter()
-            .find(|(id, _)| id == exit)
-            .map(|(_, name)| name.clone())
+            .find(|place| &place.id == exit)
+            .map(|place| reference(&place.id, &place.name).1)
             .unwrap_or_else(|| exit.clone());
         let to = exit.clone();
         let from_id = from.to_string();
         column = column
             .child(shell::kicker(k, &format!("Door · {name}")))
             .child(flag_owned(k, s, "Locked", format!("door.{exit}.locked")))
-            .child(line_owned(
+            .child(draft_select(
                 k,
                 s,
-                "Opens with",
-                format!("door.{exit}.opens"),
+                layer,
+                "Key or item",
+                &format!("door.{exit}.opens"),
+                items.clone(),
             ))
             .child(
                 Button::new(format!("Disconnect {name}"))
                     .variant(ButtonVariant::Ghost)
-                    .on_press(move |s: &mut Studio| s.disconnect(&from_id, &to))
+                    .on_press(move |s: &mut Studio| {
+                        keep_tab(s, |s| {
+                            s.audio_menu.clear();
+                            s.disconnect(&from_id, &to);
+                            s.dirty = true;
+                        })
+                    })
                     .build(k)
                     .key(format!("door-{from}-{exit}")),
             );
     }
-    for (id, name) in &names {
-        if id == from || exits.iter().any(|exit| exit == id) {
-            continue;
-        }
-        let to = id.clone();
-        let from_id = from.to_string();
-        let label = name.clone();
-        column = column.child(
-            Button::new(format!("Connect {label}"))
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Studio| s.connect(&from_id, &to))
-                .build(k)
-                .key(format!("connect-{from}-{id}")),
-        );
+    let destinations = scene
+        .places
+        .iter()
+        .filter(|to| to.id != from && !place.exits.contains(&to.id))
+        .map(|to| reference(&to.id, &to.name))
+        .collect::<Vec<_>>();
+    if destinations.is_empty() {
+        return column.child(shell::prose(k, "No other destinations to connect."));
     }
-    column
+    let from = from.to_string();
+    column.child(select(
+        k,
+        s,
+        layer,
+        "Connect to",
+        &format!("exit:{from}"),
+        "",
+        destinations,
+        move |s, to| {
+            keep_tab(s, |s| {
+                s.connect(&from, to);
+                s.dirty = true;
+            })
+        },
+    ))
 }
 
-fn place_choice(k: &Kit, s: &Studio, label: &str, key: &'static str) -> El {
-    let mut options = vec![("".to_string(), "None".to_string())];
+fn place_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>, label: &str, key: &'static str) -> El {
+    let mut options = if key == "starting" {
+        vec![]
+    } else {
+        vec![pair("", "None")]
+    };
     if let Some(scene) = s.open_scenario() {
         for place in &scene.places {
-            options.push((place.id.clone(), place.name.clone()));
+            options.push(reference(&place.id, &place.name));
         }
     }
-    let refs: Vec<(&str, &str)> = options
-        .iter()
-        .map(|(id, name)| (id.as_str(), name.as_str()))
-        .collect();
-    choices(k, s, label, key, &refs)
+    draft_select(k, s, layer, label, key, options)
 }
 
-fn feature_choice(k: &Kit, s: &Studio) -> El {
+fn feature_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>) -> El {
     let at = s
         .drafts
         .get("at")
         .map(|edit| edit.text.clone())
         .unwrap_or_default();
-    let mut options = vec![("".to_string(), "No place".to_string())];
+    let mut options = vec![pair("", "No feature")];
     if let Some(place) = s
         .open_scenario()
         .and_then(|scene| scene.places.iter().find(|place| place.id == at))
     {
         for feature in &place.features {
-            options.push((feature.id.clone(), feature.name.clone()));
+            options.push(reference(&feature.id, &feature.name));
         }
     }
-    let refs: Vec<(&str, &str)> = options
-        .iter()
-        .map(|(id, name)| (id.as_str(), name.as_str()))
-        .collect();
-    choices(k, s, "Place", "feature", &refs)
+    draft_select(k, s, layer, "Feature", "feature", options)
 }
 
-fn choices(k: &Kit, s: &Studio, label: &str, key: &'static str, options: &[(&str, &str)]) -> El {
-    let owned: Vec<(String, String)> = options
+fn pair(id: &str, label: &str) -> (String, String) {
+    (id.into(), label.into())
+}
+
+fn reference(id: &str, name: &str) -> (String, String) {
+    if name.trim().is_empty() || id == name {
+        pair(id, id)
+    } else {
+        (id.into(), format!("{name} · {id}"))
+    }
+}
+
+fn draft_select(
+    k: &Kit,
+    s: &Studio,
+    layer: &mut Vec<El>,
+    label: &str,
+    key: &str,
+    options: Vec<(String, String)>,
+) -> El {
+    let current = s
+        .drafts
+        .get(key)
+        .map(|edit| edit.text.as_str())
+        .unwrap_or_default();
+    let write = key.to_string();
+    select(
+        k,
+        s,
+        layer,
+        label,
+        key,
+        current,
+        options,
+        move |s, value| s.set_draft(&write, value),
+    )
+}
+
+fn select(
+    k: &Kit,
+    s: &Studio,
+    layer: &mut Vec<El>,
+    label: &str,
+    id: &str,
+    current: &str,
+    mut options: Vec<(String, String)>,
+    choose: impl Fn(&mut Studio, &str) + Clone + 'static,
+) -> El {
+    if !current.is_empty() && !options.iter().any(|(id, _)| id == current) {
+        options.push((current.into(), format!("{current} (authored)")));
+    }
+    // Select reports the label, so even unusual authored names must map to exactly one ID.
+    let mut used = std::collections::HashSet::new();
+    for (id, label) in &mut options {
+        while !used.insert(label.clone()) {
+            *label = format!("{label} · {id}");
+        }
+    }
+    let shown = options
         .iter()
-        .map(|(id, name)| ((*id).to_string(), (*name).to_string()))
-        .collect();
-    choices_owned(k, s, label, key.to_string(), &owned.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect::<Vec<_>>())
+        .find(|(id, _)| id == current)
+        .map(|(_, label)| label.as_str());
+    let labels = options
+        .iter()
+        .map(|(_, label)| label.clone())
+        .collect::<Vec<_>>();
+    let menu = format!("inspect-select-{id}");
+    let toggle = menu.clone();
+    let close = menu.clone();
+    let choose_menu = menu.clone();
+    let starts_unset = shown.is_none();
+    let current_id = current.to_owned();
+    Select::new(&menu, &labels)
+        .appearance(SelectAppearance::Field)
+        .fill()
+        .label(label)
+        .placeholder("Choose…")
+        .current(shown)
+        .open(s.audio_menu == menu)
+        .on_toggle(move |s: &mut Studio| {
+            if s.audio_menu == toggle {
+                s.audio_menu.clear();
+            } else {
+                s.audio_menu = toggle.clone();
+            }
+        })
+        .on_close(move |s: &mut Studio| {
+            if s.audio_menu == close {
+                s.audio_menu.clear();
+            }
+        })
+        .on_choose(move |s: &mut Studio, value: &str, _| {
+            // Rune steps a closed Select with arrow keys. Unset pickers can
+            // run commands (e.g. connect an exit), so require an open menu.
+            if starts_unset && s.audio_menu != choose_menu {
+                return;
+            }
+            s.audio_menu.clear();
+            if let Some((id, _)) = options.iter().find(|(_, label)| label == value) {
+                if id != &current_id {
+                    choose(s, id);
+                }
+            }
+        })
+        .build(k, layer)
 }
 
 fn choices_owned(k: &Kit, s: &Studio, label: &str, key: String, options: &[(&str, &str)]) -> El {
@@ -973,10 +1232,7 @@ fn choices_owned(k: &Kit, s: &Studio, label: &str, key: String, options: &[(&str
         .get(&key)
         .map(|edit| edit.text.clone())
         .unwrap_or_default();
-    let mut column = col()
-        .w_full()
-        .gap(6.0)
-        .child(shell::kicker(k, label));
+    let mut column = col().w_full().gap(6.0).child(shell::kicker(k, label));
     for (id, name) in options {
         let on = current == *id;
         let key = key.clone();
@@ -1060,4 +1316,113 @@ fn area_owned(k: &Kit, s: &Studio, label: &str, key: String) -> El {
                 .build(k),
         )
         .build(k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Item, Place, Scenario};
+    use rune::{Cx, Env, Runtime};
+
+    fn inspector(s: &Studio, _: &mut Cx<Studio>) -> El {
+        let k = Kit::neutral(true);
+        let mut layer = vec![];
+        let body = column(s, &k, &mut layer);
+        el().w_full()
+            .h_full()
+            .child(shell::scrolling(body))
+            .children(layer)
+    }
+
+    fn runtime() -> Runtime<Studio> {
+        let mut s = Studio::sample();
+        s.scenarios = vec![Scenario {
+            id: "inspector-test".into(),
+            title: "Inspector test".into(),
+            ruleset: String::new(),
+            file: String::new(),
+            source_yaml: String::new(),
+            description: String::new(),
+            setup: String::new(),
+            voice: String::new(),
+            art: String::new(),
+            starting: "here".into(),
+            places: vec![
+                Place {
+                    id: "here".into(),
+                    name: "Here".into(),
+                    ..Default::default()
+                },
+                Place {
+                    id: "there".into(),
+                    name: "There".into(),
+                    ..Default::default()
+                },
+            ],
+            items: vec![Item {
+                id: "key".into(),
+                name: "Key".into(),
+                ..Default::default()
+            }],
+            people: vec![],
+            facts: vec![],
+            aims: vec![],
+            threats: vec![],
+            sheets: vec![],
+        }];
+        s.choose_scenario("inspector-test");
+        s.select_place("here");
+        let mut rt = Runtime::new(
+            s,
+            inspector,
+            (320.0, 900.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    fn press(rt: &mut Runtime<Studio>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn location_tabs_switch_and_survive_clock_edits() {
+        let mut rt = runtime();
+        assert!(rt.find("inspector-page-Location-Basics").is_some());
+        assert!(rt.find("add-clock").is_none());
+        press(&mut rt, "inspector-tab-Audio");
+        assert!(rt.find("add-layer").is_some());
+        press(&mut rt, "inspector-tab-Clocks");
+        press(&mut rt, "add-clock");
+        assert!(rt.find("inspector-page-Location-Clocks").is_some());
+        assert_eq!(rt.state.open_scenario().unwrap().places[0].clock.len(), 1);
+        rt.state.select_place("there");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("inspector-page-Location-Basics").is_some());
+    }
+
+    #[test]
+    fn doors_choose_a_destination_and_item_by_id() {
+        let mut rt = runtime();
+        press(&mut rt, "inspector-tab-Doors");
+        press(&mut rt, "inspect-select-exit:here-trigger");
+        press(&mut rt, "option0");
+        assert_eq!(rt.state.open_scenario().unwrap().places[0].exits, ["there"]);
+        assert!(rt.state.dirty);
+        assert!(rt.find("inspector-page-Location-Doors").is_some());
+        press(&mut rt, "inspect-select-door.there.opens-trigger");
+        press(&mut rt, "option1");
+        assert_eq!(
+            rt.state.open_scenario().unwrap().places[0].doors[0].opens_with,
+            "key"
+        );
+    }
 }

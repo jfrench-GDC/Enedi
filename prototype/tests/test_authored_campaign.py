@@ -1,7 +1,11 @@
+import http.cookiejar
 import json
 import sqlite3
+import threading
 from contextlib import closing
 from copy import deepcopy
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 import pytest
 
@@ -11,7 +15,7 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.scenario import Scenario
 from dmcore.provider import build_provider
-from dmcore.serve import App, build_app
+from dmcore.serve import App, build_app, make_server
 from dmcore.session import Session, execute_action
 from dmcore.state import StateStore
 
@@ -237,3 +241,127 @@ def test_legacy_builtin_save_migrates_without_an_authored_runtime(tmp_path):
             dispatch(engine, "refresh")
         assert engine.roll("1d6").total in range(1, 7)
         assert store.load_campaign("legacy").runtime is None
+
+
+def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, tmp_path):
+    _, doc, db = authored
+    spec = kernels.card_starter()
+    profile = systems.save_profile({"name": "Lantern Rules", "family": "blank", "kernels": spec})
+    path = tmp_path / "cards.yaml"
+    path.write_text(json.dumps({**doc, "ruleset": profile["id"]}), encoding="utf-8")
+    provider = build_provider("scripted")
+    app = build_app(str(path), db=str(db), campaign_id="cards", provider=provider,
+                    seed=0, validate=True, force=True, token="host-card", guest_token="guest-card")
+    with make_server(app, "127.0.0.1", 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        host = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        guest = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+        def post(client, route, data):
+            req = Request(base + route, data=json.dumps(data).encode(),
+                          headers={"Content-Type": "application/json"})
+            try:
+                with client.open(req) as response:
+                    return response.status, json.load(response)
+            except HTTPError as exc:
+                return exc.code, json.load(exc)
+
+        try:
+            with host.open(base + "/gm?k=host-card"), guest.open(base + "/join?k=guest-card"):
+                pass
+            before = app.engine.campaign.to_dict()
+            payload = {"kernels": spec, "action": "interpret"}
+            assert post(guest, "/api/ruleset/preview", payload)[0] == 403
+            code, preview = post(host, "/api/ruleset/preview", payload)
+            assert code == 200 and preview["result"]["outcome"]["id"] == "win"
+            assert app.engine.campaign.to_dict() == before
+            request = {"type": "kernel_action", "action": "interpret", "target": "foe",
+                       "actor": "ally", "cost": {}, "hand": ["lantern_notes"], "strength": 0}
+            assert post(guest, "/api/act", request)[0] == 403
+            assert post(guest, "/api/seats/claim", {"seat": "pc"})[0] == 200
+            with guest.open(base + "/api/state") as response:
+                panel = json.load(response)["authored"]
+            assert panel["icons"] == ["scroll", "tentacle"]
+            assert panel["hand"] == [{"id": "lantern_notes", "label": "Lantern Notes",
+                                      "icons": {"scroll": 2, "tentacle": 1},
+                                      "plays": ["interpret", "unravel"]}]
+            assert [row["kind"] for row in panel["tracks"]] == ["track", "clock"]
+            assert [row["id"] for row in panel["actions"][2]["roll"]["outcomes"]] == [
+                "setback", "opening", "clear",
+            ]
+
+            code, state = post(guest, "/api/act", request)
+            assert code == 200 and state["authored"]["hand"] == []
+            assert state["authored"]["resources"][0]["current"] == 1
+            assert state["authored"]["actions"][-1]["blocked"] == "Card is not in hand"
+            meta = app.transcript[-1]["meta"]
+            assert meta["actor"] == "pc"
+            assert meta["struggle"] == preview["result"]["struggle"]
+            assert not ({"balances", "hands", "tracks"} & meta.keys())
+            ally = app.engine.campaign.entities["ally"]
+            target = app.engine.campaign.entities["foe"]
+            assert ally.data["kernel_resources"]["effort"] == 2
+            assert ally.data["kernel_hand"] == ["lantern_notes"]
+            assert target.data["kernel_hand"] == ["tangled_mark"]
+            assert target.data["kernel_tracks"]["resolve"] == 1
+            assert app.engine.campaign.roll_log == []
+
+            before = app.engine.campaign.to_dict()
+            code, refusal = post(guest, "/api/act", request)
+            assert code == 400 and refusal["error"] == "Card is not in hand"
+            assert app.engine.campaign.to_dict() == before
+            for _ in range(8):
+                code, state = post(guest, "/api/act", {"type": "kernel_action", "action": "survey"})
+                assert code == 200
+            assert state["authored"]["tracks"][1]["current"] == 4
+            assert state["authored"]["tracks"][1]["filled"] is True
+            assert {row.outcome for row in app.engine.campaign.roll_log} <= {"setback", "opening", "clear"}
+            assert len(app.engine.campaign.roll_log) == 8
+        finally:
+            server.shutdown()
+            thread.join()
+            app.store.close()
+
+    systems.delete_profile(profile["id"])
+    with StateStore(str(db)) as store:
+        resumed = Engine(store.load_campaign("cards"), store)
+        assert resumed.campaign.entities["pc"].data["kernel_hand"] == []
+        assert resumed.campaign.entities["pc"].data["kernel_tracks"]["alarm"] == 4
+        assert resumed.campaign.entities["foe"].data["kernel_tracks"]["resolve"] == 1
+        assert resumed.campaign.event_log[0].payload["outcome"]["id"] == "win"
+        with pytest.raises(EngineError, match="Card is not in hand"):
+            dispatch(resumed, "interpret", target="foe")
+
+
+def test_card_refusals_and_failed_writes_leave_typed_state_unchanged(authored):
+    profile, doc, path = authored
+    spec = kernels.card_starter()
+    systems.save_profile({"id": profile["id"], "revision": profile["revision"], "kernels": spec})
+    with StateStore(str(path)) as store:
+        campaign = Scenario.from_dict(doc).build_campaign("trial")
+        engine = Engine(campaign, store, roller=Roller(seed=0))
+        pc = campaign.entities["pc"]
+        pc.data["kernel_resources"]["effort"] = 0
+        store.save(campaign)
+        before = campaign.to_dict()
+        with pytest.raises(EngineError, match="Not enough resources"):
+            dispatch(engine, "interpret", target="foe")
+        with pytest.raises(EngineError, match="Target is not available"):
+            dispatch(engine, "interpret", target="hidden")
+        assert campaign.to_dict() == before
+
+        pc.data["kernel_resources"]["effort"] = 1
+        store.save(campaign)
+        before = campaign.to_dict()
+        store.conn.execute("""
+            CREATE TRIGGER reject_event BEFORE INSERT ON event_log
+            BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
+            dispatch(engine, "interpret", target="foe")
+        assert campaign.to_dict() == before
+        assert store.load_campaign("trial").state_signature() == campaign.state_signature()
+        assert engine.roller.history == []
+        assert engine.last_result is None

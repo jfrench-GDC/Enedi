@@ -11,8 +11,9 @@ use serde::Deserialize;
 use serde_yaml::Value;
 
 use crate::model::{
-    Book, Check, ClockBeat, Door, Fact, Family, Feature, Item, KernelCatalog, KernelPreview,
-    KernelSpec, Layer, Person, Place, Prose, Scenario, Sheet, SheetField, Sound, Threat,
+    Book, Check, ClockBeat, Door, EngineSpec, Fact, Family, Feature, Item, KernelCatalog,
+    KernelPreview, KernelSpec, Layer, Person, Place, Prose, QuorumKernel, QuorumPreview, Scenario, Sheet,
+    SheetField, Sound, Threat,
 };
 
 #[derive(Deserialize)]
@@ -65,7 +66,7 @@ pub fn reset_rules(book: &Book) -> Result<Book, String> {
     studio_catalog(Some(("--reset", book)))
 }
 
-pub fn check_kernel(spec: &KernelSpec) -> Result<KernelSpec, String> {
+pub fn check_kernel(spec: &EngineSpec) -> Result<EngineSpec, String> {
     studio_catalog(Some(("--check-kernels", &serde_json::json!({ "kernels": spec }))))
 }
 
@@ -75,12 +76,74 @@ pub fn preview_kernel(spec: &KernelSpec, action: &str, face: i64) -> Result<Kern
     }))))
 }
 
-pub fn save_kernel(working: &Book, spec: &KernelSpec) -> Result<Book, String> {
+pub fn preview_quorum(spec: &QuorumKernel, action: &str, role: &str) -> Result<QuorumPreview, String> {
+    let payload = serde_json::json!({
+        "kernels": spec, "action": action, "role": role,
+    });
+    let mut command = Command::new("python3");
+    // The catalog's pool preview has no campaign. Give the real Quorum engine
+    // an isolated sample Pulse with the draft pinned directly onto it.
+    command.args(["-c", r#"
+import json
+import sys
+
+from dmcore.dice import Roller
+from dmcore.engine import Engine, EngineError
+from dmcore.engines.quorum import DEFAULT_ATTENTION, DEFAULT_TICKS, MOVES, ROLES
+from dmcore.state import Campaign, Entity, pin_declarative_runtime
+
+try:
+    draft = json.load(sys.stdin)
+    move, role = draft["action"], draft["role"]
+    if move not in MOVES or role not in ROLES:
+        raise ValueError("Choose a Quorum move and role to preview.")
+    campaign = Campaign("studio-preview", "studio-preview", "studio-quorum-preview",
+                        runtime=pin_declarative_runtime(draft["kernels"], "studio-preview"))
+    seat = Entity("sample", "pc", "Sample seat", {"role": role, "attention": DEFAULT_ATTENTION})
+    partner = Entity("partner", "pc", "Partner seat", {"role": "composer"})
+    fact = {"id": "signal", "text": "The relay is online."}
+    warrant = {"id": "relay", "text": "The relay answered.", "author": "partner",
+               "cites": ["signal"]}
+    state = {"frame": [warrant], "ledger": [fact], "ticks": DEFAULT_TICKS, "opacity": 1,
+             "cache": [{"id": "relay-log", "text": "The relay logged an arrival."}],
+             "acted_this_pulse": ["partner"]}
+    if move in ("cite", "revise"):
+        state["challenges"] = [{"warrant": "relay", "by": "partner", "due_pulse": 1}]
+    meta = Entity("__quorum__", "meta", "Quorum", state)
+    campaign.entities = {entity.id: entity for entity in (seat, partner, meta)}
+    engine = Engine(campaign, roller=Roller(seed=0), persist=False)
+
+    def snapshot():
+        view = engine.quorum_snapshot()
+        return {"attention": seat.data["attention"], "ticks": view["ticks"], "drift": view["drift"],
+                "seals": len(view["seals"]), "open_challenges": len(view["challenges"]),
+                "status": campaign.status}
+
+    before = snapshot()
+    blocked = None
+    fields = {
+        "propose": {"id": "arrival", "text": "An arrival was logged.", "cites": ["signal"]},
+        "challenge": {"warrant": "relay"},
+        "cite": {"warrant": "relay", "cites": ["signal"]},
+        "revise": {"warrant": "relay", "text": "The relay is online."},
+    }
+    try:
+        engine.quorum_move(seat.id, move, **fields.get(move, {}))
+    except EngineError as exc:
+        blocked = str(exc)
+    json.dump({"before": before, "after": snapshot(), "blocked": blocked}, sys.stdout)
+except ValueError as exc:
+    raise SystemExit(str(exc)) from None
+"#]);
+    run_author(&mut command, Some(payload.to_string().as_bytes()))
+}
+
+pub fn save_kernel(working: &Book, spec: &EngineSpec) -> Result<Book, String> {
     save_kernel_with(working, spec, studio_command)
 }
 
 fn save_kernel_with(
-    working: &Book, spec: &KernelSpec, command: impl Fn() -> Command,
+    working: &Book, spec: &EngineSpec, command: impl Fn() -> Command,
 ) -> Result<Book, String> {
     let mut book = if working.revision.is_empty() {
         working.clone()
@@ -696,16 +759,16 @@ fn scalar(value: &Value) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn engine_save_checks_revision_and_keeps_other_drafts_out_of_the_profile() {
-        let root = std::env::temp_dir().join(format!("studio-engine-save-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        struct Overlay(PathBuf);
-        impl Drop for Overlay {
-            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    struct Overlay(PathBuf);
+
+    impl Overlay {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("studio-{name}-{}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            Self(root)
         }
-        let root = Overlay(root);
-        let command = || {
+
+        fn command(&self) -> Command {
             let mut command = Command::new("python3");
             command.args(["-c", r#"
 import runpy, sys
@@ -714,12 +777,22 @@ from dmcore import systems
 systems.OVERLAY_DIR = Path(sys.argv.pop(1))
 runpy.run_path(sys.argv.pop(1), run_name="__main__")
 "#]);
-            command.arg(&root.0)
+            command.arg(&self.0)
                 .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("build_catalog.py"));
             command
-        };
+        }
+    }
+
+    impl Drop for Overlay {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn engine_save_checks_revision_and_keeps_other_drafts_out_of_the_profile() {
+        let overlay = Overlay::new("engine-save");
+        let command = || overlay.command();
         let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
-        let spec: KernelSpec = serde_json::from_value(catalog.kernel_catalog.templates[KernelSpec::HOST].clone()).unwrap();
+        let spec: EngineSpec = serde_json::from_value(catalog.kernel_catalog.templates[KernelSpec::HOST].clone()).unwrap();
         let mut working: Book = serde_json::from_value(serde_json::json!({
             "id": "studio-engine-test", "name": "Engine Sample", "family": "ember",
             "runs": false, "says": "", "chapters": [],
@@ -732,11 +805,90 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         working = saved;
         let rail = working.screens.rail.iter_mut().find(|row| row.id == "play").unwrap();
         let published_label = std::mem::replace(&mut rail.label, "Unsaved screen label".into());
+        let published_chapters = working.chapters.iter().map(|chapter| chapter.id.clone()).collect::<Vec<_>>();
+        assert!(working.chapters.len() > 1);
+        working.chapters.reverse();
         let mut next = spec;
-        next.resources[0].label = "Energy".into();
+        let EngineSpec::Pool(pool) = &mut next else { panic!("expected pool starter") };
+        pool.resources[0].label = "Energy".into();
         let saved = save_kernel_with(&working, &next, command).unwrap();
         assert_eq!(saved.kernels, Some(serde_json::to_value(&next).unwrap()));
         assert_eq!(saved.screens.rail.iter().find(|row| row.id == "play").unwrap().label, published_label);
+        assert_eq!(saved.chapters.iter().map(|chapter| chapter.id.clone()).collect::<Vec<_>>(), published_chapters);
         assert!(save_kernel_with(&working, &next, command).unwrap_err().contains("changed on disk"));
+    }
+
+    #[test]
+    fn quorum_engine_save_returns_the_new_family_and_protocol_components() {
+        let overlay = Overlay::new("quorum-save");
+        let command = || overlay.command();
+        let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let spec: EngineSpec = serde_json::from_value(catalog.kernel_catalog.templates[EngineSpec::QUORUM].clone()).unwrap();
+        let draft: Book = serde_json::from_value(serde_json::json!({
+            "id": "studio-quorum-test", "name": "Quorum Sample", "family": "blank",
+            "runs": false, "says": "", "chapters": [],
+        })).unwrap();
+        let published: Book = studio_catalog_with(command(), Some(("--save", &draft))).unwrap();
+        let saved = save_kernel_with(&published, &spec, command).unwrap();
+        assert_eq!(saved.family, "quorum");
+        assert!(saved.runs && !saved.built_in);
+        assert!(saved.component_catalog.iter().any(|component| component.id == "quorum_frame"));
+        assert!(!saved.component_catalog.iter().any(|component| component.id == "authored_actions"));
+        assert_eq!(saved.kernels, Some(serde_json::to_value(&spec).unwrap()));
+
+        let mut edited_wire = saved.kernels.clone().unwrap();
+        let moves = edited_wire["protocol"]["moves"].as_array_mut().unwrap();
+        let index = moves.iter().position(|row| row["id"] == "propose").unwrap();
+        let mut propose = moves.remove(index);
+        propose["cost"]["Attention"] = 3.into();
+        propose["discounts"]["scout"] = 2.into();
+        moves.insert(0, propose);
+        edited_wire["protocol"]["win"] = serde_json::json!({
+            "min_seals": 1, "max_open_challenges": 0,
+        });
+        edited_wire["protocol"]["lose"] = serde_json::json!({
+            "ticks_lte": 2, "drift_gte": 2,
+        });
+        let edited = serde_json::from_value(edited_wire.clone()).unwrap();
+        let saved = save_kernel_with(&saved, &edited, command).unwrap();
+        let reloaded: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let book = reloaded.books.iter().find(|book| book.id == saved.id).unwrap();
+        assert_eq!(book.revision, saved.revision);
+        assert_eq!(book.kernels.as_ref(), Some(&edited_wire));
+    }
+
+    #[test]
+    fn quorum_preview_resolves_each_move_and_reports_a_blocked_move() {
+        let (_, _, catalog) = rules();
+        let mut wire = catalog.templates[EngineSpec::QUORUM].clone();
+        let spec: QuorumKernel = serde_json::from_value(wire.clone()).unwrap();
+        for action in &catalog.protocols[EngineSpec::QUORUM].moves {
+            let preview = preview_quorum(&spec, action, "critic").unwrap();
+            assert!(preview.blocked.is_none(), "{action}: {:?}", preview.blocked);
+            assert_eq!(preview.after.ticks, preview.before.ticks - 1, "{action}");
+            match action.as_str() {
+                "challenge" => assert_eq!(preview.after.open_challenges, 1),
+                "cite" | "revise" => {
+                    assert_eq!(preview.before.open_challenges, 1);
+                    assert_eq!(preview.after.open_challenges, 0);
+                }
+                "seal" => assert_eq!(preview.after.seals, 1),
+                _ => {}
+            }
+        }
+
+        wire["protocol"]["lose"]["ticks_lte"] = 5.into();
+        let passage = wire["protocol"]["moves"].as_array_mut().unwrap().iter_mut()
+            .find(|row| row["id"] == "pass").unwrap();
+        passage["cost"]["Attention"] = 4.into();
+        let spec = serde_json::from_value(wire).unwrap();
+        let blocked = preview_quorum(&spec, "pass", "critic").unwrap();
+        assert!(blocked.blocked.unwrap().contains("needs 4 Attention"));
+        assert_eq!(blocked.before.attention, blocked.after.attention);
+        assert_eq!(blocked.before.ticks, blocked.after.ticks);
+
+        let loss = preview_quorum(&spec, "retrieve", "critic").unwrap();
+        assert_eq!(loss.after.status, "lost");
+        assert_eq!(loss.after.ticks, 5);
     }
 }

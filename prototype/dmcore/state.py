@@ -161,7 +161,8 @@ class Campaign:
     event_log: list = field(default_factory=list)
     # Speech memory (P0 graph spine): {id, role, who, text, ts}. Not engine SoT for legality.
     utterances: list = field(default_factory=list)
-    # Only declarative campaigns pin a runtime. Legacy built-ins have no snapshot.
+    # Authored hosts (pool/card or protocol) pin their executable spec.
+    # Legacy built-ins, including Signal Accord, have no snapshot.
     runtime: "dict | None" = None
 
     def runtime_spec(self) -> "dict | None":

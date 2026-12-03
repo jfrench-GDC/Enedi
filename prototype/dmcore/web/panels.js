@@ -230,29 +230,60 @@
       `<p class="empty-line">No hands panel for this ruleset yet.</p>`);
   }
 
-  function authoredPlay(authored) {
+  function iconLabel(id) {
+    return ({ skull: "Skull", elder_sign: "Elder Sign", tentacle: "Tentacle", scroll: "Scroll" })[id] || id;
+  }
+
+  function authoredPlay(state, showActions = true) {
+    const authored = state.authored;
+    if (!authored || state.seated === false || Object.hasOwn(state, "party_sheets")) return {};
     const resources = authored.resources || [];
     const labels = new Map(resources.map((r) => [r.id, r.label || r.id]));
-    const tracks = resources.map((r) =>
-      track(labels.get(r.id), r.current, r.maximum)).join("");
-    const actions = (authored.actions || []).flatMap((a) => {
+    const meters = resources.map((r) => track(labels.get(r.id), r.current, r.maximum)).join("");
+    const tracks = (authored.tracks || []).map((r) => {
+      const clock = r.kind === "clock";
+      const kind = clock ? (r.filled === true ? "Clock · Filled" : "Clock") : "Track";
+      return `<div class="authored-track"><div class="hint">${kind}</div>
+        ${track(r.label || r.id, r.current, r.maximum, clock ? "mind" : "")}</div>`;
+    }).join("");
+    const readouts = section("Resources", meters) + section("Tracks & clocks", tracks);
+    if (!showActions) return { authored_resources: readouts };
+
+    const hand = new Map((authored.hand || []).map((card) => [card.id, card.label || card.id]));
+    const actionLabels = new Map((authored.actions || []).map((a) => [a.id, a.label || a.id]));
+    const icons = authored.icons || [];
+    const vocabulary = listBlock("Icons", icons.length ? [icons.map(iconLabel).join(" · ")] : []);
+    const cards = Array.isArray(authored.hand) ? section("Hand", authored.hand.length
+      ? `<div class="hand">${authored.hand.map((card) => {
+        const counts = icons.filter((icon) => Object.hasOwn(card.icons || {}, icon))
+          .map((icon) => `${card.icons[icon]} ${iconLabel(icon)}`).join(" · ");
+        const plays = (card.plays || []).map((id) => actionLabels.get(id) || id).join(" · ");
+        return `<div class="skill"><div class="skill-name">${esc(hand.get(card.id))}</div>
+          ${counts ? `<div class="hint">${esc(counts)}</div>` : ""}
+          ${plays ? `<div class="hint">Plays: ${esc(plays)}</div>` : ""}</div>`;
+      }).join("")}</div>` : `<p class="empty-line">No cards in hand.</p>`) : "";
+    const actions = (authored.actions || []).filter((a) => a.id).map((a) => {
       const label = a.label || a.id;
       const cost = Object.entries(a.cost || {}).map(([id, amount]) =>
         `${amount} ${labels.get(id) || id}`).join(", ");
       const spec = { type: "kernel_action", action: a.id };
       const targeted = a.target === "actor";
-      const targets = a.targets || [];
+      const targets = (a.targets || []).filter((t) => t.id);
       const blocked = a.blocked || (targeted && !targets.length ? "No available target" : "");
-      const hint = [cost, blocked].filter(Boolean).join(" · ");
-      if (blocked || !targeted) {
-        return chip(label, "", { act: spec, hint, disabled: !!blocked });
-      }
-      return targets.map((t) => chip(`${label} · ${t.name || t.id}`, "", {
-        act: { ...spec, target: t.id }, hint: [cost, t.kind].filter(Boolean).join(" · "),
-      }));
-    });
-    return section("Resources", tracks)
-      + section("Actions", actions.length ? `<div class="hand">${actions.join("")}</div>` : "");
+      const buttons = targeted ? targets.map((t) => chip(`${label} · ${t.name || t.id}`, "", {
+        act: { ...spec, target: t.id }, hint: t.kind, disabled: !!blocked,
+      })).join("") : a.target === "self" ? chip(label, "", { act: spec, disabled: !!blocked }) : "";
+      const card = a.card ? `Card: ${hand.get(a.card) || a.card} · ${a.icon_cost} ${iconLabel(a.icon)}` : "";
+      const bands = (a.roll?.outcomes || []).map((b) =>
+        `${b.min === b.max ? b.min : `${b.min}–${b.max}`} ${b.label || b.id}`);
+      const details = [cost || "Free", card, bands.length ? `d${a.roll.sides} · ${bands.join(" · ")}` : "", blocked];
+      return `<div class="seen"><div class="skill-name">${esc(label)}</div>
+        ${details.filter(Boolean).map((line) => `<div class="hint">${esc(line)}</div>`).join("")}${buttons}</div>`;
+    }).join("");
+    return {
+      authored_resources: readouts,
+      authored_actions: vocabulary + cards + section("Actions", actions ? `<div class="hand">${actions}</div>` : ""),
+    };
   }
 
   function play(state, parts) {

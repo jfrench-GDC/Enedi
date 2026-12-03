@@ -299,15 +299,8 @@ class GM:
         # decider reads a terse, JSON-only prompt, the narrator reads the full
         # in-character one.
         self.is_routed = bool(getattr(provider, "is_routed", False))
-        ruleset = str(getattr(scenario, "ruleset", "") or "")
-        family = ""
-        try:
-            from . import engines as _eng
-            family = _eng.family_for(ruleset)
-        except Exception:
-            family = ruleset
         self.decision_system = DECISION_SYSTEM
-        if family == "quorum" or ruleset == "quorum":
+        if self.engine.supports_quorum:
             self.decision_system = DECISION_SYSTEM + "\n" + QUORUM_DECISION_EXTRA
         self.history: list[dict] = []  # conversation, for context
 
@@ -316,6 +309,24 @@ class GM:
         """Build the GM's context from authoritative state, not model memory."""
         c = self.engine.campaign
         lines = [f"# {self.scenario.title} — {self.scenario.ruleset}", self.scenario.description or ""]
+        if self.engine.supports_quorum and (q := self.engine.quorum_snapshot()):
+            lines.append(f"Pulse {q['pulse']}: {q['ticks']} ticks, {q['drift']}/{q['max_drift']} Drift, "
+                         f"{q['cache_remaining']} cache facts remaining.")
+            if self.engine.runtime_host is not None:
+                max_open = q["max_open_challenges"]
+                challenge_text = ("no challenge limit" if max_open is None
+                                  else f"at most {max_open} open challenges")
+                lines.append(f"Lock requires {q['min_seals']} party seals on a grounded Frame "
+                             f"and {challenge_text}. The clock fails at {q['ticks_lte']} ticks or less.")
+            if q["locked"] or q["failed"]:
+                lines.append("Frame locked." if q["locked"] else q["fail_reason"])
+            lines.append("Ledger (these are the citable ids):")
+            lines.extend(f"  - {f['id']}: {f['text']}" for f in q["ledger"])
+            lines.append(f"Frame {q['digest']}:")
+            lines.extend(f"  - {w['id']}: {w['text']}" for w in q["frame"])
+            lines.append("Seats: " + ", ".join(
+                f"{e.id} ({e.data.get('role')}, {e.data.get('attention')} Attention)"
+                for e in c.entities.values() if e.kind == "pc"))
         if self.scenario.ruleset == "coc7":
             lines.append("Ruleset coc7: resolve a dramatic attempt with a percentile check. "
                          "Report the engine's level. Do not use attribute dice.")

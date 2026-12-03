@@ -309,6 +309,7 @@
 
   .adder { margin-top: 8px; padding-top: 26px; border-top: 1px solid var(--line); }
   .adder .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chapter-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
   .turn { display: flex; justify-content: space-between; margin-top: 64px; font: 1.05rem var(--serif); color: var(--muted); }
   .turn a:hover { color: var(--gold); }
   .turn small { display: block; font: 650 .66rem var(--sans); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 2px; }
@@ -436,7 +437,6 @@ const svg = (tag, attrs) => {
 let data = { profiles: [], catalog: {}, families: [], chapters: [], shapes: [], lands_on: [""] };
 let current = null;        // the open book, a copy the page edits
 let dirty = false;
-let opened = new Set();    // chapters added to the open book that hold nothing yet
 let status = { text: "", kind: "" };
 let asking = "";           // "leave" or "delete": a question the rail is asking
 let pendingHash = "";
@@ -458,8 +458,8 @@ async function api(path, body) {
 const family = (id) => data.families.find((row) => row.id === id) || { name: "", says: "", chapters: [] };
 const shapeName = (id) => (data.shapes.find((row) => row.id === id) || { title: id }).title;
 const chapterOf = (id) => data.chapters.find((row) => row.id === id);
-const present = () => data.chapters.filter((ch) => (current.book[ch.id] || []).length || opened.has(ch.id));
-const absent = () => data.chapters.filter((ch) => !(current.book[ch.id] || []).length && !opened.has(ch.id));
+const present = () => current.chapter_order.map(chapterOf);
+const absent = () => data.chapters.filter((ch) => !current.chapter_order.includes(ch.id));
 
 function touch() {
   if (!dirty) { dirty = true; status = { text: "Unsaved changes", kind: "" }; paintEnd(); }
@@ -510,8 +510,8 @@ window.addEventListener("keydown", (e) => {
 function open(profile) {
   current = structuredClone(profile);
   for (const ch of data.chapters) if (!current.book[ch.id]) current.book[ch.id] = [];
+  current.chapter_order ??= data.chapters.filter((ch) => current.book[ch.id].length).map((ch) => ch.id);
   dirty = false;
-  opened = new Set();
   status = { text: "", kind: "" };
 }
 
@@ -646,7 +646,7 @@ function paintRail() {
         h("span", { class: "n", text: i + 1 }), ch.title,
         h("span", { class: "c", text: (current.book[ch.id] || []).length || "" }))),
       missing.map((ch) => h("button", { type: "button", title: ch.about,
-        onclick: () => { opened.add(ch.id); go(link(ch.id)); } },
+        onclick: () => { current.chapter_order.push(ch.id); touch(); go(link(ch.id)); } },
         h("span", { class: "n", text: "+" }), ch.title)),
     ),
     h("hr"),
@@ -708,9 +708,7 @@ async function save() {
     const out = await api("/api/ruleset", { profile: current });
     const i = data.profiles.findIndex((row) => row.id === out.profile.id);
     if (i >= 0) data.profiles[i] = out.profile; else data.profiles.push(out.profile);
-    const keep = opened;
     open(out.profile);
-    opened = keep;
     status = { text: "Saved", kind: "ok" };
     paintBook(at);
     document.getElementById("scroll").scrollTop = scrolled;
@@ -1067,11 +1065,21 @@ function paintPage() {
   });
   const link = (id) => "#/book/" + current.id + "/" + id;
   const prev = shown[at - 1], next = shown[at + 1];
+  const moveChapter = (to) => {
+    const order = current.chapter_order;
+    [order[at], order[to]] = [order[to], order[at]];
+    touch();
+    paintRail();
+    paintPage();
+  };
   fill(page, 
     h("header", {},
       h("span", { class: "kick gold", text: "Chapter " + (at + 1) }),
       h("h1", { text: ch.title }),
       h("p", { text: ch.about })),
+    h("div", { class: "chapter-tools" },
+      h("button", { type: "button", class: "pill", disabled: !prev, text: "Chapter up", onclick: () => moveChapter(at - 1) }),
+      h("button", { type: "button", class: "pill", disabled: !next, text: "Chapter down", onclick: () => moveChapter(at + 1) })),
     list.length ? body : h("div", { class: "empty", text: "Nothing is written here yet." }),
     h("div", { class: "adder" },
       h("span", { class: "kick", text: "Add to " + ch.title }),

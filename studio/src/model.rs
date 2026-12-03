@@ -3,12 +3,16 @@
 //! These are the same shapes the browser editors already save. Nothing here is
 //! written to disk; Check only looks at the copy in the window.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rune::{Drag, Phase, Player, TextEdit};
 use rune_kit::NumberFieldState;
 use rune_kit::shell::PaneState;
 use serde::{Deserialize, Serialize};
+
+#[path = "rulebook_model.rs"]
+mod rulebook;
+pub use rulebook::{EntryFields, EntryKind, RuleField, LANDS_ON, SHAPES};
 
 /// Where the window is. Play setup, the player desk, and the GM desk live here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,12 +360,15 @@ pub struct Scenario {
 pub struct Entry {
     pub id: String,
     pub kind: String,
+    #[serde(default)]
     pub title: String,
     pub text: String,
     /// The engine already runs this entry. The studio does not let an author claim that.
     pub runs: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(flatten)]
+    pub details: EntryFields,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -370,6 +377,8 @@ pub struct Chapter {
     pub title: String,
     pub about: String,
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -517,7 +526,23 @@ pub struct KernelCatalog {
     pub hosts: Vec<String>,
     pub targets: Vec<String>,
     pub effects: Vec<String>,
+    #[serde(default)]
+    pub track_kinds: Vec<String>,
+    #[serde(default)]
+    pub icons: Vec<String>,
+    #[serde(default)]
+    pub protocols: BTreeMap<String, ProtocolVocabulary>,
     pub templates: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+pub struct ProtocolVocabulary {
+    pub moves: Vec<String>,
+    pub resource: String,
+    pub roles: Vec<String>,
+    pub discount_moves: Vec<String>,
+    pub win: Vec<String>,
+    pub lose: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -527,16 +552,131 @@ pub struct KernelSpec {
     pub host: String,
     pub resources: Vec<KernelResource>,
     pub actions: Vec<KernelAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracks: Option<Vec<KernelTrack>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_struggle: Option<KernelStruggle>,
 }
 
 impl KernelSpec {
     pub const HOST: &'static str = "pool_spend_roll";
+    pub const CARD_TEMPLATE: &'static str = "card_struggle";
     pub const VERSION: i64 = 1;
 
     fn supported(&self, catalog: &KernelCatalog) -> bool {
         self.version == Self::VERSION && self.version == catalog.version
             && self.host == Self::HOST && catalog.hosts.contains(&self.host)
     }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum EngineSpec {
+    Pool(KernelSpec),
+    Quorum(QuorumKernel),
+}
+
+impl EngineSpec {
+    pub const QUORUM: &'static str = "quorum_v1";
+
+    fn supported(&self, catalog: &KernelCatalog) -> bool {
+        match self {
+            Self::Pool(spec) => spec.supported(catalog),
+            Self::Quorum(spec) => {
+                spec.version == KernelSpec::VERSION
+                    && spec.version == catalog.version
+                    && spec.host == Self::QUORUM
+                    && spec.protocol.id == Self::QUORUM
+                    && catalog.hosts.contains(&spec.host)
+                    && catalog.protocols.get(Self::QUORUM).is_some_and(|vocabulary| {
+                        let protocol = &spec.protocol;
+                        vocabulary.resource == "Attention"
+                            && vocabulary.win.iter().map(String::as_str).collect::<HashSet<_>>()
+                                == HashSet::from(["min_seals", "max_open_challenges"])
+                            && vocabulary.lose.iter().map(String::as_str).collect::<HashSet<_>>()
+                                == HashSet::from(["ticks_lte", "drift_gte"])
+                            && !vocabulary.roles.is_empty()
+                            && protocol.moves.len() == vocabulary.moves.len()
+                            && vocabulary.moves.iter().all(|id| {
+                                protocol.moves.iter().filter(|row| row.id == *id).count() == 1
+                            })
+                            && protocol.moves.iter().all(|row| {
+                                row.discounts.as_ref().is_none_or(|discounts| {
+                                    vocabulary.discount_moves.contains(&row.id)
+                                        && discounts.keys().all(|role| vocabulary.roles.contains(role))
+                                })
+                            })
+                    })
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuorumKernel {
+    version: i64,
+    host: String,
+    protocol: QuorumProtocol,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct QuorumProtocol {
+    id: String,
+    moves: Vec<QuorumMove>,
+    win: QuorumWin,
+    lose: QuorumLose,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct QuorumMove {
+    id: String,
+    cost: QuorumCost,
+    #[serde(default, deserialize_with = "present_discounts", skip_serializing_if = "Option::is_none")]
+    discounts: Option<BTreeMap<String, i64>>,
+}
+
+fn present_discounts<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, i64>>, D::Error> {
+    BTreeMap::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct QuorumCost {
+    #[serde(rename = "Attention")]
+    attention: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+enum QuorumSeals {
+    Count(i64),
+    All(QuorumAll),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum QuorumAll {
+    All,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct QuorumWin {
+    min_seals: QuorumSeals,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    max_open_challenges: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct QuorumLose {
+    ticks_lte: i64,
+    drift_gte: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -550,12 +690,23 @@ pub struct KernelResource {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct KernelTrack {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub initial: i64,
+    pub maximum: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct KernelAction {
     pub id: String,
     pub label: String,
     pub target: String,
     pub cost: BTreeMap<String, i64>,
-    pub hit: KernelEffect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<KernelEffect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roll: Option<KernelRoll>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -563,10 +714,52 @@ pub struct KernelAction {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum KernelRoll {
+    Threshold { sides: i64, threshold: i64 },
+    Table { sides: i64, outcomes: Vec<KernelBand> },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct KernelRoll {
-    pub sides: i64,
-    pub threshold: i64,
+pub struct KernelBand {
+    pub id: String,
+    pub label: String,
+    pub min: i64,
+    pub max: i64,
+    pub effect: KernelEffect,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelStruggle {
+    pub icons: Vec<String>,
+    pub hand: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opposition_hand: Option<Vec<String>>,
+    pub cards: Vec<KernelCard>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelCard {
+    pub id: String,
+    pub label: String,
+    pub icons: BTreeMap<String, i64>,
+    pub plays: Vec<KernelPlay>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelPlay {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    pub icon_cost: i64,
+    pub cost: BTreeMap<String, i64>,
+    pub win: KernelEffect,
+    pub tie: KernelEffect,
+    pub loss: KernelEffect,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -574,15 +767,57 @@ pub struct KernelRoll {
 pub enum KernelEffect {
     None,
     Adjust { resource: String, amount: i64 },
+    AdjustTrack { track: String, amount: i64 },
 }
 
 #[derive(Deserialize)]
 pub struct KernelPreview {
     pub target: String,
     pub roll: Option<i64>,
-    pub hit: bool,
+    pub hit: Option<bool>,
+    pub outcome: Option<KernelOutcome>,
+    pub struggle: Option<KernelContest>,
     pub before: BTreeMap<String, BTreeMap<String, i64>>,
     pub balances: BTreeMap<String, BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub before_tracks: BTreeMap<String, BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub tracks: BTreeMap<String, BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub before_hands: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub hands: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Deserialize)]
+pub struct KernelOutcome {
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+pub struct KernelContest {
+    pub card: String,
+    pub icon: String,
+    pub icon_cost: i64,
+    pub strength: i64,
+    pub opposition: i64,
+}
+
+#[derive(Deserialize)]
+pub struct QuorumPreview {
+    pub before: QuorumSnapshot,
+    pub after: QuorumSnapshot,
+    pub blocked: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct QuorumSnapshot {
+    pub attention: i64,
+    pub ticks: i64,
+    pub drift: i64,
+    pub seals: i64,
+    pub open_challenges: i64,
+    pub status: String,
 }
 
 pub struct DraftResource {
@@ -590,6 +825,11 @@ pub struct DraftResource {
     pub label: TextEdit,
     pub initial: NumberFieldState,
     pub maximum: NumberFieldState,
+}
+
+pub struct DraftTrack {
+    pub limit: DraftResource,
+    pub kind: String,
 }
 
 pub struct DraftAction {
@@ -605,25 +845,143 @@ pub struct DraftAction {
 pub struct DraftRoll {
     pub sides: NumberFieldState,
     pub threshold: NumberFieldState,
+    pub outcomes: Option<Vec<DraftBand>>,
+}
+
+pub struct DraftBand {
+    pub id: String,
+    pub label: TextEdit,
+    pub min: NumberFieldState,
+    pub max: NumberFieldState,
+    pub effect: DraftEffect,
+}
+
+pub struct DraftStruggle {
+    pub icons: Vec<String>,
+    pub hand: Vec<String>,
+    pub opposition_hand: Option<Vec<String>>,
+    pub cards: Vec<DraftCard>,
+}
+
+pub struct DraftCard {
+    pub id: String,
+    pub label: TextEdit,
+    pub icons: BTreeMap<String, NumberFieldState>,
+    pub plays: Vec<DraftPlay>,
+}
+
+pub struct DraftPlay {
+    pub id: String,
+    pub label: TextEdit,
+    pub icon: String,
+    pub icon_cost: NumberFieldState,
+    pub costs: BTreeMap<String, NumberFieldState>,
+    pub effects: [DraftEffect; 3],
 }
 
 pub enum DraftEffect {
     None,
     Adjust { resource: String, amount: NumberFieldState },
+    AdjustTrack { track: String, amount: NumberFieldState },
+}
+
+pub struct DraftQuorumMove {
+    pub id: String,
+    pub attention: NumberFieldState,
+    pub discounts: Option<BTreeMap<String, NumberFieldState>>,
+}
+
+pub struct DraftQuorum {
+    pub moves: Vec<DraftQuorumMove>,
+    pub min_seals: Option<NumberFieldState>,
+    pub max_open_challenges: Option<NumberFieldState>,
+    pub ticks_lte: NumberFieldState,
+    pub drift_gte: NumberFieldState,
+    pub sample_role: String,
+    pub preview: Option<QuorumPreview>,
+}
+
+impl DraftQuorum {
+    fn new(protocol: QuorumProtocol) -> Self {
+        Self {
+            moves: protocol.moves.into_iter().map(|row| DraftQuorumMove {
+                id: row.id,
+                attention: quorum_number_edit(row.cost.attention),
+                discounts: row.discounts.map(|values| values.into_iter()
+                    .map(|(role, value)| (role, quorum_number_edit(value))).collect()),
+            }).collect(),
+            min_seals: match protocol.win.min_seals {
+                QuorumSeals::Count(count) => Some(quorum_number_edit(count)),
+                QuorumSeals::All(_) => None,
+            },
+            max_open_challenges: protocol.win.max_open_challenges.map(quorum_number_edit),
+            ticks_lte: quorum_number_edit(protocol.lose.ticks_lte),
+            drift_gte: quorum_number_edit(protocol.lose.drift_gte),
+            sample_role: "composer".into(),
+            preview: None,
+        }
+    }
+
+    fn spec(&self) -> Result<QuorumKernel, String> {
+        let moves = self.moves.iter().map(|row| {
+            let discounts = row.discounts.as_ref().map(|discounts| {
+                discounts.iter().map(|(role, amount)| {
+                    Ok((role.clone(), engine_number(amount, &format!("{} {role} discount", row.id))?))
+                }).collect::<Result<BTreeMap<_, _>, String>>()
+            }).transpose()?;
+            Ok(QuorumMove {
+                id: row.id.clone(),
+                cost: QuorumCost {
+                    attention: engine_number(&row.attention, &format!("{} Attention cost", row.id))?,
+                },
+                discounts,
+            })
+        }).collect::<Result<Vec<_>, String>>()?;
+        Ok(QuorumKernel {
+            version: KernelSpec::VERSION,
+            host: EngineSpec::QUORUM.into(),
+            protocol: QuorumProtocol {
+                id: EngineSpec::QUORUM.into(),
+                moves,
+                win: QuorumWin {
+                    min_seals: match &self.min_seals {
+                        Some(count) => QuorumSeals::Count(engine_number(count, "Minimum seals")?),
+                        None => QuorumSeals::All(QuorumAll::All),
+                    },
+                    max_open_challenges: self.max_open_challenges.as_ref()
+                        .map(|count| engine_number(count, "Maximum open challenges")).transpose()?,
+                },
+                lose: QuorumLose {
+                    ticks_lte: engine_number(&self.ticks_lte, "Ticks threshold")?,
+                    drift_gte: engine_number(&self.drift_gte, "Drift threshold")?,
+                },
+            },
+        })
+    }
 }
 
 pub struct EngineDraft {
-    saved: Option<KernelSpec>,
+    saved: Option<EngineSpec>,
     pub resources: Vec<DraftResource>,
     pub actions: Vec<DraftAction>,
+    pub tracks: Vec<DraftTrack>,
+    pub struggle: Option<DraftStruggle>,
+    pub quorum: Option<DraftQuorum>,
     pub action: String,
     pub face: NumberFieldState,
     pub preview: Option<KernelPreview>,
     pub note: String,
 }
 
-fn number_edit(value: i64) -> NumberFieldState {
+pub(super) fn number_edit(value: i64) -> NumberFieldState {
     NumberFieldState::new(Some(value as f64))
+}
+
+fn quorum_number_edit(value: i64) -> NumberFieldState {
+    // Keep exact wire integers on load; the spinner itself uses f64.
+    let mut field = NumberFieldState::empty();
+    field.set_value_formatted(Some(value as f64), value.to_string());
+    field
 }
 
 fn engine_number(edit: &NumberFieldState, label: &str) -> Result<i64, String> {
@@ -638,6 +996,10 @@ impl From<&KernelEffect> for DraftEffect {
                 resource: resource.clone(),
                 amount: number_edit(*amount),
             },
+            KernelEffect::AdjustTrack { track, amount } => Self::AdjustTrack {
+                track: track.clone(),
+                amount: number_edit(*amount),
+            },
         }
     }
 }
@@ -647,6 +1009,10 @@ impl DraftEffect {
         Self::Adjust { resource, amount: number_edit(1) }
     }
 
+    pub fn adjust_track(track: String) -> Self {
+        Self::AdjustTrack { track, amount: number_edit(1) }
+    }
+
     fn spec(&self, label: &str) -> Result<KernelEffect, String> {
         Ok(match self {
             Self::None => KernelEffect::None,
@@ -654,22 +1020,153 @@ impl DraftEffect {
                 resource: resource.clone(),
                 amount: engine_number(amount, label)?,
             },
+            Self::AdjustTrack { track, amount } => KernelEffect::AdjustTrack {
+                track: track.clone(),
+                amount: engine_number(amount, label)?,
+            },
         })
     }
 
-    fn uses(&self, id: &str) -> bool {
-        matches!(self, Self::Adjust { resource, .. } if resource == id)
+    fn uses(&self, id: &str, track: bool) -> bool {
+        match self {
+            Self::Adjust { resource, .. } => !track && resource == id,
+            Self::AdjustTrack { track: key, .. } => track && key == id,
+            Self::None => false,
+        }
     }
 }
 
 impl Default for DraftRoll {
     fn default() -> Self {
-        Self { sides: number_edit(20), threshold: number_edit(10) }
+        Self { sides: number_edit(20), threshold: number_edit(10), outcomes: None }
+    }
+}
+
+fn draft_amounts(values: &BTreeMap<String, i64>) -> BTreeMap<String, NumberFieldState> {
+    values.iter().map(|(id, amount)| (id.clone(), number_edit(*amount))).collect()
+}
+
+fn kernel_amounts(
+    values: &BTreeMap<String, NumberFieldState>, context: &str,
+) -> Result<BTreeMap<String, i64>, String> {
+    let mut result = BTreeMap::new();
+    for (id, edit) in values {
+        let amount = engine_number(edit, &format!("{context} · {id}"))?;
+        if amount != 0 {
+            result.insert(id.clone(), amount);
+        }
+    }
+    Ok(result)
+}
+
+impl DraftRoll {
+    fn new(roll: &KernelRoll) -> Self {
+        match roll {
+            KernelRoll::Threshold { sides, threshold } => Self {
+                sides: number_edit(*sides), threshold: number_edit(*threshold), outcomes: None,
+            },
+            KernelRoll::Table { sides, outcomes } => Self {
+                sides: number_edit(*sides), threshold: number_edit(1),
+                outcomes: Some(outcomes.iter().map(|row| DraftBand {
+                    id: row.id.clone(), label: TextEdit::new(&row.label),
+                    min: number_edit(row.min), max: number_edit(row.max), effect: (&row.effect).into(),
+                }).collect()),
+            },
+        }
+    }
+
+    fn spec(&self, id: &str) -> Result<KernelRoll, String> {
+        let sides = engine_number(&self.sides, &format!("{id} die sides"))?;
+        if let Some(bands) = &self.outcomes {
+            let outcomes = bands.iter().map(|row| {
+                let context = format!("{id} · {}", row.id);
+                Ok(KernelBand {
+                    id: row.id.clone(), label: row.label.text.clone(),
+                    min: engine_number(&row.min, &format!("{context} first face"))?,
+                    max: engine_number(&row.max, &format!("{context} last face"))?,
+                    effect: row.effect.spec(&format!("{context} adjustment"))?,
+                })
+            }).collect::<Result<Vec<_>, String>>()?;
+            Ok(KernelRoll::Table { sides, outcomes })
+        } else {
+            Ok(KernelRoll::Threshold {
+                sides, threshold: engine_number(&self.threshold, &format!("{id} hit threshold"))?,
+            })
+        }
+    }
+
+    fn add_band(&mut self, min: i64, max: i64) {
+        let Some(rows) = &mut self.outcomes else { return };
+        if rows.len() >= 32 { return; }
+        let id = (1..).map(|n| format!("outcome_{n}"))
+            .find(|id| rows.iter().all(|row| row.id != *id)).unwrap();
+        rows.push(DraftBand {
+            id, label: TextEdit::new("New outcome"), min: number_edit(min),
+            max: number_edit(max), effect: DraftEffect::None,
+        });
+    }
+}
+
+impl DraftStruggle {
+    fn new(wire: &KernelStruggle) -> Self {
+        Self {
+            icons: wire.icons.clone(), hand: wire.hand.clone(),
+            opposition_hand: wire.opposition_hand.clone(),
+            cards: wire.cards.iter().map(|card| DraftCard {
+                id: card.id.clone(), label: TextEdit::new(&card.label), icons: draft_amounts(&card.icons),
+                plays: card.plays.iter().map(|play| DraftPlay {
+                    id: play.id.clone(), label: TextEdit::new(&play.label), icon: play.icon.clone(),
+                    icon_cost: number_edit(play.icon_cost), costs: draft_amounts(&play.cost),
+                    effects: [&play.win, &play.tie, &play.loss].map(DraftEffect::from),
+                }).collect(),
+            }).collect(),
+        }
+    }
+
+    fn spec(&self) -> Result<KernelStruggle, String> {
+        let cards = self.cards.iter().map(|card| {
+            let plays = card.plays.iter().map(|play| {
+                let effect = |i: usize, branch: &str| play.effects[i].spec(&format!("{} {branch} adjustment", play.id));
+                Ok(KernelPlay {
+                    id: play.id.clone(), label: play.label.text.clone(), icon: play.icon.clone(),
+                    icon_cost: engine_number(&play.icon_cost, &format!("{} icons committed", play.id))?,
+                    cost: kernel_amounts(&play.costs, &format!("{} cost", play.id))?,
+                    win: effect(0, "win")?, tie: effect(1, "tie")?, loss: effect(2, "loss")?,
+                })
+            }).collect::<Result<Vec<_>, String>>()?;
+            Ok(KernelCard {
+                id: card.id.clone(), label: card.label.text.clone(),
+                icons: kernel_amounts(&card.icons, &format!("{} icon count", card.id))?, plays,
+            })
+        }).collect::<Result<Vec<_>, String>>()?;
+        Ok(KernelStruggle {
+            icons: self.icons.clone(), hand: self.hand.clone(),
+            opposition_hand: self.opposition_hand.clone(), cards,
+        })
     }
 }
 
 impl EngineDraft {
-    fn new(spec: KernelSpec, saved: bool) -> Self {
+    fn new(spec: EngineSpec, saved: bool) -> Self {
+        let baseline = saved.then(|| spec.clone());
+        let spec = match spec {
+            EngineSpec::Pool(spec) => spec,
+            EngineSpec::Quorum(spec) => {
+                let quorum = DraftQuorum::new(spec.protocol);
+                return Self {
+                    saved: baseline,
+                    action: quorum.moves.first().map(|row| row.id.clone()).unwrap_or_default(),
+                    quorum: Some(quorum),
+                    resources: Vec::new(),
+                    actions: Vec::new(),
+                    tracks: Vec::new(),
+                    struggle: None,
+                    face: number_edit(1),
+                    preview: None,
+                    note: String::new(),
+                };
+            }
+        };
         let resources = spec.resources.iter().map(|row| DraftResource {
             id: row.id.clone(),
             label: TextEdit::new(&row.label),
@@ -680,26 +1177,37 @@ impl EngineDraft {
             id: row.id.clone(),
             label: TextEdit::new(&row.label),
             target: row.target.clone(),
-            costs: row.cost.iter().map(|(id, amount)| (id.clone(), number_edit(*amount))).collect(),
-            roll: row.roll.as_ref().map(|roll| DraftRoll {
-                sides: number_edit(roll.sides),
-                threshold: number_edit(roll.threshold),
-            }),
-            hit: (&row.hit).into(),
+            costs: draft_amounts(&row.cost),
+            roll: row.roll.as_ref().map(DraftRoll::new),
+            hit: row.hit.as_ref().map_or(DraftEffect::None, DraftEffect::from),
             miss: row.miss.as_ref().map(DraftEffect::from),
         }).collect();
         Self {
             resources,
             actions,
-            action: spec.actions.first().map(|row| row.id.clone()).unwrap_or_default(),
-            saved: saved.then_some(spec),
+            tracks: spec.tracks.iter().flatten().map(|row| DraftTrack {
+                kind: row.kind.clone(),
+                limit: DraftResource {
+                    id: row.id.clone(), label: TextEdit::new(&row.label),
+                    initial: number_edit(row.initial), maximum: number_edit(row.maximum),
+                },
+            }).collect(),
+            struggle: spec.card_struggle.as_ref().map(DraftStruggle::new),
+            quorum: None,
+            action: spec.actions.first().map(|row| row.id.clone())
+                .or_else(|| spec.card_struggle.iter().flat_map(|s| &s.cards)
+                    .flat_map(|c| &c.plays).next().map(|p| p.id.clone())).unwrap_or_default(),
+            saved: baseline,
             face: number_edit(1),
             preview: None,
             note: String::new(),
         }
     }
 
-    fn spec(&self) -> Result<KernelSpec, String> {
+    fn spec(&self) -> Result<EngineSpec, String> {
+        if let Some(quorum) = &self.quorum {
+            return quorum.spec().map(EngineSpec::Quorum);
+        }
         let mut resources = Vec::new();
         for row in &self.resources {
             resources.push(KernelResource {
@@ -711,31 +1219,33 @@ impl EngineDraft {
         }
         let mut actions = Vec::new();
         for row in &self.actions {
-            let mut cost = BTreeMap::new();
-            for (resource, edit) in &row.costs {
-                let amount = engine_number(edit, &format!("{} · {resource} cost", row.id))?;
-                if amount != 0 {
-                    cost.insert(resource.clone(), amount);
-                }
-            }
+            let roll = row.roll.as_ref().map(|roll| roll.spec(&row.id)).transpose()?;
+            let table = matches!(roll, Some(KernelRoll::Table { .. }));
             actions.push(KernelAction {
                 id: row.id.clone(),
                 label: row.label.text.clone(),
                 target: row.target.clone(),
-                cost,
-                roll: match &row.roll {
-                    Some(roll) => Some(KernelRoll {
-                        sides: engine_number(&roll.sides, &format!("{} die sides", row.id))?,
-                        threshold: engine_number(&roll.threshold, &format!("{} hit threshold", row.id))?,
-                    }),
-                    None => None,
+                cost: kernel_amounts(&row.costs, &format!("{} cost", row.id))?,
+                hit: (!table).then(|| row.hit.spec(&format!("{} hit adjustment", row.id))).transpose()?,
+                miss: if table || roll.is_none() { None } else {
+                    row.miss.as_ref().map(|effect| effect.spec(&format!("{} miss adjustment", row.id))).transpose()?
                 },
-                hit: row.hit.spec(&format!("{} hit adjustment", row.id))?,
-                miss: row.miss.as_ref()
-                    .map(|effect| effect.spec(&format!("{} miss adjustment", row.id))).transpose()?,
+                roll,
             });
         }
-        Ok(KernelSpec { version: KernelSpec::VERSION, host: KernelSpec::HOST.into(), resources, actions })
+        let tracks = self.tracks.iter().map(|row| {
+            let limit = &row.limit;
+            Ok(KernelTrack {
+                id: limit.id.clone(), label: limit.label.text.clone(), kind: row.kind.clone(),
+                initial: engine_number(&limit.initial, &format!("{} starting amount", limit.id))?,
+                maximum: engine_number(&limit.maximum, &format!("{} maximum", limit.id))?,
+            })
+        }).collect::<Result<Vec<_>, String>>()?;
+        Ok(EngineSpec::Pool(KernelSpec {
+            version: KernelSpec::VERSION, host: KernelSpec::HOST.into(), resources, actions,
+            tracks: (!tracks.is_empty()).then_some(tracks),
+            card_struggle: self.struggle.as_ref().map(DraftStruggle::spec).transpose()?,
+        }))
     }
 
     pub fn dirty(&self) -> bool {
@@ -747,6 +1257,9 @@ impl EngineDraft {
 
     pub fn changed(&mut self) {
         self.preview = None;
+        if let Some(quorum) = &mut self.quorum {
+            quorum.preview = None;
+        }
         self.note.clear();
     }
 
@@ -767,17 +1280,17 @@ impl EngineDraft {
     }
 
     pub fn remove_resource(&mut self, index: usize) {
-        if self.resources.len() <= 1 { return; }
-        let id = &self.resources[index].id;
-        if let Some(action) = self.actions.iter().find(|row| {
-            row.costs.get(id).is_some_and(|cost| engine_number(cost, "Cost") != Ok(0))
-                || row.hit.uses(id) || row.miss.as_ref().is_some_and(|effect| effect.uses(id))
-        }) {
-            self.note = format!("{} uses {id}. Clear that cost or outcome before removing it.", action.id);
+        if self.struggle.is_none() && self.resources.len() <= 1 { return; }
+        let id = self.resources[index].id.clone();
+        if let Some(used) = self.used_limit(&id, false) {
+            self.note = format!("{used} uses {id}. Clear that cost or effect before removing it.");
             return;
         }
         for row in &mut self.actions {
-            row.costs.remove(id);
+            row.costs.remove(&id);
+        }
+        for play in self.struggle.iter_mut().flat_map(|s| &mut s.cards).flat_map(|c| &mut c.plays) {
+            play.costs.remove(&id);
         }
         self.resources.remove(index);
         self.changed();
@@ -785,8 +1298,7 @@ impl EngineDraft {
 
     pub fn add_action(&mut self) {
         if self.actions.len() >= 32 { return; }
-        let id = (1..).map(|n| format!("action_{n}"))
-            .find(|id| self.actions.iter().all(|row| row.id != *id)).unwrap();
+        let id = self.next_action_id("action");
         self.actions.push(DraftAction {
             id: id.clone(), label: TextEdit::new("New action"), target: "self".into(),
             costs: BTreeMap::new(), roll: None, hit: DraftEffect::None, miss: None,
@@ -795,12 +1307,194 @@ impl EngineDraft {
     }
 
     pub fn remove_action(&mut self, index: usize) {
-        if self.actions.len() <= 1 { return; }
+        if self.actions.len() <= 1 && (self.struggle.is_none() || self.action_count() <= 1) { return; }
         let removed = self.actions.remove(index);
         if self.action == removed.id {
-            let next = self.actions[index.min(self.actions.len() - 1)].id.clone();
-            self.select(&next);
+            self.select_fallback();
         }
+        self.changed();
+    }
+
+    fn plays(&self) -> impl Iterator<Item = &DraftPlay> {
+        self.struggle.iter().flat_map(|s| &s.cards).flat_map(|c| &c.plays)
+    }
+
+    pub fn action_count(&self) -> usize {
+        self.actions.len() + self.plays().count()
+    }
+
+    fn next_action_id(&self, prefix: &str) -> String {
+        (1..).map(|n| format!("{prefix}_{n}"))
+            .find(|id| self.actions.iter().all(|row| row.id != *id) &&
+                self.plays().all(|play| play.id != *id)).unwrap()
+    }
+
+    fn select_fallback(&mut self) {
+        let next = self.actions.first().map(|row| &row.id)
+            .or_else(|| self.plays().next().map(|play| &play.id)).cloned().unwrap_or_default();
+        self.select(&next);
+    }
+
+    fn used_limit(&self, id: &str, track: bool) -> Option<&str> {
+        let uses_effect = |fx: &DraftEffect| fx.uses(id, track);
+        let uses_cost = |costs: &BTreeMap<String, NumberFieldState>| {
+            !track && costs.get(id).is_some_and(|cost| engine_number(cost, "Cost") != Ok(0))
+        };
+        for row in &self.actions {
+            let effects_use_limit = match row.roll.as_ref().and_then(|roll| roll.outcomes.as_ref()) {
+                Some(bands) => bands.iter().any(|band| uses_effect(&band.effect)),
+                None => uses_effect(&row.hit) || row.miss.as_ref().is_some_and(uses_effect),
+            };
+            if uses_cost(&row.costs) || effects_use_limit {
+                return Some(&row.id);
+            }
+        }
+        self.plays().find(|play| uses_cost(&play.costs) || play.effects.iter().any(uses_effect))
+            .map(|play| play.id.as_str())
+    }
+
+    pub fn add_track(&mut self, kind: &str) {
+        if self.tracks.len() >= 32 { return; }
+        let id = (1..).map(|n| format!("{kind}_{n}"))
+            .find(|id| self.tracks.iter().all(|row| row.limit.id != *id)).unwrap();
+        self.tracks.push(DraftTrack {
+            kind: kind.into(),
+            limit: DraftResource {
+                id, label: TextEdit::new(if kind == "clock" { "New clock" } else { "New track" }),
+                initial: number_edit(0), maximum: number_edit(4),
+            },
+        });
+        self.changed();
+    }
+
+    pub fn remove_track(&mut self, index: usize) {
+        let id = &self.tracks[index].limit.id;
+        if let Some(used) = self.used_limit(id, true) {
+            self.note = format!("{used} uses {id}. Clear that effect before removing it.");
+        } else {
+            self.tracks.remove(index);
+            self.changed();
+        }
+    }
+
+    pub fn use_outcome_table(&mut self, index: usize) {
+        let row = &mut self.actions[index];
+        let automatic = row.roll.is_none();
+        let roll = row.roll.get_or_insert_with(DraftRoll::default);
+        if roll.outcomes.is_some() { return; }
+        let sides = engine_number(&roll.sides, "Die sides").unwrap_or(20).clamp(2, 100);
+        let threshold = if automatic { 1 } else {
+            engine_number(&roll.threshold, "Hit threshold").unwrap_or(1).clamp(1, sides)
+        };
+        let mut bands = Vec::new();
+        if threshold > 1 {
+            bands.push(DraftBand {
+                id: "miss".into(), label: TextEdit::new("Miss"),
+                min: number_edit(1), max: number_edit(threshold - 1),
+                effect: row.miss.take().unwrap_or(DraftEffect::None),
+            });
+        }
+        bands.push(DraftBand {
+            id: "hit".into(), label: TextEdit::new("Hit"),
+            min: number_edit(threshold), max: number_edit(sides),
+            effect: std::mem::replace(&mut row.hit, DraftEffect::None),
+        });
+        row.miss = None;
+        roll.outcomes = Some(bands);
+        self.changed();
+    }
+
+    pub fn add_band(&mut self, index: usize) {
+        let roll = self.actions[index].roll.as_mut().unwrap();
+        let sides = engine_number(&roll.sides, "Die sides").unwrap_or(20).clamp(2, 100);
+        let bands = roll.outcomes.as_mut().unwrap();
+        if bands.len() >= 32 { return; }
+        let bounds = |row: &DraftBand| Some((
+            engine_number(&row.min, "").ok()?, engine_number(&row.max, "").ok()?
+        ));
+        let (min, max) = if let Some(gap) = (1..=sides).find(|face| {
+            !bands.iter().filter_map(bounds).any(|(min, max)| (min..=max).contains(face))
+        }) {
+            (gap, gap)
+        } else if let Some((band, (_, max))) = bands.iter_mut()
+            .filter_map(|row| bounds(row).map(|range| (row, range)))
+            .find(|(_, (min, max))| min < max)
+        {
+            band.max = number_edit(max - 1);
+            (max, max)
+        } else {
+            self.note = "Every die face already has its own outcome. Increase the die size to add another.".into();
+            return;
+        };
+        roll.add_band(min, max);
+        self.changed();
+    }
+
+    pub fn enable_struggle(&mut self, icon: &str) {
+        if self.struggle.is_some() { return; }
+        self.struggle = Some(DraftStruggle {
+            icons: vec![icon.into()], hand: Vec::new(), opposition_hand: None, cards: Vec::new(),
+        });
+        self.add_card();
+        self.add_play(0, icon);
+    }
+
+    pub fn remove_struggle(&mut self) {
+        if self.resources.is_empty() || self.actions.is_empty() { return; }
+        self.struggle = None;
+        self.select_fallback();
+    }
+
+    pub fn add_card(&mut self) {
+        let Some(struggle) = &mut self.struggle else { return };
+        if struggle.cards.len() >= 32 { return; }
+        let Some(icon) = struggle.icons.first() else { return };
+        let id = (1..).map(|n| format!("card_{n}"))
+            .find(|id| struggle.cards.iter().all(|card| card.id != *id)).unwrap();
+        if struggle.hand.is_empty() {
+            struggle.hand.push(id.clone());
+        }
+        struggle.cards.push(DraftCard {
+            id, label: TextEdit::new("New card"),
+            icons: BTreeMap::from([(icon.clone(), number_edit(1))]), plays: Vec::new(),
+        });
+        self.changed();
+    }
+
+    pub fn remove_card(&mut self, index: usize) {
+        let count = self.action_count();
+        let Some(struggle) = &mut self.struggle else { return };
+        if struggle.cards.len() <= 1 || count <= struggle.cards[index].plays.len() { return; }
+        let card = struggle.cards.remove(index);
+        struggle.hand.retain(|id| id != &card.id);
+        if struggle.hand.is_empty() {
+            struggle.hand.push(struggle.cards[0].id.clone());
+        }
+        if let Some(hand) = &mut struggle.opposition_hand {
+            hand.retain(|id| id != &card.id);
+        }
+        if card.plays.iter().any(|play| play.id == self.action) {
+            self.select_fallback();
+        }
+        self.changed();
+    }
+
+    pub fn add_play(&mut self, index: usize, icon: &str) {
+        let id = self.next_action_id("play");
+        let card = &mut self.struggle.as_mut().unwrap().cards[index];
+        if card.plays.len() >= 32 { return; }
+        card.plays.push(DraftPlay {
+            id: id.clone(), label: TextEdit::new("New play"), icon: icon.into(),
+            icon_cost: number_edit(1), costs: BTreeMap::new(),
+            effects: [DraftEffect::None, DraftEffect::None, DraftEffect::None],
+        });
+        self.select(&id);
+    }
+
+    pub fn remove_play(&mut self, card: usize, play: usize) {
+        if self.action_count() <= 1 { return; }
+        let removed = self.struggle.as_mut().unwrap().cards[card].plays.remove(play);
+        if self.action == removed.id { self.select_fallback(); }
         self.changed();
     }
 }
@@ -811,6 +1505,8 @@ pub struct Family {
     pub id: String,
     pub name: String,
     pub says: String,
+    #[serde(default)]
+    pub chapters: Vec<Chapter>,
 }
 
 struct SceneBed {
@@ -844,6 +1540,7 @@ pub struct Studio {
     engine_drafts: HashMap<String, EngineDraft>,
     pub rules_rail_drafts: HashMap<String, TextEdit>,
     pub rules_value_drafts: HashMap<(bool, String), TextEdit>,
+    pub rule_size_edit: NumberFieldState,
     /// Your Stuff → Rules, rather than the shop's rule sets.
     pub rules_mine: bool,
     pub asset: AssetKind,
@@ -1064,6 +1761,7 @@ impl Studio {
             engine_drafts: HashMap::new(),
             rules_rail_drafts: HashMap::new(),
             rules_value_drafts: HashMap::new(),
+            rule_size_edit: NumberFieldState::default(),
             rules_mine: false,
             asset: AssetKind::Shelf,
             assets_mine: false,
@@ -1286,6 +1984,9 @@ impl Studio {
     }
 
     pub fn show_my_rules(&mut self) {
+        if !self.keep_rules_draft() {
+            return;
+        }
         self.stuff_open = true;
         self.surface = Surface::Rules;
         self.rules_mine = true;
@@ -2581,28 +3282,36 @@ impl Studio {
             return;
         }
         let Some(spec) = book.kernels.as_ref()
-            .and_then(|wire| serde_json::from_value::<KernelSpec>(wire.clone()).ok())
+            .and_then(|wire| serde_json::from_value::<EngineSpec>(wire.clone()).ok())
             .filter(|spec| spec.supported(&self.kernel_catalog))
         else { return };
         self.engine_drafts.insert(book.id.clone(), EngineDraft::new(spec, true));
     }
 
-    fn engine_template(&self) -> Option<KernelSpec> {
-        serde_json::from_value::<KernelSpec>(
-            self.kernel_catalog.templates.get(KernelSpec::HOST)?.clone()
+    fn engine_template_named(&self, name: &str) -> Option<EngineSpec> {
+        serde_json::from_value::<EngineSpec>(
+            self.kernel_catalog.templates.get(name)?.clone()
         ).ok().filter(|spec| spec.supported(&self.kernel_catalog))
     }
 
     pub fn can_start_engine(&self) -> bool {
+        self.can_start_engine_named(KernelSpec::HOST)
+    }
+
+    pub fn can_start_engine_named(&self, name: &str) -> bool {
         self.open_book_doc().is_some_and(|book| {
             !book.built_in && book.kernels.is_none() && book.runtime_status != "invalid"
                 && self.families.iter().any(|family| family.id == book.family)
-        }) && self.engine_template().is_some()
+        }) && self.engine_template_named(name).is_some()
     }
 
     pub fn start_engine(&mut self) {
-        if self.engine_draft().is_none() && self.can_start_engine() {
-            if let (Some(id), Some(spec)) = (self.book.clone(), self.engine_template()) {
+        self.start_engine_named(KernelSpec::HOST);
+    }
+
+    pub fn start_engine_named(&mut self, name: &str) {
+        if self.engine_draft().is_none() && self.can_start_engine_named(name) {
+            if let (Some(id), Some(spec)) = (self.book.clone(), self.engine_template_named(name)) {
                 self.engine_drafts.insert(id, EngineDraft::new(spec, false));
             }
         }
@@ -2628,15 +3337,35 @@ impl Studio {
 
     pub fn preview_engine(&mut self) {
         let Some(draft) = self.engine_draft() else { return };
+        if let Some(quorum) = &draft.quorum {
+            let result = quorum.spec().and_then(|spec| {
+                crate::catalog::preview_quorum(&spec, &draft.action, &quorum.sample_role)
+            });
+            if result.is_ok() {
+                self.inspector.set_open(true);
+            }
+            let draft = self.engine_edit();
+            draft.changed();
+            match result {
+                Ok(preview) => draft.quorum.as_mut().unwrap().preview = Some(preview),
+                Err(error) => draft.note = error,
+            }
+            return;
+        }
         let result = draft.spec().and_then(|spec| {
-            let action = spec.actions.iter().find(|action| action.id == draft.action)
-                .ok_or("Select an action to preview.")?;
-            let face = if action.roll.is_some() {
+            let EngineSpec::Pool(spec) = spec else {
+                unreachable!("Quorum preview is handled separately");
+            };
+            let action = spec.actions.iter().find(|action| action.id == draft.action);
+            if action.is_none() && !draft.plays().any(|play| play.id == draft.action) {
+                return Err("Select an action or card play to preview.".into());
+            }
+            let face = if action.is_some_and(|action| action.roll.is_some()) {
                 engine_number(&draft.face, "Sample die face")?
             } else {
                 1
             };
-            crate::catalog::preview_kernel(&spec, &action.id, face)
+            crate::catalog::preview_kernel(&spec, &draft.action, face)
         });
         if result.is_ok() {
             self.inspector.set_open(true);
@@ -2653,8 +3382,16 @@ impl Studio {
         let Some(draft) = self.engine_draft().filter(|draft| draft.dirty()) else { return };
         let Some(book) = self.open_book_doc().filter(|book| !book.built_in) else { return };
         let first = book.revision.is_empty();
-        let result: Result<(Book, KernelSpec), String> = (|| {
+        let result: Result<(Book, EngineSpec), String> = (|| {
             let spec = draft.spec()?;
+            if !first && book.family != "quorum" && matches!(spec, EngineSpec::Quorum(_))
+                && (self.dirty || {
+                    let edited = self.rules_with_drafts(book)?;
+                    edited.mechanics != book.mechanics || edited.wait_lines != book.wait_lines
+                })
+            {
+                return Err("Save your Book and Screens changes before switching this ruleset to Quorum.".into());
+            }
             let book = if first { self.rules_with_drafts(book)? } else { book.clone() };
             let spec = crate::catalog::check_kernel(&spec)?;
             if cfg!(test) {
@@ -2666,7 +3403,7 @@ impl Studio {
         match result {
             Ok((saved, spec)) => {
                 if let Some(book) = self.books.iter_mut().find(|book| book.id == saved.id) {
-                    if first {
+                    if first || book.family != saved.family {
                         *book = saved;
                         self.dirty = false;
                         self.designer.undo.remove(&book.id);
@@ -2767,13 +3504,8 @@ impl Studio {
             .books
             .iter()
             .find(|b| b.id == id)
-            .and_then(|b| {
-                b.chapters
-                    .iter()
-                    .find(|c| !c.entries.is_empty())
-                    .map(|c| c.id.clone())
-            })
-            .unwrap_or_else(|| "sheet".into());
+            .and_then(|b| b.chapters.first().map(|c| c.id.clone()))
+            .unwrap_or_default();
         self.open_chapter(&chapter);
     }
 
@@ -2791,6 +3523,10 @@ impl Studio {
     }
 
     pub fn open_chapter(&mut self, id: &str) {
+        if self.pending_delete.as_deref().is_some_and(|key| key.starts_with("remove-chapter:")) {
+            self.pending_delete = None;
+        }
+        self.editor_menu.clear();
         self.screens = false;
         self.engine = false;
         self.chapter = id.to_string();
@@ -2895,6 +3631,7 @@ impl Studio {
     }
 
     pub fn select_entry(&mut self, id: &str) {
+        self.editor_menu.clear();
         let Some(book) = self.book.clone() else {
             return;
         };
@@ -3235,9 +3972,12 @@ impl Studio {
                         self.designer.undo.remove(&book.id);
                     }
                     self.dirty = false;
+                    self.pending_delete = None;
                     self.load_fields();
                     self.seed_rules_rail();
-                    self.status = "Rules profile saved.".into();
+                    let revision = self.open_book_doc().map_or("", |book|
+                        book.revision.get(..8).unwrap_or(&book.revision));
+                    self.status = format!("Rules profile saved ({revision}).");
                 }
                 Err(error) => self.status = format!("Not written. {error}"),
             }
@@ -3340,24 +4080,14 @@ impl Studio {
             return;
         }
         let family = self.draft_family.clone();
-        let says = self
-            .families
-            .iter()
-            .find(|row| row.id == family)
-            .map(|row| row.says.clone())
-            .unwrap_or_default();
-        let mut chapters = empty_chapters();
-        if let Some(chapter) = chapters.iter_mut().find(|c| c.id == "resolution") {
-            chapter.entries.push(Entry {
-                id: "attempt".into(),
-                kind: "rule".into(),
-                title: "An attempt".into(),
-                text:
-                    "Describe how an attempt is rolled. The engine does not roll this ruleset yet."
-                        .into(),
-                runs: false,
-                locked: false,
-            });
+        let Some(template) = self.families.iter().find(|row| row.id == family) else {
+            self.status = "Choose a family for this ruleset.".into();
+            return;
+        };
+        let says = template.says.clone();
+        let chapters = template.chapters.clone();
+        if !self.keep_rules_draft() {
+            return;
         }
         self.engine_drafts.remove(&id);
         self.books.push(Book {
@@ -3379,7 +4109,8 @@ impl Studio {
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
-        self.status = "Written into this window. The engine does not roll it yet.".into();
+        self.dirty = true;
+        self.status = "Unsaved ruleset. The engine does not roll it yet.".into();
     }
 
     pub fn check_report(&self) -> String {
@@ -3490,6 +4221,9 @@ impl Studio {
         let (name, body) = self.fields_of();
         self.name_edit = TextEdit::new(name);
         self.body_edit = TextEdit::new(body);
+        self.rule_size_edit = NumberFieldState::new(self.selected_rule_entry()
+            .filter(|entry| matches!(entry.kind.as_str(), "track" | "clock"))
+            .map(|entry| entry.details.size as f64));
         let pairs = self.draft_pairs();
         self.drafts.clear();
         for (key, value) in pairs {
@@ -4580,7 +5314,13 @@ impl Studio {
                     scene_pairs(&mut pairs, scene);
                 }
             }
-            Selection::Entry { .. } | Selection::ScreenBlock { .. } => {}
+            Selection::Entry { .. } => {
+                if let Some(entry) = self.selected_rule_entry().filter(|entry| !entry.locked) {
+                    pairs.extend(entry.editable_fields().into_iter()
+                        .map(|field| (field.key(), field.get(entry).to_owned())));
+                }
+            }
+            Selection::ScreenBlock { .. } => {}
         }
         pairs
     }
@@ -5081,6 +5821,7 @@ fn empty_chapters() -> Vec<Chapter> {
             title: (*title).into(),
             about: (*about).into(),
             entries: Vec::new(),
+            required: false,
         })
         .collect()
 }
@@ -5162,6 +5903,7 @@ fn card_struggle() -> Book {
                     text: "A card carries icons. A struggle spends them. The engine does not roll this yet.".into(),
                     runs: false,
                     locked: false,
+                    details: EntryFields::default(),
                 },
             )],
         ),
@@ -5227,7 +5969,7 @@ mod tests {
         studio.preview_engine();
         let preview = studio.engine_draft().unwrap().preview.as_ref().unwrap();
         assert_eq!(preview.roll, Some(10));
-        assert!(preview.hit);
+        assert_eq!(preview.hit, Some(true));
         assert_eq!(preview.before["player"]["effort"], 2);
         assert_eq!(preview.balances["player"]["effort"], 1);
         assert_eq!(preview.balances["sample_target"]["guard"], 3);
@@ -5251,7 +5993,7 @@ mod tests {
     #[test]
     fn engine_discard_restores_saved_order_and_blocks_referenced_resource_removal() {
         let mut studio = Studio::sample();
-        let spec = studio.engine_template().unwrap();
+        let spec = studio.engine_template_named(KernelSpec::HOST).unwrap();
         let mut book = card_struggle();
         book.kernels = Some(serde_json::to_value(&spec).unwrap());
         studio.books.push(book);
@@ -5266,13 +6008,178 @@ mod tests {
         draft.resources.swap(0, 2);
         draft.add_action();
         draft.remove_action(1);
-        let edited = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap();
+        let EngineSpec::Pool(edited) = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
+        else { panic!("expected pool draft") };
         assert_eq!(edited.resources[0].id, "resource_1");
         assert_eq!(edited.actions[1].id, "action_1");
         studio.discard_engine();
         let draft = studio.engine_draft().unwrap();
         assert_eq!(draft.spec().unwrap(), spec);
         assert!(!draft.dirty());
+    }
+
+    #[test]
+    fn quorum_draft_round_trips_order_cost_discounts_and_predicates() {
+        let mut studio = Studio::sample();
+        let template = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+        studio.open_rules_book("quorum");
+        studio.show_engine();
+        assert!(studio.engine_draft().is_none());
+        assert!(!studio.can_start_engine_named(EngineSpec::QUORUM));
+
+        let mut book = card_struggle();
+        book.kernels = Some(template.clone());
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        studio.show_engine();
+        let draft = studio.engine_edit();
+        assert!(!draft.dirty());
+        assert_eq!(serde_json::to_value(draft.spec().unwrap()).unwrap(), template);
+
+        let quorum = draft.quorum.as_mut().unwrap();
+        let propose = quorum.moves.iter().position(|row| row.id == "propose").unwrap();
+        quorum.moves.rotate_left(propose);
+        quorum.moves[0].attention.set_value(Some(3.0));
+        quorum.moves[0].discounts.as_mut().unwrap().insert("scout".into(), number_edit(2));
+        quorum.min_seals = Some(number_edit(1));
+        quorum.max_open_challenges = Some(number_edit(0));
+        quorum.ticks_lte = number_edit(2);
+        quorum.drift_gte = number_edit(2);
+        draft.changed();
+        assert!(draft.dirty());
+        let spec = draft.spec().unwrap();
+        assert_eq!(crate::catalog::check_kernel(&spec).unwrap(), spec);
+        let edited = serde_json::to_value(spec).unwrap();
+        assert_eq!(edited["protocol"]["moves"][0], serde_json::json!({
+            "id": "propose", "cost": {"Attention": 3}, "discounts": {"composer": 1, "scout": 2},
+        }));
+        assert_eq!(edited["protocol"]["win"], serde_json::json!({"min_seals": 1, "max_open_challenges": 0}));
+        assert_eq!(edited["protocol"]["lose"], serde_json::json!({"ticks_lte": 2, "drift_gte": 2}));
+
+        draft.select("propose");
+        draft.quorum.as_mut().unwrap().sample_role = "scout".into();
+        studio.preview_engine();
+        let draft = studio.engine_edit();
+        let preview = draft.quorum.as_ref().unwrap().preview.as_ref()
+            .unwrap_or_else(|| panic!("{}", draft.note));
+        assert_eq!(preview.before.attention - preview.after.attention, 1);
+        assert_eq!(preview.before.ticks - preview.after.ticks, 1);
+        assert!(preview.blocked.is_none());
+        assert_eq!(studio.open_book_doc().unwrap().kernels.as_ref(), Some(&template));
+
+        studio.engine_edit().select("seal");
+        studio.preview_engine();
+        let draft = studio.engine_edit();
+        let preview = draft.quorum.as_ref().unwrap().preview.as_ref().unwrap();
+        assert_eq!(preview.after.status, "won");
+        assert_eq!(preview.after.seals, 1);
+
+        let draft = studio.engine_edit();
+        draft.quorum.as_mut().unwrap().moves[0].attention.set_value(Some(1.0));
+        studio.check();
+        assert!(studio.engine_draft().unwrap().note.contains("discounts.scout"));
+        studio.discard_engine();
+        let draft = studio.engine_draft().unwrap();
+        assert_eq!(serde_json::to_value(draft.spec().unwrap()).unwrap(), template);
+        assert!(!draft.dirty());
+
+        let mut unsupported = template;
+        unsupported["protocol"]["win"]["future"] = true.into();
+        assert!(serde_json::from_value::<EngineSpec>(unsupported).is_err());
+    }
+
+    #[test]
+    fn card_starter_round_trips_and_previews_new_outcomes() {
+        let mut studio = Studio::sample();
+        let template = studio.kernel_catalog.templates[KernelSpec::CARD_TEMPLATE].clone();
+        let mut book = card_struggle();
+        book.kernels = Some(template.clone());
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        studio.show_engine();
+        let draft = studio.engine_edit();
+        assert!(!draft.dirty());
+        assert_eq!(serde_json::to_value(draft.spec().unwrap()).unwrap(), template);
+
+        draft.remove_track(1);
+        assert!(draft.note.contains("survey uses alarm"));
+        draft.select("survey");
+        draft.face.set_value(Some(2.0));
+        studio.preview_engine();
+        let draft = studio.engine_edit();
+        let preview = draft.preview.as_ref().unwrap();
+        assert_eq!(preview.roll, Some(2));
+        assert_eq!(preview.hit, None);
+        assert_eq!(preview.outcome.as_ref().unwrap().label, "Setback");
+        assert_eq!(preview.before_tracks["player"]["alarm"], 0);
+        assert_eq!(preview.tracks["player"]["alarm"], 2);
+
+        draft.select("interpret");
+        studio.preview_engine();
+        let draft = studio.engine_edit();
+        let preview = draft.preview.as_ref().unwrap();
+        assert_eq!(preview.roll, None);
+        assert_eq!(preview.outcome.as_ref().unwrap().label, "Win");
+        assert_eq!(preview.struggle.as_ref().unwrap().strength, 2);
+        assert_eq!(preview.before_hands["player"], ["lantern_notes"]);
+        assert!(preview.hands["player"].is_empty());
+        assert_eq!(preview.hands["sample_target"], ["tangled_mark"]);
+
+        draft.struggle.as_mut().unwrap().opposition_hand = Some(vec![]);
+        let empty = serde_json::to_value(draft.spec().unwrap()).unwrap();
+        assert_eq!(empty["card_struggle"]["opposition_hand"], serde_json::json!([]));
+        draft.struggle.as_mut().unwrap().opposition_hand = None;
+        let mirrored = serde_json::to_value(draft.spec().unwrap()).unwrap();
+        assert!(mirrored["card_struggle"].get("opposition_hand").is_none());
+        studio.discard_engine();
+        assert_eq!(serde_json::to_value(studio.engine_edit().spec().unwrap()).unwrap(), template);
+    }
+
+    #[test]
+    fn typed_draft_can_add_extensions_without_a_card_template() {
+        let studio = Studio::sample();
+        let base = studio.engine_template_named(KernelSpec::HOST).unwrap();
+        let mut draft = EngineDraft::new(base, true);
+        draft.add_track("clock");
+        draft.use_outcome_table(0);
+        draft.add_band(0);
+        let bands = draft.actions[0].roll.as_mut().unwrap().outcomes.as_mut().unwrap();
+        assert_eq!(bands.len(), 2);
+        bands[1].effect = DraftEffect::adjust_track("clock_1".into());
+        draft.enable_struggle("scroll");
+        let play = &mut draft.struggle.as_mut().unwrap().cards[0].plays[0];
+        play.effects[0] = DraftEffect::adjust_track("clock_1".into());
+        let EngineSpec::Pool(checked) = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
+        else { panic!("expected pool draft") };
+        assert!(checked.actions[0].hit.is_none());
+        assert_eq!(checked.tracks.unwrap()[0].kind, "clock");
+        assert_eq!(checked.card_struggle.unwrap().hand, ["card_1"]);
+        let mut unknown = serde_json::to_value(draft.spec().unwrap()).unwrap();
+        unknown["actions"][0]["roll"]["future"] = true.into();
+        assert!(serde_json::from_value::<KernelSpec>(unknown).is_err());
+    }
+
+    #[test]
+    fn card_only_draft_allows_empty_resources_and_actions() {
+        let studio = Studio::sample();
+        let base = studio.engine_template_named(KernelSpec::CARD_TEMPLATE).unwrap();
+        let mut draft = EngineDraft::new(base, true);
+        for _ in 0..draft.actions.len() {
+            draft.remove_action(0);
+        }
+        for play in &mut draft.struggle.as_mut().unwrap().cards[0].plays {
+            play.costs.clear();
+        }
+        for _ in 0..draft.resources.len() {
+            draft.remove_resource(0);
+        }
+        draft.remove_play(0, 1);
+        draft.remove_play(0, 0); // The only remaining action must stay.
+        let EngineSpec::Pool(spec) = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
+        else { panic!("expected pool draft") };
+        assert!(spec.actions.is_empty() && spec.resources.is_empty());
+        assert_eq!(draft.action, "interpret");
+        assert_eq!(spec.card_struggle.unwrap().cards[0].plays.len(), 1);
     }
 
     use super::*;

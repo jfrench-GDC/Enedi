@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from .dice import DiceError
 from .engine import Engine, EngineError
+from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
 from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
                        player_wants_to_glance, player_wants_to_look,
@@ -699,7 +700,7 @@ def execute_action(spec: dict, engine: Engine) -> dict:
     if t == "fact":
         engine.record_fact(spec.get("kind", "world"), spec["text"], spec.get("known_by"))
         return {"ok": True, "kind": "fact"}
-    if t in ("propose", "challenge", "cite", "revise", "retrieve", "seal", "pass"):
+    if t in QUORUM_MOVES:
         actor = spec.get("actor", "pc")
         r = engine.quorum_move(actor, t, **{
             k: v for k, v in spec.items() if k not in ("type", "actor")
@@ -732,6 +733,9 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
             narration_lines.append(line)
             continue
         name, rest = m.group(1), m.group(2).strip()
+        if name in QUORUM_MOVES:
+            actions.append(_parse_quorum_command(name, rest))
+            continue
         spec = {"type": name}
         if rest:
             # simple "key=value key=value" args, plus a few positional conveniences
@@ -742,6 +746,32 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
                     spec.setdefault("_words", []).append(tok)
         actions.append(_normalize_command(name, spec))
     return "\n".join(narration_lines), actions
+
+
+def _parse_quorum_command(move: str, rest: str) -> dict:
+    """Propose takes cites (or 'gap') then text; cite/revise name a warrant first."""
+    spec = {"type": move}
+    parts = rest.split(maxsplit=1)
+    if not parts:
+        return spec
+    subject = parts[0]
+    detail = parts[1] if len(parts) == 2 else ""
+    if move == "propose":
+        spec["text"] = detail
+        if subject.lower() == "gap":
+            spec["gap"] = True
+        else:
+            spec["cites"] = subject
+    elif move in ("challenge", "cite", "revise"):
+        spec["warrant"] = subject
+        if move == "cite":
+            spec["cites"] = detail
+        elif move == "revise":
+            if detail == "--strike":
+                spec["strike"] = True
+            else:
+                spec["text"] = detail
+    return spec
 
 
 def _normalize_command(name: str, spec: dict) -> dict:
@@ -923,10 +953,9 @@ class Session:
 
         # Quorum: inject protocol moves from clear player verbs when the small
         # decider returned nothing (or forgot propose/seal/pass).
-        if not self.manual:
+        if not self.manual and self.engine.supports_quorum:
             from .quorum_intent import quorum_actions_from_text
-            q_types = {"propose", "challenge", "cite", "revise", "retrieve", "seal", "pass"}
-            if not any(a.get("type") in q_types for a in actions):
+            if not any(a.get("type") in QUORUM_MOVES for a in actions):
                 injected_q = quorum_actions_from_text(player_text, self.engine, who)
                 if injected_q:
                     actions = list(actions) + injected_q
@@ -1075,7 +1104,7 @@ class Session:
                     # crash the turn — treat like a rejected action.
                     rejections.append({"action": spec, "reason": f"bad action: {e}"})
 
-        _run(actions)
+        _run(self.engine.order_quorum_actions(actions))
         # A check or a look is unresolved fiction until the GM hears the result
         # and answers in character. One follow-up, so this cannot loop.
         looked = any(r.get("kind") == "look" for r in results)

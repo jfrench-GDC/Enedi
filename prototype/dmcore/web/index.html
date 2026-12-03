@@ -688,6 +688,8 @@
   .seen .who {
     font: 650 .66rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--interactive);
   }
+  .authored-panel { display: flex; flex-direction: column; gap: var(--space-04); }
+  .authored-track .track span { white-space: normal; overflow-wrap: anywhere; }
   button.say {
     align-self: flex-start; background: var(--text-primary); color: var(--text-on-layer);
     border-radius: var(--radius-lg); padding: var(--space-05) 16px; min-height: 48px;
@@ -3937,21 +3939,17 @@
       // The pinned runtime, not the profile's inherited family/sheet, owns these moves.
       const layout = (sys.layout || {}).player || {};
       const slots = Object.values(layout).flat();
-      const panel = DMPanels.authoredPlay(authored);
+      const panel = DMPanels.authoredPlay(s, !playerDead(s) && !caseWon(s));
+      const authoredBlock = (html) => html ? `<div class="authored-panel">${html}</div>` : "";
       if (slots.includes("authored_actions") || slots.includes("authored_resources")) {
-        const content = document.createElement("template");
-        content.innerHTML = panel;
-        const { firstElementChild, lastElementChild } = content.content;
-        if ((authored.resources || []).length && firstElementChild) {
-          parts.authored_resources = DMPanels.playsBlock(firstElementChild.outerHTML);
-        }
-        if ((authored.actions || []).length && lastElementChild) {
-          parts.authored_actions = DMPanels.playsBlock(lastElementChild.outerHTML);
+        for (const id of ["authored_resources", "authored_actions"]) {
+          if (slots.includes(id) && panel[id]) parts[id] = DMPanels.playsBlock(authoredBlock(panel[id]));
         }
         parts.actions = DMPanels.playsBlock(deskGlance);
       } else {
         // A running campaign can still pin an engine that's since been removed from its profile.
-        parts.actions = DMPanels.playsBlock(deskGlance + panel);
+        parts.actions = DMPanels.playsBlock(deskGlance
+          + authoredBlock(panel.authored_resources) + authoredBlock(panel.authored_actions));
       }
       return parts;
     }

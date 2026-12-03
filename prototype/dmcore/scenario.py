@@ -484,6 +484,7 @@ class Scenario:
         runtime = _resolve_runtime(self.ruleset)
         snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
                     if runtime["kind"] == "declarative" else None)
+        protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
 
         c = Campaign(
             id=campaign_id,
@@ -697,7 +698,7 @@ class Scenario:
                 e.data["inventory"].append({"id": item.id, "name": item.name,
                                            "kind": item.kind, "effect": item.effect,
                                            "abilities": item.abilities})
-            if self.ruleset == "quorum":
+            if protocol is not None:
                 from .engines import quorum as quorum_mod
                 role = quorum_mod.normalize_role(e.data.get("role") or member.get("role"))
                 e.data["role"] = role
@@ -719,33 +720,6 @@ class Scenario:
                         known.append(dest)
                 e.data["known_places"] = known
             c.entities[e.id] = e
-
-        # Quorum protocol state: Ledger / Frame / Pulse clock on a meta entity.
-        if self.ruleset == "quorum":
-            from .engines import quorum as quorum_mod
-            cfg = self.raw.get("quorum") if isinstance(self.raw.get("quorum"), dict) else {}
-            seed_ledger = []
-            for f in self.facts:
-                if isinstance(f, dict):
-                    seed_ledger.append({
-                        "id": str(f.get("id") or ""),
-                        "text": str(f.get("text") or ""),
-                        "source": "seed",
-                    })
-            cache = cfg.get("cache") if isinstance(cfg.get("cache"), list) else []
-            state = quorum_mod.empty_state(
-                ticks=int(cfg.get("ticks", quorum_mod.DEFAULT_TICKS) or quorum_mod.DEFAULT_TICKS),
-                max_drift=int(cfg.get("max_drift", quorum_mod.DEFAULT_MAX_DRIFT)
-                              or quorum_mod.DEFAULT_MAX_DRIFT),
-                opacity=int(cfg.get("opacity", quorum_mod.DEFAULT_OPACITY)
-                            or quorum_mod.DEFAULT_OPACITY),
-                ledger=seed_ledger,
-                cache=cache,
-            )
-            c.entities["__quorum__"] = Entity(
-                id="__quorum__", kind="meta", name="Quorum",
-                data=state,
-            )
 
         # Encounter enemies, instantiated as entities so attacks resolve.
         # (Triggering encounters *in play* is a later feature; for the thin slice
@@ -777,10 +751,31 @@ class Scenario:
                     },
                 )
 
+        # Quorum protocol state: Ledger / Frame / Pulse clock on a meta entity.
+        if protocol is not None:
+            from .engines import quorum as quorum_mod
+            if "__quorum__" in c.entities:
+                raise ValueError("__quorum__ is reserved for the Quorum protocol")
+            cfg = self.raw.get("quorum") if isinstance(self.raw.get("quorum"), dict) else {}
+            seed_ledger = [{"id": f.id, "text": f.text, "source": "seed"} for f in c.facts]
+            state = quorum_mod.empty_state(
+                ticks=int(cfg.get("ticks") or quorum_mod.DEFAULT_TICKS),
+                # Built-in scenarios set their own limit; authored hosts pin it in lose.drift_gte.
+                max_drift=int(cfg.get("max_drift") or protocol.drift_gte) if not snapshot else None,
+                opacity=int(cfg.get("opacity") or quorum_mod.DEFAULT_OPACITY),
+                ledger=seed_ledger,
+                cache=cfg.get("cache") if isinstance(cfg.get("cache"), list) else [],
+                protocol=protocol,
+            )
+            c.entities["__quorum__"] = Entity(
+                id="__quorum__", kind="meta", name="Quorum", data=state,
+            )
+
         if snapshot is not None:
             for ent in c.entities.values():
                 if ent.kind in KERNEL_ACTOR_KINDS:
-                    ent.data["kernel_resources"] = kernels.initial_resources(snapshot["spec"])
+                    if snapshot["spec"]["host"] == kernels.HOST:
+                        ent.data.update(kernels.initial_actor_state(snapshot["spec"], opposition=ent.kind != "pc"))
                     ref = ent.data.get("location")
                     location = self.location(ref) if isinstance(ref, str) else None
                     if location is not None:

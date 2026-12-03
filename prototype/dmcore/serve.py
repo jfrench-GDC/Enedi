@@ -286,6 +286,12 @@ def describe_result(r: dict) -> str:
     if kind == "kernel_action":
         label = r.get("label") or "Action"
         face = r.get("roll")
+        if outcome := r.get("outcome"):
+            result = outcome["label"]
+            if struggle := r.get("struggle"):
+                return (f"{label} — {result} ({struggle['strength']} to {struggle['opposition']} "
+                        f"{struggle['icon']}).")
+            return f"{label} — {face}, {result}." if face is not None else f"{label} — {result}."
         return f"{label} — {face}, {'hit' if r.get('hit') else 'miss'}." if face is not None else f"{label}."
     if kind == "quorum_move":
         return _describe_quorum_move(r)
@@ -742,7 +748,7 @@ class App:
         pc = self._pc()
         loc = self.scenario.location(c.current_location) if c.current_location else None
         pool = pc.data.get("pool") or {}
-        profile = profile_for(c.ruleset)
+        profile = profile_for(c.ruleset, runtime_spec=self.engine.runtime_spec)
         light_tier = self.engine._actor_light_tier(pc)
         in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
         authored = self._kernel_panel(pc)
@@ -1140,12 +1146,7 @@ class App:
             "last_attack": self.last_attack,
             "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
-            "quorum": (
-                self.engine.quorum_snapshot()
-                if getattr(self.engine, "quorum_snapshot", None)
-                and profile.get("family") == "quorum"
-                else None
-            ),
+            "quorum": self.engine.quorum_snapshot() if self.engine.supports_quorum else None,
         }
         self._persist_transcript()
         return payload
@@ -1708,8 +1709,10 @@ class App:
         self.engine.note_mentions(self._pc().id, " ".join(bits))
 
     def _campaign_family(self) -> str:
+        if self.engine.supports_quorum:
+            return "quorum"
         ruleset = getattr(self.engine.campaign, "ruleset", "") or ""
-        return str((profile_for(ruleset) or {}).get("family") or ruleset or "")
+        return str(profile_for(ruleset, runtime_spec=self.engine.runtime_spec).get("family") or ruleset or "")
 
     def _remember_theater(self, result: dict) -> None:
         """Store a family theater envelope; keep last_gate as the d20/legacy alias."""
@@ -1763,23 +1766,49 @@ class App:
         spec = self.engine.kernel_spec
         if spec is None:
             return None
-        balances = pc.data.get("kernel_resources") or {}
-        targets = self.engine.kernel_targets(pc.id)
+        available = self.engine.kernel_actor_available(pc.id)
+        state_ok = kernels.valid_actor_state(spec, pc.data)
+        balances = pc.data["kernel_resources"] if state_ok else {}
+        hand = pc.data.get("kernel_hand", []) if state_ok else []
+        targets = self.engine.kernel_targets(pc.id) if available else []
         actions = []
-        for action in spec["actions"]:
+        for action in kernels.actions(spec):
             choices = targets if action["target"] == "actor" else []
-            if not pc.alive() or not balances:
+            if not available:
                 reason = "Actor unavailable"
-            elif any(balances.get(key, 0) < amount for key, amount in action["cost"].items()):
-                reason = "Not enough resources"
-            elif action["target"] == "actor" and not choices:
-                reason = "No available target"
             else:
-                reason = ""
-            actions.append({key: action[key] for key in ("id", "label", "cost", "target")} |
-                           {"targets": choices, "blocked": reason})
-        return {"resources": [{**row, "current": balances.get(row["id"], 0)}
-                              for row in spec["resources"]], "actions": actions}
+                reason = kernels.cost_block(action, balances, hand)
+                if not reason and action["target"] == "actor" and not choices:
+                    reason = "No available target"
+            row = {key: action[key] for key in ("id", "label", "cost", "target")}
+            row.update(targets=choices, blocked=reason)
+            if "card" in action:
+                row.update({key: action[key] for key in ("card", "icon", "icon_cost")})
+            if "outcomes" in (roll := action.get("roll", {})):
+                row["roll"] = {"sides": roll["sides"], "outcomes": [
+                    {key: band[key] for key in ("id", "label", "min", "max")}
+                    for band in roll["outcomes"]
+                ]}
+            actions.append(row)
+        panel = {"resources": [{**row, "current": balances.get(row["id"], 0)}
+                               for row in spec["resources"]], "actions": actions}
+        if "tracks" in spec:
+            levels = pc.data["kernel_tracks"] if state_ok else {}
+            panel["tracks"] = [
+                {**row, "current": levels.get(row["id"], 0),
+                 **({"filled": levels.get(row["id"], 0) == row["maximum"]}
+                    if row["kind"] == "clock" else {})}
+                for row in spec["tracks"]
+            ]
+        if struggle := spec.get("card_struggle"):
+            cards = {card["id"]: card for card in struggle["cards"]}
+            panel["icons"] = struggle["icons"]
+            panel["hand"] = [
+                {**{key: cards[cid][key] for key in ("id", "label", "icons")},
+                 "plays": [play["id"] for play in cards[cid]["plays"]]}
+                for cid in hand
+            ]
+        return panel
 
     def run_act(self, body: dict, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
         """Engine-backed panel act: chip → execute_action → theater → transcript."""
@@ -1795,10 +1824,10 @@ class App:
                                         self.engine)
             except EngineError as exc:
                 return False, str(exc), self.state_payload()
-            public = {key: value for key, value in result.items() if key != "balances"}
+            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
-        if self.engine.kernel_spec is not None:
+        if self.engine.runtime_host == kernels.HOST:
             return False, "Use an action from this ruleset", self.state_payload()
         family = self._campaign_family()
         if player_only:
@@ -2419,6 +2448,8 @@ class App:
                 "text": "The GM did not answer. Is Ollama still running on the PC?",
             })
         for r in tr.results:
+            if r.get("kind") == "kernel_action":
+                r = {key: value for key, value in r.items() if key not in kernels.STATE_FIELDS}
             r = self._enrich(r)
             self._remember_gate(r)
             if r.get("kind") == "check" and r.get("result"):

@@ -6,13 +6,15 @@ use rune::{El, col, row, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
 
-use crate::model::{Selection, Studio};
+use crate::model::Studio;
 use crate::shell;
 
 #[path = "rules_engine.rs"]
 mod engine;
 #[path = "table_designer.rs"]
 mod designer;
+#[path = "rulebook_view.rs"]
+mod book_view;
 
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
     if s.book.is_some() && s.engine {
@@ -20,7 +22,7 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
     } else if s.book.is_some() && s.screens {
         (contents(s, k), designer::workspace(s, k), screen_settings(s, k))
     } else if s.book.is_some() {
-        (contents(s, k), chapter(s, k), entry_inspector(s, k))
+        (contents(s, k), book_view::chapter(s, k), book_view::entry_inspector(s, k))
     } else if s.rules_mine {
         (col().w(0.0), shelf(s, k), new_ruleset(s, k))
     } else {
@@ -187,75 +189,6 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
     )
 }
 
-fn chapter(s: &Studio, k: &Kit) -> El {
-    let Some(chapter) = s.current_chapter() else {
-        return col()
-            .padding(24.0)
-            .child(shell::prose(k, "This book has no such chapter."));
-    };
-    let mut cards = Vec::new();
-    for entry in &chapter.entries {
-        let id = entry.id.clone();
-        let runs = if entry.runs {
-            "Runs on this table"
-        } else {
-            "Written, not run"
-        };
-        let on = matches!(&s.selection, Selection::Entry { id: selected, .. } if selected == &entry.id);
-        cards.push(
-            shell::cover(k, &entry.title, &format!("{} · {runs}", entry.kind), on)
-                .on_press(move |s: &mut Studio| s.select_entry(&id))
-                .key(format!("entry-{}", entry.id)),
-        );
-    }
-    let entries = if cards.is_empty() {
-        shell::prose(k, "This chapter is empty.")
-    } else {
-        shell::cover_rows(cards).key("entries")
-    };
-    shell::scrolling(
-        col()
-            .w_full()
-            .padding(24.0)
-            .pl(shell::PAGE_INSET)
-            .gap(12.0)
-            .child(shell::kicker(k, &chapter.title))
-            .child(shell::prose(k, &chapter.about))
-            .child(entries)
-            .child(status(s, k)),
-    )
-}
-
-fn entry_inspector(s: &Studio, k: &Kit) -> El {
-    let runs = s.open_book_doc().map(|b| b.runs).unwrap_or(false);
-    let mark = if runs {
-        "This book runs on the table. An entry the engine already owns stays marked."
-    } else {
-        "Writing a chapter does not change mechanics. Open Engine for this ruleset’s runtime status."
-    };
-    let active = match &s.selection {
-        Selection::Entry { chapter, id, .. } => s.open_book_doc()
-            .and_then(|book| book.chapters.iter().find(|row| row.id == *chapter))
-            .and_then(|chapter| chapter.entries.iter().find(|entry| entry.id == *id)),
-        _ => None,
-    };
-    let inspector = col()
-        .key("entry-inspector")
-        .w_full()
-        .padding(16.0)
-        .gap(14.0)
-        .child(shell::stack_title(k, "Entry"))
-        .child(shell::prose(k, mark));
-    if let Some(entry) = active.filter(|entry| entry.locked) {
-        inspector.child(shell::kicker(k, "Engine-owned"))
-            .child(shell::stack_title(k, &entry.title))
-            .child(shell::prose(k, &entry.text))
-    } else {
-        inspector.child(shell::name_field(k, s, "Title"))
-            .child(shell::body_field(k, s, "Text"))
-    }
-}
-
 fn screen_settings(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col()
@@ -291,6 +224,7 @@ fn screen_settings(s: &Studio, k: &Kit) -> El {
         .gap(14.0)
         .key("screen-settings")
         .child(shell::stack_title(k, "Table settings"))
+        .child(status(s, k))
         .child(rail)
         .child(shell::kicker(k, "Mechanics and visibility"))
         .child(flags)

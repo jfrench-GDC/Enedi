@@ -1,0 +1,504 @@
+use rune::{El, col, row};
+use rune_kit::{Button, ButtonVariant, Field, Kit, NumberField, TextArea, TextInput};
+
+use crate::model::{Entry, EntryKind, LANDS_ON, RuleField, SHAPES, Studio};
+use crate::shell;
+
+pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
+    let Some(book) = s.open_book_doc() else {
+        return col();
+    };
+    let missing = s.available_chapters();
+    let mut add = col().w_full().gap(6.0);
+    if !missing.is_empty() {
+        let mut choices = row().gap(6.0).flex_wrap();
+        for candidate in missing {
+            let id = candidate.id.clone();
+            choices = choices.child(button(
+                k,
+                &format!("+ {}", candidate.title),
+                &format!("add-chapter-{id}"),
+                false,
+                move |s| s.add_rule_chapter(&id),
+            ));
+        }
+        add = add.child(shell::kicker(k, "Add chapter")).child(choices);
+    }
+    let mut page = col()
+        .w_full()
+        .padding(24.0)
+        .pl(shell::PAGE_INSET)
+        .gap(12.0)
+        .child(super::status(s, k));
+    if let Some(chapter) = s.current_chapter() {
+        let position = book
+            .chapters
+            .iter()
+            .position(|row| row.id == chapter.id)
+            .unwrap_or(0);
+        let confirm =
+            s.pending_delete.as_deref() == Some(&format!("remove-chapter:{}", chapter.id));
+        let mut tools = row()
+            .gap(6.0)
+            .flex_wrap()
+            .child(button(k, "Chapter up", "chapter-up", position == 0, |s| {
+                s.move_rule_chapter(-1)
+            }))
+            .child(button(
+                k,
+                "Chapter down",
+                "chapter-down",
+                position + 1 == book.chapters.len(),
+                |s| s.move_rule_chapter(1),
+            ));
+        if chapter.may_remove() {
+            tools = tools.child(button(
+                k,
+                if confirm {
+                    "Confirm remove chapter and entries"
+                } else {
+                    "Remove chapter"
+                },
+                "remove-chapter",
+                false,
+                Studio::remove_rule_chapter,
+            ));
+            if confirm {
+                tools = tools.child(button(k, "Cancel", "cancel-remove-chapter", false, |s| {
+                    s.pending_delete = None
+                }));
+            }
+        }
+        let cards = chapter
+            .entries
+            .iter()
+            .map(|entry| {
+                let id = entry.id.clone();
+                let on = s.selected_rule_entry().is_some_and(|row| row.id == id);
+                let detail = if entry.runs {
+                    "Runs on this table"
+                } else {
+                    "Written, not run"
+                };
+                shell::cover(
+                    k,
+                    entry.display_title(),
+                    &format!("{} · {detail}", entry.kind),
+                    on,
+                )
+                .on_press(move |s: &mut Studio| {
+                    s.select_entry(&id);
+                    s.inspector.set_open(true);
+                })
+                .key(format!("entry-{}", entry.id))
+            })
+            .collect::<Vec<_>>();
+        let mut choices = row().gap(6.0).flex_wrap();
+        for kind in EntryKind::ALL {
+            choices = choices.child(button(
+                k,
+                &format!("+ {}", kind.label()),
+                &format!("add-entry-{}", kind.label()),
+                chapter.entries.len() >= 60,
+                move |s| s.add_rule_entry(kind),
+            ));
+        }
+        page = page
+            .child(shell::stack_title(k, &chapter.title))
+            .child(shell::prose(k, &chapter.about))
+            .child(tools)
+            .child(if cards.is_empty() {
+                shell::prose(k, "Nothing is written here yet.")
+            } else {
+                shell::cover_rows(cards).key("entries")
+            })
+            .child(shell::kicker(k, "Add entry"))
+            .child(choices);
+    } else {
+        page = page.child(shell::stack_title(k, "An empty book"));
+    }
+    shell::scrolling(page.child(add))
+}
+
+pub(super) fn entry_inspector(s: &Studio, k: &Kit) -> El {
+    let mut page = col().w_full().padding(16.0).gap(12.0);
+    let Some((chapter, entry)) = s.current_chapter().zip(s.selected_rule_entry()) else {
+        return page.child(shell::prose(k, "Select an entry to read or edit it."));
+    };
+    let index = chapter
+        .entries
+        .iter()
+        .position(|row| row.id == entry.id)
+        .unwrap_or(0);
+    let mut tools = row()
+        .gap(6.0)
+        .flex_wrap()
+        .child(button(k, "Entry up", "entry-up", index == 0, |s| {
+            s.move_rule_entry(-1)
+        }))
+        .child(button(
+            k,
+            "Entry down",
+            "entry-down",
+            index + 1 == chapter.entries.len(),
+            |s| s.move_rule_entry(1),
+        ));
+    if chapter.may_remove_entry(entry) {
+        tools = tools.child(button(
+            k,
+            "Remove entry",
+            "remove-entry",
+            false,
+            Studio::remove_rule_entry,
+        ));
+    }
+    let locked = entry.locked;
+    page = page
+        .key(format!("entry-inspector-{}", entry.id))
+        .child(shell::stack_title(
+            k,
+            if locked {
+                "Protected reference"
+            } else {
+                "Entry"
+            },
+        ))
+        .child(tools);
+    if locked {
+        page = page
+            .child(shell::stack_title(k, entry.display_title()))
+            .child(shell::prose(k, &entry.text));
+    } else {
+        page = page
+            .child(shell::name_field(k, s, "Title"))
+            .child(shell::body_field(k, s, "Text"));
+    }
+    shell::scrolling(page.child(details(s, k, entry)))
+}
+
+fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
+    use RuleField::*;
+    let d = &entry.details;
+    let locked = entry.locked;
+    let field = |key, label: &str, multiline| edit_field(s, k, entry, key, label, multiline);
+    let mut content = col().w_full().gap(10.0);
+    match entry.kind.as_str() {
+        "bound" => {
+            content = content
+                .child(shell::prose(
+                    k,
+                    &format!(
+                        "Reference: {}. Edit supported values in Table Designer.",
+                        d.section
+                    ),
+                ))
+                .child(button(
+                    k,
+                    "Open Table Designer",
+                    "bound-settings",
+                    false,
+                    Studio::show_screens,
+                ))
+        }
+        "resolution" => {
+            let shape = SHAPES
+                .iter()
+                .find(|(id, _)| *id == d.shape)
+                .map_or(d.shape.as_str(), |(_, label)| *label);
+            let shape = if locked {
+                read_field(k, "Shape", shape)
+            } else {
+                select(
+                    s,
+                    k,
+                    "entry-shape",
+                    "Shape",
+                    shape,
+                    SHAPES.iter().map(|(_, label)| (*label).into()).collect(),
+                    |s, value| {
+                        if let Some((id, _)) = SHAPES.iter().find(|(_, label)| *label == value) {
+                            s.set_rule_shape(id);
+                        }
+                    },
+                )
+            };
+            content = content
+                .child(shape)
+                .child(field(Dice, "Dice", false))
+                .child(field(Job, "What it decides", false));
+        }
+        "stats" => {
+            content = content.child(field(Rating, "Rating", false));
+            for i in 0..d.names.len() {
+                content = content
+                    .child(field(Stat(i), &format!("Name {}", i + 1), false))
+                    .child(remove_list(k, "names", i, locked));
+            }
+            if !locked {
+                content = content.child(add_list(k, "Add name", "names", d.names.len() >= 40));
+            }
+        }
+        "track" | "clock" => {
+            let (range, label) = if entry.kind == "track" {
+                (0.0..=40.0, "Boxes")
+            } else {
+                (2.0..=24.0, "Segments")
+            };
+            content = content.child(if locked {
+                read_field(k, label, &d.size.to_string())
+            } else {
+                Field::new()
+                    .label(label)
+                    .control(
+                        NumberField::new(&s.rule_size_edit)
+                            .label(label)
+                            .integer()
+                            .range(range)
+                            .on_edit(|s: &mut Studio| &mut s.rule_size_edit)
+                            .on_change(|s: &mut Studio, _| s.write_rule_size())
+                            .build(k),
+                    )
+                    .build(k)
+            });
+        }
+        "card" => {
+            content = content.child(field(CardType, "Card type", false));
+            for i in 0..d.plays.len() {
+                content = content
+                    .child(shell::kicker(k, &format!("Play {}", i + 1)))
+                    .child(field(PlayName(i), "Name", false))
+                    .child(field(PlayCost(i), "Cost", false))
+                    .child(field(PlayEffect(i), "Effect", true))
+                    .child(remove_list(k, "plays", i, locked));
+            }
+            if !locked {
+                content = content.child(add_list(k, "Add play", "plays", d.plays.len() >= 12));
+            }
+            content = content.child(field(Cure, "Cure", true));
+        }
+        "table" => {
+            content = content
+                .child(field(Die, "Die", false))
+                .child(field(When, "When", false));
+            if !locked {
+                content = content.child(button(
+                    k,
+                    if d.ailments {
+                        "Results are ailments: On"
+                    } else {
+                        "Results are ailments: Off"
+                    },
+                    "entry-ailments",
+                    false,
+                    Studio::toggle_rule_ailments,
+                ));
+            }
+            for (i, result) in d.rows.iter().enumerate() {
+                content = content
+                    .child(shell::kicker(k, &format!("Result {}", i + 1)))
+                    .child(field(Band(i), "Roll", false))
+                    .child(field(Result(i), "Result", true));
+                if d.ailments {
+                    content = content.child(if locked {
+                        read_field(k, "Lands on", &result.to)
+                    } else {
+                        let label = if result.to.is_empty() {
+                            "None"
+                        } else {
+                            &result.to
+                        };
+                        select(
+                            s,
+                            k,
+                            &format!("entry-lands-{i}"),
+                            "Lands on",
+                            label,
+                            LANDS_ON
+                                .iter()
+                                .map(|value| {
+                                    if value.is_empty() { "None" } else { value }.to_string()
+                                })
+                                .collect(),
+                            move |s, value| {
+                                s.set_rule_destination(i, if value == "None" { "" } else { value })
+                            },
+                        )
+                    });
+                }
+                content = content.child(field(Effect(i), "Effect", true));
+                if d.ailments {
+                    content = content.child(field(RowCure(i), "Cure", true));
+                }
+                content = content.child(remove_list(k, "rows", i, locked));
+            }
+            if !locked {
+                content = content.child(add_list(k, "Add row", "rows", d.rows.len() >= 40));
+            }
+        }
+        _ => {}
+    }
+    content
+}
+
+fn button(
+    k: &Kit,
+    label: &str,
+    key: &str,
+    disabled: bool,
+    action: impl Fn(&mut Studio) + 'static,
+) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .disabled(disabled)
+        .on_press(action)
+        .build(k)
+        .key(key)
+}
+
+fn add_list(k: &Kit, label: &str, list: &'static str, disabled: bool) -> El {
+    button(k, label, &format!("add-{list}"), disabled, move |s| {
+        s.update_rule_list(list, None)
+    })
+}
+
+fn remove_list(k: &Kit, list: &'static str, i: usize, locked: bool) -> El {
+    if locked {
+        return col();
+    }
+    let label = match list {
+        "names" => "Remove name",
+        "plays" => "Remove play",
+        _ => "Remove row",
+    };
+    button(k, label, &format!("remove-{list}-{i}"), false, move |s| {
+        s.update_rule_list(list, Some(i))
+    })
+}
+
+fn read_field(k: &Kit, label: &str, value: &str) -> El {
+    if value.is_empty() {
+        return col();
+    }
+    col()
+        .gap(2.0)
+        .child(shell::kicker(k, label))
+        .child(shell::prose(k, value))
+}
+
+fn edit_field(
+    s: &Studio,
+    k: &Kit,
+    entry: &Entry,
+    field: RuleField,
+    label: &str,
+    multiline: bool,
+) -> El {
+    if entry.locked {
+        return read_field(k, label, field.get(entry));
+    }
+    let key = field.key();
+    let Some(edit) = s.drafts.get(&key) else {
+        return col();
+    };
+    let edit_key = key.clone();
+    let control = if multiline {
+        TextArea::new(edit)
+            .label(label)
+            .width(None)
+            .rows(2)
+            .on_edit(move |s: &mut Studio| s.draft_mut(&edit_key))
+            .on_change(move |s: &mut Studio, _| s.write_rule_field(field))
+            .build(k)
+    } else {
+        TextInput::new(edit)
+            .label(label)
+            .width(None)
+            .on_edit(move |s: &mut Studio| s.draft_mut(&edit_key))
+            .on_change(move |s: &mut Studio, _| s.write_rule_field(field))
+            .build(k)
+    };
+    Field::new().label(label).control(control).build(k).key(key)
+}
+
+fn select(
+    s: &Studio,
+    k: &Kit,
+    key: &str,
+    label: &str,
+    current: &str,
+    options: Vec<String>,
+    choose: impl Fn(&mut Studio, &str) + 'static,
+) -> El {
+    let toggle = key.to_owned();
+    let mut group = col()
+        .w_full()
+        .gap(4.0)
+        .key(key)
+        .child(shell::kicker(k, label))
+        .child(button(k, current, "toggle-options", false, move |s| {
+            if s.editor_menu == toggle {
+                s.editor_menu.clear();
+            } else {
+                s.editor_menu.clone_from(&toggle);
+            }
+        }));
+    if s.editor_menu == key {
+        let choose = std::rc::Rc::new(choose);
+        let mut choices = row().gap(4.0).flex_wrap();
+        for (i, option) in options.into_iter().enumerate() {
+            let value = option.clone();
+            let choose = choose.clone();
+            choices = choices.child(button(
+                k,
+                &option,
+                &format!("option-{i}"),
+                option == current,
+                move |s| {
+                    s.editor_menu.clear();
+                    choose(s, &value);
+                },
+            ));
+        }
+        group = group.child(choices);
+    }
+    group
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime};
+
+    fn view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        row()
+            .w_full()
+            .h_full()
+            .child(chapter(s, &shell::theme()))
+            .child(entry_inspector(s, &shell::theme()))
+    }
+
+    #[test]
+    fn typed_inspector_replaces_the_read_only_reference_controls() {
+        let mut s = Studio::sample();
+        s.open_rules_book("dicebound");
+        s.open_chapter("resolution");
+        let mut rt = Runtime::new(
+            s,
+            view,
+            (1200.0, 900.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        assert!(rt.find("remove-entry").is_none());
+        assert!(rt.find("entry-shape").is_none());
+        rt.state.add_rule_entry(EntryKind::Resolution);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("remove-entry").is_some());
+        assert!(rt.find("entry-shape").is_some());
+        assert!(rt.find("dice").is_some());
+    }
+}

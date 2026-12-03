@@ -9,23 +9,155 @@ Party YAML keys: ``role`` (composer | critic | scout), ``attention`` (int),
 ``opacity``, and ``cache`` (list of {id, text} facts for Retrieve).
 
 Moves: propose, challenge, cite, revise, retrieve, seal, pass.
+``validate_protocol`` compiles a ``kernels.protocol`` object for the pure
+helpers below. Campaign callers that omit it continue to use built-in rules.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Iterable, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Iterable, Literal, Sequence
 
 from .common import Outcome
 
 ROLES = frozenset({"composer", "critic", "scout"})
-MOVES = ("cite", "challenge", "revise", "propose", "retrieve", "seal", "pass")
-MOVE_ORDER = {name: i for i, name in enumerate(MOVES)}
+PROTOCOL_ID = "quorum_v1"
+_MOVE_IDS = frozenset({"cite", "challenge", "revise", "propose", "retrieve", "seal", "pass"})
+# These are the only moves with a per-seat, per-Pulse discount counter.
+_DISCOUNT_MOVES = frozenset({"challenge", "propose"})
 
 DEFAULT_TICKS = 6
-DEFAULT_MAX_DRIFT = 3
 DEFAULT_OPACITY = 4
 DEFAULT_ATTENTION = 3
+
+
+@dataclass(frozen=True)
+class _MoveConfig:
+    attention: int
+    discounts: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class ProtocolConfig:
+    moves: tuple[tuple[str, _MoveConfig], ...]
+    min_seals: int | Literal["all"]
+    max_open_challenges: int | None
+    ticks_lte: int
+    drift_gte: int
+
+
+def default_protocol() -> dict[str, Any]:
+    """Return a fresh JSON-compatible ``kernels.protocol`` for built-in Quorum."""
+    return {
+        "id": PROTOCOL_ID,
+        "moves": [
+            {"id": "cite", "cost": {"Attention": 0}},
+            {"id": "challenge", "cost": {"Attention": 1}, "discounts": {"critic": 1}},
+            {"id": "revise", "cost": {"Attention": 0}},
+            {"id": "propose", "cost": {"Attention": 1}, "discounts": {"composer": 1}},
+            {"id": "retrieve", "cost": {"Attention": 1}},
+            {"id": "seal", "cost": {"Attention": 0}},
+            {"id": "pass", "cost": {"Attention": 0}},
+        ],
+        # A pending challenge does not inherently prevent a lock.
+        "win": {"min_seals": "all", "max_open_challenges": None},
+        "lose": {"ticks_lte": 0, "drift_gte": 3},
+    }
+
+
+def _fields(value: Any, path: str, required: set[str], *,
+            optional: tuple[str, ...] = ()) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must be an object")
+    missing = required - value.keys()
+    extra = value.keys() - required - set(optional)
+    if missing:
+        raise ValueError(f"{path} is missing {', '.join(sorted(missing))}")
+    if extra:
+        raise ValueError(f"{path} has unknown fields: {', '.join(sorted(map(str, extra)))}")
+    return value
+
+
+def _integer(value: Any, path: str, minimum: int) -> int:
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{path} must be an integer >= {minimum}")
+    return value
+
+
+def validate_protocol(value: Any) -> ProtocolConfig:
+    """Validate a full protocol object and compile it for the Quorum helpers.
+
+    The native move handlers and state layout are fixed. Every known move must
+    appear once; list order is priority. Discounts subtract Attention once per
+    Pulse for the configured roles on Challenge or Propose. Seal thresholds
+    always count party seats sealed against the current grounded Frame.
+    """
+    path = "kernels.protocol"
+    spec = _fields(value, path, {"id", "moves", "win", "lose"})
+    if spec["id"] != PROTOCOL_ID:
+        raise ValueError(f"{path}.id must be {PROTOCOL_ID}")
+    if not isinstance(spec["moves"], list):
+        raise ValueError(f"{path}.moves must be a list")
+    moves = {}
+    for i, item in enumerate(spec["moves"]):
+        row_path = f"{path}.moves[{i}]"
+        row = _fields(item, row_path, {"id", "cost"}, optional=("discounts",))
+        move = row["id"]
+        if not isinstance(move, str) or move not in _MOVE_IDS or move in moves:
+            raise ValueError(f"{row_path}.id must be a known, unique Quorum move")
+        cost_path = f"{row_path}.cost"
+        cost = _fields(row["cost"], cost_path, {"Attention"})
+        attention = _integer(cost["Attention"], f"{cost_path}.Attention", 0)
+        discounts = []
+        if "discounts" in row:
+            discount_path = f"{row_path}.discounts"
+            if move not in _DISCOUNT_MOVES:
+                raise ValueError(f"{discount_path} is only supported for Challenge or Propose")
+            for role, raw_amount in _fields(row["discounts"], discount_path, set(),
+                                            optional=tuple(ROLES)).items():
+                amount = _integer(raw_amount, f"{discount_path}.{role}", 0)
+                if amount > attention:
+                    raise ValueError(f"{discount_path}.{role} must not exceed the move cost")
+                discounts.append((role, amount))
+        moves[move] = _MoveConfig(attention, tuple(discounts))
+    if moves.keys() != _MOVE_IDS:
+        missing = ", ".join(sorted(_MOVE_IDS - moves.keys()))
+        raise ValueError(f"{path}.moves is missing: {missing}")
+
+    win = _fields(spec["win"], f"{path}.win", {"min_seals", "max_open_challenges"})
+    min_seals = win["min_seals"]
+    if min_seals != "all":
+        min_seals = _integer(min_seals, f"{path}.win.min_seals", 1)
+    max_open = win["max_open_challenges"]
+    if max_open is not None:
+        max_open = _integer(max_open, f"{path}.win.max_open_challenges", 0)
+    lose = _fields(spec["lose"], f"{path}.lose", {"ticks_lte", "drift_gte"})
+    return ProtocolConfig(
+        moves=tuple(moves.items()),
+        min_seals=min_seals,
+        max_open_challenges=max_open,
+        ticks_lte=_integer(lose["ticks_lte"], f"{path}.lose.ticks_lte", 0),
+        drift_gte=_integer(lose["drift_gte"], f"{path}.lose.drift_gte", 1),
+    )
+
+
+DEFAULT_PROTOCOL = validate_protocol(default_protocol())
+MOVES = tuple(move for move, _ in DEFAULT_PROTOCOL.moves)
+MOVE_ORDER = MappingProxyType({name: i for i, name in enumerate(MOVES)})
+DEFAULT_MAX_DRIFT = DEFAULT_PROTOCOL.drift_gte
+
+
+def protocol_vocabulary() -> dict:
+    return {
+        "moves": list(MOVES),
+        "resource": "Attention",
+        "roles": sorted(ROLES),
+        "discount_moves": sorted(_DISCOUNT_MOVES),
+        "win": ["min_seals", "max_open_challenges"],
+        "lose": ["ticks_lte", "drift_gte"],
+    }
 
 
 def normalize_role(role: str | None) -> str:
@@ -58,14 +190,15 @@ def frame_digest(frame: Sequence[dict] | None) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
-def empty_state(*, ticks: int = DEFAULT_TICKS, max_drift: int = DEFAULT_MAX_DRIFT,
+def empty_state(*, ticks: int = DEFAULT_TICKS, max_drift: int | None = None,
                 opacity: int = DEFAULT_OPACITY,
                 ledger: Iterable[dict] | None = None,
-                cache: Iterable[dict] | None = None) -> dict[str, Any]:
-    """Initial Quorum campaign blob stored on the ``__quorum__`` meta entity."""
+                cache: Iterable[dict] | None = None,
+                protocol: ProtocolConfig = DEFAULT_PROTOCOL) -> dict[str, Any]:
+    """Initial campaign blob; an explicit scenario max_drift overrides the protocol."""
     return {
         "ticks": max(0, int(ticks)),
-        "max_drift": max(1, int(max_drift)),
+        "max_drift": protocol.drift_gte if max_drift is None else max(1, int(max_drift)),
         "opacity": max(1, int(opacity)),
         "drift": 0,
         "frame": [],
@@ -141,21 +274,28 @@ def consensus_sealed(seals: dict | None, party_ids: Sequence[str], digest: str) 
     return True
 
 
-def win_predicate(state: dict, party_ids: Sequence[str]) -> bool:
+def win_predicate(state: dict, party_ids: Sequence[str], *,
+                  protocol: ProtocolConfig = DEFAULT_PROTOCOL) -> bool:
     if not state or state.get("locked") or state.get("failed"):
         return False
-    if int(state.get("ticks") or 0) <= 0:
+    if int(state.get("ticks") or 0) <= protocol.ticks_lte:
         return False
-    if int(state.get("drift") or 0) >= int(state.get("max_drift") or DEFAULT_MAX_DRIFT):
+    if int(state.get("drift") or 0) >= int(state.get("max_drift") or protocol.drift_gte):
         return False
     frame = state.get("frame") or []
     if not frame_valid(frame):
         return False
+    max_open = protocol.max_open_challenges
+    if max_open is not None and len(state.get("challenges") or []) > max_open:
+        return False
     digest = frame_digest(frame)
-    return consensus_sealed(state.get("seals"), party_ids, digest)
+    seals = state.get("seals") or {}
+    if protocol.min_seals == "all":
+        return consensus_sealed(seals, party_ids, digest)
+    return sum(str(seals.get(pid) or "") == digest for pid in set(party_ids)) >= protocol.min_seals
 
 
-def lose_reason(state: dict) -> str:
+def lose_reason(state: dict, *, protocol: ProtocolConfig = DEFAULT_PROTOCOL) -> str:
     """Empty string if still playable; otherwise why the cell failed."""
     if not state:
         return "no quorum state"
@@ -163,41 +303,43 @@ def lose_reason(state: dict) -> str:
         return ""
     if state.get("failed"):
         return str(state.get("fail_reason") or "failed")
-    if int(state.get("drift") or 0) >= int(state.get("max_drift") or DEFAULT_MAX_DRIFT):
+    if int(state.get("drift") or 0) >= int(state.get("max_drift") or protocol.drift_gte):
         return "drift"
-    if int(state.get("ticks") or 0) <= 0:
+    if int(state.get("ticks") or 0) <= protocol.ticks_lte:
         return "ticks"
     return ""
 
 
-def sort_moves(specs: Sequence[dict]) -> list[dict]:
-    """Stable sort by MOVE_ORDER, then original index."""
+def sort_moves(specs: Sequence[dict], *, protocol: ProtocolConfig = DEFAULT_PROTOCOL) -> list[dict]:
+    """Stable sort by protocol move priority, with unknown moves last."""
+    order = MOVE_ORDER if protocol is DEFAULT_PROTOCOL else {
+        name: i for i, (name, _) in enumerate(protocol.moves)
+    }
     indexed = list(enumerate(specs or []))
     indexed.sort(key=lambda pair: (
-        MOVE_ORDER.get(str(pair[1].get("type") or "").lower(), 99),
+        order.get(str(pair[1].get("type") or "").lower(), len(order)),
         pair[0],
     ))
     return [spec for _, spec in indexed]
 
 
 def attention_cost(role: str, move: str, *, used_free_challenge: bool = False,
-                   used_free_propose: bool = True) -> int:
+                   used_free_propose: bool = True,
+                   protocol: ProtocolConfig = DEFAULT_PROTOCOL) -> int:
     """Attention to spend for this move given role discounts."""
     role = normalize_role(role)
     move = str(move or "").lower()
-    if move in ("pass", "cite", "revise", "seal"):
+    config = dict(protocol.moves).get(move)
+    if config is None:
         return 0
-    if move == "challenge":
-        if role == "critic" and not used_free_challenge:
-            return 0
-        return 1
-    if move == "propose":
-        if role == "composer" and not used_free_propose:
-            return 0
-        return 1
-    if move == "retrieve":
-        return 1
-    return 0
+    used = used_free_challenge if move == "challenge" else used_free_propose
+    discount = 0 if used else attention_discount(role, move, protocol=protocol)
+    return config.attention - discount
+
+
+def attention_discount(role: str, move: str, *, protocol: ProtocolConfig = DEFAULT_PROTOCOL) -> int:
+    config = dict(protocol.moves).get(move)
+    return dict(config.discounts).get(normalize_role(role), 0) if config else 0
 
 
 def retrieve_bonus(role: str) -> int:

@@ -304,9 +304,9 @@ class Engine:
         persist: bool = True,
     ) -> None:
         self.campaign = campaign
-        self._kernel_spec = campaign.runtime_spec()
-        self._kernel_limits = ({row["id"]: row["maximum"] for row in self._kernel_spec["resources"]}
-                               if self._kernel_spec is not None else {})
+        self._runtime_spec = campaign.runtime_spec()
+        self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
+        self._kernel_spec = self._runtime_spec if self.runtime_host == kernels.HOST else None
         self.store = store
         self.roller = roller or Roller()
         self.persist = persist and store is not None
@@ -417,20 +417,25 @@ class Engine:
 
     @property
     def kernel_spec(self) -> dict | None:
-        """A detached copy of the running campaign's executable rules, if any."""
+        """A detached copy of the running pool/card spec, if any."""
         return deepcopy(self._kernel_spec)
 
-    def _kernel_balance(self, ent: Entity) -> dict | None:
-        pool = ent.data.get("kernel_resources")
-        if (isinstance(pool, dict) and pool.keys() == self._kernel_limits.keys()
-                and all(type(value) is int and 0 <= value <= self._kernel_limits[key]
-                        for key, value in pool.items())):
-            return pool
-        return None
+    @property
+    def runtime_spec(self) -> dict | None:
+        return deepcopy(self._runtime_spec)
+
+    @property
+    def runtime_host(self) -> str | None:
+        return self._runtime_spec["host"] if self._runtime_spec else None
+
+    @property
+    def supports_quorum(self) -> bool:
+        return self._quorum_protocol is not None
 
     def _kernel_actor(self, actor: str) -> Entity:
         ent = self.campaign.entities.get(actor) if isinstance(actor, str) else None
-        if ent is None or ent.kind != "pc" or self._kernel_balance(ent) is None:
+        if (ent is None or ent.kind != "pc" or self._kernel_spec is None
+                or not kernels.valid_actor_state(self._kernel_spec, ent.data)):
             raise EngineError("Actor is not available")
         if not ent.alive():
             raise ActorDownError(ent.name, dead="dead" in (ent.conditions or []))
@@ -446,8 +451,15 @@ class Engine:
             if ent.id != actor.id and ent.kind in KERNEL_ACTOR_KINDS and ent.alive()
             and not ent.data.get("hidden")
             and (self._actor_here(ent) if ent.kind == "pc" else ent.data.get("location")) == here
-            and self._kernel_balance(ent) is not None
+            and kernels.valid_actor_state(self._kernel_spec, ent.data)
         }
+
+    def kernel_actor_available(self, actor: str) -> bool:
+        try:
+            self._kernel_actor(actor)
+        except EngineError:
+            return False
+        return True
 
     def kernel_targets(self, actor: str) -> list[dict]:
         """Other visible, living, co-located actors selectable by a player."""
@@ -465,7 +477,7 @@ class Engine:
         spec = self._kernel_spec
         if spec is None:
             raise EngineError("This campaign has no authored actions")
-        action = next((row for row in spec["actions"] if row["id"] == action_id), None)
+        action = next((row for row in kernels.actions(spec) if row["id"] == action_id), None)
         if action is None:
             raise EngineError("Unknown action")
         ent = self._kernel_actor(actor)
@@ -481,35 +493,45 @@ class Engine:
                 raise EngineError("Target is not available")
 
         participants = {ent.id: ent, tgt.id: tgt}
-        before = {key: member.data["kernel_resources"] for key, member in participants.items()}
+        fields = {"balances": kernels.STATE_FIELDS["balances"]}
+        if "tracks" in spec:
+            fields["tracks"] = kernels.STATE_FIELDS["tracks"]
+        if "card_struggle" in spec:
+            fields["hands"] = kernels.STATE_FIELDS["hands"]
+        before = {key: {pid: member.data[field] for pid, member in participants.items()}
+                  for key, field in fields.items()}
         try:
-            resolved = kernels.resolve(spec, action_id, ent.id, tgt.id, before,
-                                       lambda sides: self.roller.roll(f"1d{sides}").total)
+            resolved = kernels.resolve(spec, action_id, ent.id, tgt.id, **before,
+                                       roll_die=lambda sides: self.roller.roll(f"1d{sides}").total)
         except ValueError as exc:
             raise EngineError(str(exc)) from exc
 
-        result = {"kind": "kernel_action", "actor": ent.id, "label": action["label"], **resolved}
-        outcome = "hit" if resolved["hit"] else "miss"
+        result = {"kind": "kernel_action", "actor": ent.id, "label": action["label"],
+                  **{key: value for key, value in resolved.items() if key != "hands"}}
         roll = None
         if resolved["roll"] is not None:
             face = resolved["roll"]
+            outcome = (resolved["outcome"]["id"] if "outcome" in resolved
+                       else "hit" if resolved["hit"] else "miss")
             roll = RollRecord(new_id("r"), self.campaign.id, now(), ent.id,
                               f"1d{action['roll']['sides']}", face, [face],
                               purpose=action["label"], outcome=outcome)
         event = EventRecord(new_id("ev"), self.campaign.id, now(),
                             "kernel_action", deepcopy(result))
-        for key, member in participants.items():
-            member.data["kernel_resources"] = dict(resolved["balances"][key])
+        for key, field in fields.items():
+            for pid, member in participants.items():
+                member.data[field] = deepcopy(resolved[key][pid])
         if roll is not None:
             self.campaign.roll_log.append(roll)
         self.campaign.event_log.append(event)
         try:
-            # Only resources and logs changed; there are no graph changes to sync.
+            # Only authored actor state and logs changed; no graph changes to sync.
             if self.persist and self.store is not None:
                 self.store.save(self.campaign)
         except Exception:
-            for key, member in participants.items():
-                member.data["kernel_resources"] = before[key]
+            for key, field in fields.items():
+                for pid, member in participants.items():
+                    member.data[field] = before[key][pid]
             if roll is not None:
                 self.campaign.roll_log.pop()
             self.campaign.event_log.pop()
@@ -627,7 +649,7 @@ class Engine:
         from .state import RollRecord
 
         ruleset = self.campaign.ruleset
-        family = engines.family_for(ruleset)
+        family = "quorum" if self.supports_quorum else engines.family_for(ruleset)
         if family == "brp" or ruleset == "coc7":
             return self.coc_check(
                 actor, ability,
@@ -4603,9 +4625,11 @@ class Engine:
 
     def _quorum_state(self) -> dict:
         meta = self._quorum_meta()
-        if meta is None:
+        if meta is None or meta.kind != "meta":
             raise EngineError("Quorum state is missing — start a Quorum scenario")
         data = meta.data
+        if self.runtime_host == kernels.PROTOCOL_HOST:
+            data["max_drift"] = self._quorum_protocol.drift_gte
         if not isinstance(data.get("frame"), list):
             data["frame"] = []
         if not isinstance(data.get("ledger"), list):
@@ -4625,11 +4649,20 @@ class Engine:
             e.id for e in self.campaign.entities.values() if e.kind == "pc"
         )
 
+    def order_quorum_actions(self, actions: list[dict]) -> list[dict]:
+        """Sort authored protocol moves within a batch, preserving other action slots."""
+        if self.runtime_host != kernels.PROTOCOL_HOST:
+            return actions
+        from .engines import quorum
+        is_move = [spec.get("type") in quorum.MOVES for spec in actions]
+        ordered = iter(quorum.sort_moves([spec for spec, move in zip(actions, is_move) if move],
+                                         protocol=self._quorum_protocol))
+        return [next(ordered) if move else spec for spec, move in zip(actions, is_move)]
+
     def quorum_snapshot(self) -> dict:
         """Public Quorum block for serve / desk."""
         from . import engines as _eng
-        meta = self._quorum_meta()
-        if meta is None:
+        if not self.supports_quorum or self._quorum_meta() is None:
             return {}
         state = self._quorum_state()
         frame = list(state.get("frame") or [])
@@ -4639,6 +4672,9 @@ class Engine:
             "max_drift": int(state.get("max_drift") or _eng.quorum.DEFAULT_MAX_DRIFT),
             "drift": int(state.get("drift") or 0),
             "opacity": int(state.get("opacity") or _eng.quorum.DEFAULT_OPACITY),
+            "ticks_lte": self._quorum_protocol.ticks_lte,
+            "min_seals": self._quorum_protocol.min_seals,
+            "max_open_challenges": self._quorum_protocol.max_open_challenges,
             "pulse": int(state.get("pulse") or 1),
             "frame": frame,
             "ledger": list(state.get("ledger") or []),
@@ -4659,7 +4695,8 @@ class Engine:
         Advances the Pulse when every PC has acted this Pulse.
         """
         from . import engines as _eng
-        if _eng.family_for(self.campaign.ruleset) != "quorum":
+        protocol = self._quorum_protocol
+        if protocol is None:
             raise EngineError("Quorum moves require the Quorum ruleset")
         ent = self._resolve(actor)
         if ent.kind != "pc":
@@ -4683,6 +4720,7 @@ class Engine:
             role, move,
             used_free_challenge=free_chal,
             used_free_propose=free_prop,
+            protocol=protocol,
         )
         attention = int(ent.data.get("attention") or 0)
         if cost > attention:
@@ -4696,11 +4734,11 @@ class Engine:
             payload["note"] = "pass"
         elif move == "propose":
             payload.update(self._quorum_propose(ent, state, **kwargs))
-            if role == "composer" and not free_prop and cost == 0:
+            if _eng.quorum.attention_discount(role, move, protocol=protocol):
                 ent.data["quorum_free_propose_used"] = True
         elif move == "challenge":
             payload.update(self._quorum_challenge(ent, state, **kwargs))
-            if role == "critic" and not free_chal and cost == 0:
+            if _eng.quorum.attention_discount(role, move, protocol=protocol):
                 ent.data["quorum_free_challenge"] = True
         elif move == "cite":
             payload.update(self._quorum_cite(ent, state, **kwargs))
@@ -4845,7 +4883,8 @@ class Engine:
         cites = kwargs.get("cites")
         gap = kwargs.get("gap")
         found = False
-        for w in frame:
+        for i, original in enumerate(frame):
+            w = dict(original)
             if str(w.get("id")) == wid:
                 if text:
                     w["text"] = text[:500]
@@ -4862,6 +4901,7 @@ class Engine:
                     w["gap"] = bool(gap)
                 if not _eng.quorum.warrant_grounded(w):
                     raise EngineError("revise must leave cites or an honest Gap")
+                frame[i] = w
                 found = True
                 break
         if not found:
@@ -4953,7 +4993,7 @@ class Engine:
         out["drift"] = state["drift"]
 
         # Win is checked before spending the tick so a lock on the final Pulse counts.
-        if _eng.quorum.win_predicate(state, party):
+        if _eng.quorum.win_predicate(state, party, protocol=self._quorum_protocol):
             state["locked"] = True
             self.campaign.status = "won"
             out["locked"] = True
@@ -4965,7 +5005,7 @@ class Engine:
                 if status in ("", "open", "in_progress"):
                     low = name.lower()
                     if "drift" in low:
-                        if state["drift"] < int(state.get("max_drift") or 3):
+                        if state["drift"] < int(state.get("max_drift") or self._quorum_protocol.drift_gte):
                             self.set_objective(name, "complete")
                         else:
                             self.set_objective(name, "failed")
@@ -4978,7 +5018,7 @@ class Engine:
         out["ticks"] = state["ticks"]
         out["pulse"] = state["pulse"]
 
-        reason = _eng.quorum.lose_reason(state)
+        reason = _eng.quorum.lose_reason(state, protocol=self._quorum_protocol)
         if reason == "drift" or reason == "ticks":
             state["failed"] = True
             state["fail_reason"] = (

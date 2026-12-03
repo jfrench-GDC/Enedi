@@ -25,8 +25,6 @@ _PASS_RE = re.compile(r"\bpass(?:es|ed|ing)?\b|\bhold(?:s|ing)?\b|\bskip(?:s|ped
 _RETRIEVE_RE = re.compile(r"\bretrieve|\bpull (?:from )?(?:the )?cache|\bscavenge|\bsearch (?:the )?scrap\b", re.I)
 _CHALLENGE_RE = re.compile(r"\bchallenge|\bcontest|\bstrike (?:the )?warrant\b", re.I)
 _CITE_RE = re.compile(r"\bcite|\bground (?:it|this|that)\b", re.I)
-_LEDGER_ID_RE = re.compile(r"\b(seed-[a-z0-9-]+|tel-[a-z0-9-]+)\b", re.I)
-_WARRANT_ID_RE = re.compile(r"\b(w_[a-z0-9]+)\b", re.I)
 
 
 def _ledger_ids(engine) -> list[str]:
@@ -49,6 +47,15 @@ def _frame_ids(engine) -> list[str]:
     return [str(w.get("id")) for w in (snap.get("frame") or []) if isinstance(w, dict) and w.get("id")]
 
 
+def _named_ids(text: str, ids: list[str]) -> list[str]:
+    matches = []
+    for item in ids:
+        match = re.search(rf"(?<![\w-]){re.escape(item)}(?![\w-])", text, re.I)
+        if match:
+            matches.append((match.start(), item))
+    return [item for _, item in sorted(matches)]
+
+
 def _propose_text(player_text: str) -> str:
     text = (player_text or "").strip()
     # Strip leading verb fluff: "Propose a warrant: Carrier…" / "I propose that…"
@@ -64,9 +71,7 @@ def _propose_text(player_text: str) -> str:
 
 def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[str, Any]]:
     """Return 0–1 Quorum action specs inferred from ``player_text``."""
-    from . import engines as _eng
-
-    if _eng.family_for(engine.campaign.ruleset) != "quorum":
+    if not engine.supports_quorum:
         return []
     raw = (player_text or "").strip()
     if not raw:
@@ -82,37 +87,28 @@ def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[
     if _RETRIEVE_RE.search(raw):
         return [{"type": "retrieve", "actor": actor}]
     if _CHALLENGE_RE.search(raw):
-        wid = None
-        m = _WARRANT_ID_RE.search(raw)
-        if m:
-            wid = m.group(1)
-        else:
-            ids = _frame_ids(engine)
-            wid = ids[0] if len(ids) == 1 else None
+        ids = _frame_ids(engine)
+        named = _named_ids(raw, ids)
+        wid = named[0] if named else ids[0] if len(ids) == 1 else None
         if wid:
             return [{"type": "challenge", "actor": actor, "warrant": wid}]
         return []
-    if _CITE_RE.search(raw):
-        cites = [m.group(1) for m in _LEDGER_ID_RE.finditer(raw)]
-        ledger = set(_ledger_ids(engine))
-        cites = [c for c in cites if c in ledger] or [c for c in cites]
-        wid = None
-        m = _WARRANT_ID_RE.search(raw)
-        if m:
-            wid = m.group(1)
-        else:
-            ids = _frame_ids(engine)
-            wid = ids[-1] if ids else None
+    if _CITE_RE.search(raw) and not _PROPOSE_RE.search(raw):
+        cites = _named_ids(raw, _ledger_ids(engine))
+        ids = _frame_ids(engine)
+        named = _named_ids(raw, ids)
+        wid = named[0] if named else ids[-1] if ids else None
         if wid and cites:
             return [{"type": "cite", "actor": actor, "warrant": wid, "cites": cites}]
         return []
     if _PROPOSE_RE.search(raw):
-        cites = [m.group(1) for m in _LEDGER_ID_RE.finditer(raw)]
-        ledger = set(_ledger_ids(engine))
-        cites = [c for c in cites if c in ledger]
+        ledger = _ledger_ids(engine)
+        cites = _named_ids(raw, ledger)
         if not cites:
             # Default: ground on every seed cite the seat already knows.
-            cites = [i for i in _ledger_ids(engine) if i.startswith("seed-")][:2]
+            cites = [i for i in ledger if i.startswith("seed-")][:2]
+        if not cites and re.search(r"\bledger\b", low):
+            cites = ledger[:2]
         gap = bool(re.search(r"\bgap\b", low)) and not cites
         if not cites and not gap:
             return []

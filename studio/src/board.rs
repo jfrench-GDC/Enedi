@@ -1,5 +1,7 @@
-//! The scenario board. Locations are a map: a card for each place, a chip for each
-//! door, and a gold wire between them. Double-press a place to open what is inside it.
+//! The scenario board. Location cards are joined by direct links. Double-press a
+//! place on the map to open what is inside it.
+
+use std::collections::{BTreeMap, HashMap};
 
 use rune::{
     Drag, El, LineCap, MagnifyEvent, Phase, Shape, Spring, Tx, WheelEvent, col, el, row, text,
@@ -7,7 +9,7 @@ use rune::{
 use rune_kit::shell::Sidebar;
 use rune_kit::{Button, ButtonVariant, Kit, SidebarRow, SidebarSection};
 
-use crate::model::{Section, Selection, Studio};
+use crate::model::{Place, Scenario, Section, Selection, Studio};
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
@@ -218,10 +220,7 @@ fn main(s: &Studio, k: &Kit) -> El {
             .h_full()
             .min_w(0.0)
             .padding(24.0)
-            .child(shell::prose(
-                k,
-                "Open a scenario from Custom Scenarios.",
-            ));
+            .child(shell::prose(k, "Open a scenario from Custom Scenarios."));
     };
     let mut head = col()
         .w_full()
@@ -266,7 +265,7 @@ fn main(s: &Studio, k: &Kit) -> El {
 
 fn camera_bar(s: &Studio, k: &Kit) -> El {
     let zoom = format!("{:.0}%", s.graph_zoom * 100.0);
-    row()
+    let controls = row()
         .w_full()
         .px(12.0)
         .gap(8.0)
@@ -296,15 +295,23 @@ fn camera_bar(s: &Studio, k: &Kit) -> El {
         .child(shell::prose(
             k,
             "Drag a card to move it. Drag empty space to pan. Scroll to zoom.",
-        ))
+        ));
+    if s.section != Section::Locations {
+        return controls;
+    }
+    col()
+        .child(controls)
+        .child(el().px(12.0).child(shell::prose(
+            k,
+            "A padlock marks a locked connection. An arrow shows which way it is locked.",
+        )))
 }
 
 fn camera(s: &Studio, world: El, bounds: [f32; 4]) -> El {
     let zoom = s.graph_zoom;
     let (px, py) = s.graph_pan;
     let grid = board_grid(s);
-    el()
-        .key("graph-view")
+    el().key("graph-view")
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -427,11 +434,7 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
         Section::Sheets => lay_notes(s, sheet_nodes(s, scene)),
     };
     let bounds = card_bounds(&laid.cards);
-    let gold = shell::color("#e2b657");
-    let mut wires = Shape::new();
-    for (a, b) in &laid.wires {
-        wires = wires.line(*a, *b, 1.5, LineCap::Round, gold);
-    }
+    let wires = paint_wires(&laid);
     let z = s.graph_zoom.max(0.05);
     let cover_x = ((s.graph_view[2] - s.graph_pan.0) / z).max(bounds[2]);
     let cover_y = ((s.graph_view[3] - s.graph_pan.1) / z).max(bounds[3]);
@@ -464,7 +467,203 @@ fn card_bounds(cards: &[Card]) -> [f32; 4] {
 
 struct Laid {
     cards: Vec<Card>,
-    wires: Vec<([f32; 2], [f32; 2])>,
+    wires: Vec<Wire>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Lock {
+    #[default]
+    None,
+    Forward,
+    Reverse,
+    Both,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Wire {
+    from: usize,
+    to: usize,
+    lock: Lock,
+}
+
+impl Wire {
+    fn between(self, from: usize, to: usize) -> Self {
+        Self { from, to, ..self }
+    }
+}
+
+fn location_wires(s: &Studio, scene: &Scenario) -> Vec<Wire> {
+    let indices: HashMap<_, _> = scene
+        .places
+        .iter()
+        .enumerate()
+        .map(|(index, place)| (place.id.as_str(), index))
+        .collect();
+    let mut links = BTreeMap::<_, [bool; 2]>::new();
+    for (from, place) in scene.places.iter().enumerate() {
+        let selected = matches!(&s.selection, Selection::Place(id) if id == &place.id);
+        for exit in &place.exits {
+            let Some(&to) = indices.get(exit.as_str()) else {
+                continue;
+            };
+            if from == to {
+                continue;
+            }
+            let draft = selected
+                .then(|| s.drafts.get(&format!("door.{exit}.locked")))
+                .flatten();
+            let locked = draft.map_or_else(
+                || {
+                    place
+                        .doors
+                        .iter()
+                        .find(|door| door.to == *exit)
+                        .is_some_and(|door| door.locked)
+                },
+                |edit| edit.text == "true",
+            );
+            // Merge reciprocal exits into one wire without discarding the lock direction.
+            links.entry((from.min(to), from.max(to))).or_default()[usize::from(from > to)] |=
+                locked;
+        }
+    }
+    links
+        .into_iter()
+        .map(|((from, to), locked)| Wire {
+            from,
+            to,
+            lock: match locked {
+                [false, false] => Lock::None,
+                [true, false] => Lock::Forward,
+                [false, true] => Lock::Reverse,
+                [true, true] => Lock::Both,
+            },
+        })
+        .collect()
+}
+
+fn wire_endpoints(from: &Card, to: &Card) -> Option<([f32; 2], [f32; 2])> {
+    let a = [from.x + from.w / 2.0, from.y + from.h / 2.0];
+    let b = [to.x + to.w / 2.0, to.y + to.h / 2.0];
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let inset = |card: &Card| (card.w / d[0].abs()).min(card.h / d[1].abs()) / 2.0;
+    let start = inset(from);
+    let end = inset(to);
+    (start + end < 1.0).then(|| {
+        (
+            [a[0] + d[0] * start, a[1] + d[1] * start],
+            [b[0] - d[0] * end, b[1] - d[1] * end],
+        )
+    })
+}
+
+// A direct wire can pass behind another card. Keep its lock in the largest exposed span.
+fn lock_span(wire: &Wire, cards: &[Card], a: [f32; 2], b: [f32; 2]) -> (f32, f32) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let mut blocked = Vec::new();
+    for (index, card) in cards.iter().enumerate() {
+        if index == wire.from || index == wire.to {
+            continue;
+        }
+        let min = [card.x - 4.0, card.y - 4.0];
+        let max = [card.x + card.w + 4.0, card.y + card.h + 4.0];
+        let (mut start, mut end) = (0.0_f32, 1.0_f32);
+        for axis in 0..2 {
+            if d[axis] == 0.0 {
+                if a[axis] < min[axis] || a[axis] > max[axis] {
+                    end = 0.0;
+                    break;
+                }
+                continue;
+            }
+            let near = (min[axis] - a[axis]) / d[axis];
+            let far = (max[axis] - a[axis]) / d[axis];
+            start = start.max(near.min(far));
+            end = end.min(near.max(far));
+        }
+        if start < end {
+            blocked.push((start, end));
+        }
+    }
+    blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut best = (0.0, 0.0);
+    let mut cursor = 0.0_f32;
+    for (start, end) in blocked.into_iter().chain([(1.0, 1.0)]) {
+        if start - cursor > best.1 - best.0 {
+            best = (cursor, start);
+        }
+        cursor = cursor.max(end);
+    }
+    best
+}
+
+fn paint_wires(laid: &Laid) -> Shape {
+    let gold = shell::color("#e2b657");
+    let locked_ink = shell::color("#ffad84");
+    let mut shape = Shape::new();
+    let mut locks = Vec::new();
+    for wire in &laid.wires {
+        let Some((a, b)) = wire_endpoints(&laid.cards[wire.from], &laid.cards[wire.to]) else {
+            continue;
+        };
+        shape = if wire.lock == Lock::None {
+            shape.line(a, b, 1.5, LineCap::Round, gold)
+        } else {
+            locks.push((wire, a, b));
+            shape.line(a, b, 2.0, LineCap::Round, locked_ink)
+        };
+    }
+    // Draw the inline markers above every wire, but still below the cards.
+    for (wire, a, b) in locks {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = dx.hypot(dy);
+        let (start, end) = lock_span(wire, &laid.cards, a, b);
+        let scale = ((end - start) * length / 34.0).min(1.0);
+        if scale <= 0.0 {
+            continue;
+        }
+        let t = (start + end) / 2.0;
+        let (x, y) = (a[0] + dx * t, a[1] + dy * t);
+        let point = |ox: f32, oy: f32| [x + ox * scale, y + oy * scale];
+        let width = 1.7 * scale;
+        shape = shape
+            .rect(
+                [x - 7.0 * scale, y - 8.0 * scale, 14.0 * scale, 16.0 * scale],
+                shell::color("#141210"),
+            )
+            .stroke(
+                [
+                    point(-3.0, -1.0),
+                    point(-3.0, -6.0),
+                    point(3.0, -6.0),
+                    point(3.0, -1.0),
+                ],
+                width,
+                locked_ink,
+            )
+            .rect(
+                [x - 5.0 * scale, y - scale, 10.0 * scale, 7.0 * scale],
+                locked_ink,
+            );
+        if wire.lock != Lock::Both {
+            let sign = if wire.lock == Lock::Forward {
+                1.0
+            } else {
+                -1.0
+            };
+            let (ux, uy) = (sign * dx / length, sign * dy / length);
+            shape = shape.stroke(
+                [
+                    point(10.0 * ux - 4.0 * uy, 10.0 * uy + 4.0 * ux),
+                    point(15.0 * ux, 15.0 * uy),
+                    point(10.0 * ux + 4.0 * uy, 10.0 * uy - 4.0 * ux),
+                ],
+                width,
+                locked_ink,
+            );
+        }
+    }
+    shape
 }
 
 struct Card {
@@ -494,87 +693,60 @@ enum Press {
     Sheet(String),
 }
 
-fn lay_map(s: &Studio, scene: &crate::model::Scenario) -> Laid {
+fn location_card(s: &Studio, place: &Place, press: Press, enter: Option<String>) -> Card {
+    Card {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+        kind: "Location",
+        title: place.name.clone(),
+        detail: brief(&place.description),
+        selected: matches!(&s.selection, Selection::Place(id) if id == &place.id),
+        key: format!("graph-place-{}", place.id),
+        press,
+        enter,
+    }
+}
+
+fn lay_map(s: &Studio, scene: &Scenario) -> Laid {
     let cols = (scene.places.len() as f32).sqrt().ceil().max(1.0) as usize;
     const COL_W: f32 = 248.0;
     const GAP_X: f32 = 48.0;
     const GAP_Y: f32 = 36.0;
     const PAD: f32 = 20.0;
     const CARD_H: f32 = 92.0;
-    const CHIP_H: f32 = 28.0;
-    let mut col_y = vec![PAD; cols];
     let mut cards = Vec::new();
-    let mut anchor: Vec<(String, [f32; 2], Vec<(String, [f32; 2])>)> = Vec::new();
     for (index, place) in scene.places.iter().enumerate() {
-        let column = index % cols;
-        let laid_x = PAD + column as f32 * (COL_W + GAP_X);
-        let laid_y = col_y[column];
+        let laid_x = PAD + (index % cols) as f32 * (COL_W + GAP_X);
+        let laid_y = PAD + (index / cols) as f32 * (CARD_H + GAP_Y);
         let (x, y) = s
             .node_at(&format!("place:{}", place.id))
             .unwrap_or((laid_x, laid_y));
-        let selected = s.selection == Selection::Place(place.id.clone());
         cards.push(Card {
             x,
             y,
             w: COL_W,
             h: CARD_H,
-            kind: "Location",
-            title: place.name.clone(),
-            detail: brief(&place.description),
-            selected,
-            key: format!("graph-place-{}", place.id),
-            press: Press::Place(place.id.clone()),
-            enter: Some(place.id.clone()),
+            ..location_card(
+                s,
+                place,
+                Press::Place(place.id.clone()),
+                Some(place.id.clone()),
+            )
         });
-        let mut doors = Vec::new();
-        for (door_index, exit) in place.exits.iter().enumerate() {
-            let name = scene
-                .places
-                .iter()
-                .find(|other| other.id == *exit)
-                .map(|other| other.name.clone())
-                .unwrap_or_else(|| exit.clone());
-            let dx = x;
-            let dy = y + CARD_H + 8.0 + door_index as f32 * (CHIP_H + 4.0);
-            cards.push(Card {
-                x: dx,
-                y: dy,
-                w: COL_W,
-                h: CHIP_H,
-                kind: "Door",
-                title: name,
-                detail: String::new(),
-                selected: false,
-                key: format!("graph-door-{}-{exit}", place.id),
-                press: Press::Place(exit.clone()),
-                enter: Some(exit.clone()),
-            });
-            doors.push((exit.clone(), [dx + COL_W / 2.0, dy + CHIP_H / 2.0]));
-        }
-        let band = if place.exits.is_empty() {
-            0.0
-        } else {
-            8.0 + place.exits.len() as f32 * (CHIP_H + 4.0)
-        };
-        col_y[column] = laid_y + CARD_H + band + GAP_Y;
-        anchor.push((place.id.clone(), [x + COL_W / 2.0, y + CARD_H / 2.0], doors));
     }
-    let mut wires = Vec::new();
-    for (_, origin, doors) in &anchor {
-        for (exit, door_at) in doors {
-            wires.push((*origin, *door_at));
-            if let Some((_, dest, _)) = anchor.iter().find(|(id, _, _)| id == exit) {
-                wires.push((*door_at, *dest));
-            }
-        }
+    Laid {
+        cards,
+        wires: location_wires(s, scene),
     }
-    Laid { cards, wires }
 }
 
-fn lay_inside(s: &Studio, scene: &crate::model::Scenario, focus: &str) -> Laid {
-    let Some(place) = scene.places.iter().find(|place| place.id == focus) else {
+fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
+    let Some(focus_index) = scene.places.iter().position(|place| place.id == focus) else {
         return lay_map(s, scene);
     };
+    let place = &scene.places[focus_index];
     let mut cards = Vec::new();
     let (lx, ly) = s
         .node_at(&format!("keep:{}", place.id))
@@ -584,37 +756,33 @@ fn lay_inside(s: &Studio, scene: &crate::model::Scenario, focus: &str) -> Laid {
         y: ly,
         w: 260.0,
         h: 110.0,
-        kind: "Location",
-        title: place.name.clone(),
-        detail: brief(&place.description),
-        selected: s.selection == Selection::Place(place.id.clone()),
-        key: format!("graph-place-{}", place.id),
-        press: Press::Keep(place.id.clone()),
-        enter: None,
+        ..location_card(s, place, Press::Keep(place.id.clone()), None)
     });
-    let origin = [lx + 130.0, ly + 55.0];
     let mut extras: Vec<Card> = Vec::new();
-    for exit in &place.exits {
-        let name = scene
-            .places
-            .iter()
-            .find(|other| other.id == *exit)
-            .map(|other| other.name.clone())
-            .unwrap_or_else(|| exit.clone());
+    let mut wires = Vec::new();
+    for wire in location_wires(s, scene) {
+        let neighbor = if wire.from == focus_index {
+            wire.to
+        } else if wire.to == focus_index {
+            wire.from
+        } else {
+            continue;
+        };
+        let other = &scene.places[neighbor];
+        let card_index = extras.len() + 1;
+        let (from, to) = if wire.from == focus_index {
+            (0, card_index)
+        } else {
+            (card_index, 0)
+        };
+        wires.push(wire.between(from, to));
         extras.push(Card {
-            x: 0.0,
-            y: 0.0,
-            w: 200.0,
-            h: 36.0,
-            kind: "Door",
-            title: name,
-            detail: String::new(),
-            selected: false,
-            key: format!("graph-door-{}-{exit}", place.id),
-            press: Press::Enter(exit.clone()),
-            enter: None,
+            w: 220.0,
+            h: 84.0,
+            ..location_card(s, other, Press::Enter(other.id.clone()), None)
         });
     }
+    let neighbor_count = extras.len();
     for feature in &place.features {
         let on = s.selection
             == Selection::Feature {
@@ -638,7 +806,11 @@ fn lay_inside(s: &Studio, scene: &crate::model::Scenario, focus: &str) -> Laid {
             enter: None,
         });
     }
-    for person in scene.people.iter().filter(|person| person.place == place.id) {
+    for person in scene
+        .people
+        .iter()
+        .filter(|person| person.place == place.id)
+    {
         extras.push(Card {
             x: 0.0,
             y: 0.0,
@@ -668,7 +840,11 @@ fn lay_inside(s: &Studio, scene: &crate::model::Scenario, focus: &str) -> Laid {
             enter: None,
         });
     }
-    for threat in scene.threats.iter().filter(|threat| threat.place == place.id) {
+    for threat in scene
+        .threats
+        .iter()
+        .filter(|threat| threat.place == place.id)
+    {
         extras.push(Card {
             x: 0.0,
             y: 0.0,
@@ -683,7 +859,6 @@ fn lay_inside(s: &Studio, scene: &crate::model::Scenario, focus: &str) -> Laid {
             enter: None,
         });
     }
-    let mut wires = Vec::new();
     for (index, card) in extras.iter_mut().enumerate() {
         let column = index % 3;
         let row_index = index / 3;
@@ -696,7 +871,13 @@ fn lay_inside(s: &Studio, scene: &crate::model::Scenario, focus: &str) -> Laid {
             .unwrap_or(fallback);
         card.x = at.0;
         card.y = at.1;
-        wires.push((origin, [card.x + card.w / 2.0, card.y + card.h / 2.0]));
+        if index >= neighbor_count {
+            wires.push(Wire {
+                from: 0,
+                to: index + 1,
+                lock: Lock::None,
+            });
+        }
     }
     cards.extend(extras);
     Laid { cards, wires }
@@ -847,36 +1028,26 @@ fn sheet_nodes(s: &Studio, scene: &crate::model::Scenario) -> Vec<Note> {
 fn paint_card(k: &Kit, card: Card) -> El {
     let border = if card.selected { "#ff5c00" } else { "#c4a574" };
     let width = if card.selected { 2.0 } else { 1.0 };
-    let door = card.kind == "Door";
     let mut node = col()
         .absolute(card.x, card.y)
         .size(card.w, card.h)
-        .padding(if door { 4.0 } else { 8.0 })
+        .padding(8.0)
         .gap(2.0)
         .radius(2.0)
         .fill(shell::cream())
         .border(width, shell::color(border))
-        .clip_soft(0.0);
-    if door {
-        node = node.child(
-            text(format!("Door · {}", card.title))
+        .clip_soft(0.0)
+        .child(
+            text(card.kind.to_owned())
                 .font(k.ty.small)
-                .color(shell::ink()),
+                .color(shell::color("#7a5a20")),
+        )
+        .child(
+            text(card.title)
+                .font(shell_title(k))
+                .color(shell::ink())
+                .wrap(),
         );
-    } else {
-        node = node
-            .child(
-                text(card.kind.to_owned())
-                    .font(k.ty.small)
-                    .color(shell::color("#7a5a20")),
-            )
-            .child(
-                text(card.title)
-                    .font(shell_title(k))
-                    .color(shell::ink())
-                    .wrap(),
-            );
-    }
     if !card.detail.is_empty() {
         node = node.child(
             text(card.detail)
@@ -887,11 +1058,7 @@ fn paint_card(k: &Kit, card: Card) -> El {
     }
     let enter = card.enter.clone();
     let shown = (card.x, card.y);
-    let drag_node = if card.kind == "Door" {
-        None
-    } else {
-        node_key(&card.press)
-    };
+    let drag_node = node_key(&card.press);
     node = match card.press {
         Press::Place(id) => node.on_press(move |s: &mut Studio| s.select_place(&id)),
         Press::Keep(id) => node.on_press(move |s: &mut Studio| s.select_place_here(&id)),
@@ -948,4 +1115,179 @@ fn add_button(k: &Kit, label: &str, key: &str, on_press: impl Fn(&mut Studio) + 
         .on_press(on_press)
         .build(k)
         .key(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Door, Feature};
+
+    fn place(id: &str, exits: &[&str], locked: &[&str]) -> Place {
+        Place {
+            id: id.into(),
+            name: id.into(),
+            exits: exits.iter().map(|to| (*to).into()).collect(),
+            doors: locked
+                .iter()
+                .map(|to| Door {
+                    to: (*to).into(),
+                    locked: true,
+                    ..Door::default()
+                })
+                .collect(),
+            ..Place::default()
+        }
+    }
+
+    fn scene(places: Vec<Place>) -> Scenario {
+        Scenario {
+            id: "wire-test".into(),
+            title: "Wire test".into(),
+            ruleset: String::new(),
+            file: String::new(),
+            source_yaml: String::new(),
+            description: String::new(),
+            setup: String::new(),
+            voice: String::new(),
+            art: String::new(),
+            starting: "a".into(),
+            places,
+            people: vec![],
+            items: vec![],
+            facts: vec![],
+            aims: vec![],
+            threats: vec![],
+            sheets: vec![],
+        }
+    }
+
+    #[test]
+    fn map_draws_one_link_per_pair_and_only_location_cards() {
+        let s = Studio::sample();
+        let scene = scene(vec![
+            place("a", &["b", "b", "c", "missing"], &["c"]),
+            place("b", &["a", "c", "d"], &["c"]),
+            place("c", &["a", "b"], &["b"]),
+            place("d", &[], &["a"]), // Orphaned door metadata is not an exit.
+        ]);
+        let laid = lay_map(&s, &scene);
+        assert_eq!(laid.cards.len(), scene.places.len());
+        assert!(laid.cards.iter().all(|card| card.kind == "Location"));
+        let connections: Vec<_> = laid.wires.iter().map(|w| (w.from, w.to, w.lock)).collect();
+        assert_eq!(
+            connections,
+            [
+                (0, 1, Lock::None),
+                (0, 2, Lock::Forward),
+                (1, 2, Lock::Both),
+                (1, 3, Lock::None)
+            ]
+        );
+    }
+
+    #[test]
+    fn current_lock_draft_only_overrides_the_selected_ends_saved_state() {
+        let mut s = Studio::sample();
+        let scene = scene(vec![place("a", &["b"], &["b"]), place("b", &["a"], &[])]);
+        s.scenario = Some(scene.id.clone());
+        s.scenarios.push(scene.clone());
+        s.select_place("a");
+        s.draft_mut("door.b.locked").text = "false".into();
+        s.draft_mut("door.a.locked").text = "true".into();
+        assert_eq!(location_wires(&s, &scene)[0].lock, Lock::None);
+        s.select_place("b");
+        s.draft_mut("door.a.locked").text = "true".into();
+        assert_eq!(location_wires(&s, &scene)[0].lock, Lock::Both);
+        assert!(scene.places[0].doors[0].locked);
+        assert!(scene.places[1].doors.is_empty());
+    }
+
+    #[test]
+    fn focused_view_retains_an_incoming_lock_and_plain_content_links() {
+        let s = Studio::sample();
+        let mut a = place("a", &[], &[]);
+        a.features.push(Feature {
+            id: "desk".into(),
+            name: "Desk".into(),
+            ..Feature::default()
+        });
+        let scene = scene(vec![a, place("b", &["a"], &["a"]), place("c", &[], &[])]);
+        let laid = lay_inside(&s, &scene, "a");
+        assert_eq!(laid.cards.len(), 3);
+        assert!(matches!(&laid.cards[1].press, Press::Enter(id) if id == "b"));
+        assert_eq!(laid.cards[1].kind, "Location");
+        assert_eq!(
+            laid.wires,
+            [
+                Wire {
+                    from: 0,
+                    to: 1,
+                    lock: Lock::Reverse
+                },
+                Wire {
+                    from: 0,
+                    to: 2,
+                    lock: Lock::None
+                },
+            ]
+        );
+        let laid = lay_inside(&s, &scene, "b");
+        assert_eq!(
+            laid.wires,
+            [Wire {
+                from: 1,
+                to: 0,
+                lock: Lock::Reverse
+            }]
+        );
+    }
+
+    #[test]
+    fn wire_reaches_card_boundaries_and_places_lock_outside_intervening_card() {
+        let mut s = Studio::sample();
+        let scene = scene(vec![
+            place("a", &["c"], &["c"]),
+            place("b", &[], &[]),
+            place("c", &[], &[]),
+        ]);
+        s.scenario = Some(scene.id.clone());
+        s.node_pos.insert("wire-test|place:c".into(), (700.0, 20.0));
+        let laid = lay_map(&s, &scene);
+        let wire = &laid.wires[0];
+        let (a, b) = wire_endpoints(&laid.cards[wire.from], &laid.cards[wire.to]).unwrap();
+        assert_eq!(a, [268.0, 66.0]);
+        assert_eq!(b, [700.0, 66.0]);
+        let (start, end) = lock_span(wire, &laid.cards, a, b);
+        assert_eq!(start, (568.0 - 268.0) / (700.0 - 268.0));
+        assert_eq!(end, 1.0);
+    }
+
+    #[test]
+    fn unlocked_edge_is_plain_and_only_asymmetric_lock_adds_a_chevron() {
+        let s = Studio::sample();
+        let scene = scene(vec![place("a", &["b"], &[]), place("b", &["a"], &[])]);
+        let mut laid = lay_map(&s, &scene);
+        assert_eq!(
+            paint_wires(&laid),
+            Shape::new().line(
+                [268.0, 66.0],
+                [316.0, 66.0],
+                1.5,
+                LineCap::Round,
+                shell::color("#e2b657")
+            )
+        );
+        laid.wires[0].lock = Lock::Both;
+        let both = paint_wires(&laid);
+        laid.wires[0].lock = Lock::Forward;
+        let forward = paint_wires(&laid);
+        laid.wires[0].lock = Lock::Reverse;
+        let reverse = paint_wires(&laid);
+        assert_eq!(both.ops.len(), 4); // One edge and the three lock glyph operations.
+        assert_eq!(&forward.ops[..both.ops.len()], &both.ops);
+        assert_eq!(&reverse.ops[..both.ops.len()], &both.ops);
+        assert_eq!(forward.ops.len(), both.ops.len() + 1);
+        assert_eq!(reverse.ops.len(), both.ops.len() + 1);
+        assert_ne!(forward.ops.last(), reverse.ops.last());
+    }
 }
