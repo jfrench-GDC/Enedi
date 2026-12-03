@@ -841,10 +841,20 @@ fn composer(s: &Studio, k: &Kit) -> El {
         .child(
             col()
                 .gap(6.0)
+                .child(Button::new(if s.desk_recording.is_some() { "Stop and transcribe" } else { "Record voice" })
+                    .variant(ButtonVariant::Outline)
+                    .disabled(s.desk.is_none() || s.desk_transcription.is_some())
+                    .on_press(|s: &mut Studio| s.toggle_recording())
+                    .build(k).key("desk-record"))
+                .child(if s.desk_recording.is_some() {
+                    Button::new("Discard recording").variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut Studio| s.cancel_recording())
+                        .build(k).key("desk-discard-recording")
+                } else { col() })
                 .child(
                     Button::new("Import voice")
                         .variant(ButtonVariant::Outline)
-                        .disabled(s.desk.is_none() || s.desk_transcription.is_some())
+                        .disabled(s.desk.is_none() || s.desk_transcription.is_some() || s.desk_recording.is_some())
                         .on_press_tx(|s: &mut Studio, tx| s.import_voice(tx))
                         .build(k)
                         .key("desk-voice"),

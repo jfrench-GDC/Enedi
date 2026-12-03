@@ -541,7 +541,8 @@ pub struct Studio {
     pub table_state: Option<serde_json::Value>,
     pub desk_line: TextEdit,
     pub desk_invite: TextEdit,
-    pub desk_transcription: Option<(u16, serde_json::Value, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    pub desk_transcription: Option<(u16, serde_json::Value, DeskFace, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    pub desk_recording: Option<(u16, serde_json::Value, crate::recording::Recording)>,
     pub desk_voice_note: String,
     pub desk_ability: Option<AbilityDraft>,
     pub desk_theater_seen: [Option<String>; 2],
@@ -735,6 +736,7 @@ impl Studio {
             desk_line: TextEdit::new(""),
             desk_invite: TextEdit::new(""),
             desk_transcription: None,
+            desk_recording: None,
             desk_voice_note: String::new(),
             desk_ability: None,
             desk_theater_seen: [None, None],
@@ -1134,6 +1136,9 @@ impl Studio {
             return;
         }
         if self.desk_face != face {
+            if self.desk_recording.is_some() {
+                self.cancel_recording();
+            }
             self.desk_tab.clear();
         }
         self.desk_face = face;
@@ -1481,6 +1486,7 @@ impl Studio {
         let Some(desk) = self.desk.as_ref() else { return; };
         let port = desk.port;
         let token = desk.token().to_string();
+        let face = self.desk_face;
         let campaign = self.table_state.as_ref().map(|state| state["campaign_id"].clone())
             .unwrap_or_default();
         let options = rune::FileDialogOptions { title: "Transcribe a recording".into(), ..Default::default() }
@@ -1489,6 +1495,7 @@ impl Studio {
             match result {
                 Ok(Some(file)) => {
                     if s.desk.as_ref().is_none_or(|desk| desk.port != port || desk.token() != token) ||
+                        s.desk_face != face || s.desk_recording.is_some() || s.desk_transcription.is_some() ||
                         s.table_state.as_ref().is_none_or(|state| state["campaign_id"] != campaign) {
                         return;
                     }
@@ -1496,7 +1503,7 @@ impl Studio {
                     std::thread::spawn(move || {
                         let _ = send.send(crate::table::transcribe(port, &token, &file));
                     });
-                    s.desk_transcription = Some((port, campaign, receive));
+                    s.desk_transcription = Some((port, campaign, face, receive));
                     s.desk_voice_note = "Transcribing on the host…".into();
                 }
                 Ok(None) => {}
@@ -1505,15 +1512,82 @@ impl Studio {
         });
     }
 
+    pub fn toggle_recording(&mut self) {
+        if self.desk_recording.is_some() {
+            self.finish_recording();
+            return;
+        }
+        if self.desk_transcription.is_some() {
+            return;
+        }
+        let Some(desk) = self.desk.as_ref() else { return; };
+        let Some(campaign) = self.table_state.as_ref().and_then(|state| state.get("campaign_id")).cloned() else { return; };
+        match crate::recording::Recording::start() {
+            Ok(recording) => {
+                self.desk_recording = Some((desk.port, campaign, recording));
+                self.desk_voice_note = "Recording for up to 60 seconds. Stop to transcribe or discard.".into();
+            }
+            Err(error) => self.desk_voice_note = error,
+        }
+    }
+
+    pub fn cancel_recording(&mut self) {
+        self.desk_recording = None;
+        self.desk_voice_note = "Recording discarded.".into();
+    }
+
+    fn recording_at(&self, port: u16, campaign: &serde_json::Value) -> bool {
+        self.surface == Surface::Desk && !self.editor_open &&
+            self.desk.as_ref().is_some_and(|desk| desk.port == port) &&
+            self.table_state.as_ref().is_some_and(|state| {
+                state.get("campaign_id") == Some(campaign) &&
+                    state.get("seated") != Some(&serde_json::Value::Bool(false)) &&
+                    crate::desk::campaign_ending(state).is_none()
+            })
+    }
+
+    fn finish_recording(&mut self) {
+        let Some((port, campaign, recording)) = self.desk_recording.take() else { return; };
+        if !self.recording_at(port, &campaign) {
+            self.cancel_recording();
+            return;
+        }
+        let token = self.desk.as_ref().unwrap().token().to_string();
+        match recording.stop() {
+            Ok(wav) => {
+                let (send, receive) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = send.send(crate::table::transcribe_audio(port, &token, "audio/wav", &wav));
+                });
+                self.desk_transcription = Some((port, campaign, self.desk_face, receive));
+                self.desk_voice_note = "Transcribing on the host…".into();
+            }
+            Err(error) => self.desk_voice_note = error,
+        }
+    }
+
+    pub fn poll_recording(&mut self) -> bool {
+        let Some((port, campaign, recording)) = self.desk_recording.as_ref() else { return false; };
+        if !self.recording_at(*port, campaign) {
+            self.cancel_recording();
+            true
+        } else if recording.finished() {
+            self.desk_recording = None;
+            self.desk_voice_note = "Recording ended without uploading. Try a shorter recording or import a file.".into();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn take_transcription(&mut self) -> bool {
-        let Some((port, campaign, receive)) = self.desk_transcription.as_ref() else { return false; };
+        let Some((port, campaign, face, receive)) = self.desk_transcription.as_ref() else { return false; };
         let result = match receive.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) => return false,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("Transcription stopped unexpectedly.".into()),
         };
-        let still_here = self.desk.as_ref().is_some_and(|desk| desk.port == *port) &&
-            self.table_state.as_ref().is_some_and(|state| state["campaign_id"] == *campaign);
+        let still_here = self.desk_face == *face && self.recording_at(*port, campaign);
         self.desk_transcription = None;
         if !still_here {
             self.desk_voice_note.clear();

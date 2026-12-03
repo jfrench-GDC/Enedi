@@ -7,6 +7,10 @@ fn main() {
     let prototype = manifest.join("../prototype");
     let script = manifest.join("build_catalog.py");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("rules.json");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=Info.plist");
+        println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", manifest.join("Info.plist").display());
+    }
     println!("cargo:rerun-if-changed=build_catalog.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/book.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/systems.py");

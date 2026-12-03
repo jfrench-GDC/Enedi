@@ -24,6 +24,7 @@ mod rules;
 mod shell;
 mod table;
 mod voice;
+mod recording;
 mod wave;
 
 use model::Studio;
@@ -120,10 +121,11 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
     let voice = s.take_transcription();
-    if s.desk_transcription.is_some() {
+    let recording = s.poll_recording();
+    if s.desk_transcription.is_some() || s.desk_recording.is_some() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
-    playing || desk || models || voice || crate::wave::take_fresh()
+    playing || desk || models || voice || recording || crate::wave::take_fresh()
 }
 
 fn main() {

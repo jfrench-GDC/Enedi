@@ -578,7 +578,11 @@ pub fn transcribe(port: u16, token: &str, file: &std::path::Path) -> Result<Stri
     if data.is_empty() || data.len() > LIMIT {
         return Err("Choose a non-empty recording under 25 MiB.".into());
     }
-    let reply = request_bytes(port, token, false, "POST", "/api/transcribe", Some((mime, &data)),
+    transcribe_audio(port, token, mime, &data)
+}
+
+pub fn transcribe_audio(port: u16, token: &str, mime: &str, data: &[u8]) -> Result<String, String> {
+    let reply = request_bytes(port, token, false, "POST", "/api/transcribe", Some((mime, data)),
         Duration::from_secs(180), false).map_err(|err| err.message)?;
     reply.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
         .map(str::to_owned).ok_or_else(|| "No speech was transcribed.".into())
