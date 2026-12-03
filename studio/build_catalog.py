@@ -6,7 +6,8 @@ import sys
 from dmcore import kernels
 from dmcore.book import CHAPTERS, family_list
 from dmcore.systems import (
-    PROFILES, delete_profile, list_profiles, profile_for, profile_revision as revision, save_profile,
+    PROFILES, component_catalog, delete_profile, layout_zones, list_profiles,
+    profile_for, profile_revision as revision, save_profile,
 )
 
 
@@ -55,51 +56,20 @@ def entry_title(entry: dict) -> str:
     return raw.replace("-", " ").capitalize()
 
 
-PLAYER_ZONES = [
-    ("play", "Play"),
-    ("hero", "You"),
-    ("pack", "Pack"),
-    ("journal", "Journal"),
-    ("hands", "Hands"),
-    ("off", "Off the screen"),
-]
-GM_ZONES = [
-    ("scene", "The scene"),
-    ("table", "The table"),
-    ("off", "Off the screen"),
-]
-BLOCK_TITLES = {
-    ("player", "scene"): "Scene",
-    ("player", "seen"): "What you can see",
-    ("player", "improvised"): "Improvised",
-    ("player", "actions"): "Actions",
-    ("player", "reactions"): "Reactions",
-    ("player", "sheet"): "Character sheet",
-    ("player", "conditions"): "Conditions",
-    ("player", "pack"): "Pack",
-    ("player", "journal"): "Journal",
-    ("player", "hands"): "Hands",
-    ("gm", "narration"): "Narration",
-    ("gm", "advance"): "Advance",
-    ("gm", "sheet"): "Character sheet",
-    ("gm", "readouts"): "Readouts",
-    ("gm", "combatants"): "Combatants",
-}
-
-
-def screen_zones(layout: dict, face: str, zones: list) -> list:
+def screen_zones(layout: dict, face: str, zones: dict, catalog: list[dict]) -> list:
     source = layout.get(face) if isinstance(layout.get(face), dict) else {}
-    out = []
-    for zone_id, title in zones:
-        blocks = []
-        for block_id in source.get(zone_id) or []:
-            key = str(block_id)
-            blocks.append({"id": key, "title": BLOCK_TITLES.get((face, key), key)})
-        out.append({"id": zone_id, "title": title, "blocks": blocks})
-    return out
+    available = {row["id"]: row for row in catalog if face in row["faces"]}
+    return [
+        {"id": zone, "title": title, "blocks": [
+            {"id": block_id, "title": available[block_id]["title"],
+             "group": available[block_id]["group"], "zones": available[block_id]["faces"][face]["zones"]}
+            for block_id in source.get(zone, []) if block_id in available
+        ]}
+        for zone, title in zones.items()
+    ]
 
 
-def screens_of(profile: dict) -> dict:
+def screens_of(profile: dict, catalog: list[dict]) -> dict:
     layout = profile.get("layout") if isinstance(profile.get("layout"), dict) else {}
     rail = profile.get("rail") if isinstance(profile.get("rail"), dict) else {}
     tabs = []
@@ -117,8 +87,7 @@ def screens_of(profile: dict) -> dict:
             tabs.append({"id": key, "label": fallback})
     return {
         "rail": tabs,
-        "player": screen_zones(layout, "player", PLAYER_ZONES),
-        "gm": screen_zones(layout, "gm", GM_ZONES),
+        **{face: screen_zones(layout, face, zones, catalog) for face, zones in layout_zones().items()},
     }
 
 
@@ -140,6 +109,7 @@ def project(profile: dict, says: dict) -> dict:
         ]
         chapters.append({**chapter, "entries": entries})
     family = str(profile.get("family") or "")
+    components = component_catalog(profile)
     return {
         "id": profile["id"],
         "name": profile["name"],
@@ -148,7 +118,8 @@ def project(profile: dict, says: dict) -> dict:
         "runs": bool(profile.get("engine")),
         "built_in": profile["id"] in PROFILES,
         "chapters": chapters,
-        "screens": screens_of(profile),
+        "screens": screens_of(profile, components),
+        "component_catalog": components,
         "revision": revision(profile),
         "flags": {key: bool(profile.get(key)) for key in ("hands", "reactions", "improvised", "sanity", "conditions")},
         "mechanics": profile.get("rules") or {},
@@ -240,7 +211,8 @@ def main() -> None:
         return
     books = [project(profile, says) for profile in list_profiles()]
     books.sort(key=lambda book: (not book["runs"], book["name"].lower()))
-    json.dump({"families": families, "books": books, "kernel_catalog": kernels.vocabulary()}, sys.stdout)
+    json.dump({"families": families, "books": books, "kernel_catalog": kernels.vocabulary(),
+               "component_catalog": component_catalog(), "layout_zones": layout_zones()}, sys.stdout)
 
 def reset_studio_book(draft: dict, says: dict) -> dict:
     key = draft["id"]

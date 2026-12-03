@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from dmcore import systems
+from dmcore import kernels, systems
 from studio.build_catalog import project, reset_studio_book, save_studio_book
 
 
@@ -78,3 +78,29 @@ class TestStudioRules(unittest.TestCase):
                 reset_studio_book(draft, {})
             restored = reset_studio_book(result, {})
             self.assertEqual(restored, project(original, {}))
+
+    def test_authored_components_save_and_project_as_independent_slots(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            rule = systems.save_profile({
+                "name": "Custom test", "family": "blank", "kernels": kernels.starter(),
+                "layout": {"player": {"hero": ["actions"]}},
+            })
+            self.assertEqual(rule["layout"]["player"]["hero"][:3], [
+                "actions", "authored_resources", "authored_actions",
+            ])
+            draft = project(rule, {})
+            hero = next(z["blocks"] for z in draft["screens"]["player"] if z["id"] == "hero")
+            resources = next(b for b in hero if b["id"] == "authored_resources")
+            self.assertEqual(resources["group"], "authored")
+            self.assertNotIn("hands", resources["zones"])
+            hero.remove(resources)
+            next(z["blocks"] for z in draft["screens"]["player"] if z["id"] == "off").append(resources)
+            gm_off = next(z["blocks"] for z in draft["screens"]["gm"] if z["id"] == "off")
+            gm_resources = next(b for b in gm_off if b["id"] == "authored_resources")
+            gm_off.remove(gm_resources)
+            next(z["blocks"] for z in draft["screens"]["gm"] if z["id"] == "scene").insert(0, gm_resources)
+            save_studio_book(draft, {})
+            live = systems.profile_for(rule["id"])
+            self.assertIn("authored_resources", live["layout"]["player"]["off"])
+            self.assertIn("authored_actions", live["layout"]["player"]["hero"])
+            self.assertEqual(live["layout"]["gm"]["scene"][0], "authored_resources")

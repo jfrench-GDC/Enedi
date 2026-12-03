@@ -1099,33 +1099,8 @@ function paintPage() {
 }
 
 // -- screens: live Player RHSP + GM desk --------------------------------------
-const BLOCKS = [
-  { id: "scene", face: "player", title: "Scene", when: () => true },
-  { id: "seen", face: "player", title: "What you can see", when: () => true },
-  { id: "improvised", face: "player", title: "Improvised", when: () => !!current.improvised },
-  { id: "actions", face: "player", title: "Actions", when: () => true },
-  { id: "reactions", face: "player", title: "Reactions", when: () => !!current.reactions },
-  { id: "sheet", face: "player", title: "Character sheet", when: () => true },
-  { id: "conditions", face: "player", title: "Conditions", when: () => !!current.conditions },
-  { id: "pack", face: "player", title: "Pack", when: () => true },
-  { id: "journal", face: "player", title: "Journal", when: () => true },
-  { id: "hands", face: "player", title: "Hands", when: () => !!current.hands },
-  { id: "narration", face: "gm", title: "Narration", when: () => true },
-  { id: "advance", face: "gm", title: "Advance", when: () => true },
-  { id: "sheet", face: "gm", title: "Character sheet", when: () => true },
-  { id: "readouts", face: "gm", title: "Readouts", when: () => true },
-  { id: "combatants", face: "gm", title: "Combatants", when: () => true },
-];
-const PLAYER_ZONES = ["play", "hero", "pack", "journal", "hands", "off"];
-const GM_ZONES = ["scene", "table", "off"];
 const RAIL_KEYS = ["play", "you", "pack", "journal", "hands"];
 const RAIL_TO_ZONE = { play: "play", you: "hero", pack: "pack", journal: "journal", hands: "hands" };
-const HOME = {
-  scene: "play", seen: "play", improvised: "play", actions: "play", reactions: "play",
-  sheet: "hero", conditions: "hero", pack: "pack", journal: "journal", hands: "hands",
-  narration: "scene", advance: "scene", readouts: "table", combatants: "table",
-};
-const GM_SHEET_HOME = "table";
 const FLAGS = [["hands", "Hands"], ["improvised", "Objects within reach"], ["reactions", "Reactions"], ["sanity", "Sanity"], ["conditions", "Conditions"]];
 const WAIT_KEYS = [
   "idle", "scene", "look", "move", "talk", "take", "examine", "strike",
@@ -1137,13 +1112,11 @@ let screenTab = "play";
 
 function ensureScreensShape() {
   if (!current.layout || typeof current.layout !== "object") current.layout = {};
-  if (!current.layout.player || typeof current.layout.player !== "object") current.layout.player = {};
-  if (!current.layout.gm || typeof current.layout.gm !== "object") current.layout.gm = {};
-  for (const zone of PLAYER_ZONES) {
-    if (!Array.isArray(current.layout.player[zone])) current.layout.player[zone] = [];
-  }
-  for (const zone of GM_ZONES) {
-    if (!Array.isArray(current.layout.gm[zone])) current.layout.gm[zone] = [];
+  for (const [surface, zones] of Object.entries(data.layout_zones || {})) {
+    if (!current.layout[surface] || typeof current.layout[surface] !== "object") current.layout[surface] = {};
+    for (const zone of Object.keys(zones)) {
+      if (!Array.isArray(current.layout[surface][zone])) current.layout[surface][zone] = [];
+    }
   }
   if (!current.rail || typeof current.rail !== "object") {
     current.rail = { play: "Play", you: "You", pack: "Pack", journal: "Journal", hands: current.hands ? "Hands" : null };
@@ -1156,19 +1129,36 @@ function ensureScreensShape() {
   if (!current.wait || typeof current.wait !== "object") current.wait = {};
 }
 
-function blockChip(id, zone) {
-  const b = BLOCKS.find((row) => row.id === id && row.face === face);
-  return b && b.when() ? h("div", { class: "block", "data-block": id, "data-zone": zone, text: b.title }) : null;
+function screenComponents() {
+  return (data.component_catalog || []).filter(({ requires, faces }) => {
+    if (!faces[face]) return false;
+    if (requires === "authored") return current.runtime_status === "declarative";
+    if (requires === "dicebound") return current.id === "dicebound" && !!current.pool;
+    if (requires === "quorum") return current.id === "quorum";
+    return !requires || !!current[requires];
+  });
 }
 
-function moveBlock(id, zone) {
+function canPlace(id, zone) {
+  const b = screenComponents().find((row) => row.id === id);
+  return b && b.faces[face].zones.includes(zone) && (zone !== "hands" || !!current.hands);
+}
+
+function blockChip(id, zone) {
+  const b = screenComponents().find((row) => row.id === id);
+  return b && canPlace(id, zone) ? h("div", { class: "block", "data-block": id, "data-zone": zone, text: b.title }) : null;
+}
+
+function moveBlock(id, zone, before) {
   const layout = current.layout[face];
   for (const ids of Object.values(layout)) {
     if (!Array.isArray(ids)) continue;
     const at = ids.indexOf(id);
     if (at >= 0) ids.splice(at, 1);
   }
-  (layout[zone] || (layout[zone] = [])).push(id);
+  const ids = layout[zone] || (layout[zone] = []);
+  const at = ids.indexOf(before);
+  if (at === -1) ids.push(id); else ids.splice(at, 0, id);
   if (face === "player" && zone !== "off" && RAIL_TO_ZONE[screenTab] !== zone) {
     const railKey = Object.keys(RAIL_TO_ZONE).find((k) => RAIL_TO_ZONE[k] === zone);
     if (railKey) screenTab = railKey;
@@ -1186,7 +1176,7 @@ document.addEventListener("pointermove", (e) => {
   const under = document.elementFromPoint(e.clientX, e.clientY);
   const zone = under && under.closest("[data-drop]");
   document.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));
-  if (zone && zone.dataset.drop !== drag.zone) zone.classList.add("over");
+  if (zone && canPlace(drag.id, zone.dataset.drop)) zone.classList.add("over");
 });
 document.addEventListener("pointerup", (e) => {
   if (!drag) return;
@@ -1195,8 +1185,9 @@ document.addEventListener("pointerup", (e) => {
   document.querySelectorAll(".over").forEach((el) => el.classList.remove("over"));
   const under = document.elementFromPoint(e.clientX, e.clientY);
   const zone = under && under.closest("[data-drop]");
-  if (!zone || zone.dataset.drop === start.zone) return;
-  moveBlock(start.id, zone.dataset.drop);
+  const before = under && under.closest("[data-block]");
+  if (!zone || !canPlace(start.id, zone.dataset.drop) || (before && before.dataset.block === start.id)) return;
+  moveBlock(start.id, zone.dataset.drop, before && before.dataset.block);
   paintPage();
 });
 
@@ -1204,10 +1195,9 @@ function paintScreens(page) {
   ensureScreensShape();
   const layout = current.layout[face];
   const placed = new Set(Object.values(layout).flat());
-  for (const b of BLOCKS) {
-    if (b.face !== face || !b.when() || placed.has(b.id)) continue;
-    const home = (b.face === "gm" && b.id === "sheet") ? GM_SHEET_HOME : HOME[b.id];
-    if (!home) continue;
+  for (const b of screenComponents()) {
+    if (placed.has(b.id)) continue;
+    const home = b.faces[face].default_zone;
     (layout[home] || (layout[home] = [])).push(b.id);
   }
   const free = face === "player"
@@ -1249,7 +1239,7 @@ function paintScreens(page) {
   );
 
   const gmPreview = h("div", { class: "gmdesk" },
-    [["scene", "The scene"], ["table", "The table"]].map(([zone, title]) =>
+    Object.entries(data.layout_zones.gm).filter(([zone]) => zone !== "off").map(([zone, title]) =>
       h("div", { class: "gm-panel", "data-drop": zone },
         h("h3", { class: "kick", text: title }),
         (layout[zone] || []).map((id) => blockChip(id, zone)))),

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from dmcore.systems import default_layout, normalize_layout, profile_for
+from dmcore.systems import component_catalog, default_layout, normalize_layout, profile_for
 
 
 class TestScreenLayout(unittest.TestCase):
@@ -41,7 +41,7 @@ class TestScreenLayout(unittest.TestCase):
         self.assertEqual(laid["player"]["play"][0], "scene")
         self.assertNotIn("not-a-block", laid["player"]["play"])
         self.assertNotIn("hands", laid["player"]["play"])
-        self.assertEqual(laid["player"]["off"], ["pack"])
+        self.assertEqual(laid["player"]["off"], ["pack", "portrait", "character_name", "dice_pool"])
         self.assertNotIn("pack", laid["player"]["pack"])
         self.assertEqual(laid["gm"]["table"][0], "narration")
         self.assertIn("advance", laid["gm"]["scene"])
@@ -71,3 +71,24 @@ class TestScreenLayout(unittest.TestCase):
         self.assertNotIn("reactions", flat)
         self.assertIn("scene", laid["player"]["play"])
         self.assertEqual(laid["player"]["hands"], [])
+
+    def test_components_are_available_only_on_supported_faces_and_zones(self):
+        coc = profile_for("coc7")
+        catalog = {row["id"]: row for row in component_catalog(coc)}
+        self.assertEqual(catalog["portrait"]["group"], "shared")
+        self.assertEqual(set(catalog["portrait"]["faces"]), {"gm", "player"})
+        self.assertNotIn("hands", catalog["portrait"]["faces"]["player"]["zones"])
+        self.assertNotIn("dice_pool", catalog)
+        self.assertNotIn("authored_actions", catalog)
+        self.assertIn("quorum_frame", {row["id"] for row in component_catalog(profile_for("quorum"))})
+        laid = normalize_layout(coc, {
+            "player": {"hands": ["portrait"], "hero": ["combatants", "character_name", "character_name"]},
+            "gm": {"scene": ["portrait", "character_name", "pack", "authored_actions"]},
+        })
+        self.assertEqual(laid["player"]["off"], ["portrait"])
+        self.assertEqual(laid["player"]["hero"].count("character_name"), 1)
+        self.assertNotIn("combatants", laid["player"]["hero"])
+        self.assertEqual(laid["gm"]["scene"][:2], ["portrait", "character_name"])
+        self.assertNotIn("pack", laid["gm"]["scene"])
+        self.assertNotIn("authored_actions", laid["gm"]["scene"])
+        self.assertEqual(normalize_layout(coc, laid), laid)

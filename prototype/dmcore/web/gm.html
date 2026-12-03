@@ -98,6 +98,7 @@
   #gm-table { overflow: auto; }
   #block-narration { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   #block-advance { flex: 0 0 auto; }
+  #block-portrait img { display: block; width: 72px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px; }
   .panel h2 {
     font: 650 .68rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase;
     color: var(--label-accent); margin: 0;
@@ -377,9 +378,9 @@
       <div id="seat-roster" class="seats-row"></div>
       <div id="party-sheets"></div>
     </div>
-    <div id="vitals"></div>
     <div class="gm-blocks" id="gm-table">
       <div id="block-sheet">
+        <div id="vitals"></div>
         <div id="coc-sheet" class="hidden"></div>
         <div id="pool-line"></div>
         <div id="d20-line" class="hidden"></div>
@@ -391,6 +392,10 @@
         <h2 style="margin-top:4px" id="combatants-title">Combatants</h2>
         <div id="enemies" style="display:flex;flex-direction:column;gap:8px"></div>
       </div>
+      <div id="block-portrait" class="hidden"></div>
+      <div id="block-character_name" class="hidden"></div>
+      <div id="block-authored_resources" class="hidden"></div>
+      <div id="block-quorum_frame" class="hidden"></div>
     </div>
   </section>
 </main>
@@ -401,6 +406,7 @@
 </footer>
 
 <script src="/ui.js"></script>
+<script src="/panels.js"></script>
 <script src="/qr.js"></script>
 <script>
 (() => {
@@ -612,26 +618,48 @@
   }
 
   function placeGm() {
-    const layout = (((state || {}).system || {}).layout || {}).gm || {};
     const zones = { scene: $("gm-scene"), table: $("gm-table") };
-    const off = new Set(layout.off || []);
-    const defaults = { narration: "scene", advance: "scene", sheet: "table", readouts: "table", combatants: "table" };
-    const seen = new Set();
-    for (const zone of ["scene", "table"]) {
+    const layout = ((state.system || {}).layout || {}).gm || {
+      scene: ["narration", "advance"], table: ["sheet", "readouts", "combatants"],
+    };
+    const components = {
+      ...Object.fromEntries(["narration", "advance", "sheet", "readouts", "combatants"].map((id) => [id, true])),
+      portrait: true, character_name: true, authored_resources: !!state.authored,
+      quorum_frame: !!state.quorum && (state.system || {}).id === "quorum" && !state.authored,
+    };
+    for (const id of Object.keys(components)) {
+      const el = $("block-" + id);
+      el.dataset.block = id;
+      el.classList.add("hidden");
+    }
+    for (const zone of Object.keys(zones)) {
       for (const id of layout[zone] || []) {
+        if (!Object.hasOwn(components, id) || !components[id]) continue;
         const el = $("block-" + id);
-        if (!el || seen.has(id) || off.has(id) || !zones[zone]) continue;
-        seen.add(id);
         el.classList.remove("hidden");
         zones[zone].appendChild(el);
       }
     }
-    for (const [id, zone] of Object.entries(defaults)) {
-      const el = $("block-" + id);
-      if (!el || seen.has(id)) continue;
-      if (off.has(id)) { el.classList.add("hidden"); continue; }
-      el.classList.remove("hidden");
-      zones[zone].appendChild(el);
+  }
+
+  function renderGmComponents(s, pc) {
+    const name = pc.name || "Character";
+    $("block-character_name").textContent = name;
+    const portrait = $("block-portrait");
+    if (!portrait.classList.contains("hidden")) {
+      const initials = name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
+      portrait.innerHTML = pc.portrait
+        ? `<img src="${esc(pc.portrait)}" alt="${esc(name)}">`
+        : `<span class="chip" aria-label="${esc(name)}">${esc(initials)}</span>`;
+    }
+    if (s.authored) {
+      $("block-authored_resources").innerHTML = DMPanels.section("Authored resources",
+        (s.authored.resources || []).map((r) => DMPanels.track(r.label || r.id, r.current, r.maximum)).join(""));
+    }
+    if (s.quorum) {
+      const { frame, digest, locked } = s.quorum;
+      $("block-quorum_frame").innerHTML = `<b>Beacon Frame</b><div class="sub">${esc(locked ? "Frame locked" : `Digest ${digest || "—"}`)}</div>`
+        + (frame || []).map((w) => `<div class="sub">${esc(w.text || w.id)}</div>`).join("");
     }
   }
 
@@ -696,13 +724,15 @@
     renderRoom(state);
     renderSeats();
     const focus = (state.party_sheets && state.party_sheets[0]) || state.pc || {};
-    $("vitals").innerHTML = DMUI.sheet(state.pc || focus, state.system || {});
+    const sys = state.system || {};
+    const pc = state.pc || focus;
+    renderGmComponents(state, pc);
+    $("vitals").innerHTML = DMUI.sheet(pc, state.authored ? { ...sys, pool: false } : sys);
     renderNarration(state);
     // The sheet itself comes from the shared library. A dice pool is the only
     // extra the GM still draws, because it is the faces in hand this round.
-    const sys = state.system || {};
     const percentile = sys.sheet === "percentile";
-    const pool = !!sys.pool;
+    const pool = !!sys.pool && !state.authored;
     $("coc-sheet").classList.add("hidden");
     $("d20-line").classList.add("hidden");
     $("pool-line").classList.toggle("hidden", !pool);
@@ -730,6 +760,10 @@
         last: (state.transcript || []).slice(-1)[0] || null,
         seats: (seatsInfo && seatsInfo.seats) || state.party,
         loc: state.location && state.location.id,
+        layout: (state.system || {}).layout && state.system.layout.gm,
+        pc: state.pc,
+        resources: state.authored && state.authored.resources,
+        quorum: state.quorum,
       });
       if (fp !== lastFp) {
         lastFp = fp;

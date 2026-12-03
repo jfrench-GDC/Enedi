@@ -492,48 +492,84 @@ _SHEETS = {
 _BOOL_KEYS = ("pool", "hands", "improvised", "reactions", "sanity", "conditions")
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
-# Blocks the GM and player screens are built from. ``when`` is the mechanic that
-# puts the block on the table. ``zone`` is where it sits until someone drags it.
-# Player zones match the RHSP tabs (``hero`` is the You tab). GM zones match the
-# desk panels in gm.html (scene / table).
-_PLAYER_ZONES = ("play", "hero", "pack", "journal", "hands", "off")
-_GM_ZONES = ("scene", "table", "off")
-# Legacy overlays parked hands/journal under play; lift them into their RHSP tabs.
-_PLAYER_ZONE_MIGRATE = {"hands": "hands", "ailments": "hands", "journal": "journal"}
-_BLOCKS = (
-    {"id": "scene", "face": "player", "zone": "play", "title": "Scene", "when": lambda p: True},
-    {"id": "seen", "face": "player", "zone": "play", "title": "What you can see", "when": lambda p: True},
-    {"id": "improvised", "face": "player", "zone": "play", "title": "Improvised", "when": lambda p: bool(p.get("improvised"))},
-    {"id": "actions", "face": "player", "zone": "play", "title": "Actions", "when": lambda p: True},
-    {"id": "reactions", "face": "player", "zone": "play", "title": "Reactions", "when": lambda p: bool(p.get("reactions"))},
-    {"id": "sheet", "face": "player", "zone": "hero", "title": "Character sheet", "when": lambda p: True},
-    {"id": "conditions", "face": "player", "zone": "hero", "title": "Conditions", "when": lambda p: bool(p.get("conditions"))},
-    {"id": "pack", "face": "player", "zone": "pack", "title": "Pack", "when": lambda p: True},
-    {"id": "journal", "face": "player", "zone": "journal", "title": "Journal", "when": lambda p: True},
-    {"id": "hands", "face": "player", "zone": "hands", "title": "Hands", "when": lambda p: bool(p.get("hands"))},
-    {"id": "narration", "face": "gm", "zone": "scene", "title": "Narration", "when": lambda p: True},
-    {"id": "advance", "face": "gm", "zone": "scene", "title": "Advance", "when": lambda p: True},
-    {"id": "sheet", "face": "gm", "zone": "table", "title": "Character sheet", "when": lambda p: True},
-    {"id": "readouts", "face": "gm", "zone": "table", "title": "Readouts", "when": lambda p: True},
-    {"id": "combatants", "face": "gm", "zone": "table", "title": "Combatants", "when": lambda p: True},
+_ZONES = {
+    "player": dict(zip(
+        ("play", "hero", "pack", "journal", "hands", "off"),
+        ("Play", "You", "Pack", "Journal", "Hands", "Off the screen"),
+    )),
+    "gm": {"scene": "The scene", "table": "The table", "off": "Off the screen"},
+}
+# The built-in order within each zone is part of the legacy layout. Existing
+# overlays placed journal and hands under Play before those tabs existed.
+_PLAYER_ZONE_MIGRATE = {"hands": "hands", "journal": "journal"}
+# id, title, group, owning face(s) and default zone, optional capability
+_COMPONENTS = (
+    ("scene", "Scene", "shared", {"player": "play"}, None),
+    ("seen", "What you can see", "shared", {"player": "play"}, None),
+    ("improvised", "Improvised", "shared", {"player": "play"}, "improvised"),
+    ("actions", "Actions", "shared", {"player": "play"}, None),
+    ("reactions", "Reactions", "shared", {"player": "play"}, "reactions"),
+    ("sheet", "Character sheet", "shared", {"player": "hero", "gm": "table"}, None),
+    ("conditions", "Conditions", "shared", {"player": "hero"}, "conditions"),
+    ("pack", "Pack", "shared", {"player": "pack"}, None),
+    ("journal", "Journal", "shared", {"player": "journal"}, None),
+    ("hands", "Hands", "shared", {"player": "hands"}, "hands"),
+    ("narration", "Narration", "shared", {"gm": "scene"}, None),
+    ("advance", "Advance", "shared", {"gm": "scene"}, None),
+    ("readouts", "Readouts", "shared", {"gm": "table"}, None),
+    ("combatants", "Combatants", "shared", {"gm": "table"}, None),
+    ("portrait", "Portrait", "shared", {"player": "off", "gm": "off"}, None),
+    ("character_name", "Character name", "shared", {"player": "off", "gm": "off"}, None),
+    ("authored_resources", "Authored resources", "authored", {"player": "play", "gm": "off"}, "authored"),
+    ("authored_actions", "Authored actions", "authored", {"player": "play"}, "authored"),
+    ("dice_pool", "Dice pool", "dicebound", {"player": "off"}, "dicebound"),
+    ("quorum_frame", "Beacon Frame", "quorum", {"player": "off", "gm": "off"}, "quorum"),
 )
 
 
-def _blocks(profile: dict, face: str) -> list[dict]:
-    return [block for block in _BLOCKS if block["face"] == face and block["when"](profile)]
+def layout_zones() -> dict:
+    return {face: dict(zones) for face, zones in _ZONES.items()}
+
+
+def _component_available(profile: dict, capability: str | None) -> bool:
+    if capability is None:
+        return True
+    if capability == "authored":
+        return profile.get("runtime_status") == "declarative"
+    if capability == "dicebound":
+        return profile.get("id") == "dicebound" and bool(profile.get("pool"))
+    if capability == "quorum":
+        return profile.get("id") == "quorum"
+    return bool(profile.get(capability))
+
+
+def component_catalog(profile: dict | None = None) -> list[dict]:
+    """Public component registry, optionally filtered to one profile and its zones."""
+    return [
+        {
+            "id": component_id, "title": title, "group": group, "requires": capability,
+            "faces": {
+                face: {
+                    "default_zone": home,
+                    "zones": [
+                        zone for zone in _ZONES[face]
+                        if not (face == "player" and (
+                            (zone == "play" and component_id in _PLAYER_ZONE_MIGRATE)
+                            or (zone == "hands" and profile is not None and not profile.get("hands"))
+                        ))
+                    ],
+                }
+                for face, home in defaults.items()
+            },
+        }
+        for component_id, title, group, defaults, capability in _COMPONENTS
+        if profile is None or _component_available(profile, capability)
+    ]
 
 
 def default_layout(profile: dict) -> dict:
     """Where each mechanic's block sits before anyone rearranges the screens."""
-    layout = {
-        "player": {zone: [] for zone in _PLAYER_ZONES},
-        "gm": {zone: [] for zone in _GM_ZONES},
-    }
-    for block in _blocks(profile, "player"):
-        layout["player"][block["zone"]].append(block["id"])
-    for block in _blocks(profile, "gm"):
-        layout["gm"][block["zone"]].append(block["id"])
-    return layout
+    return normalize_layout(profile, None)
 
 
 def normalize_layout(profile: dict, posted) -> dict:
@@ -544,14 +580,11 @@ def normalize_layout(profile: dict, posted) -> dict:
     left there stays off. A block the mechanics just gained is placed, because
     nobody has shelved it yet.
     """
-    base = default_layout(profile)
     raw = posted if isinstance(posted, dict) else {}
-    result = {
-        "player": {zone: [] for zone in _PLAYER_ZONES},
-        "gm": {zone: [] for zone in _GM_ZONES},
-    }
-    for face, zones in (("player", _PLAYER_ZONES), ("gm", _GM_ZONES)):
-        allowed = {block["id"] for block in _blocks(profile, face)}
+    result = {face: {zone: [] for zone in zones} for face, zones in _ZONES.items()}
+    catalog = component_catalog(profile)
+    for face, zones in _ZONES.items():
+        allowed = {block["id"]: block["faces"][face] for block in catalog if face in block["faces"]}
         seen: set[str] = set()
         given = raw.get(face) if isinstance(raw.get(face), dict) else {}
         for zone in zones:
@@ -560,22 +593,24 @@ def normalize_layout(profile: dict, posted) -> dict:
                 block_id = str(item)
                 if block_id not in allowed or block_id in seen:
                     continue
-                # Old overlays kept hands/journal under play; park them on their RHSP tab.
-                if face == "player" and zone == "play" and block_id in _PLAYER_ZONE_MIGRATE:
-                    dest = _PLAYER_ZONE_MIGRATE[block_id]
-                    seen.add(block_id)
-                    result[face][dest].append(block_id)
+                dest = _PLAYER_ZONE_MIGRATE.get(block_id, zone) if face == "player" and zone == "play" else zone
+                if dest not in allowed[block_id]["zones"]:
                     continue
                 seen.add(block_id)
-                result[face][zone].append(block_id)
-        for zone, items in base[face].items():
-            if zone == "off":
+                result[face][dest].append(block_id)
+        for block_id, placement in allowed.items():
+            if block_id in seen:
                 continue
-            for block_id in items:
-                if block_id in seen:
+            # Authored controls used to be part of Actions. Honor its position
+            # (including Off) on profiles that lack the new independent slots.
+            if face == "player" and block_id in ("authored_resources", "authored_actions"):
+                home = next((zone for zone in zones if "actions" in result[face][zone]), None)
+                if home is not None:
+                    items = result[face][home]
+                    anchor = "authored_resources" if block_id == "authored_actions" and "authored_resources" in items else "actions"
+                    items.insert(items.index(anchor) + 1, block_id)
                     continue
-                seen.add(block_id)
-                result[face][zone].append(block_id)
+            result[face][placement["default_zone"]].append(block_id)
     return result
 
 
@@ -746,6 +781,8 @@ def rulesets_payload() -> dict:
         "shapes": books.SHAPES,
         "lands_on": books.LANDS_ON,
         "kernel_catalog": kernels.vocabulary(),
+        "component_catalog": component_catalog(),
+        "layout_zones": layout_zones(),
     }
 
 
@@ -894,8 +931,6 @@ def _save_profile(posted: dict) -> dict:
     if isinstance(out["rules"].get("labels"), dict):
         out["rules"]["labels"] = {**out["rules"]["labels"], **out["labels"]}
         out["labels"] = dict(out["rules"]["labels"])
-    posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
-    out["layout"] = normalize_layout(out, posted_layout)
     if isinstance(posted.get("rail"), dict):
         rail = {**(_rail()), **(current.get("rail") or {}), **posted["rail"]}
     else:
@@ -923,6 +958,10 @@ def _save_profile(posted: dict) -> dict:
         if engine:
             raise ValueError("Built-in rulesets cannot replace their engine")
         out["kernels"] = kernels.validate(spec)
+    posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
+    runtime_status = ("builtin" if engine else "declarative" if "kernels" in out else "book_only")
+    layout_profile = {**out, "runtime_status": runtime_status}
+    out["layout"] = normalize_layout(layout_profile, posted_layout)
     path = OVERLAY_DIR / f"{ruleset_id}.json"
     tmp = None
     try:

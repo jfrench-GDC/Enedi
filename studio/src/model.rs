@@ -372,13 +372,13 @@ pub struct Chapter {
     pub entries: Vec<Entry>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ScreenBlock {
     pub id: String,
     pub title: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ScreenZone {
     pub id: String,
     pub title: String,
@@ -403,6 +403,84 @@ pub struct Screens {
     pub gm: Vec<ScreenZone>,
 }
 
+impl Screens {
+    pub fn zones(&self, face: DeskFace) -> &[ScreenZone] {
+        match face {
+            DeskFace::Player => &self.player,
+            DeskFace::Gm => &self.gm,
+        }
+    }
+
+    fn zones_mut(&mut self, face: DeskFace) -> &mut Vec<ScreenZone> {
+        match face {
+            DeskFace::Player => &mut self.player,
+            DeskFace::Gm => &mut self.gm,
+        }
+    }
+}
+
+impl DeskFace {
+    pub fn screen_id(self) -> &'static str {
+        match self {
+            Self::Player => "player",
+            Self::Gm => "gm",
+        }
+    }
+}
+
+/// An insertion boundary in the destination's order *before* removing the source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenInsertion {
+    pub zone: String,
+    pub index: usize,
+}
+
+pub struct ScreenDesigner {
+    pub face: DeskFace,
+    pub tab: String,
+    pub hover: Option<ScreenInsertion>,
+    pub dragging: Option<String>,
+    undo: HashMap<String, Vec<(DeskFace, Vec<ScreenZone>)>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScreenComponent {
+    pub id: String,
+    pub title: String,
+    pub group: String,
+    pub faces: std::collections::BTreeMap<String, ScreenComponentPlacement>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScreenComponentPlacement {
+    pub zones: Vec<String>,
+}
+
+impl Default for ScreenDesigner {
+    fn default() -> Self {
+        Self {
+            face: DeskFace::Player,
+            tab: "play".into(),
+            hover: None,
+            dragging: None,
+            undo: HashMap::new(),
+        }
+    }
+}
+
+impl ScreenDesigner {
+    fn enter_book(&mut self) {
+        self.face = DeskFace::Player;
+        self.tab = "play".into();
+        self.hover = None;
+        self.dragging = None;
+    }
+
+    pub fn can_undo(&self, book: &str) -> bool {
+        self.undo.get(book).is_some_and(|history| !history.is_empty())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Book {
     pub id: String,
@@ -415,6 +493,8 @@ pub struct Book {
     pub chapters: Vec<Chapter>,
     #[serde(default)]
     pub screens: Screens,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub component_catalog: Vec<ScreenComponent>,
     #[serde(default)]
     pub revision: String,
     #[serde(default)]
@@ -758,6 +838,7 @@ pub struct Studio {
     pub chapter: String,
     /// The open book is showing Screens, the player and GM desks, rather than a chapter.
     pub screens: bool,
+    pub designer: ScreenDesigner,
     pub engine: bool,
     pub kernel_catalog: KernelCatalog,
     engine_drafts: HashMap<String, EngineDraft>,
@@ -977,6 +1058,7 @@ impl Studio {
             book: None,
             chapter: "resolution".into(),
             screens: false,
+            designer: ScreenDesigner::default(),
             engine: false,
             kernel_catalog,
             engine_drafts: HashMap::new(),
@@ -2482,6 +2564,8 @@ impl Studio {
         self.surface = Surface::Rules;
         self.screens = true;
         self.engine = false;
+        self.designer.hover = None;
+        self.designer.dragging = None;
         self.selection = Selection::None;
         self.load_fields();
     }
@@ -2585,6 +2669,7 @@ impl Studio {
                     if first {
                         *book = saved;
                         self.dirty = false;
+                        self.designer.undo.remove(&book.id);
                         self.seed_rules_rail();
                     } else {
                         // Screens and chapter edits remain local and retain the new revision.
@@ -2675,6 +2760,7 @@ impl Studio {
         self.book = Some(id.to_string());
         if changed {
             self.seed_rules_rail();
+            self.designer.enter_book();
             self.pending_delete = None;
         }
         let chapter = self
@@ -2723,45 +2809,89 @@ impl Studio {
         self.load_fields();
     }
 
-    pub fn select_screen_block(&mut self, face: &str, id: &str) {
+    pub fn select_screen_face(&mut self, face: DeskFace) {
+        if self.designer.face != face {
+            self.designer.face = face;
+            self.designer.tab.clear();
+            self.designer.hover = None;
+            self.selection = Selection::None;
+        }
+    }
+
+    pub fn select_screen_tab(&mut self, zone: &str) {
+        self.designer.tab = zone.into();
+    }
+
+    pub fn select_screen_block(&mut self, face: DeskFace, id: &str) {
         self.screens = true;
         self.engine = false;
         self.selection = Selection::ScreenBlock {
-            face: face.to_string(),
+            face: face.screen_id().into(),
             id: id.to_string(),
         };
     }
 
-    pub fn move_screen_block(&mut self, face: &str, id: &str, zone: &str) {
-        let Some(book_id) = self.book.clone() else {
-            return;
-        };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
-            return;
-        };
-        let zones = if face == "gm" {
-            &mut book.screens.gm
-        } else {
-            &mut book.screens.player
-        };
-        let mut taken = None;
-        for column in zones.iter_mut() {
-            if let Some(index) = column.blocks.iter().position(|block| block.id == id) {
-                taken = Some(column.blocks.remove(index));
-                break;
-            }
+    pub fn place_screen_block(&mut self, face: DeskFace, id: &str, at: &ScreenInsertion) -> bool {
+        if !self.screen_block_can_move(face, id, &at.zone) {
+            return false;
         }
-        if let Some(block) = taken {
-            if let Some(dest) = zones.iter_mut().find(|column| column.id == zone) {
-                dest.blocks.push(block);
-            }
+        let Some(book_id) = self.book.clone() else { return false };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return false };
+        let add = book.component_catalog.iter().find(|entry| entry.id == id)
+            .map(|entry| ScreenBlock { id: entry.id.clone(), title: entry.title.clone() });
+        let zones = book.screens.zones_mut(face);
+        let Some(dest) = zones.iter().position(|zone| zone.id == at.zone) else { return false };
+        let from = zones.iter().enumerate().find_map(|(zone, item)| {
+            item.blocks.iter().position(|block| block.id == id).map(|index| (zone, index))
+        });
+        if at.index > zones[dest].blocks.len() || (from.is_none() && add.is_none()) {
+            return false;
         }
-        self.selection = Selection::ScreenBlock {
-            face: face.to_string(),
-            id: id.to_string(),
+        let insertion = at.index - usize::from(
+            from.is_some_and(|(zone, index)| zone == dest && index < at.index),
+        );
+        if from == Some((dest, insertion)) {
+            return false;
+        }
+        let history = self.designer.undo.entry(book_id).or_default();
+        if history.len() == 32 {
+            history.remove(0);
+        }
+        history.push((face, zones.clone()));
+        let block = match from {
+            Some((zone, index)) => zones[zone].blocks.remove(index),
+            None => add.expect("catalog entry checked before editing"),
         };
+        zones[dest].blocks.insert(insertion, block);
+        self.select_screen_block(face, id);
+        if at.zone != "off" {
+            self.select_screen_tab(&at.zone);
+        }
         self.dirty = true;
         self.status = "Layout draft. Save to use this arrangement on the table.".into();
+        true
+    }
+
+    pub fn screen_block_can_move(&self, face: DeskFace, id: &str, zone: &str) -> bool {
+        let Some(book) = self.open_book_doc() else { return false };
+        if let Some(component) = book.component_catalog.iter().find(|entry| entry.id == id) {
+            return component.faces.get(face.screen_id())
+                .is_some_and(|placement| placement.zones.iter().any(|allowed| allowed == zone));
+        }
+        // Old projections lack a catalog. Preserve the legacy Hands/Journal migration.
+        !(face == DeskFace::Player && zone == "play" && matches!(id, "hands" | "journal"))
+    }
+
+    pub fn undo_screen_layout(&mut self) {
+        let Some(book_id) = self.book.as_ref() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| &book.id == book_id) else { return };
+        let Some((face, previous)) = self.designer.undo.get_mut(book_id).and_then(Vec::pop)
+        else { return };
+        *book.screens.zones_mut(face) = previous;
+        self.select_screen_face(face);
+        self.selection = Selection::None;
+        self.dirty = true;
+        self.status = "Layout edit undone. Save to publish the current arrangement.".into();
     }
 
     pub fn select_entry(&mut self, id: &str) {
@@ -3102,6 +3232,7 @@ impl Studio {
                 Ok(saved) => {
                     if let Some(book) = self.books.iter_mut().find(|book| book.id == saved.id) {
                         *book = saved;
+                        self.designer.undo.remove(&book.id);
                     }
                     self.dirty = false;
                     self.load_fields();
@@ -3138,7 +3269,8 @@ impl Studio {
                 self.selection = Selection::None;
                 self.load_fields();
                 self.seed_rules_rail();
-                    self.engine_drafts.remove(&book.id);
+                self.designer.undo.remove(&book.id);
+                self.engine_drafts.remove(&book.id);
                 self.status = "Built-in Rules defaults restored.".into();
             }
             Err(error) => self.status = format!("Not reset. {error}"),
@@ -3236,6 +3368,7 @@ impl Studio {
             runs: false,
             chapters,
             screens: Screens::default(),
+            component_catalog: Vec::new(),
             revision: String::new(),
             flags: Default::default(),
             built_in: false,
@@ -5033,6 +5166,7 @@ fn card_struggle() -> Book {
             )],
         ),
         screens: Screens::default(),
+        component_catalog: Vec::new(),
         revision: String::new(),
         flags: Default::default(),
         built_in: false,

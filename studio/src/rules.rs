@@ -6,17 +6,19 @@ use rune::{El, col, row, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
 
-use crate::model::{ScreenZone, Selection, Studio};
+use crate::model::{Selection, Studio};
 use crate::shell;
 
 #[path = "rules_engine.rs"]
 mod engine;
+#[path = "table_designer.rs"]
+mod designer;
 
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
     if s.book.is_some() && s.engine {
         (contents(s, k), engine::workspace(s, k), engine::inspector(s, k))
     } else if s.book.is_some() && s.screens {
-        (contents(s, k), screens(s, k), screen_inspector(s, k))
+        (contents(s, k), designer::workspace(s, k), screen_settings(s, k))
     } else if s.book.is_some() {
         (contents(s, k), chapter(s, k), entry_inspector(s, k))
     } else if s.rules_mine {
@@ -32,7 +34,7 @@ fn contents(s: &Studio, k: &Kit) -> El {
         .gap(2.0)
         .padding(8.0)
         .pl(shell::PAGE_INSET)
-        .child(chapter_row(k, "Screens", "screens", s.screens, |s, _| {
+        .child(chapter_row(k, "Table Designer", "screens", s.screens, |s, _| {
             s.show_screens();
         }))
         .child(chapter_row(k, "Engine", "engine", s.engine, |s, _| {
@@ -254,7 +256,7 @@ fn entry_inspector(s: &Studio, k: &Kit) -> El {
     }
 }
 
-fn screens(s: &Studio, k: &Kit) -> El {
+fn screen_settings(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col()
             .padding(24.0)
@@ -273,7 +275,7 @@ fn screens(s: &Studio, k: &Kit) -> El {
                 .build(k).key(format!("rail-label-{}", tab.id)),
         ).build(k));
     }
-    let mut flags = row().gap(6.0);
+    let mut flags = row().gap(6.0).flex_wrap();
     for (key, label) in [("hands", "Hands"), ("reactions", "Reactions"),
         ("improvised", "Improvised"), ("sanity", "Sanity"), ("conditions", "Conditions")] {
         if let Some(on) = book.flags.get(key) {
@@ -285,21 +287,13 @@ fn screens(s: &Studio, k: &Kit) -> El {
     }
     let page = col()
         .w_full()
-        .padding(24.0)
-        .pl(shell::PAGE_INSET)
+        .padding(16.0)
         .gap(14.0)
-        .child(shell::kicker(k, "Screens"))
-        .child(shell::prose(
-            k,
-            "This is a draft preview. Save to publish these settings to the shared player and GM desks. Reference rulesets remain reference-only.",
-        ))
+        .key("screen-settings")
+        .child(shell::stack_title(k, "Table settings"))
         .child(rail)
         .child(shell::kicker(k, "Mechanics and visibility"))
         .child(flags)
-        .child(shell::kicker(k, "Player"))
-        .child(zone_strip(s, k, "player", &book.screens.player))
-        .child(shell::kicker(k, "GM"))
-        .child(zone_strip(s, k, "gm", &book.screens.gm))
         .child(profile_fields(s, k, book));
     let page = if book.built_in {
         let confirm = s.pending_delete.as_deref() == Some(&format!("reset-rules:{}", book.id));
@@ -314,7 +308,7 @@ fn screens(s: &Studio, k: &Kit) -> El {
     } else {
         page
     };
-    shell::scrolling(page.child(status(s, k)))
+    shell::scrolling(page)
 }
 
 fn profile_fields(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
@@ -338,109 +332,6 @@ fn profile_fields(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         }
     }
     group
-}
-
-fn block_gate(id: &str) -> &'static str {
-    match id {
-        "scene" | "seen" => "Story column",
-        "actions" => "Play strip for this sheet",
-        "improvised" => "When objects within reach are on",
-        "reactions" => "When reactions are on",
-        "conditions" => "When conditions are on",
-        "hands" => "When hands are on",
-        "sheet" => "The sheet this ruleset names",
-        "narration" => "The story on the left",
-        _ => "On this tab",
-    }
-}
-
-fn zone_strip(s: &Studio, k: &Kit, face: &str, zones: &[ScreenZone]) -> El {
-    let mut strip = row().w_full().gap(8.0);
-    for zone in zones {
-        if zone.id == "off" && zone.blocks.is_empty() {
-            continue;
-        }
-        let mut column = col()
-            .w(148.0)
-            .gap(6.0)
-            .padding(8.0)
-            .radius(8.0)
-            .fill(k.c.layer_01)
-            .child(shell::kicker(k, &zone.title));
-        if zone.blocks.is_empty() {
-            column = column.child(shell::prose(k, "Nothing on this tab."));
-        }
-        for block in &zone.blocks {
-            let id = block.id.clone();
-            let face_id = face.to_string();
-            let selected = matches!(
-                &s.selection,
-                Selection::ScreenBlock { face: selected_face, id: selected_id }
-                    if selected_face == face && selected_id == &block.id
-            );
-            let fill = if selected { k.c.layer_02 } else { k.c.layer_01 };
-            column = column.child(
-                col()
-                    .w_full()
-                    .padding(12.0)
-                    .radius(8.0)
-                    .fill(fill)
-                    .gap(4.0)
-                    .on_press(move |s: &mut Studio| s.select_screen_block(&face_id, &id))
-                    .child(shell::prose(k, &block.title))
-                    .child(shell::kicker(k, block_gate(&block.id)))
-                    .key(format!("block-{face}-{}", block.id)),
-            );
-        }
-        strip = strip.child(column);
-    }
-    strip
-}
-
-fn screen_inspector(s: &Studio, k: &Kit) -> El {
-    let mut column = col()
-        .key("screen-inspector")
-        .w_full()
-        .padding(16.0)
-        .gap(10.0)
-        .child(shell::stack_title(k, "Screen"))
-        .child(shell::prose(
-            k,
-            "Move a block to another tab, or off the screen. On the live desk, Edit writes the current place back to the scenario.",
-        ));
-    if let Selection::ScreenBlock { face, id } = &s.selection {
-        let face = face.clone();
-        let id = id.clone();
-        let targets: Vec<(String, String)> = s
-            .open_book_doc()
-            .map(|book| {
-                let zones = if face == "gm" {
-                    &book.screens.gm
-                } else {
-                    &book.screens.player
-                };
-                zones
-                    .iter()
-                    .map(|zone| (zone.id.clone(), zone.title.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (zone_id, title) in targets {
-            let face_id = face.clone();
-            let block_id = id.clone();
-            let zone = zone_id.clone();
-            column = column.child(
-                Button::new(format!("Move to {title}"))
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Studio| {
-                        s.move_screen_block(&face_id, &block_id, &zone);
-                    })
-                    .build(k)
-                    .key(format!("move-{face}-{zone_id}")),
-            );
-        }
-    }
-    shell::scrolling(column)
 }
 
 fn status(s: &Studio, k: &Kit) -> El {

@@ -2504,7 +2504,7 @@
 
   function syncRailCapabilities() {
     const sys = (state || {}).system || {};
-    const handsOn = !!sys.hands && !(state || {}).authored;
+    const handsOn = hasHandsZone();
     const railLabels = sys.rail || {};
     for (const name of RAIL_TABS) {
       const tabEl = document.querySelector(`#rail-nav .rail-tab[data-rail="${name}"]`);
@@ -2534,10 +2534,16 @@
     if (!handsOn && railPanel === "hands") railPanel = "play";
   }
 
+  function hasHandsZone() {
+    const sys = (state || {}).system || {};
+    const hands = ((sys.layout || {}).player || {}).hands || [];
+    return !!sys.hands && (!(state || {}).authored || hands.some((id) => id !== "hands"));
+  }
+
   function setRailTab(name) {
     syncRailCapabilities();
     if (!RAIL_TABS.includes(name)) return;
-    if (name === "hands" && ((state || {}).authored || !((state || {}).system || {}).hands)) name = "play";
+    if (name === "hands" && !hasHandsZone()) name = "play";
     railPanel = name;
     railPulse[name] = 0;
     if (state) railAck[name] = railAttention(name, state);
@@ -3929,7 +3935,24 @@
     const deskGlance = (!phoneView && glance) ? glance : "";
     if (authored) {
       // The pinned runtime, not the profile's inherited family/sheet, owns these moves.
-      parts.actions = DMPanels.playsBlock(deskGlance + DMPanels.authoredPlay(authored));
+      const layout = (sys.layout || {}).player || {};
+      const slots = Object.values(layout).flat();
+      const panel = DMPanels.authoredPlay(authored);
+      if (slots.includes("authored_actions") || slots.includes("authored_resources")) {
+        const content = document.createElement("template");
+        content.innerHTML = panel;
+        const { firstElementChild, lastElementChild } = content.content;
+        if ((authored.resources || []).length && firstElementChild) {
+          parts.authored_resources = DMPanels.playsBlock(firstElementChild.outerHTML);
+        }
+        if ((authored.actions || []).length && lastElementChild) {
+          parts.authored_actions = DMPanels.playsBlock(lastElementChild.outerHTML);
+        }
+        parts.actions = DMPanels.playsBlock(deskGlance);
+      } else {
+        // A running campaign can still pin an engine that's since been removed from its profile.
+        parts.actions = DMPanels.playsBlock(deskGlance + panel);
+      }
       return parts;
     }
     if (!canPlay && !canFist) {
@@ -4231,6 +4254,31 @@
     return el;
   }
 
+  function playerComponents(s, blocks) {
+    const pc = s.pc || {};
+    const name = pc.name || "You";
+    const sys = s.system || {};
+    const layout = (sys.layout || {}).player || {};
+    const placed = (id) => Object.entries(layout).some(([zone, ids]) => zone !== "off" && ids.includes(id));
+    if (placed("character_name")) blocks.character_name = `<div class="hero-name">${esc(name)}</div>`;
+    if (placed("portrait")) {
+      const url = String(pc.portrait || "");
+      blocks.portrait = `<figure class="sheet-portrait">${url
+        ? `<img src="${esc(url)}" alt="${esc(name)}">`
+        : `<span class="mono" aria-label="${esc(name)}">${esc(initials(name))}</span>`}</figure>`;
+    }
+    if (placed("dice_pool") && sys.id === "dicebound" && sys.pool && !s.authored) {
+      blocks.dice_pool = DMPanels.section("Dice pool", DMPanels.ratings(ATTRS.map((a) => [a, Number((pc.pool || {})[a] || 0)])));
+    }
+    if (placed("quorum_frame") && sys.id === "quorum" && s.quorum && !s.authored) {
+      const { frame, digest, locked } = s.quorum;
+      blocks.quorum_frame = DMPanels.section("Beacon Frame", DMPanels.listBlock("", [
+        locked ? "Frame locked" : `Digest ${digest || "—"}`,
+        ...(frame || []).map((w) => w.text || w.id),
+      ]));
+    }
+  }
+
   function placePlayer(blocks) {
     const zones = {
       play: $("hand"), playbar: $("rail-play"), hero: $("you"),
@@ -4243,7 +4291,6 @@
     for (const zone of ["play", "hero", "pack", "journal", "hands"]) {
       for (const id of layout[zone] || []) zoneOf[id] = zone;
     }
-    const playStrip = new Set(["actions", "reactions", "improvised", "placekit"]);
     const hostFor = (id) => {
       const zone = zoneOf[id];
       if (zone === "hero") return "hero";
@@ -4252,8 +4299,8 @@
       if (zone === "hands") return "hands";
       if (zone === "play") {
         if (id === "improvised" || id === "placekit") return phoneView ? "place" : "playbar";
-        if (playStrip.has(id)) return "playbar";
-        return "play";
+        // The legacy Play surface keeps story/visibility separate from the Play rail.
+        return id === "scene" || id === "seen" ? "play" : "playbar";
       }
       if (id === "hands" || id === "ailments") return "hands";
       if (id === "improvised" || id === "placekit") return phoneView ? "place" : "playbar";
@@ -4324,7 +4371,7 @@
     if (!bar) return;
     const surface = document.documentElement.dataset.surface || "hand";
     const roll = $("roll");
-    const show = phoneView && surface === "hand" && !!roll;
+    const show = phoneView && surface === "hand" && !!roll && $("rail-play").contains(roll);
     bar.classList.toggle("hidden", !show);
     if (btn && roll) {
       btn.disabled = roll.disabled;
@@ -4366,9 +4413,8 @@
       b.onclick = () => fastRun(() => api("/api/read", { item: b.dataset.read }), "read");
     });
     if (window.DMPanels && typeof DMPanels.bindChips === "function") {
-      DMPanels.bindChips(document.getElementById("rail"));
-      DMPanels.bindChips(document.getElementById("rail-play"));
-      DMPanels.bindChips(document.getElementById("hand"));
+      // Action blocks may move anywhere, including the phone's Place and Pack.
+      DMPanels.bindChips(document.querySelector("main"));
     }
     syncAuthoredBusy();
     bindJournal($("journal"));
@@ -4450,6 +4496,7 @@
     }
     blocks.pack = renderPack(state);
     blocks.journal = renderJournal(state);
+    playerComponents(state, blocks);
     const scenePlace = placePlayer(blocks);
     bindPlayer();
     bindStory();

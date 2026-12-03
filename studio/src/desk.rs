@@ -13,7 +13,7 @@ use crate::model::{Book, DeskFace, ScreenBlock, Studio};
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
-    if let Some(state) = s.table_state.as_ref() {
+    if let Some(state) = desk_state(s).filter(|_| s.desk_face == DeskFace::Player) {
         if creation_open(state) {
             return (col().w(0.0), create_screen(s, k, state), col().w(0.0));
         }
@@ -24,7 +24,17 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
 }
 
 pub fn creating(s: &Studio) -> bool {
-    s.surface == crate::model::Surface::Desk && s.table_state.as_ref().is_some_and(creation_open)
+    s.surface == crate::model::Surface::Desk
+        && s.desk_face == DeskFace::Player
+        && desk_state(s).is_some_and(creation_open)
+}
+
+fn desk_state(s: &Studio) -> Option<&Value> {
+    s.table_state.as_ref().filter(|state| {
+        // The last GM response can still be cached while a Player refresh is
+        // pending. /api/state includes party_sheets only for the GM response.
+        s.desk_face == DeskFace::Gm || state.get("party_sheets").is_none()
+    })
 }
 
 fn creation_open(state: &Value) -> bool {
@@ -479,7 +489,7 @@ fn labeled(labels: &Value, key: &str, fallback: &str) -> String {
 }
 
 fn story(s: &Studio, k: &Kit) -> El {
-    let state = s.table_state.as_ref();
+    let state = desk_state(s);
     let mut page = col()
         .key("desk-main")
         .w_full()
@@ -824,7 +834,7 @@ fn think_pill(k: &Kit, line: &str) -> El {
 }
 
 fn composer(s: &Studio, k: &Kit) -> El {
-    let manual = s.table_state.as_ref()
+    let manual = desk_state(s)
         .and_then(|state| state.get("gm_mode"))
         .and_then(Value::as_str) == Some("human");
     let label = match (manual, s.desk_face) {
@@ -890,25 +900,15 @@ fn composer(s: &Studio, k: &Kit) -> El {
 }
 
 fn rail(s: &Studio, k: &Kit) -> El {
-    let mut tabs = if s.desk_face == DeskFace::Gm {
+    let tabs = if s.desk_face == DeskFace::Gm {
         gm_tabs(s)
     } else {
         player_tabs(s)
     };
-    let authored = s.table_state.as_ref().and_then(authored_panel);
-    if s.desk_face == DeskFace::Player && authored.is_some() {
-        tabs.retain(|(id, _)| id != "hands");
-        if tabs.is_empty() {
-            tabs.push(("play".into(), "Play".into()));
-        }
-    }
+    let state = desk_state(s);
+    let authored = state.and_then(authored_panel);
     let current = open_tab(s, &tabs);
     let play_page = s.desk_face == DeskFace::Player && current == "play";
-    // Keep authored mechanics available even if a published screen moved or hid Actions.
-    let authored_page = s.desk_face == DeskFace::Player
-        && authored.is_some()
-        && (play_page || !tabs.iter().any(|(id, _)| id == "play")
-            && tabs.first().is_some_and(|(id, _)| *id == current));
     let mut body = col()
         .key("table-panel")
         .w_full()
@@ -926,21 +926,13 @@ fn rail(s: &Studio, k: &Kit) -> El {
     // Scene and "what you can see" are the story column. The rail keeps the play strip.
     let reach = play_reach(s, &blocks);
     if play_page {
-        if let Some(state) = s.table_state.as_ref() {
+        if let Some(state) = state {
             if let Some(notes) = play_notes(k, state, reach) {
                 body = body.child(notes);
             }
         }
     }
-    if let Some((state, authored)) = s.table_state.as_ref().zip(authored).filter(|_| authored_page) {
-        if state.get("seated") != Some(&Value::Bool(false)) {
-            body = body.child(authored_resources(k, authored));
-            if campaign_ending(state).is_none() {
-                body = body.child(authored_actions(k, state, authored));
-            }
-        }
-    }
-    if blocks.is_empty() && !authored_page {
+    if blocks.is_empty() {
         body = body.child(shell::prose(k, "Nothing on this page."));
     }
     for block in &blocks {
@@ -951,17 +943,17 @@ fn rail(s: &Studio, k: &Kit) -> El {
             body = body.child(view);
         }
     }
-    let pool = authored.is_none() && s.table_state.as_ref().is_some_and(|state| {
+    let pool = authored.is_none() && state.is_some_and(|state| {
         truth(state.get("system").unwrap_or(&Value::Null), "pool")
     });
     // Sheet games keep this line under the play chips. A dice pool replaces it with the well.
     if play_page && !pool {
         body = body.child(shell::prose(k, "Speak below — look, ask, move."));
     }
-    let can_roll = s.table_state.as_ref().is_some_and(|state| {
+    let can_roll = state.is_some_and(|state| {
         !reaction_waiting(state) && campaign_ending(state).is_none()
     });
-    let pin_dice = s.desk_face == DeskFace::Player && current == "play" && pool && can_roll;
+    let pin_dice = play_page && pool && can_roll;
     let mut page = col()
         .w_full()
         .h_full()
@@ -970,7 +962,7 @@ fn rail(s: &Studio, k: &Kit) -> El {
         .fill(shell::color("#1a1816"))
         .child(shell::scrolling(body).grow(1.0).min_w(0.0).min_h(0.0));
     if pin_dice {
-        if let Some(state) = s.table_state.as_ref() {
+        if let Some(state) = state {
             let pc = state.get("pc").cloned().unwrap_or(Value::Null);
             page = page.child(dice_well(s, k, state, &pc).px(12.0).pb(12.0));
         }
@@ -984,7 +976,7 @@ fn rail(s: &Studio, k: &Kit) -> El {
 }
 
 fn player_tabs(s: &Studio) -> Vec<(String, String)> {
-    if let Some(state) = &s.table_state {
+    if let Some(state) = desk_state(s) {
         if let Some(tabs) = live_rail(state) {
             return tabs;
         }
@@ -1061,24 +1053,31 @@ fn rules_book(s: &Studio) -> Option<&Book> {
 fn zone_blocks(s: &Studio, face: DeskFace, zone: &str) -> Vec<ScreenBlock> {
     // Both clients use the deployed layout. The book remains a fallback for
     // older fixtures and a separate draft preview in the Screens editor.
-    if let Some(state) = &s.table_state {
+    if zone == "off" {
+        return Vec::new();
+    }
+    let state = desk_state(s);
+    if let Some(state) = state {
         if let Some(blocks) = layout_zone(state, face, zone) {
             return blocks;
         }
     }
     let book = rules_book(s);
-    let listed = book.and_then(|book| {
-        let zones = if face == DeskFace::Gm {
-            &book.screens.gm
-        } else {
-            &book.screens.player
-        };
-        zones.iter().find(|item| item.id == zone).map(|item| item.blocks.clone())
-    });
-    if let Some(blocks) = listed {
-        if !blocks.is_empty() || book.is_some() {
-            return blocks;
+    if let Some(zones) = book.map(|book| if face == DeskFace::Gm {
+        &book.screens.gm
+    } else {
+        &book.screens.player
+    }).filter(|zones| !zones.is_empty()) {
+        if let Some(item) = zones.iter().find(|item| item.id == zone) {
+            let off = zones.iter().find(|item| item.id == "off");
+            return item.blocks.iter().filter(|block| {
+                off.is_none_or(|off| !off.blocks.iter().any(|hidden| hidden.id == block.id))
+            }).cloned().collect();
         }
+        return Vec::new();
+    }
+    if face == DeskFace::Player && zone == "play" && state.and_then(authored_panel).is_some() {
+        return ["authored_resources", "authored_actions"].into_iter().map(screen_block).collect();
     }
     fallback_blocks(face, zone)
 }
@@ -1094,12 +1093,11 @@ fn fallback_blocks(face: DeskFace, zone: &str) -> Vec<ScreenBlock> {
         (DeskFace::Gm, "table") => &["sheet", "readouts", "combatants"],
         _ => &[],
     };
-    ids.iter()
-        .map(|id| ScreenBlock {
-            id: (*id).to_string(),
-            title: block_title(id).to_string(),
-        })
-        .collect()
+    ids.iter().map(|id| screen_block(id)).collect()
+}
+
+fn screen_block(id: &str) -> ScreenBlock {
+    ScreenBlock { id: id.into(), title: block_title(id).into() }
 }
 
 fn block_title(id: &str) -> &str {
@@ -1110,6 +1108,12 @@ fn block_title(id: &str) -> &str {
         "actions" => "Actions",
         "reactions" => "Reactions",
         "sheet" => "Character sheet",
+        "portrait" => "Portrait",
+        "character_name" => "Character name",
+        "authored_resources" => "Resources",
+        "authored_actions" => "Actions",
+        "dice_pool" => "Dice pool",
+        "quorum_frame" => "Beacon Frame",
         "conditions" => "Conditions",
         "pack" => "Pack",
         "journal" => "Journal",
@@ -1135,10 +1139,16 @@ fn live_rail(state: &Value) -> Option<Vec<(String, String)>> {
     if tabs.is_empty() { None } else { Some(tabs) }
 }
 
-fn layout_zone(state: &Value, face: DeskFace, zone: &str) -> Option<Vec<ScreenBlock>> {
-    let layout = state.get("system")?.get("layout")?.as_object()?;
+fn layout_side(state: &Value, face: DeskFace) -> Option<&serde_json::Map<String, Value>> {
     let side = if face == DeskFace::Gm { "gm" } else { "player" };
-    let zones = layout.get(side)?.as_object()?;
+    state.get("system")?.get("layout")?.get(side)?.as_object()
+}
+
+fn layout_zone(state: &Value, face: DeskFace, zone: &str) -> Option<Vec<ScreenBlock>> {
+    let zones = layout_side(state, face)?;
+    if zone == "off" {
+        return Some(Vec::new());
+    }
     let off = array_strings(zones.get("off"));
     let ids = match zones.get(zone) {
         Some(Value::Array(ids)) => ids,
@@ -1148,18 +1158,35 @@ fn layout_zone(state: &Value, face: DeskFace, zone: &str) -> Option<Vec<ScreenBl
         ids.iter()
             .filter_map(Value::as_str)
             .filter(|id| !off.iter().any(|gone| gone == id))
-            .map(|id| ScreenBlock {
-                id: id.to_string(),
-                title: block_title(id).to_string(),
-            })
+            .map(screen_block)
             .collect(),
     )
+}
+
+fn placed_on_player_rail(s: &Studio, state: &Value, id: &str) -> bool {
+    // Default Off keeps the historic composite views intact. Only an active
+    // standalone placement takes the component out of those views.
+    if let Some(zones) = layout_side(state, DeskFace::Player) {
+        if array_strings(zones.get("off")).iter().any(|hidden| hidden == id) {
+            return false;
+        }
+        return zones.iter().any(|(zone, items)| {
+            zone != "off"
+                && items.as_array().is_some_and(|ids| ids.iter().any(|item| item.as_str() == Some(id)))
+        });
+    }
+    rules_book(s).is_some_and(|book| {
+        let zones = &book.screens.player;
+        let contains = |zone: &crate::model::ScreenZone| zone.blocks.iter().any(|block| block.id == id);
+        !zones.iter().any(|zone| zone.id == "off" && contains(zone))
+            && zones.iter().any(|zone| zone.id != "off" && contains(zone))
+    })
 }
 
 /// Known ways and ground stay on the play rail unless the ruleset shelved
 /// that block. The original mounts it even when the column never listed it.
 fn play_reach(s: &Studio, _blocks: &[ScreenBlock]) -> bool {
-    let Some(off) = s.table_state.as_ref().and_then(|state| {
+    let Some(off) = desk_state(s).and_then(|state| {
         state
             .get("system")
             .and_then(|system| system.get("layout"))
@@ -1252,85 +1279,93 @@ fn rows_object(key: &str, rows: Vec<Value>) -> Value {
 }
 
 fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
-    let state = s.table_state.clone().unwrap_or(Value::Null);
-    let system = state.get("system").cloned().unwrap_or(Value::Null);
-    if s.desk_face == DeskFace::Player && campaign_ending(&state).is_some()
+    let state = desk_state(s)?;
+    let system = state.get("system").unwrap_or(&Value::Null);
+    if !component_allowed(s.desk_face, &block.id) {
+        return None;
+    }
+    if s.desk_face == DeskFace::Player && campaign_ending(state).is_some()
         && matches!(block.id.as_str(), "actions" | "reactions" | "improvised") {
         return None;
     }
-    if s.desk_face == DeskFace::Player && authored_panel(&state).is_some()
+    if s.desk_face == DeskFace::Player && authored_panel(state).is_some()
         && matches!(block.id.as_str(), "actions" | "reactions" | "improvised" | "hands")
     {
         return None;
     }
+    if matches!(block.id.as_str(),
+        "portrait" | "character_name" | "authored_resources" | "authored_actions" | "dice_pool" | "quorum_frame"
+    ) {
+        return placed_component(s, k, s.desk_face, &block.id, state, false);
+    }
     let body = match block.id.as_str() {
-        "scene" => scene_block(k, &state),
-        "seen" => seen_block(k, &state, s.desk_face == DeskFace::Gm)?,
+        "scene" => scene_block(k, state),
+        "seen" => seen_block(k, state, false)?,
         "improvised" => {
-            if truth_false(&system, "improvised") || reaction_waiting(&state) {
+            if truth_false(system, "improvised") || reaction_waiting(state) {
                 return None;
             }
-            improvised_block(k, &state)?
+            improvised_block(k, state)?
         }
-        "actions" if reaction_waiting(&state) => {
-            if truth_false(&system, "reactions") && pending_theater(s).is_none() {
-                reactions_block(s, k, &state)
+        "actions" if reaction_waiting(state) => {
+            if truth_false(system, "reactions") && pending_theater(s).is_none() {
+                reactions_block(s, k, state)
             } else {
                 return None;
             }
         }
-        "actions" => actions_block(s, k, &state)?,
+        "actions" => actions_block(s, k, state)?,
         "reactions" => {
-            if truth_false(&system, "reactions") || !reaction_waiting(&state) || pending_theater(s).is_some() {
+            if truth_false(system, "reactions") || !reaction_waiting(state) || pending_theater(s).is_some() {
                 return None;
             }
-            reactions_block(s, k, &state)
+            reactions_block(s, k, state)
         }
         "sheet" => {
             if s.desk_face == DeskFace::Gm {
-                gm_sheet(s, k, &state)
+                gm_sheet(s, k, state)
             } else {
-                sheet_block(s, k, &state)
+                sheet_block(s, k, state)
             }
         }
         "conditions" => {
-            if truth_false(&system, "conditions") || !has_conditions(&state) {
+            if truth_false(system, "conditions") || !has_conditions(state) {
                 return None;
             }
-            conditions_block(k, &state)
+            conditions_block(k, state)
         }
         "pack" => {
             if let Some(q) = state.get("quorum").filter(|value| value.is_object()) {
-                quorum_ledger(k, q).child(pack_block(k, &state))
+                quorum_ledger(k, q).child(pack_block(k, state))
             } else {
-                pack_block(k, &state)
+                pack_block(k, state)
             }
         }
-        "journal" => journal_block(s, k, &state),
+        "journal" => journal_block(s, k, state),
         "hands" => {
-            if truth_false(&system, "hands") {
+            if truth_false(system, "hands") {
                 return None;
             }
             if let Some(q) = state.get("quorum").filter(|value| value.is_object()) {
-                quorum_pulse(k, &state, q)
-            } else if string(&system, "family") == "fate" {
+                quorum_pulse(k, state, q)
+            } else if string(system, "family") == "fate" {
                 fate_actions(k, state.get("pc").unwrap_or(&Value::Null), true)
             } else {
-                hands_block(k, &state)
+                hands_block(k, state)
             }
         }
         "advance" => {
-            let body = advance_block(k, &state);
-            if campaign_ending(&state).is_none() {
-                body.child(reset_controls(s, k, &state))
+            let body = advance_block(k, state);
+            if campaign_ending(state).is_none() {
+                body.child(reset_controls(s, k, state))
             } else {
                 body
             }
         }
-        "readouts" => readouts_block(k, &state),
-        "combatants" => combatants_block(k, &state),
+        "readouts" => readouts_block(k, state),
+        "combatants" => combatants_block(k, state),
         "narration" => return None,
-        _ => shell::prose(k, &block.title),
+        _ => return None,
     };
     let mut column = col()
         .w_full()
@@ -1340,6 +1375,201 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
         column = column.child(shell::kicker(k, &block.title));
     }
     Some(column.child(body))
+}
+
+fn component_allowed(face: DeskFace, id: &str) -> bool {
+    match face {
+        DeskFace::Player => matches!(id,
+            "scene" | "seen" | "improvised" | "actions" | "reactions" | "sheet" |
+            "conditions" | "pack" | "journal" | "hands" | "portrait" | "character_name" |
+            "authored_resources" | "authored_actions" | "dice_pool" | "quorum_frame"),
+        DeskFace::Gm => matches!(id, "narration" | "advance" | "sheet" | "readouts" | "combatants" |
+            "portrait" | "character_name" | "authored_resources" | "quorum_frame"),
+    }
+}
+
+/// Render a catalog component with caller-supplied sample data. Never reads the
+/// live table state or attaches a live action handler.
+pub(crate) fn preview_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, sample: &Value) -> Option<El> {
+    placed_component(s, k, face, id, sample, true)
+}
+
+fn placed_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, state: &Value, preview: bool) -> Option<El> {
+    let player = face == DeskFace::Player;
+    if !component_allowed(face, id)
+        || player && (state.get("seated") == Some(&Value::Bool(false)) || state.get("party_sheets").is_some())
+        || !player && !preview && state.get("party_sheets").is_none()
+    {
+        return None;
+    }
+    let pc = state.get("pc").filter(|pc| pc.is_object());
+    let body = match id {
+        "portrait" | "character_name" => {
+            let identity = |actor: &Value| {
+                let name = character_name(actor);
+                if id == "portrait" {
+                    portrait_tile(s, k, &string(actor, "portrait"), &name, !preview)
+                } else {
+                    shell::stack_title(k, &name)
+                }
+            };
+            if player {
+                identity(pc?)
+            } else if let Some(party) = state.get("party_sheets").and_then(Value::as_array) {
+                party.iter().filter(|actor| actor.is_object())
+                    .fold(col().w_full().gap(8.0), |column, actor| column.child(identity(actor)))
+            } else {
+                identity(pc?)
+            }
+        }
+        "authored_resources" => {
+            let resources = authored_resources(k, authored_panel(state)?);
+            if player { resources } else {
+                col().w_full().gap(8.0).child(shell::stack_title(k, &character_name(pc?))).child(resources)
+            }
+        }
+        "authored_actions" if campaign_ending(state).is_none() => {
+            authored_actions(k, state, authored_panel(state)?, preview)
+        }
+        "dice_pool" if state.pointer("/system/id").and_then(Value::as_str) == Some("dicebound")
+            && state.pointer("/system/pool") == Some(&Value::Bool(true))
+            && authored_panel(state).is_none() => {
+            let pool = pc?.get("pool").unwrap_or(&Value::Null);
+            let ratings = ["Brawn", "Finesse", "Vision", "Resolve"].into_iter()
+                .map(|attr| (attr.to_string(), int_of(pool, attr).to_string()));
+            col().w_full().gap(8.0)
+                .child(shell::kicker(k, "Dice pool"))
+                .child(stat_rows(k, ratings.collect()))
+        }
+        "quorum_frame" if state.pointer("/system/id").and_then(Value::as_str) == Some("quorum")
+            && authored_panel(state).is_none() => {
+            let quorum = state.get("quorum").filter(|quorum| quorum.is_object())?;
+            let digest = string(quorum, "digest");
+            let mut frame = col().w_full().gap(6.0)
+                .child(shell::kicker(k, "Beacon Frame"))
+                .child(shell::prose(k, &if truth(quorum, "locked") {
+                    "Frame locked".into()
+                } else {
+                    format!("Digest {}", if digest.is_empty() { "—" } else { &digest })
+                }));
+            for warrant in array(quorum, "frame") {
+                frame = frame.child(shell::prose(k, &authored_label(&warrant, "text")));
+            }
+            frame
+        }
+        _ => return None,
+    };
+    Some(col().w_full().key(format!("block-{id}")).child(body))
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    fn desk(state: Value) -> Runtime<Studio> {
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.table_state = Some(state);
+        let mut rt = Runtime::new(studio, crate::view, (1200.0, 900.0), Env {
+            system_dark: true,
+            scale: 2.0,
+        });
+        rt.frame(0.0);
+        rt
+    }
+
+    fn sample() -> Value {
+        json!({
+            "seated": true,
+            "system": {
+                "rail": {"play": "Play", "you": "You"},
+                "layout": {
+                    "player": {
+                        "play": ["character_name", "authored_actions", "authored_resources", "advance", "readouts"],
+                        "hero": ["portrait", "sheet"],
+                        "off": ["authored_resources"]
+                    },
+                    "gm": {"scene": ["advance", "character_name", "authored_resources", "authored_actions"]}
+                }
+            },
+            "pc": {"name": "Mara"},
+            "authored": {
+                "resources": [{"id": "spark", "label": "Spark", "current": 3, "maximum": 5}],
+                "actions": [{"id": "focus", "label": "Focus", "target": "self"}]
+            }
+        })
+    }
+
+    #[test]
+    fn native_components_follow_placement_order_and_shelf() {
+        let mut rt = desk(sample());
+        assert!(rt.find("block-character_name").unwrap().1 < rt.find("block-authored_actions").unwrap().1);
+        assert!(rt.find("authored-send-focus-").is_some());
+        assert!(rt.find("block-advance").is_none());
+        assert!(rt.find("block-readouts").is_none());
+        assert!(rt.find("block-authored_resources").is_none());
+        assert!(rt.find("block-portrait").is_none());
+
+        rt.state.desk_tab = "you".into();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("block-portrait").is_some());
+        assert!(rt.find("block-sheet").is_some());
+        assert!(rt.find("authored-resources").is_none());
+        assert!(rt.find("block-authored_actions").is_none());
+
+        rt.state.table_state.as_mut().unwrap()["system"]["layout"]["player"]["hero"] =
+            json!(["authored_resources", "portrait", "character_name", "authored_actions"]);
+        rt.state.table_state.as_mut().unwrap()["system"]["layout"]["player"]["off"] = json!([]);
+        rt.invalidate();
+        rt.frame(0.0);
+        let ids = ["authored_resources", "portrait", "character_name", "authored_actions"];
+        assert_eq!(
+            zone_blocks(&rt.state, DeskFace::Player, "hero").iter().map(|block| block.id.as_str())
+                .collect::<Vec<_>>(),
+            ids,
+        );
+        for id in ids {
+            assert!(rt.find(&format!("block-{id}")).is_some(), "missing {id}");
+        }
+    }
+
+    #[test]
+    fn native_components_do_not_cross_desk_roles() {
+        let mut gm = sample();
+        gm["party_sheets"] = json!([{"id": "private", "name": "Private sheet"}]);
+        let mut rt = desk(gm);
+        assert!(rt.find("block-character_name").is_none());
+        assert!(rt.find("block-authored_actions").is_none());
+        rt.state.desk_face = DeskFace::Gm;
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("block-advance").is_some());
+        assert!(rt.find("block-character_name").is_some());
+        assert!(rt.find("block-authored_resources").is_some());
+        assert!(rt.find("block-authored_actions").is_none());
+    }
+
+    #[test]
+    fn dicebound_readout_does_not_replace_the_round_controls() {
+        let mut rt = desk(json!({
+            "system": {
+                "id": "dicebound",
+                "pool": true,
+                "layout": {"player": {"play": ["actions"], "hero": ["dice_pool", "sheet"]}}
+            },
+            "pc": {"name": "Mara", "vitals_chosen": true, "dice_chosen": true, "pool": {"Brawn": 2}}
+        }));
+        assert!(rt.find("roll-pool").is_some());
+        assert!(rt.find("block-dice_pool").is_none());
+        rt.state.desk_tab = "you".into();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("block-dice_pool").is_some());
+        assert!(rt.find("roll-pool").is_none());
+    }
 }
 
 fn has_conditions(state: &Value) -> bool {
@@ -1508,10 +1738,10 @@ fn authored_request(action: &str, target: Option<&str>) -> Value {
     }
 }
 
-fn authored_actions(k: &Kit, state: &Value, authored: &Value) -> El {
+fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions")
         .child(shell::kicker(k, "Actions"));
-    let pending = crate::table::busy() || truth(state, "turn_pending");
+    let pending = preview || crate::table::busy() || truth(state, "turn_pending");
     let resources = array(authored, "resources");
     for action in array(authored, "actions") {
         let id = string(&action, "id");
@@ -1529,7 +1759,7 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value) -> El {
             card = card.child(shell::prose(k, &reason));
         }
         match action.get("target").and_then(Value::as_str) {
-            Some("self") => card = card.child(authored_button(k, label, &id, None, disabled)),
+            Some("self") => card = card.child(authored_button(k, label, &id, None, disabled, preview)),
             Some("actor") => {
                 for target in array(&action, "targets") {
                     let target_id = string(&target, "id");
@@ -1537,7 +1767,7 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value) -> El {
                         let name = authored_label(&target, "name");
                         let kind = string(&target, "kind");
                         let label = if kind.is_empty() { name } else { format!("{name} · {kind}") };
-                        card = card.child(authored_button(k, label, &id, Some(&target_id), disabled));
+                        card = card.child(authored_button(k, label, &id, Some(&target_id), disabled, preview));
                     }
                 }
             }
@@ -1548,19 +1778,24 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value) -> El {
     column
 }
 
-fn authored_button(k: &Kit, label: String, action: &str, target: Option<&str>, disabled: bool) -> El {
-    let body = authored_request(action, target);
-    Button::new(label)
+fn authored_button(k: &Kit, label: String, action: &str, target: Option<&str>, disabled: bool, preview: bool) -> El {
+    let mut button = Button::new(label)
         .variant(ButtonVariant::Outline)
-        .disabled(disabled)
-        .on_press(move |s: &mut Studio| {
-            if !crate::table::busy() {
+        .disabled(disabled);
+    if !preview {
+        let body = authored_request(action, target);
+        button = button.on_press(move |s: &mut Studio| {
+            if s.desk_face == DeskFace::Player && !crate::table::busy()
+                && desk_state(s).is_some_and(|state| !truth(state, "turn_pending")
+                    && state.get("seated") != Some(&Value::Bool(false))
+                    && campaign_ending(state).is_none())
+            {
                 s.status.clear();
                 s.desk_act("/api/act", body.clone());
             }
-        })
-        .build(k)
-        .key(format!("authored-send-{action}-{}", target.unwrap_or("")))
+        });
+    }
+    button.build(k).key(format!("authored-send-{action}-{}", target.unwrap_or("")))
 }
 
 fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
@@ -2294,16 +2529,31 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
     column
 }
 
+fn character_name(pc: &Value) -> String {
+    let name = string(pc, "name");
+    if name.is_empty() { "You".into() } else { name }
+}
+
+fn portrait_tile(s: &Studio, k: &Kit, url: &str, name: &str, live: bool) -> El {
+    let tile = el().size(64.0, 64.0).radius(6.0).clip_soft(0.0);
+    if let Some(pixels) = live.then(|| portrait_art(s, url)).flatten() {
+        return tile.pixels_fit(&pixels, SurfaceFit::Fill);
+    }
+    col().size(64.0, 64.0).radius(6.0).center().fill(shell::color("#1f1c19"))
+        .child(display(k, &initials(name), 22.0).color(shell::color("#ff5c00")))
+}
+
 fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let system = state.get("system").cloned().unwrap_or(Value::Null);
     let kind = string(&system, "sheet");
-    let name = {
-        let named = string(&pc, "name");
-        if named.is_empty() { "You".into() } else { named }
-    };
+    let separate_portrait = s.desk_face == DeskFace::Player && placed_on_player_rail(s, state, "portrait");
+    let separate_name = s.desk_face == DeskFace::Player && placed_on_player_rail(s, state, "character_name");
+    let mut column = col().w_full().gap(10.0);
     let mut heading = row().w_full().gap(12.0).items_center();
-    if let Some(pixels) = portrait_art(s, &string(&pc, "portrait")) {
+    let pixels = (!separate_portrait).then(|| portrait_art(s, &string(&pc, "portrait"))).flatten();
+    let has_portrait = pixels.is_some();
+    if let Some(pixels) = pixels {
         heading = heading.child(
             el()
                 .size(64.0, 64.0)
@@ -2312,10 +2562,16 @@ fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
                 .pixels_fit(&pixels, SurfaceFit::Fill),
         );
     }
-    heading = heading.child(shell::stack_title(k, &name));
-    let mut column = col().w_full().gap(10.0).child(heading);
-    if let Some(authored) = authored_panel(state) {
-        return column.child(authored_resources(k, authored));
+    if !separate_name {
+        heading = heading.child(shell::stack_title(k, &character_name(&pc)));
+    }
+    if has_portrait || !separate_name {
+        column = column.child(heading);
+    }
+    if authored_panel(state).is_some() {
+        // The declarative resources have their own placement, including when
+        // shelved. Do not mount them a second time via the legacy sheet.
+        return column;
     }
     if !matches!(kind.as_str(), "highest" | "fudge" | "rank" | "quorum") {
         column = column.child(meter(
@@ -3785,7 +4041,10 @@ fn wait_key(state: &Value, path: &str, body: &str) -> String {
 fn authored_desk_uses_kernel_ids_and_optional_target() {
     let state = serde_json::json!({
         "system": {"pool": true, "rail": {"play": "Play", "hands": "Hands"},
-                   "layout": {"player": {"play": ["improvised", "reactions"], "off": ["actions"]}}},
+                   "layout": {"player": {
+                       "play": ["improvised", "reactions", "authored_resources", "authored_actions"],
+                       "off": ["actions"]
+                   }}},
         "pc": {"dice_chosen": false},
         "scene": {"needs_glance": true},
         "authored": {
