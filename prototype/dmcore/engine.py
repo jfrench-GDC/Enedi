@@ -4989,8 +4989,12 @@ class Engine:
         if cost > attention:
             raise EngineError(f"{ent.name} needs {cost} Attention (has {attention})")
 
+        act_pulse = int(state.get("pulse") or 1)
         payload: dict = {
             "kind": "quorum_move", "move": move, "actor": ent.id, "role": role,
+            # Act-time pulse for graph projection (``pulse`` may advance on close).
+            "pulse": act_pulse,
+            "in_pulse": act_pulse,
         }
 
         if move == "pass":

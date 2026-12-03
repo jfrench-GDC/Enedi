@@ -117,31 +117,83 @@ def sync_perception(campaign, knower: str) -> None:
             _link(campaign, knower, e.id, "knows")
 
 
+# Protocol / play / speech projection kinds + edges (replace on each sync).
+_QUORUM_NODE_KINDS = (
+    "ledger_fact", "warrant", "frame_digest", "quorum_pulse", "event", "utterance",
+)
+_QUORUM_EDGE_RELS = (
+    "cites", "on_frame", "sealed", "ledger_of", "frame_of", "pulse_of",
+    "in_pulse", "acted", "targets", "said",
+)
+# Engine event types projected as rich graph event nodes (P0: Quorum play).
+_PLAY_EVENT_TYPES = frozenset({"quorum_move"})
+
+
+def _quorum_move_targets(payload: dict) -> list[str]:
+    """Resolve warrant / ledger projection ids named in a quorum_move payload."""
+    if not isinstance(payload, dict):
+        return []
+    out: list[str] = []
+    warrant = payload.get("warrant")
+    if isinstance(warrant, dict):
+        wid = str(warrant.get("id") or "").strip()
+        if wid:
+            out.append(f"qwarrant:{wid}")
+        for cite in warrant.get("cites") or []:
+            cid = str(cite).strip()
+            if cid:
+                out.append(f"qledger:{cid}")
+    wid = str(payload.get("warrant_id") or "").strip()
+    if not wid:
+        ch = payload.get("challenge")
+        if isinstance(ch, dict):
+            wid = str(ch.get("warrant") or "").strip()
+    if wid:
+        out.append(f"qwarrant:{wid}")
+    for cite in payload.get("cites") or []:
+        cid = str(cite).strip()
+        if cid:
+            out.append(f"qledger:{cid}")
+    fact = payload.get("fact")
+    if isinstance(fact, dict):
+        fid = str(fact.get("id") or "").strip()
+        if fid:
+            out.append(f"qledger:{fid}")
+    # Preserve order, drop dupes.
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for tid in out:
+        if tid not in seen:
+            seen.add(tid)
+            ordered.append(tid)
+    return ordered
+
+
 def sync_quorum(campaign) -> None:
-    """Materialize Quorum Frame / Ledger / seals as graph entities and edges.
+    """Materialize Quorum Frame / Ledger / seals / play events / speech stubs.
 
     SQLite ``__quorum__`` data remains authoritative; this projection lets the
-    Mnestic mirror and evidence walks see warrants, cites, and seals (P0 graph
-    spine — docs/design-graph-memory.md).
+    Mnestic mirror and evidence walks see warrants, cites, seals, and
+    ``quorum_move`` event nodes (P0 graph spine — docs/design-graph-memory.md).
     """
     meta = campaign.entities.get("__quorum__")
-    if meta is None or meta.kind != "meta" or not isinstance(meta.data, dict):
-        return
-    state = meta.data
     # Drop prior projection nodes (keep __quorum__ itself).
     stale = [
         eid for eid, e in list(campaign.entities.items())
-        if e.kind in ("ledger_fact", "warrant", "frame_digest", "quorum_pulse")
+        if e.kind in _QUORUM_NODE_KINDS
     ]
     for eid in stale:
         campaign.entities.pop(eid, None)
     campaign.edges = [
         e for e in campaign.edges
-        if e.relation not in (
-            "cites", "on_frame", "sealed", "ledger_of", "frame_of", "pulse_of",
-        )
+        if e.relation not in _QUORUM_EDGE_RELS
         and e.src not in stale and e.dst not in stale
     ]
+    if meta is None or meta.kind != "meta" or not isinstance(meta.data, dict):
+        # Still project speech stubs when Quorum meta is absent.
+        _sync_utterances(campaign, pulse_id=None)
+        return
+    state = meta.data
 
     for fact in state.get("ledger") or []:
         if not isinstance(fact, dict):
@@ -216,9 +268,9 @@ def sync_quorum(campaign) -> None:
             _link(campaign, str(pid), f"qdigest:{dig}", "sealed")
 
     pulse = int(state.get("pulse") or 1)
-    pid = f"qpulse:{pulse}"
-    campaign.entities[pid] = Entity(
-        id=pid, kind="quorum_pulse", name=f"Pulse {pulse}",
+    pulse_id = f"qpulse:{pulse}"
+    campaign.entities[pulse_id] = Entity(
+        id=pulse_id, kind="quorum_pulse", name=f"Pulse {pulse}",
         data={
             "pulse": pulse,
             "ticks": int(state.get("ticks") or 0),
@@ -227,7 +279,89 @@ def sync_quorum(campaign) -> None:
             "failed": bool(state.get("failed")),
         },
     )
-    _link(campaign, "__quorum__", pid, "pulse_of")
+    _link(campaign, "__quorum__", pulse_id, "pulse_of")
+
+    _sync_play_events(campaign)
+    _sync_utterances(campaign, pulse_id=pulse_id)
+
+
+def _sync_play_events(campaign) -> None:
+    """Project engine ``quorum_move`` (and P0 play kinds) into event nodes/edges."""
+    for ev in list(getattr(campaign, "event_log", None) or []):
+        etype = str(getattr(ev, "type", "") or "")
+        if etype not in _PLAY_EVENT_TYPES:
+            continue
+        eid = str(getattr(ev, "id", "") or "").strip()
+        if not eid:
+            continue
+        payload = getattr(ev, "payload", None) or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        move = str(payload.get("move") or "").strip()
+        actor = str(payload.get("actor") or "").strip()
+        # Prefer in_pulse (act-time); payload.pulse may be post-close.
+        pulse_n = int(payload.get("in_pulse") or payload.get("pulse") or 0)
+        nid = f"qev:{eid}"
+        campaign.entities[nid] = Entity(
+            id=nid, kind="event",
+            name=f"{etype}:{move}" if move else etype,
+            data={
+                "event_id": eid,
+                "type": etype,
+                "move": move,
+                "actor": actor,
+                "pulse": pulse_n or None,
+                "ts": str(getattr(ev, "ts", "") or ""),
+                "source": "engine",
+            },
+        )
+        if actor:
+            _link(campaign, actor, nid, "acted")
+        if pulse_n:
+            _link(campaign, nid, f"qpulse:{pulse_n}", "in_pulse")
+        for tid in _quorum_move_targets(payload):
+            # Target nodes may already exist from Frame/Ledger projection.
+            _link(campaign, nid, tid, "targets")
+
+
+def _sync_utterances(campaign, pulse_id: str | None) -> None:
+    """Project speech rows as utterance nodes + ``said`` edges (P0 stub)."""
+    for u in list(getattr(campaign, "utterances", None) or []):
+        if not isinstance(u, dict):
+            continue
+        uid = str(u.get("id") or "").strip()
+        if not uid:
+            continue
+        nid = uid if uid.startswith("utt:") or uid.startswith("qutt:") else f"qutt:{uid}"
+        who = str(u.get("who") or u.get("seat") or "").strip()
+        text = str(u.get("text") or "")
+        campaign.entities[nid] = Entity(
+            id=nid, kind="utterance",
+            name=(text[:60] or uid),
+            data={
+                "utterance_id": uid,
+                "role": str(u.get("role") or ""),
+                "who": who,
+                "text": text[:2000],
+                "ts": str(u.get("ts") or ""),
+                "source": "speech",
+            },
+        )
+        if who:
+            _link(campaign, who, nid, "said")
+        if pulse_id:
+            _link(campaign, nid, pulse_id, "in_pulse")
+
+
+def ground_utterance(campaign, text: str, mirror=None) -> str:
+    """P0 speech-grounding hook. Full ``ground_text`` ceilings land in P2.
+
+    Call sites should use this before accepting commit speech into shared
+    memory so P2 can swap in reachability filtering without new wiring.
+    Today this is a passthrough (optionally still safe to call with mirror).
+    """
+    _ = (campaign, mirror)  # stable signature for P2
+    return text or ""
 
 
 def evidence(campaign, knower: str, mirror=None) -> set[str]:

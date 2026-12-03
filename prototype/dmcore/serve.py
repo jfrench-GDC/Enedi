@@ -2358,8 +2358,13 @@ class App:
 
     def _remember_utterance(self, entry: dict) -> None:
         """Project speech into campaign + Mnestic memory (graph spine P0)."""
+        from .graph import ground_utterance, sync_quorum
         from .state import new_id, now
         text = str((entry or {}).get("text") or "").strip()
+        if not text:
+            return
+        # P0 stub: stable call site for P2 speech ceilings (passthrough today).
+        text = ground_utterance(self.engine.campaign, text)
         if not text:
             return
         row = {
@@ -2376,6 +2381,11 @@ class App:
         utts.append(row)
         if len(utts) > 400:
             del utts[:-400]
+        # Keep said / utterance projection current even before the next engine save.
+        try:
+            sync_quorum(self.engine.campaign)
+        except Exception:
+            pass
         mirror = getattr(getattr(self.engine, "store", None), "mirror", None)
         if mirror is not None and getattr(mirror, "ok", False):
             try:

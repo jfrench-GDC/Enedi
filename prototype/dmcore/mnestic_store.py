@@ -307,6 +307,51 @@ class MnesticMirror:
         except Exception:
             return set()
 
+    def event_ids(self, campaign_id: str, type: str | None = None) -> set[str]:
+        """Mirrored ``dm_event`` ids, optionally filtered by engine event type."""
+        if not self.ok:
+            return set()
+        try:
+            if type:
+                out = self._run(
+                    """?[id] := *dm_event{campaign: $cid, id, type: $ty}""",
+                    {"cid": campaign_id, "ty": type},
+                )
+            else:
+                out = self._run(
+                    """?[id] := *dm_event{campaign: $cid, id}""",
+                    {"cid": campaign_id},
+                )
+            return {str(r[0]) for r in (out.get("rows") or []) if r}
+        except Exception:
+            return set()
+
+    def play_event_entity_ids(self, campaign_id: str) -> set[str]:
+        """Projected graph event entity ids (kind ``event``, e.g. ``qev:…``)."""
+        if not self.ok:
+            return set()
+        try:
+            out = self._run(
+                """?[id] := *dm_entity{campaign: $cid, id, kind: "event"}""",
+                {"cid": campaign_id},
+            )
+            return {str(r[0]) for r in (out.get("rows") or []) if r}
+        except Exception:
+            return set()
+
+    def edge_pairs(self, campaign_id: str, relation: str) -> set[tuple[str, str]]:
+        """``(src, dst)`` pairs for a relation on this campaign."""
+        if not self.ok:
+            return set()
+        try:
+            out = self._run(
+                """?[src, dst] := *dm_edge{campaign: $cid, src, dst, relation: $rel}""",
+                {"cid": campaign_id, "rel": relation},
+            )
+            return {(str(r[0]), str(r[1])) for r in (out.get("rows") or []) if r and len(r) >= 2}
+        except Exception:
+            return set()
+
     def utterance_texts(self, campaign_id: str) -> list[str]:
         if not self.ok:
             return []
@@ -318,7 +363,6 @@ class MnesticMirror:
             return [str(r[0]) for r in (out.get("rows") or []) if r]
         except Exception:
             return []
-
     def _put_rows(self, relation: str, head: str, put_spec: str, rows: list) -> None:
         consts = ", ".join(
             "[" + ", ".join(self._lit(v) for v in row) + "]" for row in rows
