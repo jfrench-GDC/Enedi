@@ -368,6 +368,41 @@
   }
   .shelf-off .blocks { display: flex; flex-wrap: wrap; gap: 8px; min-height: 36px; }
 
+  /* Kernels — card/icon struggle schema + dry-run preview */
+  .kernel-box {
+    margin: 0 0 22px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--wash); max-width: 720px;
+  }
+  .kernel-box h3 { margin: 0 0 8px; font: 500 1.15rem var(--serif); }
+  .kernel-box .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .kernel-icons { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+  .kernel-icons label {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border: 1px solid var(--line-2); border-radius: 999px; font: 600 .8rem var(--sans); color: var(--soft);
+  }
+  .kernel-icons label.on { border-color: var(--gold); color: var(--gold); }
+  .kernel-icons input { accent-color: var(--gold); }
+  .kernel-card {
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+  }
+  .kernel-card .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 10px; }
+  .kernel-card .meta label { display: flex; flex-direction: column; gap: 3px; font: 650 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .kernel-card .meta input, .kernel-card .meta select, .kernel-play select, .kernel-play input {
+    min-width: 7ch; background: var(--wash-2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 8px; color: var(--cream); font: .92rem var(--serif);
+  }
+  .kernel-play {
+    margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.18);
+  }
+  .kernel-play .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .kernel-play label { display: flex; flex-direction: column; gap: 3px; font: 650 .66rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .kernel-out {
+    margin-top: 14px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+    font: .92rem/1.45 var(--sans); color: var(--soft); white-space: pre-wrap; max-width: 720px;
+  }
+  .kernel-out.bad { border-color: var(--danger); color: var(--danger); }
+  .kernel-out.ok { border-color: rgba(183, 199, 163, .45); color: var(--ok); }
+
   @media (max-width: 860px) {
     .book { grid-template-columns: 1fr; height: auto; }
     .rail { overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -444,6 +479,9 @@ let lastHash = "";
 let draft = { name: "", family: "" };
 let face = "player";
 let focusId = "";
+let kernelMsg = { text: "", kind: "" };
+let kernelAction = "";
+let kernelFace = 1;
 
 async function api(path, body) {
   const opts = body === undefined ? {} : {
@@ -605,7 +643,9 @@ async function create() {
 function paintBook(chapter) {
   const shown = present();
   let here = chapter;
-  if (here !== "screens" && !shown.some((ch) => ch.id === here)) here = shown[0] ? shown[0].id : "";
+  if (here !== "screens" && here !== "kernels" && !shown.some((ch) => ch.id === here)) {
+    here = shown[0] ? shown[0].id : "";
+  }
   current.at = here;
   fill(view, h("div", { class: "book" },
     h("aside", { class: "rail", id: "rail" }),
@@ -651,6 +691,7 @@ function paintRail() {
     ),
     h("hr"),
     h("nav", { class: "toc" },
+      h("a", { href: link("kernels"), class: current.at === "kernels" ? "on" : "" }, h("span", { class: "n" }), "Kernels"),
       h("a", { href: link("screens"), class: current.at === "screens" ? "on" : "" }, h("span", { class: "n" }), "Screens")),
     h("div", { class: "end", id: "end" }),
   );
@@ -1039,6 +1080,7 @@ const ADD = [
 function paintPage() {
   const page = document.getElementById("page");
   if (!page) return;
+  if (current.at === "kernels") { paintKernels(page); return; }
   if (current.at === "screens") { paintScreens(page); return; }
   const shown = present();
   const at = shown.findIndex((ch) => ch.id === current.at);
@@ -1104,6 +1146,369 @@ function paintPage() {
       if (first) first.focus({ preventScroll: true });
     }
   }
+}
+
+// -- kernels: card/icon struggle schema + dry-run preview ---------------------
+function catalog() {
+  return data.kernel_catalog || { icons: [], effects: [], templates: {}, hosts: [] };
+}
+
+function ensureStruggle() {
+  if (!current.kernels || typeof current.kernels !== "object") return null;
+  if (!current.kernels.card_struggle || typeof current.kernels.card_struggle !== "object") {
+    current.kernels.card_struggle = { icons: [], hand: [], cards: [] };
+  }
+  const struggle = current.kernels.card_struggle;
+  if (!Array.isArray(struggle.icons)) struggle.icons = [];
+  if (!Array.isArray(struggle.hand)) struggle.hand = [];
+  if (!Array.isArray(struggle.cards)) struggle.cards = [];
+  return struggle;
+}
+
+function kernelActions() {
+  const spec = current.kernels;
+  if (!spec) return [];
+  const rows = [];
+  for (const action of spec.actions || []) rows.push(action);
+  for (const card of (spec.card_struggle && spec.card_struggle.cards) || []) {
+    for (const play of card.plays || []) rows.push({ ...play, card: card.id });
+  }
+  return rows;
+}
+
+function effectEditor(obj, key, lock) {
+  const effect = obj[key] && typeof obj[key] === "object" ? obj[key] : (obj[key] = { kind: "none" });
+  const kinds = catalog().effects || [];
+  const sel = h("select", {
+    disabled: lock, "aria-label": key + " effect",
+    onchange: () => {
+      effect.kind = sel.value;
+      if (effect.kind === "none") {
+        delete effect.resource; delete effect.track; delete effect.amount;
+      }
+      touch(); paintPage();
+    },
+  }, kinds.map((kind) => h("option", { value: kind, selected: effect.kind === kind, text: kind })));
+  return h("label", {}, key, sel);
+}
+
+function paintKernels(page) {
+  const cat = catalog();
+  const builtin = current.runtime_status === "builtin";
+  const lock = builtin;
+  const spec = current.kernels;
+  const struggle = spec && typeof spec === "object" && spec.card_struggle ? ensureStruggle() : null;
+  const plays = kernelActions();
+  if (!kernelAction || !plays.some((row) => row.id === kernelAction)) {
+    kernelAction = (plays.find((row) => row.card) || plays[0] || {}).id || "";
+  }
+
+  const attach = () => {
+    const template = cat.templates && cat.templates.card_struggle;
+    if (!template) {
+      kernelMsg = { text: "No card_struggle template published.", kind: "bad" };
+      paintPage();
+      return;
+    }
+    current.kernels = structuredClone(template);
+    kernelMsg = { text: "Loaded card struggle template. Check, then Save.", kind: "ok" };
+    touch();
+    paintRail();
+    paintPage();
+  };
+
+  const clearKernels = () => {
+    current.kernels = null;
+    delete current.kernel_host;
+    kernelMsg = { text: "Kernels removed from this draft. Save to write.", kind: "" };
+    touch();
+    paintRail();
+    paintPage();
+  };
+
+  const checkKernels = async () => {
+    if (!current.kernels) {
+      kernelMsg = { text: "No kernels block on this ruleset.", kind: "bad" };
+      paintPage();
+      return;
+    }
+    kernelMsg = { text: "Checking…", kind: "" };
+    paintPage();
+    try {
+      const out = await api("/api/ruleset/check", { kernels: current.kernels });
+      current.kernels = out.result;
+      kernelMsg = { text: "Valid against published vocab.", kind: "ok" };
+    } catch (err) {
+      kernelMsg = { text: err.message, kind: "bad" };
+    }
+    paintPage();
+  };
+
+  const previewKernels = async () => {
+    if (!current.kernels) {
+      kernelMsg = { text: "No kernels block on this ruleset.", kind: "bad" };
+      paintPage();
+      return;
+    }
+    if (!kernelAction) {
+      kernelMsg = { text: "Pick a play or action to preview.", kind: "bad" };
+      paintPage();
+      return;
+    }
+    kernelMsg = { text: "Previewing…", kind: "" };
+    paintPage();
+    try {
+      const out = await api("/api/ruleset/preview", {
+        kernels: current.kernels, action: kernelAction, face: Number(kernelFace) || 1,
+      });
+      const result = out.result || {};
+      const lines = [
+        "action " + (result.action || kernelAction),
+        result.outcome ? ("outcome " + result.outcome.id) : (result.hit != null ? ("hit " + String(result.hit)) : ""),
+        result.struggle
+          ? ("struggle " + result.struggle.card + " · " + result.struggle.icon
+            + " · strength " + result.struggle.strength + " vs " + result.struggle.opposition)
+          : "",
+        result.roll != null ? ("roll " + result.roll) : "",
+      ].filter(Boolean);
+      kernelMsg = { text: lines.join("\n"), kind: "ok" };
+    } catch (err) {
+      kernelMsg = { text: err.message, kind: "bad" };
+    }
+    paintPage();
+  };
+
+  const sections = [
+    h("header", {},
+      h("span", { class: "kick gold", text: current.name }),
+      h("h1", { text: "Kernels" }),
+      h("p", { text: builtin
+        ? "Built-in rulesets keep their engine. Author card struggle on a custom overlay."
+        : "Compose a card/icon struggle against the published icon and effect vocabulary. Check validates; Preview dry-runs one play without a desk." })),
+    h("div", { class: "kernel-box" },
+      h("h3", { text: "Runtime" }),
+      h("p", { class: "note", style: "margin:0", text: spec
+        ? ("host " + (spec.host || "?") + " · " + (current.runtime_status || "draft")
+          + (struggle ? " · card_struggle" : ""))
+        : "No kernels on this ruleset (book only)." }),
+      h("div", { class: "row" },
+        !lock && !spec
+          ? h("button", { type: "button", class: "pill primary", text: "Load card struggle template", onclick: attach })
+          : null,
+        !lock && spec
+          ? h("button", { type: "button", class: "pill", text: "Remove kernels", onclick: clearKernels })
+          : null,
+        spec ? h("button", { type: "button", class: "pill", text: "Check", onclick: checkKernels }) : null)),
+  ];
+
+  if (struggle) {
+    const published = cat.icons || [];
+    sections.push(h("div", { class: "kernel-box" },
+      h("h3", { text: "Icon legend" }),
+      h("p", { class: "note", style: "margin:0 0 4px",
+        text: "Toggle which published icons this struggle uses." }),
+      h("div", { class: "kernel-icons" }, published.map((icon) => {
+        const on = struggle.icons.includes(icon);
+        return h("label", { class: on ? "on" : "" },
+          h("input", {
+            type: "checkbox", checked: on, disabled: lock,
+            onchange: (e) => {
+              if (e.target.checked) {
+                if (!struggle.icons.includes(icon)) struggle.icons.push(icon);
+              } else {
+                struggle.icons = struggle.icons.filter((id) => id !== icon);
+                for (const card of struggle.cards) {
+                  if (card.icons && icon in card.icons) delete card.icons[icon];
+                }
+              }
+              touch();
+              paintPage();
+            },
+          }),
+          icon);
+      })),
+      h("div", { class: "meta", style: "display:flex;flex-wrap:wrap;gap:10px;margin-top:12px" },
+        h("label", {}, "Player hand", (() => {
+          const el = h("input", {
+            value: (struggle.hand || []).join(", "), disabled: lock, placeholder: "card_id, …",
+            oninput: () => {
+              struggle.hand = el.value.split(",").map((w) => w.trim()).filter(Boolean);
+              touch();
+            },
+          });
+          return el;
+        })()),
+        h("label", {}, "Opposition hand", (() => {
+          const el = h("input", {
+            value: (struggle.opposition_hand || []).join(", "), disabled: lock, placeholder: "optional",
+            oninput: () => {
+              const ids = el.value.split(",").map((w) => w.trim()).filter(Boolean);
+              if (ids.length) struggle.opposition_hand = ids;
+              else delete struggle.opposition_hand;
+              touch();
+            },
+          });
+          return el;
+        })())),
+    ));
+
+    for (let ci = 0; ci < struggle.cards.length; ci++) {
+      const card = struggle.cards[ci];
+      if (!card.icons || typeof card.icons !== "object") card.icons = {};
+      if (!Array.isArray(card.plays)) card.plays = [];
+      const playNodes = card.plays.map((play, pi) => {
+        const iconOpts = Object.keys(card.icons);
+        return h("div", { class: "kernel-play" },
+          h("div", { class: "grid2" },
+            h("label", {}, "Play id", (() => {
+              const el = h("input", { value: play.id || "", disabled: lock,
+                oninput: () => { play.id = el.value.trim(); touch(); } });
+              return el;
+            })()),
+            h("label", {}, "Label", (() => {
+              const el = h("input", { value: play.label || "", disabled: lock,
+                oninput: () => { play.label = el.value; touch(); } });
+              return el;
+            })()),
+            h("label", {}, "Icon", (() => {
+              const el = h("select", {
+                disabled: lock || !iconOpts.length,
+                onchange: () => { play.icon = el.value; touch(); },
+              }, (iconOpts.length ? iconOpts : [""]).map((icon) =>
+                h("option", { value: icon, selected: play.icon === icon, text: icon || "—" })));
+              return el;
+            })()),
+            h("label", {}, "Icon cost", (() => {
+              const el = h("input", {
+                type: "number", min: 1, max: 9, value: play.icon_cost ?? 1, disabled: lock,
+                oninput: () => { play.icon_cost = Number(el.value) || 1; touch(); },
+              });
+              return el;
+            })()),
+            h("label", {}, "Resource cost (effort:1)", (() => {
+              const cost = play.cost && typeof play.cost === "object" ? play.cost : (play.cost = {});
+              const text = Object.entries(cost).map(([k, v]) => k + ":" + v).join(", ");
+              const el = h("input", {
+                value: text, disabled: lock, placeholder: "effort:1",
+                oninput: () => {
+                  const next = {};
+                  for (const part of el.value.split(",")) {
+                    const [k, v] = part.split(":").map((s) => s.trim());
+                    if (!k) continue;
+                    const n = Number(v);
+                    if (Number.isInteger(n) && n > 0) next[k] = n;
+                  }
+                  play.cost = next;
+                  touch();
+                },
+              });
+              return el;
+            })()),
+            effectEditor(play, "win", lock),
+            effectEditor(play, "tie", lock),
+            effectEditor(play, "loss", lock),
+          ),
+          lock ? null : h("button", {
+            type: "button", class: "pill danger", text: "Remove play", style: "margin-top:8px",
+            onclick: () => { card.plays.splice(pi, 1); touch(); paintPage(); },
+          }));
+      });
+
+      sections.push(h("div", { class: "kernel-box" },
+        h("h3", { text: card.label || card.id || ("Card " + (ci + 1)) }),
+        h("div", { class: "meta", style: "display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 10px" },
+          h("label", {}, "Id", (() => {
+            const el = h("input", { value: card.id || "", disabled: lock,
+              oninput: () => { card.id = el.value.trim(); touch(); } });
+            return el;
+          })()),
+          h("label", {}, "Label", (() => {
+            const el = h("input", { value: card.label || "", disabled: lock,
+              oninput: () => { card.label = el.value; touch(); } });
+            return el;
+          })())),
+        h("span", { class: "kick", text: "Icons on card" }),
+        h("div", { class: "kernel-icons" }, (struggle.icons.length ? struggle.icons : published).map((icon) => {
+          const amount = Number(card.icons[icon] || 0);
+          return h("label", { class: amount ? "on" : "" },
+            icon,
+            h("input", {
+              type: "number", min: 0, max: 9, value: amount, disabled: lock, style: "width:3.5rem",
+              oninput: (e) => {
+                const n = Number(e.target.value);
+                if (!Number.isInteger(n) || n <= 0) delete card.icons[icon];
+                else card.icons[icon] = n;
+                touch();
+              },
+            }));
+        })),
+        ...playNodes,
+        lock ? null : h("button", {
+          type: "button", class: "pill", text: "+ Play", style: "margin-top:10px",
+          onclick: () => {
+            const icon = struggle.icons[0] || published[0] || "scroll";
+            card.plays.push({
+              id: "play_" + Math.random().toString(36).slice(2, 6),
+              label: "New play", icon, icon_cost: 1, cost: {},
+              win: { kind: "none" }, tie: { kind: "none" }, loss: { kind: "none" },
+            });
+            if (!card.icons[icon]) card.icons[icon] = 1;
+            touch();
+            paintPage();
+          },
+        }),
+        lock ? null : h("button", {
+          type: "button", class: "quiet", text: "Remove card", style: "margin-top:8px",
+          onclick: () => { struggle.cards.splice(ci, 1); touch(); paintPage(); },
+        })));
+    }
+
+    if (!lock) {
+      sections.push(h("div", { class: "row", style: "margin-bottom:18px" },
+        h("button", {
+          type: "button", class: "pill", text: "+ Card",
+          onclick: () => {
+            const icon = struggle.icons[0] || published[0] || "scroll";
+            if (!struggle.icons.includes(icon)) struggle.icons.push(icon);
+            const id = "card_" + Math.random().toString(36).slice(2, 6);
+            struggle.cards.push({ id, label: "New card", icons: { [icon]: 1 }, plays: [] });
+            if (!struggle.hand.includes(id)) struggle.hand.push(id);
+            touch();
+            paintPage();
+          },
+        })));
+    }
+
+    sections.push(h("div", { class: "kernel-box" },
+      h("h3", { text: "Struggle preview" }),
+      h("p", { class: "note", style: "margin:0 0 8px",
+        text: "Dry-run one action or card play with sample actors. Unaffordable plays are refused." }),
+      h("div", { class: "row" },
+        h("select", {
+          "aria-label": "Preview action",
+          onchange: (e) => { kernelAction = e.target.value; },
+        }, plays.length
+          ? plays.map((row) => h("option", {
+            value: row.id, selected: row.id === kernelAction,
+            text: row.label ? (row.label + " (" + row.id + ")") : row.id,
+          }))
+          : [h("option", { value: "", text: "No plays" })]),
+        h("label", {}, "Face", (() => {
+          const el = h("input", {
+            type: "number", min: 1, max: 100, value: kernelFace, style: "width:4.5rem",
+            oninput: () => { kernelFace = Number(el.value) || 1; },
+          });
+          return el;
+        })()),
+        h("button", { type: "button", class: "pill primary", text: "Preview",
+          disabled: !plays.length, onclick: previewKernels }))));
+  }
+
+  if (kernelMsg.text) {
+    sections.push(h("div", { class: "kernel-out " + (kernelMsg.kind || ""), text: kernelMsg.text }));
+  }
+
+  fill(page, ...sections);
 }
 
 // -- screens: live Player RHSP + GM desk --------------------------------------

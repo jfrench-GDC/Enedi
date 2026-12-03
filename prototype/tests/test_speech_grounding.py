@@ -1,0 +1,176 @@
+"""P2: speech utterances + grounding ceilings (design-graph-memory §5 / §7)."""
+from __future__ import annotations
+
+import os
+import unittest
+
+from dmcore.engine import Engine
+from dmcore.graph import (
+    evidence,
+    ground_text,
+    ground_utterance,
+    index_world,
+    sync_perception,
+    sync_quorum,
+)
+from dmcore.mnestic_store import mnestic_available
+from dmcore.scenario import load_scenario
+from dmcore.state import StateStore, new_id, now
+from tests._util import FakeRoller, make_campaign, BaseTest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+QUORUM = os.path.join(HERE, "..", "scenarios", "fixtures", "quorum_minimal.yaml")
+
+
+class TestSpeechGroundingCeilings(BaseTest):
+    def setUp(self):
+        self.sc, self.eng, self.store = make_campaign(DOCK, campaign_id="speech-p2")
+        self.camp = self.eng.campaign
+        index_world(self.camp)
+        sync_perception(self.camp, "pc")
+
+    def test_ground_utterance_drops_unreached_object_name(self):
+        raw = (
+            "The wax on the barrel is red. The Harbour Chart is folded under it. "
+            "The iron die comes up blank."
+        )
+        said = ground_utterance(self.camp, raw)
+        self.assertIn("wax on the barrel", said)
+        self.assertIn("iron die", said)
+        self.assertNotIn("Harbour Chart", said)
+        self.assertNotIn("chart", said.lower())
+        # Same ceiling as GM narration.
+        self.assertEqual(said, ground_text(self.camp, raw))
+
+    def test_utterance_naming_unreached_object_does_not_add_knows(self):
+        before_knows = {
+            (e.src, e.dst)
+            for e in self.camp.edges
+            if e.relation == "knows"
+        }
+        reached = evidence(self.camp, "pc")
+        self.assertNotIn("harbour-chart", reached)
+
+        text = ground_utterance(
+            self.camp,
+            "I found the Harbour Chart under the wax. The barrel is still sealed.",
+        )
+        self.assertNotIn("Harbour Chart", text)
+        self.assertIn("barrel", text.lower())
+
+        row = {
+            "id": new_id("utt"),
+            "role": "player",
+            "who": "pc",
+            "text": text[:2000],
+            "ts": now(),
+        }
+        self.camp.utterances.append(row)
+        sync_quorum(self.camp)
+
+        after_knows = {
+            (e.src, e.dst)
+            for e in self.camp.edges
+            if e.relation == "knows"
+        }
+        self.assertEqual(before_knows, after_knows)
+        self.assertFalse(
+            any(
+                e.relation == "knows" and e.dst == "harbour-chart"
+                for e in self.camp.edges
+            ),
+        )
+        # No grounds edge to the still-unreached chart.
+        self.assertFalse(
+            any(
+                e.relation == "grounds" and e.dst == "harbour-chart"
+                for e in self.camp.edges
+            ),
+        )
+        # Chart remains outside the evidence walk.
+        self.assertNotIn("harbour-chart", evidence(self.camp, "pc"))
+
+    def test_grounds_edge_for_clearly_named_reached_object(self):
+        text = ground_utterance(
+            self.camp,
+            "The Red-marked Barrel sits by the slipway.",
+        )
+        self.assertIn("Red-marked Barrel", text)
+        row = {
+            "id": "utt-barrel",
+            "role": "player",
+            "who": "pc",
+            "text": text,
+            "ts": now(),
+        }
+        self.camp.utterances.append(row)
+        sync_quorum(self.camp)
+        grounds = [
+            e for e in self.camp.edges
+            if e.relation == "grounds" and e.dst == "the-dock#barrel"
+        ]
+        self.assertTrue(grounds, "expected grounds → the-dock#barrel")
+        # Still no knows invented from speech alone beyond prior perception.
+        self.assertFalse(
+            any(
+                e.relation == "knows" and e.dst == "harbour-chart"
+                for e in self.camp.edges
+            ),
+        )
+
+    def test_resume_loads_utterances_with_campaign(self):
+        text = ground_utterance(self.camp, "The iron die comes up blank.")
+        self.camp.utterances.append({
+            "id": "utt-resume-1",
+            "role": "player",
+            "who": "pc",
+            "text": text,
+            "ts": now(),
+        })
+        sync_quorum(self.camp)
+        self.store.save(self.camp)
+
+        loaded = self.store.load_campaign(self.camp.id)
+        self.assertTrue(
+            any("iron die" in (u.get("text") or "") for u in loaded.utterances),
+            loaded.utterances,
+        )
+        sync_quorum(loaded)
+        said = [e for e in loaded.edges if e.relation == "said" and e.src == "pc"]
+        self.assertTrue(said)
+        utts = [e for e in loaded.entities.values() if e.kind == "utterance"]
+        self.assertTrue(utts)
+
+
+@unittest.skipUnless(mnestic_available(), "mnestic not installed")
+class TestSpeechGroundingMnestic(BaseTest):
+    def test_grounded_utterance_round_trip_in_mirror(self):
+        scenario = load_scenario(QUORUM)
+        store = StateStore(":memory:")
+        camp = scenario.build_campaign("q-speech-mz")
+        eng = Engine(camp, store=store, roller=FakeRoller([6]), persist=True)
+        text = ground_utterance(camp, "Composer: Seal the Frame.")
+        row = {
+            "id": new_id("utt"),
+            "role": "player",
+            "who": "pc",
+            "text": text[:2000],
+            "ts": now(),
+        }
+        camp.utterances.append(row)
+        sync_quorum(camp)
+        store.save(camp)
+        texts = store.mirror.utterance_texts(camp.id)
+        self.assertTrue(any("Seal the Frame" in t for t in texts), texts)
+        loaded = store.load_campaign(camp.id)
+        self.assertTrue(
+            any("Seal the Frame" in (u.get("text") or "") for u in loaded.utterances),
+        )
+        # Engine path still independent of speech memory.
+        eng.quorum_move("pc", "propose", text="After speech", cites=["seed-carrier"])
+        self.assertTrue(store.mirror.event_ids(camp.id, type="quorum_move"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -91,7 +91,7 @@ class TestQuorumGraphProjection(unittest.TestCase):
         self.assertTrue(utts)
         said = [e for e in camp.edges if e.relation == "said" and e.src == "pc"]
         self.assertTrue(said)
-        # P0 ground_utterance is a passthrough hook for P2 ceilings.
+        # Allowed protocol jargon (no unreached object names) survives grounding.
         self.assertEqual(
             ground_utterance(camp, "I Seal the Frame"),
             "I Seal the Frame",

@@ -123,7 +123,7 @@ _QUORUM_NODE_KINDS = (
 )
 _QUORUM_EDGE_RELS = (
     "cites", "on_frame", "sealed", "ledger_of", "frame_of", "pulse_of",
-    "in_pulse", "acted", "targets", "said",
+    "in_pulse", "acted", "targets", "said", "grounds",
 )
 # Engine event types projected as rich graph event nodes (P0: Quorum play).
 _PLAY_EVENT_TYPES = frozenset({"quorum_move"})
@@ -170,11 +170,12 @@ def _quorum_move_targets(payload: dict) -> list[str]:
 
 
 def sync_quorum(campaign) -> None:
-    """Materialize Quorum Frame / Ledger / seals / play events / speech stubs.
+    """Materialize Quorum Frame / Ledger / seals / play events / utterances.
 
     SQLite ``__quorum__`` data remains authoritative; this projection lets the
-    Mnestic mirror and evidence walks see warrants, cites, seals, and
-    ``quorum_move`` event nodes (P0 graph spine — docs/design-graph-memory.md).
+    Mnestic mirror and evidence walks see warrants, cites, seals,
+    ``quorum_move`` event nodes, and speech ``said`` / ``grounds`` edges
+    (graph spine — docs/design-graph-memory.md).
     """
     meta = campaign.entities.get("__quorum__")
     # Drop prior projection nodes (keep __quorum__ itself).
@@ -324,8 +325,44 @@ def _sync_play_events(campaign) -> None:
             _link(campaign, nid, tid, "targets")
 
 
+def _utterance_grounds(campaign, text: str) -> list[str]:
+    """Reached object/feature ids clearly named in ``text`` (skip ambiguous).
+
+    Only multi-token or hyphenated names count — single ordinary words are too
+    easy to collide. Speech alone never invents protocol facts; this only
+    records post-grounding evidence links.
+    """
+    if not text or not str(text).strip():
+        return []
+    allowed: set[str] = set()
+    for knower in speakers(campaign):
+        allowed |= evidence(campaign, knower)
+    corpus = str(text).lower()
+    hits: list[str] = []
+    for ent in campaign.entities.values():
+        if ent.id not in allowed or ent.kind not in ("object", "feature"):
+            continue
+        candidates: list[str] = []
+        name = str(ent.name or "").strip()
+        if name and (" " in name or "-" in name):
+            candidates.append(name)
+        ident = (
+            str(ent.data.get("local_id") or "")
+            if ent.kind == "feature"
+            else str(ent.id)
+        )
+        if ident and ("-" in ident or " " in ident):
+            candidates.append(ident)
+        for raw in candidates:
+            pat = _phrase(raw)
+            if pat is not None and pat.search(corpus):
+                hits.append(ent.id)
+                break
+    return hits
+
+
 def _sync_utterances(campaign, pulse_id: str | None) -> None:
-    """Project speech rows as utterance nodes + ``said`` edges (P0 stub)."""
+    """Project speech rows as utterance nodes + ``said`` / optional ``grounds``."""
     for u in list(getattr(campaign, "utterances", None) or []):
         if not isinstance(u, dict):
             continue
@@ -351,17 +388,18 @@ def _sync_utterances(campaign, pulse_id: str | None) -> None:
             _link(campaign, who, nid, "said")
         if pulse_id:
             _link(campaign, nid, pulse_id, "in_pulse")
+        for target in _utterance_grounds(campaign, text):
+            _link(campaign, nid, target, "grounds")
 
 
 def ground_utterance(campaign, text: str, mirror=None) -> str:
-    """P0 speech-grounding hook. Full ``ground_text`` ceilings land in P2.
+    """Apply reachability ceilings before speech enters shared memory.
 
-    Call sites should use this before accepting commit speech into shared
-    memory so P2 can swap in reachability filtering without new wiring.
-    Today this is a passthrough (optionally still safe to call with mirror).
+    Same gate as GM narration: union ``evidence`` over ``speakers``, drop
+    sentences that name unreached object/feature phrases or unread page bodies.
+    Does not invent Ledger/Frame facts or ``knows`` edges — only filters text.
     """
-    _ = (campaign, mirror)  # stable signature for P2
-    return text or ""
+    return ground_text(campaign, text, mirror=mirror)
 
 
 def evidence(campaign, knower: str, mirror=None) -> set[str]:

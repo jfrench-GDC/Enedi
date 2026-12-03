@@ -73,7 +73,13 @@ from .portraits import (
     resolve_portrait,
     store_portrait,
 )
-from .systems import delete_profile, profile_for, rulesets_payload, save_profile
+from .systems import (
+    apply_ruleset_ops,
+    delete_profile,
+    profile_for,
+    rulesets_payload,
+    save_profile,
+)
 from .theater import as_gate_alias, from_incoming, theater_from_result
 from .voice import MAX_AUDIO_BYTES, get_transcriber
 
@@ -2370,7 +2376,7 @@ class App:
         text = str((entry or {}).get("text") or "").strip()
         if not text:
             return
-        # P0 stub: stable call site for P2 speech ceilings (passthrough today).
+        # Reachability ceiling before speech lands in shared memory (P2).
         text = ground_utterance(self.engine.campaign, text)
         if not text:
             return
@@ -3228,7 +3234,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     _GM_MUTATIONS = (
                         "/api/scenario", "/api/scenario/assist",
                         "/api/launch", "/api/reset",
-                        "/api/ruleset", "/api/ruleset/delete",
+                        "/api/ruleset", "/api/ruleset/assist", "/api/ruleset/delete",
                         "/api/ruleset/check", "/api/ruleset/preview",
                     )
                     # Player mutations need a claimed seat when the table is multi-seat.
@@ -3596,9 +3602,18 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         return
                     if path in ("/api/ruleset/check", "/api/ruleset/preview"):
                         try:
-                            result = (kernels.validate(body.get("kernels")) if path.endswith("/check")
-                                      else kernels.preview(body.get("kernels"), body.get("action"),
-                                                           body.get("face", 1)))
+                            if path.endswith("/check"):
+                                result = kernels.validate(body.get("kernels"))
+                            else:
+                                face = body.get("face", 1)
+                                if type(face) is not int:
+                                    raise ValueError("face: expected an integer")
+                                result = kernels.preview(
+                                    body.get("kernels"), body.get("action"), face,
+                                    balances=body.get("balances"),
+                                    hands=body.get("hands"),
+                                    tracks=body.get("tracks"),
+                                )
                         except ValueError as exc:
                             self._json(400, {"error": str(exc)})
                         else:
@@ -3620,6 +3635,28 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": str(exc)})
                         else:
                             self._json(200, {"ok": True, "profile": profile})
+                        return
+                    if path == "/api/ruleset/assist":
+                        # Propose → validate → optional commit; same save_profile as Save.
+                        ops = body.get("ops")
+                        commit = bool(body.get("commit"))
+                        ruleset_id = str(
+                            body.get("id") or body.get("ruleset") or ""
+                        ).strip().lower()
+                        try:
+                            result = apply_ruleset_ops(
+                                ops,
+                                ruleset_id=ruleset_id or None,
+                                profile=body.get("profile") if isinstance(body.get("profile"), dict) else None,
+                                commit=commit,
+                            )
+                        except (OSError, ValueError, RuntimeError) as e:
+                            self._json(400, {"error": str(e)})
+                            return
+                        if commit and not result.get("ok"):
+                            self._json(400, result)
+                            return
+                        self._json(200, result)
                         return
                     self._json(404, {"error": "not found"})
                 except Exception as e:  # a bug, not a rejected action

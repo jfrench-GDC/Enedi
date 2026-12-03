@@ -328,8 +328,13 @@ def cost_block(action, balance, hand):
     return ""
 
 
-def preview(value, action_id, face=1):
-    """Run an unsaved draft against fixed sample actors without a state store."""
+def preview(value, action_id, face=1, *, balances=None, hands=None, tracks=None):
+    """Run an unsaved draft against fixed sample actors without a state store.
+
+    Optional ``balances`` / ``hands`` / ``tracks`` replace the sample actor
+    slices so the Rules editor can dry-run affordability without a live desk.
+    Face is a fixed die result (no campaign roller).
+    """
     spec = validate(value)
     if spec["host"] != HOST:
         raise ValueError("This host requires a campaign to play protocol moves")
@@ -342,8 +347,21 @@ def preview(value, action_id, face=1):
                     for actor in ("player", "sample_target")}
     state = {key: {actor: data[field] for actor, data in participants.items()}
              for key, field in STATE_FIELDS.items() if field in participants["player"]}
-    before = {"before": state["balances"]}
-    before.update({f"before_{key}": state[key] for key in ("tracks", "hands") if key in state})
+    if balances is not None:
+        if not isinstance(balances, dict):
+            raise ValueError("balances: expected an actor map")
+        state["balances"] = deepcopy(balances)
+    if "tracks" in state and tracks is not None:
+        if not isinstance(tracks, dict):
+            raise ValueError("tracks: expected an actor map")
+        state["tracks"] = deepcopy(tracks)
+    if "hands" in state and hands is not None:
+        if not isinstance(hands, dict):
+            raise ValueError("hands: expected an actor map")
+        state["hands"] = deepcopy(hands)
+    before = {"before": deepcopy(state["balances"])}
+    before.update({f"before_{key}": deepcopy(state[key])
+                   for key in ("tracks", "hands") if key in state})
     target = "player" if action["target"] == "self" else "sample_target"
     return {**before, **resolve(spec, action_id, "player", target, roll_die=lambda _: face, **state)}
 

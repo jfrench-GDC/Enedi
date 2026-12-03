@@ -12,6 +12,7 @@ the rules editor are stored as JSON overlays and merged here on every read.
 """
 from __future__ import annotations
 
+import copy
 import fcntl
 import hashlib
 import json
@@ -20,6 +21,7 @@ import re
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from . import book as books
 from . import kernels
@@ -907,7 +909,11 @@ def _save_profile(posted: dict) -> dict:
     _check_revision(ruleset_id, posted.get("revision"))
     engine = ruleset_id in PROFILES
     saved = _read_overlay(ruleset_id) or {}
-    spec = posted.get("kernels", saved.get("kernels"))
+    # Explicit null clears a declarative kernels block; omit keeps the saved one.
+    if "kernels" in posted:
+        spec = posted["kernels"]
+    else:
+        spec = saved.get("kernels")
     if spec is not None:
         if engine:
             raise ValueError("Built-in rulesets cannot replace their engine")
@@ -1027,3 +1033,319 @@ def _save_profile(posted: dict) -> dict:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
     return profile_for(ruleset_id, book=True)
+
+
+# -- AI rules assist (Phase B): propose → validate → optional save_profile ----
+
+# Scalars / maps assist may ``set``; book rows use entry ops; numbers use set_rules.
+ASSIST_SET_PATHS = frozenset({
+    "voice", "labels", "notes", "name", "attributes", "wait",
+})
+
+
+def _copy_book(book: Any) -> dict:
+    if not isinstance(book, dict):
+        return {chapter: [] for chapter in books.CHAPTER_IDS}
+    out: dict[str, list] = {}
+    for chapter in books.CHAPTER_IDS:
+        rows = book.get(chapter) if isinstance(book.get(chapter), list) else []
+        out[chapter] = [copy.deepcopy(row) for row in rows if isinstance(row, dict)]
+    return out
+
+
+def _find_entry(book: dict, entry_id: str, chapter: str | None = None) -> tuple[str, int, dict] | None:
+    chapters = (chapter,) if chapter else books.CHAPTER_IDS
+    for ch in chapters:
+        rows = book.get(ch) or []
+        for i, row in enumerate(rows):
+            if isinstance(row, dict) and row.get("id") == entry_id:
+                return ch, i, row
+    return None
+
+
+def _entry_is_fixed(entry: dict) -> bool:
+    """Locked or engine-run entries stay reference-only for assist."""
+    return bool(entry.get("locked") or entry.get("runs"))
+
+
+def _ref_only(entry: dict) -> bool:
+    """``{"ref": id}`` (optionally with matching id) — no content rewrite."""
+    if not isinstance(entry, dict) or "ref" not in entry:
+        return False
+    ref = str(entry.get("ref") or "").strip()
+    if not ref:
+        return False
+    # Allow only ref (+ optional id echo); anything else is a content mutation.
+    keys = {k for k in entry if k not in ("ref", "id")}
+    if keys:
+        return False
+    eid = entry.get("id")
+    if eid is not None and str(eid).strip() and str(eid).strip() != ref:
+        return False
+    return True
+
+
+def _strip_assist_entry(entry: dict) -> dict:
+    """Custom entries never claim locked/runs/engine; compose re-derives flags."""
+    cleaned = {k: v for k, v in entry.items() if k not in ("locked", "runs", "engine", "ref")}
+    return cleaned
+
+
+def _materialize_ruleset_ops(current: dict, ops: list) -> tuple[dict, list[str]]:
+    """Apply assist ops onto a profile copy; return (candidate, op_issues)."""
+    if not isinstance(ops, list):
+        return copy.deepcopy(current), ["ops must be a list"]
+    candidate = copy.deepcopy(current)
+    candidate["book"] = _copy_book(current.get("book"))
+    issues: list[str] = []
+
+    for i, op in enumerate(ops):
+        label = f"op {i}"
+        if not isinstance(op, dict):
+            issues.append(f"{label}: must be a mapping")
+            continue
+        kind = str(op.get("op") or "").strip().lower()
+        if kind == "set":
+            path = str(op.get("path") or "").strip()
+            if path not in ASSIST_SET_PATHS:
+                issues.append(
+                    f"{label}: set path {path!r} is not allowed "
+                    f"(use upsert_entry/patch_entry/remove_entry for book rows, "
+                    f"or set_rules for numbers)"
+                )
+                continue
+            if "value" not in op:
+                issues.append(f"{label}: set requires value")
+                continue
+            value = op.get("value")
+            if path == "labels" and value is not None and not isinstance(value, dict):
+                issues.append(f"{label}: labels value must be a mapping")
+                continue
+            if path == "attributes" and value is not None and not isinstance(value, list):
+                issues.append(f"{label}: attributes value must be a list")
+                continue
+            if path == "wait" and value is not None and not isinstance(value, dict):
+                issues.append(f"{label}: wait value must be a mapping")
+                continue
+            candidate[path] = value
+        elif kind == "set_rules":
+            fields = op.get("fields")
+            if not isinstance(fields, dict):
+                issues.append(f"{label}: set_rules requires a mapping fields")
+                continue
+            rules = dict(candidate.get("rules") or {})
+            rules.update(fields)
+            candidate["rules"] = rules
+        elif kind in ("upsert_entry", "patch_entry", "remove_entry"):
+            chapter = str(op.get("chapter") or "").strip()
+            if chapter not in books.CHAPTER_IDS:
+                issues.append(f"{label}: chapter {chapter!r} is not allowed")
+                continue
+            rows = candidate["book"].setdefault(chapter, [])
+            if kind == "upsert_entry":
+                entry = op.get("entry")
+                if not isinstance(entry, dict):
+                    issues.append(f"{label}: upsert_entry requires a mapping entry")
+                    continue
+                if _ref_only(entry):
+                    ref = str(entry["ref"]).strip()
+                    found = _find_entry(candidate["book"], ref)
+                    if found is None:
+                        # Place a reference; compose expands fixed ids on save.
+                        rows.append({"ref": ref, "id": ref})
+                    elif found[0] != chapter:
+                        # Move the fixed entry's slot to the requested chapter.
+                        ch, idx, row = found
+                        candidate["book"][ch].pop(idx)
+                        rows.append(copy.deepcopy(row))
+                    # else already present — reference-only is a no-op
+                    continue
+                rid = str(entry.get("id") or "").strip()
+                if not rid:
+                    issues.append(f"{label}: upsert_entry requires entry.id")
+                    continue
+                found = _find_entry(candidate["book"], rid)
+                if found is not None and _entry_is_fixed(found[2]):
+                    issues.append(
+                        f"{label}: entry {rid!r} is locked/runs; "
+                        f"mutate only via {{\"ref\": {rid!r}}}"
+                    )
+                    continue
+                if entry.get("engine") is True:
+                    issues.append(
+                        f"{label}: cannot invent engine:true on a book entry"
+                    )
+                    continue
+                row = _strip_assist_entry(dict(entry))
+                row["id"] = rid
+                if found is not None:
+                    ch, idx, _ = found
+                    if ch == chapter:
+                        rows[idx] = row
+                    else:
+                        candidate["book"][ch].pop(idx)
+                        rows.append(row)
+                else:
+                    rows.append(row)
+            elif kind == "patch_entry":
+                rid = op.get("id")
+                if not rid or not isinstance(rid, str):
+                    issues.append(f"{label}: patch_entry requires a string id")
+                    continue
+                fields = op.get("fields")
+                if not isinstance(fields, dict):
+                    issues.append(f"{label}: patch_entry requires a mapping fields")
+                    continue
+                found = _find_entry(candidate["book"], rid, chapter)
+                if found is None:
+                    issues.append(f"{label}: no {chapter} entry with id {rid!r}")
+                    continue
+                ch, idx, existing = found
+                if _entry_is_fixed(existing):
+                    issues.append(
+                        f"{label}: entry {rid!r} is locked/runs; "
+                        f"mutate only via {{\"ref\": {rid!r}}}"
+                    )
+                    continue
+                if fields.get("engine") is True:
+                    issues.append(f"{label}: cannot invent engine:true")
+                    continue
+                row = dict(existing)
+                row.update(_strip_assist_entry(fields))
+                row["id"] = rid
+                candidate["book"][ch][idx] = row
+            else:  # remove_entry
+                rid = op.get("id")
+                if not rid or not isinstance(rid, str):
+                    issues.append(f"{label}: remove_entry requires a string id")
+                    continue
+                found = _find_entry(candidate["book"], rid, chapter)
+                if found is None:
+                    continue
+                ch, idx, existing = found
+                if _entry_is_fixed(existing):
+                    issues.append(
+                        f"{label}: entry {rid!r} is locked/runs and cannot be removed"
+                    )
+                    continue
+                candidate["book"][ch].pop(idx)
+        else:
+            issues.append(f"{label}: unknown op {kind!r}")
+
+    # Keep the derived engine flag from the loaded profile (never invent it).
+    candidate["engine"] = bool(current.get("engine"))
+    return candidate, issues
+
+
+def _validate_ruleset_candidate(candidate: dict) -> list[str]:
+    """Hard issues for a materialized profile (no write)."""
+    issues: list[str] = []
+    if candidate.get("engine") and str(candidate.get("id") or "") not in PROFILES:
+        issues.append("cannot invent engine:true for a custom ruleset id")
+    book = candidate.get("book")
+    if isinstance(book, dict):
+        try:
+            # Validate as the editor sees it (full entries), then as stored (refs).
+            verbs.check_book(book)
+            family = candidate.get("family") or books.family_for_sheet(candidate.get("sheet"))
+            sheet = candidate.get("sheet")
+            engine = str(candidate.get("id") or "") in PROFILES
+            composed = books.compose(family, sheet, engine, book)
+            verbs.check_book(books.to_store(composed))
+        except ValueError as exc:
+            issues.append(str(exc))
+    return issues
+
+
+def apply_ruleset_ops(
+    ops: list,
+    *,
+    ruleset_id: str | None = None,
+    profile: dict | None = None,
+    commit: bool = False,
+) -> dict[str, Any]:
+    """Propose ruleset patches: materialize → validate → optional ``save_profile``.
+
+    Never writes when ops are malformed, locked/runs content is mutated (except
+    ``{\"ref\": id}``), unknown effect/icon/clock verbs appear, or validation fails.
+    """
+    if profile is not None:
+        if not isinstance(profile, dict):
+            return {
+                "ok": False,
+                "issues": ["profile must be a mapping"],
+                "warnings": [],
+                "profile": {},
+            }
+        current = copy.deepcopy(profile)
+        if not current.get("book"):
+            rid = str(current.get("id") or ruleset_id or "").strip().lower()
+            if rid:
+                current = profile_for(rid, book=True)
+    else:
+        key = str(ruleset_id or "").strip().lower()
+        if not key:
+            return {
+                "ok": False,
+                "issues": ["apply_ruleset_ops needs a ruleset_id or profile"],
+                "warnings": [],
+                "profile": {},
+            }
+        if not _exists(key) and key not in PROFILES:
+            return {
+                "ok": False,
+                "issues": [f"no such ruleset {key!r}"],
+                "warnings": [],
+                "profile": {},
+            }
+        current = profile_for(key, book=True)
+
+    candidate, op_issues = _materialize_ruleset_ops(current, ops)
+    if op_issues:
+        return {
+            "ok": False,
+            "issues": op_issues,
+            "warnings": [],
+            "profile": candidate,
+        }
+
+    # Drop assist-only noise before validation / save.
+    candidate.pop("revision", None)
+    hard = _validate_ruleset_candidate(candidate)
+    if hard:
+        return {
+            "ok": False,
+            "issues": hard,
+            "warnings": [],
+            "profile": candidate,
+        }
+
+    if not commit:
+        return {
+            "ok": True,
+            "issues": [],
+            "warnings": [],
+            "profile": candidate,
+        }
+
+    posted = dict(candidate)
+    # Preserve optimistic concurrency when the loaded profile carried a revision.
+    if current.get("revision"):
+        posted["revision"] = current["revision"]
+    # Never let a client invent builtin engine membership.
+    posted.pop("engine", None)
+    try:
+        saved = save_profile(posted)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "issues": [str(exc)],
+            "warnings": [],
+            "profile": candidate,
+        }
+    return {
+        "ok": True,
+        "issues": [],
+        "warnings": [],
+        "profile": saved,
+    }
