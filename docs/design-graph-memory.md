@@ -3,7 +3,7 @@
 **Status:** design + tech plan (prototype in progress)  
 **Scope:** durable graph memory for world, rules/procedures, scenario content, play events, and speech — queried for AI GM evidence packs without replacing the engine store.  
 **Code today:** `prototype/dmcore/mnestic_store.py`, `prototype/dmcore/graph.py`, `prototype/dmcore/state.py` (dual-write on save), `prototype/tests/test_mnestic_parity.py`  
-**Related:** [concept.md § graph-first](concept.md#game-state-and-memory-graph-first-approach), [decision-log D-002b](decision-log.md), [open-questions O-012](open-questions.md)
+**Related:** [concept.md § graph-first](concept.md#game-state-and-memory-graph-first-approach), [decision-log D-002b](decision-log.md), [open-questions O-012](open-questions.md), [mnestic-licence.md](mnestic-licence.md) (eng note; not legal clearance)
 
 ---
 
@@ -92,9 +92,9 @@ Minimum: `campaign_id`, `source` (`scenario` \| `engine` \| `speech` \| `gm`), `
 
 ## 3. What Mnestic already stores vs gaps
 
-### Already mirrored (`MnesticMirror.replace_campaign`)
+### Already mirrored (`MnesticMirror.sync_campaign` / `replace_campaign`)
 
-On every SQLite save (`StateStore._mirror`):
+On every SQLite save (`StateStore._mirror` → `sync_campaign`):
 
 | Relation | Content |
 | --- | --- |
@@ -118,10 +118,10 @@ Fallback: Python walk in `graph.py` when mirror is missing/failed. GM prompts us
 2. **No speech / utterance layer** — commit transcripts and ambient-derived signals are not nodes; no `said` / `grounds` edges.
 3. **Quorum state not decomposed** — `__quorum__` is one entity; Frame warrants, Ledger entries, seals, challenges, pulses are JSON fields, not traversable protocol nodes (see §4).
 4. **Rules/procedures not mirrored as ontology** — ruleset family and move ids are not first-class nodes for “what procedure fired.”
-5. **Replace-all sync only** — `replace_campaign` wipes and rewrites; no incremental dual-write, no bitemporal history of belief change.
+5. **No bitemporal history** — desktop incremental sync puts/updates current rows and deletes removed ids (`sync_campaign`); `replace_campaign` remains fallback for first sync / force / failure. Belief change over time is still not versioned.
 6. **Provenance thin** — entity `data` JSON is opaque; retrieval cannot yet cite derivation paths beyond “in evidence set.”
 7. **PC scene / inventory extras** — Python `evidence` also unions scene features, revealed, known_places, inventory when walking without mirror; Datalog path approximates via loc/threat/`knows`/`holds` after `index_world` + `sync_perception`. Parity tests guard this; any new perception channel must update both walks.
-8. **O-012 unfinished** — mobile bindings, background resume, upgrades/backups, licence review, store cutover still open.
+8. **O-012 unfinished** — mobile bindings, background resume, and **legal** licence/cutover review still open (eng licence note + desktop incremental sync landed; see [mnestic-licence.md](mnestic-licence.md)).
 
 ---
 
@@ -215,8 +215,8 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 - Incremental puts instead of full wipe; optional bitemporal fields.  
 - Provenance on pack lines (event/utterance/scenario ids).  
 - Mobile binding, background resume; licence pass. Cutover decision only after green.  
-- **Desktop landed:** kill/reopen + pack provenance (`test_pack_provenance`); file-level backup/restore + `SCHEMA_VERSION` / `user_version` (`test_campaign_backup`). Still open: mobile, licence, cutover, incremental sync.  
-- **Tests:** kill/reopen host mid-session → SQLite + mirror agree; backup restore; pack provenance ids stable across reopen.
+- **Desktop landed:** kill/reopen + pack provenance (`test_pack_provenance`); file-level backup/restore + `SCHEMA_VERSION` / `user_version` (`test_campaign_backup`); incremental dual-write (`sync_campaign`, `test_mnestic_incremental`); eng licence note ([mnestic-licence.md](mnestic-licence.md)). Still open: mobile, legal review, cutover.  
+- **Tests:** kill/reopen host mid-session → SQLite + mirror agree; backup restore; pack provenance ids stable across reopen; propose→save→propose keeps prior warrants without wipe.
 
 ---
 
@@ -230,6 +230,7 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 | [decision-log.md D-010 / D-011](decision-log.md) | Commit speech + opt-in ambient signals |
 | [decision-log.md D-024](decision-log.md) | Quorum protocol family (Frame / Ledger / seals / pulses) |
 | [open-questions.md O-012](open-questions.md) | Mnestic mobile, resume, upgrades, licence, cutover |
+| [mnestic-licence.md](mnestic-licence.md) | Eng MPL-2.0 / dependency inventory (not legal clearance) |
 | [open-questions.md O-011](open-questions.md) | Attribution / read-aloud (commit button posture) |
 
 ---
@@ -242,4 +243,5 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 - Dual-write hook: `prototype/dmcore/state.py` (`StateStore._mirror`)  
 - Quorum SoT: `prototype/dmcore/engine.py` (`_quorum_state`, `quorum_move`)  
 - Parity tests: `prototype/tests/test_mnestic_parity.py`  
+- Incremental sync tests: `prototype/tests/test_mnestic_incremental.py`  
 - Ontology guard: `prototype/tests/test_ontology.py`

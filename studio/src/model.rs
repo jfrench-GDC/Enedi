@@ -3909,6 +3909,26 @@ impl Studio {
 
     pub fn toggle_board_filter_locked(&mut self) {
         self.board_filter_locked = !self.board_filter_locked;
+        // Remapped cards change the layout; drop an in-flight wire and refit.
+        self.board_cancel_connect();
+        self.graph_fit_for.clear();
+        if self.board_filter_locked {
+            let any_lock = self.open_scenario().is_some_and(|scene| {
+                scene
+                    .places
+                    .iter()
+                    .any(|place| place.doors.iter().any(|door| door.locked))
+            });
+            self.status = if any_lock {
+                "Showing places with locked exits.".into()
+            } else {
+                "Locked exits only — none on this board.".into()
+            };
+        } else if self.status.starts_with("Locked exits only")
+            || self.status.starts_with("Showing places with locked")
+        {
+            self.status.clear();
+        }
     }
 
     pub fn graph_edge_locked(&self) -> bool {

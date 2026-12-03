@@ -3,6 +3,12 @@
 Scenario ``party`` members (entities with ``kind == "pc"``) are seats. Players
 join via a shared join token (QR), then claim an open seat. The claim cookie
 binds that browser to the seat until the GM releases it or the campaign resets.
+
+``reclaim_id`` (the ``dm_claim`` cookie value) lets the *same* browser refresh
+or reconnect without losing the seat. It is not a short-lived OTP: anyone who
+steals that cookie can hold the seat until the host releases it. Prefer rotating
+the guest invite token (and releasing seats) if an invite leaked; a future
+short-lived claim code would trade UX friction for tighter reclaim windows.
 """
 from __future__ import annotations
 

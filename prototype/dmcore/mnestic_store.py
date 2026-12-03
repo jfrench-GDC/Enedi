@@ -3,12 +3,16 @@
 Stores entities, edges, facts, and denormalized location / knowledge lines so
 Datalog evidence packs and NPC speech ceilings can be queried without reading
 the Python walk. Import failure is soft: callers get a no-op mirror.
+
+Routine saves prefer ``sync_campaign`` (incremental put + delete of removed
+keys). ``replace_campaign`` remains the wipe/rewrite fallback for first sync,
+force, or corrupt mirrors.
 """
 from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .state import Campaign
@@ -116,6 +120,10 @@ class MnesticMirror:
     def __init__(self, db) -> None:
         self.db = db
         self.ok = db is not None
+        # "noop" | "replace" | "incremental" — last sync_campaign / replace outcome.
+        self.last_sync_mode = "noop"
+        self.replace_count = 0
+        self.incremental_count = 0
         if self.ok:
             self._ensure_schema()
 
@@ -159,6 +167,33 @@ class MnesticMirror:
                 except Exception:
                     log.warning("mnestic schema step failed: %s", exc)
 
+    def sync_campaign(self, campaign: "Campaign", *, force: bool = False) -> str:
+        """Dual-write ``campaign`` into the mirror; prefer incremental when possible.
+
+        Returns the mode used: ``noop``, ``replace``, or ``incremental``. Soft
+        no-op when Mnestic is missing. Falls back to ``replace_campaign`` on
+        first sync, ``force=True``, or incremental failure (treat as corrupt).
+        """
+        if not self.ok or campaign is None:
+            self.last_sync_mode = "noop"
+            return "noop"
+        first = not self._has_campaign(campaign.id)
+        if force or first:
+            self.replace_campaign(campaign)
+            return self.last_sync_mode
+        try:
+            self._sync_incremental(campaign)
+            self.last_sync_mode = "incremental"
+            self.incremental_count += 1
+            return "incremental"
+        except Exception as exc:
+            log.warning(
+                "mnestic incremental sync failed for %s (%s); falling back to replace",
+                campaign.id, exc,
+            )
+            self.replace_campaign(campaign)
+            return self.last_sync_mode
+
     def replace_campaign(self, campaign: "Campaign") -> None:
         """Replace all mirrored rows for this campaign from the live Campaign.
 
@@ -166,125 +201,205 @@ class MnesticMirror:
         intact rather than mixing stale rows with a partial rewrite.
         """
         if not self.ok or campaign is None:
+            self.last_sync_mode = "noop"
             return
         cid = campaign.id
         if not self._wipe(cid):
             log.warning("mnestic wipe incomplete for %s; leaving prior mirror", cid)
+            self.last_sync_mode = "noop"
             return
-        loc = str(campaign.current_location or "")
+        rows = _campaign_mirror_rows(campaign)
+        self._put_mirror_rows(rows)
+        self.last_sync_mode = "replace"
+        self.replace_count += 1
+
+    def _sync_incremental(self, campaign: "Campaign") -> None:
+        """Put current rows and delete mirror keys no longer present in SQLite SoT."""
+        rows = _campaign_mirror_rows(campaign)
+        cid = campaign.id
+        # Desired key sets (without campaign prefix — campaign is always cid).
+        want_entities = {r[1] for r in rows["entity"]}
+        want_features = {r[1] for r in rows["feature"]}
+        want_knowledge = {(r[1], r[2]) for r in rows["knowledge"]}
+        want_edges = {(r[1], r[2], r[3]) for r in rows["edge"]}
+        want_facts = {r[1] for r in rows["fact"]}
+        want_known = {(r[1], r[2]) for r in rows["fact_known"]}
+        want_events = {r[1] for r in rows["event"] if r[1]}
+        want_utts = {r[1] for r in rows["utterance"] if r[1]}
+
+        have_entities = self._key_set(cid, "dm_entity", "id")
+        have_features = self._key_set(cid, "dm_feature", "id")
+        have_knowledge = self._key_pairs(cid, "dm_knowledge", "npc", "ord")
+        have_edges = self._edge_keys(cid)
+        have_facts = self._key_set(cid, "dm_fact", "id")
+        have_known = self._key_pairs(cid, "dm_fact_known", "fact", "who")
+        have_events = self._key_set(cid, "dm_event", "id")
+        have_utts = self._key_set(cid, "dm_utterance", "id")
+
+        self._put_mirror_rows(rows)
+
+        gone_entities = have_entities - want_entities
+        if gone_entities:
+            self._rm_rows(
+                "dm_entity", "campaign, id", "campaign, id",
+                [[cid, i] for i in gone_entities],
+            )
+        gone_features = have_features - want_features
+        if gone_features:
+            self._rm_rows(
+                "dm_feature", "campaign, id", "campaign, id",
+                [[cid, i] for i in gone_features],
+            )
+        gone_knowledge = have_knowledge - want_knowledge
+        if gone_knowledge:
+            self._rm_rows(
+                "dm_knowledge", "campaign, npc, ord", "campaign, npc, ord",
+                [[cid, npc, ord_] for npc, ord_ in gone_knowledge],
+            )
+        gone_edges = have_edges - want_edges
+        if gone_edges:
+            self._rm_rows(
+                "dm_edge", "campaign, src, dst, relation",
+                "campaign, src, dst, relation",
+                [[cid, src, dst, rel] for src, dst, rel in gone_edges],
+            )
+        gone_facts = have_facts - want_facts
+        if gone_facts:
+            self._rm_rows(
+                "dm_fact", "campaign, id", "campaign, id",
+                [[cid, i] for i in gone_facts],
+            )
+        gone_known = have_known - want_known
+        if gone_known:
+            self._rm_rows(
+                "dm_fact_known", "campaign, fact, who", "campaign, fact, who",
+                [[cid, fact, who] for fact, who in gone_known],
+            )
+        gone_events = have_events - want_events
+        if gone_events:
+            self._rm_rows(
+                "dm_event", "campaign, id", "campaign, id",
+                [[cid, i] for i in gone_events],
+            )
+        gone_utts = have_utts - want_utts
+        if gone_utts:
+            self._rm_rows(
+                "dm_utterance", "campaign, id", "campaign, id",
+                [[cid, i] for i in gone_utts],
+            )
+
+    def _has_campaign(self, campaign_id: str) -> bool:
+        try:
+            out = self._run(
+                """?[loc] := *dm_meta{campaign: $cid, current_location: loc}""",
+                {"cid": campaign_id},
+            )
+            return bool(out.get("rows"))
+        except Exception:
+            return False
+
+    def _key_set(self, campaign_id: str, relation: str, col: str) -> set[str]:
+        out = self._run(
+            f"?[{col}] := *{relation}{{campaign: $cid, {col}}}",
+            {"cid": campaign_id},
+        )
+        return {str(r[0]) for r in (out.get("rows") or []) if r and r[0]}
+
+    def _key_pairs(
+        self, campaign_id: str, relation: str, a: str, b: str,
+    ) -> set[tuple[Any, Any]]:
+        out = self._run(
+            f"?[{a}, {b}] := *{relation}{{campaign: $cid, {a}, {b}}}",
+            {"cid": campaign_id},
+        )
+        pairs: set[tuple[Any, Any]] = set()
+        for r in out.get("rows") or []:
+            if not r or len(r) < 2:
+                continue
+            left, right = r[0], r[1]
+            if a == "ord" or b == "ord":
+                # ord is Int in schema; normalise for set compare with Python ints.
+                if b == "ord":
+                    right = int(right)
+                if a == "ord":
+                    left = int(left)
+            pairs.add((str(left) if a != "ord" else left,
+                       str(right) if b != "ord" else right))
+        return pairs
+
+    def _edge_keys(self, campaign_id: str) -> set[tuple[str, str, str]]:
+        out = self._run(
+            """?[src, dst, relation] := *dm_edge{campaign: $cid, src, dst, relation}""",
+            {"cid": campaign_id},
+        )
+        return {
+            (str(r[0]), str(r[1]), str(r[2]))
+            for r in (out.get("rows") or [])
+            if r and len(r) >= 3
+        }
+
+    def _put_mirror_rows(self, rows: dict[str, list]) -> None:
+        cid, loc = rows["meta"]
         self._run(
             """?[campaign, current_location] <- [[$cid, $loc]]
                :put dm_meta {campaign => current_location}""",
             {"cid": cid, "loc": loc},
         )
-        entity_rows = []
-        feature_rows = []
-        knowledge_rows = []
-        for e in campaign.entities.values():
-            eloc = loc if e.kind == "pc" else str((e.data or {}).get("location") or "")
-            threat = False
-            if e.kind == "pc":
-                scene = ((e.data or {}).get("scenes") or {}).get(loc) or {}
-                threat = bool(scene.get("threat"))
-            entity_rows.append([
-                cid, e.id, e.kind, e.name or "", eloc, threat, bool(e.alive()),
-                json.dumps(e.data or {}, ensure_ascii=False),
-            ])
-            if e.kind == "feature":
-                feature_rows.append([cid, e.id, bool((e.data or {}).get("hidden"))])
-            know = (e.data or {}).get("knowledge") or []
-            if e.kind == "npc" and isinstance(know, list):
-                for i, line in enumerate(know):
-                    text = str(line or "").strip()
-                    if text:
-                        knowledge_rows.append([cid, e.id, i, text])
-        if entity_rows:
+        if rows["entity"]:
             self._put_rows(
                 "dm_entity",
                 "campaign, id, kind, name, loc, threat, alive, data",
                 "campaign, id => kind, name, loc, threat, alive, data",
-                entity_rows,
+                rows["entity"],
             )
-        if feature_rows:
+        if rows["feature"]:
             self._put_rows(
                 "dm_feature",
                 "campaign, id, hidden",
                 "campaign, id => hidden",
-                feature_rows,
+                rows["feature"],
             )
-        if knowledge_rows:
+        if rows["knowledge"]:
             self._put_rows(
                 "dm_knowledge",
                 "campaign, npc, ord, text",
                 "campaign, npc, ord => text",
-                knowledge_rows,
+                rows["knowledge"],
             )
-        edge_rows = [
-            [cid, e.src, e.dst, e.relation, json.dumps(e.data or {}, ensure_ascii=False)]
-            for e in (campaign.edges or [])
-        ]
-        if edge_rows:
+        if rows["edge"]:
             self._put_rows(
                 "dm_edge",
                 "campaign, src, dst, relation, data",
                 "campaign, src, dst, relation => data",
-                edge_rows,
+                rows["edge"],
             )
-        fact_rows = []
-        known_rows = []
-        for f in (campaign.facts or []):
-            fact_rows.append([cid, f.id, f.kind or "", f.text or ""])
-            for who in (f.known_by or []):
-                known_rows.append([cid, f.id, str(who)])
-        if fact_rows:
+        if rows["fact"]:
             self._put_rows(
                 "dm_fact",
                 "campaign, id, kind, text",
                 "campaign, id => kind, text",
-                fact_rows,
+                rows["fact"],
             )
-        if known_rows:
+        if rows["fact_known"]:
             self._put_rows(
                 "dm_fact_known",
                 "campaign, fact, who",
                 "campaign, fact, who",
-                known_rows,
+                rows["fact_known"],
             )
-        # Mirror the full in-memory logs (SQLite is SoT; server already caps speech).
-        event_rows = []
-        for ev in (campaign.event_log or []):
-            event_rows.append([
-                cid,
-                str(getattr(ev, "id", "") or ""),
-                str(getattr(ev, "type", "") or ""),
-                str(getattr(ev, "ts", "") or ""),
-                json.dumps(getattr(ev, "payload", None) or {}, ensure_ascii=False),
-            ])
-        if event_rows:
+        if rows["event"]:
             self._put_rows(
                 "dm_event",
                 "campaign, id, type, ts, payload",
                 "campaign, id => type, ts, payload",
-                event_rows,
+                rows["event"],
             )
-        utt_rows = []
-        for u in list(getattr(campaign, "utterances", None) or []):
-            if not isinstance(u, dict):
-                continue
-            utt_rows.append([
-                cid,
-                str(u.get("id") or ""),
-                str(u.get("role") or ""),
-                str(u.get("who") or ""),
-                str(u.get("text") or "")[:2000],
-                str(u.get("ts") or ""),
-            ])
-        if utt_rows:
+        if rows["utterance"]:
             self._put_rows(
                 "dm_utterance",
                 "campaign, id, role, who, text, ts",
                 "campaign, id => role, who, text, ts",
-                utt_rows,
+                rows["utterance"],
             )
 
     def record_utterance(self, campaign_id: str, utterance: dict) -> None:
@@ -431,11 +546,21 @@ class MnesticMirror:
             return {str(r[0]) for r in (out.get("rows") or []) if r and r[0]}
         except Exception:
             return set()
+
     def _put_rows(self, relation: str, head: str, put_spec: str, rows: list) -> None:
         consts = ", ".join(
             "[" + ", ".join(self._lit(v) for v in row) + "]" for row in rows
         )
         script = f"?[{head}] <- [{consts}]\n:put {relation} {{{put_spec}}}"
+        self._run(script)
+
+    def _rm_rows(self, relation: str, head: str, keys: str, rows: list) -> None:
+        if not rows:
+            return
+        consts = ", ".join(
+            "[" + ", ".join(self._lit(v) for v in row) + "]" for row in rows
+        )
+        script = f"?[{head}] <- [{consts}]\n:rm {relation} {{{keys}}}"
         self._run(script)
 
     @staticmethod
@@ -535,3 +660,72 @@ reached[cid, who, item] := reached[cid, who, holder],
         except Exception as exc:
             log.warning("mnestic fact read failed: %s", exc)
         return lines
+
+
+def _campaign_mirror_rows(campaign: "Campaign") -> dict[str, list]:
+    """Build put-ready row lists from a live Campaign (SQLite SoT snapshot)."""
+    cid = campaign.id
+    loc = str(campaign.current_location or "")
+    entity_rows: list = []
+    feature_rows: list = []
+    knowledge_rows: list = []
+    for e in campaign.entities.values():
+        eloc = loc if e.kind == "pc" else str((e.data or {}).get("location") or "")
+        threat = False
+        if e.kind == "pc":
+            scene = ((e.data or {}).get("scenes") or {}).get(loc) or {}
+            threat = bool(scene.get("threat"))
+        entity_rows.append([
+            cid, e.id, e.kind, e.name or "", eloc, threat, bool(e.alive()),
+            json.dumps(e.data or {}, ensure_ascii=False),
+        ])
+        if e.kind == "feature":
+            feature_rows.append([cid, e.id, bool((e.data or {}).get("hidden"))])
+        know = (e.data or {}).get("knowledge") or []
+        if e.kind == "npc" and isinstance(know, list):
+            for i, line in enumerate(know):
+                text = str(line or "").strip()
+                if text:
+                    knowledge_rows.append([cid, e.id, i, text])
+    edge_rows = [
+        [cid, e.src, e.dst, e.relation, json.dumps(e.data or {}, ensure_ascii=False)]
+        for e in (campaign.edges or [])
+    ]
+    fact_rows: list = []
+    known_rows: list = []
+    for f in (campaign.facts or []):
+        fact_rows.append([cid, f.id, f.kind or "", f.text or ""])
+        for who in (f.known_by or []):
+            known_rows.append([cid, f.id, str(who)])
+    event_rows = []
+    for ev in (campaign.event_log or []):
+        event_rows.append([
+            cid,
+            str(getattr(ev, "id", "") or ""),
+            str(getattr(ev, "type", "") or ""),
+            str(getattr(ev, "ts", "") or ""),
+            json.dumps(getattr(ev, "payload", None) or {}, ensure_ascii=False),
+        ])
+    utt_rows = []
+    for u in list(getattr(campaign, "utterances", None) or []):
+        if not isinstance(u, dict):
+            continue
+        utt_rows.append([
+            cid,
+            str(u.get("id") or ""),
+            str(u.get("role") or ""),
+            str(u.get("who") or ""),
+            str(u.get("text") or "")[:2000],
+            str(u.get("ts") or ""),
+        ])
+    return {
+        "meta": [cid, loc],
+        "entity": entity_rows,
+        "feature": feature_rows,
+        "knowledge": knowledge_rows,
+        "edge": edge_rows,
+        "fact": fact_rows,
+        "fact_known": known_rows,
+        "event": event_rows,
+        "utterance": utt_rows,
+    }

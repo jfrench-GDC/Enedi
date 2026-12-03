@@ -111,7 +111,7 @@ Pin with existing suites (`test_mnestic_parity`, Quorum/engine tests, `test_book
 ### Post-P3 immediate slice
 
 1. **O-021 ontology freeze** — pin published graph node/edge/provenance kinds so packs stop thrashing.
-2. **O-012 desktop backup/upgrade drill** — backup → restore → SQLite + mirror agree (mobile/licence/cutover still open).
+2. **O-012 desktop backup/upgrade drill** — backup → restore → SQLite + mirror agree; incremental sync + eng licence note landed (mobile/legal review/cutover still open).
 3. **Desk U3 Frame/Ledger findability** — mid-pulse cues so seated players locate Frame (Play) and Ledger (Pack) without a coach.
 4. **Usability dry-runs** — one cold 3-seat Signal Accord on LAN; one U4 card-struggle editor pass.
 

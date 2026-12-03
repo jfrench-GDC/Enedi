@@ -580,7 +580,12 @@ class StateStore:
         if mirror is None:
             return
         try:
-            mirror.replace_campaign(c)
+            # Prefer incremental put/delete; replace on first sync / force / failure.
+            sync = getattr(mirror, "sync_campaign", None)
+            if callable(sync):
+                sync(c)
+            else:
+                mirror.replace_campaign(c)
         except Exception:
             # Mirror must never break engine saves.
             pass

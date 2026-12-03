@@ -27,6 +27,11 @@ APIs require a claimed seat when the party has more than one PC. A claimed seat
 always binds ``/api/act`` to that party id (client ``actor`` is ignored); only
 unseated host/GM tooling may name another actor.
 
+Role-scoped / WWW tables may also set a distinct ``guest_token`` (join QR). The
+host credential alone may open GM faces and call table mutations; the guest
+invite cannot. ``/api/state`` advertises a monotonic revision (``ETag`` /
+``X-State-Revision``) so remote clients can poll with ``If-None-Match``.
+
 NOTE: this supersedes the earlier "single-threaded HTTPServer ⇒ serialised, no
 locks" design. That model made every fast action *feel* as slow as a GM turn —
 the exact "floaty and disjointed" complaint the phone is meant to avoid.
@@ -443,6 +448,8 @@ class App:
         # The most recent item the player gained or lost this turn, surfaced as a
         # callout on the phone ("You found the Brass Key" / "You gave it to Knott").
         self.last_callout: dict | None = None
+        # Monotonic table revision for remote /api/state polling (ETag).
+        self.state_revision = 1
         self.transcriber = transcriber or get_transcriber()
         self.index_html = self._load_index()
         self.gm_html = self._load_gm()
@@ -580,6 +587,30 @@ class App:
         base = next((b for b in bases if "127.0.0.1" not in b), bases[0])
         return f"{base}/join?k={token}"
 
+    def bump_state_revision(self) -> int:
+        """Advance the table revision so remote pollers refetch /api/state."""
+        self.state_revision = int(self.state_revision or 0) + 1
+        return self.state_revision
+
+    def rotate_guest_invite(self) -> str:
+        """Issue a new guest join token; host token stays put.
+
+        Call when the invite leaked or when a WWW table started without a
+        guest credential. Existing guest cookies stop matching after rotate.
+        """
+        new = secrets.token_urlsafe(24)
+        while new == self.token:
+            new = secrets.token_urlsafe(24)
+        self.guest_token = new
+        self.bump_state_revision()
+        return new
+
+    def ensure_guest_invite(self) -> str:
+        """Return the guest join token, creating one if the table lacked it."""
+        if self.guest_token:
+            return self.guest_token
+        return self.rotate_guest_invite()
+
     def _party_pcs(self) -> list:
         return self.seats.party_entities(self.engine.campaign)
 
@@ -655,19 +686,26 @@ class App:
 
     def claim_seat(self, seat_id: str, *, reclaim_id: str | None = None,
                    label: str = "") -> tuple[bool, str | None, dict | None]:
+        seat = str(seat_id or "").strip()
+        existing = self.seats.claims.get(seat)
+        was_reclaim = bool(
+            existing is not None and reclaim_id
+            and secrets.compare_digest(existing.claim_id, reclaim_id))
         try:
             claim = self.seats.claim(
-                str(seat_id or "").strip(), self.engine.campaign,
-                label=label, reclaim_id=reclaim_id)
+                seat, self.engine.campaign, label=label, reclaim_id=reclaim_id)
         except KeyError:
             return False, "no such seat", None
         except PermissionError:
             return False, "seat taken", None
+        if not was_reclaim:
+            self.bump_state_revision()
         return True, None, {"seat": claim.seat_id, "claim_id": claim.claim_id, "name": claim.label}
 
     def release_seat(self, seat_id: str) -> tuple[bool, str | None]:
         if not self.seats.release(str(seat_id or "").strip()):
             return False, "seat was already open"
+        self.bump_state_revision()
         return True, None
 
     def _loop_url(self, name: str) -> str:
@@ -2459,6 +2497,7 @@ class App:
             for field in fields:
                 setattr(self, field, getattr(draft, field))
             self._transcript_written = (draft.engine.campaign.id, contents)
+            self.bump_state_revision()
             return result
         finally:
             self.turn_pending.clear()
@@ -2619,6 +2658,7 @@ class App:
         self.last_callout = None
         self.seats = SeatRegistry.for_store(self.store.path, cid)
         self._persist_transcript()
+        self.bump_state_revision()
         return self.state_payload()
 
     def library_payload(self, host: str) -> dict:
@@ -2791,6 +2831,24 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
 
         def _token_ok(self) -> bool:
             return self._auth_role() is not None
+
+        def _revision_headers(self, revision: int) -> dict[str, str]:
+            tag = f'"{int(revision)}"'
+            return {"ETag": tag, "X-State-Revision": str(int(revision))}
+
+        def _if_none_match(self, revision: int) -> bool:
+            """True when If-None-Match matches this table revision (skip body)."""
+            raw = (self.headers.get("If-None-Match") or "").strip()
+            if not raw or raw == "*":
+                return False
+            want = f'"{int(revision)}"'
+            for part in raw.split(","):
+                token = part.strip()
+                if token.startswith("W/"):
+                    token = token[2:].strip()
+                if token == want:
+                    return True
+            return False
 
         def _seat_claim(self, view: App = app) -> tuple[str | None, str | None]:
             jar = self._cookies()
@@ -3037,6 +3095,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(403, {"error": "unauthorized"})
                     return
                 with readable_state() as view:
+                    revision = int(getattr(app, "state_revision", 1) or 1)
+                    rev_headers = self._revision_headers(revision)
                     seat_id, _ = self._seat_claim(view)
                     cookies = []
                     host = self._is_gm(view)
@@ -3048,8 +3108,15 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                                 seat=solo.seat_id, claim_id=solo.claim_id,
                                 include_token=False)
                             seat_id = solo.seat_id
+                    # Skip 304 while a turn draft is live or when setting cookies —
+                    # content can move under the committed revision until commit ends.
+                    if (not app.turn_pending.is_set() and not cookies
+                            and self._if_none_match(revision)):
+                        self._send(304, b"", "application/json; charset=utf-8",
+                                   rev_headers)
+                        return
                     if not seat_id and (not host or (app.guest_token and not screen)):
-                        self._json(200, {
+                        lobby = {
                             "ok": True,
                             "seated": False,
                             "join": "/join",
@@ -3059,7 +3126,14 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             "campaign_id": view.engine.campaign.id,
                             "scenario": view.scenario.title,
                             "turn_pending": view is not app,
-                        })
+                            "state_revision": revision,
+                        }
+                        self._send(
+                            200,
+                            json.dumps(lobby, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8",
+                            rev_headers,
+                        )
                         return
                     if not seat_id and view is not app and not screen:
                         party = view._party_pcs()
@@ -3069,6 +3143,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     _request_ctx.gm = screen or seat_id is None
                     payload = view.state_payload()
                     payload["turn_pending"] = view is not app
+                    payload["state_revision"] = revision
                     # Only the host context (unseated + dm_gm / solo) sees every sheet.
                     if getattr(_request_ctx, "gm", False):
                         payload["party_sheets"] = [
@@ -3076,16 +3151,15 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         ]
                         payload["join_url"] = view.join_url(
                             self.headers.get("Host", ""))
-                    extra = {"Set-Cookie": cookies} if cookies else None
-                    if extra:
-                        self._send(
-                            200,
-                            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                            "application/json; charset=utf-8",
-                            extra,
-                        )
-                    else:
-                        self._json(200, payload)
+                    extra = dict(rev_headers)
+                    if cookies:
+                        extra["Set-Cookie"] = cookies
+                    self._send(
+                        200,
+                        json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8",
+                        extra,
+                    )
                 return
             if parsed.path == "/api/seats":
                 if not self._token_ok():
@@ -3246,6 +3320,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     _GM_MUTATIONS = (
                         "/api/scenario", "/api/scenario/assist",
                         "/api/launch", "/api/reset",
+                        "/api/invite/rotate",
                         "/api/ruleset", "/api/ruleset/assist", "/api/ruleset/delete",
                         "/api/ruleset/check", "/api/ruleset/preview",
                     )
@@ -3604,6 +3679,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     if path == "/api/reset":
                         self._json(200, app.reset())
                         return
+                    if path == "/api/invite/rotate":
+                        # Host-only: mint (or replace) the guest join credential.
+                        token = app.rotate_guest_invite()
+                        self._json(200, {
+                            "ok": True,
+                            "guest_token": token,
+                            "join_url": app.join_url(self.headers.get("Host", "")),
+                            "state_revision": app.state_revision,
+                        })
+                        return
                     if path == "/api/launch":
                         ok, err = app.launch(str(body.get("file") or ""),
                                              fresh=body.get("fresh") is not False)
@@ -3788,10 +3873,13 @@ def main(argv: list[str] | None = None) -> int:
     provider = build_provider("scripted" if args.manual else args.provider, model=args.model,
                               decider_model=args.decider, auto_local=True)
     try:
+        # WWW / role-scoped / human-GM tables get a distinct guest invite so the
+        # public join QR cannot open GM mutations. Solo LAN keeps a single token.
+        scoped = bool(args.role_scoped or args.manual or args.public_url)
         app = build_app(args.scenario, db=args.db, campaign_id=args.campaign,
                         provider=provider, seed=args.seed, reset=args.reset,
                         token=args.token, public_url=args.public_url, manual=args.manual,
-                        guest_token=secrets.token_urlsafe(24) if args.role_scoped or args.manual else None,
+                        guest_token=secrets.token_urlsafe(24) if scoped else None,
                         validate=True, force=args.force)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)

@@ -267,6 +267,11 @@ mod tests {
     #[test]
     fn archiving_a_scenario_hides_it_until_the_archived_shelf() {
         let mut rt = studio();
+        // Don't inherit the developer's on-disk archive index.
+        rt.state.hold.scenarios.clear();
+        rt.state.archived_view = false;
+        rt.invalidate();
+        rt.frame(0.0);
         assert!(rt.find("scenario-ember-hollow").is_some());
         let file = rt
             .state
@@ -463,7 +468,7 @@ mod tests {
         assert!(rt.find("rail-you").is_some());
         assert!(rt.find("rail-pack").is_some());
         assert!(rt.find("rail-journal").is_some());
-        assert!(rt.find("move-nave").is_some());
+        assert!(rt.find("exit-nave").is_some());
         assert!(rt.find("examine-letter").is_some());
         assert!(rt.find("take-lamp").is_some());
         click(&mut rt, "rail-you");
@@ -533,8 +538,8 @@ mod tests {
         assert!(rt.find("check-str").is_some());
         assert!(rt.find("desk-search").is_some());
         assert!(rt.find("desk-look").is_none());
-        assert!(rt.find("move-crypt").is_none());
-        assert!(rt.find("move-lane").is_some());
+        assert!(rt.find("exit-crypt").is_none());
+        assert!(rt.find("exit-lane").is_some());
         assert!(rt.find("examine-letter").is_none());
         assert!(rt.find("take-lamp").is_some());
         assert!(rt.find("desk-say").is_some());
@@ -633,20 +638,29 @@ mod tests {
                 "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
                 "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
             "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
-                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1}
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
         }));
         rt.invalidate();
         rt.frame(0.0);
+        assert!(rt.find("quorum-protocol-cue").is_some());
+        assert!(rt.find("quorum-cue-frame").is_some());
+        assert!(rt.find("quorum-cue-ledger").is_some());
         assert!(rt.find("quorum-frame").is_some());
         assert!(rt.find("quorum-challenge-w1").is_some());
         assert!(rt.find("quorum-retrieve").is_some());
         click(&mut rt, "quorum-propose");
         assert!(rt.state.desk_line.text.contains("propose a warrant"));
-        click(&mut rt, "rail-pack");
+        click(&mut rt, "quorum-cue-ledger");
+        assert_eq!(rt.state.desk_tab, "pack");
         assert!(rt.find("quorum-ledger").is_some());
         click(&mut rt, "rail-hands");
         assert!(rt.find("quorum-pulse").is_some());
-        click(&mut rt, "rail-play");
+        click(&mut rt, "quorum-cue-frame");
+        assert_eq!(rt.state.desk_tab, "play");
+        assert!(rt.find("quorum-frame").is_some());
         rt.state.table_state.as_mut().unwrap()["quorum"]["locked"] = true.into();
         rt.invalidate();
         rt.frame(0.0);

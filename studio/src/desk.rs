@@ -997,6 +997,11 @@ fn rail(s: &Studio, k: &Kit) -> El {
             .variant(ButtonVariant::Outline)
             .on_press(|s: &mut Studio| s.toggle_scene_mute())
             .build(k).key("table-sound"));
+    if s.desk_face == DeskFace::Player {
+        if let Some(cue) = state.and_then(|state| quorum_protocol_cue(k, state)) {
+            body = body.child(cue);
+        }
+    }
     let zone = if current == "you" { "hero" } else { current.as_str() };
     let blocks = zone_blocks(s, s.desk_face, zone);
     // Scene and "what you can see" are the story column. The rail keeps the play strip.
@@ -1189,7 +1194,7 @@ fn block_title(id: &str) -> &str {
         "authored_resources" => "Resources",
         "authored_actions" => "Actions",
         "dice_pool" => "Dice pool",
-        "quorum_frame" => "Beacon Frame",
+        "quorum_frame" => "Frame",
         "conditions" => "Conditions",
         "pack" => "Pack",
         "journal" => "Journal",
@@ -1534,8 +1539,9 @@ fn placed_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, state: &Value
             && authored_panel(state).is_none() => {
             let quorum = state.get("quorum").filter(|quorum| quorum.is_object())?;
             let digest = string(quorum, "digest");
+            let frame_label = quorum_desk_label(quorum, "frame_label", "Frame");
             let mut frame = col().w_full().gap(6.0)
-                .child(shell::kicker(k, "Beacon Frame"))
+                .child(shell::kicker(k, &frame_label))
                 .child(shell::prose(k, &if truth(quorum, "locked") {
                     "Frame locked".into()
                 } else {
@@ -3252,9 +3258,78 @@ fn quorum_sheet(k: &Kit, pc: &Value) -> El {
     column
 }
 
+fn quorum_desk(q: &Value) -> Option<&Value> {
+    q.get("desk").filter(|desk| desk.is_object())
+}
+
+fn quorum_desk_label(q: &Value, key: &str, fallback: &str) -> String {
+    quorum_desk(q)
+        .map(|desk| string(desk, key))
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+/// U3 mid-pulse findability: sticky Frame/Ledger summaries from `quorum.desk`.
+fn quorum_protocol_cue(k: &Kit, state: &Value) -> Option<El> {
+    let system = state.get("system").unwrap_or(&Value::Null);
+    let quorum = state.get("quorum").filter(|value| value.is_object())?;
+    let is_quorum = string(system, "id") == "quorum"
+        || string(system, "family") == "quorum"
+        || truth(system, "quorum");
+    if !is_quorum {
+        return None;
+    }
+    let desk = quorum_desk(quorum)?;
+    if !truth(desk, "visible") {
+        return None;
+    }
+    let frame_summary = {
+        let summary = string(desk, "frame_summary");
+        if summary.is_empty() {
+            "Frame: 0 warrants".into()
+        } else {
+            summary
+        }
+    };
+    let ledger_summary = {
+        let summary = string(desk, "ledger_summary");
+        if summary.is_empty() {
+            "Ledger: 0 facts".into()
+        } else {
+            summary
+        }
+    };
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .key("quorum-protocol-cue")
+            .child(shell::kicker(k, "Mid-pulse"))
+            .child(
+                Button::new(frame_summary)
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.set_desk_tab("play"))
+                    .build(k)
+                    .key("quorum-cue-frame"),
+            )
+            .child(
+                Button::new(ledger_summary)
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.set_desk_tab("pack"))
+                    .build(k)
+                    .key("quorum-cue-ledger"),
+            ),
+    )
+}
+
 fn quorum_ledger(k: &Kit, q: &Value) -> El {
     let rows = array(q, "ledger");
-    let mut column = col().w_full().gap(4.0).key("quorum-ledger");
+    let ledger_label = quorum_desk_label(q, "ledger_label", "Ledger");
+    let mut column = col()
+        .w_full()
+        .gap(4.0)
+        .key("quorum-ledger")
+        .child(shell::kicker(k, &ledger_label));
     if rows.is_empty() {
         return column.child(shell::prose(k, "No citable facts yet. Retrieve from the cache."));
     }
@@ -3278,8 +3353,9 @@ fn quorum_pulse(k: &Kit, state: &Value, q: &Value) -> El {
 
 fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     let frame = array(q, "frame");
+    let frame_label = quorum_desk_label(q, "frame_label", "Frame");
     let mut column = col().w_full().gap(6.0).key("quorum-frame")
-        .child(shell::kicker(k, "Beacon Frame"));
+        .child(shell::kicker(k, &frame_label));
     if frame.is_empty() {
         column = column.child(shell::prose(k, "Frame blank — propose a warrant."));
     }

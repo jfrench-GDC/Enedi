@@ -47,7 +47,8 @@ fn place_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sidebar
             k,
             "Add a place",
             "add-place",
-            |s: &mut Studio| s.add_place(),
+            // Same stamp draft as the board Place button — name before commit.
+            |s: &mut Studio| s.stamp_place_at_center(),
         ))
         .row(
             SidebarRow::new("This scenario")
@@ -2173,6 +2174,58 @@ mod tests {
             wire.from < laid.cards.len() && wire.to < laid.cards.len()
         }));
         let _ = paint_wires(&laid);
+    }
+
+    #[test]
+    fn locked_filter_toggle_cancels_connect_and_notes_empty() {
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![
+            place("a", &["b"], &[]),
+            place("b", &["a"], &[]),
+        ])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.board_begin_connect("a", (0.0, 0.0));
+        s.toggle_board_filter_locked();
+        assert!(s.board_filter_locked);
+        assert!(s.board_connect.is_none());
+        assert!(s.status.contains("none on this board"));
+        // Refit key was cleared so the next layout pass can re-center remapped cards.
+        assert!(s.consider_fit([0.0, 0.0, 800.0, 600.0], [0.0, 0.0, 400.0, 300.0]));
+        s.toggle_board_filter_locked();
+        assert!(!s.board_filter_locked);
+        assert!(s.status.is_empty());
+    }
+
+    #[test]
+    fn sidebar_add_place_opens_stamp_draft() {
+        use rune::{Env, Runtime};
+
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![place("a", &[], &[])])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.section = Section::Locations;
+        let before = s.open_scenario().unwrap().places.len();
+        let mut rt = Runtime::new(
+            s,
+            |s, _| {
+                let k = Kit::neutral(true);
+                let mut layer = vec![];
+                let (side, _, _) = panes(s, &k, &mut layer);
+                side
+            },
+            (360.0, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let (x, y) = rt.find("add-place").expect("add-place");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.board_draft.is_some());
+        assert_eq!(rt.state.open_scenario().unwrap().places.len(), before);
     }
 
     #[test]

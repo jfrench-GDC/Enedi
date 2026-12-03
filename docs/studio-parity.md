@@ -22,6 +22,21 @@ The authoring regressions use an isolated copy of the Dicebound scenario and ver
 
 Studio Human GM mode starts a private host without an AI GM. The GM composer can narrate or use `@` commands; player composer text stays in the transcript. Native interaction tests cover terminal-state recovery, repeated Dicebound theater, Quorum Frame/Ledger/Pulse, BRP/Fate controls, Gumshoe/Fourth Hands, and representative suggestion-only families. The GM party panel shows provider/campaign readout plus a QR invite. These are automated contract and control checks; visual comparison and real-device sessions remain separate release checks.
 
+### Board / desk polish (Studio)
+
+Landed against the WritersBlok-style board ports and chrome work:
+
+- **Quorum U3 desk cues:** Studio player rail reads `quorum.desk` for Frame/Ledger labels and shows a Mid-pulse strip (`frame_summary` / `ledger_summary`) that jumps to Play / Pack — contract parity with web `#protocol-cue`.
+- **Place stamp path:** Locations sidebar “Add a place” opens the same center stamp draft as the board Place button (name-before-commit), instead of instantly inserting “New place”.
+- **Locked-exits filter:** Toggling the filter cancels an in-flight port connect, clears auto-fit so remapped wires re-layout, and status-notes when no locked exits exist.
+
+Still open:
+
+- True palette / library drag onto the board (click-stamp and context “New place here” cover placement; drag-from-shelf does not).
+- Section-wide connect ports beyond Locations.
+- Fuller asset-library drag onto cards.
+- Browser visual comparison of board chrome and Quorum Mid-pulse cue styling.
+
 Studio starts role-scoped tables bound for LAN (`0.0.0.0`). Library accepts loopback or private-LAN guest invites, the native player face can claim or release a seat, and the GM desk shows a phone-scannable QR plus selectable join URL and can release occupied seats on party tables. Join URLs prefer a LAN IP when one is available. The live gate switches to Signal Accord and verifies native guest credential checks, claim/reclaim/release, and continued host access after the guest disconnects. Real-phone join on Wi‑Fi remains a device sign-off.
 
 The browser reference bound the example dice through its UI and replayed the seeded combat/upgrade path through same-origin HTTP requests: one earned face-point, a counter that would hit, zero damage after Block, and one Brawn pip added. This checks outcome parity, not a full click-by-click browser walkthrough.
