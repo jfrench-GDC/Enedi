@@ -293,6 +293,8 @@ pub struct Fact {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Aim {
+    /// Position in the original document, independent of the draft order.
+    pub origin: Option<usize>,
     pub name: String,
     pub description: String,
     /// `start` or `noticed`.
@@ -2361,6 +2363,68 @@ impl Studio {
         self.select_aim(index);
     }
 
+    pub fn edit_entity_order(&mut self, step: Option<isize>) {
+        fn edit<T>(rows: &mut Vec<T>, index: Option<usize>, step: Option<isize>) -> Option<usize> {
+            let index = index.filter(|&index| index < rows.len())?;
+            if let Some(step) = step {
+                let next = index.checked_add_signed(step).filter(|&next| next < rows.len())?;
+                rows.swap(index, next);
+                Some(next)
+            } else {
+                rows.remove(index);
+                Some(index)
+            }
+        }
+        let selection = self.selection.clone();
+        let Some(scene) = self.open_scenario_mut() else { return; };
+        if step.is_none() {
+            let protected = match &selection {
+                Selection::Place(id) => scene.starting == *id || scene.places.len() <= 1,
+                Selection::Sheet(_) => scene.sheets.len() <= 1,
+                _ => false,
+            };
+            if protected {
+                self.status = "Choose another starting place or keep at least one character before removing this row.".into();
+                return;
+            }
+        }
+        macro_rules! edit_id {
+            ($rows:expr, $id:expr) => {{
+                let index = $rows.iter().position(|row| row.id == *$id);
+                edit(&mut $rows, index, step)
+            }};
+        }
+        let moved_to = match &selection {
+            Selection::Place(id) => edit_id!(scene.places, id),
+            Selection::Feature { place, id } => scene.places.iter_mut().find(|row| row.id == *place)
+                .and_then(|loc| edit_id!(loc.features, id)),
+            Selection::Person(id) => edit_id!(scene.people, id),
+            Selection::Item(id) => edit_id!(scene.items, id),
+            Selection::Threat(id) => edit_id!(scene.threats, id),
+            Selection::Sheet(id) => edit_id!(scene.sheets, id),
+            Selection::Fact(id) => edit_id!(scene.facts, id),
+            Selection::Aim(index) => edit(&mut scene.aims, Some(*index), step),
+            _ => None,
+        };
+        let Some(index) = moved_to else {
+            self.status = "There is no row in that direction.".into();
+            return;
+        };
+        if step.is_none() {
+            if matches!(&selection, Selection::Place(id) if *id == self.focus) {
+                self.focus.clear();
+            }
+            self.selection = Selection::None;
+            self.status = "Removed from the draft. Check references before saving.".into();
+        } else {
+            if matches!(selection, Selection::Aim(_)) {
+                self.selection = Selection::Aim(index);
+            }
+            self.status = "Order changed in the draft.".into();
+        }
+        self.load_fields();
+    }
+
     pub fn connect(&mut self, from: &str, to: &str) {
         if let Some(scene) = self.open_scenario_mut() {
             if let Some(place) = scene.places.iter_mut().find(|p| p.id == from) {
@@ -4363,6 +4427,24 @@ fn shelf_of(path: &std::path::Path) -> AssetKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_reorders_rows_and_keeps_the_starting_place() {
+        let mut studio = Studio::sample();
+        studio.open_board();
+        let start = studio.open_scenario().unwrap().starting.clone();
+        let original = studio.open_scenario().unwrap().places.len();
+        studio.select_place(&start);
+        studio.edit_entity_order(None);
+        assert_eq!(studio.open_scenario().unwrap().places.len(), original);
+        studio.add_place();
+        let added = studio.open_scenario().unwrap().places.last().unwrap().id.clone();
+        studio.edit_entity_order(Some(-1));
+        assert_eq!(studio.open_scenario().unwrap().places[original - 1].id, added);
+        studio.edit_entity_order(None);
+        assert_eq!(studio.selection, Selection::None);
+        assert_eq!(studio.open_scenario().unwrap().places.len(), original);
+    }
 
     #[test]
     fn a_missing_door_is_refused_and_a_sound_board_names_its_start() {

@@ -42,6 +42,8 @@ fn main(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .gap(14.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(shell::stack_title(k, "Shop preview"))
+        .child(shell::prose(k, "Sample content and local listings only. There is no checkout or publishing."))
         .child(filters);
 
     page = match s.shop {

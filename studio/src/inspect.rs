@@ -1,6 +1,6 @@
 //! The scenario inspector. Each entity keeps the fields the original editor writes.
 
-use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, text};
+use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Select, SelectAppearance, Slider, TextArea, TextInput};
 
 use crate::model::{Selection, Studio};
@@ -188,6 +188,18 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 ));
             }
         }
+    }
+    if matches!(s.selection, Selection::Place(_) | Selection::Feature { .. } |
+        Selection::Person(_) | Selection::Item(_) | Selection::Threat(_) |
+        Selection::Sheet(_) | Selection::Fact(_) | Selection::Aim(_)) {
+        column = column
+            .child(row().gap(6.0)
+                .child(Button::new("Move up").variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.edit_entity_order(Some(-1))).build(k).key("board-row-up"))
+                .child(Button::new("Move down").variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.edit_entity_order(Some(1))).build(k).key("board-row-down")))
+            .child(Button::new("Remove from draft").variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.edit_entity_order(None)).build(k).key("board-row-remove"));
     }
     column.child(shell::prose(k, &s.status))
 }

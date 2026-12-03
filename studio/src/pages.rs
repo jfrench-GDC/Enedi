@@ -11,7 +11,9 @@ pub fn news(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         .w_full()
         .padding(24.0)
         .pl(shell::PAGE_INSET)
-        .gap(12.0);
+        .gap(12.0)
+        .child(shell::stack_title(k, "Local activity"))
+        .child(shell::prose(k, "This is activity from your Studio, not a live news feed."));
     let mut any = false;
     if let Some(desk) = &s.desk {
         any = true;
@@ -20,20 +22,20 @@ pub fn news(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             .iter()
             .find(|scene| scene.id == desk.scenario_id)
             .map(|scene| scene.title.clone())
-            .unwrap_or_else(|| desk.scenario_id.clone());
+            .unwrap_or_else(|| if desk.is_guest() { "A guest session".into() } else { desk.scenario_id.clone() });
         page = page.child(note(k, &format!("{title} is on a table.")));
     }
     for id in &s.listed {
         any = true;
         page = page.child(note(
             k,
-            &format!("{id} is listed in the shop. Nothing was charged."),
+            &format!("{id} is listed in your local shop preview."),
         ));
     }
     if !any {
         page = page.child(note(
             k,
-            "Nothing yet. A table you start, or a work you list in the shop, shows up here.",
+            "Nothing yet. Table activity and local preview listings appear here.",
         ));
     }
     (col().w(0.0), shell::scrolling(page), col().w(0.0))

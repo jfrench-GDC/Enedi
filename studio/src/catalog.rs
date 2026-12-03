@@ -346,8 +346,10 @@ fn facts_of(value: Option<&Value>) -> Vec<Fact> {
 }
 
 fn aims_of(value: Option<&Value>) -> Vec<crate::model::Aim> {
-    rows(value)
-        .map(|map| crate::model::Aim {
+    value.and_then(Value::as_sequence).into_iter().flatten().enumerate()
+        .filter_map(|(origin, row)| row.as_mapping().map(|map| (origin, map)))
+        .map(|(origin, map)| crate::model::Aim {
+            origin: Some(origin),
             name: field(map, "name"),
             description: field(map, "description"),
             when: {

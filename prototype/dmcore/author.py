@@ -114,12 +114,25 @@ def _reference_notes(doc: dict) -> list[str]:
                 )
 
     for npc in ids["npcs"].values():
+        location = npc.get("location") or npc.get("at")
+        if location and location not in locations:
+            notes.append(
+                f"warning: {npc.get('name', npc.get('id'))} is at {location!r}, "
+                "which is not a place"
+            )
         for fid in _as_list(npc.get("reacts_to")):
             if fid not in ids["facts"]:
                 notes.append(
                     f"warning: {npc.get('name', npc.get('id'))} reacts to {fid!r}, "
                     f"which is not a secret"
                 )
+    for threat in ids["encounters"].values():
+        location = threat.get("location") or threat.get("at")
+        if location and location not in locations:
+            notes.append(
+                f"warning: {threat.get('name', threat.get('id'))} is at {location!r}, "
+                "which is not a place"
+            )
     return notes
 
 

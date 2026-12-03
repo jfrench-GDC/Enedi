@@ -191,6 +191,31 @@ def _sequence(raw, before, after, apply):
             for i, edit in enumerate(after)]
 
 
+def _aims(raw, before, after):
+    if raw is not None and not isinstance(raw, list):
+        raise ValueError("This objective collection cannot be edited on the Board.")
+    raw = raw or []
+    originals = {row.get("origin"): row for row in before}
+    if len(originals) != len(before) or any(
+        type(index) is not int or not 0 <= index < len(raw) or not isinstance(raw[index], dict)
+        for index in originals
+    ):
+        raise ValueError("The Board's objectives no longer match the source.")
+    retained = [row["origin"] for row in after if row.get("origin") is not None]
+    if len(set(retained)) != len(retained) or any(index not in originals for index in retained):
+        raise ValueError("The draft has an unknown or duplicate objective.")
+    apply = _plain(_spec("name", "description", "when"))
+    pending = iter(apply(raw[index] if index is not None else {}, originals.get(index, {}), row)
+                   for row in after for index in [row.get("origin")])
+    revised = []
+    for index, row in enumerate(raw):
+        if index not in originals:
+            revised.append(row)
+        elif (replacement := next(pending, None)) is not None:
+            revised.append(replacement)
+    return revised + list(pending)
+
+
 def _sheet(row, before, after):
     _fields(row, {k: before[k] for k in ("id", "name") if k in before},
             {k: after[k] for k in ("id", "name")}, _spec("id", "name"))
@@ -273,8 +298,7 @@ def board_changes(current, before, after):
         if before[field] != after[field]:
             posted[dest] = _rows(current.get(dest), before[field], after[field], apply)
     if before["aims"] != after["aims"]:
-        posted["objectives"] = _sequence(current.get("objectives"), before["aims"], after["aims"],
-                                         _plain(_spec("name", "description", "when")))
+        posted["objectives"] = _aims(current.get("objectives"), before["aims"], after["aims"])
     if posted.get("party") == []:
         raise ValueError("Keep at least one default character.")
     return posted
