@@ -1,0 +1,705 @@
+//! Starts the table server and talks to it for the studio desks.
+//!
+//! The engines stay in `dmcore`. The player and GM faces are drawn in the studio.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+pub struct Desk {
+    pub scenario_id: String,
+    pub port: u16,
+    token: String,
+    child: Child,
+    launch: Launch,
+}
+
+impl Desk {
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn uses(&self, launch: &Launch) -> bool {
+        &self.launch == launch
+    }
+
+    pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
+        let body = serde_json::json!({ "file": file, "fresh": fresh }).to_string();
+        request(self.port, &self.token, true, "POST", "/api/launch", Some(&body))
+            .map_err(|refusal| refusal.message)?;
+        self.scenario_id = scenario_id.to_string();
+        Ok(())
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The model the next table asks. Empty model fields leave the server's usual choice.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub provider: String,
+    pub model: String,
+    pub decider: String,
+    pub ollama_url: String,
+    pub api_url: String,
+    pub api_key: String,
+    pub manual: bool,
+}
+
+pub fn serve_args(file: &str, port: u16, token: &str, launch: &Launch) -> Vec<String> {
+    let mut args = vec![
+        "-m".to_string(),
+        "dmcore.serve".to_string(),
+        "--scenario".to_string(),
+        format!("scenarios/{file}"),
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--token".to_string(),
+        token.to_string(),
+        "--force".to_string(),
+        "--role-scoped".to_string(),
+        "--db".to_string(),
+        "data/studio.sqlite".to_string(),
+        "--provider".to_string(),
+        launch.provider.clone(),
+    ];
+    if !launch.model.is_empty() {
+        args.push("--model".into());
+        args.push(launch.model.clone());
+    }
+    if launch.provider == "routed" && !launch.decider.is_empty() {
+        args.push("--decider".into());
+        args.push(launch.decider.clone());
+    }
+    if launch.manual {
+        args.push("--manual".into());
+    }
+    args
+}
+
+pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
+    start_in(file, scenario_id, launch, fresh, "data/studio.sqlite")
+}
+
+fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str) -> Result<Desk, String> {
+    let prototype = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype");
+    let scenario = prototype.join("scenarios").join(file);
+    if !scenario.is_file() {
+        return Err(format!("{file} is not in the scenario folder."));
+    }
+    let port = free_port()?;
+    let mut secret = [0u8; 24];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut secret))
+        .map_err(|err| format!("Could not generate a private table token: {err}"))?;
+    let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut child = Command::new("python3");
+    let mut args = serve_args(file, port, &token, launch);
+    if std::path::Path::new(file).is_absolute() {
+        let index = args.iter().position(|arg| arg == "--scenario").unwrap();
+        args[index + 1] = file.to_string();
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--db") {
+        args[index + 1] = database.to_string();
+    }
+    child
+        .args(args)
+        .current_dir(&prototype);
+    if fresh {
+        child.arg("--reset");
+    }
+    if !launch.ollama_url.is_empty() {
+        child.env("DM_OLLAMA_URL", &launch.ollama_url);
+    }
+    if !launch.api_url.is_empty() {
+        child.env("DM_OPENAI_URL", &launch.api_url);
+    }
+    if !launch.api_key.is_empty() {
+        child.env("DM_OPENAI_KEY", &launch.api_key);
+    }
+    let mut child = child
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("The table server did not start: {err}"))?;
+
+    let log = Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let log = Arc::clone(&log);
+        thread::spawn(move || {
+            let mut stderr = stderr;
+            let mut buf = String::new();
+            let _ = stderr.read_to_string(&mut buf);
+            if let Ok(mut slot) = log.lock() {
+                *slot = buf;
+            }
+        });
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let addr: SocketAddr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|_| format!("Bad port {port}"))?;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
+            let detail = log
+                .lock()
+                .ok()
+                .and_then(|text| {
+                    text.lines()
+                        .rev()
+                        .find(|line| !line.trim().is_empty())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("the server stopped ({status})"));
+            return Err(detail);
+        }
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+            return Ok(Desk {
+                scenario_id: scenario_id.to_string(),
+                port,
+                token,
+                child,
+                launch: launch.clone(),
+            });
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The table server did not open a port.".into());
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+}
+
+/// A finished table read. `error` is the engine's refusal.
+pub struct DeskNote {
+    pub state: Option<Value>,
+    pub error: Option<String>,
+}
+
+/// A scenario document fetched or saved for the in-play editor.
+pub struct EditorNote {
+    pub document: Option<Value>,
+    pub revision: Option<String>,
+    pub files: Vec<String>,
+    pub error: Option<String>,
+    pub saved: bool,
+}
+
+struct Job {
+    generation: u64,
+    port: u16,
+    token: String,
+    gm: bool,
+    action: Option<(String, String)>,
+    /// 0 keeps the table. 1 loads the editor. 2 saves the editor, then refreshes state.
+    editor: u8,
+}
+
+struct Inbox {
+    queue: Mutex<Vec<Job>>,
+    pending: Mutex<Option<DeskNote>>,
+    editor: Mutex<Option<EditorNote>>,
+    /// Path and body of the table action currently in flight.
+    inflight: Mutex<Option<(String, String)>>,
+    cookies: Mutex<String>,
+    busy: AtomicBool,
+    generation: AtomicU64,
+}
+
+fn inbox() -> &'static Inbox {
+    static INBOX: OnceLock<Inbox> = OnceLock::new();
+    INBOX.get_or_init(|| Inbox {
+        queue: Mutex::new(Vec::new()),
+        pending: Mutex::new(None),
+        editor: Mutex::new(None),
+        inflight: Mutex::new(None),
+        cookies: Mutex::new(String::new()),
+        busy: AtomicBool::new(false),
+        generation: AtomicU64::new(0),
+    })
+}
+
+pub fn clear_seat() {
+    let box_ = inbox();
+    box_.generation.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut cookies) = box_.cookies.lock() {
+        cookies.clear();
+    }
+    if let Ok(mut pending) = box_.pending.lock() {
+        *pending = None;
+    }
+}
+
+pub fn busy() -> bool {
+    inbox().busy.load(Ordering::SeqCst)
+}
+
+/// The table action in flight or still queued. Plain state reads do not count.
+pub fn pending_action() -> Option<(String, String)> {
+    let box_ = inbox();
+    if let Some(action) = box_
+        .inflight
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clone()
+    {
+        return Some(action);
+    }
+    let queue = box_.queue.lock().unwrap_or_else(|err| err.into_inner());
+    queue.iter().rev().find_map(|job| {
+        if job.editor == 0 {
+            job.action.clone()
+        } else {
+            None
+        }
+    })
+}
+
+/// Load the scenario document and the audio list. Does not replace table state.
+pub fn fetch_editor(port: u16, token: &str, gm: bool) {
+    let box_ = inbox();
+    box_.queue
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .push(Job {
+            generation: box_.generation.load(Ordering::SeqCst),
+            port,
+            token: token.to_string(),
+            gm,
+            action: None,
+            editor: 1,
+        });
+    start_worker();
+}
+
+/// POST `{ document }` to `/api/scenario`, then refresh table state.
+pub fn save_editor(port: u16, token: &str, gm: bool, body: Value) {
+    let box_ = inbox();
+    box_.queue
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .push(Job {
+            generation: box_.generation.load(Ordering::SeqCst),
+            port,
+            token: token.to_string(),
+            gm,
+            action: Some(("/api/scenario".into(), body.to_string())),
+            editor: 2,
+        });
+    start_worker();
+}
+
+pub fn take_editor() -> Option<EditorNote> {
+    inbox()
+        .editor
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .take()
+}
+
+/// Queue a state read, or an action followed by a state read.
+/// A later plain read replaces one already waiting, so switching faces still fetches.
+pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -> bool {
+    let box_ = inbox();
+    let mut queue = box_.queue.lock().unwrap_or_else(|err| err.into_inner());
+        if action.is_none() {
+        if let Some(waiting) = queue.iter_mut().rev().find(|job| job.editor == 0 && job.action.is_none()) {
+            waiting.port = port;
+            waiting.token = token.to_string();
+            waiting.gm = gm;
+            waiting.generation = box_.generation.load(Ordering::SeqCst);
+            return true;
+        }
+    }
+    queue.push(Job {
+        generation: box_.generation.load(Ordering::SeqCst),
+        port,
+        token: token.to_string(),
+        gm,
+        action: action.map(|(path, body)| (path, body.to_string())),
+        editor: 0,
+    });
+    drop(queue);
+    start_worker();
+    true
+}
+
+pub fn take_note() -> Option<DeskNote> {
+    inbox()
+        .pending
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .take()
+}
+
+fn start_worker() {
+    let box_ = inbox();
+    if box_.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(|| {
+        loop {
+            let job = {
+                let mut queue = inbox().queue.lock().unwrap_or_else(|err| err.into_inner());
+                if queue.is_empty() {
+                    None
+                } else {
+                    Some(queue.remove(0))
+                }
+            };
+            let Some(job) = job else {
+                inbox().busy.store(false, Ordering::SeqCst);
+                let still = inbox()
+                    .queue
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner());
+                if still.is_empty() || inbox().busy.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+                drop(still);
+                continue;
+            };
+            if job.editor == 0 {
+                if let Some(action) = job.action.clone() {
+                    *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = Some(action);
+                }
+            }
+            let note = run_job(&job);
+            *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = None;
+            if job.editor != 1 && job.generation == inbox().generation.load(Ordering::SeqCst) {
+                *inbox().pending.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
+            }
+        }
+    });
+}
+
+fn run_job(job: &Job) -> DeskNote {
+    if job.editor == 1 {
+        let document = call(job.port, &job.token, job.gm, "GET", "/api/scenario", None);
+        let audio = call(job.port, &job.token, job.gm, "GET", "/api/audio", None);
+        let mut note = EditorNote {
+            document: None,
+            revision: None,
+            files: Vec::new(),
+            error: None,
+            saved: false,
+        };
+        match document {
+            Ok(value) => {
+                note.revision = value.get("revision").and_then(Value::as_str).map(str::to_owned);
+                note.document = value.get("document").cloned().or(Some(value));
+            }
+            Err(err) => note.error = Some(err),
+        }
+        if let Ok(value) = audio {
+            note.files = audio_names(&value);
+        }
+        if job.generation == inbox().generation.load(Ordering::SeqCst) {
+            *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
+        }
+        return DeskNote {
+            state: None,
+            error: None,
+        };
+    }
+    if let Some((path, body)) = &job.action {
+        match request(job.port, &job.token, job.gm, "POST", path, Some(body)) {
+            Ok(value) => {
+                if job.editor == 0 && value.get("system").is_some() && value.get("transcript").is_some() {
+                    return DeskNote { state: Some(value), error: None };
+                }
+                if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
+                    *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(EditorNote {
+                        revision: value.get("revision").and_then(Value::as_str).map(str::to_owned),
+                        document: value.get("document").cloned().or(Some(value)),
+                        files: Vec::new(),
+                        error: None,
+                        saved: true,
+                    });
+                }
+            }
+            Err(err) => {
+                if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
+                    *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(EditorNote {
+                        document: None,
+                        revision: None,
+                        files: Vec::new(),
+                        error: Some(err.message.clone()),
+                        saved: false,
+                    });
+                }
+                return DeskNote {
+                    state: err.state,
+                    error: Some(err.message),
+                };
+            }
+        }
+    }
+    match call(job.port, &job.token, job.gm, "GET", "/api/state", None) {
+        Ok(state) => DeskNote {
+            state: Some(state),
+            error: None,
+        },
+        Err(err) => DeskNote {
+            state: None,
+            error: Some(err),
+        },
+    }
+}
+
+fn call(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, String> {
+    request(port, token, gm, method, path, body).map_err(|err| err.message)
+}
+
+struct TableRefusal {
+    message: String,
+    state: Option<Value>,
+}
+
+impl From<String> for TableRefusal {
+    fn from(message: String) -> Self {
+        Self { message, state: None }
+    }
+}
+
+fn request(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, TableRefusal> {
+    let addr: SocketAddr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|_| format!("Bad port {port}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .map_err(|err| format!("The table did not answer: {err}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(180)))
+        .map_err(|err| err.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(|err| err.to_string())?;
+    let seat = inbox()
+        .cookies
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clone();
+    let mut cookie = format!("dm_token={token}");
+    if !seat.is_empty() {
+        cookie.push_str("; ");
+        cookie.push_str(&seat);
+    }
+    if gm {
+        cookie.push_str("; dm_gm=1");
+    }
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nConnection: close\r\nAccept: application/json\r\n"
+    );
+    if let Some(body) = body {
+        head.push_str("Content-Type: application/json\r\n");
+        head.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    } else {
+        head.push_str("\r\n");
+    }
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|err| format!("The table did not take the request: {err}"))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|err| format!("The table closed the reply: {err}"))?;
+    parse_http(&raw)
+}
+
+fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
+    let text = String::from_utf8_lossy(raw);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return Err("The table sent an incomplete reply.".to_string().into());
+    };
+    let mut status = 0;
+    let mut seat = Vec::new();
+    for (index, line) in head.lines().enumerate() {
+        if index == 0 {
+            status = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|code| code.parse().ok())
+                .unwrap_or(0);
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("set-cookie") {
+            let pair = value.trim().split(';').next().unwrap_or("").trim();
+            let Some((key, _)) = pair.split_once('=') else {
+                continue;
+            };
+            if key == "dm_seat" || key == "dm_claim" {
+                seat.push(pair.to_string());
+            }
+        }
+    }
+    if !seat.is_empty() {
+        let mut cookies = inbox().cookies.lock().unwrap_or_else(|err| err.into_inner());
+        *cookies = seat.join("; ");
+    }
+    let value: Value = serde_json::from_str(body.trim()).map_err(|_| {
+        if status == 0 {
+            "The table sent no state.".to_string()
+        } else {
+            format!("The table replied {status}.")
+        }
+    })?;
+    if status >= 400 {
+        return Err(TableRefusal {
+            message: refusal(&value),
+            state: value.get("state").filter(|state| state.is_object()).cloned(),
+        });
+    }
+    Ok(value)
+}
+
+fn refusal(value: &Value) -> String {
+    if let Some(rows) = value.get("issues").and_then(Value::as_array) {
+        let parts: Vec<_> = rows
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !parts.is_empty() {
+            return parts.join(" · ");
+        }
+    }
+    value
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("The table refused that.")
+        .to_string()
+}
+
+fn audio_names(value: &Value) -> Vec<String> {
+    let rows = value
+        .get("files")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut names = Vec::new();
+    for row in rows {
+        let name = match &row {
+            Value::String(text) => text.clone(),
+            Value::Object(_) => row
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| row.get("name").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string(),
+            _ => String::new(),
+        };
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn free_port() -> Result<u16, String> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|err| format!("No free port: {err}"))?;
+    listener
+        .local_addr()
+        .map(|addr| addr.port())
+        .map_err(|err| format!("No free port: {err}"))
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires Python with the prototype dependencies installed"]
+    fn dicebound_transport_switch_and_resume() {
+        struct Workspace(PathBuf);
+        impl Drop for Workspace {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = Workspace(std::env::temp_dir().join(format!(
+            "studio-dicebound-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        )));
+        std::fs::create_dir(&root.0).unwrap();
+        let db = root.0.join("campaign.sqlite");
+        let launch = Launch {
+            provider: "scripted".into(), model: String::new(), decider: String::new(),
+            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false,
+        };
+        let file = "nightmare_dicebound.yaml";
+        let scenarios = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/scenarios");
+        let fixture = root.0.join(file);
+        std::fs::copy(scenarios.join(file), &fixture).unwrap();
+        std::fs::copy(scenarios.join("minster_journal.yaml"), root.0.join("minster_journal.yaml")).unwrap();
+        let mut scene = crate::catalog::read_scenario(&fixture).unwrap();
+        let before = std::fs::read(&fixture).unwrap();
+        scene.title = "Dicebound Studio parity playtest".into();
+        let checked = crate::catalog::apply_board_in(&scene, true, &root.0).unwrap();
+        assert_eq!(checked["ok"], true, "{checked}");
+        assert_eq!(std::fs::read(&fixture).unwrap(), before);
+        let saved = crate::catalog::apply_board_in(&scene, false, &root.0).unwrap();
+        assert_eq!(saved["ok"], true, "{saved}");
+        let mut desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap()).unwrap();
+        let get = |desk: &Desk| request(desk.port, desk.token(), true, "GET", "/api/state", None)
+            .map_err(|err| err.message).unwrap();
+        let initial = get(&desk);
+        let campaign_id = initial["campaign_id"].clone();
+        assert_eq!(initial["scenario"], scene.title);
+        assert_eq!(initial["scenario_revision"], saved["revision"]);
+        let post = |path, body| request(desk.port, desk.token(), false, "POST", path, Some(body))
+            .map_err(|err| err.message).unwrap();
+        post("/api/character", r#"{"skip":true,"hp":15,"sanity":10}"#);
+        let glanced = post("/api/glance", "{}");
+        assert!(glanced["ground"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        let taken = post("/api/take", r#"{"item":"lantern"}"#);
+        assert!(taken["pc"]["hands"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        let stowed = post("/api/unequip", r#"{"item":"lantern"}"#);
+        assert!(!stowed["pc"]["hands"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        let equipped = post("/api/equip", r#"{"item":"lantern"}"#);
+        assert!(equipped["pc"]["hands"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        let journal_row = |state: &Value| state["journal_codex"]["scenario"].as_array().unwrap()
+            .iter().find(|entry| entry["id"] == "scenario:dock-arrival").cloned().unwrap();
+        assert_eq!(journal_row(&equipped)["status"], "new");
+        let reviewed = post("/api/journal/review", r#"{"id":"scenario:dock-arrival"}"#);
+        assert_eq!(journal_row(&reviewed)["status"], "reviewed");
+        let round = post("/api/round", "{}");
+        assert_eq!(round["pc"]["round"], 1);
+        let port = desk.port;
+        desk.switch("the_haunting.yaml", "the-haunting", true).unwrap();
+        assert_ne!(get(&desk)["campaign_id"], campaign_id);
+        desk.switch(file, &scene.id, false).unwrap();
+        assert_eq!(desk.port, port);
+        assert_eq!(get(&desk)["transcript"], round["transcript"]);
+        drop(desk);
+        let desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap()).unwrap();
+        let restarted = get(&desk);
+        assert_eq!(restarted["campaign_id"], campaign_id);
+        assert_eq!(restarted["scenario_revision"], saved["revision"]);
+        assert_eq!(restarted["pc"]["round"], 1);
+        assert_eq!(restarted["pc"]["hands"], round["pc"]["hands"]);
+        assert_eq!(journal_row(&restarted)["status"], "reviewed");
+        assert_eq!(restarted["transcript"], round["transcript"]);
+    }
+}

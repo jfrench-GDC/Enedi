@@ -1,0 +1,59 @@
+"""Verify Studio's rules adapter without writing to the author's rules folder."""
+
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from dmcore import systems
+from studio.build_catalog import project, save_studio_book
+
+
+class TestStudioRules(unittest.TestCase):
+    def test_round_trip_preserves_profile_and_rejects_stale_draft(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            original = systems.profile_for("dicebound", book=True)
+            draft = project(original, {})
+            action = next(zone for zone in draft["screens"]["player"] if any(
+                block["id"] == "actions" for block in zone["blocks"]
+            ))
+            action["blocks"] = [block for block in action["blocks"] if block["id"] != "actions"]
+            off = next(zone for zone in draft["screens"]["player"] if zone["id"] == "off")
+            off["blocks"].append({"id": "actions", "title": "Actions"})
+            next(tab for tab in draft["screens"]["rail"] if tab["id"] == "play")["label"] = "At the table"
+            draft["flags"]["improvised"] = False
+            locked = next((chapter["id"], entry["id"]) for chapter in draft["chapters"]
+                          for entry in chapter["entries"] if entry["locked"])
+            next(entry for chapter in draft["chapters"] if chapter["id"] == locked[0]
+                 for entry in chapter["entries"] if entry["id"] == locked[1])["title"] = "Unsafe override"
+
+            saved = save_studio_book(draft, {})
+            reopened = systems.profile_for("dicebound", book=True)
+            self.assertEqual(saved, project(reopened, {}))
+            self.assertIn("actions", reopened["layout"]["player"]["off"])
+            self.assertEqual(reopened["rail"]["play"], "At the table")
+            self.assertFalse(reopened["improvised"])
+            for key, value in original["rules"].items():
+                if key == "labels":
+                    self.assertEqual({name: reopened["rules"]["labels"][name] for name in value}, value)
+                else:
+                    self.assertEqual(reopened["rules"][key], value)
+            self.assertEqual(reopened["book"], original["book"])
+            with self.assertRaisesRegex(ValueError, "changed on disk"):
+                save_studio_book(draft, {})
+
+    def test_new_rules_book_remains_reference_only(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            draft = {
+                "id": "studio-fixture", "name": "Studio Fixture", "family": "ember",
+                "revision": "", "screens": {"player": [], "gm": []},
+                "chapters": [{"id": "resolution", "entries": [
+                    {"id": "plain-rule", "kind": "rule", "title": "Plain rule", "text": "Roll and compare."},
+                ]}],
+            }
+            saved = save_studio_book(draft, {})
+            self.assertFalse(saved["runs"])
+            self.assertTrue(saved["revision"])
+            self.assertIn("plain-rule", {
+                entry["id"] for chapter in saved["chapters"] for entry in chapter["entries"]
+            })

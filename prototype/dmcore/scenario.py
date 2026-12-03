@@ -509,7 +509,8 @@ class Scenario:
                                             "music_gain": loc.music_gain,
                                             "surface": loc.surface or "",
                                             "features": [dict(f) for f in (loc.features or [])],
-                                            "exit_locks": dict(raw_loc.get("exit_locks") or {})})
+                                            "exit_locks": dict(raw_loc.get("exit_locks") or {}),
+                                            "target": raw_loc.get("target")})
         # Objectives
         for obj in self.objectives:
             name = obj.get("name") if isinstance(obj, dict) else str(obj)
@@ -544,6 +545,16 @@ class Scenario:
                     "ac": member.get("ac", 10),
                     "to_hit": member.get("to_hit", 0),
                     "damage": member.get("damage"),
+                    "class": member.get("class"),
+                    "species": member.get("species", member.get("race")),
+                    "bab": member.get("bab"),
+                    "saves": member.get("saves") if isinstance(member.get("saves"), dict) else {},
+                    "thief_skills": member.get("thief_skills")
+                        if isinstance(member.get("thief_skills"), dict) else {},
+                    "locations": member.get("locations") if isinstance(member.get("locations"), dict) else {},
+                    "willpower": member.get("willpower"),
+                    "blood": member.get("blood"),
+                    "humanity": member.get("humanity"),
                     "modifiers": member.get("abilities", member.get("modifiers", {})),
                     "sanity": member.get("sanity"),
                     "max_sanity": member.get("max_sanity", member.get("sanity")),
@@ -604,8 +615,8 @@ class Scenario:
                     "damage_bonus": member.get("damage_bonus"),
                     "occupation_skills": list(member.get("occupation_skills") or [])
                     if isinstance(member.get("occupation_skills"), list) else [],
-                    "weapons": [dict(w) for w in (member.get("weapons") or [])
-                                if isinstance(w, dict)],
+                    "weapons": [dict(w) if isinstance(w, dict) else w for w in (member.get("weapons") or [])
+                                if isinstance(w, (dict, str))],
                     "gear": list(member.get("gear") or []) if isinstance(member.get("gear"), list)
                     else ([str(member.get("gear"))] if member.get("gear") else []),
                     "spending_level": str(member.get("spending_level") or "").strip(),

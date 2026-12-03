@@ -1,0 +1,312 @@
+//! What is archived or removed, kept beside the scenario files.
+//!
+//! Archive hides a thing and leaves its file. Delete removes the file.
+//! A built-in ruleset has no file of its own, so deleting it only takes it off the shelf.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::Studio;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Hold {
+    #[serde(default)]
+    pub scenarios: BTreeSet<String>,
+    #[serde(default)]
+    pub assets: BTreeSet<String>,
+    #[serde(default)]
+    pub books: BTreeSet<String>,
+    #[serde(default)]
+    pub removed_books: BTreeSet<String>,
+}
+
+impl Hold {
+    pub fn load() -> Hold {
+        Self::load_from(&archive_path())
+    }
+
+    pub fn load_from(path: &Path) -> Hold {
+        let Ok(text) = fs::read_to_string(path) else {
+            return Hold::default();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        self.save_to(&archive_path());
+    }
+
+    pub fn save_to(&self, path: &Path) {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, text);
+        }
+    }
+}
+
+pub fn asset_key(scenario_file: &str, name: &str) -> String {
+    format!("{scenario_file}|{name}")
+}
+
+fn archive_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/archive.json")
+}
+
+pub fn scenarios_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/scenarios")
+}
+
+pub fn rulesets_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/rulesets")
+}
+
+pub fn remove_scenario(dir: &Path, file: &str) -> bool {
+    let Some(path) = safe_join(dir, file) else {
+        return false;
+    };
+    if !path.is_file() {
+        return false;
+    }
+    fs::remove_file(path).is_ok()
+}
+
+pub fn remove_asset(dir: &Path, name: &str) -> bool {
+    let Some(path) = safe_join(dir, name) else {
+        return false;
+    };
+    if !path.is_file() {
+        return false;
+    }
+    let sidecar = crate::audio::sidecar(&path);
+    let removed = fs::remove_file(&path).is_ok();
+    if sidecar.is_file() {
+        let _ = fs::remove_file(sidecar);
+    }
+    removed
+}
+
+fn safe_join(dir: &Path, name: &str) -> Option<PathBuf> {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.starts_with('.')
+    {
+        return None;
+    }
+    Some(dir.join(name))
+}
+
+impl Studio {
+    pub fn scenario_archived(&self, file: &str) -> bool {
+        self.hold.scenarios.contains(file)
+    }
+
+    pub fn asset_archived(&self, scenario_file: &str, name: &str) -> bool {
+        self.hold
+            .assets
+            .contains(&asset_key(scenario_file, name))
+    }
+
+    pub fn book_archived(&self, id: &str) -> bool {
+        self.hold.books.contains(id) || self.hold.removed_books.contains(id)
+    }
+
+    pub fn show_archived(&mut self) {
+        self.archived_view = !self.archived_view;
+        self.pending_delete = None;
+        self.status.clear();
+    }
+
+    pub fn archive_scenario(&mut self, file: &str) {
+        if file.is_empty() {
+            return;
+        }
+        let title = self
+            .scenarios
+            .iter()
+            .find(|scene| scene.file == file)
+            .map(|scene| scene.title.clone())
+            .unwrap_or_else(|| file.to_string());
+        if self.hold.scenarios.contains(file) {
+            self.hold.scenarios.remove(file);
+            self.status = format!("{title} is back on the shelf.");
+        } else {
+            self.hold.scenarios.insert(file.to_string());
+            self.status = format!("{title} is archived.");
+        }
+        self.pending_delete = None;
+        self.hold.save();
+    }
+
+    pub fn delete_scenario(&mut self, file: &str) {
+        let title = self
+            .scenarios
+            .iter()
+            .find(|scene| scene.file == file)
+            .map(|scene| scene.title.clone())
+            .unwrap_or_else(|| file.to_string());
+        if !self.confirm_delete(&format!("scenario:{file}"), &title) {
+            return;
+        }
+        if !remove_scenario(&scenarios_dir(), file) && !self.scenario_archived(file) {
+            self.status = format!("{title} is still on this machine.");
+            return;
+        }
+        let id = self
+            .scenarios
+            .iter()
+            .find(|scene| scene.file == file)
+            .map(|scene| scene.id.clone());
+        self.scenarios.retain(|scene| scene.file != file);
+        self.hold.scenarios.remove(file);
+        self.hold.save();
+        self.stop_preview_owned(file);
+        if let Some(id) = id {
+            if self.scenario.as_deref() == Some(id.as_str()) {
+                self.scenario = self.scenarios.first().map(|scene| scene.id.clone());
+                self.selection = crate::model::Selection::None;
+            }
+            if self.table.scenario.as_deref() == Some(id.as_str()) {
+                self.table.scenario = self.scenario.clone();
+            }
+        }
+        self.status = format!("{title} is deleted.");
+    }
+
+    pub fn archive_asset(&mut self, scenario_file: &str, name: &str) {
+        let key = asset_key(scenario_file, name);
+        if self.hold.assets.contains(&key) {
+            self.hold.assets.remove(&key);
+            self.status = format!("{name} is back in the library.");
+        } else {
+            self.hold.assets.insert(key);
+            self.status = format!("{name} is archived.");
+        }
+        self.pending_delete = None;
+        self.hold.save();
+    }
+
+    pub fn delete_asset(&mut self, scenario_file: &str, name: &str, folder: &str) {
+        if !self.confirm_delete(&format!("asset:{scenario_file}|{name}"), name) {
+            return;
+        }
+        let dir = crate::audio::beside_kind(scenario_file, folder);
+        let removed = dir
+            .as_ref()
+            .is_some_and(|dir| remove_asset(dir, name));
+        if !removed {
+            self.status = format!("{name} is still in the library.");
+            return;
+        }
+        if self.playing_clip(scenario_file, name) {
+            self.stop_loop();
+        }
+        self.hold.assets.remove(&asset_key(scenario_file, name));
+        self.hold.save();
+        self.status = format!("{name} is deleted.");
+    }
+
+    pub fn archive_book(&mut self, id: &str) {
+        let name = self
+            .books
+            .iter()
+            .find(|book| book.id == id)
+            .map(|book| book.name.clone())
+            .unwrap_or_else(|| id.to_string());
+        self.hold.removed_books.remove(id);
+        if self.hold.books.contains(id) {
+            self.hold.books.remove(id);
+            self.status = format!("{name} is back on the shelf.");
+        } else {
+            self.hold.books.insert(id.to_string());
+            self.status = format!("{name} is archived.");
+        }
+        self.pending_delete = None;
+        self.hold.save();
+    }
+
+    pub fn delete_book(&mut self, id: &str) {
+        let name = self
+            .books
+            .iter()
+            .find(|book| book.id == id)
+            .map(|book| book.name.clone())
+            .unwrap_or_else(|| id.to_string());
+        let runs = self
+            .books
+            .iter()
+            .find(|book| book.id == id)
+            .is_some_and(|book| book.runs);
+        if !self.confirm_delete(&format!("book:{id}"), &name) {
+            return;
+        }
+        let overlay = rulesets_dir().join(format!("{id}.json"));
+        if overlay.is_file() {
+            let _ = fs::remove_file(overlay);
+        }
+        self.hold.books.remove(id);
+        if runs {
+            self.hold.removed_books.insert(id.to_string());
+        } else {
+            self.books.retain(|book| book.id != id);
+            self.hold.removed_books.insert(id.to_string());
+        }
+        if self.book.as_deref() == Some(id) {
+            self.book = None;
+            self.selection = crate::model::Selection::None;
+        }
+        self.hold.save();
+        self.status = if runs {
+            format!("{name} is off the shelf. The engine still has its rules.")
+        } else {
+            format!("{name} is deleted.")
+        };
+    }
+
+    fn confirm_delete(&mut self, key: &str, title: &str) -> bool {
+        if self.pending_delete.as_deref() == Some(key) {
+            self.pending_delete = None;
+            return true;
+        }
+        self.pending_delete = Some(key.to_string());
+        self.status = format!("Press Delete again to remove {title}.");
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hold_round_trips_and_delete_stays_inside_the_folder() {
+        let dir = std::env::temp_dir().join(format!("dm-hold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let index = dir.join("archive.json");
+        let mut hold = Hold::default();
+        hold.scenarios.insert("ember_hollow.yaml".into());
+        hold.assets.insert("nightmare_dicebound.yaml|dock-waves.mp3".into());
+        hold.save_to(&index);
+        let loaded = Hold::load_from(&index);
+        assert!(loaded.scenarios.contains("ember_hollow.yaml"));
+        assert!(loaded
+            .assets
+            .contains("nightmare_dicebound.yaml|dock-waves.mp3"));
+
+        fs::write(dir.join("note.yaml"), "id: note\n").unwrap();
+        fs::write(dir.join("keep.yaml"), "id: keep\n").unwrap();
+        assert!(remove_scenario(&dir, "note.yaml"));
+        assert!(!dir.join("note.yaml").exists());
+        assert!(dir.join("keep.yaml").is_file());
+        assert!(!remove_scenario(&dir, "../keep.yaml"));
+        assert!(dir.join("keep.yaml").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

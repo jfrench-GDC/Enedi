@@ -7,6 +7,7 @@ binds that browser to the seat until the GM releases it or the campaign resets.
 from __future__ import annotations
 
 import json
+import hashlib
 import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,14 @@ if TYPE_CHECKING:
 
 SEAT_COOKIE = "dm_seat"
 CLAIM_COOKIE = "dm_claim"
+
+
+def campaign_sidecar(store_path: str | None, campaign_id: str, filename: str) -> Path | None:
+    if not store_path or store_path == ":memory:":
+        return None
+    store = Path(store_path).resolve()
+    scope = hashlib.sha256(campaign_id.encode()).hexdigest()
+    return store.with_name(store.name + ".campaigns") / scope / filename
 
 
 @dataclass
@@ -34,10 +43,8 @@ class SeatRegistry:
     path: Path | None = None
 
     @classmethod
-    def for_store(cls, store_path: str | None) -> "SeatRegistry":
-        path = None
-        if store_path and store_path != ":memory:":
-            path = Path(store_path).with_name("seats.json")
+    def for_store(cls, store_path: str | None, campaign_id: str) -> "SeatRegistry":
+        path = campaign_sidecar(store_path, campaign_id, "seats.json")
         reg = cls(path=path)
         reg.load()
         return reg

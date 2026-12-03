@@ -110,7 +110,10 @@ class TestSeatRegistry(unittest.TestCase):
                 app.store.close()
 
 
-class TestSeatHTTP(unittest.TestCase):
+class SeatHTTPCase(unittest.TestCase):
+    manual = False
+    guest_token = None
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.tmp.name, "multi.yaml")
@@ -121,6 +124,8 @@ class TestSeatHTTP(unittest.TestCase):
             provider=ScriptedProvider(["The room waits."]),
             seed=1, token=TOKEN, reset=True,
             public_url="https://table.example",
+            manual=self.manual,
+            guest_token=self.guest_token,
         )
         self.httpd = make_server(self.app, "127.0.0.1", 0)
         self.port = self.httpd.server_address[1]
@@ -158,6 +163,8 @@ class TestSeatHTTP(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read().decode("utf-8"))
 
+
+class TestSeatHTTP(SeatHTTPCase):
     def test_join_url_uses_public_url(self) -> None:
         self.assertEqual(
             self.app.join_url(),
@@ -260,6 +267,73 @@ class TestSeatHTTP(unittest.TestCase):
         code, body = self._get(opener, f"/join?k={TOKEN}")
         self.assertEqual(code, 200)
         self.assertIn(b"Take a seat", body)
+
+
+class TestHumanGM(SeatHTTPCase):
+    manual = True
+
+    def test_host_can_narrate_and_apply_commands_and_player_text_stays_text(self):
+        gm = self._opener()
+        phone = self._opener()
+        self._get(gm, f"/gm?k={TOKEN}")
+        self._get(phone, f"/join?k={TOKEN}")
+        code, _ = self._post(phone, "/api/seats/claim", {"seat": "alpha"})
+        self.assertEqual(code, 200)
+        code, state = self._post(phone, "/api/turn", {"text": "@damage beta 1"})
+        self.assertEqual(code, 200)
+        self.assertEqual(state["gm_mode"], "human")
+        self.assertEqual(state["transcript"][-1]["role"], "player")
+        self.assertEqual(self.app.engine.campaign.entity("beta").hp, 2)
+        code, state = self._post(gm, "/api/turn", {"text": "The room darkens.\n@damage beta 1"})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.app.engine.campaign.entity("beta").hp, 1)
+        self.assertTrue(any(line["role"] == "gm" and line["text"] == "The room darkens."
+                            for line in state["transcript"]))
+        self.assertIsNone(self.app.session.gm)
+
+
+class TestRoleScopedTable(SeatHTTPCase):
+    guest_token = "test-guest-token"
+
+    def test_guest_invite_claims_seat_without_gaining_host_access(self):
+        guest = self._opener()
+        host = self._opener()
+        self._get(host, f"/gm?k={TOKEN}")
+        invite = self._get(host, "/api/seats")[1]["join_url"]
+        self.assertIn(f"k={self.guest_token}", invite)
+        self.assertNotIn(f"k={TOKEN}", invite)
+        self._get(guest, f"/join?k={self.guest_token}")
+        for path in ("/gm", "/edit", "/rules", "/api/scenario", "/api/library"):
+            with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as response:
+                # The UI context cookie requests a face; the credential establishes role.
+                request = urllib.request.Request(self._url(path),
+                    headers={"Cookie": f"dm_token={self.guest_token}; dm_gm=1"})
+                urllib.request.urlopen(request)
+            self.assertEqual(response.exception.code, 403)
+        self.assertEqual(self._post(guest, "/api/look", {})[0], 403)
+        self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+        self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+        self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "beta"})[0], 409)
+        _, state = self._get(guest, "/api/state")
+        self.assertEqual(state["pc"]["id"], "alpha")
+        self.assertNotIn("party_sheets", state)
+        code, checked = self._post(guest, "/api/act", {
+            "type": "check", "ability": "Craft", "actor": "beta", "purpose": "create", "dc": 99,
+        })
+        self.assertEqual(code, 200, checked)
+        self.assertEqual(self.app.engine.campaign.roll_log[-1].actor, "alpha")
+        self.assertEqual(checked["last_check"]["difficulty"], 0)
+        self.assertEqual(self._post(guest, "/api/act", {
+            "type": "damage", "target": "beta", "amount": 1,
+        })[0], 400)
+        self.assertEqual(self.app.engine.campaign.entity("beta").hp, 2)
+        self.assertEqual(self._post(guest, "/api/reset", {})[0], 403)
+        self.assertEqual(self._post(guest, "/api/seats/release", {"seat": "beta"})[0], 403)
+        self.assertEqual(self._post(guest, "/api/seats/release", {"seat": "alpha"})[0], 200)
+        self.assertFalse(self._get(guest, "/api/state")[1]["seated"])
+        self.assertEqual(self._post(guest, "/api/audio", {})[0], 403)
+        self.assertEqual(self._post(guest, "/api/portraits", {})[0], 403)
+        self.assertTrue(self._get(host, "/api/state")[1]["party_sheets"])
 
 
 class TestSoloStillWorks(unittest.TestCase):

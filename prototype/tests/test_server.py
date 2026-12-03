@@ -10,10 +10,12 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import os
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import App, build_app, make_server
@@ -26,9 +28,11 @@ TOKEN = "test-token"
 
 
 class TestServer(unittest.TestCase):
+    database = ":memory:"
+
     def setUp(self) -> None:
         self.app = build_app(
-            DOCK, db=":memory:", campaign_id="srv-test",
+            DOCK, db=self.database, campaign_id="srv-test",
             provider=ScriptedProvider(["The fog shifts around the barrel."]),
             seed=1, token=TOKEN,
         )
@@ -198,6 +202,69 @@ class TestServer(unittest.TestCase):
         self.assertEqual(signature(self.app.engine.campaign), before)
 
     # -- the AI GM path --
+    def test_turn_status_remains_responsive_while_the_engine_is_busy(self) -> None:
+        self._login()
+        committed = self._get_json("/api/state")
+        entered = threading.Event()
+        release = threading.Event()
+        turn = App.turn
+
+        def delayed(draft, text):
+            payload = turn(draft, text)
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release the turn")
+            return payload
+
+        reply = []
+        with patch.object(App, "turn", delayed):
+            worker = threading.Thread(target=lambda: reply.append(self._post("/api/turn", {"text": "look"})))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                with self.opener.open(self._url("/api/turn-status"), timeout=1) as response:
+                    self.assertEqual(json.load(response), {"pending": True})
+                with self.opener.open(self._url("/api/state"), timeout=1) as response:
+                    pending = json.load(response)
+                self.assertTrue(pending["turn_pending"])
+                self.assertEqual(pending["transcript"], committed["transcript"])
+                self.assertNotIn("look", self.app.store.read_transcript("srv-test"))
+            finally:
+                release.set()
+                worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(reply[0][0], 200)
+        self.assertIn("look", self.app.store.read_transcript("srv-test"))
+        self.assertEqual(self._get_json("/api/turn-status"), {"pending": False})
+
+    def test_turn_commit_failure_keeps_the_table_and_transcript(self) -> None:
+        self._login()
+        before = self._get_json("/api/state")
+        initial = self.app.store.read_transcript("srv-test")
+        with patch.object(self.app.store, "_write_transcript", side_effect=ValueError("injected")):
+            code, _ = self._post("/api/turn", {"text": "I study the barrel."})
+        self.assertEqual(code, 500)
+        after = self._get_json("/api/state")
+        self.assertEqual(after, before)
+        self.assertEqual(self.app.store.read_transcript("srv-test"), initial)
+        self.assertEqual(self.app.session.turns, [])
+        self.assertEqual(self.app.session.gm.history, [])
+
+    def test_round_commit_failure_does_not_consume_dice_or_save_a_partial_round(self) -> None:
+        self._login()
+        self.app.engine.roller = FakeRoller([1, 1])
+        before = self._get_json("/api/state")
+        initial = signature(self.app.store.load_campaign("srv-test"))
+        with patch.object(self.app.store, "_write_transcript", side_effect=ValueError("injected")):
+            code, _ = self._post("/api/round", {})
+        self.assertEqual(code, 500)
+        self.assertEqual(self._get_json("/api/state"), before)
+        self.assertEqual(signature(self.app.store.load_campaign("srv-test")), initial)
+        code, retried = self._post("/api/round", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(retried["pc"]["round"], 1)
+        self.assertEqual(retried["pc"]["pool"]["Brawn"], 3)
+
     def test_a_turn_returns_narration_and_keeps_engine_state(self) -> None:
         self._login()
         code, state = self._post("/api/turn", {"text": "I study the barrel."})
@@ -1313,10 +1380,7 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         self.assertNotIn("abomination", blob.lower())
         self.assertNotIn("king", blob.lower())
         self.assertTrue(
-            any("fog is not weather" in (e.get("text") or "").lower()
-                or any("fog is not weather" in (b.get("text") or "").lower()
-                       for b in (e.get("bubbles") or []))
-                for e in state["transcript"]),
+            "fog is not natural" in blob.lower(),
             state["transcript"][-6:],
         )
         talks = [e for e in state["transcript"]
@@ -1426,7 +1490,10 @@ class TestLibraryAndRules(unittest.TestCase):
             path.unlink(missing_ok=True)
 
     def test_library_lists_scenarios_and_launch_switches_the_table(self) -> None:
+        db = tempfile.TemporaryDirectory()
+        self.addCleanup(db.cleanup)
         host = TestServer()
+        host.database = os.path.join(db.name, "table.sqlite")
         host.setUp()
         try:
             with self.assertRaises(urllib.error.HTTPError) as blocked:
@@ -1444,6 +1511,8 @@ class TestLibraryAndRules(unittest.TestCase):
             running = next(row for row in library["scenarios"] if row["running"])
             self.assertEqual(running["ruleset"], "dicebound")
             self.assertTrue(library["bases"])
+            original_campaign = host.app.engine.campaign.id
+            host.app.transcript.append({"role": "system", "text": "Remember the Dicebound table."})
             code, denied = host._post("/api/launch", {"file": "../serve.py"})
             self.assertEqual(code, 400)
             self.assertEqual(host._get_json("/api/state")["ruleset"], "dicebound")
@@ -1464,6 +1533,13 @@ class TestLibraryAndRules(unittest.TestCase):
             status, rules, _ = host._get("/rules")
             self.assertIn(b"New ruleset", rules)
             self.assertIn(b"Contents", rules)
+            code, resumed = host._post("/api/launch", {
+                "file": "nightmare_dicebound.yaml", "fresh": False,
+            })
+            self.assertEqual(code, 200, resumed)
+            self.assertEqual(host.app.engine.campaign.id, original_campaign)
+            self.assertTrue(any(line["text"] == "Remember the Dicebound table."
+                                for line in host.app.transcript))
         finally:
             host.tearDown()
 

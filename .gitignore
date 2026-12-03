@@ -9,11 +9,13 @@ venv/
 
 # Local secrets / config — never commit real keys or local state
 .env
+**/data/studio-settings.json
 
 # SQLite state stores (the "save" file is generated at runtime, not authored)
 **/data/*.sqlite
 **/data/*.sqlite-wal
 **/data/*.sqlite-shm
+**/data/*.sqlite.campaigns/
 **/data/*.mnestic.db
 **/data/*.mnestic.db-*
 **/data/seats.json
@@ -22,10 +24,15 @@ venv/
 live-transcript.json
 **/data/live-transcript.json
 *.bak
+*.yaml.write.lock
+*.yml.write.lock
 
 # OS / editor
 .DS_Store
 *.swp
+
+# Rust
+target/
 
 # Freesound OAuth fetch progress
 **/.oauth-fetched.json

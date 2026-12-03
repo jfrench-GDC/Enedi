@@ -232,6 +232,16 @@ class StateStore:
                 current_location TEXT,
                 objectives    TEXT NOT NULL DEFAULT '{}'
             );
+            CREATE TABLE IF NOT EXISTS campaign_heads (
+                slot        TEXT NOT NULL,
+                scenario_id TEXT NOT NULL,
+                campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+                PRIMARY KEY (slot, scenario_id)
+            );
+            CREATE TABLE IF NOT EXISTS table_transcripts (
+                campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id),
+                contents TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS entities (
                 id          TEXT NOT NULL,
                 campaign_id TEXT NOT NULL,
@@ -288,20 +298,61 @@ class StateStore:
         c.commit()
 
     # -- campaign metadata --
-    def create_campaign(self, c: Campaign) -> str:
-        c.touch()
+    def campaign_head(self, slot: str, scenario_id: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT campaign_id FROM campaign_heads WHERE slot=? AND scenario_id=?",
+            (slot, scenario_id),
+        ).fetchone()
+        return row["campaign_id"] if row else None
+
+    def set_campaign_head(self, slot: str, scenario_id: str, campaign_id: str) -> None:
+        with self.conn:
+            self._write_campaign_head(slot, scenario_id, campaign_id)
+
+    def _write_campaign_head(self, slot: str, scenario_id: str, campaign_id: str) -> None:
         self.conn.execute(
-            """INSERT INTO campaigns
-               (id, scenario_id, ruleset, status, created_at, updated_at, current_location, objectives)
-               VALUES (?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET
-                 status=excluded.status, updated_at=excluded.updated_at,
-                 current_location=excluded.current_location, objectives=excluded.objectives""",
-            (c.id, c.scenario_id, c.ruleset, c.status, c.created_at, c.updated_at,
-             c.current_location, json.dumps(c.objectives)),
+            """INSERT INTO campaign_heads (slot, scenario_id, campaign_id) VALUES (?, ?, ?)
+               ON CONFLICT(slot, scenario_id) DO UPDATE SET campaign_id=excluded.campaign_id""",
+            (slot, scenario_id, campaign_id),
         )
-        self._upsert_entities(c)
-        self.conn.commit()
+
+    def read_transcript(self, campaign_id: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT contents FROM table_transcripts WHERE campaign_id=?", (campaign_id,),
+        ).fetchone()
+        return row["contents"] if row else None
+
+    def _write_transcript(self, campaign_id: str, contents: str) -> None:
+        self.conn.execute(
+            """INSERT INTO table_transcripts (campaign_id, contents) VALUES (?, ?)
+               ON CONFLICT(campaign_id) DO UPDATE SET contents=excluded.contents""",
+            (campaign_id, contents),
+        )
+
+    def save_transcript(self, campaign_id: str, contents: str) -> None:
+        with self.conn:
+            self._write_transcript(campaign_id, contents)
+
+    def create_campaign(
+        self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
+    ) -> str:
+        c.touch()
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO campaigns
+                   (id, scenario_id, ruleset, status, created_at, updated_at, current_location, objectives)
+                   VALUES (?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     status=excluded.status, updated_at=excluded.updated_at,
+                     current_location=excluded.current_location, objectives=excluded.objectives""",
+                (c.id, c.scenario_id, c.ruleset, c.status, c.created_at, c.updated_at,
+                 c.current_location, json.dumps(c.objectives)),
+            )
+            self._upsert_entities(c)
+            if transcript is not None:
+                self._write_transcript(c.id, transcript)
+            if head_slot is not None:
+                self._write_campaign_head(head_slot, c.scenario_id, c.id)
         self._mirror(c)
         return c.id
 

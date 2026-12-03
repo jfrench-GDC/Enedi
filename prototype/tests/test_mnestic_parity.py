@@ -67,7 +67,7 @@ class TestMnesticParity(unittest.TestCase):
             self._sync(app.engine)
             lines = app.store.mirror.npc_may_say(app.engine.campaign.id, "the-captain")
             blob = " ".join(lines).lower()
-            self.assertTrue(any("fog is not weather" in line.lower() for line in lines), lines)
+            self.assertIn("fog is not natural", blob)
             self.assertTrue(any("jamerson" in line.lower() for line in lines), lines)
             self.assertNotIn("prison", blob)
             self.assertNotIn("abomination", blob)

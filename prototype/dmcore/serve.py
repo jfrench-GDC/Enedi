@@ -16,9 +16,9 @@ Why stdlib: the prototype's whole point is a thin, dependency-light core. The
 server is threaded so each request runs in its own thread, and a single
 re-entrant engine lock serialises state mutations so the engine graph is never
 half-written by two actions at once. **Today the lock is held for the whole
-``/api/turn`` path**, including the ~35–120s model call — so other seats queue
-behind one turn. Splitting that (snapshot → release → model → re-acquire → apply)
-is still the next multi-seat latency win; not yet implemented.
+``/api/turn`` path**, including the model call. State reads can use the last
+committed view during that call. ``/api/turn-status`` reports whether work is
+pending without taking the engine lock or reading campaign data.
 
 Host vs player (multi-seat): opening ``/gm``, ``/edit``, ``/app``, or ``/rules``
 sets an HttpOnly ``dm_gm`` cookie. Player faces (``/``, ``/play``, ``/join``)
@@ -41,6 +41,8 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import contextmanager
+from copy import copy, deepcopy
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,13 +50,13 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import environment
 from .audio import content_type, list_loops, resolve_loop, store_loop
-from .author import check_document, read_document, save_document
+from .author import RevisionConflict, check_document, document_revision, read_document, save_document
 from .dice import Roller, attribute_points, validate_character_dice
 from .engine import (Engine, EngineError, affordability_gaps, validate_vitals,
                      VITALS_PER_LEVEL, vitals_budget)
 from .provider import Provider, build_provider
 from .scenario import load_scenario
-from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry
+from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .session import Session, execute_action
 from .state import StateStore
 from .portraits import (
@@ -380,16 +382,20 @@ def _cookie_flags(*, secure: bool = False) -> str:
 class App:
     def __init__(self, scenario, engine: Engine, store: StateStore, provider: Provider,
                  token: str, base_campaign: str, seed: int | None = None,
-                 transcriber=None, public_url: str | None = None) -> None:
+                 transcriber=None, public_url: str | None = None, manual: bool = False,
+                 guest_token: str | None = None) -> None:
         self.scenario = scenario
         self.engine = engine
         self.store = store
         self.provider = provider
         self.token = token
+        self.guest_token = guest_token
+        if guest_token == token:
+            raise ValueError("Host and guest credentials must be distinct.")
         self.base_campaign = base_campaign
         self.seed = seed
         self.public_url = (public_url or "").rstrip("/") or None
-        self.session = Session(scenario, engine, provider=provider, manual=False)
+        self.session = Session(scenario, engine, provider=provider, manual=manual)
         self.transcript: list[dict] = []
         self.last_gate: dict | None = None
         self.last_theater: dict | None = None
@@ -405,36 +411,46 @@ class App:
         self.transcriber = transcriber or get_transcriber()
         self.index_html = self._load_index()
         self.gm_html = self._load_gm()
-        self.seats = SeatRegistry.for_store(getattr(store, "path", None))
+        self.seats = SeatRegistry.for_store(getattr(store, "path", None), engine.campaign.id)
         self.seats.prune_unknown({e.id for e in self.seats.party_entities(engine.campaign)})
         # One re-entrant lock over all engine mutations/reads, so a threaded request
         # can never see or write a half-applied campaign. See module docstring.
         self.lock = threading.RLock()
+        self.turn_pending = threading.Event()
+        self.turn_view: App | None = None
+        self._write_enabled = True
         loc = self._location_name()
         self.transcript.append({
             "role": "system",
             "text": f"Campaign {engine.campaign.id} at {loc}. "
-                    f"GM: {provider.name}.",
+                    f"GM: {'human' if manual else provider.name}.",
         })
+        self._transcript_written: tuple[str, str] | None = None
         self._resume_transcript()
 
     def _transcript_path(self) -> Path | None:
-        path = getattr(self.store, "path", None)
-        if not path or path == ":memory:":
-            return None
-        return Path(path).with_name("live-transcript.json")
+        return campaign_sidecar(self.store.path, self.engine.campaign.id, "live-transcript.json")
 
     def _resume_transcript(self) -> None:
         """The phone's narration lives in memory. Keep it across a restart."""
-        path = self._transcript_path()
-        if path is None or not path.exists():
-            return
+        campaign_id = self.engine.campaign.id
+        contents = self.store.read_transcript(campaign_id)
+        from_database = contents is not None
         try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
+            if contents is None:
+                path = self._transcript_path()
+                if path is None or not path.exists():
+                    return
+                contents = path.read_text(encoding="utf-8")
+            saved = json.loads(contents)
         except (OSError, json.JSONDecodeError):
             return
-        lines = saved.get("transcript") if isinstance(saved, dict) else None
+        if not isinstance(saved, dict):
+            return
+        lines = saved.get("transcript")
         if saved.get("campaign_id") == self.engine.campaign.id and isinstance(lines, list) and lines:
+            if from_database:
+                self._transcript_written = (campaign_id, contents)
             self.transcript = lines
             if isinstance(saved.get("last_shown"), list):
                 self.last_shown = saved["last_shown"]
@@ -446,22 +462,34 @@ class App:
                 self.last_theater = dict(self.last_gate)
             if isinstance(saved.get("last_omen"), dict):
                 self.last_omen = saved["last_omen"]
+            if isinstance(saved.get("last_incoming"), dict):
+                self.last_incoming = saved["last_incoming"]
+            if isinstance(saved.get("last_check"), dict):
+                self.last_check = saved["last_check"]
+            if isinstance(saved.get("last_attack"), dict):
+                self.last_attack = saved["last_attack"]
+
+    def _dump_transcript(self) -> str:
+        return json.dumps({
+            "campaign_id": self.engine.campaign.id,
+            "transcript": self.transcript[-80:],
+            "last_shown": self.last_shown,
+            "last_gate": self.last_gate,
+            "last_theater": self.last_theater,
+            "last_omen": self.last_omen,
+            "last_incoming": self.last_incoming,
+            "last_check": self.last_check,
+            "last_attack": self.last_attack,
+        }, ensure_ascii=False)
 
     def _persist_transcript(self) -> None:
-        path = self._transcript_path()
-        if path is None:
+        if not self._write_enabled:
             return
-        try:
-            path.write_text(json.dumps({
-                "campaign_id": self.engine.campaign.id,
-                "transcript": self.transcript[-80:],
-                "last_shown": self.last_shown,
-                "last_gate": self.last_gate,
-                "last_theater": self.last_theater,
-                "last_omen": self.last_omen,
-            }, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
+        campaign_id = self.engine.campaign.id
+        contents = self._dump_transcript()
+        if self._transcript_written != (campaign_id, contents):
+            self.store.save_transcript(campaign_id, contents)
+            self._transcript_written = (campaign_id, contents)
 
     @staticmethod
     def _load_index() -> str:
@@ -509,12 +537,14 @@ class App:
 
     def join_url(self, host_header: str = "") -> str:
         """Absolute URL for the QR / phone lobby."""
+        token = self.guest_token or self.token
         if self.public_url:
-            return f"{self.public_url}/join?k={self.token}"
+            return f"{self.public_url}/join?k={token}"
         bases = _join_bases(host_header)
         # Prefer a LAN IP when available so phones on Wi-Fi can open the QR.
-        base = next((b for b in bases if "127.0.0.1" not in b), bases[0])
-        return f"{base}/join?k={self.token}"
+        base = (bases[0] if self.guest_token else
+                next((b for b in bases if "127.0.0.1" not in b), bases[0]))
+        return f"{base}/join?k={token}"
 
     def _party_pcs(self) -> list:
         return self.seats.party_entities(self.engine.campaign)
@@ -902,6 +932,7 @@ class App:
             "campaign_id": c.id,
             "status": c.status,
             "scenario": self.scenario.title,
+            "scenario_revision": getattr(self, "scenario_revision", None),
             "scenario_id": self.scenario.id,
             "scenario_description": str(self.scenario.description or "").strip(),
             "ruleset": self.scenario.ruleset,
@@ -910,9 +941,11 @@ class App:
             "party": self._public_party(),
             # The modular UI contract: capabilities and labels, not ruleset names.
             "system": profile,
-            "provider": self.provider.name,
+            "provider": "human" if self.session.manual else self.provider.name,
+            "gm_mode": "human" if self.session.manual else "ai",
             "location": ({
                 "id": loc.id, "name": loc.name, "description": loc.description,
+                "target": c.entities[loc.id].data.get("target") if loc.id in c.entities else None,
                 "ambience": self._loop_url(loc.ambience),
                 "ambience_file": loc.ambience or "",
                 "ambience_gain": (
@@ -1067,6 +1100,10 @@ class App:
                 "damage": pc.data.get("damage"),
                 "surges": pc.data.get("surges"),
                 "max_surges": pc.data.get("max_surges"),
+                **{key: pc.data.get(key) for key in (
+                    "class", "species", "bab", "saves", "thief_skills", "locations",
+                    "willpower", "blood", "humanity",
+                )},
             },
             "intro": self.scenario.setup or "",
             "scene": {
@@ -1683,6 +1720,7 @@ class App:
         enriched = self._resolve_result_sfx({"gate": theater, "sfx": result.get("sfx") or theater.get("sfx")})
         if enriched.get("sfx"):
             theater["sfx"] = enriched["sfx"]
+        theater["event_id"] = secrets.token_hex(8)
         self.last_theater = theater
         # Dicebound / d20 clients still read last_gate.
         self.last_gate = as_gate_alias(theater)
@@ -1693,6 +1731,8 @@ class App:
             self.last_incoming = None
             return
         env = from_incoming(pending, family=self._campaign_family() or "dicebound")
+        if env:
+            env["event_id"] = secrets.token_hex(8)
         self.last_incoming = env
 
     def _remember_gate(self, result: dict) -> None:
@@ -1713,14 +1753,50 @@ class App:
         self.last_gate = gate
         self.last_theater = dict(gate)
 
-    def run_act(self, body: dict) -> tuple[bool, str | None, dict]:
+    def run_act(self, body: dict, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
         """Engine-backed panel act: chip → execute_action → theater → transcript."""
         spec = dict(body or {})
         act_type = str(spec.get("type") or "").strip()
         if not act_type:
             return False, "an act type is required", self.state_payload()
-        spec["actor"] = spec.get("actor") or self._actor()
         family = self._campaign_family()
+        if player_only:
+            fields = {
+                "check": {"ability", "difficulty", "purpose", "dc", "invokes"},
+                "attack": {"target"},
+                "challenge": {"warrant"},
+                "retrieve": set(),
+                "seal": set(),
+                "pass": set(),
+            }.get(act_type)
+            if fields is None:
+                return False, "this move is unavailable to a guest", self.state_payload()
+            spec = {"type": act_type, **{key: spec[key] for key in fields if key in spec}}
+            if act_type == "check":
+                if not isinstance(spec.get("ability"), str) or not spec["ability"].strip():
+                    return False, "a check needs an ability", self.state_payload()
+                if family == "brp":
+                    spec = {"type": "check", "ability": spec["ability"], "difficulty": "regular"}
+                elif family == "fate":
+                    purpose = spec.get("purpose")
+                    spec = {"type": "check", "ability": spec["ability"], "dc": 0}
+                    if purpose in ("create", "overcome", "attack", "defend", "invoke"):
+                        spec["purpose"] = purpose
+                    if purpose == "invoke":
+                        spec["invokes"] = 1
+                else:
+                    tuned = profile_for(self.engine.campaign.ruleset).get("rules") or {}
+                    spec = {"type": "check", "ability": spec["ability"],
+                            "dc": int(tuned.get("dc_medium") or 15)}
+            if act_type == "attack":
+                target = self.engine.campaign.entity(str(spec.get("target") or ""))
+                if target is None or target.kind != "enemy":
+                    return False, "choose a hostile target", self.state_payload()
+            if act_type == "challenge" and not isinstance(spec.get("warrant"), str):
+                return False, "choose a warrant", self.state_payload()
+            spec["actor"] = self._actor()
+        else:
+            spec["actor"] = spec.get("actor") or self._actor()
 
         # Fate invoke spend: decrement fate points before the check.
         invokes = int(spec.get("invokes") or 0)
@@ -2197,6 +2273,65 @@ class App:
             except Exception:
                 pass
 
+    def commit_action(self, action, *args, **kwargs):
+        """Under the table lock, publish gameplay only after SQLite commits it."""
+        view = copy(self)
+        view.lock = threading.RLock()
+        view._write_enabled = False
+        view.engine = copy(self.engine)
+        view.engine.campaign = deepcopy(self.engine.campaign)
+        view.engine.persist = False
+        view.engine.store = None
+        view.seats = deepcopy(self.seats)
+        view.seats.path = None
+        draft = copy(self)
+        draft._write_enabled = False
+        draft.engine = copy(self.engine)
+        draft.engine.campaign = deepcopy(self.engine.campaign)
+        draft.engine.roller = deepcopy(self.engine.roller)
+        draft.engine._results = deepcopy(self.engine._results)
+        draft.engine.store = None
+        draft.session = copy(self.session)
+        draft.session.engine = draft.engine
+        draft.session.turns = list(self.session.turns)
+        if self.session.gm is not None:
+            draft.session.gm = copy(self.session.gm)
+            draft.session.gm.engine = draft.engine
+            draft.session.gm.history = list(self.session.gm.history)
+        fields = ("transcript", *(key for key in vars(self) if key.startswith("last_")))
+        for field in fields:
+            setattr(draft, field, deepcopy(getattr(self, field)))
+            setattr(view, field, deepcopy(getattr(self, field)))
+        self.turn_view = view
+        self.turn_pending.set()
+        try:
+            result = action(draft, *args, **kwargs)
+            contents = draft._dump_transcript()
+            self.store.create_campaign(draft.engine.campaign, transcript=contents)
+            draft.engine.store = self.store
+            self.engine = draft.engine
+            self.session = draft.session
+            for field in fields:
+                setattr(self, field, getattr(draft, field))
+            self._transcript_written = (draft.engine.campaign.id, contents)
+            return result
+        finally:
+            self.turn_pending.clear()
+            self.turn_view = None
+
+    def _logged_engine_result(self, action, *args) -> dict:
+        result = action(self.engine, self._actor(), *args)
+        self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+        return self.state_payload()
+
+    def player_message(self, text: str) -> dict:
+        pc = self._pc()
+        entry = {"role": "player", "text": text, "who": pc.name, "seat": pc.id}
+        self.transcript.append(entry)
+        self.transcript = self.transcript[-200:]
+        self._remember_utterance(entry)
+        return self.state_payload()
+
     def turn(self, text: str) -> dict:
         start = time.perf_counter()
         pc = self._pc()
@@ -2208,16 +2343,21 @@ class App:
             "role": "player", "text": text,
             "who": pc.name, "seat": pc.id,
         }
-        self.transcript.append(player_entry)
-        self._remember_utterance(player_entry)
-        spoken = self._address_by_name(tr.narration)
+        if not self.session.manual:
+            self.transcript.append(player_entry)
+            self._remember_utterance(player_entry)
+        spoken = tr.narration if self.session.manual else self._address_by_name(tr.narration)
         if spoken:
             # Only letter / place-clock ink skips bubbles. A move or look that
             # carries Skiffman speech must still lift into dialogue cards —
             # treating those as page-ink was folding talk into the narrative.
             ink_kinds = {"read", "clock"}
             kinds = {str(r.get("kind") or "") for r in tr.results}
-            if kinds and kinds <= ink_kinds:
+            if self.session.manual:
+                entry = {"role": "gm", "text": spoken}
+                self.transcript.append(entry)
+                self._remember_utterance(entry)
+            elif kinds and kinds <= ink_kinds:
                 spoken = self._strip_invented_speech(spoken)
                 meta = tr.results[0] if len(tr.results) == 1 else {"kind": next(iter(kinds))}
                 entry = {"role": "gm", "text": spoken, "meta": meta}
@@ -2232,7 +2372,7 @@ class App:
                 entry = self._with_page(entry, tr.results)
                 self.transcript.append(entry)
                 self._remember_utterance(entry)
-        elif not tr.results and not tr.rejections:
+        elif not tr.results and not tr.rejections and not self.session.manual:
             self.transcript.append({
                 "role": "system",
                 "text": "The GM did not answer. Is Ollama still running on the PC?",
@@ -2314,9 +2454,9 @@ class App:
         """
         cid = f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
         campaign = self.scenario.build_campaign(cid, seed=self.seed)
-        self.store.create_campaign(campaign)
+        self.store.create_campaign(campaign, head_slot=self.base_campaign)
         self.engine = Engine(campaign, store=self.store, roller=Roller(seed=self.seed))
-        self.session = Session(self.scenario, self.engine, provider=self.provider, manual=False)
+        self.session = Session(self.scenario, self.engine, provider=self.provider, manual=self.session.manual)
         self.transcript = [{
             "role": "system",
             "text": f"A new game begins at {self._location_name()}.",
@@ -2330,7 +2470,7 @@ class App:
         self.last_attack = None
         self.last_turn_ms = None
         self.last_callout = None
-        self.seats.clear()
+        self.seats = SeatRegistry.for_store(self.store.path, cid)
         self._persist_transcript()
         return self.state_payload()
 
@@ -2382,8 +2522,8 @@ class App:
             "scenarios": scenarios,
         }
 
-    def launch(self, filename: str) -> tuple[bool, str | None]:
-        """Replace the campaign on the table with a fresh game of ``filename``.
+    def launch(self, filename: str, *, fresh: bool = True) -> tuple[bool, str | None]:
+        """Switch the table to a campaign for ``filename``.
 
         The file must be a basename inside the scenarios directory. The previous
         campaign stays in the database; the phone and the GM now read the new one.
@@ -2403,29 +2543,41 @@ class App:
         hard = [issue for issue in scenario.validate() if not str(issue).startswith("warning:")]
         if hard:
             return False, "; ".join(hard)
-        campaign_id = (
-            f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
-        )
-        campaign = scenario.build_campaign(campaign_id, seed=self.seed)
-        self.store.create_campaign(campaign)
+        head = None if fresh else self.store.campaign_head(self.base_campaign, scenario.id)
+        campaign = self.store.load_campaign(head) if head else None
+        if campaign is None:
+            campaign_id = (
+                f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+            )
+            campaign = scenario.build_campaign(campaign_id, seed=self.seed)
         engine = Engine(campaign, store=self.store, roller=Roller(seed=self.seed))
+        session = Session(scenario, engine, provider=self.provider, manual=self.session.manual)
+        seats = SeatRegistry.for_store(self.store.path, campaign.id)
+        seats.prune_unknown({e.id for e in seats.party_entities(campaign)})
+        self._persist_transcript()
+        if head is None:
+            self.store.create_campaign(campaign, head_slot=self.base_campaign)
         self.scenario = scenario
         self.scenario_path = str(path)
+        self.scenario_revision = document_revision(self.scenario_path, scenario.raw)
         self.engine = engine
-        self.session = Session(scenario, engine, provider=self.provider, manual=False)
+        self.session = session
         self.transcript = [{
             "role": "system",
-            "text": f"Launched {scenario.title}. Campaign {campaign_id}.",
+            "text": f"Launched {scenario.title}. Campaign {campaign.id}.",
         }]
         self.last_gate = None
+        self.last_theater = None
+        self.last_incoming = None
         self.last_omen = None
         self.last_shown = None
         self.last_check = None
         self.last_attack = None
         self.last_turn_ms = None
         self.last_callout = None
-        self.seats.clear()
-        self.seats.prune_unknown({e.id for e in self.seats.party_entities(campaign)})
+        self.seats = seats
+        self._transcript_written = None
+        self._resume_transcript()
         self._persist_transcript()
         return True, None
 
@@ -2458,6 +2610,19 @@ def _join_bases(host_header: str) -> list[str]:
 # HTTP
 # --------------------------------------------------------------------------- #
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
+    @contextmanager
+    def readable_state():
+        while not app.lock.acquire(timeout=0.02):
+            view = app.turn_view
+            if view is not None:
+                with view.lock:
+                    yield view
+                return
+        try:
+            yield app
+        finally:
+            app.lock.release()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "DungeonMaster/0.1"
 
@@ -2467,44 +2632,57 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             cookie.load(self.headers.get("Cookie", ""))
             return cookie
 
+        def _auth_role(self, supplied: str | None = None) -> str | None:
+            if supplied is None:
+                morsel = self._cookies().get(COOKIE)
+                supplied = str(morsel.value) if morsel else ""
+            if secrets.compare_digest(supplied.encode(), app.token.encode()):
+                return "host"
+            if app.guest_token and secrets.compare_digest(supplied.encode(), app.guest_token.encode()):
+                return "guest"
+            return None
+
         def _token_ok(self) -> bool:
-            morsel = self._cookies().get(COOKIE)
-            return bool(morsel and secrets.compare_digest(str(morsel.value), app.token))
+            return self._auth_role() is not None
 
-        def _token_matches(self, supplied: str | None) -> bool:
-            if not supplied or not app.token:
-                return False
-            a, b = str(supplied), str(app.token)
-            if len(a) != len(b):
-                return False
-            return secrets.compare_digest(a, b)
-
-        def _seat_claim(self) -> tuple[str | None, str | None]:
+        def _seat_claim(self, view: App = app) -> tuple[str | None, str | None]:
             jar = self._cookies()
             seat = jar.get(SEAT_COOKIE)
             claim = jar.get(CLAIM_COOKIE)
             seat_id = str(seat.value) if seat else None
             claim_id = str(claim.value) if claim else None
-            if seat_id and claim_id and app.seats.verify(seat_id, claim_id):
+            if seat_id and claim_id and view.seats.verify(seat_id, claim_id):
                 return seat_id, claim_id
             return None, None
 
-        def _is_gm(self) -> bool:
+        def _is_gm(self, view: App = app) -> bool:
             """True for the table host.
 
             Solo tables (one PC): the shared token holder is the host.
             Multi-seat: only browsers that opened /gm or /edit (dm_gm cookie).
             """
-            if len(app._party_pcs()) <= 1:
+            if app.guest_token:
+                return self._auth_role() == "host"
+            if len(view._party_pcs()) <= 1:
                 return True
             morsel = self._cookies().get(GM_COOKIE)
             return bool(morsel and secrets.compare_digest(str(morsel.value), "1"))
+
+        def _gm_screen(self, view: App = app) -> bool:
+            """True when this request asked for the GM face and may see it.
+
+            A solo token holder is the host, and is also the player. The GM
+            face is the request that sends the dm_gm cookie.
+            """
+            morsel = self._cookies().get(GM_COOKIE)
+            asked = bool(morsel and secrets.compare_digest(str(morsel.value), "1"))
+            return asked and self._is_gm(view)
 
         def _bind_ctx(self, *, gm: bool = False) -> None:
             seat_id, _claim = self._seat_claim()
             _request_ctx.seat = seat_id
             _request_ctx.gm = gm
-            if seat_id is None and not gm:
+            if seat_id is None and not gm and (not app.guest_token or self._auth_role() == "host"):
                 solo = app.seats.auto_solo(app.engine.campaign)
                 if solo is not None:
                     _request_ctx.seat = solo.seat_id
@@ -2514,7 +2692,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             self._bind_ctx(gm=False)
             if getattr(_request_ctx, "seat", None):
                 return True
-            return len(app._party_pcs()) <= 1
+            return len(app._party_pcs()) <= 1 and (not app.guest_token or self._auth_role() == "host")
 
         def _send(self, status: int, body: bytes, ctype: str,
                   extra: dict | None = None) -> None:
@@ -2538,11 +2716,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         def _set_auth_cookies(self, *, seat: str | None = None,
                               claim_id: str | None = None,
                               include_token: bool = True,
+                              role: str | None = None,
                               gm: bool | None = None) -> list[str]:
             pairs = []
             clear: list[str] = []
             if include_token:
-                pairs.append((COOKIE, app.token))
+                token = app.guest_token if (role or self._auth_role()) == "guest" else app.token
+                pairs.append((COOKIE, token))
             if seat and claim_id:
                 pairs.append((SEAT_COOKIE, seat))
                 pairs.append((CLAIM_COOKIE, claim_id))
@@ -2574,6 +2754,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            if parsed.path == "/api/turn-status":
+                if not self._token_ok():
+                    self._json(403, {"error": "join the table first"})
+                else:
+                    self._json(200, {"pending": app.turn_pending.is_set()})
+                return
             # Two faces of the same world: the player console (the phone) and the
             # GM master screen (the PC). Both are token-gated; the engine is shared.
             page = {
@@ -2602,18 +2788,22 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 supplied = (parse_qs(parsed.query).get("k") or [None])[0]
                 # Static CSS/JS must load without the table cookie — otherwise the
                 # first paint races Set-Cookie and ships an unstyled shell.
-                tok_ok = self._token_matches(supplied)
-                if not is_asset and not tok_ok and not self._token_ok():
+                supplied_role = self._auth_role(supplied) if supplied else None
+                role = supplied_role or self._auth_role()
+                if not is_asset and not role:
                     self._send(403, b"Open the tokenised URL printed by the server "
                                     b"(it contains ?k=...).", "text/plain; charset=utf-8")
                     return
+                if app.guest_token and parsed.path in _GM_PATHS and role != "host":
+                    self._send(403, b"Open this page with the host credential.", "text/plain; charset=utf-8")
+                    return
                 extra = {}
                 cookies = []
-                if tok_ok:
-                    cookies.extend(self._set_auth_cookies(include_token=True))
+                if supplied_role and not is_asset:
+                    cookies.extend(self._set_auth_cookies(include_token=True, role=supplied_role))
                 # Solo tables auto-bind the only party seat on first open.
-                with app.lock:
-                    if self._token_ok() or tok_ok:
+                if not is_asset and role and (not app.guest_token or role == "host"):
+                    with app.lock:
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None and not self._seat_claim()[0]:
                             cookies.extend(self._set_auth_cookies(
@@ -2621,7 +2811,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                                 include_token=False))
                 # Role cookie: /gm and /edit mark the host; player faces clear it
                 # so a prior master-screen visit cannot leak GM APIs to a phone.
-                if not is_asset and (self._token_ok() or tok_ok):
+                if not is_asset and role:
                     if parsed.path in _GM_PATHS:
                         cookies.extend(self._set_auth_cookies(
                             include_token=False, gm=True))
@@ -2666,6 +2856,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
                     return
+                if app.guest_token and not self._is_gm():
+                    self._json(403, {"error": "scenario documents are for the host"})
+                    return
                 with app.lock:
                     try:
                         doc = read_document(app.scenario_path)
@@ -2673,11 +2866,15 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         self._json(400, {"error": str(e)})
                         return
                     checked = check_document(doc)
-                    self._json(200, {"document": doc, **checked})
+                    self._json(200, {"document": doc, "revision": document_revision(
+                        app.scenario_path, doc), **checked})
                 return
             if parsed.path == "/api/library":
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
+                    return
+                if app.guest_token and not self._is_gm():
+                    self._json(403, {"error": "the table library is for the host"})
                     return
                 with app.lock:
                     self._json(200, app.library_payload(self.headers.get("Host", "")))
@@ -2692,44 +2889,45 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
                     return
-                with app.lock:
-                    seat_id, _ = self._seat_claim()
+                with readable_state() as view:
+                    seat_id, _ = self._seat_claim(view)
                     cookies = []
-                    host = self._is_gm()
-                    if not seat_id:
+                    host = self._is_gm(view)
+                    screen = self._gm_screen(view)
+                    if not seat_id and view is app and (host or not app.guest_token):
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None:
                             cookies = self._set_auth_cookies(
                                 seat=solo.seat_id, claim_id=solo.claim_id,
                                 include_token=False)
-                            _request_ctx.seat = solo.seat_id
-                            _request_ctx.gm = False
-                        elif host:
-                            self._bind_ctx(gm=True)
-                        else:
-                            # Unseated multi-seat client: lobby only — no PC sheets.
-                            lobby = {
-                                "ok": True,
-                                "seated": False,
-                                "join": "/join",
-                                "seats": app.seats.roster(
-                                    app.engine.campaign, reveal_claims=False),
-                                "join_url": app.join_url(
-                                    self.headers.get("Host", "")),
-                                "campaign_id": app.engine.campaign.id,
-                                "scenario": app.scenario.title,
-                            }
-                            self._json(200, lobby)
-                            return
-                    else:
-                        self._bind_ctx(gm=False)
-                    payload = app.state_payload()
+                            seat_id = solo.seat_id
+                    if not seat_id and (not host or (app.guest_token and not screen)):
+                        self._json(200, {
+                            "ok": True,
+                            "seated": False,
+                            "join": "/join",
+                            "seats": view.seats.roster(
+                                view.engine.campaign, reveal_claims=False),
+                            "join_url": view.join_url(self.headers.get("Host", "")),
+                            "campaign_id": view.engine.campaign.id,
+                            "scenario": view.scenario.title,
+                            "turn_pending": view is not app,
+                        })
+                        return
+                    if not seat_id and view is not app and not screen:
+                        party = view._party_pcs()
+                        if len(party) == 1:
+                            seat_id = party[0].id
+                    _request_ctx.seat = seat_id
+                    _request_ctx.gm = screen or seat_id is None
+                    payload = view.state_payload()
+                    payload["turn_pending"] = view is not app
                     # Only the host context (unseated + dm_gm / solo) sees every sheet.
                     if getattr(_request_ctx, "gm", False):
                         payload["party_sheets"] = [
-                            app._pc_sheet_public(e) for e in app._party_pcs()
+                            view._pc_sheet_public(e) for e in view._party_pcs()
                         ]
-                        payload["join_url"] = app.join_url(
+                        payload["join_url"] = view.join_url(
                             self.headers.get("Host", ""))
                     extra = {"Set-Cookie": cookies} if cookies else None
                     if extra:
@@ -2746,9 +2944,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
                     return
-                with app.lock:
-                    self._json(200, app.seats_payload(
-                        self.headers.get("Host", ""), gm=self._is_gm()))
+                with readable_state() as view:
+                    self._json(200, view.seats_payload(
+                        self.headers.get("Host", ""), gm=self._is_gm(view)))
                 return
             if parsed.path == "/api/audio":
                 if not self._token_ok():
@@ -2778,6 +2976,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             # Voice and place-loops are raw audio, not JSON, and stay outside the
             # engine lock so a long upload never stalls a roll.
             if path == "/api/audio":
+                if app.guest_token and not self._is_gm():
+                    self._json(403, {"error": "asset uploads are for the host"})
+                    return
                 name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
@@ -2799,6 +3000,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 self._json(200, saved)
                 return
             if path == "/api/portraits":
+                if app.guest_token and not self._is_gm():
+                    self._json(403, {"error": "asset uploads are for the host"})
+                    return
                 name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
@@ -2843,6 +3047,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         seat = str(body.get("seat") or "").strip()
                         reclaim = None
                         cur_seat, cur_claim = self._seat_claim()
+                        if app.guest_token and cur_seat and cur_seat != seat:
+                            self._json(409, {"error": "release your current seat before changing seats"})
+                            return
                         if cur_seat == seat:
                             reclaim = cur_claim
                         ok, err, claimed = app.claim_seat(
@@ -2873,10 +3080,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         )
                         return
                     if path == "/api/seats/release":
-                        if not self._is_gm():
+                        seat = str(body.get("seat") or "")
+                        own_seat, _ = self._seat_claim()
+                        if not self._is_gm() and not (app.guest_token and own_seat and own_seat == seat):
                             self._json(403, {"error": "open /gm to free seats"})
                             return
-                        ok, err = app.release_seat(str(body.get("seat") or ""))
+                        ok, err = app.release_seat(seat)
                         if not ok:
                             self._json(400, {"error": err})
                             return
@@ -2890,7 +3099,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         "/api/ruleset", "/api/ruleset/delete",
                     )
                     # Player mutations need a claimed seat when the table is multi-seat.
-                    if path.startswith("/api/") and path not in (
+                    manual_gm_turn = path == "/api/turn" and app.session.manual and self._gm_screen()
+                    if manual_gm_turn:
+                        self._bind_ctx(gm=True)
+                    elif path.startswith("/api/") and path not in (
                         *_GM_MUTATIONS,
                         "/api/seats/claim", "/api/seats/release",
                     ):
@@ -2912,15 +3124,25 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         posted = body.get("document")
                         dry = bool(body.get("dry"))
                         try:
+                            current = read_document(app.scenario_path)
+                            revision = document_revision(app.scenario_path, current)
+                            if body.get("revision") != revision:
+                                self._json(409, {
+                                    "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+                                })
+                                return
                             if dry:
                                 if not isinstance(posted, dict):
                                     self._json(400, {"error": "the editor sent no scenario"})
                                     return
                                 from .author import _merge
-                                merged = _merge(read_document(app.scenario_path), posted)
+                                merged = _merge(current, posted)
                                 self._json(200, {"document": merged, **check_document(merged)})
                                 return
-                            saved = save_document(app.scenario_path, posted)
+                            saved = save_document(app.scenario_path, posted, expected_revision=revision)
+                        except RevisionConflict as e:
+                            self._json(409, {"error": str(e)})
+                            return
                         except (OSError, ValueError, RuntimeError) as e:
                             self._json(400, {"error": str(e)})
                             return
@@ -2928,6 +3150,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, saved)
                             return
                         app.scenario = load_scenario(app.scenario_path)
+                        saved["revision"] = document_revision(app.scenario_path, app.scenario.raw)
+                        app.scenario_revision = saved["revision"]
                         app.session.scenario = app.scenario
                         if app.session.gm is not None:
                             from .gm import system_for
@@ -2943,10 +3167,14 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if len(text) > 4000:
                             self._json(400, {"error": "that message is too long"})
                             return
-                        self._json(200, app.turn(text))
+                        action = App.player_message if app.session.manual and not manual_gm_turn else App.turn
+                        self._json(200, app.commit_action(action, text))
                         return
                     if path == "/api/act":
-                        ok, err, payload = app.run_act(body if isinstance(body, dict) else {})
+                        ok, err, payload = app.commit_action(
+                            App.run_act, body if isinstance(body, dict) else {},
+                            player_only=self._auth_role() == "guest",
+                        )
                         if not ok:
                             self._json(400, {"error": err or "act failed", "state": payload})
                         else:
@@ -2954,18 +3182,15 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         return
                     if path == "/api/cure":
                         try:
-                            cured = app.engine.cure_ailment(
-                                app._actor(), str(body.get("id") or ""))
+                            state = app.commit_action(App._logged_engine_result, Engine.cure_ailment,
+                                                      str(body.get("id") or ""))
                         except EngineError as e:
                             self._json(400, {"error": str(e), "state": app.state_payload()})
                             return
-                        app.transcript.append({
-                            "role": "system", "text": describe_result(cured), "meta": cured,
-                        })
-                        self._json(200, app.state_payload())
+                        self._json(200, state)
                         return
                     if path == "/api/round":
-                        self._json(200, app.roll_round())
+                        self._json(200, app.commit_action(App.roll_round))
                         return
                     if path == "/api/use":
                         item = str(body.get("item") or "").strip()
@@ -2975,7 +3200,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             return
                         target = body.get("target") or None
                         spend = body.get("spend") if isinstance(body.get("spend"), dict) else None
-                        ok, err = app.use_ability(item, ability, target, spend)
+                        ok, err = app.commit_action(App.use_ability, item, ability, target, spend)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -2987,7 +3212,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "an item is required"})
                             return
                         replace = str(body.get("replace") or "").strip() or None
-                        ok, err = app.equip(item, replace)
+                        ok, err = app.commit_action(App.equip, item, replace)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -2998,7 +3223,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if not item:
                             self._json(400, {"error": "an item is required"})
                             return
-                        ok, err = app.unequip(item)
+                        ok, err = app.commit_action(App.unequip, item)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3010,7 +3235,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "a target is required"})
                             return
                         attribute = str(body.get("attribute") or "").strip() or None
-                        ok, err = app.strike(target, attribute)
+                        ok, err = app.commit_action(App.strike, target, attribute)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3023,21 +3248,21 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             return
                         ability = str(body.get("ability") or "").strip() or None
                         target = str(body.get("target") or "").strip() or None
-                        ok, err = app.improvise(item, ability, target)
+                        ok, err = app.commit_action(App.improvise, item, ability, target)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
                             self._json(200, app.state_payload())
                         return
                     if path == "/api/glance":
-                        ok, err = app.glance()
+                        ok, err = app.commit_action(App.glance)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
                             self._json(200, app.state_payload())
                         return
                     if path == "/api/look":
-                        ok, err = app.look()
+                        ok, err = app.commit_action(App.look)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3048,7 +3273,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if not feature:
                             self._json(400, {"error": "a place is required"})
                             return
-                        ok, err = app.examine(feature)
+                        ok, err = app.commit_action(App.examine, feature)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3059,7 +3284,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if not item:
                             self._json(400, {"error": "an item is required"})
                             return
-                        ok, err = app.read(item)
+                        ok, err = app.commit_action(App.read, item)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3070,7 +3295,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if not entry_id:
                             self._json(400, {"error": "an entry is required"})
                             return
-                        ok, err = app.review_journal(entry_id)
+                        ok, err = app.commit_action(App.review_journal, entry_id)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3082,7 +3307,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "a topic is required"})
                             return
                         ability = str(body.get("ability") or "").strip() or None
-                        ok, err = app.talk(topic, ability)
+                        ok, err = app.commit_action(App.talk, topic, ability)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3093,14 +3318,14 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if not location:
                             self._json(400, {"error": "a location is required"})
                             return
-                        ok, err = app.move(location)
+                        ok, err = app.commit_action(App.move, location)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
                             self._json(200, app.state_payload())
                         return
                     if path == "/api/depart":
-                        ok, err = app.depart()
+                        ok, err = app.commit_action(App.depart)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3111,7 +3336,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if not item:
                             self._json(400, {"error": "an item is required"})
                             return
-                        ok, err = app.take(item)
+                        ok, err = app.commit_action(App.take, item)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3121,13 +3346,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         hp = body.get("hp")
                         sanity = body.get("sanity")
                         if body.get("skip"):
-                            ok, err = app.keep_dice(hp, sanity)
+                            ok, err = app.commit_action(App.keep_dice, hp, sanity)
                         else:
                             dice = body.get("dice")
                             if not isinstance(dice, list):
                                 self._json(400, {"error": "dice are required"})
                                 return
-                            ok, err = app.forge_dice(dice, hp, sanity)
+                            ok, err = app.commit_action(App.forge_dice, dice, hp, sanity)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3141,40 +3366,34 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "die, face, and attribute are required"})
                             return
                         try:
-                            spent = app.engine.spend_face_point(
-                                app._actor(), die, int(face), attribute)
+                            state = app.commit_action(App._logged_engine_result, Engine.spend_face_point,
+                                                      die, int(face), attribute)
                         except EngineError as e:
                             self._json(400, {"error": str(e), "state": app.state_payload()})
                             return
-                        app.transcript.append({
-                            "role": "system", "text": describe_result(spent), "meta": spent,
-                        })
-                        self._json(200, app.state_payload())
+                        self._json(200, state)
                         return
                     if path == "/api/quilp":
                         try:
-                            dealt = app.engine.complete_quilp_bargain(app._actor())
+                            state = app.commit_action(App._logged_engine_result, Engine.complete_quilp_bargain)
                         except EngineError as e:
                             self._json(400, {"error": str(e), "state": app.state_payload()})
                             return
-                        app.transcript.append({
-                            "role": "system", "text": describe_result(dealt), "meta": dealt,
-                        })
-                        self._json(200, app.state_payload())
+                        self._json(200, state)
                         return
                     if path == "/api/react":
                         reaction = str(body.get("reaction") or "").strip()
                         if not reaction:
                             self._json(400, {"error": "a reaction is required"})
                             return
-                        ok, err = app.react(reaction)
+                        ok, err = app.commit_action(App.react, reaction)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
                             self._json(200, app.state_payload())
                         return
                     if path == "/api/resolve":
-                        ok, err = app.resolve_attack()
+                        ok, err = app.commit_action(App.resolve_attack)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -3184,7 +3403,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         self._json(200, app.reset())
                         return
                     if path == "/api/launch":
-                        ok, err = app.launch(str(body.get("file") or ""))
+                        ok, err = app.launch(str(body.get("file") or ""),
+                                             fresh=body.get("fresh") is not False)
                         if not ok:
                             self._json(400, {"error": err})
                         else:
@@ -3245,22 +3465,34 @@ def lan_ips() -> list[str]:
 def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "solo",
               provider: Provider | None = None, seed: int | None = None,
               reset: bool = False, token: str | None = None,
-              transcriber=None, public_url: str | None = None) -> App:
+              transcriber=None, public_url: str | None = None, manual: bool = False,
+              guest_token: str | None = None) -> App:
     scenario = load_scenario(scenario_path)
     store = StateStore(db)
     base_campaign = campaign_id
     if reset:
         campaign_id = f"{campaign_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+    else:
+        campaign_id = store.campaign_head(base_campaign, scenario.id) or campaign_id
     try:
         campaign = store.load_campaign(campaign_id)
     except KeyError:
+        campaign = None
+    if campaign is not None and campaign.scenario_id != scenario.id:
+        campaign_id = f"{base_campaign}-{secrets.token_hex(6)}"
+        campaign = None
+    if campaign is None:
         campaign = scenario.build_campaign(campaign_id, seed=seed)
-        store.create_campaign(campaign)
+        store.create_campaign(campaign, head_slot=base_campaign)
+    else:
+        store.set_campaign_head(base_campaign, scenario.id, campaign.id)
     engine = Engine(campaign, store=store, roller=Roller(seed=seed))
     prov = provider or build_provider(None)
     app = App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
-              base_campaign, seed, transcriber=transcriber, public_url=public_url)
+              base_campaign, seed, transcriber=transcriber, public_url=public_url, manual=manual,
+              guest_token=guest_token)
     app.scenario_path = os.path.abspath(scenario_path)
+    app.scenario_revision = document_revision(app.scenario_path, scenario.raw)
     if reset:
         app.seats.clear()
     return app
@@ -3284,12 +3516,16 @@ def main(argv: list[str] | None = None) -> int:
                         "(default: a small JSON model such as LFM2.5-230M)")
     p.add_argument("--seed", type=int, default=None, help="seed dice for reproducible play")
     p.add_argument("--reset", action="store_true", help="start a fresh campaign")
+    p.add_argument("--manual", action="store_true", help="human GM mode on a private host")
+    p.add_argument("--role-scoped", action="store_true", help="separate host and guest credentials")
     p.add_argument("--token", help="fixed access token (default: random each start)")
     p.add_argument("--public-url",
                    help="public base URL for WWW join/QR links "
                         "(e.g. https://table.example.com)")
     p.add_argument("--force", action="store_true", help="run despite scenario warnings")
     args = p.parse_args(argv)
+    if (args.manual or args.role_scoped) and (args.host != "127.0.0.1" or args.public_url):
+        p.error("This mode requires a private host (--host 127.0.0.1).")
 
     scenario = load_scenario(args.scenario)
     issues = scenario.validate()
@@ -3305,11 +3541,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.db != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(args.db)), exist_ok=True)
 
-    provider = build_provider(args.provider, model=args.model,
+    provider = build_provider("scripted" if args.manual else args.provider, model=args.model,
                               decider_model=args.decider, auto_local=True)
     app = build_app(args.scenario, db=args.db, campaign_id=args.campaign,
                     provider=provider, seed=args.seed, reset=args.reset,
-                    token=args.token, public_url=args.public_url)
+                    token=args.token, public_url=args.public_url, manual=args.manual,
+                    guest_token=secrets.token_urlsafe(24) if args.role_scoped or args.manual else None)
     httpd = make_server(app, args.host, args.port)
     port = httpd.server_address[1]
     token = app.token
@@ -3320,12 +3557,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  seats: {len(seats)} ({', '.join(e.name for e in seats) or 'none'})")
     print(f"  provider: {provider.name}"
           + (f" ({getattr(provider, 'model', '')})" if getattr(provider, "model", "") else ""))
-    if provider.name == "scripted":
+    if provider.name == "scripted" and not args.manual:
         print("  [!] No local model reachable — using the scripted GM. "
               "Start Ollama for the real GM.")
     print("\nPlayers join (scan QR on GM screen, or open):")
-    if app.public_url:
-        print(f"  {app.join_url()}")
+    if app.public_url or app.guest_token:
+        print(f"  {app.join_url(f'127.0.0.1:{port}')}")
     elif args.host in ("0.0.0.0", ""):
         ips = lan_ips()
         if ips:

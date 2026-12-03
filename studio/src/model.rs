@@ -1,0 +1,4560 @@
+//! The documents the studio edits: a scenario graph and a rules book.
+//!
+//! These are the same shapes the browser editors already save. Nothing here is
+//! written to disk; Check only looks at the copy in the window.
+
+use std::collections::HashMap;
+
+use rune::{Drag, Phase, Player, TextEdit};
+use rune_kit::shell::PaneState;
+use serde::{Deserialize, Serialize};
+
+/// Where the window is. Play setup, the player desk, and the GM desk live here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Home,
+    Play,
+    Library,
+    Board,
+    Rules,
+    Exchange,
+    News,
+    Custom,
+    Assets,
+    /// Who sits at this machine, and which model the next table asks.
+    Account,
+    /// The live player or GM desk. The table engine stays the server.
+    Desk,
+}
+
+/// Which shelf of the shop is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShopSection {
+    Scenarios,
+    Rules,
+    Assets,
+}
+
+/// Which shelf of the asset library is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetKind {
+    Shelf,
+    Sfx,
+    Music,
+    Amb,
+    Art,
+    Portraits,
+    Locations,
+    Docs,
+}
+
+/// Which face of the live table is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskFace {
+    Player,
+    Gm,
+}
+
+/// Who is at the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Company {
+    Solo,
+    Group,
+}
+
+/// Who runs the session. Solo play is the AI GM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guide {
+    Ai,
+    Human,
+}
+
+/// A table the home screen can set. It does not start the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TablePlan {
+    pub company: Option<Company>,
+    pub guide: Guide,
+    pub scenario: Option<String>,
+}
+
+/// The scenario board's outline, in the same order as the browser editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Locations,
+    People,
+    Items,
+    Weapons,
+    Flow,
+    Sheets,
+}
+
+impl Section {
+    pub fn index(self) -> usize {
+        match self {
+            Section::Locations => 0,
+            Section::People => 1,
+            Section::Items => 2,
+            Section::Weapons => 3,
+            Section::Flow => 4,
+            Section::Sheets => 5,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Section {
+        match index {
+            0 => Section::Locations,
+            1 => Section::People,
+            2 => Section::Items,
+            3 => Section::Weapons,
+            4 => Section::Flow,
+            _ => Section::Sheets,
+        }
+    }
+}
+
+/// What the inspector is bound to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Selection {
+    None,
+    Scenario(String),
+    Place(String),
+    Feature { place: String, id: String },
+    Person(String),
+    Item(String),
+    Fact(String),
+    Aim(usize),
+    Threat(String),
+    Sheet(String),
+    Entry {
+        book: String,
+        chapter: String,
+        id: String,
+    },
+    /// A block on a ruleset's player or GM screen.
+    ScreenBlock { face: String, id: String },
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Sound {
+    pub file: String,
+    pub gain: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Check {
+    pub ability: String,
+    pub tag: String,
+    pub dc: String,
+    pub partial: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Prose {
+    pub fail: String,
+    pub partial: String,
+    pub open: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Feature {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+    pub words: String,
+    pub hidden: bool,
+    pub check: Check,
+    pub prose: Prose,
+    pub fail_sound: Sound,
+    pub partial_sound: Sound,
+    pub open_sound: Sound,
+}
+
+/// Draft cue that turns one ambience bed on or off.
+///
+/// The scenario file keeps the bed's file and gain. A cue lives in the studio
+/// draft: `event` is a clock beat, an exit, or a feature result from
+/// [`scenario_events`], `state` is `on` or `off`, and `fade` is `in`, `out`,
+/// or `instant`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BedTrigger {
+    pub event: String,
+    pub state: String,
+    pub fade: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Layer {
+    pub file: String,
+    pub gain: String,
+    pub triggers: Vec<BedTrigger>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ClockBeat {
+    pub after_round: String,
+    pub verb: String,
+    pub encounter: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Door {
+    pub to: String,
+    pub locked: bool,
+    pub opens_with: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub exits: Vec<String>,
+    pub features: Vec<Feature>,
+    pub ambience: String,
+    pub ambience_gain: String,
+    /// On/off cues for the place's primary ambience bed.
+    pub ambience_triggers: Vec<BedTrigger>,
+    pub layers: Vec<Layer>,
+    pub music: String,
+    pub music_gain: String,
+    pub surface: String,
+    pub clock: Vec<ClockBeat>,
+    pub climate: String,
+    /// `modifies` from the scenario, kept as JSON text.
+    pub environment: String,
+    pub doors: Vec<Door>,
+}
+
+pub const NPC_LINES: &[&str] = &[
+    "ask",
+    "stay",
+    "plea_success",
+    "plea_fail",
+    "knife_resolve",
+    "knife_finesse",
+    "knife_hold",
+    "knife_fail",
+];
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub personality: String,
+    pub motivations: String,
+    pub place: String,
+    pub portrait: String,
+    pub knowledge: String,
+    pub relationships: String,
+    pub reacts_to: String,
+    pub plea_dc: String,
+    pub knife_dc: String,
+    /// Spoken lines, including the standard keys and any the file adds.
+    pub lines: Vec<(String, String)>,
+    /// A sound for each line key. Empty file means silence.
+    pub sounds: Vec<(String, Sound)>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    /// A place id, or empty when the item is not on the board yet.
+    pub at: String,
+    pub feature: String,
+    pub kind: String,
+    pub tucked: bool,
+    /// Where the party finds it, when the scenario says.
+    pub note: String,
+    pub text: String,
+    pub journal: String,
+    pub discovers: String,
+    pub effect: String,
+    pub abilities: String,
+    pub read_sound: Sound,
+    pub take_sound: Sound,
+}
+
+impl Item {
+    /// Weapons, tools, and improvised gear. The editor keeps these off the key-item list.
+    pub fn is_gear(&self) -> bool {
+        matches!(self.kind.as_str(), "weapon" | "tool" | "improvised")
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Fact {
+    pub id: String,
+    pub text: String,
+    pub gm_only: bool,
+    pub known_by: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Aim {
+    pub name: String,
+    pub description: String,
+    /// `start` or `noticed`.
+    pub when: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Threat {
+    pub id: String,
+    pub name: String,
+    pub trigger: String,
+    pub note: String,
+    pub place: String,
+    pub enemies: String,
+    pub reward: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct SheetField {
+    pub key: String,
+    pub value: String,
+    pub long: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Sheet {
+    pub id: String,
+    pub name: String,
+    pub note: String,
+    pub fields: Vec<SheetField>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Scenario {
+    pub id: String,
+    pub title: String,
+    pub ruleset: String,
+    /// Basename under `prototype/scenarios`, when this scenario is a file.
+    pub file: String,
+    #[serde(skip)]
+    pub source_yaml: String,
+    pub description: String,
+    pub setup: String,
+    pub voice: String,
+    /// Picture from the asset library, stored as `scenario.yaml|image.jpg`.
+    pub art: String,
+    pub starting: String,
+    pub places: Vec<Place>,
+    pub people: Vec<Person>,
+    pub items: Vec<Item>,
+    pub facts: Vec<Fact>,
+    pub aims: Vec<Aim>,
+    pub threats: Vec<Threat>,
+    pub sheets: Vec<Sheet>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Entry {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+    /// The engine already runs this entry. The studio does not let an author claim that.
+    pub runs: bool,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Chapter {
+    pub id: String,
+    pub title: String,
+    pub about: String,
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScreenBlock {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScreenZone {
+    pub id: String,
+    pub title: String,
+    pub blocks: Vec<ScreenBlock>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RailTab {
+    #[allow(dead_code)]
+    pub id: String,
+    pub label: String,
+}
+
+/// The player RHSP and the GM desk for one ruleset. The live table reads this arrangement.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Screens {
+    #[serde(default)]
+    pub rail: Vec<RailTab>,
+    #[serde(default)]
+    pub player: Vec<ScreenZone>,
+    #[serde(default)]
+    pub gm: Vec<ScreenZone>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Book {
+    pub id: String,
+    pub name: String,
+    pub family: String,
+    pub says: String,
+    pub runs: bool,
+    pub chapters: Vec<Chapter>,
+    #[serde(default)]
+    pub screens: Screens,
+    #[serde(default)]
+    pub revision: String,
+    #[serde(default)]
+    pub flags: std::collections::BTreeMap<String, bool>,
+}
+
+/// A family a new ruleset can open from. `id` is what gets stored; `name` is the shelf label.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Family {
+    pub id: String,
+    pub name: String,
+    pub says: String,
+}
+
+struct SceneBed {
+    source: String,
+    player: Player,
+    /// Plays when the gain is above the recording. The clip player cannot go past 1.
+    boost: Option<crate::voice::Voice>,
+}
+
+pub struct AbilityDraft {
+    pub item: String,
+    pub ability: String,
+    pub target: Option<String>,
+    pub extra: i64,
+}
+
+pub struct Studio {
+    pub surface: Surface,
+    pub scenarios: Vec<Scenario>,
+    pub scenario: Option<String>,
+    pub section: Section,
+    pub selection: Selection,
+    pub books: Vec<Book>,
+    pub book: Option<String>,
+    pub chapter: String,
+    /// The open book is showing Screens, the player and GM desks, rather than a chapter.
+    pub screens: bool,
+    pub rules_rail_drafts: HashMap<String, TextEdit>,
+    /// Your Stuff → Rules, rather than the shop's rule sets.
+    pub rules_mine: bool,
+    pub asset: AssetKind,
+    /// Your Stuff's asset library, rather than the shop's assets.
+    pub assets_mine: bool,
+    /// Scenarios, rule sets, or assets inside the shop.
+    pub shop: ShopSection,
+    /// The asset filter while the shop is on Assets.
+    pub shop_asset: AssetKind,
+    /// The shop work open in the side panel.
+    pub shop_pick: Option<String>,
+    /// The Community branch of the nav is open.
+    pub community_open: bool,
+    /// The Your Stuff branch of the nav is open.
+    pub stuff_open: bool,
+    /// Who sits at this machine, and which model the next table asks.
+    pub account: crate::account::Account,
+    pub account_name: TextEdit,
+    pub ollama_url: TextEdit,
+    pub narrator: TextEdit,
+    pub decider: TextEdit,
+    pub api_url: TextEdit,
+    pub api_model: TextEdit,
+    pub api_key: TextEdit,
+    /// Models the last lookup found on this machine. Session only.
+    pub found_models: Vec<String>,
+    pub model_note: String,
+    /// Shelves are showing archived things.
+    pub archived_view: bool,
+    /// The last Delete press, waiting for a second press.
+    pub pending_delete: Option<String>,
+    pub hold: crate::hold::Hold,
+    /// An edit in this window has not been written to the scenario file.
+    pub dirty: bool,
+    /// A place opened on the board. Empty is the map of every location.
+    pub focus: String,
+    pub draft_name: TextEdit,
+    pub draft_family: String,
+    pub families: Vec<Family>,
+    pub name_edit: TextEdit,
+    pub body_edit: TextEdit,
+    /// Inspector drafts for the selected scenario entity, keyed by field.
+    pub drafts: HashMap<String, TextEdit>,
+    /// Which audio menu is open, by its select key.
+    pub audio_menu: String,
+    /// The audio card whose mixer is open. Empty leaves every card on play and the wave.
+    pub audio_edit: String,
+    /// The loop currently playing, which scenario it belongs to, and its filename.
+    preview: Option<Player>,
+    /// Filtered preview. Used while a tone filter is on, so the cutoff can move without a restart.
+    filter_voice: Option<crate::voice::Voice>,
+    preview_owner: String,
+    preview_file: String,
+    /// The take inside a playlist that is actually playing. Empty for a single file.
+    preview_take: String,
+    /// Last take played, so the next play of that playlist picks a different one.
+    last_take: String,
+    /// Playback rate and gain multiplier rolled for this preview.
+    preview_rate: f32,
+    preview_level: f32,
+    /// File the preview players share. The second player is the incoming half of a crossfade.
+    preview_path: std::path::PathBuf,
+    preview_next: Option<Player>,
+    /// Outgoing playhead when the overlap began.
+    preview_seam: Option<f64>,
+    /// Completed loop passes. Fade in applies to the first pass only.
+    preview_laps: u32,
+    scrub_want: Option<f32>,
+    scrub_exact: bool,
+    pub table: TablePlan,
+    pub confirm_new_for: Option<String>,
+    /// Work ids listed from this window (`scenario:…` or `ruleset:…`). Nothing is charged.
+    pub listed: Vec<String>,
+    pub status: String,
+    pub desk: Option<crate::table::Desk>,
+    pub desk_face: DeskFace,
+    /// The last table state drawn on the desk.
+    pub table_state: Option<serde_json::Value>,
+    pub desk_line: TextEdit,
+    pub desk_ability: Option<AbilityDraft>,
+    pub desk_theater_seen: [Option<String>; 2],
+    pub desk_reaction: Option<String>,
+    pub desk_terminal_dismissed: bool,
+    pub desk_reset_confirm: bool,
+    pub desk_at: Option<std::time::Instant>,
+    /// The open page of the player rail or the GM desk. Empty uses that face's first page.
+    pub desk_tab: String,
+    /// The open page inside the journal.
+    pub desk_journal: String,
+    /// Narrative or log. Session only. Narrative is the default.
+    pub desk_story: String,
+    /// Journal rows open this session.
+    pub desk_open: Vec<String>,
+    /// Gear kind filter on the journal gear page. Session only.
+    pub desk_gear: String,
+    /// Transcript keys already shown in full, so a reload does not retype history.
+    pub desk_seen: Vec<String>,
+    pub desk_typed_primed: bool,
+    pub desk_type_key: String,
+    pub desk_type_at: Option<std::time::Instant>,
+    /// In-play scenario editor. Session only; the document is saved through the table API.
+    pub editor_open: bool,
+    pub editor_tab: String,
+    pub editor_doc: Option<serde_json::Value>,
+    pub editor_revision: Option<String>,
+    pub editor_files: Vec<String>,
+    pub editor_dirty: bool,
+    pub editor_status: String,
+    pub editor_confirm: bool,
+    pub editor_menu: String,
+    pub editor_text: HashMap<String, TextEdit>,
+    scene_beds: Vec<SceneBed>,
+    scene_shot: Option<Player>,
+    /// A cue louder than the recording. The clip player cannot carry that gain.
+    scene_boost: Option<crate::voice::Voice>,
+    scene_shot_source: String,
+    scene_mark: String,
+    scene_place: String,
+    scene_sfx: String,
+    /// Dicebound creation. Two dice, six faces, three icon slots.
+    pub forge_hp: i32,
+    pub forge_sanity: i32,
+    pub forge_slots: Vec<String>,
+    pub forge_seeded: bool,
+    /// Fingerprint of the dice last drawn, and when their tumble should finish.
+    pub dice_mark: String,
+    pub dice_until: Option<std::time::Instant>,
+    /// UI zoom last applied. The reported scale already includes it, so the next frame
+    /// divides it back out before choosing the zoom again.
+    pub ui_zoom: std::cell::Cell<f32>,
+    /// The first frame may grow a tiny restored window on an unscaled display. Once.
+    pub display_fit: bool,
+    pub sidebar: PaneState,
+    pub inspector: PaneState,
+    /// Board camera. 1 is the size the cards are laid out at. Pan is in view points.
+    pub graph_zoom: f32,
+    pub graph_pan: (f32, f32),
+    /// The canvas size in its own points, from the last layout. Used to fit and to drop cards.
+    pub graph_view: [f32; 4],
+    /// World bounds of the cards last drawn: min x, min y, max x, max y.
+    pub graph_bounds: [f32; 4],
+    /// Which board view has already been fitted into the canvas. A pan or zoom keeps it.
+    graph_fit_for: String,
+    /// Where a card sits, keyed `scenario|kind:id`. Absent uses the laid-out spot.
+    pub node_pos: HashMap<String, (f32, f32)>,
+    pan_grab: Option<(f32, f32)>,
+    node_grab: Option<(String, f32, f32)>,
+}
+
+pub const CHAPTERS: &[(&str, &str, &str)] = &[
+    ("sheet", "Sheet", "What a character is made of."),
+    ("resolution", "Resolution", "How an attempt is rolled."),
+    ("reading", "Reading", "What the result means."),
+    ("price", "Price", "What it costs, and what gets hurt."),
+    ("turn", "Turn", "Who acts, and how much they get."),
+    ("clocks", "Other clocks", "What else is counting."),
+    ("growth", "Growth", "How a character changes."),
+    ("scene", "Scene", "What a room is made of."),
+    ("play", "How to play", "Sitting at this table as a player."),
+    ("run", "How to run", "Preparing and running the session."),
+];
+
+fn dice_mark_of(state: &serde_json::Value) -> String {
+    let Some(shown) = state.get("last_shown").and_then(|value| value.as_array()) else {
+        return String::new();
+    };
+    shown
+        .iter()
+        .map(|die| {
+            let id = die.get("die").and_then(|value| value.as_str()).unwrap_or("");
+            let face = die.get("value").and_then(|value| value.as_i64()).unwrap_or(0);
+            format!("{id}:{face}")
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+impl Studio {
+    pub fn sample() -> Studio {
+        let account = crate::account::Account::load();
+        let account_name = TextEdit::new(&account.name);
+        let ollama_url = TextEdit::new(&account.ollama_url);
+        let narrator = TextEdit::new(&account.narrator);
+        let decider = TextEdit::new(&account.decider);
+        let api_url = TextEdit::new(&account.api_url);
+        let api_model = TextEdit::new(&account.api_model);
+        let api_key = TextEdit::new(&account.api_key);
+        let scenarios = crate::catalog::scenarios();
+        let (families, books) = crate::catalog::rules();
+        let open = scenarios
+            .iter()
+            .find(|scene| scene.id == "ember-hollow")
+            .or_else(|| scenarios.first())
+            .map(|scene| scene.id.clone());
+        let mut studio = Studio {
+            surface: Surface::Library,
+            scenarios,
+            scenario: open.clone(),
+            section: Section::Locations,
+            selection: open
+                .clone()
+                .map(Selection::Scenario)
+                .unwrap_or(Selection::None),
+            books,
+            book: None,
+            chapter: "resolution".into(),
+            screens: false,
+            rules_rail_drafts: HashMap::new(),
+            rules_mine: false,
+            asset: AssetKind::Shelf,
+            assets_mine: false,
+            shop: ShopSection::Scenarios,
+            shop_asset: AssetKind::Shelf,
+            shop_pick: None,
+            community_open: true,
+            stuff_open: false,
+            account,
+            account_name,
+            ollama_url,
+            narrator,
+            decider,
+            api_url,
+            api_model,
+            api_key,
+            found_models: Vec::new(),
+            model_note: String::new(),
+            archived_view: false,
+            pending_delete: None,
+            hold: crate::hold::Hold::load(),
+            dirty: false,
+            focus: String::new(),
+            draft_name: TextEdit::new(""),
+            draft_family: "ember".into(),
+            families,
+            name_edit: TextEdit::new(""),
+            body_edit: TextEdit::new(""),
+            drafts: HashMap::new(),
+            audio_menu: String::new(),
+            audio_edit: String::new(),
+            preview: None,
+            filter_voice: None,
+            preview_owner: String::new(),
+            preview_file: String::new(),
+            preview_take: String::new(),
+            last_take: String::new(),
+            preview_rate: 1.0,
+            preview_level: 1.0,
+            preview_path: std::path::PathBuf::new(),
+            preview_next: None,
+            preview_seam: None,
+            preview_laps: 0,
+            scrub_want: None,
+            scrub_exact: false,
+            table: TablePlan {
+                company: None,
+                guide: Guide::Ai,
+                scenario: open,
+            },
+            confirm_new_for: None,
+            listed: Vec::new(),
+            status: String::new(),
+            desk: None,
+            desk_face: DeskFace::Player,
+            table_state: None,
+            desk_line: TextEdit::new(""),
+            desk_ability: None,
+            desk_theater_seen: [None, None],
+            desk_reaction: None,
+            desk_terminal_dismissed: false,
+            desk_reset_confirm: false,
+            desk_at: None,
+            desk_tab: String::new(),
+            desk_journal: "scenario".into(),
+            desk_story: "narrative".into(),
+            desk_open: Vec::new(),
+            desk_gear: "all".into(),
+            desk_seen: Vec::new(),
+            desk_typed_primed: false,
+            desk_type_key: String::new(),
+            desk_type_at: None,
+            editor_open: false,
+            editor_tab: "place".into(),
+            editor_doc: None,
+            editor_revision: None,
+            editor_files: Vec::new(),
+            editor_dirty: false,
+            editor_status: String::new(),
+            editor_confirm: false,
+            editor_menu: String::new(),
+            editor_text: HashMap::new(),
+            scene_beds: Vec::new(),
+            scene_shot_source: String::new(),
+            scene_shot: None,
+            scene_boost: None,
+            scene_mark: String::new(),
+            scene_place: String::new(),
+            scene_sfx: String::new(),
+            forge_hp: 15,
+            forge_sanity: 10,
+            forge_slots: vec![String::new(); 36],
+            forge_seeded: false,
+            dice_mark: String::new(),
+            dice_until: None,
+            ui_zoom: std::cell::Cell::new(1.0),
+            display_fit: false,
+            sidebar: PaneState::new(280.0).range(200.0, 480.0),
+            inspector: PaneState::new(320.0).range(260.0, 480.0),
+            graph_zoom: 1.0,
+            graph_pan: (24.0, 12.0),
+            graph_view: [0.0, 0.0, 0.0, 0.0],
+            graph_bounds: [0.0, 0.0, 640.0, 480.0],
+            graph_fit_for: String::new(),
+            node_pos: HashMap::new(),
+            pan_grab: None,
+            node_grab: None,
+        };
+        studio.load_fields();
+        studio
+    }
+
+    pub fn family_name(&self, id: &str) -> String {
+        self.families
+            .iter()
+            .find(|family| family.id == id)
+            .map(|family| family.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    pub fn toolbar_title(&self) -> String {
+        match self.surface {
+            Surface::Home => "Home".into(),
+            Surface::Play => "Play".into(),
+            Surface::Exchange => "Shop".into(),
+            Surface::Library => "Scenarios".into(),
+            Surface::News => "News".into(),
+            Surface::Custom => "Custom Scenarios".into(),
+            Surface::Assets => "Assets".into(),
+            Surface::Account => "Account".into(),
+            Surface::Desk => match self.desk_face {
+                DeskFace::Player => "Player".into(),
+                DeskFace::Gm => "GM".into(),
+            },
+            Surface::Board => self
+                .open_scenario()
+                .map(|s| s.title.clone())
+                .unwrap_or_else(|| "Scenario".into()),
+            Surface::Rules => self
+                .open_book_doc()
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| "Rulesets".into()),
+        }
+    }
+
+    pub fn show_library(&mut self) {
+        self.community_open = true;
+        self.surface = Surface::Library;
+        if self.scenario.is_none() {
+            self.scenario = self.scenarios.first().map(|s| s.id.clone());
+        }
+        self.selection = match self.scenario.clone() {
+            Some(id) => Selection::Scenario(id),
+            None => Selection::None,
+        };
+        self.load_fields();
+    }
+
+    pub fn show_home(&mut self) {
+        self.surface = Surface::Home;
+    }
+
+    pub fn show_play(&mut self) {
+        self.surface = Surface::Play;
+        if self.table.scenario.is_none() {
+            self.table.scenario = self
+                .scenario
+                .clone()
+                .or_else(|| self.scenarios.first().map(|scene| scene.id.clone()));
+        }
+        if self.scenario.is_none() {
+            self.scenario = self.table.scenario.clone();
+        }
+    }
+
+    pub fn show_exchange(&mut self) {
+        self.community_open = true;
+        self.surface = Surface::Exchange;
+    }
+
+    pub fn show_shop(&mut self, section: ShopSection) {
+        self.show_exchange();
+        self.shop = section;
+        self.shop_pick = None;
+    }
+
+    pub fn pick_shop(&mut self, id: &str) {
+        self.shop_pick = Some(id.to_string());
+    }
+
+    pub fn show_news(&mut self) {
+        self.community_open = true;
+        self.surface = Surface::News;
+    }
+
+    pub fn show_custom(&mut self) {
+        self.stuff_open = true;
+        self.surface = Surface::Custom;
+        if self.scenario.is_none() {
+            self.scenario = self.scenarios.first().map(|scene| scene.id.clone());
+        }
+    }
+
+    pub fn show_assets(&mut self, mine: bool, kind: AssetKind) {
+        if mine {
+            self.stuff_open = true;
+        } else {
+            self.community_open = true;
+        }
+        self.surface = Surface::Assets;
+        self.assets_mine = mine;
+        self.asset = kind;
+    }
+
+    pub fn show_my_rules(&mut self) {
+        self.stuff_open = true;
+        self.surface = Surface::Rules;
+        self.rules_mine = true;
+        self.book = None;
+        self.screens = false;
+        self.selection = Selection::None;
+        self.load_fields();
+    }
+
+    pub fn show_rule_editor(&mut self) {
+        self.stuff_open = true;
+        self.rules_mine = true;
+        self.surface = Surface::Rules;
+        if self.book.is_none() {
+            self.screens = false;
+            self.selection = Selection::None;
+            self.load_fields();
+        }
+    }
+
+    pub fn set_company(&mut self, company: Company) {
+        self.table.company = Some(company);
+        if company == Company::Solo {
+            self.table.guide = Guide::Ai;
+        }
+        self.surface = Surface::Play;
+        self.status.clear();
+    }
+
+    pub fn set_guide(&mut self, guide: Guide) {
+        if self.table.company == Some(Company::Solo) && guide == Guide::Human {
+            self.table.guide = Guide::Ai;
+            self.status = "Solo play is with the AI GM.".into();
+            return;
+        }
+        self.table.guide = guide;
+        self.status.clear();
+    }
+
+    pub fn pick_table_scenario(&mut self, id: &str) {
+        self.table.scenario = Some(id.to_string());
+        self.scenario = Some(id.to_string());
+    }
+
+    pub fn set_table(&mut self) {
+        if self.table.company.is_none() {
+            self.status = "Choose solo or a group.".into();
+            return;
+        }
+        let Some(id) = self.table.scenario.clone() else {
+            self.status = "Pick a scenario for the table.".into();
+            return;
+        };
+        let title = self
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == id)
+            .map(|scene| scene.title.clone())
+            .unwrap_or(id);
+        let company = match self.table.company {
+            Some(Company::Solo) => "Solo",
+            Some(Company::Group) => "A group in the room",
+            None => "No table",
+        };
+        let guide = match self.table.guide {
+            Guide::Ai => "the AI GM",
+            Guide::Human => "a human GM",
+        };
+        self.status = format!("{title}. {company}, with {guide}. Nothing was charged.");
+    }
+
+    /// Record the table, start its engine, and open the desk that already runs this ruleset.
+    pub fn play_table(&mut self) {
+        self.confirm_new_for = None;
+        self.open_table(false);
+    }
+
+    pub fn new_campaign(&mut self) {
+        let Some(id) = self.table.scenario.clone() else {
+            return;
+        };
+        if self.confirm_new_for.as_ref() != Some(&id) {
+            self.confirm_new_for = Some(id);
+            self.status = "Start a new campaign? Your existing campaign stays saved.".into();
+            return;
+        }
+        self.confirm_new_for = None;
+        self.open_table(true);
+    }
+
+    fn open_table(&mut self, fresh: bool) {
+        self.keep_account();
+        self.set_table();
+        if !self.status.contains("Nothing was charged") {
+            return;
+        }
+        let Some(id) = self.table.scenario.clone() else {
+            return;
+        };
+        let Some(scene) = self.scenarios.iter().find(|scene| scene.id == id) else {
+            self.status = "Pick a scenario for the table.".into();
+            return;
+        };
+        let file = scene.file.clone();
+        let title = scene.title.clone();
+        if file.is_empty() {
+            self.status = format!("{title} is only in this window. It has no scenario file to run.");
+            return;
+        }
+        let guide = self.table.guide;
+        #[cfg(test)]
+        {
+            let _ = (guide, file, fresh);
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            if crate::table::busy() {
+                self.status = "Wait for the current table action before switching campaigns.".into();
+                return;
+            }
+            if self.editor_dirty {
+                self.status = "Save or discard the live editor draft before switching campaigns.".into();
+                return;
+            }
+            let face = if guide == Guide::Human {
+                DeskFace::Gm
+            } else {
+                DeskFace::Player
+            };
+            let mut launch = self.account.launch();
+            launch.manual = guide == Guide::Human;
+            let reuse = self.desk.as_ref().is_some_and(|desk| desk.uses(&launch));
+            if reuse && !fresh && self.desk.as_ref().is_some_and(|desk| desk.scenario_id == id) {
+                self.desk_face = face;
+                self.reveal_desk();
+                return;
+            }
+            if reuse {
+                if let Err(err) = self.desk.as_mut().unwrap().switch(&file, &id, fresh) {
+                    self.status = err;
+                    return;
+                }
+            } else {
+                match crate::table::start(&file, &id, &launch, fresh) {
+                    Ok(desk) => self.desk = Some(desk),
+                    Err(err) => {
+                        self.status = err;
+                        return;
+                    }
+                }
+            }
+            self.desk_face = face;
+            self.desk_ability = None;
+            self.desk_theater_seen = [None, None];
+            self.desk_reaction = None;
+            self.desk_terminal_dismissed = false;
+            self.desk_reset_confirm = false;
+            self.table_state = None;
+            self.desk_at = None;
+            self.forge_seeded = false;
+            self.forge_hp = 15;
+            self.forge_sanity = 10;
+            self.forge_slots = vec![String::new(); 36];
+            self.dice_mark.clear();
+            self.dice_until = None;
+            crate::table::clear_seat();
+            self.surface = Surface::Desk;
+            self.status = format!("{title} is on the table.");
+            self.refresh_desk();
+        }
+    }
+
+    pub fn reveal_desk(&mut self) {
+        if self.desk.is_none() {
+            self.status = "Play a scenario to open the desk.".into();
+            return;
+        }
+        self.surface = Surface::Desk;
+        self.refresh_desk();
+    }
+
+    pub fn open_player_desk(&mut self) {
+        if self.desk.is_none() {
+            self.play_table();
+        }
+        self.show_desk(DeskFace::Player);
+    }
+
+    pub fn open_gm_desk(&mut self) {
+        if self.desk.is_none() {
+            self.play_table();
+        }
+        self.show_desk(DeskFace::Gm);
+    }
+
+    fn show_desk(&mut self, face: DeskFace) {
+        if self.desk_face != face {
+            self.desk_tab.clear();
+        }
+        self.desk_face = face;
+        if self.desk.is_none() {
+            return;
+        }
+        self.surface = Surface::Desk;
+        self.desk_at = None;
+        self.refresh_desk();
+    }
+
+    pub fn set_desk_tab(&mut self, id: &str) {
+        self.desk_tab = id.to_string();
+    }
+
+    pub fn set_desk_journal(&mut self, id: &str) {
+        self.desk_journal = id.to_string();
+    }
+
+    pub fn set_desk_story(&mut self, mode: &str) {
+        if mode == "log" || mode == "narrative" {
+            self.desk_story = mode.to_string();
+        }
+    }
+
+    pub fn journal_open(&self, id: &str) -> bool {
+        self.desk_open.iter().any(|row| row == id)
+    }
+
+    pub fn toggle_journal_row(&mut self, id: &str) {
+        if let Some(index) = self.desk_open.iter().position(|row| row == id) {
+            self.desk_open.remove(index);
+            return;
+        }
+        self.desk_open.push(id.to_string());
+    }
+
+    pub fn open_scenario_builder(&mut self) {
+        if self.editor_dirty {
+            self.editor_status = "Save your in-play changes before opening the Scenario Builder.".into();
+            return;
+        }
+        if let Some(id) = self
+            .desk
+            .as_ref()
+            .map(|desk| desk.scenario_id.clone())
+            .filter(|id| !id.is_empty())
+        {
+            self.scenario = Some(id);
+        }
+        self.editor_open = false;
+        self.open_board();
+    }
+
+    /// Play the scenario's beds. Separate from the asset-library preview.
+    pub fn sync_scene_audio(&mut self) {
+        let Some(state) = self.table_state.clone() else {
+            self.hush_scene();
+            return;
+        };
+        if scene_binding(&state) || crate::desk::campaign_ending(&state) == Some("You died") {
+            self.hush_scene();
+            return;
+        }
+        let loc = state.get("location").cloned().unwrap_or(serde_json::Value::Null);
+        let id = json_str(&loc, "id");
+        let layers = scene_layers(&loc);
+        let music = {
+            let file = json_str(&loc, "music_file");
+            if file.is_empty() { json_str(&loc, "music") } else { file }
+        };
+        let music_gain = loc.get("music_gain").and_then(|v| v.as_f64()).unwrap_or(0.55) as f32;
+        let mark = format!(
+            "{id}|{}|{music}|{music_gain:.3}",
+            layers
+                .iter()
+                .map(|(url, gain)| format!("{url}:{gain:.3}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let moved = !self.scene_place.is_empty() && !id.is_empty() && self.scene_place != id;
+        // The in-play editor owns the beds until it closes. A table refresh must not
+        // put the saved mix back over the sliders.
+        if !self.editor_open && mark != self.scene_mark {
+            self.scene_mark = mark;
+            let mut beds = layers;
+            if !music.is_empty() {
+                beds.push((music, music_gain));
+            }
+            self.apply_beds(&beds);
+        }
+        if moved {
+            let steps = json_str(&loc, "footsteps");
+            if !steps.is_empty() {
+                self.play_oneshot(&steps, 0.72);
+            }
+        }
+        if !id.is_empty() {
+            self.scene_place = id;
+        }
+        self.sync_sfx(&state);
+    }
+
+    pub fn set_scene_beds(&mut self, mark: String, beds: Vec<(String, f32)>) {
+        if mark == self.scene_mark {
+            return;
+        }
+        self.scene_mark = mark;
+        self.apply_beds(&beds);
+    }
+
+    /// Keep a player that is already on this file and only move its gain.
+    /// A new file opens. A file that left the mix stops. The others keep playing.
+    fn apply_beds(&mut self, beds: &[(String, f32)]) {
+        let mut old = std::mem::take(&mut self.scene_beds);
+        let mut next = Vec::new();
+        for (source, gain) in beds {
+            if source.is_empty() {
+                continue;
+            }
+            let gain = gain.clamp(0.0, crate::audio::GAIN_MAX);
+            if let Some(index) = old.iter().position(|bed| bed.source == *source) {
+                let mut bed = old.remove(index);
+                self.ride(&mut bed, gain, true);
+                next.push(bed);
+            } else if let Some(player) = self.open_bed(source, gain.min(1.0), true) {
+                let mut bed = SceneBed {
+                    source: source.clone(),
+                    player,
+                    boost: None,
+                };
+                if gain > 1.0 {
+                    self.ride(&mut bed, gain, true);
+                }
+                next.push(bed);
+            }
+        }
+        for bed in old {
+            bed.player.pause();
+        }
+        self.scene_beds = next;
+    }
+
+    pub fn play_oneshot(&mut self, source: &str, gain: f32) {
+        if source.is_empty() {
+            return;
+        }
+        if let Some(player) = self.scene_shot.take() {
+            player.pause();
+        }
+        self.scene_boost = None;
+        self.scene_shot_source = source.to_string();
+        let gain = gain.clamp(0.0, crate::audio::GAIN_MAX);
+        if gain > 1.0 {
+            if let Some(path) = self.local_audio(source) {
+                let span = crate::audio::LoopSpan::full().with_gain(gain).with_looping(false);
+                if let Ok(voice) = crate::voice::Voice::open(&path, span, 1.0, 1.0, 0.0) {
+                    self.scene_boost = Some(voice);
+                    return;
+                }
+            }
+        }
+        self.scene_shot = self.open_bed(source, gain.min(1.0), false);
+    }
+
+    /// Move the preview of this file without restarting it.
+    pub fn tune_shot(&mut self, source: &str, gain: f32) {
+        if source.is_empty() || self.scene_shot_source != source {
+            return;
+        }
+        let gain = gain.clamp(0.0, crate::audio::GAIN_MAX);
+        if let Some(voice) = &self.scene_boost {
+            voice.retune(
+                crate::audio::LoopSpan::full().with_gain(gain).with_looping(false),
+                1.0,
+                1.0,
+            );
+            return;
+        }
+        if gain > 1.0 {
+            if let Some(player) = self.scene_shot.take() {
+                let at = player.time();
+                player.pause();
+                if let Some(path) = self.local_audio(source) {
+                    let span = crate::audio::LoopSpan::full().with_gain(gain).with_looping(false);
+                    if let Ok(voice) = crate::voice::Voice::open(&path, span, 1.0, 1.0, at) {
+                        self.scene_boost = Some(voice);
+                        return;
+                    }
+                }
+                player.set_volume(1.0);
+                if !player.is_playing() {
+                    player.play();
+                }
+                self.scene_shot = Some(player);
+                return;
+            }
+        }
+        if let Some(player) = &self.scene_shot {
+            player.set_volume(gain.min(1.0));
+        }
+    }
+
+    /// Keep a bed playing, and carry a gain the clip player cannot.
+    fn ride(&self, bed: &mut SceneBed, gain: f32, looping: bool) {
+        let gain = gain.clamp(0.0, crate::audio::GAIN_MAX);
+        if gain <= 1.0 {
+            if bed.boost.take().is_some() && !bed.player.is_playing() {
+                bed.player.play();
+            }
+            if (bed.player.volume() - gain).abs() > 0.001 {
+                bed.player.set_volume(gain);
+            }
+            return;
+        }
+        let span = crate::audio::LoopSpan::full().with_gain(gain).with_looping(looping);
+        if let Some(voice) = &bed.boost {
+            voice.retune(span, 1.0, 1.0);
+            return;
+        }
+        let Some(path) = self.local_audio(&bed.source) else {
+            bed.player.set_volume(1.0);
+            return;
+        };
+        let at = bed.player.time();
+        match crate::voice::Voice::open(&path, span, 1.0, 1.0, at) {
+            Ok(voice) => {
+                bed.player.pause();
+                bed.boost = Some(voice);
+            }
+            Err(_) => bed.player.set_volume(1.0),
+        }
+    }
+
+    fn hush_scene(&mut self) {
+        self.stop_beds();
+        self.scene_mark.clear();
+        self.scene_shot_source.clear();
+        self.scene_boost = None;
+        if let Some(player) = self.scene_shot.take() {
+            player.pause();
+        }
+    }
+
+    fn stop_beds(&mut self) {
+        for bed in self.scene_beds.drain(..) {
+            bed.player.pause();
+        }
+    }
+
+    fn open_bed(&self, source: &str, gain: f32, looping: bool) -> Option<Player> {
+        let player = if let Some(path) = self.local_audio(source) {
+            Player::audio(path)
+        } else {
+            let url = self.remote_audio(source)?;
+            let token = self
+                .desk
+                .as_ref()
+                .map(|desk| desk.token().to_string())
+                .unwrap_or_default();
+            Player::request(url)
+                .header("Cookie", format!("dm_token={token}"))
+                .audio()
+        };
+        player.set_looping(looping);
+        player.set_volume(gain.clamp(0.0, 1.0));
+        player.play();
+        Some(player)
+    }
+
+    fn local_audio(&self, source: &str) -> Option<std::path::PathBuf> {
+        let name = audio_name(source)?;
+        let id = self.desk.as_ref().map(|desk| desk.scenario_id.as_str())?;
+        let file = self.scenarios.iter().find(|scene| scene.id == id)?.file.as_str();
+        let path = crate::audio::folder(file)?.join(name);
+        path.is_file().then_some(path)
+    }
+
+    fn remote_audio(&self, source: &str) -> Option<String> {
+        let source = source.trim();
+        if source.starts_with("http://") || source.starts_with("https://") {
+            return Some(source.to_string());
+        }
+        let port = self.desk.as_ref()?.port;
+        let name = audio_name(source)?;
+        Some(format!("http://127.0.0.1:{port}/audio/{name}"))
+    }
+
+    fn sync_sfx(&mut self, state: &serde_json::Value) {
+        let Some(rows) = state.get("transcript").and_then(|value| value.as_array()) else {
+            return;
+        };
+        for row in rows.iter().rev() {
+            let Some(sfx) = row.get("meta").and_then(|meta| meta.get("sfx")) else {
+                continue;
+            };
+            if sfx.is_null() {
+                continue;
+            }
+            let mark = sfx.to_string();
+            if mark == self.scene_sfx {
+                return;
+            }
+            self.scene_sfx = mark;
+            let (file, gain) = sfx_ref(sfx);
+            if !file.is_empty() {
+                self.play_oneshot(&file, gain);
+            }
+            return;
+        }
+    }
+
+    pub fn refresh_desk(&mut self) -> bool {
+        let Some(desk) = self.desk.as_ref() else {
+            return false;
+        };
+        let port = desk.port;
+        let token = desk.token().to_string();
+        crate::table::kick(port, &token, self.desk_face == DeskFace::Gm, None)
+    }
+
+    /// Puts a line in the composer. Family chips suggest speech; they do not fire a check.
+    pub fn desk_prompt(&mut self, text: &str) {
+        self.desk_line = TextEdit::new(text);
+    }
+
+    pub fn desk_act(&mut self, path: &str, body: serde_json::Value) {
+        let Some(desk) = self.desk.as_ref() else {
+            return;
+        };
+        crate::table::kick(
+            desk.port,
+            desk.token(),
+            self.desk_face == DeskFace::Gm,
+            Some((path.to_string(), body)),
+        );
+    }
+
+    pub fn seed_forge(&mut self) {
+        if self.forge_seeded {
+            return;
+        }
+        let Some(state) = self.table_state.as_ref() else {
+            return;
+        };
+        let budget = state
+            .get("pc")
+            .and_then(|pc| pc.get("vitals_budget"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(25) as i32;
+        let hp = state
+            .get("pc")
+            .and_then(|pc| pc.get("hp"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(15) as i32;
+        let sanity = state
+            .get("pc")
+            .and_then(|pc| pc.get("sanity"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(10) as i32;
+        if budget > 1 && hp >= 1 && sanity >= 1 && hp + sanity == budget {
+            self.forge_hp = hp;
+            self.forge_sanity = sanity;
+        } else if budget > 1 {
+            self.forge_hp = (budget - 1).min(15).max(1);
+            self.forge_sanity = budget - self.forge_hp;
+        }
+        self.forge_seeded = true;
+    }
+
+    pub fn set_vital_hp(&mut self, hp: f32) {
+        let budget = self
+            .table_state
+            .as_ref()
+            .and_then(|state| state.get("pc"))
+            .and_then(|pc| pc.get("vitals_budget"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(25) as i32;
+        let budget = budget.max(2);
+        let hp = (hp.round() as i32).clamp(1, budget - 1);
+        self.forge_hp = hp;
+        self.forge_sanity = budget - hp;
+    }
+
+    pub fn set_vital_sanity(&mut self, sanity: f32) {
+        let budget = self
+            .table_state
+            .as_ref()
+            .and_then(|state| state.get("pc"))
+            .and_then(|pc| pc.get("vitals_budget"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(25) as i32;
+        let budget = budget.max(2);
+        let sanity = (sanity.round() as i32).clamp(1, budget - 1);
+        self.forge_sanity = sanity;
+        self.forge_hp = budget - sanity;
+    }
+
+    pub fn cycle_forge_slot(&mut self, index: usize) {
+        const ORDER: [&str; 5] = ["", "Brawn", "Finesse", "Vision", "Resolve"];
+        let current = self.forge_slots.get(index).map(String::as_str).unwrap_or("");
+        let at = ORDER.iter().position(|name| *name == current).unwrap_or(0);
+        if index < self.forge_slots.len() {
+            self.forge_slots[index] = ORDER[(at + 1) % ORDER.len()].to_string();
+        }
+    }
+
+    pub fn forge_points(&self) -> i32 {
+        self.forge_slots.iter().filter(|slot| !slot.is_empty()).count() as i32
+    }
+
+    pub fn bind_dice(&mut self, skip: bool) {
+        let hp = self.forge_hp;
+        let sanity = self.forge_sanity;
+        if skip {
+            self.desk_act(
+                "/api/character",
+                serde_json::json!({ "skip": true, "hp": hp, "sanity": sanity }),
+            );
+            return;
+        }
+        if self.forge_points() != 10 {
+            self.status = format!("Face points must total 10, not {}.", self.forge_points());
+            return;
+        }
+        let names = ["iron", "glass"];
+        let mut dice = Vec::new();
+        for die in 0..2 {
+            let mut faces = Vec::new();
+            for face in 0..6 {
+                let mut marks = serde_json::Map::new();
+                for slot in 0..3 {
+                    let attr = &self.forge_slots[die * 18 + face * 3 + slot];
+                    if attr.is_empty() {
+                        continue;
+                    }
+                    let next = marks
+                        .get(attr)
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0)
+                        + 1;
+                    marks.insert(attr.clone(), serde_json::json!(next));
+                }
+                if marks.is_empty() {
+                    faces.push(serde_json::json!("blank"));
+                } else {
+                    faces.push(serde_json::Value::Object(marks));
+                }
+            }
+            dice.push(serde_json::json!({ "id": names[die], "faces": faces }));
+        }
+        self.desk_act(
+            "/api/character",
+            serde_json::json!({ "dice": dice, "hp": hp, "sanity": sanity }),
+        );
+    }
+
+    pub fn say_line(&mut self) {
+        let text = self.desk_line.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.desk_line = TextEdit::new("");
+        self.desk_act("/api/turn", serde_json::json!({ "text": text }));
+    }
+
+    pub fn reset_desk_campaign(&mut self) {
+        if self.desk_reset_confirm {
+            self.desk_reset_confirm = false;
+            self.desk_act("/api/reset", serde_json::json!({}));
+        } else {
+            self.desk_reset_confirm = true;
+        }
+    }
+
+    pub fn take_desk_note(&mut self) -> bool {
+        match crate::table::take_note() {
+            Some(note) => {
+                if let Some(state) = note.state {
+                    if self.table_state.as_ref().and_then(|old| old.pointer("/pc/pending_attack"))
+                        != state.pointer("/pc/pending_attack")
+                        || self.table_state.as_ref().and_then(|old| old.pointer("/last_incoming/event_id"))
+                            != state.pointer("/last_incoming/event_id") {
+                        self.desk_reaction = None;
+                    }
+                    if self.table_state.as_ref().and_then(|old| old.get("campaign_id"))
+                        != state.get("campaign_id") {
+                        self.desk_terminal_dismissed = false;
+                        self.desk_reset_confirm = false;
+                        self.desk_theater_seen = [None, None];
+                        self.desk_ability = None;
+                        self.forge_seeded = false;
+                    }
+                    let mark = dice_mark_of(&state);
+                    if !mark.is_empty() && mark != self.dice_mark {
+                        self.dice_mark = mark;
+                        self.dice_until = Some(
+                            std::time::Instant::now() + std::time::Duration::from_millis(1600),
+                        );
+                    }
+                    self.table_state = Some(state);
+                    self.seed_forge();
+                    self.sync_scene_audio();
+                }
+                if let Some(err) = note.error {
+                    self.status = err;
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn toggle_list(&mut self, id: &str, title: &str) {
+        if let Some(index) = self.listed.iter().position(|row| row == id) {
+            self.listed.remove(index);
+            self.status = format!("{title} is off the shelf. Nothing was charged.");
+        } else {
+            self.listed.push(id.to_string());
+            self.status = format!("{title} is listed in this window. Nothing was charged.");
+        }
+    }
+
+    pub fn add_from_shelf(&mut self, id: &str) {
+        match id {
+            "vestry-lamp" => {
+                if self.scenarios.iter().any(|scene| scene.id == "vestry-lamp") {
+                    self.status =
+                        "Vestry Lamp is already in your library. Nothing was charged.".into();
+                    return;
+                }
+                self.scenarios.push(vestry_lamp());
+                self.status = "Vestry Lamp is in your library. Nothing was charged.".into();
+            }
+            "card-struggle" => {
+                if self.books.iter().any(|book| book.id == "card-struggle") {
+                    self.status =
+                        "Card struggle is already on your shelf. Nothing was charged.".into();
+                    return;
+                }
+                self.books.push(card_struggle());
+                self.status = "Card struggle is on your shelf. Nothing was charged.".into();
+            }
+            _ => self.status = "That work is not on the shelf.".into(),
+        }
+    }
+
+    pub fn is_listed(&self, id: &str) -> bool {
+        self.listed.iter().any(|row| row == id)
+    }
+
+    pub fn pick_scenario(&mut self, id: &str) {
+        self.scenario = Some(id.to_string());
+        self.selection = Selection::Scenario(id.to_string());
+        self.surface = Surface::Library;
+        self.load_fields();
+    }
+
+    /// The scenario open in the library is the one the Player and GM desks run.
+    pub fn stage_picked(&mut self) {
+        let Some(id) = self.scenario.clone() else {
+            return;
+        };
+        if self
+            .scenarios
+            .iter()
+            .any(|scene| scene.id == id && !scene.file.is_empty())
+        {
+            self.table.scenario = Some(id);
+        }
+    }
+
+    /// Select a scenario without leaving the page you are on.
+    pub fn choose_scenario(&mut self, id: &str) {
+        self.scenario = Some(id.to_string());
+        self.table.scenario = Some(id.to_string());
+        self.selection = Selection::Scenario(id.to_string());
+        self.load_fields();
+    }
+
+    /// Open one of the scenarios on this machine, including ones already written.
+    pub fn open_scenario_board(&mut self, id: &str) {
+        if !self.scenarios.iter().any(|scene| scene.id == id) {
+            self.status = "That scenario is not on this machine.".into();
+            return;
+        }
+        self.scenario = Some(id.to_string());
+        self.table.scenario = Some(id.to_string());
+        self.focus.clear();
+        self.open_board();
+    }
+
+    pub fn open_board(&mut self) {
+        self.focus.clear();
+        self.stuff_open = true;
+        let Some(id) = self.scenario.clone() else {
+            self.status = "Pick a scenario first.".into();
+            return;
+        };
+        let starting = self
+            .scenarios
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.starting.clone())
+            .unwrap_or_default();
+        self.surface = Surface::Board;
+        self.section = Section::Locations;
+        self.selection = if starting.is_empty() {
+            Selection::None
+        } else {
+            Selection::Place(starting)
+        };
+        self.load_fields();
+    }
+
+    pub fn set_section(&mut self, index: usize) {
+        self.section = Section::from_index(index);
+        self.select_first_in_section();
+    }
+
+    pub fn edit_scenario(&mut self) {
+        let Some(id) = self.scenario.clone() else {
+            return;
+        };
+        self.selection = Selection::Scenario(id);
+        self.load_fields();
+    }
+
+    pub fn select_place(&mut self, id: &str) {
+        self.focus.clear();
+        self.selection = Selection::Place(id.to_string());
+        self.section = Section::Locations;
+        self.load_fields();
+    }
+
+    /// Open one location so its doors, features, people, and items are the board.
+    pub fn select_place_here(&mut self, id: &str) {
+        self.selection = Selection::Place(id.to_string());
+        self.section = Section::Locations;
+        self.load_fields();
+    }
+
+    pub fn enter_place(&mut self, id: &str) {
+        self.focus = id.to_string();
+        self.selection = Selection::Place(id.to_string());
+        self.section = Section::Locations;
+        self.load_fields();
+    }
+
+    pub fn show_map(&mut self) {
+        self.focus.clear();
+    }
+
+    pub fn node_at(&self, node: &str) -> Option<(f32, f32)> {
+        self.node_pos.get(&self.pos_key(node)).copied()
+    }
+
+    pub fn board_view_key(&self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.scenario.as_deref().unwrap_or(""),
+            self.section.index(),
+            self.focus
+        )
+    }
+
+    /// Fit the cards into the canvas the first time this view is shown.
+    pub fn consider_fit(&mut self, view: [f32; 4], bounds: [f32; 4]) -> bool {
+        self.graph_view = view;
+        self.graph_bounds = bounds;
+        let key = self.board_view_key();
+        if self.graph_fit_for == key || view[2] < 40.0 || view[3] < 40.0 {
+            return false;
+        }
+        self.apply_fit(view, bounds);
+        self.graph_fit_for = key;
+        true
+    }
+
+    pub fn fit_board(&mut self) {
+        self.graph_fit_for.clear();
+        if self.graph_view[2] > 40.0 {
+            self.apply_fit(self.graph_view, self.graph_bounds);
+            self.graph_fit_for = self.board_view_key();
+        }
+    }
+
+    fn apply_fit(&mut self, view: [f32; 4], bounds: [f32; 4]) {
+        let bw = (bounds[2] - bounds[0]).max(1.0);
+        let bh = (bounds[3] - bounds[1]).max(1.0);
+        let zoom = ((view[2] - 48.0) / bw)
+            .min((view[3] - 48.0) / bh)
+            .clamp(0.22, 1.2);
+        self.graph_zoom = zoom;
+        self.graph_pan = (
+            (view[2] - bw * zoom) / 2.0 - bounds[0] * zoom,
+            (view[3] - bh * zoom) / 2.0 - bounds[1] * zoom,
+        );
+    }
+
+    /// Zoom about a point in the canvas. Positive factor grows the cards.
+    pub fn zoom_board_at(&mut self, factor: f32, at: (f32, f32)) {
+        let old = self.graph_zoom.max(0.05);
+        let new = (old * factor).clamp(0.22, 2.6);
+        self.graph_pan.0 = at.0 - (at.0 - self.graph_pan.0) * (new / old);
+        self.graph_pan.1 = at.1 - (at.1 - self.graph_pan.1) * (new / old);
+        self.graph_zoom = new;
+        self.graph_fit_for = self.board_view_key();
+    }
+
+    pub fn zoom_board(&mut self, delta: f32) {
+        let factor = if delta >= 0.0 { 1.2 } else { 1.0 / 1.2 };
+        let at = (self.graph_view[2] * 0.5, self.graph_view[3] * 0.5);
+        self.zoom_board_at(factor, at);
+    }
+
+    pub fn wheel_board(&mut self, dx: f32, dy: f32, precise: bool, at: (f32, f32)) {
+        if precise {
+            self.graph_pan.0 += dx;
+            self.graph_pan.1 += dy;
+            self.graph_fit_for = self.board_view_key();
+            return;
+        }
+        if dy == 0.0 {
+            return;
+        }
+        let factor = 1.08_f32.powf(-dy / 40.0);
+        self.zoom_board_at(factor, at);
+    }
+
+    pub fn grabbing_card(&self) -> bool {
+        self.node_grab.is_some()
+    }
+
+    pub fn drag_board(&mut self, d: &Drag) {
+        match d.phase {
+            Phase::Down => self.pan_grab = Some(self.graph_pan),
+            Phase::Move => {
+                if let Some((x, y)) = self.pan_grab {
+                    self.graph_pan = (x + d.dx, y + d.dy);
+                    self.graph_fit_for = self.board_view_key();
+                }
+            }
+            Phase::Up => {
+                if d.cancelled() {
+                    if let Some(at) = self.pan_grab {
+                        self.graph_pan = at;
+                    }
+                }
+                self.pan_grab = None;
+            }
+        }
+    }
+
+    /// Move a card. `shown` is where it was drawn if it has never been dragged.
+    /// Positions stay in this window; Save does not write them.
+    pub fn drag_node(&mut self, node: &str, shown: (f32, f32), d: &Drag) {
+        let key = self.pos_key(node);
+        match d.phase {
+            Phase::Down => {
+                let at = self.node_pos.get(&key).copied().unwrap_or(shown);
+                self.node_grab = Some((key, at.0, at.1));
+                self.pan_grab = None;
+            }
+            Phase::Move => {
+                if d.dx.hypot(d.dy) < 4.0 {
+                    return;
+                }
+                let Some((key, x, y)) = self.node_grab.clone() else {
+                    return;
+                };
+                if key != self.pos_key(node) {
+                    return;
+                }
+                let z = self.graph_zoom.max(0.05);
+                self.node_pos.insert(key, (x + d.dx / z, y + d.dy / z));
+            }
+            Phase::Up => {
+                if d.cancelled() {
+                    if let Some((key, x, y)) = self.node_grab.clone() {
+                        self.node_pos.insert(key, (x, y));
+                    }
+                }
+                self.node_grab = None;
+            }
+        }
+    }
+
+    pub fn select_node(&mut self, node: &str) {
+        let Some((kind, rest)) = node.split_once(':') else {
+            return;
+        };
+        match kind {
+            "place" => self.select_place(rest),
+            "keep" => self.select_place_here(rest),
+            "feat" => {
+                if let Some((place, id)) = rest.split_once(':') {
+                    self.select_feature(place, id);
+                }
+            }
+            "person" => self.select_person(rest),
+            "item" => self.select_item(rest),
+            "threat" => self.select_threat(rest),
+            "fact" => self.select_fact(rest),
+            "aim" => {
+                if let Ok(index) = rest.parse() {
+                    self.select_aim(index);
+                }
+            }
+            "sheet" => self.select_sheet(rest),
+            _ => {}
+        }
+    }
+
+    /// A spot in the middle of what the canvas is showing, in world points.
+    pub fn drop_point(&self) -> (f32, f32) {
+        let z = self.graph_zoom.max(0.05);
+        let w = if self.graph_view[2] > 1.0 {
+            self.graph_view[2]
+        } else {
+            720.0
+        };
+        let h = if self.graph_view[3] > 1.0 {
+            self.graph_view[3]
+        } else {
+            520.0
+        };
+        (
+            (w * 0.5 - self.graph_pan.0) / z,
+            (h * 0.5 - self.graph_pan.1) / z,
+        )
+    }
+
+    fn pos_key(&self, node: &str) -> String {
+        format!("{}|{node}", self.scenario.as_deref().unwrap_or(""))
+    }
+
+    pub fn select_feature(&mut self, place: &str, id: &str) {
+        self.selection = Selection::Feature {
+            place: place.to_string(),
+            id: id.to_string(),
+        };
+        self.load_fields();
+    }
+
+    pub fn select_person(&mut self, id: &str) {
+        self.selection = Selection::Person(id.to_string());
+        self.load_fields();
+    }
+
+    pub fn select_item(&mut self, id: &str) {
+        self.selection = Selection::Item(id.to_string());
+        self.load_fields();
+    }
+
+    pub fn select_fact(&mut self, id: &str) {
+        self.selection = Selection::Fact(id.to_string());
+        self.load_fields();
+    }
+
+    pub fn select_aim(&mut self, index: usize) {
+        self.selection = Selection::Aim(index);
+        self.load_fields();
+    }
+
+    pub fn select_threat(&mut self, id: &str) {
+        self.selection = Selection::Threat(id.to_string());
+        self.load_fields();
+    }
+
+    pub fn select_sheet(&mut self, id: &str) {
+        self.selection = Selection::Sheet(id.to_string());
+        self.section = Section::Sheets;
+        self.load_fields();
+    }
+
+    pub fn show_rules(&mut self) {
+        self.community_open = true;
+        self.surface = Surface::Rules;
+        self.rules_mine = false;
+        self.book = None;
+        self.screens = false;
+        self.selection = Selection::None;
+        self.load_fields();
+    }
+
+    pub fn show_screens(&mut self) {
+        self.surface = Surface::Rules;
+        self.screens = true;
+        self.selection = Selection::None;
+        self.load_fields();
+        self.seed_rules_rail();
+    }
+
+    fn seed_rules_rail(&mut self) {
+        self.rules_rail_drafts = self.open_book_doc().map(|book| book.screens.rail.iter()
+            .map(|tab| (tab.id.clone(), TextEdit::new(&tab.label))).collect()).unwrap_or_default();
+    }
+
+    pub fn edit_rules_rail(&mut self, id: &str) -> &mut TextEdit {
+        self.rules_rail_drafts.entry(id.to_owned()).or_insert_with(|| TextEdit::new(""))
+    }
+
+    pub fn write_rules_rail(&mut self, id: &str) {
+        let Some(label) = self.rules_rail_drafts.get(id).map(|draft| draft.text.clone()) else { return };
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else { return };
+        if let Some(tab) = book.screens.rail.iter_mut().find(|tab| tab.id == id) {
+            tab.label = label;
+            self.dirty = true;
+        }
+    }
+
+    pub fn toggle_rules_flag(&mut self, key: &str) {
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else { return };
+        if let Some(flag) = book.flags.get_mut(key) {
+            *flag = !*flag;
+            self.dirty = true;
+        }
+    }
+
+    pub fn open_rules_book(&mut self, id: &str) {
+        self.surface = Surface::Rules;
+        self.book = Some(id.to_string());
+        let chapter = self
+            .books
+            .iter()
+            .find(|b| b.id == id)
+            .and_then(|b| {
+                b.chapters
+                    .iter()
+                    .find(|c| !c.entries.is_empty())
+                    .map(|c| c.id.clone())
+            })
+            .unwrap_or_else(|| "sheet".into());
+        self.open_chapter(&chapter);
+    }
+
+    pub fn open_chapter(&mut self, id: &str) {
+        self.screens = false;
+        self.chapter = id.to_string();
+        let entry = self
+            .open_book_doc()
+            .and_then(|b| b.chapters.iter().find(|c| c.id == id))
+            .and_then(|c| c.entries.first().map(|e| e.id.clone()));
+        self.selection = match (self.book.clone(), entry) {
+            (Some(book), Some(entry)) => Selection::Entry {
+                book,
+                chapter: id.to_string(),
+                id: entry,
+            },
+            _ => Selection::None,
+        };
+        self.load_fields();
+    }
+
+    pub fn select_screen_block(&mut self, face: &str, id: &str) {
+        self.screens = true;
+        self.selection = Selection::ScreenBlock {
+            face: face.to_string(),
+            id: id.to_string(),
+        };
+    }
+
+    pub fn move_screen_block(&mut self, face: &str, id: &str, zone: &str) {
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
+        let zones = if face == "gm" {
+            &mut book.screens.gm
+        } else {
+            &mut book.screens.player
+        };
+        let mut taken = None;
+        for column in zones.iter_mut() {
+            if let Some(index) = column.blocks.iter().position(|block| block.id == id) {
+                taken = Some(column.blocks.remove(index));
+                break;
+            }
+        }
+        if let Some(block) = taken {
+            if let Some(dest) = zones.iter_mut().find(|column| column.id == zone) {
+                dest.blocks.push(block);
+            }
+        }
+        self.selection = Selection::ScreenBlock {
+            face: face.to_string(),
+            id: id.to_string(),
+        };
+        self.dirty = true;
+        self.status = "Layout draft. Save to use this arrangement on the table.".into();
+    }
+
+    pub fn select_entry(&mut self, id: &str) {
+        let Some(book) = self.book.clone() else {
+            return;
+        };
+        self.selection = Selection::Entry {
+            book,
+            chapter: self.chapter.clone(),
+            id: id.to_string(),
+        };
+        self.load_fields();
+    }
+
+    pub fn add_place(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene
+                    .places
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .collect::<Vec<_>>(),
+                "place",
+            );
+            scene.places.push(Place {
+                id: id.clone(),
+                name: "New place".into(),
+                ..Default::default()
+            });
+            id
+        };
+        let at = self.drop_point();
+        self.node_pos.insert(self.pos_key(&format!("place:{id}")), at);
+        self.section = Section::Locations;
+        self.focus.clear();
+        self.select_place(&id);
+    }
+
+    pub fn add_person(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene
+                    .people
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .collect::<Vec<_>>(),
+                "person",
+            );
+            scene.people.push(Person {
+                id: id.clone(),
+                name: "New person".into(),
+                lines: crate::model::NPC_LINES
+                    .iter()
+                    .map(|key| ((*key).to_string(), String::new()))
+                    .collect(),
+                ..Default::default()
+            });
+            id
+        };
+        self.select_person(&id);
+    }
+
+    pub fn add_item(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene.items.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+                "item",
+            );
+            scene.items.push(Item {
+                id: id.clone(),
+                name: "New item".into(),
+                kind: "clue".into(),
+                ..Default::default()
+            });
+            id
+        };
+        self.section = Section::Items;
+        self.select_item(&id);
+    }
+
+    pub fn add_weapon(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene.items.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+                "weapon",
+            );
+            scene.items.push(Item {
+                id: id.clone(),
+                name: "New weapon".into(),
+                kind: "weapon".into(),
+                ..Default::default()
+            });
+            id
+        };
+        self.section = Section::Weapons;
+        self.select_item(&id);
+    }
+
+    pub fn add_threat(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene
+                    .threats
+                    .iter()
+                    .map(|threat| threat.id.clone())
+                    .collect::<Vec<_>>(),
+                "threat",
+            );
+            scene.threats.push(Threat {
+                id: id.clone(),
+                name: "New threat".into(),
+                ..Default::default()
+            });
+            id
+        };
+        self.section = Section::People;
+        self.select_threat(&id);
+    }
+
+    pub fn add_sheet(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene
+                    .sheets
+                    .iter()
+                    .map(|sheet| sheet.id.clone())
+                    .collect::<Vec<_>>(),
+                "sheet",
+            );
+            scene.sheets.push(Sheet {
+                id: id.clone(),
+                name: "New character".into(),
+                ..Default::default()
+            });
+            id
+        };
+        self.select_sheet(&id);
+    }
+
+    pub fn add_fact(&mut self) {
+        let id = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            let id = fresh_id(
+                &scene.facts.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+                "fact",
+            );
+            scene.facts.push(Fact {
+                id: id.clone(),
+                ..Default::default()
+            });
+            id
+        };
+        self.select_fact(&id);
+    }
+
+    pub fn add_aim(&mut self) {
+        let index = {
+            let Some(scene) = self.open_scenario_mut() else {
+                return;
+            };
+            scene.aims.push(Aim {
+                name: "New aim".into(),
+                when: "start".into(),
+                ..Default::default()
+            });
+            scene.aims.len() - 1
+        };
+        self.select_aim(index);
+    }
+
+    pub fn connect(&mut self, from: &str, to: &str) {
+        if let Some(scene) = self.open_scenario_mut() {
+            if let Some(place) = scene.places.iter_mut().find(|p| p.id == from) {
+                if !place.exits.iter().any(|exit| exit == to) {
+                    place.exits.push(to.to_string());
+                }
+                if !place.doors.iter().any(|door| door.to == to) {
+                    place.doors.push(Door {
+                        to: to.to_string(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        self.load_fields();
+    }
+
+    pub fn disconnect(&mut self, from: &str, to: &str) {
+        if let Some(scene) = self.open_scenario_mut() {
+            if let Some(place) = scene.places.iter_mut().find(|p| p.id == from) {
+                place.exits.retain(|exit| exit != to);
+                place.doors.retain(|door| door.to != to);
+            }
+        }
+        self.load_fields();
+    }
+
+    pub fn write_name(&mut self) {
+        let text = self.name_edit.text.clone();
+        let selection = self.selection.clone();
+        self.write_field(selection, true, text);
+    }
+
+    pub fn write_body(&mut self) {
+        let text = self.body_edit.text.clone();
+        let selection = self.selection.clone();
+        self.write_field(selection, false, text);
+    }
+
+    pub fn check(&mut self) {
+        if self.surface == Surface::Board && self.open_scenario().is_some_and(|s| !s.file.is_empty()) {
+            self.apply_board(true);
+            return;
+        }
+        self.status = self.check_report();
+    }
+
+    pub fn save(&mut self) {
+        if self.surface == Surface::Rules {
+            let Some(book) = self.open_book_doc() else {
+                self.status = "Choose a ruleset to save.".into();
+                return;
+            };
+            if cfg!(test) {
+                self.status = "Not written. Use an isolated rules profile to test saving.".into();
+                return;
+            }
+            match crate::catalog::save_rules(book) {
+                Ok(saved) => {
+                    if let Some(book) = self.books.iter_mut().find(|book| book.id == saved.id) {
+                        *book = saved;
+                    }
+                    self.dirty = false;
+                    self.load_fields();
+                    self.seed_rules_rail();
+                    self.status = "Rules profile saved.".into();
+                }
+                Err(error) => self.status = format!("Not written. {error}"),
+            }
+            return;
+        }
+        if self.surface == Surface::Board && !cfg!(test) {
+            self.apply_board(false);
+        } else {
+            self.status = "Not written. Use an isolated scenario to test saving.".into();
+        }
+    }
+
+    fn apply_board(&mut self, dry: bool) {
+        let Some(scene) = self.open_scenario() else {
+            self.status = "Choose a scenario.".into();
+            return;
+        };
+        let path = crate::hold::scenarios_dir().join(&scene.file);
+        let prefix = if dry { "Check" } else { "Not written." };
+        let reply = match crate::catalog::apply_board(scene, dry) {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.status = format!("{prefix} {error}");
+                return;
+            }
+        };
+        let messages = |key| reply.get(key).and_then(serde_json::Value::as_array).into_iter()
+            .flatten().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(" · ");
+        if reply.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+            self.status = format!("{prefix} {}", messages("issues"));
+            return;
+        }
+        let warnings = messages("warnings");
+        if dry {
+            self.status = self.check_report();
+        } else {
+            if let Some(reloaded) = crate::catalog::read_scenario(&path) {
+                if let Some(scene) = self.open_scenario_mut() {
+                    let art = scene.art.clone();
+                    *scene = reloaded;
+                    scene.art = art;
+                }
+                self.load_fields();
+            }
+            self.dirty = false;
+            self.status = if let Some(revision) = reply.get("revision").and_then(serde_json::Value::as_str) {
+                let revision = revision.get(..8).unwrap_or(revision);
+                let live = self.desk.as_ref().filter(|desk| Some(&desk.scenario_id) == self.scenario.as_ref())
+                    .and(self.table_state.as_ref())
+                    .and_then(|state| state.get("scenario_revision"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(|live| format!(" Live scenario: {}.", live.get(..8).unwrap_or(live)))
+                    .unwrap_or_default();
+                format!("Saved revision {revision}.{live} Start a new campaign to rebuild from the saved scenario.")
+            } else {
+                "Scenario is already up to date.".into()
+            };
+        }
+        if !warnings.is_empty() {
+            self.status.push_str(&format!(" Warnings: {warnings}"));
+        }
+    }
+
+    pub fn write_ruleset(&mut self) {
+        let name = self.draft_name.text.trim().to_string();
+        let id = slug(&name);
+        if id.is_empty() {
+            self.status = "Name the ruleset to write it down.".into();
+            return;
+        }
+        if self.books.iter().any(|b| b.id == id) {
+            self.status = format!("{name} is already on the shelf.");
+            return;
+        }
+        let family = self.draft_family.clone();
+        let says = self
+            .families
+            .iter()
+            .find(|row| row.id == family)
+            .map(|row| row.says.clone())
+            .unwrap_or_default();
+        let mut chapters = empty_chapters();
+        if let Some(chapter) = chapters.iter_mut().find(|c| c.id == "resolution") {
+            chapter.entries.push(Entry {
+                id: "attempt".into(),
+                kind: "rule".into(),
+                title: "An attempt".into(),
+                text:
+                    "Describe how an attempt is rolled. The engine does not roll this ruleset yet."
+                        .into(),
+                runs: false,
+                locked: false,
+            });
+        }
+        self.books.push(Book {
+            id: id.clone(),
+            name,
+            family,
+            says,
+            runs: false,
+            chapters,
+            screens: Screens::default(),
+            revision: String::new(),
+            flags: Default::default(),
+        });
+        self.draft_name = TextEdit::new("");
+        self.open_rules_book(&id);
+        self.status = "Written into this window. The engine does not roll it yet.".into();
+    }
+
+    pub fn check_report(&self) -> String {
+        let Some(scene) = self.open_scenario() else {
+            return "Pick a scenario to check.".into();
+        };
+        let mut problems = Vec::new();
+        if scene.places.iter().all(|p| p.id != scene.starting) {
+            problems.push(format!(
+                "the starting place {} is not on the board",
+                scene.starting
+            ));
+        }
+        for place in &scene.places {
+            if place.name.trim().is_empty() {
+                problems.push(format!("{} has no name", place.id));
+            }
+            for exit in &place.exits {
+                if scene.places.iter().all(|other| &other.id != exit) {
+                    problems.push(format!(
+                        "{} lists a door to {exit}, which is not a place",
+                        place.name
+                    ));
+                }
+            }
+        }
+        for person in &scene.people {
+            if person.name.trim().is_empty() {
+                problems.push(format!("{} has no name", person.id));
+            }
+        }
+        for item in &scene.items {
+            if item.name.trim().is_empty() {
+                problems.push(format!("{} has no name", item.id));
+            }
+        }
+        if problems.is_empty() {
+            let start = scene
+                .places
+                .iter()
+                .find(|p| p.id == scene.starting)
+                .map(|p| p.name.as_str())
+                .unwrap_or(scene.starting.as_str());
+            format!(
+                "{}: {} places. Starting place is {start}. Names and doors line up.",
+                scene.title,
+                scene.places.len()
+            )
+        } else {
+            format!("{}: {}.", scene.title, problems.join("; "))
+        }
+    }
+
+    pub fn open_scenario(&self) -> Option<&Scenario> {
+        let id = self.scenario.as_deref()?;
+        self.scenarios.iter().find(|s| s.id == id)
+    }
+
+    pub fn open_book_doc(&self) -> Option<&Book> {
+        let id = self.book.as_deref()?;
+        self.books.iter().find(|b| b.id == id)
+    }
+
+    pub fn current_chapter(&self) -> Option<&Chapter> {
+        self.open_book_doc()?
+            .chapters
+            .iter()
+            .find(|c| c.id == self.chapter)
+    }
+
+    fn open_scenario_mut(&mut self) -> Option<&mut Scenario> {
+        let id = self.scenario.clone()?;
+        self.scenarios.iter_mut().find(|s| s.id == id)
+    }
+
+    fn select_first_in_section(&mut self) {
+        let choice = self.open_scenario().map(|scene| match self.section {
+            Section::Locations => scene.places.first().map(|p| Selection::Place(p.id.clone())),
+            Section::People => scene
+                .people
+                .first()
+                .map(|p| Selection::Person(p.id.clone())),
+            Section::Items => scene
+                .items
+                .iter()
+                .find(|item| !item.is_gear())
+                .map(|item| Selection::Item(item.id.clone())),
+            Section::Weapons => scene
+                .items
+                .iter()
+                .find(|item| item.is_gear())
+                .map(|item| Selection::Item(item.id.clone())),
+            Section::Flow => scene
+                .facts
+                .first()
+                .map(|fact| Selection::Fact(fact.id.clone()))
+                .or_else(|| scene.aims.first().map(|_| Selection::Aim(0))),
+            Section::Sheets => scene
+                .sheets
+                .first()
+                .map(|sheet| Selection::Sheet(sheet.id.clone())),
+        });
+        self.selection = choice.flatten().unwrap_or(Selection::None);
+        self.load_fields();
+    }
+
+    fn load_fields(&mut self) {
+        let (name, body) = self.fields_of();
+        self.name_edit = TextEdit::new(name);
+        self.body_edit = TextEdit::new(body);
+        let pairs = self.draft_pairs();
+        self.drafts.clear();
+        for (key, value) in pairs {
+            self.drafts.insert(key, TextEdit::new(value));
+        }
+    }
+
+    pub fn draft_mut(&mut self, key: &str) -> &mut TextEdit {
+        self.drafts
+            .entry(key.to_string())
+            .or_insert_with(|| TextEdit::new(""))
+    }
+
+    pub fn set_draft(&mut self, key: &str, value: &str) {
+        self.drafts
+            .insert(key.to_string(), TextEdit::new(value));
+        self.commit_selection();
+    }
+
+    pub fn audio_names(&self) -> Vec<String> {
+        let Some(dir) = self.audio_folder() else {
+            return Vec::new();
+        };
+        crate::audio::list(&dir)
+    }
+
+    pub fn is_previewing(&self) -> bool {
+        self.preview.is_some() || self.filter_voice.is_some()
+    }
+
+    pub fn playing_clip(&self, scenario_file: &str, name: &str) -> bool {
+        self.preview_owner == scenario_file
+            && self.preview_file == name
+            && (self.preview.is_some() || self.filter_voice.is_some())
+    }
+
+    pub fn playhead(&self) -> f32 {
+        if let Some(voice) = &self.filter_voice {
+            return voice.fraction();
+        }
+        let Some(player) = &self.preview else {
+            return 0.0;
+        };
+        let duration = player.duration().unwrap_or(0.0);
+        if duration <= 0.0 {
+            return 0.0;
+        }
+        (player.time() / duration).clamp(0.0, 1.0) as f32
+    }
+
+    pub fn clip_clock(&self) -> (f64, f64) {
+        if let Some(voice) = &self.filter_voice {
+            return (voice.time(), voice.duration());
+        }
+        let Some(player) = &self.preview else {
+            return (0.0, 0.0);
+        };
+        (player.time(), player.duration().unwrap_or(0.0))
+    }
+
+    pub fn play_loop(&mut self, name: &str) {
+        if name.is_empty() {
+            self.stop_loop();
+            return;
+        }
+        let owner = self
+            .open_scenario()
+            .map(|scene| scene.file.clone())
+            .unwrap_or_default();
+        if self.playing_clip(&owner, name) {
+            self.stop_loop();
+            return;
+        }
+        let Some(path) = self.audio_folder().map(|dir| dir.join(name)) else {
+            self.status = "This scenario has no audio folder.".into();
+            return;
+        };
+        if !path.is_file() {
+            self.status = format!("{name} is not in this scenario's audio folder.");
+            return;
+        }
+        self.stop_loop();
+        let span = crate::audio::shown(&path);
+        self.preview_path = path.clone();
+        self.preview_owner = self
+            .open_scenario()
+            .map(|scene| scene.file.clone())
+            .unwrap_or_default();
+        self.preview_file = name.to_string();
+        if self.start_filtered(&path, span, true) {
+            self.status = format!("Playing {name}.");
+            return;
+        }
+        let player = Player::audio(path);
+        player.set_looping(span.native_loop());
+        self.arm(span, &player);
+        player.play();
+        self.preview = Some(player);
+        self.status = format!("Playing {name}.");
+    }
+
+    pub fn toggle_audio_edit(&mut self, scenario_file: &str, name: &str) {
+        let key = format!("{scenario_file}-{name}");
+        if self.audio_edit == key {
+            self.audio_edit.clear();
+        } else {
+            self.audio_edit = key;
+        }
+    }
+
+    pub fn play_clip(&mut self, scenario_file: &str, name: &str) {
+        if self.playing_clip(scenario_file, name) {
+            self.stop_loop();
+            return;
+        }
+        self.open_clip(scenario_file, name, true);
+    }
+
+    pub fn scrub_clip(&mut self, scenario_file: &str, name: &str, fraction: f32, exact: bool) {
+        if !self.playing_clip(scenario_file, name) {
+            self.open_clip(scenario_file, name, false);
+        }
+        self.scrub_want = Some(fraction.clamp(0.0, 1.0));
+        self.scrub_exact = exact;
+        self.apply_scrub();
+    }
+
+    pub fn follow_preview(&mut self) {
+        self.apply_scrub();
+        if self.sync_filter() {
+            return;
+        }
+        self.wrap_preview();
+    }
+
+    /// Keep a filtered preview on the staged tone. Returns when that voice owns playback.
+    fn sync_filter(&mut self) -> bool {
+        let path = self.preview_path.clone();
+        if !path.is_file() || self.preview_file.is_empty() {
+            return false;
+        }
+        let span = crate::audio::shown_asset(&path);
+        if !span.needs_voice() {
+            if let Some(voice) = self.filter_voice.take() {
+                let at = voice.time();
+                drop(voice);
+                self.reopen_unfiltered(&path, at);
+            }
+            return false;
+        }
+        if self.filter_voice.as_ref().is_some_and(|voice| voice.ended()) {
+            self.stop_loop();
+            return false;
+        }
+        if let Some(voice) = &self.filter_voice {
+            voice.retune(span, self.preview_level, self.preview_rate);
+            return true;
+        }
+        let at = self.preview.as_ref().map(Player::time).unwrap_or(0.0);
+        if let Some(player) = self.preview.take() {
+            player.pause();
+        }
+        self.drop_overlap();
+        match crate::voice::Voice::open(&path, span, self.preview_level, self.preview_rate, at) {
+            Ok(voice) => {
+                self.filter_voice = Some(voice);
+                true
+            }
+            Err(err) => {
+                self.status = err;
+                self.reopen_unfiltered(&path, at);
+                false
+            }
+        }
+    }
+
+    fn reopen_unfiltered(&mut self, path: &std::path::Path, at: f64) {
+        let span = crate::audio::shown_asset(path);
+        let player = Player::audio(path);
+        player.set_looping(span.native_loop());
+        player.set_rate(self.preview_rate);
+        player.set_volume((span.gain * self.preview_level).clamp(0.0, 1.0));
+        if at > 0.05 {
+            player.seek(at);
+        }
+        player.play();
+        self.preview = Some(player);
+    }
+
+    /// Keep preview playback inside the loop marks.
+    ///
+    /// A partial region cannot use the player's whole-file loop. The return is a second
+    /// voice that starts at the loop mark while the first is still leaving, with an
+    /// equal-power crossfade so the join does not dip. Fade out belongs to a clip that
+    /// plays once. Fade in belongs to the first pass.
+    fn wrap_preview(&mut self) {
+        if self.scrub_want.is_some() {
+            self.drop_overlap();
+            return;
+        }
+        let Some(player) = &self.preview else {
+            return;
+        };
+        let ended = matches!(player.state(), rune::PlayerState::Ended);
+        if !player.is_playing() && !ended && self.preview_seam.is_none() {
+            return;
+        }
+        let path = if self.preview_path.is_file() {
+            self.preview_path.clone()
+        } else if let Some(path) =
+            crate::audio::folder(&self.preview_owner).map(|dir| dir.join(&self.preview_file))
+        {
+            path
+        } else {
+            return;
+        };
+        let span = crate::audio::shown_asset(&path);
+        let duration = player.duration().unwrap_or(0.0);
+        let time = player.time();
+        if (player.rate() - self.preview_rate).abs() > 0.0005 {
+            player.set_rate(self.preview_rate);
+        }
+        let native = span.native_loop();
+        if player.looping() != native {
+            player.set_looping(native);
+        }
+        let base = (span.gain * self.preview_level).clamp(0.0, 1.0);
+        if !span.looping {
+            let level = if duration > 0.0 {
+                let start = f64::from(span.start) * duration;
+                let end = f64::from(span.end) * duration;
+                (span.once_level(time, start, end) * self.preview_level).clamp(0.0, 1.0)
+            } else {
+                base
+            };
+            self.set_heard(player, level);
+            if ended {
+                self.stop_loop();
+            }
+            return;
+        }
+        if native || duration <= 0.0 {
+            self.set_heard(player, base);
+            return;
+        }
+        let start = f64::from(span.start) * duration;
+        let end = f64::from(span.end) * duration;
+        let region = (end - start).max(0.05);
+        let asked = f64::from(span.crossfade);
+        let lead = if asked > 0.05 { asked } else { 0.08 }.clamp(0.04, region * 0.5);
+        if self.preview_seam.is_none() && time + 0.05 < start {
+            player.seek(start);
+            if !player.is_playing() {
+                player.play();
+            }
+            return;
+        }
+        if self.preview_seam.is_none() && time >= end - lead && time < end {
+            let next = Player::audio(path.clone());
+            next.set_looping(false);
+            next.set_rate(self.preview_rate);
+            next.set_volume(0.0);
+            next.seek(start);
+            next.play();
+            self.preview_next = Some(next);
+            self.preview_seam = Some(time);
+        }
+        if let Some(seam) = self.preview_seam {
+            let along = ((time - seam) / lead).clamp(0.0, 1.0);
+            let (out_gain, in_gain) = crate::audio::cross_gains(along);
+            self.set_heard(player, base * out_gain);
+            let incoming_at = self.preview_next.as_ref().map(Player::time).unwrap_or(0.0);
+            if let Some(next) = &self.preview_next {
+                if (next.rate() - self.preview_rate).abs() > 0.0005 {
+                    next.set_rate(self.preview_rate);
+                }
+                self.set_heard(next, base * in_gain);
+            }
+            let arrived = incoming_at >= start - 0.03 && incoming_at < end;
+            let faded = arrived && incoming_at + 0.03 >= start + lead;
+            let overdue = time >= end + 0.2;
+            if faded || (overdue && arrived) {
+                if let Some(old) = self.preview.take() {
+                    old.pause();
+                }
+                self.preview = self.preview_next.take();
+                self.preview_seam = None;
+                self.preview_laps = self.preview_laps.saturating_add(1);
+                if let Some(next) = &self.preview {
+                    self.set_heard(next, base);
+                    if !next.is_playing() {
+                        next.play();
+                    }
+                }
+            } else if overdue {
+                player.seek(start);
+                if !player.is_playing() {
+                    player.play();
+                }
+                self.drop_overlap();
+                self.preview_laps = self.preview_laps.saturating_add(1);
+            }
+            return;
+        }
+        let body = (span.loop_body(time, start, self.preview_laps == 0) * self.preview_level)
+            .clamp(0.0, 1.0);
+        self.set_heard(player, body);
+        if ended || time >= end {
+            player.seek(start);
+            if ended || !player.is_playing() {
+                player.play();
+            }
+            self.preview_laps = self.preview_laps.saturating_add(1);
+        }
+    }
+
+    fn apply_scrub(&mut self) {
+        let Some(fraction) = self.scrub_want else {
+            return;
+        };
+        if let Some(voice) = &self.filter_voice {
+            voice.seek(fraction);
+            if self.scrub_exact {
+                self.scrub_want = None;
+            }
+            return;
+        }
+        let Some(player) = &self.preview else {
+            return;
+        };
+        let duration = player.duration().unwrap_or(0.0);
+        if duration <= 0.0 {
+            return;
+        }
+        let to = f64::from(fraction) * duration;
+        if self.scrub_exact {
+            player.seek(to);
+            self.scrub_want = None;
+        } else {
+            player.seek_fast(to);
+        }
+    }
+
+    fn open_clip(&mut self, scenario_file: &str, name: &str, play: bool) {
+        let Some(dir) = crate::audio::folder(scenario_file) else {
+            self.status = "This scenario has no audio folder.".into();
+            return;
+        };
+        let (path, span, take) = if name.ends_with(".playlist.json") {
+            let Some(list) = crate::audio::read_playlist(&dir.join(name)) else {
+                self.status = format!("{name} is not in this scenario's audio folder.");
+                return;
+            };
+            let Some(take) = self.choose_take(&list.takes, play) else {
+                self.status = "This playlist has no takes.".into();
+                return;
+            };
+            let path = dir.join(&take);
+            (path, list.span, take)
+        } else {
+            (dir.join(name), crate::audio::shown(&dir.join(name)), String::new())
+        };
+        if !path.is_file() {
+            self.status = format!(
+                "{} is not in this scenario's audio folder.",
+                path.file_name()
+                    .and_then(|file| file.to_str())
+                    .unwrap_or(name)
+            );
+            return;
+        }
+        let heard = take.clone();
+        self.stop_loop();
+        self.preview_path = path.clone();
+        self.preview_owner = scenario_file.to_string();
+        self.preview_file = name.to_string();
+        if !heard.is_empty() {
+            self.last_take = heard.clone();
+            self.preview_take = heard.clone();
+        }
+        if self.start_filtered(&path, span, play) {
+            if play {
+                self.status = if heard.is_empty() {
+                    format!("Playing {name}.")
+                } else {
+                    format!("Playing {heard}.")
+                };
+            }
+            return;
+        }
+        let player = Player::audio(path);
+        player.set_looping(span.native_loop());
+        self.arm(span, &player);
+        if play {
+            player.play();
+            self.status = if heard.is_empty() {
+                format!("Playing {name}.")
+            } else {
+                format!("Playing {heard}.")
+            };
+        }
+        self.preview = Some(player);
+    }
+
+    fn start_filtered(&mut self, path: &std::path::Path, span: crate::audio::LoopSpan, play: bool) -> bool {
+        if !span.needs_voice() {
+            return false;
+        }
+        let (pitch, volume) = crate::audio::roll();
+        let (rate, level) = crate::audio::vary(span, pitch, volume);
+        self.preview_rate = rate;
+        self.preview_level = level;
+        match crate::voice::Voice::open(path, span, level, rate, 0.0) {
+            Ok(voice) => {
+                if !play {
+                    voice.pause();
+                }
+                self.filter_voice = Some(voice);
+                true
+            }
+            Err(err) => {
+                self.status = err;
+                false
+            }
+        }
+    }
+
+    fn choose_take(&self, takes: &[String], play: bool) -> Option<String> {
+        if play {
+            crate::audio::pick_take(takes, &self.last_take, crate::audio::roll().0)
+        } else if takes.iter().any(|take| take == &self.last_take) {
+            Some(self.last_take.clone())
+        } else {
+            takes.first().cloned()
+        }
+    }
+
+    fn arm(&mut self, span: crate::audio::LoopSpan, player: &Player) {
+        let (pitch, volume) = crate::audio::roll();
+        let (rate, level) = crate::audio::vary(span, pitch, volume);
+        self.preview_rate = rate;
+        self.preview_level = level;
+        player.set_rate(rate);
+        player.set_volume((span.gain * level).clamp(0.0, 1.0));
+    }
+
+    pub fn playing_take(&self) -> &str {
+        &self.preview_take
+    }
+
+    pub fn stop_preview_owned(&mut self, scenario_file: &str) {
+        if self.preview_owner == scenario_file {
+            self.stop_loop();
+        }
+    }
+
+    pub fn stop_loop(&mut self) {
+        if let Some(player) = &self.preview {
+            player.pause();
+        }
+        self.preview = None;
+        self.filter_voice = None;
+        self.preview_owner.clear();
+        self.preview_file.clear();
+        self.preview_take.clear();
+        self.preview_rate = 1.0;
+        self.preview_level = 1.0;
+        self.preview_laps = 0;
+        self.drop_overlap();
+        self.preview_path = std::path::PathBuf::new();
+        self.scrub_want = None;
+    }
+
+    fn drop_overlap(&mut self) {
+        if let Some(player) = self.preview_next.take() {
+            player.pause();
+        }
+        self.preview_seam = None;
+    }
+
+    fn set_heard(&self, player: &Player, level: f32) {
+        let level = level.clamp(0.0, 1.0);
+        if (player.volume() - level).abs() > 0.0005 {
+            player.set_volume(level);
+        }
+    }
+
+    pub fn pick_asset(&mut self, tx: &mut rune::Tx) {
+        let kind = self.asset;
+        let (title, label, exts) = asset_dialog(kind);
+        let options = rune::FileDialogOptions {
+            title: title.into(),
+            ..Default::default()
+        }
+        .filter(label, exts);
+        if kind == AssetKind::Sfx {
+            tx.open_files(options, move |s: &mut Studio, result, _| {
+                if let Ok(Some(paths)) = result {
+                    s.store_sfx(paths);
+                }
+            });
+            return;
+        }
+        tx.open_file(options, move |s: &mut Studio, result, _| {
+            if let Ok(Some(path)) = result {
+                s.store_asset(kind, path);
+            }
+        });
+    }
+
+    pub fn pick_takes(&mut self, scenario_file: &str, card: &str, tx: &mut rune::Tx) {
+        let scenario_file = scenario_file.to_string();
+        let card = card.to_string();
+        let options = rune::FileDialogOptions {
+            title: "Add takes".into(),
+            ..Default::default()
+        }
+        .filter("Audio", AUDIO_EXT);
+        tx.open_files(options, move |s: &mut Studio, result, _| {
+            if let Ok(Some(paths)) = result {
+                s.attach_takes(&scenario_file, &card, paths);
+            }
+        });
+    }
+
+    pub fn store_sfx(&mut self, sources: Vec<std::path::PathBuf>) {
+        if sources.len() <= 1 {
+            if let Some(path) = sources.into_iter().next() {
+                self.store_asset(AssetKind::Sfx, path);
+            }
+            return;
+        }
+        let Some(dir) = crate::audio::beside_kind(crate::assets::LIBRARY, "audio") else {
+            self.status = "The library folder could not be opened.".into();
+            return;
+        };
+        let mut stored = Vec::new();
+        for source in sources {
+            match crate::audio::store(&dir, &source) {
+                Ok(name) => stored.push(name),
+                Err(err) => self.status = err,
+            }
+        }
+        let Some(first) = stored.first().cloned() else {
+            return;
+        };
+        for name in &stored {
+            let path = dir.join(name);
+            let span = crate::audio::read_span(&path)
+                .with_role(crate::audio::SoundRole::Sfx)
+                .with_looping(false);
+            if let Err(err) = crate::audio::write_span(&path, span) {
+                self.status = err;
+            }
+        }
+        let rest = stored.iter().skip(1).cloned().collect::<Vec<_>>();
+        let span = crate::audio::LoopSpan::full()
+            .with_role(crate::audio::SoundRole::Sfx)
+            .with_looping(false);
+        match crate::audio::create_playlist(&dir, &first, &rest, span) {
+            Ok(file) => {
+                self.asset = AssetKind::Sfx;
+                self.archived_view = false;
+                self.status = format!("{} takes in {file}.", stored.len());
+            }
+            Err(err) => self.status = err,
+        }
+    }
+
+    pub fn attach_takes(&mut self, scenario_file: &str, card: &str, sources: Vec<std::path::PathBuf>) {
+        let Some(dir) = crate::audio::folder(scenario_file) else {
+            self.status = "This scenario has no audio folder.".into();
+            return;
+        };
+        let mut stored = Vec::new();
+        for source in sources {
+            match crate::audio::store(&dir, &source) {
+                Ok(name) => stored.push(name),
+                Err(err) => self.status = err,
+            }
+        }
+        if stored.is_empty() {
+            if self.status.is_empty() {
+                self.status = "No takes were added.".into();
+            }
+            return;
+        }
+        let stamp = if card.ends_with(".playlist.json") {
+            crate::audio::read_playlist(&dir.join(card)).map(|list| list.span)
+        } else {
+            Some(crate::audio::read_span(&dir.join(card)))
+        };
+        if let Some(stamp) = stamp {
+            for name in &stored {
+                let path = dir.join(name);
+                let current = crate::audio::read_span(&path);
+                if current.role == crate::audio::SoundRole::Inferred {
+                    let _ = crate::audio::write_span(
+                        &path,
+                        current.with_role(stamp.role).with_looping(stamp.looping),
+                    );
+                }
+            }
+        }
+        let result = if card.ends_with(".playlist.json") {
+            crate::audio::append_takes(&dir, card, &stored)
+        } else {
+            let span = crate::audio::read_span(&dir.join(card));
+            crate::audio::create_playlist(&dir, card, &stored, span)
+        };
+        match result {
+            Ok(file) => {
+                self.status = format!("{} takes in {file}.", stored.len());
+            }
+            Err(err) => self.status = err,
+        }
+    }
+
+    pub fn store_asset(&mut self, kind: AssetKind, source: std::path::PathBuf) {
+        let kind = if kind == AssetKind::Shelf {
+            shelf_of(&source)
+        } else {
+            kind
+        };
+        let (folder, exts, role) = match kind {
+            AssetKind::Sfx => ("audio", AUDIO_EXT, Some(crate::audio::SoundRole::Sfx)),
+            AssetKind::Music => ("audio", AUDIO_EXT, Some(crate::audio::SoundRole::Music)),
+            AssetKind::Amb | AssetKind::Shelf => {
+                ("audio", AUDIO_EXT, Some(crate::audio::SoundRole::Amb))
+            }
+            AssetKind::Art => ("art", IMAGE_EXT, None),
+            AssetKind::Portraits => ("portraits", IMAGE_EXT, None),
+            AssetKind::Locations => ("locations", IMAGE_EXT, None),
+            AssetKind::Docs => ("docs", DOC_EXT, None),
+        };
+        let Some(dir) = crate::audio::beside_kind(crate::assets::LIBRARY, folder) else {
+            self.status = "The library folder could not be opened.".into();
+            return;
+        };
+        let stored = if role.is_some() {
+            crate::audio::store(&dir, &source)
+        } else {
+            crate::audio::store_file(&dir, &source, exts)
+        };
+        match stored {
+            Ok(name) => {
+                if let Some(role) = role {
+                    let path = dir.join(&name);
+                    let span = crate::audio::read_span(&path)
+                        .with_role(role)
+                        .with_looping(role != crate::audio::SoundRole::Sfx);
+                    if let Err(err) = crate::audio::write_span(&path, span) {
+                        self.status = err;
+                        return;
+                    }
+                }
+                self.asset = kind;
+                self.archived_view = false;
+                self.status = format!("{name} is in the library.");
+            }
+            Err(err) => self.status = err,
+        }
+    }
+
+    pub fn store_loop(&mut self, draft_key: &str, source: std::path::PathBuf) {
+        let Some(dir) = self.audio_folder() else {
+            self.status = "This scenario has no file to keep a loop beside.".into();
+            return;
+        };
+        match crate::audio::store(&dir, &source) {
+            Ok(name) => {
+                self.audio_menu.clear();
+                self.set_draft(draft_key, &name);
+                self.status = format!("{name} is stored with this scenario's loops.");
+            }
+            Err(err) => self.status = err,
+        }
+    }
+
+    fn audio_folder(&self) -> Option<std::path::PathBuf> {
+        crate::audio::folder(&self.open_scenario()?.file)
+    }
+
+    pub fn add_layer(&mut self) {
+        self.commit_selection();
+        let Selection::Place(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(place) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+        {
+            place.layers.push(Layer {
+                gain: "0.32".into(),
+                ..Default::default()
+            });
+        }
+        self.load_fields();
+    }
+
+    pub fn remove_layer(&mut self, index: usize) {
+        self.commit_selection();
+        let Selection::Place(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(place) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+        {
+            if index < place.layers.len() {
+                place.layers.remove(index);
+            }
+        }
+        self.load_fields();
+    }
+
+    pub fn add_clock(&mut self) {
+        self.commit_selection();
+        let Selection::Place(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(place) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+        {
+            let after = (place.clock.len() + 1).to_string();
+            place.clock.push(ClockBeat {
+                after_round: after,
+                verb: "note".into(),
+                ..Default::default()
+            });
+        }
+        self.load_fields();
+    }
+
+    pub fn remove_clock(&mut self, index: usize) {
+        self.commit_selection();
+        let Selection::Place(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(place) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+        {
+            if index < place.clock.len() {
+                place.clock.remove(index);
+            }
+        }
+        self.load_fields();
+    }
+
+    /// Add an on/off cue to the primary ambience bed (`"ambience"`) or one layer (`"layer.{index}"`).
+    pub fn add_bed_trigger(&mut self, bed: &str) {
+        self.commit_selection();
+        let Selection::Place(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(place) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+        {
+            let trigger = BedTrigger {
+                state: "on".into(),
+                fade: "in".into(),
+                ..Default::default()
+            };
+            if bed == "ambience" {
+                place.ambience_triggers.push(trigger);
+            } else if let Some(index) = layer_bed_index(bed) {
+                if let Some(layer) = place.layers.get_mut(index) {
+                    layer.triggers.push(trigger);
+                }
+            }
+        }
+        self.load_fields();
+    }
+
+    pub fn remove_bed_trigger(&mut self, bed: &str, index: usize) {
+        self.commit_selection();
+        let Selection::Place(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(place) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+        {
+            if bed == "ambience" {
+                if index < place.ambience_triggers.len() {
+                    place.ambience_triggers.remove(index);
+                }
+            } else if let Some(layer_index) = layer_bed_index(bed) {
+                if let Some(layer) = place.layers.get_mut(layer_index) {
+                    if index < layer.triggers.len() {
+                        layer.triggers.remove(index);
+                    }
+                }
+            }
+        }
+        self.load_fields();
+    }
+
+    fn fields_of(&self) -> (String, String) {
+        match &self.selection {
+            Selection::None | Selection::ScreenBlock { .. } => (String::new(), String::new()),
+            Selection::Scenario(id) => self
+                .scenarios
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| (s.title.clone(), s.description.clone()))
+                .unwrap_or_default(),
+            Selection::Place(id) => self
+                .open_scenario()
+                .and_then(|s| s.places.iter().find(|p| p.id == *id))
+                .map(|p| (p.name.clone(), p.description.clone()))
+                .unwrap_or_default(),
+            Selection::Feature { place, id } => self
+                .open_scenario()
+                .and_then(|s| s.places.iter().find(|p| p.id == *place))
+                .and_then(|p| p.features.iter().find(|f| f.id == *id))
+                .map(|f| (f.name.clone(), f.text.clone()))
+                .unwrap_or_default(),
+            Selection::Person(id) => self
+                .open_scenario()
+                .and_then(|s| s.people.iter().find(|p| p.id == *id))
+                .map(|p| (p.name.clone(), p.personality.clone()))
+                .unwrap_or_default(),
+            Selection::Item(id) => self
+                .open_scenario()
+                .and_then(|s| s.items.iter().find(|p| p.id == *id))
+                .map(|p| (p.name.clone(), p.at.clone()))
+                .unwrap_or_default(),
+            Selection::Fact(id) => self
+                .open_scenario()
+                .and_then(|s| s.facts.iter().find(|p| p.id == *id))
+                .map(|p| (p.id.clone(), p.text.clone()))
+                .unwrap_or_default(),
+            Selection::Aim(index) => self
+                .open_scenario()
+                .and_then(|s| s.aims.get(*index))
+                .map(|a| (a.name.clone(), a.description.clone()))
+                .unwrap_or_default(),
+            Selection::Threat(id) => self
+                .open_scenario()
+                .and_then(|s| s.threats.iter().find(|threat| threat.id == *id))
+                .map(|threat| (threat.name.clone(), threat.note.clone()))
+                .unwrap_or_default(),
+            Selection::Sheet(id) => self
+                .open_scenario()
+                .and_then(|s| s.sheets.iter().find(|sheet| sheet.id == *id))
+                .map(|sheet| (sheet.name.clone(), sheet.note.clone()))
+                .unwrap_or_default(),
+            Selection::Entry { book, chapter, id } => self
+                .books
+                .iter()
+                .find(|b| b.id == *book)
+                .and_then(|b| b.chapters.iter().find(|c| c.id == *chapter))
+                .and_then(|c| c.entries.iter().find(|e| e.id == *id))
+                .map(|e| (e.title.clone(), e.text.clone()))
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn toggle_community(&mut self) {
+        self.community_open = !self.community_open;
+    }
+
+    pub fn toggle_stuff(&mut self) {
+        self.stuff_open = !self.stuff_open;
+    }
+
+    fn write_field(&mut self, selection: Selection, name: bool, text: String) {
+        self.dirty = true;
+        match selection {
+            Selection::Scenario(id) => {
+                if let Some(scene) = self.scenarios.iter_mut().find(|s| s.id == id) {
+                    if name {
+                        scene.title = text;
+                    } else {
+                        scene.description = text;
+                    }
+                }
+            }
+            Selection::Place(id) => {
+                if let Some(place) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.places.iter_mut().find(|p| p.id == id))
+                {
+                    if name {
+                        place.name = text;
+                    } else {
+                        place.description = text;
+                    }
+                }
+            }
+            Selection::Feature { place, id } => {
+                if let Some(feature) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.places.iter_mut().find(|p| p.id == place))
+                    .and_then(|p| p.features.iter_mut().find(|f| f.id == id))
+                {
+                    if name {
+                        feature.name = text;
+                    } else {
+                        feature.text = text;
+                    }
+                }
+            }
+            Selection::Person(id) => {
+                if let Some(person) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.people.iter_mut().find(|p| p.id == id))
+                {
+                    if name {
+                        person.name = text;
+                    } else {
+                        person.personality = text;
+                    }
+                }
+            }
+            Selection::Item(id) => {
+                if let Some(item) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.items.iter_mut().find(|p| p.id == id))
+                {
+                    if name {
+                        item.name = text;
+                    } else {
+                        item.at = text;
+                    }
+                }
+            }
+            Selection::Fact(id) => {
+                if !name {
+                    if let Some(fact) = self
+                        .open_scenario_mut()
+                        .and_then(|s| s.facts.iter_mut().find(|p| p.id == id))
+                    {
+                        fact.text = text;
+                    }
+                }
+            }
+            Selection::Aim(index) => {
+                if let Some(aim) = self.open_scenario_mut().and_then(|s| s.aims.get_mut(index)) {
+                    if name {
+                        aim.name = text;
+                    } else {
+                        aim.description = text;
+                    }
+                }
+            }
+            Selection::Threat(id) => {
+                if let Some(threat) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.threats.iter_mut().find(|threat| threat.id == id))
+                {
+                    if name {
+                        threat.name = text;
+                    } else {
+                        threat.note = text;
+                    }
+                }
+            }
+            Selection::Sheet(id) => {
+                if let Some(sheet) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.sheets.iter_mut().find(|sheet| sheet.id == id))
+                {
+                    if name {
+                        sheet.name = text;
+                    } else {
+                        sheet.note = text;
+                    }
+                }
+            }
+            Selection::Entry { book, chapter, id } => {
+                if let Some(entry) = self
+                    .books
+                    .iter_mut()
+                    .find(|b| b.id == book)
+                    .and_then(|b| b.chapters.iter_mut().find(|c| c.id == chapter))
+                    .and_then(|c| c.entries.iter_mut().find(|e| e.id == id))
+                {
+                    if entry.locked {
+                        self.status = "This entry is owned by the rules engine.".into();
+                        return;
+                    }
+                    if name {
+                        entry.title = text;
+                    } else {
+                        entry.text = text;
+                    }
+                }
+            }
+            Selection::None | Selection::ScreenBlock { .. } => {}
+        }
+    }
+
+    fn draft_pairs(&self) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        match &self.selection {
+            Selection::Scenario(id) => {
+                if let Some(scene) = self.scenarios.iter().find(|scene| scene.id == *id) {
+                    scene_pairs(&mut pairs, scene);
+                }
+            }
+            Selection::Place(id) => {
+                if let Some(place) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.places.iter().find(|place| place.id == *id))
+                {
+                    place_pairs(&mut pairs, place);
+                }
+            }
+            Selection::Feature { place, id } => {
+                if let Some(feature) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.places.iter().find(|row| row.id == *place))
+                    .and_then(|place| place.features.iter().find(|feature| feature.id == *id))
+                {
+                    feature_pairs(&mut pairs, feature);
+                }
+            }
+            Selection::Person(id) => {
+                if let Some(person) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.people.iter().find(|person| person.id == *id))
+                {
+                    person_pairs(&mut pairs, person);
+                }
+            }
+            Selection::Item(id) => {
+                if let Some(item) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.items.iter().find(|item| item.id == *id))
+                {
+                    item_pairs(&mut pairs, item);
+                }
+            }
+            Selection::Fact(id) => {
+                if let Some(fact) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.facts.iter().find(|fact| fact.id == *id))
+                {
+                    pairs.push(("text".into(), fact.text.clone()));
+                    pairs.push(("known".into(), fact.known_by.clone()));
+                    pairs.push(("gm".into(), bool_text(fact.gm_only)));
+                }
+            }
+            Selection::Aim(index) => {
+                if let Some(aim) = self.open_scenario().and_then(|scene| scene.aims.get(*index)) {
+                    pairs.push(("name".into(), aim.name.clone()));
+                    pairs.push(("description".into(), aim.description.clone()));
+                    pairs.push(("when".into(), {
+                        if aim.when.is_empty() {
+                            "start".into()
+                        } else {
+                            aim.when.clone()
+                        }
+                    }));
+                }
+            }
+            Selection::Threat(id) => {
+                if let Some(threat) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.threats.iter().find(|threat| threat.id == *id))
+                {
+                    pairs.push(("name".into(), threat.name.clone()));
+                    pairs.push(("place".into(), threat.place.clone()));
+                    pairs.push(("trigger".into(), threat.trigger.clone()));
+                    pairs.push(("note".into(), threat.note.clone()));
+                    pairs.push(("enemies".into(), threat.enemies.clone()));
+                    pairs.push(("reward".into(), threat.reward.clone()));
+                }
+            }
+            Selection::Sheet(id) => {
+                if let Some(sheet) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.sheets.iter().find(|sheet| sheet.id == *id))
+                {
+                    pairs.push(("name".into(), sheet.name.clone()));
+                    for field in &sheet.fields {
+                        pairs.push((format!("sheet.{}", field.key), field.value.clone()));
+                    }
+                }
+            }
+            Selection::None => {
+                if let Some(scene) = self.open_scenario() {
+                    scene_pairs(&mut pairs, scene);
+                }
+            }
+            Selection::Entry { .. } | Selection::ScreenBlock { .. } => {}
+        }
+        pairs
+    }
+
+    pub fn commit_selection(&mut self) {
+        let drafts: HashMap<String, String> = self
+            .drafts
+            .iter()
+            .map(|(key, edit)| (key.clone(), edit.text.clone()))
+            .collect();
+        let selection = self.selection.clone();
+        let get = |key: &str| drafts.get(key).cloned().unwrap_or_default();
+        self.dirty = true;
+        match selection {
+            Selection::Scenario(id) => {
+                if let Some(scene) = self.scenarios.iter_mut().find(|scene| scene.id == id) {
+                    scene.title = get("name");
+                    scene.description = get("description");
+                    scene.setup = get("setup");
+                    scene.voice = get("voice");
+                    scene.art = get("art");
+                    let starting = get("starting");
+                    if scene.places.iter().any(|place| place.id == starting) {
+                        scene.starting = starting;
+                    }
+                }
+            }
+            Selection::Place(id) => {
+                if let Some(place) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.places.iter_mut().find(|place| place.id == id))
+                {
+                    place.name = get("name");
+                    place.description = get("description");
+                    place.ambience = get("ambience");
+                    place.ambience_gain = get("ambience_gain");
+                    place.music = get("music");
+                    place.music_gain = get("music_gain");
+                    place.surface = get("surface");
+                    place.climate = get("climate");
+                    place.environment = get("environment");
+                    read_triggers(&get, "ambience.trigger", &mut place.ambience_triggers);
+                    for (index, layer) in place.layers.iter_mut().enumerate() {
+                        layer.file = get(&format!("layer.{index}.file"));
+                        layer.gain = get(&format!("layer.{index}.gain"));
+                        read_triggers(
+                            &get,
+                            &format!("layer.{index}.trigger"),
+                            &mut layer.triggers,
+                        );
+                    }
+                    for (index, beat) in place.clock.iter_mut().enumerate() {
+                        beat.after_round = get(&format!("clock.{index}.after"));
+                        beat.verb = get(&format!("clock.{index}.verb"));
+                        beat.encounter = get(&format!("clock.{index}.encounter"));
+                        beat.text = get(&format!("clock.{index}.text"));
+                    }
+                    for exit in place.exits.clone() {
+                        let locked = get(&format!("door.{exit}.locked")) == "true";
+                        let opens_with = get(&format!("door.{exit}.opens"));
+                        if let Some(door) = place.doors.iter_mut().find(|door| door.to == exit) {
+                            door.locked = locked;
+                            door.opens_with = opens_with;
+                        } else {
+                            place.doors.push(Door {
+                                to: exit,
+                                locked,
+                                opens_with,
+                            });
+                        }
+                    }
+                }
+                self.note_json("Environment shifts", &get("environment"));
+            }
+            Selection::Feature { place, id } => {
+                if let Some(feature) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.places.iter_mut().find(|row| row.id == place))
+                    .and_then(|place| place.features.iter_mut().find(|feature| feature.id == id))
+                {
+                    feature.name = get("name");
+                    feature.text = get("text");
+                    feature.words = get("words");
+                    feature.hidden = get("hidden") == "true";
+                    feature.check.ability = get("ability");
+                    feature.check.tag = get("tag");
+                    feature.check.dc = get("dc");
+                    feature.check.partial = get("partial");
+                    feature.prose.fail = get("prose.fail");
+                    feature.prose.partial = get("prose.partial");
+                    feature.prose.open = get("prose.open");
+                    feature.fail_sound = sound_from(&get, "fail");
+                    feature.partial_sound = sound_from(&get, "partial");
+                    feature.open_sound = sound_from(&get, "open");
+                }
+            }
+            Selection::Person(id) => {
+                let line_keys: Vec<String> = drafts
+                    .keys()
+                    .filter_map(|key| key.strip_prefix("line.").map(str::to_string))
+                    .collect();
+                if let Some(person) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.people.iter_mut().find(|person| person.id == id))
+                {
+                    person.name = get("name");
+                    person.place = get("place");
+                    person.portrait = get("portrait");
+                    person.personality = get("personality");
+                    person.motivations = get("motivations");
+                    person.knowledge = get("knowledge");
+                    person.relationships = get("relationships");
+                    person.reacts_to = get("reacts");
+                    person.plea_dc = get("plea_dc");
+                    person.knife_dc = get("knife_dc");
+                    let mut keys = NPC_LINES
+                        .iter()
+                        .map(|key| (*key).to_string())
+                        .collect::<Vec<_>>();
+                    for key in line_keys {
+                        if !keys.iter().any(|row| row == &key) {
+                            keys.push(key);
+                        }
+                    }
+                    person.lines = keys
+                        .into_iter()
+                        .map(|key| {
+                            let text = get(&format!("line.{key}"));
+                            (key, text)
+                        })
+                        .collect();
+                    person.sounds = NPC_LINES
+                        .iter()
+                        .map(|key| ((*key).to_string(), sound_from(&get, key)))
+                        .collect();
+                }
+            }
+            Selection::Item(id) => {
+                if let Some(item) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.items.iter_mut().find(|item| item.id == id))
+                {
+                    item.name = get("name");
+                    item.kind = {
+                        let kind = get("kind");
+                        if kind.is_empty() { "generic".into() } else { kind }
+                    };
+                    item.at = get("at");
+                    item.feature = get("feature");
+                    item.tucked = get("tucked") == "true";
+                    item.note = get("found");
+                    item.text = get("text");
+                    item.journal = get("journal");
+                    item.discovers = get("discovers");
+                    item.effect = get("effect");
+                    item.abilities = get("abilities");
+                    item.read_sound = sound_from(&get, "read");
+                    item.take_sound = sound_from(&get, "take");
+                }
+                self.note_json("Effect", &get("effect"));
+                self.note_json("Abilities", &get("abilities"));
+            }
+            Selection::Fact(id) => {
+                if let Some(fact) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.facts.iter_mut().find(|fact| fact.id == id))
+                {
+                    fact.text = get("text");
+                    fact.known_by = get("known");
+                    fact.gm_only = get("gm") == "true";
+                }
+            }
+            Selection::Aim(index) => {
+                if let Some(aim) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.aims.get_mut(index))
+                {
+                    aim.name = get("name");
+                    aim.description = get("description");
+                    aim.when = get("when");
+                }
+            }
+            Selection::Threat(id) => {
+                if let Some(threat) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.threats.iter_mut().find(|threat| threat.id == id))
+                {
+                    threat.name = get("name");
+                    threat.place = get("place");
+                    threat.trigger = get("trigger");
+                    threat.note = get("note");
+                    threat.enemies = get("enemies");
+                    threat.reward = get("reward");
+                }
+                self.note_json("Enemies", &get("enemies"));
+                self.note_json("Reward", &get("reward"));
+            }
+            Selection::Sheet(id) => {
+                if let Some(sheet) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.sheets.iter_mut().find(|sheet| sheet.id == id))
+                {
+                    sheet.name = get("name");
+                    for field in &mut sheet.fields {
+                        field.value = get(&format!("sheet.{}", field.key));
+                    }
+                    sheet.note = sheet
+                        .fields
+                        .iter()
+                        .filter(|field| matches!(field.key.as_str(), "hp" | "ac" | "sanity" | "luck"))
+                        .map(|field| format!("{} {}", field.key, field.value))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
+            }
+            Selection::None if drafts.contains_key("name") => {
+                if let Some(scene) = self.open_scenario_mut() {
+                    scene.title = get("name");
+                    scene.description = get("description");
+                    scene.setup = get("setup");
+                    scene.voice = get("voice");
+                    scene.art = get("art");
+                    let starting = get("starting");
+                    if scene.places.iter().any(|place| place.id == starting) {
+                        scene.starting = starting;
+                    }
+                }
+            }
+            Selection::None | Selection::Entry { .. } | Selection::ScreenBlock { .. } => {
+                self.dirty = false;
+            }
+        }
+    }
+
+    fn note_json(&mut self, label: &str, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if serde_json::from_str::<serde_json::Value>(trimmed).is_err() {
+            self.status = format!("{label} is not valid JSON yet.");
+        }
+    }
+}
+
+fn bool_text(value: bool) -> String {
+    if value { "true".into() } else { "false".into() }
+}
+
+fn layer_bed_index(bed: &str) -> Option<usize> {
+    bed.strip_prefix("layer.")?.parse().ok()
+}
+
+fn read_triggers(get: &impl Fn(&str) -> String, prefix: &str, triggers: &mut [BedTrigger]) {
+    for (index, trigger) in triggers.iter_mut().enumerate() {
+        trigger.event = get(&format!("{prefix}.{index}.event"));
+        trigger.state = get(&format!("{prefix}.{index}.state"));
+        trigger.fade = get(&format!("{prefix}.{index}.fade"));
+    }
+}
+
+fn write_triggers(pairs: &mut Vec<(String, String)>, prefix: &str, triggers: &[BedTrigger]) {
+    for (index, trigger) in triggers.iter().enumerate() {
+        pairs.push((format!("{prefix}.{index}.event"), trigger.event.clone()));
+        pairs.push((format!("{prefix}.{index}.state"), trigger.state.clone()));
+        pairs.push((format!("{prefix}.{index}.fade"), trigger.fade.clone()));
+    }
+}
+
+/// Clock beats, exits, and feature results on the open scenario.
+///
+/// Ids are `clock:{place}:{index}`, `exit:{from}:{to}`, and
+/// `feature:{place}:{feature}:fail|partial|open`.
+pub fn scenario_events(scene: &Scenario) -> Vec<(String, String)> {
+    let place_name = |id: &str| -> String {
+        scene
+            .places
+            .iter()
+            .find(|place| place.id == id)
+            .map(|place| {
+                let name = place.name.trim();
+                if name.is_empty() {
+                    place.id.clone()
+                } else {
+                    name.to_string()
+                }
+            })
+            .unwrap_or_else(|| id.to_string())
+    };
+    let mut events = Vec::new();
+    for place in &scene.places {
+        let here = place_name(&place.id);
+        for (index, beat) in place.clock.iter().enumerate() {
+            let id = format!("clock:{}:{index}", place.id);
+            let mut label = format!("Clock · {here} · beat {}", index + 1);
+            let text = beat.text.trim();
+            if !text.is_empty() {
+                let line = text.lines().next().unwrap_or(text).trim();
+                let clip: String = line.chars().take(56).collect();
+                label.push_str(" · ");
+                label.push_str(&clip);
+                if line.chars().count() > 56 {
+                    label.push('…');
+                }
+            }
+            events.push((id, label));
+        }
+        for exit in &place.exits {
+            let id = format!("exit:{}:{exit}", place.id);
+            events.push((id, format!("Exit · {here} to {}", place_name(exit))));
+        }
+        for feature in &place.features {
+            let name = feature.name.trim();
+            let feature_name = if name.is_empty() {
+                feature.id.clone()
+            } else {
+                name.to_string()
+            };
+            for (slug, word) in [("fail", "Fail"), ("partial", "Partial"), ("open", "Open")] {
+                let id = format!("feature:{}:{}:{slug}", place.id, feature.id);
+                events.push((id, format!("{here} · {feature_name} · {word}")));
+            }
+        }
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for (_, label) in &events {
+        *counts.entry(label.clone()).or_insert(0) += 1;
+    }
+    for (id, label) in &mut events {
+        if counts.get(label.as_str()).copied().unwrap_or(0) > 1 {
+            label.push_str(" · ");
+            label.push_str(id);
+        }
+    }
+    events
+}
+
+fn sound_from(get: &impl Fn(&str) -> String, key: &str) -> Sound {
+    Sound {
+        file: get(&format!("sound.{key}")),
+        gain: get(&format!("gain.{key}")),
+    }
+}
+
+fn scene_pairs(pairs: &mut Vec<(String, String)>, scene: &Scenario) {
+    pairs.push(("name".into(), scene.title.clone()));
+    pairs.push(("description".into(), scene.description.clone()));
+    pairs.push(("setup".into(), scene.setup.clone()));
+    pairs.push(("voice".into(), scene.voice.clone()));
+    pairs.push(("art".into(), scene.art.clone()));
+    pairs.push(("starting".into(), scene.starting.clone()));
+}
+
+fn place_pairs(pairs: &mut Vec<(String, String)>, place: &Place) {
+    pairs.push(("name".into(), place.name.clone()));
+    pairs.push(("description".into(), place.description.clone()));
+    pairs.push(("ambience".into(), place.ambience.clone()));
+    pairs.push(("ambience_gain".into(), place.ambience_gain.clone()));
+    write_triggers(pairs, "ambience.trigger", &place.ambience_triggers);
+    pairs.push(("music".into(), place.music.clone()));
+    pairs.push(("music_gain".into(), place.music_gain.clone()));
+    pairs.push(("surface".into(), place.surface.clone()));
+    pairs.push(("climate".into(), place.climate.clone()));
+    pairs.push(("environment".into(), place.environment.clone()));
+    for (index, layer) in place.layers.iter().enumerate() {
+        pairs.push((format!("layer.{index}.file"), layer.file.clone()));
+        pairs.push((format!("layer.{index}.gain"), layer.gain.clone()));
+        write_triggers(pairs, &format!("layer.{index}.trigger"), &layer.triggers);
+    }
+    for (index, beat) in place.clock.iter().enumerate() {
+        pairs.push((format!("clock.{index}.after"), beat.after_round.clone()));
+        pairs.push((format!("clock.{index}.verb"), beat.verb.clone()));
+        pairs.push((format!("clock.{index}.encounter"), beat.encounter.clone()));
+        pairs.push((format!("clock.{index}.text"), beat.text.clone()));
+    }
+    for exit in &place.exits {
+        let door = place.doors.iter().find(|door| door.to == *exit);
+        pairs.push((
+            format!("door.{exit}.locked"),
+            bool_text(door.is_some_and(|door| door.locked)),
+        ));
+        pairs.push((
+            format!("door.{exit}.opens"),
+            door.map(|door| door.opens_with.clone()).unwrap_or_default(),
+        ));
+    }
+}
+
+fn feature_pairs(pairs: &mut Vec<(String, String)>, feature: &Feature) {
+    pairs.push(("name".into(), feature.name.clone()));
+    pairs.push(("text".into(), feature.text.clone()));
+    pairs.push(("words".into(), feature.words.clone()));
+    pairs.push(("hidden".into(), bool_text(feature.hidden)));
+    pairs.push(("ability".into(), feature.check.ability.clone()));
+    pairs.push(("tag".into(), feature.check.tag.clone()));
+    pairs.push(("dc".into(), feature.check.dc.clone()));
+    pairs.push(("partial".into(), feature.check.partial.clone()));
+    pairs.push(("prose.fail".into(), feature.prose.fail.clone()));
+    pairs.push(("prose.partial".into(), feature.prose.partial.clone()));
+    pairs.push(("prose.open".into(), feature.prose.open.clone()));
+    sound_pairs(pairs, "fail", &feature.fail_sound);
+    sound_pairs(pairs, "partial", &feature.partial_sound);
+    sound_pairs(pairs, "open", &feature.open_sound);
+}
+
+fn person_pairs(pairs: &mut Vec<(String, String)>, person: &Person) {
+    pairs.push(("name".into(), person.name.clone()));
+    pairs.push(("place".into(), person.place.clone()));
+    pairs.push(("portrait".into(), person.portrait.clone()));
+    pairs.push(("personality".into(), person.personality.clone()));
+    pairs.push(("motivations".into(), person.motivations.clone()));
+    pairs.push(("knowledge".into(), person.knowledge.clone()));
+    pairs.push(("relationships".into(), person.relationships.clone()));
+    pairs.push(("reacts".into(), person.reacts_to.clone()));
+    pairs.push(("plea_dc".into(), person.plea_dc.clone()));
+    pairs.push(("knife_dc".into(), person.knife_dc.clone()));
+    let mut keys: Vec<String> = NPC_LINES.iter().map(|key| (*key).to_string()).collect();
+    for (key, _) in &person.lines {
+        if !keys.iter().any(|row| row == key) {
+            keys.push(key.clone());
+        }
+    }
+    for key in keys {
+        let text = person
+            .lines
+            .iter()
+            .find(|(row, _)| row == &key)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
+        pairs.push((format!("line.{key}"), text));
+    }
+    for key in NPC_LINES {
+        let sound = person
+            .sounds
+            .iter()
+            .find(|(row, _)| row == key)
+            .map(|(_, sound)| sound.clone())
+            .unwrap_or_default();
+        sound_pairs(pairs, key, &sound);
+    }
+}
+
+fn item_pairs(pairs: &mut Vec<(String, String)>, item: &Item) {
+    pairs.push(("name".into(), item.name.clone()));
+    pairs.push(("kind".into(), item.kind.clone()));
+    pairs.push(("at".into(), item.at.clone()));
+    pairs.push(("feature".into(), item.feature.clone()));
+    pairs.push(("tucked".into(), bool_text(item.tucked)));
+    pairs.push(("found".into(), item.note.clone()));
+    pairs.push(("text".into(), item.text.clone()));
+    pairs.push(("journal".into(), item.journal.clone()));
+    pairs.push(("discovers".into(), item.discovers.clone()));
+    pairs.push(("effect".into(), item.effect.clone()));
+    pairs.push(("abilities".into(), item.abilities.clone()));
+    sound_pairs(pairs, "read", &item.read_sound);
+    sound_pairs(pairs, "take", &item.take_sound);
+}
+
+fn sound_pairs(pairs: &mut Vec<(String, String)>, key: &str, sound: &Sound) {
+    pairs.push((format!("sound.{key}"), sound.file.clone()));
+    pairs.push((format!("gain.{key}"), sound.gain.clone()));
+}
+
+fn fresh_id(existing: &[String], prefix: &str) -> String {
+    let mut n = existing.len() + 1;
+    loop {
+        let id = format!("{prefix}-{n}");
+        if !existing.iter().any(|row| row == &id) {
+            return id;
+        }
+        n += 1;
+    }
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            dash = false;
+        } else if !out.is_empty() && !dash {
+            out.push('-');
+            dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+fn empty_chapters() -> Vec<Chapter> {
+    CHAPTERS
+        .iter()
+        .map(|(id, title, about)| Chapter {
+            id: (*id).into(),
+            title: (*title).into(),
+            about: (*about).into(),
+            entries: Vec::new(),
+        })
+        .collect()
+}
+
+fn with_entries(mut chapters: Vec<Chapter>, placed: &[(&str, Entry)]) -> Vec<Chapter> {
+    for (chapter_id, entry) in placed {
+        if let Some(chapter) = chapters.iter_mut().find(|c| c.id == *chapter_id) {
+            chapter.entries.push(entry.clone());
+        }
+    }
+    chapters
+}
+
+fn vestry_lamp() -> Scenario {
+    Scenario {
+        source_yaml: String::new(),
+        id: "vestry-lamp".into(),
+        title: "Vestry Lamp".into(),
+        ruleset: "ember-lite".into(),
+        file: String::new(),
+        description: "A sealed letter lies in the vestry, known to one person.".into(),
+        setup: String::new(),
+        voice: String::new(),
+        art: String::new(),
+        starting: "vestry".into(),
+        places: vec![Place {
+            id: "vestry".into(),
+            name: "Vestry".into(),
+            description: "A quiet room off the nave. The letter is sealed in the desk.".into(),
+            ..Default::default()
+        }],
+        people: vec![Person {
+            id: "keeper".into(),
+            name: "The keeper".into(),
+            personality: "Knows the letter is there, and who it is for.".into(),
+            place: "vestry".into(),
+            ..Default::default()
+        }],
+        items: vec![Item {
+            id: "sealed-letter".into(),
+            name: "Sealed letter".into(),
+            at: "vestry".into(),
+            kind: "clue".into(),
+            note: "The seal is unbroken.".into(),
+            ..Default::default()
+        }],
+        facts: vec![Fact {
+            id: "letter-seal".into(),
+            text: "The seal is unbroken. Only the keeper knows who it names.".into(),
+            gm_only: true,
+            ..Default::default()
+        }],
+        aims: vec![Aim {
+            name: "Learn who the letter names".into(),
+            description: "Without opening it in front of the wrong person.".into(),
+            when: "start".into(),
+            ..Default::default()
+        }],
+        threats: Vec::new(),
+        sheets: Vec::new(),
+    }
+}
+
+fn card_struggle() -> Book {
+    Book {
+        id: "card-struggle".into(),
+        name: "Card struggle".into(),
+        family: "Written".into(),
+        says: "Icons on cards, spent in a struggle.".into(),
+        runs: false,
+        chapters: with_entries(
+            empty_chapters(),
+            &[(
+                "scene",
+                Entry {
+                    id: "cards".into(),
+                    kind: "card".into(),
+                    title: "A card".into(),
+                    text: "A card carries icons. A struggle spends them. The engine does not roll this yet.".into(),
+                    runs: false,
+                    locked: false,
+                },
+            )],
+        ),
+        screens: Screens::default(),
+        revision: String::new(),
+        flags: Default::default(),
+    }
+}
+
+const AUDIO_EXT: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
+const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+const DOC_EXT: &[&str] = &["pdf", "txt", "md", "html", "png", "jpg", "jpeg", "webp"];
+const ANY_EXT: &[&str] = &[
+    "ogg", "mp3", "wav", "m4a", "aac", "flac", "webm", "png", "jpg", "jpeg", "webp", "gif", "pdf",
+    "txt", "md", "html",
+];
+
+fn asset_dialog(kind: AssetKind) -> (&'static str, &'static str, &'static [&'static str]) {
+    match kind {
+        AssetKind::Sfx | AssetKind::Music | AssetKind::Amb => ("Add audio", "Audio", AUDIO_EXT),
+        AssetKind::Art | AssetKind::Portraits | AssetKind::Locations => {
+            ("Add a picture", "Image", IMAGE_EXT)
+        }
+        AssetKind::Docs => ("Add a document", "Document", DOC_EXT),
+        AssetKind::Shelf => ("Add an asset", "Asset", ANY_EXT),
+    }
+}
+
+fn shelf_of(path: &std::path::Path) -> AssetKind {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if AUDIO_EXT.contains(&ext.as_str()) {
+        AssetKind::Amb
+    } else if IMAGE_EXT.contains(&ext.as_str()) {
+        AssetKind::Art
+    } else {
+        AssetKind::Docs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_door_is_refused_and_a_sound_board_names_its_start() {
+        let studio = Studio::sample();
+        let report = studio.check_report();
+        assert!(report.contains("Starting place is The Square"), "{report}");
+
+        let mut broken = Studio::sample();
+        broken.open_board();
+        broken.connect("the-square", "nowhere");
+        let report = broken.check_report();
+        assert!(report.contains("nowhere"), "{report}");
+    }
+
+    #[test]
+    fn a_new_ruleset_is_written_and_does_not_run() {
+        let mut studio = Studio::sample();
+        studio.draft_name = TextEdit::new("Hollow rites");
+        studio.draft_family = "ember".into();
+        studio.write_ruleset();
+        let book = studio
+            .books
+            .iter()
+            .find(|b| b.id == "hollow-rites")
+            .expect("book");
+        assert!(!book.runs);
+        assert_eq!(book.family, "ember");
+        assert!(studio.status.contains("does not roll"));
+    }
+
+    #[test]
+    fn the_disk_library_is_on_the_shelf() {
+        let studio = Studio::sample();
+        let ids: Vec<&str> = studio
+            .scenarios
+            .iter()
+            .map(|scene| scene.id.as_str())
+            .collect();
+        for id in [
+            "ember-hollow",
+            "signal-accord",
+            "the-haunting",
+            "minster-requiem",
+            "lattice-handshake",
+        ] {
+            assert!(ids.contains(&id), "{ids:?}");
+        }
+        let haunting = studio
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "the-haunting")
+            .expect("haunting");
+        assert!(haunting.items.iter().any(|item| item.is_gear()));
+        assert!(haunting.sheets.len() >= 2);
+        assert!(!haunting.threats.is_empty());
+        assert!(
+            studio
+                .books
+                .iter()
+                .any(|book| book.id == "coc7" && book.runs)
+        );
+        let dicebound = studio
+            .books
+            .iter()
+            .find(|book| book.id == "dicebound")
+            .expect("dicebound");
+        assert!(dicebound.screens.player.iter().any(|zone| {
+            zone.id == "hands" && zone.blocks.iter().any(|block| block.id == "hands")
+        }));
+        let ember = studio
+            .books
+            .iter()
+            .find(|book| book.id == "ember-lite")
+            .expect("ember-lite");
+        assert!(ember.screens.player.iter().any(|zone| {
+            zone.id == "hands" && zone.blocks.is_empty()
+        }));
+        assert!(studio.books.len() > 3, "{}", studio.books.len());
+    }
+
+    #[test]
+    fn bed_triggers_round_trip_on_off_and_fade() {
+        let mut studio = Studio::sample();
+        let file = studio.open_scenario().expect("scenario").file.clone();
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prototype/scenarios")
+            .join(&file);
+        let before = std::fs::read(&path).expect("scenario file");
+
+        studio.select_place("the-square");
+        {
+            let place = studio
+                .open_scenario_mut()
+                .unwrap()
+                .places
+                .iter_mut()
+                .find(|place| place.id == "the-square")
+                .unwrap();
+            place.clock.push(ClockBeat {
+                after_round: "1".into(),
+                verb: "note".into(),
+                text: "The mist thickens.".into(),
+                ..Default::default()
+            });
+            place.features.push(Feature {
+                id: "hearth".into(),
+                name: "Hearth".into(),
+                ..Default::default()
+            });
+        }
+        studio.select_place("the-square");
+
+        let events = scenario_events(studio.open_scenario().unwrap());
+        let clock = events
+            .iter()
+            .find(|(id, _)| id == "clock:the-square:0")
+            .expect("clock event")
+            .0
+            .clone();
+        let exit = events
+            .iter()
+            .find(|(id, _)| id == "exit:the-square:the-cottage")
+            .expect("exit event")
+            .0
+            .clone();
+        let open = events
+            .iter()
+            .find(|(id, _)| id == "feature:the-square:hearth:open")
+            .expect("feature result")
+            .0
+            .clone();
+        assert!(events
+            .iter()
+            .any(|(id, _)| id == "feature:the-square:hearth:fail"));
+        assert!(events
+            .iter()
+            .any(|(id, _)| id == "feature:the-square:hearth:partial"));
+
+        studio.add_layer();
+        studio.add_bed_trigger("ambience");
+        studio.add_bed_trigger("ambience");
+        studio.add_bed_trigger("ambience");
+        studio.add_bed_trigger("layer.0");
+        studio.add_bed_trigger("layer.0");
+        studio.add_bed_trigger("layer.0");
+
+        studio.set_draft("ambience.trigger.0.event", &clock);
+        studio.set_draft("ambience.trigger.0.state", "on");
+        studio.set_draft("ambience.trigger.0.fade", "in");
+        studio.set_draft("ambience.trigger.1.event", &exit);
+        studio.set_draft("ambience.trigger.1.state", "off");
+        studio.set_draft("ambience.trigger.1.fade", "out");
+        studio.set_draft("ambience.trigger.2.event", &open);
+        studio.set_draft("ambience.trigger.2.state", "on");
+        studio.set_draft("ambience.trigger.2.fade", "instant");
+
+        studio.set_draft("layer.0.trigger.0.event", &exit);
+        studio.set_draft("layer.0.trigger.0.state", "off");
+        studio.set_draft("layer.0.trigger.0.fade", "instant");
+        studio.set_draft("layer.0.trigger.1.event", &clock);
+        studio.set_draft("layer.0.trigger.1.state", "on");
+        studio.set_draft("layer.0.trigger.1.fade", "out");
+        studio.set_draft("layer.0.trigger.2.event", &open);
+        studio.set_draft("layer.0.trigger.2.state", "off");
+        studio.set_draft("layer.0.trigger.2.fade", "in");
+
+        studio.select_place("the-square");
+        let place = studio
+            .open_scenario()
+            .unwrap()
+            .places
+            .iter()
+            .find(|place| place.id == "the-square")
+            .unwrap();
+        assert_eq!(
+            place.ambience_triggers,
+            vec![
+                BedTrigger {
+                    event: clock.clone(),
+                    state: "on".into(),
+                    fade: "in".into(),
+                },
+                BedTrigger {
+                    event: exit.clone(),
+                    state: "off".into(),
+                    fade: "out".into(),
+                },
+                BedTrigger {
+                    event: open.clone(),
+                    state: "on".into(),
+                    fade: "instant".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            place.layers[0].triggers,
+            vec![
+                BedTrigger {
+                    event: exit,
+                    state: "off".into(),
+                    fade: "instant".into(),
+                },
+                BedTrigger {
+                    event: clock,
+                    state: "on".into(),
+                    fade: "out".into(),
+                },
+                BedTrigger {
+                    event: open,
+                    state: "off".into(),
+                    fade: "in".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            studio.drafts.get("ambience.trigger.1.fade").unwrap().text,
+            "out"
+        );
+        assert_eq!(
+            studio.drafts.get("layer.0.trigger.0.state").unwrap().text,
+            "off"
+        );
+
+        studio.save();
+        assert!(
+            studio.status.starts_with("Not written."),
+            "{}",
+            studio.status
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+fn json_str(value: &serde_json::Value, key: &str) -> String {
+    value.get(key).and_then(|item| item.as_str()).unwrap_or("").to_string()
+}
+
+fn scene_binding(state: &serde_json::Value) -> bool {
+    let pool = state
+        .get("system")
+        .and_then(|system| system.get("pool"))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if !pool {
+        return false;
+    }
+    let Some(pc) = state.get("pc") else {
+        return false;
+    };
+    pc.get("vitals_chosen") == Some(&serde_json::Value::Bool(false))
+        || pc.get("dice_chosen") == Some(&serde_json::Value::Bool(false))
+}
+
+fn scene_layers(loc: &serde_json::Value) -> Vec<(String, f32)> {
+    let mut out = Vec::new();
+    if let Some(rows) = loc.get("ambience_layers").and_then(|value| value.as_array()) {
+        if !rows.is_empty() {
+            for row in rows {
+                let (file, gain) = match row {
+                    serde_json::Value::String(text) => (text.clone(), 0.75),
+                    _ => {
+                        let file = json_str(row, "file");
+                        let url = if file.is_empty() { json_str(row, "url") } else { file };
+                        let gain = row.get("gain").and_then(|value| value.as_f64()).unwrap_or(0.75) as f32;
+                        (url, gain)
+                    }
+                };
+                if !file.is_empty() {
+                    out.push((file, gain));
+                }
+            }
+            return out;
+        }
+    }
+    let file = json_str(loc, "ambience_file");
+    let url = if file.is_empty() { json_str(loc, "ambience") } else { file };
+    if !url.is_empty() {
+        let gain = loc.get("ambience_gain").and_then(|value| value.as_f64()).unwrap_or(0.82) as f32;
+        out.push((url, gain));
+    }
+    out
+}
+
+fn audio_name(source: &str) -> Option<&str> {
+    let source = source.trim().trim_start_matches('/');
+    let name = source.rsplit('/').next().unwrap_or("").trim();
+    let name = name.split('?').next().unwrap_or("").trim();
+    if name.is_empty() || name.contains("..") { None } else { Some(name) }
+}
+
+fn sfx_ref(value: &serde_json::Value) -> (String, f32) {
+    match value {
+        serde_json::Value::String(text) => (text.clone(), 0.7),
+        serde_json::Value::Object(_) => {
+            let file = json_str(value, "file");
+            let url = if file.is_empty() { json_str(value, "url") } else { file };
+            let gain = value.get("gain").and_then(|item| item.as_f64()).unwrap_or(0.7) as f32;
+            (url, gain)
+        }
+        _ => (String::new(), 0.7),
+    }
+}

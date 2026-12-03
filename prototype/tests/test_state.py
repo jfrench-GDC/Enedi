@@ -7,6 +7,7 @@ corrupt or duplicate state.
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from dmcore.state import StateStore, Campaign, Entity, Edge, Fact, RollRecord
 from ._util import signature
@@ -57,6 +58,18 @@ class TestStoreRoundTrip(unittest.TestCase):
         with self.assertRaises(KeyError):
             s.load_campaign("does-not-exist")
         s.close()
+
+    def test_failed_campaign_write_is_not_committed_by_a_later_save(self):
+        store = StateStore(":memory:")
+        self.addCleanup(store.close)
+        campaign = self._build()
+        store.save(campaign)
+        campaign.current_location = "uncommitted"
+        with patch.object(store, "_upsert_entities", side_effect=ValueError("injected")):
+            with self.assertRaisesRegex(ValueError, "injected"):
+                store.save(campaign)
+        store.set_campaign_head("slot", "s1", "c1")
+        self.assertEqual(store.load_campaign("c1").current_location, "the-square")
 
     def test_lists_preserved(self):
         c = self._build()

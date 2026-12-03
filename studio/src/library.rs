@@ -1,0 +1,178 @@
+//! The scenario library, laid out as the main app's Scenarios page.
+//!
+//! Cards on the left, the table panel on the right. Editor and Rules live in the header.
+
+use rune::{El, col, row, text};
+use rune_kit::{Button, ButtonVariant, Kit};
+
+use crate::model::{Company, Studio};
+use crate::shell;
+
+pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
+    (col().w(0.0), page(s, k), panel(s, k))
+}
+
+fn page(s: &Studio, k: &Kit) -> El {
+    row()
+        .key("library-main")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(cards(s, k).grow(1.0).min_h(0.0))
+}
+
+fn cards(s: &Studio, k: &Kit) -> El {
+    let mut covers = Vec::new();
+    for scene in s.scenarios.iter().filter(|scene| {
+        !scene.file.is_empty() && s.scenario_archived(&scene.file) == s.archived_view
+    }) {
+        let id = scene.id.clone();
+        let file = scene.file.clone();
+        let on = s.scenario.as_deref() == Some(scene.id.as_str());
+        let archived = s.archived_view;
+        let restore_file = file.clone();
+        let delete_file = file;
+        covers.push(
+            col()
+                .w(260.0)
+                .gap(8.0)
+                .child(
+                    shell::cover(k, &scene.title, &scene.ruleset, on)
+                        .on_press(move |s: &mut Studio| s.pick_scenario(&id))
+                        .key(format!("scenario-{}", scene.id)),
+                )
+                .child(shell::file_actions(
+                    k,
+                    archived,
+                    format!("archive-library-{}", scene.id),
+                    format!("delete-library-{}", scene.id),
+                    move |s| s.archive_scenario(&restore_file),
+                    move |s| s.delete_scenario(&delete_file),
+                )),
+        );
+    }
+    shell::scrolling(
+        col()
+            .w_full()
+            .padding(16.0)
+            .pl(shell::PAGE_INSET)
+            .gap(16.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .child(rune::el().grow(1.0))
+                    .child(shell::archived_pill(k, s.archived_view)),
+            )
+            .child(shell::cover_rows(covers)),
+    )
+}
+
+fn panel(s: &Studio, k: &Kit) -> El {
+    let Some(scene) = s.open_scenario() else {
+        return col()
+            .padding(16.0)
+            .child(shell::prose(k, "Pick a scenario. Launch starts a new game."));
+    };
+    col()
+        .key("table-panel")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .padding(16.0)
+        .gap(12.0)
+        .child(shell::stack_title(k, &scene.title))
+        .child(shell::kicker(k, &scene.ruleset))
+        .child(if s.desk.as_ref().is_some_and(|desk| desk.scenario_id == scene.id) {
+            shell::kicker(k, "On the table")
+        } else {
+            shell::prose(k, "Launch starts a new game and replaces whatever is on the table.")
+        })
+        .child(
+            Button::new("Edit this scenario")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.open_board())
+                .build(k)
+                .key("continue-board"),
+        )
+        .child({
+            let list_id = format!("scenario:{}", scene.id);
+            let list_title = scene.title.clone();
+            let listed = s.is_listed(&list_id);
+            Button::new(if listed {
+                "Listed in the shop"
+            } else {
+                "List in the shop"
+            })
+            .variant(ButtonVariant::Outline)
+            .on_press(move |s: &mut Studio| s.toggle_list(&list_id, &list_title))
+            .build(k)
+            .key(format!("list-{}", scene.id))
+        })
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(cream(
+                    k,
+                    "Player",
+                    "Desk",
+                    "play-solo",
+                    |s| {
+                        s.stage_picked();
+                        s.set_company(Company::Solo);
+                        s.play_table();
+                    },
+                ))
+                .child(cream(
+                    k,
+                    "GM",
+                    "Desk",
+                    "play-gm",
+                    |s| {
+                        s.stage_picked();
+                        s.set_company(Company::Group);
+                        s.set_guide(crate::model::Guide::Human);
+                        s.play_table();
+                    },
+                )),
+        )
+        .child(
+            shell::scrolling(col().w_full().gap(12.0).child(shell::prose(k, &scene.description)))
+                .grow(1.0)
+                .min_h(0.0),
+        )
+        .child(
+            text(s.status.clone())
+                .font(k.ty.small)
+                .color(shell::color("#3d7a52"))
+                .wrap(),
+        )
+}
+
+fn cream(
+    k: &Kit,
+    label: &str,
+    sub: &str,
+    key: &str,
+    press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    col()
+        .grow(1.0)
+        .padding(12.0)
+        .gap(2.0)
+        .radius(4.0)
+        .fill(shell::cream())
+        .on_press(press)
+        .child(
+            text(label.to_owned())
+                .font(k.ty.body_medium)
+                .color(shell::ink()),
+        )
+        .child(
+            text(sub.to_owned())
+                .font(k.ty.small)
+                .color(shell::color("#5c5146")),
+        )
+        .key(key)
+}

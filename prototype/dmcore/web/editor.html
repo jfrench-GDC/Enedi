@@ -279,6 +279,7 @@
 </div>
 <script>
 let doc = null;
+let revision = null;
 let page = "scenario";
 let section = "flow";
 let sel = "loc:";
@@ -1798,11 +1799,12 @@ async function check(dry) {
   $("status").textContent = dry ? "Checking…" : "Saving…";
   $("save").disabled = true;
   try {
-    const data = await api("/api/scenario", { document: doc, dry: !!dry });
+    const data = await api("/api/scenario", { document: doc, revision, dry: !!dry });
     issues = data.issues || [];
     warnings = data.warnings || [];
     if (!dry && data.ok && data.document) {
       doc = data.document;
+      revision = data.revision;
       syncRuleset();
       for (const key of ["locations", "items", "npcs", "facts", "objectives", "encounters"]) {
         if (!Array.isArray(doc[key])) doc[key] = [];
@@ -2925,6 +2927,7 @@ api("/api/rulesets").then((data) => {
 }).catch(() => {});
 api("/api/scenario").then((data) => {
   doc = data.document;
+  revision = data.revision;
   syncRuleset();
   for (const key of ["locations", "items", "npcs", "facts", "objectives", "encounters"]) {
     if (!Array.isArray(doc[key])) doc[key] = [];

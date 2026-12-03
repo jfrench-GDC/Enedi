@@ -42,6 +42,13 @@ def dock(armed=False):
     return sc, eng, store
 
 
+def townsman_here(eng):
+    """Stage a test target without changing the authored encounter schedule."""
+    foe = eng._resolve("enemy-Red Townsman")
+    foe.data["location"] = eng.campaign.current_location
+    return foe
+
+
 # --------------------------------------------------------------------------- #
 # The die model
 # --------------------------------------------------------------------------- #
@@ -110,8 +117,8 @@ class TestRollRound(BaseTest):
 
     def test_blank_face_contributes_nothing(self):
         _, eng, _ = dock()
-        # glass value 5 -> (5-1)%6 = 4 -> a blank face; iron value 7 -> face[0] {Brawn:3}
-        eng.roller = FakeRoller(faces=[7, 5])
+        # Iron lands on Brawn 3 and glass lands on its blank fifth face.
+        eng.roller = FakeRoller(faces=[1, 5])
         pool = eng.roll_round("pc")
         self.assertEqual(pool, {"Brawn": 3})
         self.assertNotIn("Finesse", pool)
@@ -142,10 +149,11 @@ class TestUseAbility(BaseTest):
 
     def test_combined_attribute_spend(self):
         _, eng, _ = dock(armed=True)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}  # combined spend
         # hard_stab is now a *gated* strike: a Finesse/cut check vs the Red Townsman, whose
         # cut-resistance bends the DC. d20 16 + Finesse proficiency 1 = 17 >= DC 15.
-        eng.roller = FakeRoller(faces=[16, 5])
+        eng.roller = FakeRoller(faces=[16, 3, 5])  # gate, 1d6+1 damage, counter
         before = eng._resolve("enemy-Red Townsman").hp
         r = eng.use_ability("pc", "knife", "hard_stab", target="red townsman")  # Finesse 1 + Brawn 1
         self.assertEqual(r["cost"], {"Finesse": 1, "Brawn": 1})
@@ -159,6 +167,7 @@ class TestUseAbility(BaseTest):
     def test_miss_still_spends_the_dice(self):
         # A gate *fail* still commits the cost: the pool is drained even though nothing lands.
         _, eng, _ = dock(armed=True)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
         eng.roller = FakeRoller(faces=[1])   # d20 1 + prof 1 = 2 << DC 15 -> fail
         eng.use_ability("pc", "knife", "hard_stab", target="red townsman")
@@ -257,6 +266,7 @@ class TestSituationalGate(BaseTest):
 
     def test_townsman_resist_bends_the_cut_gate(self):
         _, eng, _ = dock(armed=True)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Finesse": 1, "Brawn": 1}
         eng.roller = FakeRoller(faces=[16])   # d20 16 + Finesse prof 1 = 17 >= DC 15
         r = eng.use_ability("pc", "knife", "hard_stab", target="red townsman")
@@ -310,13 +320,8 @@ class TestRejections(BaseTest):
 
     def test_unaffordable_is_rejected_and_unchanged(self):
         _, eng, _ = dock(armed=True)
-        eng.roller = FakeRoller(faces=[1, 1])
-        eng.roll_round("pc")                             # pool {Brawn: 3, Finesse: 1}
-        # The strike leaves the Red Townsman alive, so it answers: gate 16 succeeds, its
-        # counterattack d20 5 misses. Resolve that before testing the next play.
-        eng.roller = FakeRoller(faces=[16, 5])
-        eng.use_ability("pc", "knife", "hard_stab", target="red townsman")  # spends the Finesse
-        eng.resolve_pending("pc")
+        townsman_here(eng)
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
         before = signature(eng.campaign)
         with self.assertRaises(UnaffordableError):
             eng.use_ability("pc", "knife", "quick_slash", target="red townsman")  # no Finesse left
@@ -333,6 +338,7 @@ class TestCombatLoop(BaseTest):
 
     def _stage(self, eng, foe_d20, pool):
         """Set the pool and stage one counterattack from the Red Townsman."""
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = pool
         eng.roller = FakeRoller(faces=[foe_d20])
         return eng.begin_pending_attack(eng._resolve("pc"), "red townsman")
@@ -385,6 +391,7 @@ class TestCombatLoop(BaseTest):
 
     def test_resolve_deals_the_rolled_damage(self):
         _, eng, _ = dock()
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 1}
         # d20 15 hits AC 10; the Red Townsman's 1d4 then rolls a 3.
         eng.roller = FakeRoller(faces=[15, 3])
@@ -414,8 +421,8 @@ class TestCombatLoop(BaseTest):
     def test_killing_blow_produces_no_counterattack(self):
         _, eng, _ = dock(armed=True)
         eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
-        eng._resolve("enemy-Red Townsman").data["hp"] = 2  # hard_stab's 4 damage will kill it
-        eng.roller = FakeRoller(faces=[16])  # gate d20 16 + Finesse 1 = 17 >= DC 15
+        townsman_here(eng).data["hp"] = 2
+        eng.roller = FakeRoller(faces=[16, 3])  # gate 16 + Finesse 1 vs DC 15, then 1d6+1
         r = eng.use_ability("pc", "knife", "hard_stab", target="red townsman")
         self.assertIsNone(r.get("pending_attack"))        # the foe is down; it cannot answer
         self.assertFalse(eng._resolve("enemy-Red Townsman").alive())
@@ -438,21 +445,24 @@ class TestD016(BaseTest):
 
     def test_crit_adds_the_spent_attribute_to_the_listed_damage(self):
         _, eng, _ = dock(armed=True)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 1}
-        eng.roller = FakeRoller(faces=[20])
+        eng.roller = FakeRoller(faces=[20, 3, 5])
         before = eng._resolve("enemy-Red Townsman").hp
         r = eng.use_ability("pc", "knife", "hard_stab", target="red townsman")
         self.assertEqual(r["result"], "crit")
         self.assertEqual(r["gate"]["force"], 1)          # the Finesse that was committed
-        self.assertEqual(r["damage"], 5)                 # listed 4 + force 1
+        self.assertEqual(r["effect"]["damage"], "1d6+2")
+        self.assertEqual(r["damage"], 5)                 # 1d6+1 (4) + force 1
         self.assertEqual(eng._resolve("enemy-Red Townsman").hp, before - 5)
         # the cut resistance raised the DC; it did not shave the crit's damage
         self.assertEqual(r["gate"]["target_mod"], 1)
 
     def test_a_normal_hit_keeps_the_listed_damage(self):
         _, eng, _ = dock(armed=True)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 1}
-        eng.roller = FakeRoller(faces=[16])
+        eng.roller = FakeRoller(faces=[16, 3, 5])
         r = eng.use_ability("pc", "knife", "hard_stab", target="red townsman")
         self.assertEqual(r["result"], "success")
         self.assertEqual(r["gate"]["target_mod"], 1)
@@ -460,6 +470,7 @@ class TestD016(BaseTest):
 
     def test_excess_spend_is_capped_at_three(self):
         _, eng, _ = dock(armed=True)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 6}
         # 11 + Finesse proficiency 1 + capped excess 3 = 15, which just clears DC 15.
         # An uncapped +5 would have made 17. The extra Finesse is still spent.
@@ -634,6 +645,7 @@ class TestHands(BaseTest):
 
     def _wake(self, eng):
         eng._scene(eng._resolve("pc"), create=True)["threat"] = True
+        townsman_here(eng)
 
     def test_in_combat_a_pack_card_is_rejected_and_the_world_is_unchanged(self):
         _, eng, _ = dock(armed=True)
@@ -656,6 +668,7 @@ class TestHands(BaseTest):
         # The next round makes it active.
         eng.roller = FakeRoller(faces=[1, 1])
         eng.roll_round("pc")
+        eng.roller = FakeRoller(faces=[2, 5])  # 1d4 damage, counter
         r = eng.use_ability("pc", "knife", "quick_slash", target="red townsman")
         self.assertEqual(r["damage"], 2)
         self.assertEqual(eng._resolve("enemy-Red Townsman").hp, 4)
@@ -746,6 +759,7 @@ class TestImprovised(BaseTest):
     def test_improvised_object_is_used_same_round_and_breaks(self):
         _, eng, _ = dock()
         self._at_inn(eng)
+        townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Finesse": 2}
         eng.roller = FakeRoller(faces=[10])  # 10 + Finesse 1 = 11 vs DC 12 -> partial
         r = eng.improvise("pc", "bottle", "hurl_bottle", target="red townsman")
@@ -1269,7 +1283,7 @@ class TestCaseEnding(BaseTest):
         r = self._find_jamerson(eng)
         self.assertEqual(r.get("feature"), "dock-grate")
         self.assertEqual(
-            eng.campaign.objectives["Find Jamerson's Body"]["status"], "complete")
+            eng.campaign.objectives["Find Jamerson's Fate"]["status"], "complete")
         self.assertTrue(eng._knows_fact(eng._resolve("pc"), "jamerson-found"))
         self.assertIn("jamersons-journal", r.get("found") or [])
 
@@ -1366,13 +1380,14 @@ class TestCharlesJournal(BaseTest):
     def _ids(self, eng):
         return {e["id"] for e in eng.journal_for("pc")}
 
-    def test_fresh_campaign_has_dock_arrival_only(self):
+    def test_fresh_campaign_has_only_authored_start_entries(self):
         sc, eng, _ = dock()
         self.assertTrue(sc.journal, "journal corpus should load from journal_file")
-        ids = self._ids(eng)
-        self.assertEqual(ids, {"dock-arrival"})
+        expected = [entry["id"] for entry in sc.journal if entry.get("unlock", {}).get("on") == "start"]
+        self.assertIn("dock-arrival", expected)
+        self.assertEqual(self._ids(eng), set(expected))
         unlocked = eng._resolve("pc").data.get("journal_unlocked") or []
-        self.assertEqual(unlocked, ["dock-arrival"])
+        self.assertEqual(unlocked, expected)
 
     def test_enter_unlocks_location_once(self):
         _, eng, _ = dock()

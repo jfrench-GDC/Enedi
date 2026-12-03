@@ -10,8 +10,11 @@ refused and the file is left untouched. A warning is advice, and it still saves.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
+from contextlib import contextmanager
 from typing import Any
 
 from .scenario import SUPPORTED_RULESETS, Scenario, _as_list, load_scenario
@@ -34,6 +37,13 @@ EDITABLE = (
 def read_document(path: str) -> dict:
     """The scenario file as a plain document."""
     return load_scenario(path).raw
+
+
+def document_revision(path: str, document: dict) -> str:
+    """Bind the editor's visible document, including its loaded journal, to its file."""
+    digest = hashlib.sha256(os.fsencode(os.path.realpath(path)) + b"\0")
+    digest.update(json.dumps(document, sort_keys=True, default=str).encode("utf-8"))
+    return digest.hexdigest()
 
 
 def _split(issues: list[str]) -> tuple[list[str], list[str]]:
@@ -269,7 +279,38 @@ def _write_journal_file(scenario_path: str, rel: str, entries: list) -> None:
     os.replace(tmp, jpath)
 
 
-def save_document(path: str, posted: dict) -> dict[str, Any]:
+class RevisionConflict(ValueError):
+    pass
+
+
+@contextmanager
+def _document_lock(path: str):
+    """Serialize writes from a browser host and the standalone native editor."""
+    try:
+        import fcntl
+    except ImportError:  # standalone Studio currently targets macOS
+        yield
+        return
+    with open(os.path.realpath(path) + ".write.lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save_document(
+    path: str, posted: dict, *, expected_revision: str | None = None,
+    expected_source: str | None = None,
+) -> dict[str, Any]:
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    with _document_lock(path):
+        if expected_source is not None:
+            with open(path, encoding="utf-8", newline="") as source:
+                if source.read() != expected_source:
+                    raise RevisionConflict("The scenario changed on disk. Reload it before applying this draft.")
+        return _save_document(path, posted, expected_revision)
+
+
+def _save_document(path: str, posted: dict, expected_revision: str | None) -> dict[str, Any]:
     """Merge the editor's changes, check them, and write the file.
 
     Refused when the result has a hard problem. The first successful save
@@ -282,6 +323,8 @@ def save_document(path: str, posted: dict) -> dict[str, Any]:
     if not isinstance(posted, dict):
         return {"ok": False, "issues": ["the editor sent no scenario"], "warnings": []}
     current = read_document(path)
+    if expected_revision is not None and document_revision(path, current) != expected_revision:
+        raise RevisionConflict("The scenario changed. Copy any unsaved edits, then reopen the editor.")
     merged = _merge(current, posted)
     checked = check_document(merged)
     checked["document"] = merged
@@ -295,7 +338,8 @@ def save_document(path: str, posted: dict) -> dict[str, Any]:
     journal_rows = merged.get("journal") if isinstance(merged.get("journal"), list) else None
     main = dict(merged)
     if journal_rel and journal_rows is not None:
-        _write_journal_file(path, journal_rel, journal_rows)
+        if journal_rows != current.get("journal") or not os.path.isfile(_journal_file_path(path, journal_rel)):
+            _write_journal_file(path, journal_rel, journal_rows)
         # Keep the pointer; do not inline the book into the scenario file.
         main.pop("journal", None)
 

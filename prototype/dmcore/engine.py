@@ -18,8 +18,8 @@ from dataclasses import replace
 
 from .dice import (
     ATTRIBUTES, FACE_CAP, FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
-    MAX_DICE, QUILP_SEED_POINTS, STARTING_DICE, Die, Roller, normalise_face,
-    proficiency_from_dice, validate_character_dice,
+    MAX_DICE, QUILP_SEED_POINTS, STARTING_DICE, Die, DiceError, Roller, normalise_face,
+    parse_formula, proficiency_from_dice, validate_character_dice,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
 from . import environment
@@ -1463,10 +1463,19 @@ class Engine:
                     effect["damage"] = int(raw) + force
                 else:
                     text = str(raw).strip()
-                    if text.isdigit():
+                    if text.lstrip("-").isdigit():
                         effect["damage"] = int(text) + force
                     else:
-                        effect["damage"] = f"{text}+{force}"
+                        try:
+                            spec = parse_formula(text)
+                        except DiceError:
+                            pass  # Keep the existing invalid-effect handling.
+                        else:
+                            keep = (f"kh{spec['kh']}" if spec["kh"] else
+                                    f"kl{spec['kl']}" if spec["kl"] else "")
+                            effect["damage"] = (
+                                f"{spec['count']}d{spec['sides']}{spec['mod'] + force:+d}{keep}"
+                            )
             breakdown = gate.breakdown(natural)
             breakdown["force"] = force
             rec.outcome = result
@@ -4371,7 +4380,6 @@ class Engine:
         mapping = {
             "lodging-found": "Find Jamerson's Lodgings",
             "notes-deciphered": "Decipher Jamerson's Messages",
-            "jamerson-found": "Find Jamerson's Body",
             "sigil-true": "Read the sigil",
             "abomata-fallen": "Silence the Bell",
         }
@@ -4379,6 +4387,9 @@ class Engine:
             aim = mapping.get(str(fid))
             if aim:
                 self._complete_objective(aim)
+            if fid == "jamerson-found":
+                for name in ("Find Jamerson's Fate", "Find Jamerson's Body", "Find Jamerson"):
+                    self._complete_objective(name)
             if fid in ("evidence-chapel", "evidence-warehouse", "evidence-crypt"):
                 if all(self._knows_fact(ent, x) for x in (
                         "evidence-chapel", "evidence-warehouse", "evidence-crypt")):
@@ -4424,11 +4435,11 @@ class Engine:
         """Slaying the square Abomata after finding Jamerson starts the escape."""
         if self.campaign.status != "active":
             return
-        if self._objective_status("Find Jamerson's Body") != "complete":
-            # Accept the older aim name if a save still carries it.
-            if self._objective_status("Find Jamerson") != "complete":
-                if not self._knows_fact(pc, "jamerson-found"):
-                    return
+        if not self._knows_fact(pc, "jamerson-found") and not any(
+            self._objective_status(name) == "complete"
+            for name in ("Find Jamerson's Fate", "Find Jamerson's Body", "Find Jamerson")
+        ):
+            return
         if self._escape_phase(pc):
             return
         fallen = [

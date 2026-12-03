@@ -9,6 +9,7 @@
   let dirty = false;
   let tab = "place";
   let doc = null;
+  let revision = null;
   let audioFiles = [];
   let locId = "";
   let statusTimer = 0;
@@ -741,6 +742,7 @@
       api("/api/audio"),
     ]);
     doc = scenario.document || scenario;
+    revision = scenario.revision;
     audioFiles = (audio && audio.files) || [];
     dirty = false;
     setStatus("");
@@ -751,12 +753,13 @@
     if (!doc) return;
     setStatus("Saving…");
     try {
-      const data = await api("/api/scenario", { document: doc });
+      const data = await api("/api/scenario", { document: doc, revision });
       if (!data.ok) {
         setStatus((data.issues || ["Could not save"]).join(" · "), "err");
         return;
       }
       doc = data.document || doc;
+      revision = data.revision;
       dirty = false;
       setStatus("Saved to YAML", "ok");
       if (typeof window.refreshState === "function") await window.refreshState();

@@ -1,0 +1,43 @@
+# Studio parity checklist
+
+The browser is the reference for controls, visibility, outcome order and recovery. Python owns gameplay and document persistence. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
+
+| Browser reference | Shared contract | Studio acceptance workflows |
+|---|---|---|
+| `app.html` | Library, launch, reset; campaign identity | Discover valid and invalid starters; continue after process exit; start new on confirmation; switch and preserve the old table on failure. |
+| `join.html`, `gm.html` | Invite, role, seats and scoped state | Desktop guest joins, claims, disconnects, reclaims; host copies a reachable invite, shows QR and releases a seat. Repeat with browser phone guests. |
+| `index.html`, `design_mode.js` | Board layout, turns, panel actions and scenario revision | Narrative and log, glance, look, movement, discoveries, journal privacy, waits and errors, result Theater → Continue → incoming reaction, terminal/reset, creation gate, live editor save/discard. |
+| `gm.html` | Host state and table controls | Manual/AI mode, composer, campaign/provider readout, dice and gate detail, pending attacks, roster, combatants and reset. |
+| `editor.html` | Scenario dry-run/save and media references | Add/remove/reorder/rename entities, edit references/exits/doors/pools, rules/voice/reactions, typed default sheets, portrait assignment; preserve unrelated fields and external journals. |
+| `rules.html` | Profile normalization, CRUD, layout and locked entries | Typed entries, ordering, add/remove, locked controls, save/discard/reset/delete; both desks render the saved labels, gates, wait lines and zones. |
+| `index.html` audio and mic | Scene beds, action cues and transcription | Mute, crossfade, repeated cue events, gate-band cues, library attachment, in-scene audition, permission/file fallback and editable transcript. Preserve Studio FLAC and channel layout. |
+
+## Family fixtures
+
+**Primary parity gate: Dicebound.** Use the same scripted campaign and authored revision in both clients. Run binding → roll pool → glance/examine → equip and use an ability with explicit target/spend → react/resolve → upgrade → journal → save and resume. Compare emitted actions, state changes, dice/gate readouts and recovery. Run the other families as focused checks for mechanics Dicebound does not exercise.
+
+The live Dicebound gate currently covers edit/check/save → bind → glance → take/stow/equip → review a journal entry → roll → switch → resume through the shared API. It asserts the same saved revision, campaign, equipment, reviewed status, round, and transcript after restart. Native interaction tests cover ready/stow availability, targeted fist/improvised actions, ability target and pour selection, face-point gating, and result/counterattack sequencing. The native result readout shows the engine's proficiency, extra spend, omen penalty, and effective target. Full combat outcomes in both clients, phone interoperability, and visual parity still need a signed-off run.
+
+The authoring regressions use an isolated copy of the Dicebound scenario and verify that the standalone Board preserves unedited rules data and the external journal. Browser and native writers share a revision-checked save. `cd studio && cargo test dicebound_transport_switch_and_resume -- --ignored` exercises the native connection against a scripted Python host and a temporary database: bind, roll, switch away and back on the same host, then restart and resume. Gameplay requests stage changes and commit campaign state and transcript together. During an action, `/api/state` and `/api/seats` serve the last committed view; `/api/turn-status` reports pending work.
+
+Studio Human GM mode starts a private host without an AI GM. The GM composer can narrate or use `@` commands; player composer text stays in the transcript. Native interaction tests cover terminal-state recovery, repeated Dicebound theater, Quorum Frame/Ledger/Pulse, BRP/Fate controls and representative suggestion-only families. These are automated contract and control checks; visual comparison and real-device sessions remain separate release checks.
+
+Studio starts role-scoped tables on loopback. The server separates host and guest credentials and binds guest actions to the claimed seat. The native player face can choose from the roster when unseated, and the GM can release occupied seats on party tables. This is not yet a native join-by-invite workflow or a LAN release.
+
+- **Ember:** attribute chips, attack target/prompt, Search, AC/to-hit/damage panel, known exits and d20 Theater. The play-rail regression now asserts the real browser chips and keeps reactions/glance gated.
+- **Dicebound:** creation, pool, ready/replace/stow, target and spend, bare fist, improvised moves, reaction/resolve, face upgrades and journal.
+- **Quorum:** suggested Propose/Cite, direct Challenge/Retrieve/Seal/Pass, Role/Ledger/Pulse/Frame and terminal/deadline gating; Signal Accord host plus three phones.
+- **BRP and Fate/Contextbound:** regular percentile checks, Luck, Sanity suggestion and percentile Theater; tagged Fate checks, Invoke, Compel suggestion, stress, consequences, and 4dF results.
+- **d20, Fifth, OSR, Fourth:** BAB/saves/skills; class/species/Perception; exploration/thief controls; defenses, powers and healing surges.
+- **FitD, Gumshoe, ORE:** harm, Resist/Push; spend/test pools; wound zones and set/strike suggestions.
+- **Tiny, ICRPG, GURPS, Storyteller, Amber:** Focus/Evade; room target and effort; maneuvers and active defenses; fuel and pools; contested footing and ranks. Keep browser suggestions as composer actions and use actual server actions where the panel provides them.
+
+## Reproduce the baseline
+
+- Studio (local source): `cd studio && cargo test`. Run `cargo test the_play_rail_follows_the_rules_and_the_scene` for the Ember fixture. Native unit tests use fake table state; add separate checks with an isolated Python process and temporary campaign and authoring data.
+- Python: `cd prototype && PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider`. Also run against an isolated export of the tracked tree to distinguish changes in authored content from baseline failures.
+- Capture both desks at desktop and phone breakpoints with scripted fixtures, including keyboard focus, reduced motion and zoom. Measure guest join/rejoin and voice on real devices separately.
+
+Initial audit: Studio 35 passed and 1 failed before the Ember fixture correction, and 36 passed after it. Python 579 passed and 32 failed on the working tree, compared with 581 passed and 30 failed on an isolated export of HEAD. The two additional failures cover the skiffman's dialogue in the server and its Mnestic projection. Shared failures cluster around Dicebound encounter and journal fixtures, combat, and percentile rolls. Keep those clusters separate when deciding whether to fix behavior or update a fixture; preserve authored scenario changes.
+
+Dicebound follow-up: combat tests explicitly stage the Red Townsman where the tests assume a fight is active, and supply separate damage and counterattack faces. This exposed two production defects: an authored `1d6+1` critical became the invalid `1d6+1+1` and dealt zero damage, and the renamed “Find Jamerson's Fate” objective never completed on discovery. Both now have regression tests. Journal and Skiffman assertions were aligned with the current authored start entries and dialogue, without changing the authored files.
