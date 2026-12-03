@@ -691,6 +691,13 @@ def execute_action(spec: dict, engine: Engine) -> dict:
                 "name": place.name if place is not None else dest,
                 "description": "" if stayed else desc, "woke": "" if stayed else woke,
                 "stayed": stayed}
+    if t == "force_exit":
+        r = engine.force_exit(
+            spec.get("actor", "pc"),
+            spec["location"],
+            spend=spec.get("spend"),
+        )
+        return {"ok": True, **r}
     if t == "condition":
         if spec.get("add"):
             engine.add_condition(spec["target"], spec["add"])

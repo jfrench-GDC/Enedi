@@ -212,9 +212,14 @@ fn http_get(url: &str) -> Result<String, String> {
 }
 
 pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
-    let mut body = col()
-        .w(560.0)
-        .gap(18.0)
+    let identity = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .padding(12.0)
+        .radius(4.0)
+        .fill(shell::color("#211e1b"))
+        .border(1.0, shell::cream().alpha(0.12))
         .child(shell::kicker(k, "Account"))
         .child(shell::prose(
             k,
@@ -227,12 +232,24 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             &s.account_name,
             |s| &mut s.account_name,
             false,
-        ))
+        ));
+
+    let mut gm = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .padding(12.0)
+        .radius(4.0)
+        .fill(shell::color("#211e1b"))
+        .border(1.0, shell::cream().alpha(0.12))
         .child(shell::kicker(k, "The GM"))
         .child(shell::prose(k, &next_table(s)))
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .gap(8.0)
+                .wrap()
                 .child(home_button(
                     k,
                     "On this machine",
@@ -256,37 +273,55 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
                 )),
         );
 
-    body = match s.account.home {
-        ModelHome::Local => body.children(local_fields(s, k)),
-        ModelHome::Api => body.children(api_fields(s, k)),
-        ModelHome::Offline => body.child(shell::prose(
+    gm = match s.account.home {
+        ModelHome::Local => gm.children(local_fields(s, k)),
+        ModelHome::Api => gm.children(api_fields(s, k)),
+        ModelHome::Offline => gm.child(shell::prose(
             k,
             "The table runs with the scripted GM. No model is called.",
         )),
     };
     if !s.model_note.is_empty() {
-        body = body.child(shell::kicker(k, &s.model_note));
+        gm = gm.child(shell::kicker(k, &s.model_note));
     }
     if !s.account_save_error.is_empty() {
-        body = body.child(shell::prose(k, &s.account_save_error).key("settings-save-error"));
+        gm = gm.child(shell::prose(k, &s.account_save_error).key("settings-save-error"));
     }
     if s.desk.is_some() {
-        body = body.child(shell::prose(
+        gm = gm.child(shell::prose(
             k,
             "This table is already open. It keeps the GM it started with.",
         ));
     }
-    body = body
+
+    let voice = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .padding(12.0)
+        .radius(4.0)
+        .fill(shell::color("#211e1b"))
+        .border(1.0, shell::cream().alpha(0.12))
         .child(shell::kicker(k, "Voice"))
         .child(shell::prose(k, &voice_detail()).key("settings-voice"))
         .child(shell::prose(
             k,
             "Settings save automatically on this machine. Scenario files are left as they are.",
         ));
-    if !s.status.is_empty() && s.surface == crate::model::Surface::Account {
-        body = body.child(
-            shell::prose(k, &s.status).key("settings-status"),
-        );
+
+    let mut body = col()
+        .w(560.0)
+        .min_w(0.0)
+        .gap(18.0)
+        .child(identity)
+        .child(gm)
+        .child(voice);
+    if !s.status.is_empty()
+        && s.surface == crate::model::Surface::Account
+        && !s.status.starts_with("Playing ")
+        && !s.status.starts_with("Stopped")
+    {
+        body = body.child(shell::prose(k, &s.status).key("settings-status"));
     }
 
     (
@@ -294,6 +329,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         shell::scrolling(
             col()
                 .w_full()
+                .min_w(0.0)
                 .padding(24.0)
                 .pl(shell::PAGE_INSET)
                 .child(body),

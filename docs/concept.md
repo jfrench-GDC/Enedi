@@ -1,18 +1,17 @@
 # DungeonMaster — Concept
 
-> **Status:** Early concept for exploration — *not* an approved pivot or product roadmap.
-> The architecture, commercial proposition, and model choices are **hypotheses to validate**.
+> **Status:** Personal / side / new-company project (outside GameDataCore’s product roadmap).
+> Working Studio + engine prototype; architecture and commercial bets are still being proven in the build.
 >
-> Running decisions and open items are tracked separately in `decision-log.md` and `open-questions.md`.
-> The first concrete test is in `experiment-a.md`. The verifiable core is in `../prototype`.
+> Running decisions and open items are tracked in `decision-log.md` and `open-questions.md`.
+> The first concrete test is in `experiment-a.md`. The verifiable core is in `../prototype`; authoring lives in `../studio`.
 
 ---
 
 ## The opportunity
 
-GameDataCore is struggling to convert game teams' stated interest in audience understanding into clients.
-Specific-outcome offers and different games-industry buyers have already been tried. This concept explores a
-substantially different use of the company's technology: a tabletop role-playing platform that can run
+This concept started as a different use of GameDataCore-adjacent technology and audience-understanding ideas:
+a tabletop role-playing platform that can run
 adventures with either a fully AI Dungeon Master or a human GM.
 
 The starting insight comes from a real experience: while on holiday at Christmas, Justin's brother and
@@ -400,8 +399,8 @@ participation controls, and support correction and deletion.
 
 **Goal:** First test whether the system can pick up what everyone at the table says and use it to adjust the
 scenario in a way players find appropriate and enjoyable. Initially the AI GM responds in text, which a
-participant reads aloud; generated GM and NPC voices remain a later goal. This is a proposed discovery plan,
-not an approved roadmap or delivery commitment.
+participant reads aloud; generated GM and NPC voices remain a later goal. Treat this as the discovery plan
+for the independent project — sequencing can change as Studio and play tests dictate.
 
 ### 1. One small adventure
 

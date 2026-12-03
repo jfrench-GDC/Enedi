@@ -1,563 +1,563 @@
 # Written by the scenario editor (journal).
 journal:
 - id: london-first-sightings
-  title: The First Sightings in London
   text: |
     It began in the shadows, where the city's forgotten cling to life—slums, workhouses, alleys twisted into shapes no light dares touch. I thought it was poverty's curse I was documenting. What I found was darker. Bodies surfaced, grotesquely distorted, consumed by a red substance—vile, viscous, pulsing as if hungry. The victims were the unseen. And yet they whispered to me, these silent corpses, in ways I cannot articulate.
+  title: The First Sightings in London
   unlock:
     'on': start
 - id: london-patterns
-  title: Patterns in the Madness
   text: |
     A pattern emerged. The infected suffered first with fevers, then with madness—visions, hallucinations, violent outbursts. Always, the ichor. It seeped from their skin and haunted my own thoughts. Jamerson found me soon after, pale, urgent—a detective methodical yet marked by something I dared not name. Together we hunted. Records vanished. Witnesses slipped into shadow. Forces did not wish this knowledge to see the light.
+  title: Patterns in the Madness
   unlock:
     'on': start
 - id: london-sheppey
-  title: The Library and the Isle of Sheppey
   text: |
     At the British Library I pieced fragments like broken glass. Cryptic references pointed beyond London to an island off the Kentish coast: the Isle of Sheppey. Jamerson was steps ahead. Before I could act, his letter arrived, hurried hand: "There is more here than I can make sense of alone. Whatever is spreading, it has a hold on this place. Come, and tell no one."
+  title: The Library and the Isle of Sheppey
   unlock:
     'on': start
 - id: dock-arrival
-  title: The Slipway
   text: |
     The journey across the waters was gruelling, as if the sea itself sought to turn me back. Fog parted, and there it was—Minster-on-Sea, perched upon the edge of the world. The docks lay empty, steeped in a silence so complete it pressed against my ears. Salt and rot settled on the skin like a shroud. Through it all, the tolling of a bell—faint, mournful, as if each note lamented souls already lost. Jamerson's letter is warm in my coat. The town has been waiting longer than he admits.
+  title: The Slipway
   unlock:
     'on': start
 - id: jamerson-letter
-  title: The Inspector's Letter
   text: |
     Jamerson's hand is hurried, the ink pressed hard enough to furrow the page. He writes of a missing week, of a town that will not speak its own name, and of a die found in the palms of the dead. He begs me to come before the fog takes the last honest witness. I came. The letter is warm from my coat. It feels like a summons I cannot refuse—and already, I fear, a farewell he did not know he was writing.
+  title: The Inspector's Letter
   unlock:
-    'on': read
     item: jamersons-letter
+    'on': read
 - id: skiffman-first
-  title: The Man Who Will Not Stay
   text: |
     The skiffman will not meet my eye. One hand stays on the tiller; the other rests on a blade at his hip as if the fog itself might board. He says the fog is not weather. He brought me in, and he will not stay to see what it is hiding. There is a debt in him—to a harbormaster, to something worse—and I am only the latest cargo he means to set ashore and forget.
+  title: The Man Who Will Not Stay
   unlock:
-    'on': talk
     npc: the-captain
+    'on': talk
     stage: 1
 - id: skiffman-gone
-  title: Alone on the Pilings
   text: |
     He is gone. Whether by my word or his fear, the slipway is quieter for it—and then it is not. Without his lamp and his mutter, the mist presses closer. I am alone with Jamerson's letter and the sound of water that does not sound like water.
+  title: Alone on the Pilings
   unlock:
-    'on': learn
     fact: skiffman-uneasy
+    'on': learn
 - id: dock-barrel
-  title: The Red-Marked Barrel
   text: |
     A barrel sits on the planks as if someone meant it to be found. A sigil is cut into the wood; wax seals the lid. I have seen that mark before—or dreamed I have—in the margins of cases that never made the papers. Whatever was hauled up from the red water left its brand here first.
+  title: The Red-Marked Barrel
   unlock:
-    'on': examine
     feature: barrel
+    'on': examine
 - id: dock-sigil
-  title: The Seal on the Wood
   text: |
     By lantern light the mark clarifies into something worse than ornament. It is the same seal that binds faith to flesh in this town—the brand of the thing that hung in the bell. The wood remembers. So, I suspect, does the abbey.
+  title: The Seal on the Wood
   unlock:
-    'on': learn
     fact: sigil-true
-- id: dock-sigil-expand
-  expands: dock-barrel
+    'on': learn
+- expands: dock-barrel
+  id: dock-sigil-expand
   text: |
     Looking again at the barrel with the truth of the sigil in mind, I see it was never cargo. It was a sacrament packed in brine—an offering marked for whatever listens under Minster.
   unlock:
-    'on': learn
     fact: sigil-true
+    'on': learn
 - id: dock-receipt
-  title: A Receipt in the Salt
   text: |
     Pinned under salt spray on the nail board: a lodging note, crumpled, still legible. Someone paid ahead. The trail of Jamerson's week begins in a room number and a street that has already begun to forget him.
-  unlock:
-    'on': read
-    item: lodging-receipt
-- id: dock-receipt-kiosk
   title: A Receipt in the Salt
+  unlock:
+    item: lodging-receipt
+    'on': read
+- id: dock-receipt-kiosk
   text: |
     Pinned under salt spray: a note pointing not to the inn, but to the ruined kiosk on the causeway. Jamerson hid where the tickets used to be sold. Even his lodgings refused to sit still.
+  title: A Receipt in the Salt
   unlock:
-    'on': read
     item: lodging-receipt-kiosk
+    'on': read
 - id: causeway
-  title: The Causeway
   text: |
     Stone stairs climb out of the water into a mist that does not thin. A ruined kiosk leans like a drunk against the night. Coin binoculars stare seaward at nothing I can name. Behind me the slipway; ahead, the square and whatever the fog is keeping from view. Each step sounds louder than it should.
+  title: The Causeway
   unlock:
-    'on': enter
     location: the-causeway
-- id: harbour-chart-expand
-  expands: causeway
+    'on': enter
+- expands: causeway
+  id: harbour-chart-expand
   text: |
     The harbour chart unfolds the town in ink that still smells of salt. Causeway to square, side street to inn and warehouse, market and garden marked as if someone expected me to walk them in order. Maps lie. This one only postpones the lying.
   unlock:
-    'on': read
     item: harbour-chart
+    'on': read
 - id: kiosk-enter
-  title: The Ruined Kiosk
   text: |
     Inside, moonlight falls through broken glass onto a safe sinking through rotten boards, a dead register, a cold candle. A corner has been lived in—blanket, tin cup, the stubborn geometry of a man who would not sleep at the inn. Jamerson's hand is on the scraps here. I can feel it.
+  title: The Ruined Kiosk
   unlock:
-    'on': enter
     location: the-kiosk
+    'on': enter
 - id: kiosk-hideout
-  title: A Corner Lived In
   text: |
     Blanket. Tin cup. Candle stub. He made a nest of this wreck and called it safety. Whatever drove him from Room 3 drove him into a ticket booth that no longer sells tickets—only secrets with the edges torn off.
+  title: A Corner Lived In
   unlock:
-    'on': examine
     feature: hideout-corner
+    'on': examine
 - id: square-first
-  title: The Heart of Minster
   text: |
     The open heart of Minster-on-Sea is a held breath. At its center the old Town Bell stands draped, roped, and silent—a monument that refuses to be only metal. Quilp's stall crouches in a recess as if the square itself were trying to hide it. Fog threads the paving. The town is quiet until it is not.
+  title: The Heart of Minster
   unlock:
-    'on': enter
     location: the-town-square
+    'on': enter
 - id: bell-monument
-  title: The Cloth Over Bronze
   text: |
     I laid a hand near the cloth and something under the bronze hummed—not wind, not settling metal. It crawled the bones behind my eyes. Faith built this monument. Something else lives in it now, and the ropes look less like reverence than restraint.
+  title: The Cloth Over Bronze
   unlock:
-    'on': examine
     feature: bell
+    'on': examine
 - id: well-wax
-  title: The Drowned Well
   text: |
     Black water, ringed with red wax like a wound stitched shut. Offerings, or a seal, or both. I do not drink. I do not wish to learn what the well would answer if I called down.
+  title: The Drowned Well
   unlock:
-    'on': examine
     feature: well
+    'on': examine
 - id: chapel-gate
-  title: Iron Between Square and Faith
   text: |
     The chapel gate is locked from this side—heavy iron, heavier implication. The abbey sits above the town like a verdict. Someone wanted the faithful in and the curious out. Or the other way around.
+  title: Iron Between Square and Faith
   unlock:
-    'on': examine
     feature: chapel-gate
+    'on': examine
 - id: side-street
-  title: The Side Street
   text: |
     Narrow stone, stale beer one way, rusted warehouse doors the other. A chalk "3" marks the inn latch like a child's warning or a detective's shorthand. Boot scrapes echo once and stop. No one turns the corner. Minster has learned to walk without bodies.
+  title: The Side Street
   unlock:
-    'on': enter
     location: the-side-street
+    'on': enter
 - id: fish-market
-  title: The Fish Market
   text: |
     Empty stalls. Rot. Red veins in the cobbles that are not paint. The market smells of a catch that never came ashore honestly. Maggots work where commerce used to. I keep my hands off the cloths that lift without wind.
+  title: The Fish Market
   unlock:
-    'on': enter
     location: the-fish-market
+    'on': enter
 - id: market-matchbook
-  title: Matches and a Room Number
   text: |
     An inn matchbook, wedged in a crack as if dropped in flight. Harbour Inn. Room enough of a trail for a journalist who has followed thinner leads into worse dens. Jamerson was here—or someone who wanted him found here.
+  title: Matches and a Room Number
   unlock:
-    'on': read
     item: inn-matchbook
-- id: market-matchbook-expand
-  expands: dock-receipt
+    'on': read
+- expands: dock-receipt
+  id: market-matchbook-expand
   text: |
     The matchbook agrees with the lodging receipt: the Harbour Inn, the upper floor, the number that chalk has already named on the latch. Two scraps, one trail. Jamerson wanted to be followed—or feared he would not be.
   unlock:
-    'on': read
     item: inn-matchbook
+    'on': read
 - id: market-hunger
-  title: What Split the Crates
   text: |
     The market crates split open like ripe fruit. What spilled out was not fish. Writhing mass, plague given shape and appetite, cut-resistant and hungry for flame. The cobbles remember the spray. So will I.
+  title: What Split the Crates
   unlock:
-    'on': see_enemy
     enemy: fish-market-masses
+    'on': see_enemy
 - id: back-alley
-  title: The Back Alley
   text: |
     Wet brick, refuse, kitchen smoke that cannot quite cover the sweet rot underneath. Something stepped into the alley with me once—the fog parting like a curtain. This is how the town moves when it does not want witnesses: sideways, between the market and the garden wall.
+  title: The Back Alley
   unlock:
-    'on': enter
     location: the-back-alley
+    'on': enter
 - id: red-procession
-  title: The Crimson Procession
   text: |
     They came from the fog with the patience of parishioners late to service—townsfolk in outline only, skin gone wrong, eyes bright with a light that is not life. The Red Procession does not march so much as seep. I have written about riots and funerals. This is neither. This is the plague learning to walk in formation.
+  title: The Crimson Procession
   unlock:
-    'on': see_enemy
     enemy: red-procession
+    'on': see_enemy
 - id: garden
-  title: The Walled Garden
   text: |
     Overgrown beds behind the inn, a green door set in the far wall like a promise or a joke. The forest beyond is ordinary mist—or pretends to be. The town must already be coming apart before that door will open. I note it. I do not trust it yet.
+  title: The Walled Garden
   unlock:
-    'on': enter
     location: the-garden
+    'on': enter
 - id: quilp-1
-  title: A Door Where None Should Be
   text: |
     The Curio Shop… an oddity, if ever there was one. I first saw it in a back alley of Spitalfields, crammed between two buildings that looked ready to collapse. An odd shop, packed with strange artifacts that seemed to hum with some hidden power. It was as if the shop had not been there moments before but simply materialized in the dimness, drawing me in. The keeper, a wiry, crooked figure with eyes that gleamed too brightly, met my gaze as if he'd been expecting me.
 
     The shelves were crammed with items that defy description—old, tarnished coins, withered books, vials with something thick and dark floating within. Each object seemed to possess a purpose I could not fathom. And that keeper… his grin stretched unnaturally, his gaze unwavering as though he knew things about me that I did not. I left that night with nothing but the feeling I'd been toyed with, some pawn in a game whose rules I have yet to learn.
+  title: A Door Where None Should Be
   unlock:
-    'on': talk
     npc: the-curio-shop-keeper
+    'on': talk
     stage: 1
 - id: quilp-2
-  title: The Keeper of Curious Bargains
   text: |
     The shop… that blasted shop. It appears almost anywhere—lurking in an alley I am certain was empty moments before, or at the end of a street where the fog has just receded. As if it follows me. A door that shouldn't be there, a creak of the hinges in an otherwise silent lane, and there it is: the twisted sign of the Curio Shop, swinging lazily overhead, its keeper waiting within.
 
     The shopkeeper himself is as unsettling as his shifting establishment. A man of wiry frame and hunched shoulders, always watching me with eyes that gleam in the dim light of his wares. There is a cruel humor in his grin, a sense that he finds this dance—me seeking answers, him withholding them—exceedingly entertaining. His words come slowly, each laced with a hint of something left unsaid, as if his knowledge is a morsel he savors too much to share completely. The objects lining his shelves seem almost to breathe, artifacts of strange origin and uncertain purpose, and at times I am sure they shift when I am not looking.
 
     It would be foolish to trust him, yet I cannot deny the value of the hints he leaves scattered among his words. Still, as I leave, his laugh follows me, low and guttural, and I am left with the disquieting impression that I have once again played a role in a scheme I do not fully understand.
+  title: The Keeper of Curious Bargains
   unlock:
-    'on': talk
     npc: the-curio-shop-keeper
+    'on': talk
     stage: 2
 - id: quilp-3
-  title: Coins of Fate and Dark Promises
   text: |
     Tonight, I stumbled upon the shop once more, tucked into a shadowed recess of Minster-on-Sea, as if the town itself were hiding it. And there he was—the shopkeeper, with that crooked grin stretching thinly over yellowed teeth, his eyes glinting with a strange satisfaction. He claims to offer aid: weapon upgrades, potent elixirs, armor, and artifacts that practically hum with latent energy. Tools that could mean the difference between survival and ruin in this godforsaken place.
 
     But his price is unusual—a currency he calls 'Coins of Fate.' I pressed him on their origin, and he only laughed, saying that the coins 'come to those who walk close to the edge of destiny.' A vague, infuriating response, and yet, I find myself compelled to collect these strange tokens whenever I can. The items he offers are undeniably valuable, powerful in ways I am only beginning to understand. But there's a sense of danger as well, as if each purchase binds me a little further to something dark, something beyond comprehension.
 
     I know better than to place blind trust in his goods, but in this twisted town, any advantage may be worth the cost. And so, I'll gather the Coins of Fate, knowing that each one may bring me closer to some final reckoning.
+  title: Coins of Fate and Dark Promises
   unlock:
-    'on': learn
     fact: quilp-bargain
+    'on': learn
 - id: quilp-paid
-  title: The Third Die
   text: |
     He took the red-seal scrap as if it were communion. The fog, he said, would give me another die—no coins, just the seal. I felt the bargain close like a door. Mortimer Quilp keeps his promises the way a snare keeps a rabbit: completely, and at a price I have not finished paying.
+  title: The Third Die
   unlock:
-    'on': learn
     fact: quilp-third-die
-- id: seal-scrap-expand
-  expands: quilp-3
+    'on': learn
+- expands: quilp-3
+  id: seal-scrap-expand
   text: |
     The wax scrap from the warehouse crates is warm in the hand, as if it remembered the barrel on the slipway. Quilp wanted proof the cargo was real. I have given a devil his evidence. The third die will not make me cleaner for it.
   unlock:
-    'on': read
     item: red-seal-scrap
+    'on': read
 - id: inn-enter
-  title: The Harbour Inn
   text: |
     Candlelight and polish over something sour. Gideon Craddock's common room pretends at welcome. The bar cloth never stops moving in his hands. Upstairs, a room paid a week in advance waits like an accusation. I have stayed in worse inns. Few have watched me quite so carefully while pretending not to.
+  title: The Harbour Inn
   unlock:
-    'on': enter
     location: the-inn
+    'on': enter
 - id: craddock-1
-  title: A Wary Eye in the Tavern Shadows
   text: |
     Gideon Craddock, the stoic innkeeper of Minster-on-Sea, is a man scarred by time and loss. I've seen his type before—worn by years of solitude, driven only by the next day's survival. He watched me carefully, his gaze sharp beneath a furrowed brow, sizing me up as though I were a threat. He spoke little, and his hands remained busy, twisting a bar cloth as he muttered to himself in low tones. There was a peculiar intensity in him, a guarded look that tells me he's aware of something hidden, something he'd rather keep from prying eyes. When I asked him for information, his response was curt, his eyes flicking toward the door as if urging me to leave before dusk settled. I suspect he knows more than he lets on, and I wonder if he, too, feels the shadow tightening over this town.
+  title: A Wary Eye in the Tavern Shadows
   unlock:
-    'on': talk
     npc: the-inn-keeper
+    'on': talk
     stage: 1
 - id: craddock-2
-  title: The Feverish Look Beneath His Calm
   text: |
     Returning to the inn today, I noticed a troubling change in Craddock. His skin had lost its ruddy color, replaced by an unnatural pallor, and his eyes were bloodshot, rimmed in crimson as if he hadn't slept in days. When I pressed him again about the strange crimson substance, his face twisted—whether in anger or fear, I cannot say. His hand shook as he poured my drink, and a bead of sweat slipped down his brow. He spat out some excuse, but it was clear he was hiding something. Whatever it is, it gnaws at him from within, and I fear he may be closer to this plague than he realizes. In his wary gaze, I glimpsed not just suspicion, but a creeping terror.
+  title: The Feverish Look Beneath His Calm
   unlock:
-    'on': talk
     npc: the-inn-keeper
+    'on': talk
     stage: 2
 - id: craddock-3
-  title: An Unholy Transformation
   text: |
     The man who once welcomed patrons to this tavern is gone. What stands before me is no longer Gideon Craddock but a monstrous apparition, his eyes aglow with an unnatural red light, his skin pulsing faintly as though infected from within. His movements have lost all semblance of calm restraint; he lunges with feral aggression, clutching anything he can find to use as a weapon. His words have twisted into snarls and guttural hisses, no longer human. The crimson plague has claimed him utterly, leaving nothing but rage and hatred in its wake. I am left with no choice but to defend myself, and perhaps, to grant him the release he cannot find himself.
+  title: An Unholy Transformation
   unlock:
-    'on': talk
     npc: the-inn-keeper
+    'on': talk
     stage: 3
 - id: inn-room
-  title: Room 3
   text: |
     The bed is unslept. Papers pinned and torn. Jamerson's room smells of ink, fear, and a sash that ticks with no wind. He paid a week. He did not stay a week. Whatever he found in Minster, he found it after he stopped pretending this was lodgings and started treating it as a hide.
+  title: Room 3
   unlock:
-    'on': enter
     location: the-inn-room
+    'on': enter
 - id: jamerson-notes
-  title: Fragments on the Desk
   text: |
     Note fragments in his hand: cellar door, smugglers' tunnels, a preacher's seal under the abbey. Assembled, they are less a message than a map of a wound. He was already dying of knowledge when he wrote them. I am only catching up.
+  title: Fragments on the Desk
   unlock:
-    'on': read
     item: jamerson-notes
-- id: jamerson-notes-expand
-  expands: jamerson-letter
+    'on': read
+- expands: jamerson-letter
+  id: jamerson-notes-expand
   text: |
     Reading the desk fragments against his letter, the plea sharpens. He did not summon me to report a disappearance. He summoned me to finish a chase that ends under stone—cellar, tunnels, seal—before the bell finishes what the fog began.
   unlock:
-    'on': read
     item: jamerson-notes
+    'on': read
 - id: kiosk-notes
-  title: Hideout Scrap
   text: |
     The kiosk scrap says what the inn desk says, only thinner and more desperate: cellar, tunnels, preacher's seal. He fled Room 3 and kept writing. A man who writes while hiding expects a reader. I hope I am the one he meant.
+  title: Hideout Scrap
   unlock:
-    'on': read
     item: kiosk-notes
-- id: kiosk-notes-expand
-  expands: jamerson-letter
+    'on': read
+- expands: jamerson-letter
+  id: kiosk-notes-expand
   text: |
     The hideout scrap answers the letter's urgency. He left the inn and kept the case alive on torn paper in a ticket booth. The wound under the crypt was already named. I am late to the naming.
   unlock:
-    'on': read
     item: kiosk-notes
+    'on': read
 - id: kitchen
-  title: The Kitchen Without Knives
   text: |
     The block is nearly bare. One cheap blade left, as if even the cutlery knew to flee. The cellar stair drops into a dark that is not merely unlit. Craddock's kitchen feeds no one honest tonight.
+  title: The Kitchen Without Knives
   unlock:
-    'on': enter
     location: the-kitchen
+    'on': enter
 - id: larder
-  title: The False Rack
   text: |
     A larder that pretends at stores. Behind the rack, the town's other mouth: smugglers' dark. Torch-smell and old salt. Jamerson's notes were not metaphor. The door into the under-town was always here, waiting for hands willing to search.
+  title: The False Rack
   unlock:
-    'on': enter
     location: the-basement
+    'on': enter
 - id: hidden-door
-  title: Behind the Larder
   text: |
     The false rack gives. Cold air climbs out of the tunnels like a held breath released. I have crossed from the inn's polite dark into the kind that remembers cargo, blood, and footsteps that mimic your own.
+  title: Behind the Larder
   unlock:
-    'on': examine
     feature: hidden-door
+    'on': examine
 - id: warehouse
-  title: The Warehouse Watch
   text: |
     Rusted racks. Red-sealed crates that never left. A hatch into the same dark that runs under the inn. Ewan Hale stands where the shadow is thickest, as if the post itself were a vow. The air is befouled. Last week's cargo still watches from the wood.
+  title: The Warehouse Watch
   unlock:
-    'on': enter
     location: the-warehouse
+    'on': enter
 - id: hale-1
-  title: A Guardian of the Shadows
   text: |
     Tonight, as I moved through the warehouse district, I encountered him—Ewan Hale, the Night Watchman. He stands where the shadow gathers deepest, silent as the fog itself, a figure carved from solitude and duty. Crimson has already reached his hands and the skin at his neck, though he pretends not to notice. He muttered once to someone who was not there. He will not speak easily of the sealed crates. I have met sentries before. Few have looked so thoroughly already lost.
+  title: A Guardian of the Shadows
   unlock:
-    'on': talk
     npc: the-warehouse-night-watchman
+    'on': talk
     stage: 1
 - id: hale-2
-  title: The Crimson Stain Spreads
   text: |
     Hale is worse. The stain has climbed. He shudders as if holding pain down, and his silence has edges now—he will not be asked about the red-seal crates again. He keeps the dock grate key as if it were a relic. I saw him among the first to receive those shipments. The plague does not recruit. It promotes.
+  title: The Crimson Stain Spreads
   unlock:
-    'on': talk
     npc: the-warehouse-night-watchman
+    'on': talk
     stage: 2
 - id: hale-3
-  title: The Watchman's End
   text: |
     Whatever kept Hale at his post has finished its work. The man is gone; the plague wears his outline and answers questions with violence. I came for keys and truth. I may leave with neither unless I survive what he has become.
+  title: The Watchman's End
   unlock:
-    'on': talk
     npc: the-warehouse-night-watchman
+    'on': talk
     stage: 3
 - id: red-seal-crate
-  title: Crates That Never Left
   text: |
     Forced wood, cracked wax, the same crimson brand as the slipway barrel. Evidence enough to tie harbour to warehouse to abbey. Quilp will want a scrap of this. The town should want a pyre.
+  title: Crates That Never Left
   unlock:
-    'on': examine
     feature: red-seal-crate
+    'on': examine
 - id: evidence-warehouse-learn
-  title: The Same Seal
   text: |
     Warehouse and slipway speak with one mark. The cargo was never meant to leave. It was meant to ripen.
+  title: The Same Seal
   unlock:
-    'on': learn
     fact: evidence-warehouse
+    'on': learn
 - id: dock-grate-key
-  title: The Key He Kept
   text: |
     Cold iron from Hale's desk—the dock grate key. It opens a mouth in the tunnels back toward the water where Jamerson ended. Keys are honest. The hands that keep them rarely are.
+  title: The Key He Kept
   unlock:
-    'on': read
     item: dock-grate-key
+    'on': read
 - id: abbey-enter
-  title: Church on the Hill
   text: |
     Minster Abbey squats above the town like a guilty conscience given stone. Inside, the nave is dim, the air thick with wax and a sweetness that does not belong to incense. Father Malcolm Ainsley paces. He preaches purification with a mouth that knows better. Somewhere under this floor, a chamber waits for a seal written in red.
+  title: Church on the Hill
   unlock:
-    'on': enter
     location: minster-abbey
+    'on': enter
 - id: ainsley-1
-  title: Whispers of Faith and Fear
   text: |
     Father Ainsley will not answer a straight question. Gaunt, cryptic, fingers forever near his cassock as if hiding a second heart there. He answered Jamerson's summons once and was not believed. He speaks of a thing sealed in the bell with his own hand. Faith, in Minster, is a locked box—and he still holds the key.
+  title: Whispers of Faith and Fear
   unlock:
-    'on': talk
     npc: the-abbey-minister
+    'on': talk
     stage: 1
 - id: ainsley-2
-  title: Sermons of the Crimson Plague
   text: |
     His sermons name the plague a cleansing. The congregation has learned to fear him more than whatever he fears. He wants the Old Ones chamber sealed until "the hour," and the town driven back to the abbey through terror. I have heard priests comfort the dying. This one comforts the contagion.
+  title: Sermons of the Crimson Plague
   unlock:
-    'on': talk
     npc: the-abbey-minister
+    'on': talk
     stage: 2
 - id: ainsley-3
-  title: The Hollowed Vessel
   text: |
     Challenge his faith and the man is gone—that was the warning written in his own knowledge of himself. What remains is a hollowed vessel, eyes wrong, plague bright under the skin of piety. The cassock cannot hide what the hour has already claimed.
+  title: The Hollowed Vessel
   unlock:
-    'on': talk
     npc: the-abbey-minister
+    'on': talk
     stage: 3
 - id: altar-wax
-  title: Red Upon the Altar
   text: |
     A ring of red wax on the altar—the same language as the well, the barrel, the crates. Chapel evidence tying rite to seal to plague. If this is worship, it is worship that eats its flock.
+  title: Red Upon the Altar
   unlock:
-    'on': examine
     feature: altar
+    'on': examine
 - id: evidence-chapel-learn
-  title: Rite and Brand
   text: |
     The chapel's proof settles: Ainsley's rite and the crimson seal are one grammar. The abbey is not a refuge from the plague. It is an author of it.
+  title: Rite and Brand
   unlock:
-    'on': learn
     fact: evidence-chapel
+    'on': learn
 - id: preacher-seal
-  title: The Seal in the Cassock
   text: |
     From the cassock chest: the preacher's seal. Cold, wrong, necessary. It opens the Old Ones chamber under the crypt. I am holding the hour in my palm.
+  title: The Seal in the Cassock
   unlock:
-    'on': read
     item: preacher-seal
+    'on': read
 - id: ainsley-pact-learn
-  title: A Pact Named in London
   text: |
     He knows the London pact that brought the plague here—an old bargain with a figure who never needed to set foot on the causeway. Minster's damnation was imported, then blessed.
+  title: A Pact Named in London
   unlock:
-    'on': learn
     fact: ainsley-pact
+    'on': learn
 - id: tunnels
-  title: The Smuggler's Dark
   text: |
     Branches to warehouse, crypt, and dock grate. Tripwire scrapes. Wet footsteps that learn your rhythm. The tunnels ran goods for years; now they run the plague's convenience. Vision fails here without flame. Resolve may follow.
+  title: The Smuggler's Dark
   unlock:
-    'on': enter
     location: the-smugglers-tunnels
+    'on': enter
 - id: crawling-hunger
-  title: The Crawling Hunger
   text: |
     I glimpsed it in the depths of an alley, a creature barely conceivable—a hulking mass that writhed and stretched, dragging itself forward, leaving a red slick across the ground. Its bloated body looked like a slug twisted with something almost human, and pustules as large as a fist pulsed across its hide. As I watched, one of these vile sacs burst, spraying a cloud of mist that lingered in the air, sickly sweet and almost dizzying.
 
     This thing has no face, no features to mark it as anything familiar—only that foul, heaving flesh and the terrible intent that propels it forward. It consumes every surface it crosses, spreading its foul contagion. I pray I need never face it head-on, but I fear there will be no avoiding it for long. If I cannot destroy it, then the crimson plague may yet consume us all.
+  title: The Crawling Hunger
   unlock:
-    'on': see_enemy
     enemy: crawling-hunger
+    'on': see_enemy
 - id: jamerson-body
-  title: At the Dock Grate
   text: |
     Inspector Jamerson leans on the grate as if resting mid-thought. He is not resting. The case that brought me ends here unless the bell is stopped. His journal waits under his hand like a last courtesy. I came too late to save him. I may yet be in time to finish what he started.
+  title: At the Dock Grate
   unlock:
-    'on': learn
     fact: jamerson-found
+    'on': learn
 - id: jamerson-journal
-  title: The Inspector's Last Hand
   text: |
     Red-seal barrels. A shrine under the abbey. The seal is thinning. He knew the chamber under the crypt was the wound. He died reaching for a grate that led back to the water that started it. I will not leave his pages unread.
+  title: The Inspector's Last Hand
   unlock:
-    'on': read
     item: jamersons-journal
-- id: jamerson-journal-expand
-  expands: jamerson-letter
+    'on': read
+- expands: jamerson-letter
+  id: jamerson-journal-expand
   text: |
     His journal completes the letter. The die in the dead's palms, the barrels, the thinning seal—he traced the infection to the chamber and paid with his life at the grate. I carry his words now. They are heavier than the paper.
   unlock:
-    'on': read
     item: jamersons-journal
+    'on': read
 - id: crypt
-  title: The Crypt
   text: |
     An empty open coffin. A shrine of wax and rope. A sealed arch that wants the preacher's seal. Jamerson is not here—the grate already taught me that—but the crypt still performs his absence like a rite.
+  title: The Crypt
   unlock:
-    'on': enter
     location: the-crypt
+    'on': enter
 - id: crypt-shrine
-  title: Wax and Rope
   text: |
     The shrine is patient. Wax, rope, the grammar of binding. Beyond the arch, the Old Ones chamber. Evidence enough: the crypt waits for the seal the way a throat waits for a name.
+  title: Wax and Rope
   unlock:
-    'on': examine
     feature: shrine
+    'on': examine
 - id: evidence-crypt-learn
-  title: The Arch That Waits
   text: |
     Crypt evidence joins chapel and warehouse. Three proofs, one wound. The sealed arch is not architecture. It is a postponement.
+  title: The Arch That Waits
   unlock:
-    'on': learn
     fact: evidence-crypt
+    'on': learn
 - id: empty-coffin
-  title: Jamerson Is Not Here
   text: |
     The coffin is open and empty—a lie told in oak. They prepared a resting place for a man who died on his feet at the grate. Even their funerals miss the point.
+  title: Jamerson Is Not Here
   unlock:
-    'on': examine
     feature: coffin
+    'on': examine
 - id: old-ones
-  title: The Chamber Under the Crypt
   text: |
     A circular room. Cultists and townsfolk frozen mid-rite around a pit of red light. The chant does not need mouths. Opening this place finishes something that should have stayed unfinished. Above, the square will wake the thing that hung in the bell.
+  title: The Chamber Under the Crypt
   unlock:
-    'on': enter
     location: the-old-ones-chamber
+    'on': enter
 - id: summoning-learn
-  title: The Hour Arrives
   text: |
     The summoning is begun. The square will not stay draped. I have walked into the wound and found it looking back.
+  title: The Hour Arrives
   unlock:
-    'on': learn
     fact: summoning-begun
+    'on': learn
 - id: abomata-sight
-  title: First Sighting — The Sealed Abomata
   text: |
     It came from the fog with a dread purpose, the fractured bell of the abbey melded grotesquely to its twisted form, bound by chains now rusted and brittle with age. This creature—the Sealed Abomata—loomed above me, a hulking monstrosity of flesh and iron, its limbs twisted into scythes of bone and muscle. A larger blade, poised high above its hunched body, swung down with deadly intent, while a smaller claw swept low, aiming to cripple and break. From its skin seeped the crimson taint, hissing upon the stone as it dripped, leaving scars upon the earth.
 
     Its hollow gaze, dark and soulless, sensed me, as though it had waited all these years for this very moment. And in the echo of the bell fragments strapped to its back, I heard the mournful toll of Minster Abbey—a twisted mockery of faith, now cursed and bound to this creature of wrath. In that instant, I understood: this was not just a guardian, but a manifestation of Minster-on-Sea's darkest sins, unleashed to silence any who dared to seek the truth.
+  title: First Sighting — The Sealed Abomata
   unlock:
-    'on': see_enemy
     enemy: bell-horror
+    'on': see_enemy
 - id: abomata-fallen
-  title: After the Bell
   text: |
     The Sealed Abomata falls in the square. Chains, bronze, and plague-flesh come apart like a sermon ending mid-word. An escape key and a mayor's letter drop from the ruin. Hell breaks loose behind me. Jamerson's case is not closed until I am out—and even then, I doubt the fog will forget my name.
+  title: After the Bell
   unlock:
-    'on': learn
     fact: abomata-fallen
+    'on': learn
 - id: mayors-letter
-  title: The Mayor's Confession
   text: |
     "We brought it here to frighten them back to faith. The red was never ours to keep. Forgive us." — the Mayor. So the London pact had a local signature. Fear as policy. Plague as pastoral tool. I will carry this letter out if I live. Someone beyond Minster should know what their betters purchased.
+  title: The Mayor's Confession
   unlock:
-    'on': read
     item: mayors-letter
-- id: mayors-letter-expand
-  expands: abomata-fallen
+    'on': read
+- expands: abomata-fallen
+  id: mayors-letter-expand
   text: |
     The mayor's confession fits the Abomata like a maker's mark. They summoned a terror to herd the flock and lost the leash. Forgiveness is not mine to give. Memory is.
   unlock:
-    'on': read
     item: mayors-letter
+    'on': read
 - id: escape-key
-  title: The Green Door's Key
   text: |
     The escape key is simple iron after so much red wax and wrong seals. It opens the forest door when the town is already coming apart. I prefer honest keys to holy ones.
+  title: The Green Door's Key
   unlock:
-    'on': read
     item: escape-key
+    'on': read
 - id: forest-edge
-  title: Minster Burns Its Name
   text: |
     Fog thins to ordinary mist. Behind the wall the town howls. I force the green door and the trees take me. Jamerson's case is closed in the only way left to close it—I got out. Whether London will believe what I write is another investigation entirely.
+  title: Minster Burns Its Name
   unlock:
-    'on': enter
     location: the-forest
+    'on': enter

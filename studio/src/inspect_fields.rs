@@ -206,13 +206,37 @@ pub(super) fn ability_choices(s: &Studio, tags: bool) -> Vec<(String, String)> {
     keys(s, tags)
 }
 
+/// Attribute / ability names for the open scenario's ruleset only.
+///
+/// Profiles store them under mechanics `attributes` (Dicebound) or `abilities`
+/// (Ember-Lite and similar). A hardcoded union across every family used to leak
+/// CHA next to Brawn in Environment shifts and feature checks.
+fn ruleset_ability_names(s: &Studio) -> Vec<String> {
+    let id = s
+        .open_scenario()
+        .map(|scene| scene.ruleset.as_str())
+        .unwrap_or("");
+    let book = s.books.iter().find(|book| book.id == id);
+    let named = |key: &str| {
+        book.and_then(|book| book.mechanics.get(key))
+            .and_then(|value| value.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row.as_str().map(str::to_owned))
+                    .filter(|name| !name.trim().is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut names = named("attributes");
+    if names.is_empty() {
+        names = named("abilities");
+    }
+    names
+}
+
 fn keys(s: &Studio, tags: bool) -> Vec<(String, String)> {
-    let mut names = [
-        "Brawn", "Finesse", "Vision", "Resolve", "STR", "DEX", "CON", "INT", "WIS", "CHA",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<Vec<_>>();
+    let mut names = ruleset_ability_names(s);
     if tags {
         names.push("perception".into());
     }
@@ -1018,5 +1042,28 @@ mod tests {
         insert(&mut s, "environment", "", "Vision", json!(0));
         assert_eq!(draft(&s, "environment"), "{");
         assert!(Input::Integer.read("2.5").is_none());
+    }
+
+    #[test]
+    fn ability_choices_stay_on_the_open_scenario_ruleset() {
+        let mut s = Studio::sample();
+        s.open_scenario_board("ember-hollow");
+        let ember: Vec<_> = ability_choices(&s, false)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert!(ember.iter().any(|name| name == "STR" || name == "DEX"));
+        assert!(!ember.iter().any(|name| name == "Brawn" || name == "CON"));
+
+        s.open_scenario_board("minster-requiem");
+        let dicebound: Vec<_> = ability_choices(&s, false)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert!(dicebound.iter().any(|name| name == "Brawn"));
+        assert!(dicebound.iter().any(|name| name == "Finesse"));
+        assert!(!dicebound.iter().any(|name| {
+            matches!(name.as_str(), "STR" | "DEX" | "CON" | "INT" | "WIS" | "CHA")
+        }));
     }
 }

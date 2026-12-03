@@ -9,9 +9,9 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
         return col();
     };
     let missing = s.available_chapters();
-    let mut add = col().w_full().gap(6.0);
+    let mut add = col().w_full().min_w(0.0).gap(6.0);
     if !missing.is_empty() {
-        let mut choices = row().gap(6.0).flex_wrap();
+        let mut choices = row().w_full().min_w(0.0).gap(6.0).flex_wrap();
         for candidate in missing {
             let id = candidate.id.clone();
             choices = choices.child(button(
@@ -26,6 +26,7 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
     }
     let mut page = col()
         .w_full()
+        .min_w(0.0)
         .padding(24.0)
         .pl(shell::PAGE_INSET)
         .gap(12.0)

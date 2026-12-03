@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    "ember_hollow.yaml",
+    "lattice_handshake.yaml",
+    "signal_accord.yaml"
+  ],
+  "assets": [],
+  "books": [],
+  "removed_books": []
+}

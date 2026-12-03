@@ -87,8 +87,9 @@ fn setup(s: &Studio, k: &Kit) -> El {
     let mut head = col()
         .key("play-setup")
         .w_full()
+        .min_w(0.0)
         .padding(16.0)
-        .gap(10.0)
+        .gap(12.0)
         .child(shell::kicker(k, "Setup"));
     if let Some(scene) = scene {
         let book = ruleset(s, &scene.ruleset);
@@ -114,10 +115,21 @@ fn setup(s: &Studio, k: &Kit) -> El {
         head = head.child(shell::prose(k, "Choose a scenario."));
     }
     head = head
-        .child(start_button(s, k))
-        .child(new_campaign_button(s, k))
-        .child(company_row(s, k))
-        .child(guide_row(s, k))
+        .child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .padding(12.0)
+                .radius(4.0)
+                .fill(shell::color("#211e1b"))
+                .border(1.0, shell::cream().alpha(0.12))
+                .child(shell::kicker(k, "Table"))
+                .child(start_button(s, k))
+                .child(new_campaign_button(s, k))
+                .child(company_row(s, k))
+                .child(guide_row(s, k)),
+        )
         .child(join_panel(s, k))
         .child(status(s, k));
     let detail = detail(s, k, scene);
@@ -325,9 +337,14 @@ fn ruleset<'a>(s: &'a Studio, id: &str) -> Option<&'a Book> {
 }
 
 fn status(s: &Studio, k: &Kit) -> El {
+    if s.status.starts_with("Playing ") || s.status.starts_with("Stopped") {
+        return col().key("status-line");
+    }
     text(s.status.clone())
         .key("status-line")
         .font(k.ty.small)
         .color(shell::status_color(&s.status))
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }

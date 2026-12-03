@@ -1,0 +1,14 @@
+{
+  "start": 0.087472096,
+  "end": 1.0,
+  "crossfade": 0.0,
+  "gain": 0.5,
+  "looping": true,
+  "fade_in": 0.0,
+  "fade_out": 3.7,
+  "pitch_min": -4.5,
+  "pitch_max": 4.0,
+  "volume_min": 0.90000004,
+  "volume_max": 1.0,
+  "role": ""
+}

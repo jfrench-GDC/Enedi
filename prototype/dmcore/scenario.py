@@ -380,11 +380,11 @@ class Scenario:
             dice = member_dice(member)
             if not dice:
                 continue
-            for die in dice:
-                issues.extend(die.validate())
             from .systems import profile_for
             from .dice import attribute_points
             tuned = profile_for(self.ruleset).get("rules") or {}
+            for die in dice:
+                issues.extend(die.validate(face_cap=tuned.get("face_cap")))
             budget = int(tuned.get("point_budget", 10))
             attributes = tuple(tuned.get("attributes") or ())
             totals = attribute_points(dice)
@@ -561,10 +561,12 @@ class Scenario:
                                kind=kind, text=text, known_by=list(known_by)))
         # Party (default player characters), expanding inventory refs to items.
         from .systems import profile_for
-        from .dice import proficiency_from_dice
+        from .dice import proficiency_from_dice, conform_dice, dice_shape
         tuned = {} if snapshot else (profile_for(self.ruleset).get("rules") or {})
         for member in self.party:
             dice = [d.to_dict() for d in member_dice(member)]  # dicebound: stable faces
+            if dice and tuned:
+                dice = conform_dice(dice, tuned)
             e = Entity(
                 id=member.get("id", member.get("name", "pc")),
                 kind="pc",
@@ -670,7 +672,10 @@ class Scenario:
                     # Dicebound progression: unspent face-points and how many dice
                     # the character may carry (third die via Quilp's bargain).
                     "face_points": int(member.get("face_points", 0) or 0),
-                    "dice_unlocked": int(member.get("dice_unlocked", 2) or 2),
+                    "dice_unlocked": int(
+                        member.get("dice_unlocked", dice_shape(tuned)[0] if tuned else 2)
+                        or (dice_shape(tuned)[0] if tuned else 2)
+                    ),
                     # Defence reactions available while an enemy attack is pending.
                     # Data-driven (see the scenario's top-level `reactions`), so a
                     # different setting can offer different ways to spend leftover dice.

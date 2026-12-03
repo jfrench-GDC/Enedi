@@ -137,7 +137,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
 }
 
 fn new_ruleset(s: &Studio, k: &Kit) -> El {
-    let mut families = col().key("family").w_full().gap(6.0);
+    let mut families = col().key("family").w_full().min_w(0.0).gap(6.0);
     for family in &s.families {
         let id = family.id.clone();
         let selected = s.draft_family == family.id;
@@ -157,6 +157,7 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
         col()
             .key("new-ruleset")
             .w_full()
+            .min_w(0.0)
             .padding(16.0)
             .gap(14.0)
             .child(shell::stack_title(k, "New ruleset"))
@@ -177,7 +178,22 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
                     )
                     .build(k),
             )
-            .child(families)
+            .child(
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(8.0)
+                    .padding(12.0)
+                    .radius(4.0)
+                    .fill(shell::color("#211e1b"))
+                    .border(1.0, shell::cream().alpha(0.12))
+                    .child(shell::kicker(k, "Family"))
+                    .child(shell::prose(
+                        k,
+                        "One family seeds the chapters. Switch Engine later if the table needs different mechanics.",
+                    ))
+                    .child(families),
+            )
             .child(
                 Button::new("Write it down")
                     .variant(ButtonVariant::Submit)
@@ -273,4 +289,6 @@ fn status(s: &Studio, k: &Kit) -> El {
         .font(k.ty.small)
         .color(k.c.text_muted)
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }

@@ -113,6 +113,8 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                         .font(k.ty.small)
                         .color(shell::status_color(&s.status))
                         .wrap()
+                        .w_full()
+                        .min_w(0.0)
                         .key("custom-status"),
                 ),
         ),
@@ -133,7 +135,7 @@ fn note(k: &rune_kit::Kit, line: &str) -> El {
 pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
     let place = if s.assets_mine { "Your library" } else { "Shop" };
     let mine = s.assets_mine;
-    let mut filters = row().w_full().gap(6.0);
+    let mut filters = row().w_full().gap(6.0).wrap().min_w(0.0);
     for (label, kind, key) in [
         ("SFX", AssetKind::Sfx, "filter-sfx"),
         ("Music", AssetKind::Music, "filter-music"),
@@ -280,6 +282,8 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                     .font(k.ty.small)
                     .color(shell::status_color(&s.status))
                     .wrap()
+                    .w_full()
+                    .min_w(0.0)
                     .key("assets-status"),
             );
         }
@@ -306,7 +310,8 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
     )
 }
 
-fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El {
+/// Waveform / play / loop card used by the Asset Library and Shop Audio Packs.
+pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El {
     let scenario_file = file.file.clone();
     let name = file.name.clone();
     let playing = s.playing_clip(&file.file, &file.name);
@@ -386,6 +391,7 @@ fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El 
     let edit_name = name.clone();
     let mut card = col()
         .w(420.0)
+        .min_w(0.0)
         .padding(14.0)
         .gap(8.0)
         .radius(2.0)
@@ -395,6 +401,7 @@ fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El 
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .gap(10.0)
                 .items_center()
                 .child(
@@ -417,7 +424,9 @@ fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El 
                             text(title)
                                 .font(k.ty.body_medium)
                                 .color(shell::cream())
-                                .wrap(),
+                                .wrap()
+                                .w_full()
+                                .min_w(0.0),
                         )
                         .child(shell::kicker(k, &file.scenario)),
                 )
@@ -632,7 +641,9 @@ fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El 
             text(listed)
                 .font(k.ty.small)
                 .color(shell::color("#a89b88"))
-                .wrap(),
+                .wrap()
+                .w_full()
+                .min_w(0.0),
         );
     }
     if one_shot {

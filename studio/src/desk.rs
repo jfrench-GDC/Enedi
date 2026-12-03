@@ -108,6 +108,8 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
                 .font(k.ty.small)
                 .color(shell::color("#e7a29b"))
                 .wrap()
+                .w_full()
+                .min_w(0.0)
                 .padding(12.0),
         )
     }
@@ -195,49 +197,93 @@ fn create_rail(s: &Studio, k: &Kit, state: &Value, pc: &Value, labels: &Value, b
     let briefing = paras(&string(state, "scenario_description"));
     let prologue = string(state, "intro");
     let background = paras(&string(pc, "background"));
-    let mut page = col().w_full().gap(16.0).key("create-case");
+    let mut page = col().w_full().min_w(0.0).gap(16.0).key("create-case");
     if !title.is_empty() || !briefing.is_empty() || !prologue.is_empty() {
-        page = page.child(kicker_line(k, "CASE"));
-        if !title.is_empty() {
-            page = page.child(display(k, &title, 26.0));
-        }
-        if let Some(first) = briefing.first() {
-            page = page.child(quote(k, first));
-        }
-        let mut deeper = briefing.iter().skip(1).cloned().collect::<Vec<_>>();
-        if !prologue.is_empty() {
-            deeper.push(prologue);
-        }
-        if !deeper.is_empty() {
-            page = page.child(kicker_line(k, "FULL BRIEFING")).child(quote(k, &deeper.join("\n\n")));
-        }
+        page = page.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .padding(12.0)
+                .radius(4.0)
+                .fill(shell::color("#211e1b"))
+                .border(1.0, shell::cream().alpha(0.12))
+                .child(kicker_line(k, "CASE"))
+                .child(if title.is_empty() {
+                    col()
+                } else {
+                    display(k, &title, 26.0)
+                })
+                .child(if let Some(first) = briefing.first() {
+                    quote(k, first)
+                } else {
+                    col()
+                })
+                .children({
+                    let mut deeper = briefing.iter().skip(1).cloned().collect::<Vec<_>>();
+                    if !prologue.is_empty() {
+                        deeper.push(prologue);
+                    }
+                    if deeper.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![
+                            kicker_line(k, "FULL BRIEFING"),
+                            quote(k, &deeper.join("\n\n")),
+                        ]
+                    }
+                }),
+        );
     }
-    page = page.child(kicker_line(k, "INVESTIGATOR")).child(display(k, &name, 22.0));
-    if let Some(first) = background.first() {
-        page = page.child(quote(k, first));
-    }
-    if background.len() > 1 {
-        page = page
-            .child(kicker_line(k, "BEFORE MINSTER"))
-            .child(quote(k, &background[1..].join("\n\n")));
-    }
+    page = page.child(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .padding(12.0)
+            .radius(4.0)
+            .fill(shell::color("#211e1b"))
+            .border(1.0, shell::cream().alpha(0.12))
+            .child(kicker_line(k, "INVESTIGATOR"))
+            .child(display(k, &name, 22.0))
+            .child(if let Some(first) = background.first() {
+                quote(k, first)
+            } else {
+                col()
+            })
+            .children(if background.len() > 1 {
+                vec![
+                    kicker_line(k, "BEFORE MINSTER"),
+                    quote(k, &background[1..].join("\n\n")),
+                ]
+            } else {
+                Vec::new()
+            }),
+    );
     let points = s.forge_points();
     let vital_sum = s.forge_hp + s.forge_sanity;
+    let (dies, sides, slots, point_budget) = s.forge_shape();
+    let dice_lead = format!(
+        "{point_budget} points across {dies} dice. {slots} icon slots per face — mix stats. Icons are the points. Each die has {sides} faces."
+    );
     page.child(
         col()
             .w_full()
-            .gap(18.0)
-            .pt(16.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.16))
+            .min_w(0.0)
+            .gap(14.0)
+            .padding(12.0)
+            .radius(4.0)
+            .fill(shell::color("#211e1b"))
+            .border(1.0, shell::cream().alpha(0.12))
             .child(kicker_line(k, &labeled(labels, "create_body", "Body and Sanity").to_uppercase()))
             .child(lead(k, &labeled(labels, "create_body_lead", "Twenty-five points, split between HP and Sanity. You choose the balance.")))
             .child(vital_row(k, "HP", "vital-hp", s.forge_hp, budget, true))
             .child(vital_row(k, &labeled(labels, "sanity", "Sanity"), "vital-sanity", s.forge_sanity, budget, false))
             .child(budget_line(k, vital_sum, budget, vital_sum == budget))
             .child(kicker_line(k, &labeled(labels, "create_dice", "Iron and Glass").to_uppercase()))
-            .child(lead(k, &labeled(labels, "create_dice_lead", "Ten points across two dice. Three icon slots per face — mix stats. Icons are the points.")))
+            .child(lead(k, &labeled(labels, "create_dice_lead", &dice_lead)))
             .child(forge_grid(s, k))
-            .child(budget_line(k, points, 10, points == 10)),
+            .child(budget_line(k, points, point_budget, points == point_budget)),
     )
 }
 
@@ -278,11 +324,19 @@ fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool)
 }
 
 fn forge_grid(s: &Studio, k: &Kit) -> El {
+    let (dies, sides, slots, _) = s.forge_shape();
+    let names = ["iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel"];
     let mut grid = col().w_full().gap(16.0);
-    for (die, name) in [(0usize, "iron"), (1, "glass")] {
-        let mut faces = row().w_full().equal_columns(6).gap(6.0);
-        for face in 0..6 {
-            faces = faces.child(face_cell(s, k, die, face, name));
+    for die in 0..dies {
+        let name = names
+            .get(die)
+            .copied()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("die{}", die + 1));
+        let cols = sides.max(1).min(8);
+        let mut faces = row().w_full().equal_columns(cols).gap(6.0);
+        for face in 0..sides {
+            faces = faces.child(face_cell(s, k, die, face, sides, slots, &name));
         }
         grid = grid.child(
             col()
@@ -299,11 +353,12 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
     grid
 }
 
-fn face_cell(s: &Studio, k: &Kit, die: usize, face: usize, name: &str) -> El {
+fn face_cell(s: &Studio, k: &Kit, die: usize, face: usize, sides: usize, slots: usize, name: &str) -> El {
     let mut counts: Vec<(String, i32)> = Vec::new();
-    let mut built = [None, None, None];
-    for slot in 0..3 {
-        let index = die * 18 + face * 3 + slot;
+    let mut built: Vec<Option<El>> = Vec::with_capacity(slots);
+    let stride = sides * slots;
+    for slot in 0..slots {
+        let index = die * stride + face * slots + slot;
         let attr = s.forge_slots.get(index).cloned().unwrap_or_default();
         if !attr.is_empty() {
             if let Some(found) = counts.iter_mut().find(|(mark, _)| mark == &attr) {
@@ -312,7 +367,7 @@ fn face_cell(s: &Studio, k: &Kit, die: usize, face: usize, name: &str) -> El {
                 counts.push((attr.clone(), 1));
             }
         }
-        built[slot] = Some(face_slot(index, &attr, &format!("forge-{name}-{face}-{slot}")));
+        built.push(Some(face_slot(index, &attr, &format!("forge-{name}-{face}-{slot}"))));
     }
     let set = !counts.is_empty();
     let lab = if counts.is_empty() {
@@ -324,9 +379,23 @@ fn face_cell(s: &Studio, k: &Kit, die: usize, face: usize, name: &str) -> El {
             .collect::<Vec<_>>()
             .join(" · ")
     };
-    let top = built[0].take().unwrap().w(28.0);
-    let left = built[1].take().unwrap().grow(1.0);
-    let right = built[2].take().unwrap().grow(1.0);
+    let icons = if slots == 3 && built.len() >= 3 {
+        let top = built[0].take().unwrap().w(28.0);
+        let left = built[1].take().unwrap().grow(1.0);
+        let right = built[2].take().unwrap().grow(1.0);
+        col()
+            .w_full()
+            .grow(1.0)
+            .gap(3.0)
+            .child(row().w_full().justify_center().child(top))
+            .child(row().w_full().gap(3.0).child(left).child(right))
+    } else {
+        let mut row_icons = row().w_full().gap(3.0).wrap();
+        for cell in built.into_iter().flatten() {
+            row_icons = row_icons.child(cell.grow(1.0));
+        }
+        col().w_full().grow(1.0).child(row_icons)
+    };
     col()
         .w_full()
         .min_h(78.0)
@@ -336,14 +405,7 @@ fn face_cell(s: &Studio, k: &Kit, die: usize, face: usize, name: &str) -> El {
         .radius(2.0)
         .padding(4.0)
         .gap(3.0)
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .gap(3.0)
-                .child(row().w_full().justify_center().child(top))
-                .child(row().w_full().gap(3.0).child(left).child(right)),
-        )
+        .child(icons)
         .child(
             text(lab.to_uppercase())
                 .font(TextStyle { weight: 650.0, size: 8.0, ..k.ty.small })
@@ -356,7 +418,7 @@ fn face_slot(index: usize, attr: &str, key: &str) -> El {
         "Brawn" => (&icons::FACE_BRAWN, shell::color("#c44a3a")),
         "Finesse" => (&icons::FACE_FINESSE, shell::color("#8a9a7a")),
         "Vision" => (&icons::FACE_VISION, shell::color("#6a8aaa")),
-        "Resolve" => (&icons::FACE_RESOLVE, shell::color("#e0a33a")),
+        "Resolve" | "Insight" => (&icons::FACE_RESOLVE, shell::color("#e0a33a")),
         _ => (&icons::FACE_EMPTY, shell::color("#a89b88")),
     };
     el()
@@ -413,12 +475,17 @@ fn display(k: &Kit, value: &str, size: f32) -> El {
         })
         .color(shell::cream())
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 fn kicker_line(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
         .color(shell::color("#e0a33a"))
+        .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 fn lead(k: &Kit, value: &str) -> El {
@@ -426,6 +493,8 @@ fn lead(k: &Kit, value: &str) -> El {
         .font(TextStyle { size: 13.0, ..k.ty.small })
         .color(shell::color("#a89b88"))
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 fn quote(k: &Kit, value: &str) -> El {
@@ -438,6 +507,8 @@ fn quote(k: &Kit, value: &str) -> El {
         })
         .color(shell::color("#a89b88"))
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 fn budget_line(k: &Kit, have: i32, need: i32, ok: bool) -> El {
@@ -986,7 +1057,7 @@ fn player_tabs(s: &Studio) -> Vec<(String, String)> {
             return tabs;
         }
     }
-    if let Some(book) = rules_book(s) {
+    if let Some(book) = rules_book_for(s) {
         if !book.screens.rail.is_empty() {
             return book
                 .screens
@@ -1005,7 +1076,7 @@ fn player_tabs(s: &Studio) -> Vec<(String, String)> {
 }
 
 fn gm_tabs(s: &Studio) -> Vec<(String, String)> {
-    if let Some(book) = rules_book(s) {
+    if let Some(book) = rules_book_for(s) {
         let tabs: Vec<_> = book
             .screens
             .gm
@@ -1032,7 +1103,7 @@ fn open_tab(s: &Studio, tabs: &[(String, String)]) -> String {
         .unwrap_or_default()
 }
 
-fn rules_book(s: &Studio) -> Option<&Book> {
+pub(crate) fn rules_book_for(s: &Studio) -> Option<&Book> {
     let mut id = String::new();
     if let Some(state) = &s.table_state {
         id = string(state, "ruleset");
@@ -1067,7 +1138,7 @@ fn zone_blocks(s: &Studio, face: DeskFace, zone: &str) -> Vec<ScreenBlock> {
             return blocks;
         }
     }
-    let book = rules_book(s);
+    let book = rules_book_for(s);
     if let Some(zones) = book.map(|book| if face == DeskFace::Gm {
         &book.screens.gm
     } else {
@@ -1180,7 +1251,7 @@ fn placed_on_player_rail(s: &Studio, state: &Value, id: &str) -> bool {
                 && items.as_array().is_some_and(|ids| ids.iter().any(|item| item.as_str() == Some(id)))
         });
     }
-    rules_book(s).is_some_and(|book| {
+    rules_book_for(s).is_some_and(|book| {
         let zones = &book.screens.player;
         let contains = |zone: &crate::model::ScreenZone| zone.blocks.iter().any(|block| block.id == id);
         !zones.iter().any(|zone| zone.id == "off" && contains(zone))
@@ -1218,9 +1289,7 @@ fn play_notes(k: &Kit, state: &Value, reach: bool) -> Option<El> {
         if !exits.is_empty() {
             any = true;
             let owner = rows_object("exits", exits);
-            column = column.child(action_list(
-                k, "Ways out", "exits", &owner, "/api/move", "location", "move",
-            ));
+            column = column.child(exits_list(k, &owner));
         }
         // A table with no layout still offers the features it listed.
         if !laid_out && !array(state, "places").is_empty() {
@@ -1680,9 +1749,7 @@ fn seen_block(k: &Kit, state: &Value, gm: bool) -> Option<El> {
     let mut column = col().w_full().gap(8.0);
     if !exits.is_empty() {
         let owner = rows_object("exits", exits);
-        column = column.child(action_list(
-            k, "Ways out", "exits", &owner, "/api/move", "location", "move",
-        ));
+        column = column.child(exits_list(k, &owner));
     }
     if !places.is_empty() && (!pool || gm) {
         column = column.child(action_list(
@@ -3925,12 +3992,12 @@ fn face_button(k: &Kit, label: &str, key: &str, on: bool, face: DeskFace) -> El 
 fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
     let _ = k;
     let mut line = col()
-        .w(48.0)
+        .w(52.0)
         .grow(0.0)
         .h_full()
         .items_center()
         .justify_center()
-        .gap(4.0)
+        .gap(6.0)
         .py(12.0)
         .px(6.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.10));
@@ -3941,7 +4008,7 @@ fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
         line = line.child(
             col()
                 .w_full()
-                .size(36.0, 36.0)
+                .size(40.0, 40.0)
                 .items_center()
                 .justify_center()
                 .radius(8.0)
@@ -4820,11 +4887,13 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
                     shell::cream()
                 })
                 .wrap()
+                .w_full()
+                .min_w(0.0)
                 .align(if mine { Align::End } else { Align::Start }),
         );
-    let mut line_row = row().w_full().gap(10.0).items_start();
+    let mut line_row = row().w_full().min_w(0.0).gap(10.0).items_start();
     if mine {
-        line_row = line_row.justify_end().child(copy).child(mark);
+        line_row = line_row.justify_end().child(copy.min_w(0.0)).child(mark);
     } else {
         line_row = line_row.child(mark).child(copy.grow(1.0).min_w(0.0));
     }
@@ -4843,6 +4912,7 @@ fn engine_line(k: &Kit, body: &str) -> El {
         .align(Align::Center)
         .wrap()
         .w_full()
+        .min_w(0.0)
 }
 
 fn omen_line(k: &Kit, body: &str) -> El {
@@ -5017,7 +5087,7 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
     if !shown.is_empty() {
         well = well.child(shell::prose(
             k,
-            "Pool left this round. Roll early to skip to round.",
+            "Pool is still open this round. Roll early to skip ahead.",
         ));
     }
     well = well.child(
@@ -5196,6 +5266,59 @@ fn face_mark(attr: &str) -> (&'static rune::Icon, rune::Color) {
         "Resolve" => (&icons::FACE_RESOLVE, shell::color("#e0a33a")),
         _ => (&icons::FACE_EMPTY, shell::color("#5c5146")),
     }
+}
+
+fn exits_list(k: &Kit, owner: &Value) -> El {
+    let rows = array(owner, "exits");
+    if rows.is_empty() {
+        return col();
+    }
+    let mut block = col().w_full().gap(6.0).child(shell::kicker(k, "Ways out"));
+    for row in rows {
+        let id = string(&row, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let locked = truth(&row, "locked");
+        let force = row.get("force").cloned().unwrap_or(Value::Null);
+        let force_label = string(&force, "label");
+        let name = {
+            let named = string(&row, "name");
+            if locked && !force_label.is_empty() {
+                force_label
+            } else if named.is_empty() {
+                id.clone()
+            } else if locked {
+                format!("{named} (locked)")
+            } else {
+                named
+            }
+        };
+        let sent = id.clone();
+        let force_it = locked && force.is_object();
+        let affordable = !force_it || force.get("affordable").and_then(Value::as_bool).unwrap_or(true);
+        block = block.child(
+            Button::new(name)
+                .variant(ButtonVariant::Outline)
+                .disabled(locked && (!force_it || !affordable))
+                .on_press(move |s: &mut Studio| {
+                    if force_it {
+                        s.desk_act(
+                            "/api/force-exit",
+                            serde_json::json!({ "location": sent }),
+                        );
+                    } else {
+                        s.desk_act(
+                            "/api/move",
+                            serde_json::json!({ "location": sent }),
+                        );
+                    }
+                })
+                .build(k)
+                .key(format!("exit-{id}")),
+        );
+    }
+    block
 }
 
 fn action_list(k: &Kit, label: &str, key: &str, owner: &Value, path: &'static str, field: &'static str, prefix: &str) -> El {

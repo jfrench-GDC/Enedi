@@ -564,13 +564,17 @@ fn palette_row(
                 text(format!("⋮⋮  {}", block.title))
                     .font(k.ty.body)
                     .color(shell::cream())
-                    .wrap(),
+                    .wrap()
+                    .w_full()
+                    .min_w(0.0),
             )
             .child(
                 text(location.to_owned())
                     .font(k.ty.small)
                     .color(k.c.text_muted)
-                    .wrap(),
+                    .wrap()
+                    .w_full()
+                    .min_w(0.0),
             )
             .on_press(move |s: &mut Studio| s.select_screen_block(face, &id)),
         book,

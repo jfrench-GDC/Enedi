@@ -29,6 +29,7 @@ except Exception:  # pragma: no cover
 # Fields the editor is allowed to replace. Everything else on the file is kept.
 EDITABLE = (
     "title", "description", "setup", "voice", "starting_location",
+    "ending_location",
     "npcs", "locations", "items", "facts", "objectives", "encounters",
     "journal",
 )

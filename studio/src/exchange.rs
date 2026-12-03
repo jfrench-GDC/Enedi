@@ -1,10 +1,15 @@
 //! The shop: scenarios, rule sets, and assets from other tables.
 //!
 //! Adding a work copies it into this window. No price is taken.
+//! Audio is sold as packs: a pack cover opens the same Audio Asset cards
+//! used in the library, so a listing can hold many clips.
 
-use rune::{El, col, row};
+use std::collections::BTreeMap;
+
+use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
+use crate::assets::{self, Filed};
 use crate::model::{AssetKind, ShopSection, Studio};
 use crate::shell;
 
@@ -43,13 +48,16 @@ fn main(s: &Studio, k: &Kit) -> El {
         .gap(14.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(shell::stack_title(k, "Shop preview"))
-        .child(shell::prose(k, "Sample content and local listings only. There is no checkout or publishing."))
+        .child(shell::prose(
+            k,
+            "Sample content and local listings only. There is no checkout or publishing.",
+        ))
         .child(filters);
 
     page = match s.shop {
         ShopSection::Scenarios => page.child(shell::cover_rows(s, scenario_cards(s, k))),
         ShopSection::Rules => page.child(shell::cover_rows(s, rule_cards(s, k))),
-        ShopSection::Assets => page.child(asset_filters(s, k)).child(shell::cover_rows(s, asset_cards(s, k))),
+        ShopSection::Assets => page.child(asset_filters(s, k)).child(assets_body(s, k)),
     };
 
     col()
@@ -78,15 +86,9 @@ fn scenario_cards(s: &Studio, k: &Kit) -> Vec<El> {
         let selected = s.shop_pick.as_deref() == Some(id.as_str());
         let art = crate::pictures::open_scenario_art(&scene.art);
         cards.push(
-            shell::cover_with_art(
-                k,
-                &scene.title,
-                "",
-                selected,
-                art.as_ref(),
-            )
-            .on_press(move |studio: &mut Studio| studio.pick_shop(&pick))
-            .key(format!("listed-{}", scene.id)),
+            shell::cover_with_art(k, &scene.title, "", selected, art.as_ref())
+                .on_press(move |studio: &mut Studio| studio.pick_shop(&pick))
+                .key(format!("listed-{}", scene.id)),
         );
     }
     cards
@@ -120,35 +122,224 @@ fn rule_cards(s: &Studio, k: &Kit) -> Vec<El> {
     cards
 }
 
-fn asset_cards(s: &Studio, k: &Kit) -> Vec<El> {
+fn assets_body(s: &Studio, k: &Kit) -> El {
+    if assets::shop_audio_filter(s.shop_asset) {
+        audio_packs_body(s, k)
+    } else {
+        let cards = image_cards(s, k);
+        if cards.is_empty() {
+            shell::prose(
+                k,
+                "No local files match this filter yet. Import into the asset library first.",
+            )
+            .key("shop-assets-empty")
+        } else {
+            shell::cover_rows(s, cards)
+        }
+    }
+}
+
+fn audio_packs_body(s: &Studio, k: &Kit) -> El {
+    let packs = audio_packs(s);
+    if packs.is_empty() {
+        return shell::prose(
+            k,
+            "No local audio packs match this filter yet. Import into the asset library first.",
+        )
+        .key("shop-assets-empty");
+    }
+
+    if let Some(key) = open_pack_key(s) {
+        if let Some(pack) = packs.iter().find(|pack| pack.key == key) {
+            return pack_contents(s, k, pack);
+        }
+    }
+
+    let mut covers = Vec::new();
+    for pack in &packs {
+        let pick = format!("pack:{}", pack.key);
+        let selected = s.shop_pick.as_deref() == Some(pick.as_str());
+        let foot = if pack.sounds.len() == 1 {
+            "1 sound".into()
+        } else {
+            format!("{} sounds", pack.sounds.len())
+        };
+        let open = pick.clone();
+        covers.push(
+            shell::cover(k, &pack.title, &foot, selected)
+                .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
+                .key(format!("shop-pack-{}", pack.key)),
+        );
+    }
+    col()
+        .w_full()
+        .gap(10.0)
+        .child(shell::prose(
+            k,
+            "Audio Packs group the clips from a scenario or the library. Open a pack to preview each sound in the Audio Asset format.",
+        ))
+        .child(shell::cover_rows(s, covers))
+}
+
+fn pack_contents(s: &Studio, k: &Kit, pack: &AudioPack) -> El {
     let mut cards = Vec::new();
-    for file in crate::assets::on_machine(&s.scenarios) {
-        if !crate::assets::shows(s.shop_asset, &file) {
+    for file in &pack.sounds {
+        let pick = format!("asset:{}:{}", file.file, file.name);
+        let selected = s.shop_pick.as_deref() == Some(pick.as_str());
+        let open = pick.clone();
+        cards.push(
+            crate::pages::audio_card(k, s, file)
+                .border(
+                    1.0,
+                    if selected {
+                        shell::color("#ff5c00")
+                    } else {
+                        shell::color("#3a342c")
+                    },
+                )
+                .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
+                .key(format!("shop-sound-{}-{}", file.file, file.name)),
+        );
+    }
+    let pack_pick = format!("pack:{}", pack.key);
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .items_center()
+                .child(
+                    Button::new("All packs")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|studio: &mut Studio| {
+                            studio.shop_pick = None;
+                        })
+                        .build(k)
+                        .key("shop-packs-back"),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(shell::stack_title(k, &pack.title))
+                        .child(shell::kicker(
+                            k,
+                            &if pack.sounds.len() == 1 {
+                                "Audio Pack · 1 sound".into()
+                            } else {
+                                format!("Audio Pack · {} sounds", pack.sounds.len())
+                            },
+                        )),
+                )
+                .child(
+                    Button::new("Select pack")
+                        .variant(if s.shop_pick.as_deref() == Some(pack_pick.as_str()) {
+                            ButtonVariant::Submit
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .on_press(move |studio: &mut Studio| studio.pick_shop(&pack_pick))
+                        .build(k)
+                        .key("shop-pack-select"),
+                ),
+        )
+        .child(shell::cover_rows(s, cards))
+}
+
+struct AudioPack {
+    key: String,
+    title: String,
+    sounds: Vec<Filed>,
+}
+
+fn audio_packs(s: &Studio) -> Vec<AudioPack> {
+    let mut by_source: BTreeMap<String, AudioPack> = BTreeMap::new();
+    for file in assets::on_machine(&s.scenarios) {
+        if !assets::shows(s.shop_asset, &file) || !assets::is_sound(&file) {
             continue;
         }
-        if cards.len() >= 24 {
+        let entry = by_source.entry(file.file.clone()).or_insert_with(|| AudioPack {
+            key: file.file.clone(),
+            title: file.scenario.clone(),
+            sounds: Vec::new(),
+        });
+        if entry.title.is_empty() {
+            entry.title = file.scenario.clone();
+        }
+        entry.sounds.push(file);
+    }
+    by_source.into_values().collect()
+}
+
+fn open_pack_key(s: &Studio) -> Option<String> {
+    let pick = s.shop_pick.as_deref()?;
+    if let Some(key) = pick.strip_prefix("pack:") {
+        return Some(key.to_string());
+    }
+    if let Some(rest) = pick.strip_prefix("asset:") {
+        let (file, _) = rest.split_once(':').unwrap_or((rest, ""));
+        if !file.is_empty() {
+            return Some(file.to_string());
+        }
+    }
+    None
+}
+
+fn image_cards(s: &Studio, k: &Kit) -> Vec<El> {
+    let mut cards = Vec::new();
+    for file in assets::on_machine(&s.scenarios) {
+        if !assets::shows(s.shop_asset, &file) || assets::is_sound(&file) {
+            continue;
+        }
+        if cards.len() >= 48 {
             break;
         }
-        let pick = format!("asset:{}:{}", file.scenario, file.name);
+        let pick = format!("asset:{}:{}", file.file, file.name);
         let selected = s.shop_pick.as_deref() == Some(pick.as_str());
-        let title = file.name.clone();
-        let key = format!("shop-asset-{}", cards.len());
-        cards.push(offer(k, &title, &key, selected, move |studio| {
-            studio.pick_shop(&pick);
-        }));
-    }
-    if cards.is_empty() {
-        cards.push(
-            shell::prose(k, "No local files match this filter yet. Import into the asset library first.")
-                .key("shop-assets-empty"),
-        );
+        let folder = if file.portrait {
+            "portraits"
+        } else if file.art {
+            "art"
+        } else if file.location {
+            "locations"
+        } else {
+            "docs"
+        };
+        let path = crate::audio::beside_kind(&file.file, folder).map(|dir| dir.join(&file.name));
+        let pixels = path.as_ref().and_then(|path| crate::pictures::open(path));
+        let open = pick.clone();
+        if file.doc {
+            cards.push(
+                offer(k, &file.name, &format!("shop-doc-{}", cards.len()), selected, move |studio| {
+                    studio.pick_shop(&open);
+                }),
+            );
+        } else {
+            cards.push(
+                shell::picture(k, &file.name, &file.scenario, pixels.as_ref())
+                    .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
+                    .border(
+                        1.0,
+                        if selected {
+                            shell::color("#ff5c00")
+                        } else {
+                            shell::color("#3a342c")
+                        },
+                    )
+                    .key(format!("shop-image-{}", cards.len())),
+            );
+        }
     }
     cards
 }
 
 fn asset_filters(s: &Studio, k: &Kit) -> El {
-    let mut filters = row().w_full().gap(6.0);
+    let mut filters = row().w_full().gap(6.0).wrap().min_w(0.0);
     for (label, kind, key) in [
+        ("Packs", AssetKind::Shelf, "shop-packs"),
         ("SFX", AssetKind::Sfx, "shop-sfx"),
         ("Music", AssetKind::Music, "shop-music"),
         ("Amb", AssetKind::Amb, "shop-amb"),
@@ -197,6 +388,47 @@ fn inspector(s: &Studio, k: &Kit) -> El {
         return column;
     };
     match pick {
+        pick if pick.starts_with("pack:") => {
+            let key = pick.trim_start_matches("pack:");
+            let packs = audio_packs(s);
+            if let Some(pack) = packs.iter().find(|pack| pack.key == key) {
+                let kinds = pack_kind_line(pack);
+                column = column
+                    .child(shell::stack_title(k, &pack.title))
+                    .child(shell::kicker(k, "Audio Pack"))
+                    .child(shell::prose(
+                        k,
+                        &format!(
+                            "{} in this pack{}. Shop preview only — use the asset library to attach or edit.",
+                            if pack.sounds.len() == 1 {
+                                "1 sound".into()
+                            } else {
+                                format!("{} sounds", pack.sounds.len())
+                            },
+                            if kinds.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({kinds})")
+                            }
+                        ),
+                    ))
+                    .child(
+                        text(
+                            pack.sounds
+                                .iter()
+                                .map(|file| file.name.as_str())
+                                .take(12)
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        )
+                        .font(k.ty.small)
+                        .color(shell::color("#a89b88"))
+                        .wrap()
+                        .w_full()
+                        .min_w(0.0),
+                    );
+            }
+        }
         pick if pick.starts_with("asset:") => {
             let rest = pick.trim_start_matches("asset:");
             let (scenario, name) = rest.split_once(':').unwrap_or(("", rest));
@@ -205,7 +437,9 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                 .child(shell::kicker(k, "Local preview"))
                 .child(shell::prose(
                     k,
-                    &format!("From {scenario}. Shop preview only — use the asset library to attach or edit."),
+                    &format!(
+                        "From {scenario}. Shop preview only — use the asset library to attach or edit."
+                    ),
                 ));
         }
         "vestry-lamp" => {
@@ -225,9 +459,16 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                     k,
                     "Shop preview only in this window — it cannot launch a table until it has a scenario file.",
                 ))
-                .child(purchase(k, owned, "In your library", "Add preview", "add-vestry-lamp", |studio| {
-                    studio.add_from_shelf("vestry-lamp");
-                }));
+                .child(purchase(
+                    k,
+                    owned,
+                    "In your library",
+                    "Add preview",
+                    "add-vestry-lamp",
+                    |studio| {
+                        studio.add_from_shelf("vestry-lamp");
+                    },
+                ));
         }
         "card-struggle" => {
             let owned = s.books.iter().any(|book| book.id == "card-struggle");
@@ -292,14 +533,30 @@ fn inspector(s: &Studio, k: &Kit) -> El {
     }
     if !s.status.is_empty() {
         column = column.child(
-            rune::text(s.status.clone())
+            text(s.status.clone())
                 .key("status-line")
                 .font(k.ty.small)
                 .color(shell::status_color(&s.status))
-                .wrap(),
+                .wrap()
+                .w_full()
+                .min_w(0.0),
         );
     }
     column
+}
+
+fn pack_kind_line(pack: &AudioPack) -> String {
+    let mut parts = Vec::new();
+    if pack.sounds.iter().any(|file| file.sfx) {
+        parts.push("SFX");
+    }
+    if pack.sounds.iter().any(|file| file.music) {
+        parts.push("Music");
+    }
+    if pack.sounds.iter().any(|file| file.amb) {
+        parts.push("Amb");
+    }
+    parts.join(" · ")
 }
 
 fn purchase(

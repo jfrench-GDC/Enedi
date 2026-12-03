@@ -66,7 +66,7 @@ _MOVE_INTENT_RE = re.compile(
 KNOWN_ACTION_TYPES = frozenset({
     "roll", "check", "attack", "damage", "heal", "roll_round", "use_ability",
     "depart", "remain", "look", "glance", "examine", "read", "talk", "take", "set_dice",
-    "accept_dice", "react", "resolve", "transfer", "objective", "move",
+    "accept_dice", "react", "resolve", "transfer", "objective", "move", "force_exit",
     "condition", "fact", "spend_face", "quilp_bargain",
     # Quorum protocol moves
     "propose", "challenge", "cite", "revise", "retrieve", "seal", "pass",

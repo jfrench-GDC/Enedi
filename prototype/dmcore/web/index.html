@@ -4842,7 +4842,11 @@
     }
     const way = e.target.closest("button.way");
     if (way && !way.disabled) {
-      fastRun(() => api("/api/move", { location: way.dataset.location }), "move");
+      if (way.dataset.forceExit) {
+        fastRun(() => api("/api/force-exit", { location: way.dataset.forceExit }), "move");
+      } else if (way.dataset.location) {
+        fastRun(() => api("/api/move", { location: way.dataset.location }), "move");
+      }
       return;
     }
     const take = e.target.closest("button.pickup");

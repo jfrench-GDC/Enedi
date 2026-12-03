@@ -103,6 +103,8 @@ fn status_line(k: &Kit, status: &str) -> El {
         .font(k.ty.small)
         .color(shell::status_color(status))
         .wrap()
+        .w_full()
+        .min_w(0.0)
         .key("library-status")
 }
 

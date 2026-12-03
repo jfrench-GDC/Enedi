@@ -94,6 +94,8 @@ fn panel(s: &Studio, k: &Kit) -> El {
             .font(k.ty.small)
             .color(status_color)
             .wrap()
+            .w_full()
+            .min_w(0.0)
             .px(16.0)
             .py(8.0)
             .key("design-status"),

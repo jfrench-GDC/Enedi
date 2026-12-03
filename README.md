@@ -1,13 +1,12 @@
 # DungeonMaster
 
-**Status:** Early concept for exploration — *not* an approved pivot, roadmap, or delivery commitment.
-Architecture, commercial proposition, and model choices are **hypotheses to be validated**, not decisions.
+**Status:** Personal / side / new-company project — owned and driven outside GameDataCore’s product roadmap.
+Working Studio + engine prototype; architecture and commercial bets are still being proven in the build.
 
-> **Where we are now:** the docs capture the concept and the first experiment; `prototype/` is a **thin,
-> runnable vertical slice** of the core — engine + authoritative state + a dicebound scenario + a text-out
-> AI DM, plus a **solo phone client** — **built and verified** (~600 pytest cases; the scripted demo,
-> the local Ollama AI-GM path, and the phone + PC loop all run end-to-end). Nothing here is committed to
-> delivery.
+> **Where we are now:** `prototype/` is a **runnable vertical slice** (engine, authoritative state, scenarios,
+> text-out AI DM, solo phone client) with a large automated test suite. `studio/` is a native authoring and
+> play shell (scenario board, doors, desks, rules). Docs still hold the concept and open questions; this is
+> no longer a paper-only exploration.
 
 A tabletop role-play platform that can run adventures with a **fully AI Dungeon Master** or a **human GM**,
 for play in the same room or solo, using phones as private game spaces. The point of departure is a real
@@ -30,7 +29,8 @@ character performance, and adaptive storytelling could make it memorable.* These
 | `docs/experiment-a.md` | The first, decisive test (the **gate**): the **hybrid capture** model — a *commit button* for actions + on-device ambient signals for adaptation. |
 | `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-014). |
 | `docs/open-questions.md` | Open decisions, with status, owner, and the answer needed by (O-001…O-019). |
-| `prototype/` | The thin end-to-end slice: engine + state + one scenario + text-out DM. **Built; see `prototype/README.md`.** |
+| `prototype/` | Engine + state + scenarios + text-out DM + phone client. **Built; see `prototype/README.md`.** |
+| `studio/` | Native Studio shell: scenario board, inspector, desks, rules authoring. |
 
 ## The one principle that governs everything
 
@@ -56,8 +56,9 @@ provider), so the verifiable core (engine, state, scenario, save/resume) never d
 
 ## What we deliberately do *not* build yet
 
-Generated voices, the full AI-assisted scenario editor, a marketplace, subscriptions, licensed multi-system
-rules, remote play, and non-RPG formats — all deferred. See `docs/decision-log.md`.
+Generated voices, a marketplace, subscriptions, licensed multi-system rules, remote play, and non-RPG
+formats — still deferred. Scenario authoring in Studio is in progress (board, doors, desks), not finished.
+See `docs/decision-log.md`.
 
 ## Grounding: the existing GameDataCore technology we might reuse
 

@@ -234,102 +234,125 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
             return quorum_inspector(k, draft, quorum);
         }
     }
-    let mut panel = col().key("engine-inspector").w_full().padding(16.0).gap(10.0)
+    let mut panel = col()
+        .key("engine-inspector")
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
         .child(shell::stack_title(k, "Sample preview"))
-        .child(shell::prose(k, "Preview uses the unsaved draft and two sample actors. It never writes to a ruleset or campaign."));
-    if let Some(draft) = s.engine_draft() {
-        if let Some(preview) = &draft.preview {
-            let result = match (preview.roll, &preview.outcome) {
-                (Some(face), Some(outcome)) => format!("Rolled {face} · {}", outcome.label),
-                (None, Some(outcome)) => format!("Card struggle · {}", outcome.label),
-                (Some(face), None) => format!(
-                    "Rolled {face} · {}",
-                    if preview.hit == Some(true) {
-                        "Hit"
-                    } else {
-                        "Miss"
-                    },
-                ),
-                (None, None) => "No roll · automatic hit".into(),
-            };
-            let target = if preview.target == "player" {
-                "acting player"
+        .child(shell::prose(
+            k,
+            "Preview uses the unsaved draft and two sample actors. It never writes to a ruleset or campaign.",
+        ));
+    let Some(draft) = s.engine_draft() else {
+        let note = s.open_book_doc().map(|book| {
+            if book.built_in {
+                "Built-in engines have no sample preview here. Open Screens to adjust the desk layout."
+            } else if book.runtime_status == "invalid" {
+                "Fix or replace the saved engine settings before a sample preview can run."
             } else {
-                "sample target"
-            };
-            panel = panel
-                .child(shell::kicker(k, &result))
-                .child(shell::prose(k, &format!("Target: {target}")));
-            if let Some(contest) = &preview.struggle {
-                let card = draft
-                    .struggle
-                    .as_ref()
-                    .and_then(|struggle| struggle.cards.iter().find(|card| card.id == contest.card))
-                    .map_or(contest.card.as_str(), |card| label(&card.label, &card.id));
-                panel = panel.child(shell::prose(
-                    k,
-                    &format!(
-                        "{card} · {} · committed {} · strength {} vs opposition {}",
-                        icon_label(&contest.icon),
-                        contest.icon_cost,
-                        contest.strength,
-                        contest.opposition,
-                    ),
-                ));
+                "Choose an engine starter in the middle pane to unlock sample rolls here."
             }
-            for (id, name) in [
-                ("player", "Acting player"),
-                ("sample_target", "Sample target"),
-            ] {
-                panel = panel.child(shell::kicker(k, name));
-                let pools = draft
-                    .resources
-                    .iter()
-                    .map(|limit| (limit, &preview.before, &preview.balances));
-                let tracks = draft
-                    .tracks
-                    .iter()
-                    .map(|track| (&track.limit, &preview.before_tracks, &preview.tracks));
-                for (limit, before, after) in pools.chain(tracks) {
-                    if let (Some(before), Some(after)) = (
-                        before.get(id).and_then(|row| row.get(&limit.id)),
-                        after.get(id).and_then(|row| row.get(&limit.id)),
-                    ) {
-                        panel = panel.child(shell::prose(
-                            k,
-                            &format!("{}: {before} → {after}", label(&limit.label, &limit.id)),
-                        ));
-                    }
-                }
-                if let (Some(before), Some(after), Some(struggle)) = (
-                    preview.before_hands.get(id),
-                    preview.hands.get(id),
-                    &draft.struggle,
+        }).unwrap_or("Open a ruleset to configure an engine.");
+        return shell::scrolling(panel.child(shell::prose(k, note)));
+    };
+    if let Some(preview) = &draft.preview {
+        let result = match (preview.roll, &preview.outcome) {
+            (Some(face), Some(outcome)) => format!("Rolled {face} · {}", outcome.label),
+            (None, Some(outcome)) => format!("Card struggle · {}", outcome.label),
+            (Some(face), None) => format!(
+                "Rolled {face} · {}",
+                if preview.hit == Some(true) {
+                    "Hit"
+                } else {
+                    "Miss"
+                },
+            ),
+            (None, None) => "No roll · automatic hit".into(),
+        };
+        let target = if preview.target == "player" {
+            "acting player"
+        } else {
+            "sample target"
+        };
+        panel = panel
+            .child(shell::kicker(k, &result))
+            .child(shell::prose(k, &format!("Target: {target}")));
+        if let Some(contest) = &preview.struggle {
+            let card = draft
+                .struggle
+                .as_ref()
+                .and_then(|struggle| struggle.cards.iter().find(|card| card.id == contest.card))
+                .map_or(contest.card.as_str(), |card| label(&card.label, &card.id));
+            panel = panel.child(shell::prose(
+                k,
+                &format!(
+                    "{card} · {} · committed {} · strength {} vs opposition {}",
+                    icon_label(&contest.icon),
+                    contest.icon_cost,
+                    contest.strength,
+                    contest.opposition,
+                ),
+            ));
+        }
+        for (id, name) in [
+            ("player", "Acting player"),
+            ("sample_target", "Sample target"),
+        ] {
+            panel = panel.child(shell::kicker(k, name));
+            let pools = draft
+                .resources
+                .iter()
+                .map(|limit| (limit, &preview.before, &preview.balances));
+            let tracks = draft
+                .tracks
+                .iter()
+                .map(|track| (&track.limit, &preview.before_tracks, &preview.tracks));
+            for (limit, before, after) in pools.chain(tracks) {
+                if let (Some(before), Some(after)) = (
+                    before.get(id).and_then(|row| row.get(&limit.id)),
+                    after.get(id).and_then(|row| row.get(&limit.id)),
                 ) {
-                    let names = |hand: &[String]| {
-                        if hand.is_empty() {
-                            return "empty".to_owned();
-                        }
-                        hand.iter()
-                            .map(|id| {
-                                struggle
-                                    .cards
-                                    .iter()
-                                    .find(|card| card.id == *id)
-                                    .map_or(id.as_str(), |card| label(&card.label, &card.id))
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    };
                     panel = panel.child(shell::prose(
                         k,
-                        &format!("Hand: {} → {}", names(before), names(after)),
+                        &format!("{}: {before} → {after}", label(&limit.label, &limit.id)),
                     ));
                 }
             }
-        } else if !draft.note.is_empty() {
-            panel = panel.child(shell::prose(k, &draft.note));
+            if let (Some(before), Some(after), Some(struggle)) = (
+                preview.before_hands.get(id),
+                preview.hands.get(id),
+                &draft.struggle,
+            ) {
+                let names = |hand: &[String]| {
+                    if hand.is_empty() {
+                        return "empty".to_owned();
+                    }
+                    hand.iter()
+                        .map(|id| {
+                            struggle
+                                .cards
+                                .iter()
+                                .find(|card| card.id == *id)
+                                .map_or(id.as_str(), |card| label(&card.label, &card.id))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                panel = panel.child(shell::prose(
+                    k,
+                    &format!("Hand: {} → {}", names(before), names(after)),
+                ));
+            }
         }
+    } else if !draft.note.is_empty() {
+        panel = panel.child(shell::prose(k, &draft.note));
+    } else {
+        panel = panel.child(shell::prose(
+            k,
+            "No sample roll yet. Use Preview in the middle pane after you configure the draft.",
+        ));
     }
     shell::scrolling(panel)
 }

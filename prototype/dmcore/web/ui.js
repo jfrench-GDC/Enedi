@@ -517,9 +517,18 @@
   function ways(exits, opts) {
     if (!exits || !exits.length) return "";
     const disabled = opts && opts.disabled ? "disabled" : "";
-    const buttons = exits.map((e) =>
-      `<button class="way" data-location="${esc(e.id)}" ${disabled}>${esc(e.name)}</button>`
-    ).join("");
+    const buttons = exits.map((e) => {
+      const locked = !!e.locked;
+      const force = e.force || null;
+      if (locked && force) {
+        const forceOff = disabled || force.affordable === false ? "disabled" : "";
+        const label = force.label || `Force ${e.name}`;
+        return `<button class="way force" data-force-exit="${esc(e.id)}" ${forceOff}>${esc(label)}</button>`;
+      }
+      const title = locked && e.hint ? ` title="${esc(e.hint)}"` : "";
+      const lockOff = locked ? "disabled" : disabled;
+      return `<button class="way" data-location="${esc(e.id)}"${title} ${lockOff}>${esc(e.name)}</button>`;
+    }).join("");
     return `<div class="ways"><div class="who">Ways out</div><div class="way-row">${buttons}</div></div>`;
   }
 

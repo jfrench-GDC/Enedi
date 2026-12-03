@@ -205,6 +205,19 @@ pub fn shows(shelf: AssetKind, file: &Filed) -> bool {
     }
 }
 
+/// Sound files (clips and playlists), not pictures or docs.
+pub fn is_sound(file: &Filed) -> bool {
+    !file.portrait && !file.art && !file.location && !file.doc
+}
+
+/// Shop filters that browse audio packs instead of picture covers.
+pub fn shop_audio_filter(kind: AssetKind) -> bool {
+    matches!(
+        kind,
+        AssetKind::Shelf | AssetKind::Sfx | AssetKind::Music | AssetKind::Amb
+    )
+}
+
 fn sound_roles(scene: &Scenario, name: &str) -> (bool, bool, bool) {
     let mut sfx = name.starts_with("sfx-") || name.starts_with("footsteps-");
     let mut music = false;

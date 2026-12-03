@@ -260,6 +260,16 @@ def describe_result(r: dict) -> str:
         if woke:
             bits.append(woke)
         return " ".join(bits)
+    if kind == "force_exit":
+        note = str(r.get("note") or "").strip()
+        name = str(r.get("name") or r.get("location") or "the door").strip()
+        if r.get("already_open"):
+            return f"{name} is already open."
+        if note:
+            return note
+        if r.get("opened"):
+            return f"You force your way into {name}."
+        return f"The way into {name} holds."
     if kind == "objective":
         status = r.get("status") or "open"
         name = r.get("name") or "aim"
@@ -746,8 +756,14 @@ class App:
         c = self.engine.campaign
         pc = self._pc()
         loc = self.scenario.location(c.current_location) if c.current_location else None
-        pool = pc.data.get("pool") or {}
         profile = profile_for(c.ruleset, runtime_spec=self.engine.runtime_spec)
+        # Saved die_count / die_sides reshape existing characters before the UI
+        # paints the pool, so a rules change is visible without waiting for Roll.
+        if (profile.get("sheet") == "dice"
+                and isinstance(pc.data.get("dice"), list)
+                and pc.data.get("dice")):
+            self.engine._aligned_dice(pc)
+        pool = pc.data.get("pool") or {}
         light_tier = self.engine._actor_light_tier(pc)
         in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
         authored = self._kernel_panel(pc)
@@ -976,15 +992,17 @@ class App:
                     loc.environment or "", light_tier),
                 "light": light_tier,
                 "exits": [
-                    {"id": dest.id,
-                     # GM screen is omniscient — never "Unknown" for authored exits.
-                     "name": (
-                         dest.name
-                         if (getattr(_request_ctx, "gm", False) or dest.id in known_places)
-                         else "Unknown"),
-                     "known": (
-                         True if getattr(_request_ctx, "gm", False)
-                         else dest.id in known_places)}
+                    {**{
+                        "id": dest.id,
+                        # GM screen is omniscient — never "Unknown" for authored exits.
+                        "name": (
+                            dest.name
+                            if (getattr(_request_ctx, "gm", False) or dest.id in known_places)
+                            else "Unknown"),
+                        "known": (
+                            True if getattr(_request_ctx, "gm", False)
+                            else dest.id in known_places),
+                    }, **self.engine.exit_lock_info(dest.id, pc)}
                     for dest_id in (loc.exits or [])
                     if (dest := (c.entities.get(dest_id) or self.scenario.location(dest_id)))
                 ],
@@ -2163,6 +2181,28 @@ class App:
         self._append_omens()
         return True, None
 
+    def force_exit(self, location: str, spend: dict | None = None) -> tuple[bool, str | None]:
+        """Shoulder a locked door: spend pool, roll the authored check, maybe bleed."""
+        try:
+            r = execute_action(
+                {"type": "force_exit", "actor": self._actor(), "location": location,
+                 "spend": spend},
+                self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        if r.get("gate"):
+            self._remember_gate(r)
+        self.last_callout = None
+        line = describe_result(r) or (r.get("note") or "You force the door.")
+        self.transcript.append({"role": "system", "text": line, "meta": r})
+        self._notice([r])
+        self._append_omens()
+        return True, None
+
     def depart(self) -> tuple[bool, str | None]:
         """Cast off — with the skiffman, or alone on the abandoned skiff."""
         try:
@@ -2227,7 +2267,8 @@ class App:
             if issues:
                 return "; ".join(issues)
         if dice is not None:
-            issues = validate_character_dice(dice)
+            tuned = profile_for(self.engine.campaign.ruleset).get("rules") or {}
+            issues = validate_character_dice(dice, tuned)
             if issues:
                 return "; ".join(issues)
         return None
@@ -3393,6 +3434,18 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "a location is required"})
                             return
                         ok, err = app.commit_action(App.move, location)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/force-exit":
+                        location = str(body.get("location") or "").strip()
+                        if not location:
+                            self._json(400, {"error": "a location is required"})
+                            return
+                        spend = body.get("spend") if isinstance(body.get("spend"), dict) else None
+                        ok, err = app.commit_action(App.force_exit, location, spend)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:

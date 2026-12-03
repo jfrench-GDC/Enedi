@@ -191,40 +191,109 @@ def proficiency_from_dice(dice, *, cap: int | None = None, divisor: int | None =
     return proficiency_from_points(attribute_points(dice), cap=cap, divisor=divisor)
 
 
-def validate_character_dice(dice_spec) -> list[str]:
+def _rule_int(rules: dict | None, key: str, default: int) -> int:
+    if not isinstance(rules, dict) or rules.get(key) is None:
+        return int(default)
+    try:
+        return int(rules.get(key))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def dice_shape(rules: dict | None = None) -> tuple[int, int, int, int]:
+    """``(die_count, die_sides, face_cap, point_budget)`` from a rules profile."""
+    return (
+        max(1, _rule_int(rules, "die_count", STARTING_DICE)),
+        max(1, _rule_int(rules, "die_sides", DIE_SIDES)),
+        max(1, _rule_int(rules, "face_cap", FACE_CAP)),
+        max(0, _rule_int(rules, "point_budget", POINT_BUDGET)),
+    )
+
+
+def allowed_attributes(rules: dict | None = None) -> tuple[str, ...]:
+    """Attribute names a forge may put on a face."""
+    if isinstance(rules, dict):
+        tuned = rules.get("attributes")
+        if isinstance(tuned, (list, tuple)) and tuned:
+            return tuple(str(a) for a in tuned if str(a).strip())
+    return ATTRIBUTES
+
+
+_DIE_NAMES = ("iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel")
+
+
+def conform_dice(dice_spec, rules: dict | None = None) -> list[dict]:
+    """Resize authored or forged dice to the ruleset's die count and sides.
+
+    Extra faces are dropped (first faces kept). Missing faces become blanks.
+    Extra dice are dropped; missing dice are added as blank dice. Point totals
+    may change when faces are truncated — that is intentional when the book
+    shrinks the die.
+    """
+    count, sides, _cap, _budget = dice_shape(rules)
+    src = list(dice_spec or [])
+    out: list[dict] = []
+    for i in range(count):
+        if i < len(src):
+            raw = src[i]
+            if hasattr(raw, "to_dict"):
+                die = raw.to_dict()
+            elif isinstance(raw, dict):
+                die = dict(raw)
+            else:
+                die = {"id": _DIE_NAMES[i % len(_DIE_NAMES)], "faces": []}
+            faces = list(die.get("faces") or [])
+            die_id = str(die.get("id") or _DIE_NAMES[i % len(_DIE_NAMES)])
+        else:
+            faces = []
+            die_id = _DIE_NAMES[i % len(_DIE_NAMES)] if i < len(_DIE_NAMES) else f"die{i + 1}"
+        if len(faces) > sides:
+            faces = faces[:sides]
+        while len(faces) < sides:
+            faces.append({})
+        out.append({"id": die_id, "faces": faces})
+    return out
+
+
+def validate_character_dice(dice_spec, rules: dict | None = None) -> list[str]:
     """Issues with a level-1 forge. Empty means the dice may be stored.
 
-    Two dice, six faces each, blanks allowed, attributes from
-    :data:`ATTRIBUTES` only, at most :data:`FACE_CAP` points on a face, and
-    exactly :data:`POINT_BUDGET` points across both dice.
+    Die count, sides, face cap, point budget, and attributes come from the
+    ruleset profile when provided; otherwise the module defaults (two dice,
+    six faces, face cap 3, budget 10, Brawn/Finesse/Vision/Resolve).
     """
+    count, sides, cap, budget = dice_shape(rules)
+    attrs = allowed_attributes(rules)
     issues: list[str] = []
     spec = list(dice_spec or [])
-    if len(spec) != 2:
-        issues.append("a level-1 character has exactly two dice")
+    if len(spec) != count:
+        issues.append(
+            f"a level-1 character has exactly {count} dice"
+            if count != 1 else "a level-1 character has exactly one die"
+        )
     total = 0
     for i, die in enumerate(spec):
         if not isinstance(die, dict):
             issues.append(f"die {i + 1} is not a mapping")
             continue
         faces = die.get("faces") or []
-        if len(faces) != DIE_SIDES:
-            issues.append(f"die {i + 1} must have {DIE_SIDES} faces")
+        if len(faces) != sides:
+            issues.append(f"die {i + 1} must have {sides} faces")
         for j, face in enumerate(faces):
             norm = normalise_face(face)
             pts = sum(int(v) for v in norm.values())
             total += pts
-            if pts > FACE_CAP:
+            if pts > cap:
                 issues.append(
-                    f"die {i + 1} face {j + 1} has {pts} points, over the cap of {FACE_CAP}"
+                    f"die {i + 1} face {j + 1} has {pts} points, over the cap of {cap}"
                 )
             for attr, val in norm.items():
-                if attr not in ATTRIBUTES:
+                if attr not in attrs:
                     issues.append(f"die {i + 1} face {j + 1} uses unknown attribute {attr!r}")
                 if int(val) < 0:
                     issues.append(f"die {i + 1} face {j + 1} gives negative points")
-    if len(spec) == 2 and total != POINT_BUDGET:
-        issues.append(f"face points must total {POINT_BUDGET}, not {total}")
+    if len(spec) == count and total != budget:
+        issues.append(f"face points must total {budget}, not {total}")
     return issues
 
 
@@ -282,17 +351,18 @@ class Die:
             return {}
         return self.faces[(value - 1) % len(self.faces)]
 
-    def validate(self) -> list[str]:
+    def validate(self, *, face_cap: int | None = None) -> list[str]:
         """Per-face-cap and non-negativity issues. Empty means the die is legal."""
+        cap = FACE_CAP if face_cap is None else max(1, int(face_cap))
         issues: list[str] = []
         if not self.faces:
             issues.append(f"die {self.id!r} has no faces")
         for i, f in enumerate(self.faces):
             pts = face_points(f)
-            if pts > FACE_CAP:
+            if pts > cap:
                 issues.append(
                     f"die {self.id!r} face {i} ({f}) has {pts} points, "
-                    f"over the per-face cap of {FACE_CAP}"
+                    f"over the per-face cap of {cap}"
                 )
             for attr, v in f.items():
                 if v < 0:

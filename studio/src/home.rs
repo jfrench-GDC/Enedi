@@ -158,4 +158,6 @@ fn status(s: &Studio, k: &Kit) -> El {
         .font(k.ty.small)
         .color(k.c.text_muted)
         .wrap()
+        .w_full()
+        .min_w(0.0)
 }

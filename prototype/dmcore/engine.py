@@ -20,7 +20,8 @@ from dataclasses import replace
 from .dice import (
     ATTRIBUTES, FACE_CAP, FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
     MAX_DICE, QUILP_SEED_POINTS, STARTING_DICE, Die, DiceError, Roller, normalise_face,
-    parse_formula, proficiency_from_dice, validate_character_dice,
+    parse_formula, proficiency_from_dice, validate_character_dice, conform_dice,
+    dice_shape, allowed_attributes,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
 from . import environment
@@ -1285,7 +1286,7 @@ class Engine:
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
             raise PendingAttackError(actor)
-        dice = ent.data.get("dice") or []
+        dice = self._aligned_dice(ent)
         pool: dict = {}
         shown: list[dict] = []
         for die in dice:
@@ -3690,13 +3691,42 @@ class Engine:
         return {"level": level, "max_hp": ent.data["max_hp"],
                 "max_sanity": ent.data["max_sanity"]}
 
+    def _aligned_dice(self, ent: Entity) -> list:
+        """Character dice resized to the live ruleset's die count and sides.
+
+        Authored example dice and older campaigns keep their face values on the
+        faces that still fit; truncated or padded shapes are written back so the
+        next roll matches the book the player just saved.
+        """
+        tuned = self._rules()
+        count, sides, _cap, _budget = dice_shape(tuned)
+        current = list(ent.data.get("dice") or [])
+        needs = (
+            len(current) != count
+            or any(
+                not isinstance(die, dict) or len(die.get("faces") or []) != sides
+                for die in current
+            )
+        )
+        if not needs:
+            return current
+        built = conform_dice(current, tuned)
+        ent.data["dice"] = built
+        unlocked = int(ent.data.get("dice_unlocked", count) or count)
+        ent.data["dice_unlocked"] = max(unlocked, count)
+        ent.data["proficiency"] = proficiency_from_dice(
+            built, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
+        self._save()
+        return built
+
     def set_dice(self, actor: str, dice: list) -> dict:
         """Forge the actor's dice. Invalid builds change nothing.
 
         The stored proficiency table is recomputed from the new faces. The
         round pool is cleared because it was rolled from the previous faces.
         """
-        issues = validate_character_dice(dice)
+        tuned = self._rules()
+        issues = validate_character_dice(dice, tuned)
         if issues:
             raise EngineError("; ".join(issues))
         ent = self._resolve(actor)
@@ -3705,13 +3735,14 @@ class Engine:
             die = Die(id=str(spec.get("id") or "die"), faces=spec.get("faces") or [])
             built.append(die.to_dict())
         ent.data["dice"] = built
-        tuned = self._rules()
+        count, _sides, _cap, _budget = dice_shape(tuned)
         ent.data["proficiency"] = proficiency_from_dice(
             built, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
         ent.data["dice_chosen"] = True
         ent.data["pool"] = {}
         ent.data.setdefault("face_points", 0)
-        ent.data.setdefault("dice_unlocked", STARTING_DICE)
+        ent.data["dice_unlocked"] = max(
+            int(ent.data.get("dice_unlocked", count) or count), count)
         self.record_event("dice_forged", {"actor": ent.id, "dice": built,
                                           "proficiency": ent.data["proficiency"]})
         self._results.append({"kind": "dice_forged", "actor": actor})
@@ -3725,11 +3756,14 @@ class Engine:
             raise EngineError("You have no dice to keep" if _you(actor)
                               else f"{actor!r} has no dice to keep")
         tuned = self._rules()
+        built = self._aligned_dice(ent)
+        count, _sides, _cap, _budget = dice_shape(tuned)
         ent.data["proficiency"] = proficiency_from_dice(
-            ent.data["dice"], cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
+            built, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
         ent.data["dice_chosen"] = True
         ent.data.setdefault("face_points", 0)
-        ent.data.setdefault("dice_unlocked", STARTING_DICE)
+        ent.data["dice_unlocked"] = max(
+            int(ent.data.get("dice_unlocked", count) or count), count)
         self.record_event("dice_kept", {"actor": ent.id})
         self._results.append({"kind": "dice_kept", "actor": actor})
         self._save()
@@ -3778,12 +3812,15 @@ class Engine:
         points = int(ent.data.get("face_points", 0) or 0)
         if points < 1:
             raise EngineError("you have no face-points to spend")
+        tuned = self._rules()
+        attrs = allowed_attributes(tuned)
         attr = str(attribute or "").strip()
         attr = attr[:1].upper() + attr[1:].lower() if attr else ""
-        if attr not in ATTRIBUTES:
+        if attr not in attrs:
             raise EngineError(f"unknown attribute {attribute!r}")
-        dice = list(ent.data.get("dice") or [])
-        unlocked = int(ent.data.get("dice_unlocked", STARTING_DICE) or STARTING_DICE)
+        dice = self._aligned_dice(ent)
+        count, _sides, cap, _budget = dice_shape(tuned)
+        unlocked = int(ent.data.get("dice_unlocked", count) or count)
         if len(dice) > unlocked:
             raise EngineError("a third die is still locked")
         # Resolve die by index or id.
@@ -3807,15 +3844,14 @@ class Engine:
         current = normalise_face(faces[face_index])
         nxt = dict(current)
         nxt[attr] = int(nxt.get(attr, 0) or 0) + 1
-        if sum(int(v) for v in nxt.values()) > FACE_CAP:
-            raise EngineError(f"a face may hold at most {FACE_CAP} points")
+        if sum(int(v) for v in nxt.values()) > cap:
+            raise EngineError(f"a face may hold at most {cap} points")
         faces[face_index] = nxt
         built = dict(dice[die_index])
         built["faces"] = faces
         dice[die_index] = built
         ent.data["dice"] = dice
         ent.data["face_points"] = points - 1
-        tuned = self._rules()
         ent.data["proficiency"] = proficiency_from_dice(
             dice, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
         # Clear a darkened-blank omen mark if this face was cursed empty.
@@ -4525,33 +4561,260 @@ class Engine:
                     self._complete_objective("Uncover Evidence")
             self._unlock_journal(ent, on="learn", fact=str(fid))
 
-    def _exit_lock_blocks(self, here: Entity | None, dest_id: str,
-                          pc: Entity | None) -> str:
-        """Return a refusal line when an authored exit lock bars this door."""
-        if here is None:
-            return ""
-        locks = here.data.get("exit_locks") if isinstance(here.data, dict) else None
+    def _exit_lock(self, here: Entity | None, dest_id: str) -> dict:
+        """Authored lock dict for ``here → dest_id``, or ``{}``."""
+        if here is None or not isinstance(here.data, dict):
+            return {}
+        locks = here.data.get("exit_locks")
         if not isinstance(locks, dict):
-            return ""
+            return {}
         lock = locks.get(dest_id)
-        if not isinstance(lock, dict) or not lock:
-            return ""
-        hint = str(lock.get("hint") or "that way is barred").strip()
-        need_item = str(lock.get("requires_item") or "").strip()
-        if need_item:
-            if pc is None or not self.has_item(pc.id, need_item):
-                return hint
-        need_fact = str(lock.get("requires_fact") or "").strip()
-        if need_fact:
-            if pc is None or not self._knows_fact(pc, need_fact):
-                return hint
-        need_open = str(lock.get("requires_feature_open") or "").strip()
+        return dict(lock) if isinstance(lock, dict) and lock else {}
+
+    def _forced_exits(self, pc: Entity | None) -> set[str]:
+        if pc is None:
+            return set()
+        scene = self._scene(pc)
+        return {str(i) for i in (scene.get("forced_exits") or [])}
+
+    def _mark_exit_forced(self, pc: Entity, dest_id: str) -> None:
+        scene = self._scene(pc, create=True)
+        forced = [str(i) for i in (scene.get("forced_exits") or [])]
+        if dest_id not in forced:
+            forced.append(dest_id)
+        scene["forced_exits"] = forced
+
+    def _exit_branch_ok(self, branch: dict, *, dest_id: str,
+                        pc: Entity | None) -> bool:
+        """True when one unlock branch is already satisfied (no new attempt)."""
+        if not isinstance(branch, dict) or not branch:
+            return True
+        need_item = str(branch.get("requires_item") or "").strip()
+        if need_item and (pc is None or not self.has_item(pc.id, need_item)):
+            return False
+        need_fact = str(branch.get("requires_fact") or "").strip()
+        if need_fact and (pc is None or not self._knows_fact(pc, need_fact)):
+            return False
+        need_open = str(branch.get("requires_feature_open") or "").strip()
         if need_open:
             scene = self._scene(pc) if pc is not None else {}
             examined = {str(i) for i in (scene.get("examined") or [])}
             if need_open not in examined:
-                return hint
-        return ""
+                return False
+        if branch.get("requires_forced"):
+            if dest_id not in self._forced_exits(pc):
+                return False
+        return True
+
+    def _exit_lock_branches(self, lock: dict) -> list[dict]:
+        """OR unlock paths. Legacy AND fields become a single branch."""
+        if not lock:
+            return []
+        any_of = lock.get("any")
+        if isinstance(any_of, list) and any_of:
+            return [dict(b) for b in any_of if isinstance(b, dict)]
+        branch = {}
+        for key in ("requires_item", "requires_fact", "requires_feature_open"):
+            val = str(lock.get(key) or "").strip()
+            if val:
+                branch[key] = val
+        if lock.get("requires_forced"):
+            branch["requires_forced"] = True
+        return [branch] if branch else []
+
+    def _exit_lock_open(self, lock: dict, *, dest_id: str,
+                        pc: Entity | None) -> bool:
+        """True when the lock is cleared (any OR branch, or no requirements)."""
+        branches = self._exit_lock_branches(lock)
+        if not branches:
+            return True
+        return any(self._exit_branch_ok(b, dest_id=dest_id, pc=pc) for b in branches)
+
+    def _exit_lock_blocks(self, here: Entity | None, dest_id: str,
+                          pc: Entity | None) -> str:
+        """Return a refusal line when an authored exit lock bars this door.
+
+        Locks may require an item, a known fact, an opened feature (puzzle), or a
+        prior forced breach. With ``any:``, one satisfied branch is enough; without
+        it, top-level ``requires_*`` fields still AND together (legacy).
+        """
+        lock = self._exit_lock(here, dest_id)
+        if not lock:
+            return ""
+        if self._exit_lock_open(lock, dest_id=dest_id, pc=pc):
+            return ""
+        return str(lock.get("hint") or "that way is barred").strip()
+
+    def exit_lock_info(self, dest_id: str, pc: Entity | None = None) -> dict:
+        """UI/API summary for the lock on the current place → ``dest_id``."""
+        here = self.campaign.entities.get(self.campaign.current_location or "")
+        lock = self._exit_lock(here, dest_id)
+        if not lock:
+            return {}
+        who = pc or next(
+            (e for e in self.campaign.entities.values() if e.kind == "pc"), None)
+        open_ = self._exit_lock_open(lock, dest_id=dest_id, pc=who)
+        force = lock.get("force") if isinstance(lock.get("force"), dict) else None
+        info = {
+            "locked": not open_,
+            "hint": str(lock.get("hint") or "").strip(),
+            "open": open_,
+        }
+        if force:
+            cost = {str(k): int(v) for k, v in (force.get("cost") or {}).items()}
+            check = force.get("check") if isinstance(force.get("check"), dict) else {}
+            ability = str(check.get("ability") or next(iter(cost), "") or "").strip()
+            info["force"] = {
+                "cost": cost,
+                "ability": ability,
+                "label": str(force.get("label") or "").strip()
+                or (f"Force ({ability} {cost.get(ability, '')})".strip()
+                    if ability else "Force the door"),
+            }
+            if who is not None and cost:
+                pool = dict(who.data.get("pool") or {})
+                info["force"]["affordable"] = not affordability_gaps(pool, cost)
+            elif cost:
+                info["force"]["affordable"] = False
+            else:
+                info["force"]["affordable"] = True
+        return info
+
+    def force_exit(self, actor: str, location: str,
+                   spend: dict | None = None) -> dict:
+        """Spend pool dice to force a locked door (smash / pry / etc.).
+
+        Authored on the lock as ``force: { cost, check, prose, partial_effect,
+        fail_effect, effect }``. Success or partial marks the exit forced and
+        walks through; failure keeps the lock and still applies ``fail_effect``
+        (typically self-damage). An item/fact/puzzle branch that already opens
+        the door does not need this call — ``set_location`` just works.
+        """
+        ent = self._resolve(actor)
+        self._require_alive(ent)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
+        dest = self._location_entity(location)
+        if dest is None:
+            raise EngineError(f"there is no place called {location!r}")
+        current = self.campaign.current_location
+        here = self.campaign.entities.get(current) if current else None
+        if here is None:
+            raise EngineError("there is nowhere to force a door from")
+        exits = list(here.data.get("exits") or [])
+        if dest.id not in exits:
+            raise EngineError(f"there is no door from here to {dest.name}")
+        lock = self._exit_lock(here, dest.id)
+        force = lock.get("force") if isinstance(lock.get("force"), dict) else None
+        if not force:
+            raise EngineError("that door cannot be forced")
+        if self._exit_lock_open(lock, dest_id=dest.id, pc=ent):
+            # Already clear — just walk through so the caller is not stuck.
+            self.set_location(dest.id)
+            out = {"kind": "force_exit", "actor": ent.id, "location": dest.id,
+                   "name": dest.name, "result": "open", "already_open": True}
+            self._results.append(out)
+            self._save()
+            return out
+        cost = {str(k): int(v) for k, v in (force.get("cost") or {}).items()}
+        commit = dict(cost)
+        if spend:
+            declared = {str(k): int(v) for k, v in spend.items()}
+            short = [k for k, need in cost.items()
+                     if int(declared.get(k, need)) < int(need)]
+            extra = [k for k in declared if k not in cost]
+            if short or extra:
+                raise UnaffordableError(actor, dest.id, "force", short or extra)
+            commit = {k: int(declared.get(k, need)) for k, need in cost.items()}
+        pool = dict(ent.data.get("pool") or {})
+        missing = affordability_gaps(pool, commit)
+        if missing:
+            raise UnaffordableError(actor, dest.id, "force", missing)
+        for attr, n in commit.items():
+            pool[attr] = pool.get(attr, 0) - n
+            if pool[attr] <= 0:
+                del pool[attr]
+        ent.data["pool"] = pool
+        check = force.get("check") if isinstance(force.get("check"), dict) else {}
+        prose = force.get("prose") if isinstance(force.get("prose"), dict) else {}
+        result = "done"
+        breakdown = None
+        if check:
+            check_attr = str(check.get("ability") or "")
+            force_pts = int(commit.get(check_attr, 0)) if check_attr else 0
+            excess_pts = max(0, force_pts - int(cost.get(check_attr, 0)))
+            bonus = min(EXCESS_CAP, excess_pts)
+            gate = self._build_gate(ent, None, check, cost, excess=bonus)
+            natural, gate, res, rec = self._resolve_gate(
+                ent, gate, purpose=f"force {dest.name}")
+            result = res.outcome
+            rec.outcome = result
+            breakdown = gate.breakdown(natural)
+            breakdown["force"] = force_pts
+            word = dest.name
+            open_line = str(prose.get("success") or prose.get("open")
+                            or f"You force the way into {word}.").strip()
+            partial_line = str(prose.get("partial")
+                               or f"You crash through into {word} — it costs you.").strip()
+            fail_line = str(prose.get("fail")
+                            or f"You bounce off the way into {word}.").strip()
+            breakdown = self._decorate_gate(
+                breakdown,
+                action=f"Forcing the way to {word}",
+                success=open_line,
+                partial=partial_line,
+                fail=fail_line,
+            )
+        effect = self._effect_for(force, result) if check else dict(force.get("effect") or {})
+        applied = self._apply_effect(ent, ent.id, effect) if effect else {}
+        opened = result in ("success", "crit", "partial", "done")
+        note = ""
+        if check and breakdown:
+            if result in ("success", "crit"):
+                note = str(prose.get("success") or prose.get("open") or "").strip()
+            elif result == "partial":
+                note = str(prose.get("partial") or "").strip()
+            else:
+                note = str(prose.get("fail") or "").strip()
+        if opened:
+            self._mark_exit_forced(ent, dest.id)
+            # Partial still gets you through — you crash into the frame.
+            before = self.campaign.current_location
+            dest_id = self.set_location(dest.id)
+            place = self.campaign.entities.get(dest_id)
+            desc = str((place.data.get("description") if place else "") or "").strip()
+            woke = self.wake_encounter_here(actor)
+            out = {
+                "kind": "force_exit", "actor": ent.id, "location": dest_id,
+                "name": place.name if place is not None else dest_id,
+                "description": "" if dest_id == before else desc,
+                "woke": "" if dest_id == before else woke,
+                "result": result, "cost": commit, "opened": True,
+                "effect": effect, **applied,
+            }
+            if note:
+                out["note"] = note
+                self.record_fact("character", note, [ent.id])
+            if breakdown is not None:
+                out["gate"] = breakdown
+            self.record_event("force_exit", out)
+            self._results.append(out)
+            self._save()
+            return out
+        out = {
+            "kind": "force_exit", "actor": ent.id, "location": dest.id,
+            "name": dest.name, "result": result, "cost": commit, "opened": False,
+            "effect": effect, **applied,
+        }
+        if note:
+            out["note"] = note
+            self.record_fact("character", note, [ent.id])
+        if breakdown is not None:
+            out["gate"] = breakdown
+        self.record_event("force_exit", out)
+        self._results.append(out)
+        self._save()
+        return out
 
     def _escape_phase(self, ent: Entity | None = None) -> bool:
         """True once the Abomata is down and the town must be fled."""

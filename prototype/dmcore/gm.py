@@ -104,7 +104,12 @@ MOVEMENT AND DISCOVERY
   crossing in plain second-person prose powered by the place facts in GAME STATE /
   the engine result — never dump "You come to X" plus the raw description. The engine
   refuses a destination that is not one of the listed ways out. Never invent an exit,
-  a door, or a shortcut.
+  a door, or a shortcut. A way marked locked stays locked until an authored unlock
+  is met (key/item, known fact or objective, opened puzzle feature, or a prior force).
+  When GAME STATE lists a force cost on that door and the player shoulders it, emit
+  {"type": "force_exit", "actor": "pc", "location": "<locked exit id>"} — the engine
+  spends the pool, rolls the check, may deal self-damage on partial/fail, and walks
+  them through on success or partial. Do not invent a smash DC or damage yourself.
 - Standing in a place shows its open features, not the objects on them. Looking
   around is free: {"type": "glance", "actor": "pc"}. It does not roll and it does
   not find hidden places. A hidden place (marked [hidden] in GAME STATE) takes a
@@ -395,11 +400,27 @@ class GM:
                     unnamed = []
                     for ex in l.exits:
                         dest = self.scenario.location(ex)
+                        info = self.engine.exit_lock_info(ex, pc)
+                        lock_bits = []
+                        if info.get("locked"):
+                            lock_bits.append("locked")
+                            if info.get("hint"):
+                                lock_bits.append(str(info["hint"]))
+                            force = info.get("force") if isinstance(info.get("force"), dict) else None
+                            if force:
+                                cost = force.get("cost") or {}
+                                cost_txt = ", ".join(f"{n} {a}" for a, n in cost.items()) or "free"
+                                lock_bits.append(
+                                    f"force with force_exit ({cost_txt}"
+                                    + ("; affordable" if force.get("affordable")
+                                       else "; not enough pool")
+                                    + ")")
+                        suffix = f" [{'; '.join(lock_bits)}]" if lock_bits else ""
                         if ex in known and dest is not None:
-                            named.append(f"{dest.name} ({dest.id})")
+                            named.append(f"{dest.name} ({dest.id}){suffix}")
                         else:
                             unnamed.append(
-                                f"{ex} (unnamed — do not speak a name for this way)")
+                                f"{ex} (unnamed — do not speak a name for this way){suffix}")
                     if named:
                         lines.append("Ways out the player knows: " + "; ".join(named))
                     if unnamed:
