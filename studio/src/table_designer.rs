@@ -219,12 +219,12 @@ fn preview(
     current: Option<&ScreenZone>,
 ) -> El {
     let mut rail = col()
-        .w(54.0)
+        .w(48.0)
         .grow(0.0)
         .h_full()
         .items_center()
         .justify_center()
-        .gap(6.0)
+        .gap(4.0)
         .py(12.0)
         .px(6.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10));
@@ -236,12 +236,9 @@ fn preview(
         let muted = shell::color("#a89b88");
         let node = col()
             .w_full()
-            .min_h(58.0)
+            .size(36.0, 36.0)
             .items_center()
             .justify_center()
-            .gap(4.0)
-            .pt(8.0)
-            .pb(7.0)
             .radius(8.0)
             .help(*label)
             .label(*label)
@@ -263,17 +260,10 @@ fn preview(
                     accent.alpha(0.0)
                 },
             )
-            .child(icon(rail_mark(&id), 24.0).color(if on || hover { accent } else { muted }))
             .child(
-                text(label.to_uppercase())
-                    .font(TextStyle {
-                        weight: 750.0,
-                        size: 8.5,
-                        tracking: 0.8,
-                        ..k.ty.small
-                    })
-                    .color(if on || hover { shell::cream() } else { muted })
-                    .wrap(),
+                icon(rail_mark(&id), 22.0)
+                    .color(if on || hover { accent } else { muted })
+                    .a11y_hidden(),
             )
             .key(format!("designer-tab-{id}"));
         let pick = id.clone();

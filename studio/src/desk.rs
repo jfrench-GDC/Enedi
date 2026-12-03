@@ -3923,13 +3923,14 @@ fn face_button(k: &Kit, label: &str, key: &str, on: bool, face: DeskFace) -> El 
 }
 
 fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
+    let _ = k;
     let mut line = col()
-        .w(54.0)
+        .w(48.0)
         .grow(0.0)
         .h_full()
         .items_center()
         .justify_center()
-        .gap(6.0)
+        .gap(4.0)
         .py(12.0)
         .px(6.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.10));
@@ -3940,12 +3941,9 @@ fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
         line = line.child(
             col()
                 .w_full()
-                .min_h(58.0)
+                .size(36.0, 36.0)
                 .items_center()
                 .justify_center()
-                .gap(4.0)
-                .pt(8.0)
-                .pb(7.0)
                 .radius(8.0)
                 .fill(if on {
                     shell::color("#f4ecdd").alpha(0.06)
@@ -3956,19 +3954,10 @@ fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
                     1.0,
                     if on { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.0) },
                 )
-                .child(icon(rail_mark(id), 24.0).color(ink))
-                .child(
-                    text(label.to_uppercase())
-                        .font(TextStyle {
-                            weight: 750.0,
-                            size: 8.5,
-                            tracking: 0.8,
-                            ..k.ty.small
-                        })
-                        .color(if on { shell::cream() } else { shell::color("#a89b88") }),
-                )
+                .child(icon(rail_mark(id), 22.0).color(ink).a11y_hidden())
                 .on_press(move |s: &mut Studio| s.set_desk_tab(&tab))
                 .key(format!("rail-{id}"))
+                .label(label.clone())
                 .help(label.clone()),
         );
     }

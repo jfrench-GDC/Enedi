@@ -15,14 +15,15 @@ mod fields;
 const TAB: &str = "@inspector.tab";
 
 fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
-    // Match the desk RHSP: fixed icon rail, page column scrolls beside it.
+    let _ = k;
+    // Match the desk RHSP: icon-only rail, name on hover / a11y label.
     let mut rail = col()
-        .w(54.0)
+        .w(48.0)
         .grow(0.0)
         .h_full()
         .items_center()
         .justify_center()
-        .gap(6.0)
+        .gap(4.0)
         .py(12.0)
         .px(6.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10))
@@ -38,12 +39,9 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
         rail = rail.child(
             col()
                 .w_full()
-                .min_h(58.0)
+                .size(36.0, 36.0)
                 .items_center()
                 .justify_center()
-                .gap(4.0)
-                .pt(8.0)
-                .pb(7.0)
                 .radius(8.0)
                 .fill(if on {
                     shell::cream().alpha(0.06)
@@ -58,17 +56,7 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
                         shell::cream().alpha(0.0)
                     },
                 )
-                .child(icon(tab_mark(tab), 22.0).color(ink))
-                .child(
-                    text(tab_short(tab).to_uppercase())
-                        .font(TextStyle {
-                            weight: 750.0,
-                            size: 8.5,
-                            tracking: 0.8,
-                            ..k.ty.small
-                        })
-                        .color(if on { shell::cream() } else { ink }),
-                )
+                .child(icon(tab_mark(tab), 22.0).color(ink).a11y_hidden())
                 .key(format!("inspector-tab-{tab}"))
                 .role("tab")
                 .label(tab)
@@ -81,16 +69,6 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
         );
     }
     rail
-}
-
-fn tab_short(tab: &str) -> &str {
-    match tab {
-        "Outcomes" => "Result",
-        "Visibility" => "Shown",
-        "Opening" => "Open",
-        "Environment" => "Env",
-        other => other,
-    }
 }
 
 fn tab_mark(tab: &str) -> &'static rune::Icon {
