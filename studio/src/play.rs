@@ -59,7 +59,7 @@ fn poster_grid(s: &Studio, k: &Kit, scenes: &[&Scenario]) -> El {
         .iter()
         .map(|scene| poster(s, k, scene))
         .collect();
-    shell::cover_rows(cards)
+    shell::cover_rows(s, cards)
 }
 
 fn poster(s: &Studio, k: &Kit, scene: &Scenario) -> El {

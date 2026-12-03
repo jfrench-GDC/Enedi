@@ -81,7 +81,7 @@ fn cards(s: &Studio, k: &Kit) -> El {
                     },
                 )
             } else {
-                shell::cover_rows(covers)
+                shell::cover_rows(s, covers)
             }),
     )
 }

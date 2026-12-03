@@ -92,7 +92,7 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             },
         )
     } else {
-        shell::cover_rows(covers)
+        shell::cover_rows(s, covers)
     };
     (
         col().w(0.0),
@@ -276,10 +276,10 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             ));
         } else {
             if !sounds.is_empty() {
-                page = page.child(shell::cover_rows(sounds));
+                page = page.child(shell::cover_rows(s, sounds));
             }
             if !pictures.is_empty() {
-                page = page.child(shell::cover_rows(pictures));
+                page = page.child(shell::cover_rows(s, pictures));
             }
         }
         if !s.status.is_empty() {

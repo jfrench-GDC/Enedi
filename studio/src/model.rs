@@ -1678,6 +1678,8 @@ pub struct Studio {
     /// UI zoom last applied. The reported scale already includes it, so the next frame
     /// divides it back out before choosing the zoom again.
     pub ui_zoom: std::cell::Cell<f32>,
+    /// Last laid-out width of the cover shelf (`cover-shelf`). Drives column count.
+    pub cover_shelf_w: std::cell::Cell<f32>,
     /// The first frame may grow a tiny restored window on an unscaled display. Once.
     pub display_fit: bool,
     pub sidebar: PaneState,
@@ -1865,6 +1867,7 @@ impl Studio {
             dice_mark: String::new(),
             dice_until: None,
             ui_zoom: std::cell::Cell::new(1.0),
+            cover_shelf_w: std::cell::Cell::new(560.0),
             display_fit: false,
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
             inspector: PaneState::new(320.0).range(260.0, 480.0),

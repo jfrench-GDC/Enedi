@@ -110,7 +110,7 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
             .child(if cards.is_empty() {
                 shell::prose(k, "Nothing is written here yet.")
             } else {
-                shell::cover_rows(cards).key("entries")
+                shell::cover_rows(s, cards)
             })
             .child(shell::kicker(k, "Add entry"))
             .child(choices);

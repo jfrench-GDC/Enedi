@@ -47,9 +47,9 @@ fn main(s: &Studio, k: &Kit) -> El {
         .child(filters);
 
     page = match s.shop {
-        ShopSection::Scenarios => page.child(shell::cover_rows(scenario_cards(s, k))),
-        ShopSection::Rules => page.child(shell::cover_rows(rule_cards(s, k))),
-        ShopSection::Assets => page.child(asset_filters(s, k)).child(shell::cover_rows(asset_cards(s, k))),
+        ShopSection::Scenarios => page.child(shell::cover_rows(s, scenario_cards(s, k))),
+        ShopSection::Rules => page.child(shell::cover_rows(s, rule_cards(s, k))),
+        ShopSection::Assets => page.child(asset_filters(s, k)).child(shell::cover_rows(s, asset_cards(s, k))),
     };
 
     col()

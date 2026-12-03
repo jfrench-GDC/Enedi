@@ -137,7 +137,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 }
                 header.child(shell::archived_pill(k, s.archived_view))
             })
-            .child(shell::cover_rows(cards))
+            .child(shell::cover_rows(s, cards))
             .child(status(s, k)),
     )
 }

@@ -34,6 +34,11 @@ use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Tx};
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let zoom = shell::ui_zoom(s.ui_zoom.get(), cx.env().scale, cx.window_size());
     s.ui_zoom.set(zoom);
+    if let Some([w, _]) = cx.layout_size("cover-shelf") {
+        if w > 1.0 && (w - s.cover_shelf_w.get()).abs() > 0.5 {
+            s.cover_shelf_w.set(w);
+        }
+    }
     cx.zoom(zoom);
     let k = shell::theme();
     let mut layer = Vec::new();

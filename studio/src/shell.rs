@@ -523,17 +523,34 @@ pub fn archived_pill(k: &Kit, on: bool) -> El {
         .key("view-archived")
 }
 
-pub fn cover_rows(cards: Vec<El>) -> El {
-    // Explicit rows avoid a flex-wrap height clip that hid every card after the first.
-    let mut column = col().w_full().gap(16.0).items_start();
+/// Card plate width used by [`cover`] / [`picture`].
+pub const COVER_CARD_W: f32 = 260.0;
+/// Gap between cover cards in a shelf.
+pub const COVER_GAP: f32 = 16.0;
+
+/// How many cover cards fit across `width` without wrapping mid-card.
+pub fn cover_columns(width: f32) -> usize {
+    let width = width.max(COVER_CARD_W);
+    ((width + COVER_GAP) / (COVER_CARD_W + COVER_GAP))
+        .floor()
+        .max(1.0) as usize
+}
+
+/// Lay covers out in as many columns as the measured shelf width allows.
+///
+/// Explicit rows (not flex-wrap) keep every card visible; wrapping used to clip
+/// the shelf height to the first row.
+pub fn cover_rows(s: &Studio, cards: Vec<El>) -> El {
+    let cols = cover_columns(s.cover_shelf_w.get()).max(1);
+    let mut column = col().w_full().gap(COVER_GAP).items_start().key("cover-shelf");
     let mut row_cards = Vec::new();
     for card in cards {
         row_cards.push(card);
-        if row_cards.len() == 2 {
+        if row_cards.len() == cols {
             column = column.child(
                 row()
                     .w_full()
-                    .gap(16.0)
+                    .gap(COVER_GAP)
                     .items_start()
                     .children(std::mem::take(&mut row_cards)),
             );
@@ -543,7 +560,7 @@ pub fn cover_rows(cards: Vec<El>) -> El {
         column = column.child(
             row()
                 .w_full()
-                .gap(16.0)
+                .gap(COVER_GAP)
                 .items_start()
                 .children(row_cards),
         );
@@ -697,13 +714,21 @@ pub fn color(hex: &str) -> rune::Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{cover_initials, ui_zoom};
+    use super::{COVER_CARD_W, COVER_GAP, cover_columns, cover_initials, ui_zoom};
 
     #[test]
     fn cover_initials_take_the_first_letters_of_title_words() {
         assert_eq!(cover_initials("Ember Hollow"), "EH");
         assert_eq!(cover_initials("The Haunting"), "TH");
         assert_eq!(cover_initials("   "), "·");
+    }
+
+    #[test]
+    fn cover_columns_fill_the_measured_shelf_width() {
+        assert_eq!(cover_columns(COVER_CARD_W), 1);
+        assert_eq!(cover_columns(COVER_CARD_W * 2.0 + COVER_GAP), 2);
+        assert_eq!(cover_columns(COVER_CARD_W * 3.0 + COVER_GAP * 2.0), 3);
+        assert_eq!(cover_columns(1_200.0), 4);
     }
 
     #[test]
