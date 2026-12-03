@@ -112,7 +112,7 @@ impl Account {
 }
 
 fn settings_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/data/studio-settings.json")
+    crate::hold::data_root().join("studio-settings.json")
 }
 
 pub fn store(account: &Account) -> Result<(), String> {
@@ -276,10 +276,13 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             "This table is already open. It keeps the GM it started with.",
         ));
     }
-    body = body.child(shell::prose(
-        k,
-        "These choices stay on this machine. A scenario file is left as it is.",
-    ));
+    body = body
+        .child(shell::kicker(k, "Voice"))
+        .child(shell::prose(k, &voice_detail()).key("settings-voice"))
+        .child(shell::prose(
+            k,
+            "These choices stay on this machine. A scenario file is left as it is.",
+        ));
 
     (
         col().w(0.0),
@@ -292,6 +295,37 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         ),
         col().w(0.0),
     )
+}
+
+fn voice_detail() -> String {
+    let prototype = crate::hold::prototype_root();
+    let output = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "from dmcore.voice import get_transcriber; print(get_transcriber().status().get('detail',''))",
+        ])
+        .current_dir(&prototype)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output();
+    match output {
+        Ok(result) if result.status.success() => {
+            let detail = String::from_utf8_lossy(&result.stdout).trim().to_string();
+            if detail.is_empty() {
+                "Voice status was empty.".into()
+            } else {
+                detail
+            }
+        }
+        Ok(result) => {
+            let err = String::from_utf8_lossy(&result.stderr).trim().to_string();
+            if err.is_empty() {
+                "Could not check Hex transcription on this machine.".into()
+            } else {
+                err.lines().last().unwrap_or("Could not check Hex transcription.").to_string()
+            }
+        }
+        Err(_) => "Could not check Hex transcription on this machine.".into(),
+    }
 }
 
 fn next_table(s: &Studio) -> String {

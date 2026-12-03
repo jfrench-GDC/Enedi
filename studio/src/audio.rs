@@ -48,9 +48,7 @@ fn beside(scenario_file: &str, extension: &str) -> Option<PathBuf> {
     if scenario_file.is_empty() {
         return None;
     }
-    let yaml = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../prototype/scenarios")
-        .join(scenario_file);
+    let yaml = crate::hold::scenarios_dir().join(scenario_file);
     Some(yaml.with_extension(extension))
 }
 

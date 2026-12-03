@@ -49,7 +49,7 @@ fn main(s: &Studio, k: &Kit) -> El {
     page = match s.shop {
         ShopSection::Scenarios => page.child(shell::cover_rows(scenario_cards(s, k))),
         ShopSection::Rules => page.child(shell::cover_rows(rule_cards(s, k))),
-        ShopSection::Assets => page.child(asset_filters(s, k)),
+        ShopSection::Assets => page.child(asset_filters(s, k)).child(shell::cover_rows(asset_cards(s, k))),
     };
 
     col()
@@ -115,6 +115,32 @@ fn rule_cards(s: &Studio, k: &Kit) -> Vec<El> {
     cards
 }
 
+fn asset_cards(s: &Studio, k: &Kit) -> Vec<El> {
+    let mut cards = Vec::new();
+    for file in crate::assets::on_machine(&s.scenarios) {
+        if !crate::assets::shows(s.shop_asset, &file) {
+            continue;
+        }
+        if cards.len() >= 24 {
+            break;
+        }
+        let pick = format!("asset:{}:{}", file.scenario, file.name);
+        let selected = s.shop_pick.as_deref() == Some(pick.as_str());
+        let title = file.name.clone();
+        let key = format!("shop-asset-{}", cards.len());
+        cards.push(offer(k, &title, &key, selected, move |studio| {
+            studio.pick_shop(&pick);
+        }));
+    }
+    if cards.is_empty() {
+        cards.push(
+            shell::prose(k, "No local files match this filter yet. Import into the asset library first.")
+                .key("shop-assets-empty"),
+        );
+    }
+    cards
+}
+
 fn asset_filters(s: &Studio, k: &Kit) -> El {
     let mut filters = row().w_full().gap(6.0);
     for (label, kind, key) in [
@@ -166,6 +192,17 @@ fn inspector(s: &Studio, k: &Kit) -> El {
         return column;
     };
     match pick {
+        pick if pick.starts_with("asset:") => {
+            let rest = pick.trim_start_matches("asset:");
+            let (scenario, name) = rest.split_once(':').unwrap_or(("", rest));
+            column = column
+                .child(shell::stack_title(k, name))
+                .child(shell::kicker(k, "Local preview"))
+                .child(shell::prose(
+                    k,
+                    &format!("From {scenario}. Shop preview only — use the asset library to attach or edit."),
+                ));
+        }
         "vestry-lamp" => {
             let owned = s.scenarios.iter().any(|scene| scene.id == "vestry-lamp");
             column = column

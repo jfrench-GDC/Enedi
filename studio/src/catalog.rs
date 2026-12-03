@@ -25,7 +25,7 @@ struct RulesFile {
 }
 
 pub fn scenarios() -> Vec<Scenario> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/scenarios");
+    let root = crate::hold::scenarios_dir();
     let entries =
         fs::read_dir(&root).unwrap_or_else(|err| panic!("read {}: {err}", root.display()));
     let mut files: Vec<PathBuf> = entries
@@ -209,7 +209,7 @@ fn run_author<T: serde::de::DeserializeOwned>(
     command: &mut Command,
     payload: Option<&[u8]>,
 ) -> Result<T, String> {
-    let prototype = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype");
+    let prototype = crate::hold::prototype_root();
     command
         .env("PYTHONPATH", &prototype)
         .env("PYTHONDONTWRITEBYTECODE", "1")

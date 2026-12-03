@@ -2534,6 +2534,9 @@ impl Studio {
     }
 
     fn sync_sfx(&mut self, state: &serde_json::Value) {
+        if self.play_gate_sfx(state) {
+            return;
+        }
         let Some(rows) = state.get("transcript").and_then(|value| value.as_array()) else {
             return;
         };
@@ -2555,6 +2558,45 @@ impl Studio {
             }
             return;
         }
+    }
+
+    /// Prefer outcome-band cues from theater / incoming attacks, matching the browser desk.
+    fn play_gate_sfx(&mut self, state: &serde_json::Value) -> bool {
+        for key in ["last_theater", "last_incoming", "last_gate"] {
+            let Some(gate) = state.get(key).filter(|value| value.is_object()) else {
+                continue;
+            };
+            let event = gate
+                .get("event_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| gate.to_string());
+            if event.is_empty() {
+                continue;
+            }
+            let outcome = json_str(gate, "outcome");
+            let mark = format!("{}:gate:{key}:{event}:{outcome}", json_str(state, "campaign_id"));
+            if mark == self.scene_sfx {
+                return true;
+            }
+            let band = gate.get("band_sfx").filter(|value| value.is_object());
+            let chosen = match outcome.as_str() {
+                "success" | "crit" => band.and_then(|map| map.get("success")),
+                "partial" => band.and_then(|map| map.get("partial")),
+                _ => band.and_then(|map| map.get("fail")),
+            }
+            .or_else(|| gate.get("sfx"));
+            let Some(sfx) = chosen.filter(|value| !value.is_null()) else {
+                continue;
+            };
+            self.scene_sfx = mark;
+            let (file, gain) = sfx_ref(sfx);
+            if !file.is_empty() {
+                self.play_oneshot(&file, gain);
+            }
+            return true;
+        }
+        false
     }
 
     pub fn refresh_desk(&mut self) -> bool {
@@ -6208,6 +6250,31 @@ mod tests {
         studio.sync_sfx(&state);
         assert_ne!(studio.scene_sfx, first);
         assert!(studio.scene_shot_source.is_empty());
+    }
+
+    #[test]
+    fn theater_prefers_outcome_band_cues_over_transcript() {
+        let mut studio = Studio::sample();
+        let state = serde_json::json!({
+            "campaign_id": "dicebound",
+            "last_theater": {
+                "event_id": "gate-1",
+                "outcome": "partial",
+                "band_sfx": {
+                    "success": "win.wav",
+                    "partial": {"file": "partial.wav", "gain": 0.4},
+                    "fail": "lose.wav"
+                },
+                "sfx": "fallback.wav"
+            },
+            "transcript": [{"meta": {"sfx": "transcript.wav"}}]
+        });
+        studio.sync_sfx(&state);
+        assert!(studio.scene_sfx.contains("gate-1"));
+        assert!(studio.scene_sfx.contains("partial"));
+        assert_eq!(studio.scene_shot_source, "partial.wav");
+        studio.sync_sfx(&state);
+        assert_eq!(studio.scene_shot_source, "partial.wav");
     }
 
     #[test]

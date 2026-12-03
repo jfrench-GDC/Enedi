@@ -53,16 +53,73 @@ pub fn asset_key(scenario_file: &str, name: &str) -> String {
     format!("{scenario_file}|{name}")
 }
 
+/// Source tree or packaged Resources folder that holds scenarios, rules, and audio.
+pub fn prototype_root() -> PathBuf {
+    if let Ok(path) = std::env::var("DM_PROTOTYPE") {
+        let path = PathBuf::from(path);
+        if path.is_dir() {
+            return path;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for path in [
+            exe.parent().map(|dir| dir.join("prototype")),
+            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("Resources/prototype")),
+            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("prototype")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if path.join("scenarios").is_dir() {
+                return path;
+            }
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype")
+}
+
+/// Writable studio data (settings, archive, campaign db). Defaults beside prototype.
+pub fn data_root() -> PathBuf {
+    if let Ok(path) = std::env::var("DM_DATA") {
+        let path = PathBuf::from(path);
+        let _ = fs::create_dir_all(&path);
+        return path;
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let packaged = PathBuf::from(home).join("Library/Application Support/DungeonMaster");
+        // Only use Application Support when the binary is outside the source tree.
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        if std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| !exe.starts_with(&source))
+            && !std::env::var_os("DM_PROTOTYPE").is_some()
+        {
+            let _ = fs::create_dir_all(&packaged);
+            if packaged.is_dir() {
+                return packaged;
+            }
+        }
+    }
+    let path = prototype_root().join("data");
+    let _ = fs::create_dir_all(&path);
+    path
+}
+
 fn archive_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/archive.json")
+    let path = data_root().join("archive.json");
+    let legacy = prototype_root().join("archive.json");
+    if !path.is_file() && legacy.is_file() {
+        let _ = fs::copy(&legacy, &path);
+    }
+    path
 }
 
 pub fn scenarios_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/scenarios")
+    prototype_root().join("scenarios")
 }
 
 pub fn rulesets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/rulesets")
+    prototype_root().join("rulesets")
 }
 
 pub fn remove_scenario(dir: &Path, file: &str) -> bool {

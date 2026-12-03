@@ -131,7 +131,7 @@ pub fn serve_args(file: &str, port: u16, token: &str, launch: &Launch) -> Vec<St
         "--force".to_string(),
         "--role-scoped".to_string(),
         "--db".to_string(),
-        "data/studio.sqlite".to_string(),
+        crate::hold::data_root().join("studio.sqlite").to_string_lossy().into_owned(),
         "--provider".to_string(),
         launch.provider.clone(),
     ];
@@ -150,11 +150,11 @@ pub fn serve_args(file: &str, port: u16, token: &str, launch: &Launch) -> Vec<St
 }
 
 pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
-    start_in(file, scenario_id, launch, fresh, "data/studio.sqlite", None)
+    start_in(file, scenario_id, launch, fresh, crate::hold::data_root().join("studio.sqlite").to_string_lossy().as_ref(), None)
 }
 
 fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str, seed: Option<u32>) -> Result<Desk, String> {
-    let prototype = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype");
+    let prototype = crate::hold::prototype_root();
     let scenario = prototype.join("scenarios").join(file);
     if !scenario.is_file() {
         return Err(format!("{file} is not in the scenario folder."));

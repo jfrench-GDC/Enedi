@@ -275,7 +275,6 @@ impl Chapter {
 
 // Kept temporarily for model.rs callers while their save paths are in flight.
 // The shared overlay now returns the authoritative chapter order and presence.
-pub(super) fn keep_chapter_view(_saved: &mut Book, _draft: &Book) {}
 
 impl Studio {
     fn open_book_mut(&mut self) -> Option<&mut Book> {
