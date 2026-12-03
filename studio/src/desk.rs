@@ -173,7 +173,7 @@ fn create_portrait(s: &Studio, k: &Kit, pc: &Value) -> El {
     if let Some(pixels) = portrait_art(s, &string(pc, "portrait")) {
         plate = plate.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .pixels_fit(&pixels, SurfaceFit::Fill),
+                .pixels_fit(&pixels, SurfaceFit::Fit),
         );
     } else {
         plate = plate.child(
@@ -1350,8 +1350,23 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
                 quorum_pulse(k, state, q)
             } else if string(system, "family") == "fate" {
                 fate_actions(k, state.get("pc").unwrap_or(&Value::Null), true)
-            } else {
+            } else if string(system, "family") == "gumshoe" {
+                gumshoe_hands(k, state)
+            } else if string(system, "family") == "fourth" {
+                fourth_hands(k, state)
+            } else if state.pointer("/system/rules/hand_slots").is_some()
+                || string(system, "id") == "dicebound"
+                || truth(system, "pool")
+            {
                 hands_block(k, state)
+            } else {
+                shell::prose(
+                    k,
+                    &format!(
+                        "No {} on the sheet yet.",
+                        label_of(system, "hands", "hands")
+                    ),
+                )
             }
         }
         "advance" => {
@@ -3269,7 +3284,29 @@ fn d20_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
             .collect()
     };
     let mut column = stat_rows(k, rows);
-    if pc.get("ac").is_some() {
+    let stats = pc.get("stats");
+    let mut defenses = Vec::new();
+    for (key, label) in [
+        ("AC", "AC"),
+        ("Armor Class", "AC"),
+        ("Fortitude", "Fortitude"),
+        ("Fort", "Fortitude"),
+        ("Reflex", "Reflex"),
+        ("Ref", "Reflex"),
+        ("Will", "Will"),
+    ] {
+        if let Some(value) = stats.and_then(|map| map.get(key)).filter(|value| !value.is_null()) {
+            let label = label.to_string();
+            if defenses.iter().all(|(have, _)| have != &label) {
+                defenses.push((label, value_text(value)));
+            }
+        }
+    }
+    if !defenses.is_empty() {
+        column = column
+            .child(shell::kicker(k, "Defenses"))
+            .child(stat_rows(k, defenses));
+    } else if pc.get("ac").is_some() {
         column = column.child(shell::prose(k, &format!("AC  {}", number(pc, "ac"))));
     }
     let class = string(pc, "class");
@@ -3324,11 +3361,31 @@ fn conditions_block(k: &Kit, state: &Value) -> El {
 }
 
 fn pack_block(k: &Kit, state: &Value) -> El {
+    let system = state.get("system").unwrap_or(&Value::Null);
+    let family = string(system, "family");
+    let (title, empty) = match family.as_str() {
+        "gumshoe" => ("Gear", "Nothing packed for the case."),
+        "fourth" => ("Gear", "Arms, implements, and kit will show here."),
+        "fate" => ("Pack", "No gear yet — aspects do the heavy lifting."),
+        "brp" => ("Kit", "Nothing packed yet."),
+        _ => ("Pack", "Empty. You stepped off with nothing."),
+    };
     let hand = array(state, "hand");
-    if hand.is_empty() {
-        return shell::prose(k, "Empty. You stepped off with nothing.");
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    let stunts = if family == "fate" {
+        array_strings(pc.get("stunts"))
+    } else {
+        Vec::new()
+    };
+    let mut column = col().w_full().gap(8.0).child(shell::kicker(k, title));
+    if !stunts.is_empty() {
+        column = column
+            .child(shell::kicker(k, "Stunts"))
+            .child(lines(k, &stunts));
     }
-    let mut column = col().w_full().gap(8.0);
+    if hand.is_empty() {
+        return column.child(shell::prose(k, empty));
+    }
     for item in hand {
         let id = string(&item, "id");
         let name = string(&item, "name");
@@ -3431,6 +3488,120 @@ fn journal_pages(system: &Value) -> Vec<(String, String)> {
         pages.push(("help".into(), "Help".into()));
     }
     pages
+}
+
+fn gumshoe_hands(k: &Kit, state: &Value) -> El {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    let system = state.get("system").unwrap_or(&Value::Null);
+    let mut column = col()
+        .w_full()
+        .gap(6.0)
+        .child(shell::kicker(k, &label_of(system, "hands", "Pools")));
+    let mut any = false;
+    for (name, value) in pairs(pc.get("investigative").or_else(|| pc.get("skills"))) {
+        any = true;
+        let empty = value.parse::<i32>().unwrap_or(0) <= 0;
+        let label = if empty {
+            name.clone()
+        } else {
+            format!("{name} ({value})")
+        };
+        let phrase = format!("Spend 1 {name} to …");
+        column = column.child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .disabled(empty)
+                .on_press(move |s: &mut Studio| s.desk_prompt(&phrase))
+                .build(k)
+                .help(if empty { "Pool empty" } else { "Investigative spend" })
+                .key(format!("gumshoe-spend-{}", slug(&name))),
+        );
+    }
+    for (name, value) in pairs(pc.get("general").or_else(|| pc.get("pools"))) {
+        any = true;
+        let phrase = format!("Test {name} difficulty …");
+        let track = matches!(name.as_str(), "Health" | "Stability");
+        column = column.child(
+            Button::new(format!("{name} ({value})"))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| s.desk_prompt(&phrase))
+                .build(k)
+                .help(if track {
+                    "General / track"
+                } else {
+                    "General test (0 spend ok)"
+                })
+                .key(format!("gumshoe-test-{}", slug(&name))),
+        );
+    }
+    if !any {
+        column = column.child(shell::prose(
+            k,
+            "No investigative or general pools on the sheet yet.",
+        ));
+    }
+    column.key("gumshoe-hands")
+}
+
+fn fourth_hands(k: &Kit, state: &Value) -> El {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    let system = state.get("system").unwrap_or(&Value::Null);
+    let max_hp = int_of(pc, "max_hp").max(int_of(pc, "hp"));
+    let fallback = if max_hp > 0 { (max_hp / 6).max(1) } else { 6 };
+    let max_surges = pc
+        .get("max_surges")
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+        .unwrap_or(fallback);
+    let surges = pc
+        .get("surges")
+        .and_then(Value::as_i64)
+        .unwrap_or(max_surges)
+        .max(0);
+    let mut column = col()
+        .w_full()
+        .gap(6.0)
+        .child(shell::kicker(k, &label_of(system, "hands", "Surges")))
+        .child(meter(k, "Healing surges", surges, max_surges, "#3d7ec9"));
+    column = column.child(
+        Button::new("Spend healing surge")
+            .variant(ButtonVariant::Outline)
+            .disabled(surges <= 0)
+            .on_press(|s: &mut Studio| {
+                s.desk_prompt("Spend a healing surge to regain hit points.")
+            })
+            .build(k)
+            .help(if surges <= 0 {
+                "No surges left"
+            } else {
+                ""
+            })
+            .key("fourth-surge"),
+    );
+    let mut powers = array_strings(pc.get("powers"));
+    if powers.is_empty() {
+        powers = array_strings(pc.get("traits"));
+    }
+    if powers.is_empty() {
+        column = column.child(prompt_button(
+            k,
+            "Use encounter power …",
+            "Use encounter power …",
+            "fourth-power",
+        ));
+    } else {
+        for (index, name) in powers.into_iter().enumerate() {
+            let phrase = format!("Use encounter power {name}.");
+            column = column.child(
+                Button::new(format!("Use encounter power · {name}"))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Studio| s.desk_prompt(&phrase))
+                    .build(k)
+                    .key(format!("fourth-power-{index}")),
+            );
+        }
+    }
+    column.key("fourth-hands")
 }
 
 fn hands_block(k: &Kit, state: &Value) -> El {
@@ -3640,6 +3811,25 @@ fn gm_sheet(s: &Studio, k: &Kit, state: &Value) -> El {
         return sheet_block(s, k, state);
     }
     let mut column = col().w_full().gap(8.0);
+    let provider = string(state, "provider");
+    let campaign = string(state, "campaign_id");
+    if !provider.is_empty() || !campaign.is_empty() {
+        let mode = if provider.is_empty() {
+            "table".into()
+        } else if provider == "manual" {
+            "Human GM".into()
+        } else {
+            format!("AI · {provider}")
+        };
+        let badge = if campaign.is_empty() {
+            mode
+        } else {
+            format!("{mode} · {campaign}")
+        };
+        column = column
+            .child(shell::kicker(k, "Table"))
+            .child(shell::prose(k, &badge).key("gm-provider"));
+    }
     let roster = array(state, "party");
     for sheet in party {
         let id = string(&sheet, "id");
@@ -3665,9 +3855,28 @@ fn gm_sheet(s: &Studio, k: &Kit, state: &Value) -> El {
     }
     let join = string(state, "join_url");
     if !join.is_empty() {
+        column = column.child(shell::kicker(k, "Guest invite · phones on this Wi‑Fi"));
+        if let Some(qr) = crate::invite_qr::pixels(&join) {
+            column = column.child(
+                el().w(168.0)
+                    .h(168.0)
+                    .radius(2.0)
+                    .fill(shell::color("#ffffff"))
+                    .padding(6.0)
+                    .child(
+                        el().w_full()
+                            .h_full()
+                            .pixels_fit(&qr, SurfaceFit::Fit)
+                            .key("gm-invite-qr"),
+                    ),
+            );
+        }
         column = column
-            .child(shell::kicker(k, "Local guest invite · select and copy"))
-            .child(text(join).font(k.ty.small).w_full().selectable(true).key("gm-invite"));
+            .child(text(join).font(k.ty.small).w_full().selectable(true).key("gm-invite"))
+            .child(shell::prose(
+                k,
+                "Scan the code or open the link on a phone browser. Studio on this computer can paste the same invite in Library.",
+            ));
     }
     column
 }

@@ -51,13 +51,43 @@ impl Drop for Desk {
     }
 }
 
+fn private_host(host: &str) -> bool {
+    if host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let Ok(parts) = host
+        .split('.')
+        .map(|part| part.parse::<u8>())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    matches!(
+        parts.as_slice(),
+        [10, ..]
+            | [172, 16..=31, ..]
+            | [192, 168, ..]
+            | [169, 254, ..]
+            | [127, ..]
+    )
+}
+
 fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
-    let error = || "Paste a local Studio guest invite (http://127.0.0.1:port/join?k=…).".to_string();
-    let (port, token) = invite.trim().strip_prefix("http://127.0.0.1:")
-        .and_then(|invite| invite.split_once("/join?k=")).ok_or_else(error)?;
+    let error = || {
+        "Paste a Studio guest invite from this LAN (http://ip:port/join?k=…).".to_string()
+    };
+    let rest = invite.trim().strip_prefix("http://").ok_or_else(error)?;
+    let (host_port, token) = rest.split_once("/join?k=").ok_or_else(error)?;
+    let (host, port) = host_port.rsplit_once(':').ok_or_else(error)?;
+    if !private_host(host) {
+        return Err(error());
+    }
     let port: u16 = port.parse().ok().filter(|n| *n != 0).ok_or_else(error)?;
-    if token.is_empty() || token.len() > 128 ||
-        !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    if token.is_empty()
+        || token.len() > 128
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
         return Err(error());
     }
@@ -93,7 +123,7 @@ pub fn serve_args(file: &str, port: u16, token: &str, launch: &Launch) -> Vec<St
         "--scenario".to_string(),
         format!("scenarios/{file}"),
         "--host".to_string(),
-        "127.0.0.1".to_string(),
+        "0.0.0.0".to_string(),
         "--port".to_string(),
         port.to_string(),
         "--token".to_string(),
@@ -727,14 +757,24 @@ mod live_tests {
     fn local_invites_accept_only_the_supported_origin_and_token() {
         assert_eq!(parse_local_invite(" http://127.0.0.1:8080/join?k=guest_A-2 ").unwrap(),
             (8080, "guest_A-2"));
+        assert_eq!(parse_local_invite("http://192.168.1.20:9000/join?k=phoneToken").unwrap(),
+            (9000, "phoneToken"));
+        assert_eq!(parse_local_invite("http://10.0.0.8:8000/join?k=a-b_1").unwrap(),
+            (8000, "a-b_1"));
         for invite in [
             "http://example.test:8080/join?k=token",
+            "http://8.8.8.8:8080/join?k=token",
             "http://127.0.0.1:0/join?k=token",
             "http://127.0.0.1:8080/join?k=bad;dm_gm=1",
             "http://127.0.0.1:8080/join?k=good&other=x",
         ] {
             assert!(parse_local_invite(invite).is_err(), "{invite}");
         }
+        let args = serve_args("scene.yaml", 9, "token", &Launch {
+            provider: "scripted".into(), model: String::new(), decider: String::new(),
+            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false,
+        });
+        assert_eq!(args.iter().position(|arg| arg == "--host").and_then(|i| args.get(i + 1)).map(String::as_str), Some("0.0.0.0"));
     }
 
     #[test]

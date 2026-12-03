@@ -78,7 +78,7 @@ fn join_table(s: &Studio, k: &Kit) -> El {
     }
     panel
         .child(shell::stack_title(k, "Join an existing table"))
-        .child(shell::prose(k, "Paste a guest invite from a Studio host on this computer."))
+        .child(shell::prose(k, "Paste a guest invite from a Studio host on this computer or the same Wi‑Fi."))
         .child(TextInput::new(&s.desk_invite).label("Guest invite").width(None)
             .on_edit(|s: &mut Studio| &mut s.desk_invite).on_change(|_: &mut Studio, _| {}).build(k))
         .child(Button::new("Join table").variant(ButtonVariant::Outline)

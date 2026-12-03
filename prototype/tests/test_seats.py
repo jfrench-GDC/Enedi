@@ -171,6 +171,13 @@ class TestSeatHTTP(SeatHTTPCase):
             "https://table.example/join?k=seat-token",
         )
 
+    def test_join_url_prefers_lan_without_public_url(self) -> None:
+        self.app.public_url = None
+        from unittest import mock
+        with mock.patch("dmcore.serve.lan_ips", return_value=["192.168.4.20"]):
+            url = self.app.join_url(f"127.0.0.1:{self.port}")
+        self.assertEqual(url, f"http://192.168.4.20:{self.port}/join?k={TOKEN}")
+
     def test_claim_fills_and_isolates(self) -> None:
         a = self._opener()
         b = self._opener()

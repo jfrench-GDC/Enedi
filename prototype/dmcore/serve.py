@@ -552,8 +552,7 @@ class App:
             return f"{self.public_url}/join?k={token}"
         bases = _join_bases(host_header)
         # Prefer a LAN IP when available so phones on Wi-Fi can open the QR.
-        base = (bases[0] if self.guest_token else
-                next((b for b in bases if "127.0.0.1" not in b), bases[0]))
+        base = next((b for b in bases if "127.0.0.1" not in b), bases[0])
         return f"{base}/join?k={token}"
 
     def _party_pcs(self) -> list:
@@ -3619,8 +3618,10 @@ def main(argv: list[str] | None = None) -> int:
                         "(e.g. https://table.example.com)")
     p.add_argument("--force", action="store_true", help="run despite scenario warnings")
     args = p.parse_args(argv)
-    if (args.manual or args.role_scoped) and (args.host != "127.0.0.1" or args.public_url):
-        p.error("This mode requires a private host (--host 127.0.0.1).")
+    if args.public_url and args.host == "127.0.0.1":
+        p.error("--public-url needs a reachable bind address (try --host 0.0.0.0).")
+    if args.host not in ("127.0.0.1", "0.0.0.0", "::", "::1"):
+        p.error("Use --host 127.0.0.1 for this PC only, or 0.0.0.0 for LAN phones.")
 
     if args.db != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(args.db)), exist_ok=True)

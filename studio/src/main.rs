@@ -18,6 +18,7 @@ mod icons;
 mod library;
 mod model;
 mod pages;
+mod invite_qr;
 mod pictures;
 mod play;
 mod rules;
@@ -518,6 +519,38 @@ mod tests {
             click(&mut rt, &format!("move-{family}-{index}"));
             assert!(rt.state.desk_line.text.contains(phrase));
         }
+    }
+
+    #[test]
+    fn gumshoe_and_fourth_hands_use_family_controls() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "pc":{"investigative":{"Research":2},"general":{"Athletics":5,"Health":7}},
+            "system":{"id":"gumshoe","family":"gumshoe","hands":true,"labels":{"hands":"Pools"},
+                "layout":{"player":{"hands":["hands"],"pack":["pack"]}}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "rail-hands");
+        assert!(rt.find("gumshoe-hands").is_some());
+        assert!(rt.find("gumshoe-spend-research").is_some());
+        click(&mut rt, "gumshoe-spend-research");
+        assert!(rt.state.desk_line.text.contains("Spend 1 Research"));
+        rt.state.table_state = Some(serde_json::json!({
+            "pc":{"surges":2,"max_surges":4,"powers":["Tide of Iron"],
+                "stats":{"AC":18,"Fort":14,"Ref":12,"Will":13}},
+            "system":{"id":"fourth","family":"fourth","sheet":"d20","hands":true,
+                "layout":{"player":{"hands":["hands"],"hero":["sheet"]}}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "rail-hands");
+        assert!(rt.find("fourth-hands").is_some());
+        assert!(rt.find("fourth-surge").is_some());
+        assert!(rt.find("fourth-power-0").is_some());
+        click(&mut rt, "rail-you");
+        assert!(rt.find("table-panel").is_some());
     }
 
     #[test]
