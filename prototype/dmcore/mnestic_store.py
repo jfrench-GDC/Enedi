@@ -307,6 +307,35 @@ class MnesticMirror:
         except Exception:
             return set()
 
+    def frame_warrant_ids(self, campaign_id: str) -> set[str]:
+        """Warrant ids on the Frame (``on_frame`` from ``__quorum__`` only)."""
+        if not self.ok:
+            return set()
+        try:
+            out = self._run(
+                """?[id] := *dm_edge{campaign: $cid, src: "__quorum__", dst: id, relation: "on_frame"},
+                           *dm_entity{campaign: $cid, id, kind: "warrant"}""",
+                {"cid": campaign_id},
+            )
+            return {str(r[0]) for r in (out.get("rows") or []) if r}
+        except Exception:
+            return set()
+
+    def protocol_event_entity_ids(self, campaign_id: str, last_n: int = 10) -> list[str]:
+        """Recent projected play-event entity ids (``qev:…``), newest last."""
+        if not self.ok:
+            return []
+        try:
+            out = self._run(
+                """?[id] := *dm_entity{campaign: $cid, id, kind: "event"}""",
+                {"cid": campaign_id},
+            )
+            ids = [str(r[0]) for r in (out.get("rows") or []) if r]
+        except Exception:
+            return []
+        n = max(0, int(last_n))
+        return ids[-n:] if n else []
+
     def event_ids(self, campaign_id: str, type: str | None = None) -> set[str]:
         """Mirrored ``dm_event`` ids, optionally filtered by engine event type."""
         if not self.ok:

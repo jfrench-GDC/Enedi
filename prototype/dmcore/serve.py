@@ -50,7 +50,14 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import environment, kernels
 from .audio import content_type, list_loops, resolve_loop, store_loop
-from .author import RevisionConflict, check_document, document_revision, read_document, save_document
+from .author import (
+    RevisionConflict,
+    apply_scenario_ops,
+    check_document,
+    document_revision,
+    read_document,
+    save_document,
+)
 from .dice import Roller, attribute_points, validate_character_dice
 from .engine import (Engine, EngineError, affordability_gaps, validate_vitals,
                      VITALS_PER_LEVEL, vitals_budget)
@@ -3219,7 +3226,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         })
                         return
                     _GM_MUTATIONS = (
-                        "/api/scenario", "/api/launch", "/api/reset",
+                        "/api/scenario", "/api/scenario/assist",
+                        "/api/launch", "/api/reset",
                         "/api/ruleset", "/api/ruleset/delete",
                         "/api/ruleset/check", "/api/ruleset/preview",
                     )
@@ -3283,6 +3291,45 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             app.session.gm.scenario = app.scenario
                             app.session.gm.system = system_for(app.scenario)
                         self._json(200, saved)
+                        return
+                    if path == "/api/scenario/assist":
+                        # Propose → validate → optional commit; same check/save as Save.
+                        ops = body.get("ops")
+                        commit = bool(body.get("commit"))
+                        try:
+                            current = read_document(app.scenario_path)
+                            revision = document_revision(app.scenario_path, current)
+                            if body.get("revision") is not None and body.get("revision") != revision:
+                                self._json(409, {
+                                    "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+                                })
+                                return
+                            result = apply_scenario_ops(
+                                ops,
+                                path=app.scenario_path,
+                                commit=commit,
+                                expected_revision=revision if commit else None,
+                            )
+                        except RevisionConflict as e:
+                            self._json(409, {"error": str(e)})
+                            return
+                        except (OSError, ValueError, RuntimeError) as e:
+                            self._json(400, {"error": str(e)})
+                            return
+                        if commit and result.get("ok"):
+                            app.scenario = load_scenario(app.scenario_path)
+                            result["revision"] = document_revision(
+                                app.scenario_path, app.scenario.raw)
+                            app.scenario_revision = result["revision"]
+                            app.session.scenario = app.scenario
+                            if app.session.gm is not None:
+                                from .gm import system_for
+                                app.session.gm.scenario = app.scenario
+                                app.session.gm.system = system_for(app.scenario)
+                        if commit and not result.get("ok"):
+                            self._json(400, result)
+                            return
+                        self._json(200, result)
                         return
                     if path == "/api/turn":
                         text = str(body.get("text") or "").strip()

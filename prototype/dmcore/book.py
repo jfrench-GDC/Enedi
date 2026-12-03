@@ -1286,6 +1286,21 @@ def _count(value, low: int, high: int, default: int) -> int:
         return default
 
 
+def _clean_play(item: dict) -> dict:
+    """One card play: prose effect, or a structured ``{kind: …}`` verb."""
+    play = {"name": _line(item.get("name"), 60), "cost": _line(item.get("cost"), 60)}
+    icon = _line(item.get("icon"), 32) if item.get("icon") is not None else ""
+    if icon:
+        play["icon"] = icon
+    effect = item.get("effect")
+    if isinstance(effect, dict) and effect.get("kind") is not None:
+        kind = _line(effect.get("kind"), 32)
+        play["effect"] = {"kind": kind} if kind else {"kind": ""}
+    else:
+        play["effect"] = _prose(effect, 300)
+    return play
+
+
 def _clean_omen_row(item: dict) -> dict:
     """Keep the fields the engine reads, and drop a cost that is not a spend."""
     kept = {
@@ -1340,13 +1355,31 @@ def _clean(raw: dict) -> dict | None:
         entry["size"] = _count(raw.get("size"), 0, 40, 0)
     elif kind == "clock":
         entry["size"] = _count(raw.get("size"), 2, 24, 4)
+        verb = raw.get("do")
+        if isinstance(verb, str) and verb.strip():
+            entry["do"] = verb.strip()[:32]
     elif kind == "card":
         entry["type"] = _line(raw.get("type"), 24)
+        icons = raw.get("icons")
+        if isinstance(icons, list):
+            kept = [_line(icon, 32) for icon in icons if _line(icon, 32)]
+            if kept:
+                entry["icons"] = kept[:12]
+        elif isinstance(icons, dict):
+            kept = {}
+            for key, value in icons.items():
+                name = _line(key, 32)
+                try:
+                    amount = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if name and amount > 0:
+                    kept[name] = amount
+            if kept:
+                entry["icons"] = kept
         plays = raw.get("plays") if isinstance(raw.get("plays"), list) else []
         entry["plays"] = [
-            {"name": _line(item.get("name"), 60), "cost": _line(item.get("cost"), 60),
-             "effect": _prose(item.get("effect"), 300)}
-            for item in plays if isinstance(item, dict)
+            _clean_play(item) for item in plays if isinstance(item, dict)
         ][:12]
         entry["cure"] = _prose(raw.get("cure"), 200)
     elif kind == "table":

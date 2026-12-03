@@ -34,6 +34,17 @@ EDITABLE = (
     "journal",
 )
 
+# Row collections AI assist may upsert / patch / remove (design-ai-authoring §3.1).
+ASSIST_COLLECTIONS = frozenset({
+    "locations", "items", "npcs", "facts", "objectives", "encounters",
+})
+
+# Scalar (and journal) paths AI assist may ``set``; collections use row ops instead.
+ASSIST_SET_PATHS = frozenset({
+    "title", "description", "setup", "voice", "starting_location",
+    "ending_location", "journal", "ruleset",
+})
+
 
 def read_document(path: str) -> dict:
     """The scenario file as a plain document."""
@@ -227,6 +238,161 @@ def check_document(doc: dict) -> dict[str, Any]:
     hard, warn = _split(scenario.validate())
     warn.extend(design_notes(doc))
     return {"ok": not hard, "issues": hard, "warnings": warn}
+
+
+def _copy_rows(rows: Any) -> list:
+    if not isinstance(rows, list):
+        return []
+    return [dict(row) if isinstance(row, dict) else row for row in rows]
+
+
+def _find_row(rows: list, rid: str) -> int:
+    for i, row in enumerate(rows):
+        if isinstance(row, dict) and row.get("id") == rid:
+            return i
+    return -1
+
+
+def _materialize_ops(current: dict, ops: list) -> tuple[dict, dict, list[str]]:
+    """Apply assist ops onto ``current``; return (merged, posted, op_issues).
+
+    ``posted`` is the partial editor payload (changed EDITABLE keys only) so
+    ``save_document`` can reuse the same merge path the Save button uses.
+    """
+    if not isinstance(ops, list):
+        return dict(current), {}, ["ops must be a list"]
+    posted: dict[str, Any] = {}
+    collections: dict[str, list] = {}
+    issues: list[str] = []
+
+    def collection(name: str) -> list:
+        if name not in collections:
+            if name in posted and isinstance(posted[name], list):
+                base = posted[name]
+            else:
+                base = current.get(name)
+            collections[name] = _copy_rows(base)
+            posted[name] = collections[name]
+        return collections[name]
+
+    for i, op in enumerate(ops):
+        label = f"op {i}"
+        if not isinstance(op, dict):
+            issues.append(f"{label}: must be a mapping")
+            continue
+        kind = str(op.get("op") or "").strip().lower()
+        if kind == "set":
+            path = str(op.get("path") or "").strip()
+            if path not in ASSIST_SET_PATHS:
+                issues.append(
+                    f"{label}: set path {path!r} is not allowed "
+                    f"(use upsert/patch/remove for collections)"
+                )
+                continue
+            if "value" not in op:
+                issues.append(f"{label}: set requires value")
+                continue
+            posted[path] = op.get("value")
+        elif kind in ("upsert", "patch", "remove"):
+            name = str(op.get("collection") or "").strip()
+            if name not in ASSIST_COLLECTIONS:
+                issues.append(f"{label}: collection {name!r} is not allowed")
+                continue
+            rid = op.get("id")
+            if not rid or not isinstance(rid, str):
+                issues.append(f"{label}: {kind} requires a string id")
+                continue
+            rows = collection(name)
+            idx = _find_row(rows, rid)
+            if kind == "remove":
+                if idx >= 0:
+                    rows.pop(idx)
+                continue
+            if kind == "upsert":
+                value = op.get("value")
+                if not isinstance(value, dict):
+                    issues.append(f"{label}: upsert requires a mapping value")
+                    continue
+                row = dict(value)
+                row["id"] = rid
+                if idx >= 0:
+                    rows[idx] = row
+                else:
+                    rows.append(row)
+            else:  # patch
+                fields = op.get("fields")
+                if not isinstance(fields, dict):
+                    issues.append(f"{label}: patch requires a mapping fields")
+                    continue
+                if idx < 0:
+                    issues.append(f"{label}: no {name} row with id {rid!r}")
+                    continue
+                row = dict(rows[idx])
+                row.update(fields)
+                row["id"] = rid
+                rows[idx] = row
+        else:
+            issues.append(f"{label}: unknown op {kind!r}")
+
+    merged = _merge(current, posted)
+    return merged, posted, issues
+
+
+def apply_scenario_ops(
+    ops: list,
+    *,
+    document: dict | None = None,
+    path: str | None = None,
+    commit: bool = False,
+    expected_revision: str | None = None,
+) -> dict[str, Any]:
+    """Propose scenario patches: materialize → ``check_document`` → optional save.
+
+    Never writes when ops are malformed or ``check_document`` reports hard issues.
+    Layout keys are stripped the same way as a normal editor save.
+    """
+    if document is None:
+        if not path:
+            return {
+                "ok": False,
+                "issues": ["apply_scenario_ops needs a document or path"],
+                "warnings": [],
+                "document": {},
+            }
+        current = read_document(path)
+    else:
+        if not isinstance(document, dict):
+            return {
+                "ok": False,
+                "issues": ["document must be a mapping"],
+                "warnings": [],
+                "document": {},
+            }
+        current = dict(document)
+
+    merged, posted, op_issues = _materialize_ops(current, ops)
+    if op_issues:
+        return {
+            "ok": False,
+            "issues": op_issues,
+            "warnings": [],
+            "document": merged,
+        }
+
+    if commit:
+        if not path:
+            return {
+                "ok": False,
+                "issues": ["commit requires a scenario path"],
+                "warnings": [],
+                "document": merged,
+            }
+        # save_document re-merges from disk and refuses hard issues without writing.
+        return save_document(path, posted, expected_revision=expected_revision)
+
+    checked = check_document(merged)
+    checked["document"] = merged
+    return checked
 
 
 def _merge(current: dict, posted: dict) -> dict:

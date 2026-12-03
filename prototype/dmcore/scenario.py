@@ -17,6 +17,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
+from .verbs import CLOCK_VERBS as PUBLISHED_CLOCK_VERBS
+
 if TYPE_CHECKING:
     from .state import Campaign
 
@@ -295,9 +297,9 @@ class Scenario:
             issues.append("warning: no objectives defined")
         return issues
 
-    # Clock verbs the engine can run. cast_off / close_in stay dock-shaped;
-    # draw / wake / note are the general linger beats other places use.
-    CLOCK_VERBS = frozenset({"cast_off", "close_in", "draw", "wake", "note"})
+    # Clock verbs the engine can run (dmcore.verbs.CLOCK_VERBS).
+    # cast_off / close_in stay dock-shaped; draw / wake / note are general linger beats.
+    CLOCK_VERBS = PUBLISHED_CLOCK_VERBS
 
     def _validate_clocks(self) -> list[str]:
         """Flag unknown clock verbs, missing note text, and bad draws targets."""

@@ -440,11 +440,260 @@ def evidence(campaign, knower: str, mirror=None) -> set[str]:
     return reached
 
 
+# Default bound for last-N protocol/play events in evidence packs (P1).
+PROTOCOL_LAST_N = 10
+
+
+def _on_frame_warrant_ids(campaign) -> set[str]:
+    """Warrant entity ids currently on the Frame (``on_frame`` from ``__quorum__``)."""
+    out: set[str] = set()
+    for e in campaign.edges:
+        if e.relation != "on_frame" or e.src != "__quorum__":
+            continue
+        ent = campaign.entities.get(e.dst)
+        if ent is not None and ent.kind == "warrant":
+            out.add(e.dst)
+    return out
+
+
+def _protocol_pack_python(campaign, knower: str, *, last_n: int) -> dict:
+    """Build Frame/Ledger/seal/challenge slice + last-N events from the graph + SoT."""
+    ids: list[str] = []
+    lines: list[str] = []
+    frame_rows: list[dict] = []
+    ledger_rows: list[dict] = []
+    seal_rows: list[dict] = []
+    challenge_rows: list[dict] = []
+    event_rows: list[dict] = []
+
+    meta = campaign.entities.get("__quorum__")
+    state = meta.data if meta is not None and meta.kind == "meta" and isinstance(meta.data, dict) else None
+    frame_ids = _on_frame_warrant_ids(campaign) if state is not None else set()
+
+    # --- Frame warrants (on_frame only; never invent off-Frame warrants) ---
+    cite_ledger_ids: set[str] = set()
+    if frame_ids:
+        lines.append("Quorum Frame (current warrants only):")
+        for wid in sorted(frame_ids):
+            ent = campaign.entities.get(wid)
+            if ent is None or ent.kind != "warrant":
+                continue
+            text = str(ent.data.get("text") or "").strip()
+            cites = [str(c).strip() for c in (ent.data.get("cites") or []) if str(c).strip()]
+            for c in cites:
+                cite_ledger_ids.add(f"qledger:{c}" if not str(c).startswith("qledger:") else str(c))
+            gap = bool(ent.data.get("gap"))
+            cite_bit = f" cites=[{', '.join(cites)}]" if cites else (" gap" if gap else "")
+            lines.append(f"  - {wid}: {text}{cite_bit}")
+            ids.append(wid)
+            frame_rows.append({
+                "id": wid,
+                "warrant_id": str(ent.data.get("warrant_id") or ""),
+                "text": text,
+                "cites": cites,
+                "gap": gap,
+                "author": str(ent.data.get("author") or ""),
+            })
+
+    # --- Cite closure: Ledger facts cited by Frame warrants ---
+    for lid in sorted(cite_ledger_ids):
+        ent = campaign.entities.get(lid)
+        raw_id = lid.split(":", 1)[-1]
+        text = ""
+        ledger_id = raw_id
+        if ent is not None and ent.kind == "ledger_fact":
+            text = str(ent.data.get("text") or "").strip()
+            ledger_id = str(ent.data.get("ledger_id") or raw_id)
+        elif state:
+            for fact in state.get("ledger") or []:
+                if isinstance(fact, dict) and str(fact.get("id")) == raw_id:
+                    text = str(fact.get("text") or "").strip()
+                    break
+        if not text:
+            continue
+        if not ledger_rows:
+            lines.append("Cite closure (Ledger facts cited by Frame):")
+        lines.append(f"  - {lid}: {text}")
+        ids.append(lid)
+        ledger_rows.append({"id": lid, "ledger_id": ledger_id, "text": text})
+
+    # --- Seals → digest ---
+    digest_ids = {
+        e.id for e in campaign.entities.values() if e.kind == "frame_digest"
+    }
+    sealed_edges = [e for e in campaign.edges if e.relation == "sealed"]
+    if sealed_edges or (state and state.get("seals")):
+        lines.append("Seals:")
+        seen_seal: set[tuple[str, str]] = set()
+        for e in sealed_edges:
+            key = (e.src, e.dst)
+            if key in seen_seal:
+                continue
+            seen_seal.add(key)
+            dig = e.dst
+            ent = campaign.entities.get(dig)
+            digest = str((ent.data if ent else {}).get("digest") or dig)
+            lines.append(f"  - {e.src} sealed → {digest}")
+            ids.append(dig)
+            seal_rows.append({"actor": e.src, "digest_id": dig, "digest": digest})
+        if not sealed_edges and state:
+            for actor, dig in (state.get("seals") or {}).items():
+                dig = str(dig or "").strip()
+                if not actor or not dig:
+                    continue
+                lines.append(f"  - {actor} sealed → {dig}")
+                seal_rows.append({"actor": str(actor), "digest_id": f"qdigest:{dig}", "digest": dig})
+                ids.append(f"qdigest:{dig}")
+
+    # --- Open challenges (SoT; not invented) ---
+    if state:
+        for ch in state.get("challenges") or []:
+            if not isinstance(ch, dict):
+                continue
+            wid = str(ch.get("warrant") or "").strip()
+            if not wid:
+                continue
+            # Only surface challenges against current Frame warrants.
+            nid = f"qwarrant:{wid}"
+            if nid not in frame_ids and wid not in frame_ids:
+                continue
+            row = {
+                "warrant": wid,
+                "by": str(ch.get("by") or ""),
+                "author": str(ch.get("author") or ""),
+                "due_pulse": int(ch.get("due_pulse") or 0),
+            }
+            challenge_rows.append(row)
+        if challenge_rows:
+            lines.append("Open challenges:")
+            for row in challenge_rows:
+                due = f" due_pulse={row['due_pulse']}" if row["due_pulse"] else ""
+                lines.append(
+                    f"  - warrant {row['warrant']} by {row['by'] or '?'}{due}"
+                )
+
+    # --- Last-N play/protocol events linked to reached / Frame / pulse ---
+    reached = evidence(campaign, knower, mirror=None)
+    protocol_reach = set(reached) | set(frame_ids) | set(cite_ledger_ids) | set(digest_ids)
+    pulse = int((state or {}).get("pulse") or 0)
+    if pulse:
+        protocol_reach.add(f"qpulse:{pulse}")
+
+    event_ents = [
+        e for e in campaign.entities.values()
+        if e.kind == "event" and str(e.data.get("type") or "") in _PLAY_EVENT_TYPES
+    ]
+    # Preserve event_log order (append-only); map id → entity.
+    by_eid = {str(e.data.get("event_id") or ""): e for e in event_ents}
+    ordered: list = []
+    for ev in list(getattr(campaign, "event_log", None) or []):
+        eid = str(getattr(ev, "id", "") or "")
+        ent = by_eid.get(eid)
+        if ent is not None:
+            ordered.append(ent)
+    # Any projected events missing from log order (shouldn't happen) go last.
+    seen_ev = {e.id for e in ordered}
+    for e in event_ents:
+        if e.id not in seen_ev:
+            ordered.append(e)
+
+    def _event_linked(ent) -> bool:
+        # Actor is knower, current pulse, or targets a reached / Frame node.
+        if str(ent.data.get("actor") or "") == knower:
+            return True
+        if pulse and int(ent.data.get("pulse") or 0) == pulse:
+            return True
+        targets = [e.dst for e in campaign.edges if e.src == ent.id and e.relation == "targets"]
+        if not targets:
+            return True  # table protocol moves without targets still count
+        return any(t in protocol_reach for t in targets)
+
+    linked = [e for e in ordered if _event_linked(e)]
+    n = max(0, int(last_n))
+    recent = linked[-n:] if n else []
+    if recent:
+        lines.append(f"Recent protocol events (last {len(recent)}):")
+        for ent in recent:
+            move = str(ent.data.get("move") or "").strip()
+            actor = str(ent.data.get("actor") or "").strip()
+            targets = [e.dst for e in campaign.edges if e.src == ent.id and e.relation == "targets"]
+            tgt = f" → {', '.join(targets)}" if targets else ""
+            label = move or str(ent.data.get("type") or "event")
+            who = f" by {actor}" if actor else ""
+            lines.append(f"  - {label}{who}{tgt}")
+            ids.append(ent.id)
+            event_rows.append({
+                "id": ent.id,
+                "event_id": str(ent.data.get("event_id") or ""),
+                "move": move,
+                "actor": actor,
+                "targets": targets,
+                "pulse": ent.data.get("pulse"),
+            })
+
+    return {
+        "ids": ids,
+        "lines": lines,
+        "frame": frame_rows,
+        "ledger_cites": ledger_rows,
+        "seals": seal_rows,
+        "challenges": challenge_rows,
+        "events": event_rows,
+    }
+
+
+def protocol_pack(campaign, knower: str = "pc", *,
+                  last_n: int = PROTOCOL_LAST_N, mirror=None) -> dict:
+    """Bounded Quorum Frame/Ledger/seal slice + last-N protocol/play events.
+
+    Python walk is primary (and the soft fallback when Mnestic is missing).
+    When ``mirror`` is live it may supply Frame ``on_frame`` id sets; those are
+    intersected so the pack never treats off-Frame warrants as Frame.
+
+    Returns a dict: ``ids``, ``lines``, ``frame``, ``ledger_cites``, ``seals``,
+    ``challenges``, ``events``. Empty lists when Quorum/play projection is absent.
+    """
+    pack = _protocol_pack_python(campaign, knower, last_n=last_n)
+    if mirror is None or not getattr(mirror, "ok", False):
+        return pack
+    try:
+        mz_frame = set(mirror.frame_warrant_ids(campaign.id) or [])
+    except Exception:
+        return pack
+    if not mz_frame:
+        return pack
+    kept = [w for w in pack["frame"] if w["id"] in mz_frame]
+    if len(kept) == len(pack["frame"]):
+        return pack
+    dropped = {w["id"] for w in pack["frame"]} - {w["id"] for w in kept}
+    pack["frame"] = kept
+    pack["ids"] = [i for i in pack["ids"] if i not in dropped]
+    # Drop Frame section lines for removed warrants; keep other sections.
+    rebuilt: list[str] = []
+    in_frame = False
+    for line in pack["lines"]:
+        if line.startswith("Quorum Frame"):
+            in_frame = True
+            if kept:
+                rebuilt.append(line)
+            continue
+        if in_frame:
+            if line.startswith("  - "):
+                if any(line.startswith(f"  - {w['id']}:") for w in kept):
+                    rebuilt.append(line)
+                continue
+            in_frame = False
+        rebuilt.append(line)
+    pack["lines"] = rebuilt
+    return pack
+
+
 def describe(campaign, knower: str = "pc", mirror=None) -> list[str]:
     """Lines for a prompt: the pack, and a count of what the walk did not reach.
 
     Unreached nodes contribute no name and no id. When a Mnestic mirror is
     present, evidence and NPC speech ceilings come from Datalog queries.
+    Quorum Frame/Ledger/seal + last-N protocol events append when projected (P1).
     """
     reached = evidence(campaign, knower, mirror=mirror)
     lines = ["Evidence (name only what this walk reaches):"]
@@ -552,6 +801,10 @@ def describe(campaign, knower: str = "pc", mirror=None) -> list[str]:
             )
             for text in pack:
                 lines.append(f"  - {text}")
+    # P1: Quorum Frame/Ledger/seal slice + last-N protocol events.
+    proto = protocol_pack(campaign, knower, mirror=mirror)
+    if proto.get("lines"):
+        lines.extend(proto["lines"])
     return lines
 
 

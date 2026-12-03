@@ -1,14 +1,14 @@
-"""P0 graph spine: Quorum Frame/Ledger/events projection + utterance stubs."""
+"""P0/P1 graph spine: Quorum projection, utterance stubs, protocol packs."""
 from __future__ import annotations
 
 import os
 import unittest
 
 from dmcore.engine import Engine
-from dmcore.graph import ground_utterance, sync_quorum
+from dmcore.graph import describe, ground_utterance, protocol_pack, sync_quorum
 from dmcore.mnestic_store import mnestic_available
 from dmcore.scenario import load_scenario
-from dmcore.state import StateStore, new_id, now
+from dmcore.state import Entity, StateStore, new_id, now
 from tests._util import FakeRoller
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -167,6 +167,123 @@ class TestQuorumMnesticMirror(unittest.TestCase):
         eng.quorum_move("pc", "propose", text="Mirrored after talk", cites=["seed-carrier"])
         self.assertTrue(store.mirror.event_ids(camp.id, type="quorum_move"))
         self.assertTrue(store.mirror.play_event_entity_ids(camp.id))
+
+
+class TestProtocolPack(unittest.TestCase):
+    """P1: Frame/Ledger/seal slice + last-N quorum_move events; omit non-Frame."""
+
+    def _engine(self, cid: str):
+        scenario = load_scenario(FIXTURE)
+        store = StateStore(":memory:")
+        camp = scenario.build_campaign(cid)
+        eng = Engine(camp, store=store, roller=FakeRoller([6]), persist=True)
+        return eng, camp, store
+
+    def test_propose_cite_seal_pack_has_frame_ledger_seal_and_events(self):
+        eng, camp, _store = self._engine("q-pack")
+        eng.quorum_move(
+            "pc", "propose",
+            text="Carrier handshake holds",
+            cites=["seed-carrier"],
+            id="w-carrier",
+        )
+        eng.quorum_move("pc", "cite", warrant="w-carrier", cites=["seed-carrier"])
+        eng.quorum_move("pc", "seal")
+
+        pack = protocol_pack(camp, "pc", mirror=None)
+        frame_ids = {w["id"] for w in pack["frame"]}
+        self.assertIn("qwarrant:w-carrier", frame_ids)
+        self.assertTrue(
+            any(r["id"] == "qledger:seed-carrier" for r in pack["ledger_cites"]),
+            pack["ledger_cites"],
+        )
+        self.assertTrue(pack["seals"], pack["seals"])
+        self.assertTrue(any(s["actor"] == "pc" for s in pack["seals"]))
+        moves = {e["move"] for e in pack["events"]}
+        self.assertIn("propose", moves)
+        self.assertIn("seal", moves)
+        blob = "\n".join(pack["lines"])
+        self.assertIn("Quorum Frame", blob)
+        self.assertIn("Cite closure", blob)
+        self.assertIn("Seals:", blob)
+        self.assertIn("Recent protocol events", blob)
+        # describe() wires the pack into the GM evidence path.
+        desc = "\n".join(describe(camp, "pc", mirror=None))
+        self.assertIn("Quorum Frame", desc)
+        self.assertIn("qwarrant:w-carrier", desc)
+
+    def test_pack_omits_non_frame_warrants(self):
+        eng, camp, _store = self._engine("q-pack-omit")
+        eng.quorum_move(
+            "pc", "propose",
+            text="On the Frame",
+            cites=["seed-carrier"],
+            id="w-live",
+        )
+        # Phantom warrant entity with no on_frame edge — must not appear as Frame.
+        camp.entities["qwarrant:phantom"] = Entity(
+            id="qwarrant:phantom",
+            kind="warrant",
+            name="Off-frame phantom",
+            data={
+                "warrant_id": "phantom",
+                "text": "SECRET OFF FRAME CLAIM",
+                "cites": ["seed-carrier"],
+                "gap": False,
+                "author": "pc",
+            },
+        )
+        pack = protocol_pack(camp, "pc", mirror=None)
+        frame_ids = {w["id"] for w in pack["frame"]}
+        self.assertIn("qwarrant:w-live", frame_ids)
+        self.assertNotIn("qwarrant:phantom", frame_ids)
+        blob = "\n".join(pack["lines"])
+        self.assertNotIn("SECRET OFF FRAME CLAIM", blob)
+        self.assertNotIn("qwarrant:phantom", blob)
+
+        # Strike removes a Frame warrant; pack must drop it.
+        eng.quorum_move("pc", "revise", warrant="w-live", strike=True)
+        pack2 = protocol_pack(camp, "pc", mirror=None)
+        self.assertFalse(any(w["id"] == "qwarrant:w-live" for w in pack2["frame"]))
+        self.assertNotIn("On the Frame", "\n".join(pack2["lines"]))
+
+    def test_pack_python_fallback_without_mirror(self):
+        eng, camp, _store = self._engine("q-pack-fallback")
+        eng.quorum_move("pc", "propose", text="Fallback warrant", cites=["seed-carrier"])
+        pack = protocol_pack(camp, "pc", mirror=None)
+        self.assertTrue(pack["frame"])
+        self.assertTrue(pack["events"])
+
+
+@unittest.skipUnless(mnestic_available(), "mnestic not installed")
+class TestProtocolPackMnestic(unittest.TestCase):
+    def test_mirror_frame_warrant_ids_and_pack_intersect(self):
+        scenario = load_scenario(FIXTURE)
+        store = StateStore(":memory:")
+        camp = scenario.build_campaign("q-pack-mz")
+        eng = Engine(camp, store=store, roller=FakeRoller([6]), persist=True)
+        eng.quorum_move(
+            "pc", "propose",
+            text="Mirrored Frame claim",
+            cites=["seed-carrier"],
+            id="w-mz",
+        )
+        eng.quorum_move("pc", "seal")
+        self.assertTrue(store.mirror.ok)
+        frame = store.mirror.frame_warrant_ids(camp.id)
+        self.assertIn("qwarrant:w-mz", frame)
+        # Off-frame phantom must not appear in mirror Frame ids.
+        camp.entities["qwarrant:ghost"] = Entity(
+            id="qwarrant:ghost", kind="warrant", name="ghost",
+            data={"warrant_id": "ghost", "text": "GHOST", "cites": [], "gap": True},
+        )
+        store.save(camp)
+        frame2 = store.mirror.frame_warrant_ids(camp.id)
+        self.assertNotIn("qwarrant:ghost", frame2)
+        pack = protocol_pack(camp, "pc", mirror=store.mirror)
+        self.assertTrue(any(w["id"] == "qwarrant:w-mz" for w in pack["frame"]))
+        self.assertFalse(any(w["id"] == "qwarrant:ghost" for w in pack["frame"]))
+        self.assertTrue(store.mirror.protocol_event_entity_ids(camp.id))
 
 
 if __name__ == "__main__":

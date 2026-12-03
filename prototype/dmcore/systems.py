@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import book as books
 from . import kernels
+from . import verbs
 from .rulings import catalog_for, merge_rules
 
 # Every profile has the same keys, so the client can read them without guessing.
@@ -804,6 +805,7 @@ def rulesets_payload() -> dict:
         "shapes": books.SHAPES,
         "lands_on": books.LANDS_ON,
         "kernel_catalog": kernels.vocabulary(),
+        "verbs": verbs.published(),
         "component_catalog": component_catalog(),
         "layout_zones": layout_zones(),
     }
@@ -998,11 +1000,14 @@ def _save_profile(posted: dict) -> dict:
         order = saved.get("chapter_order") if same_book else None
     composed = books.compose(family, sheet, engine or protocol, written)
     out["book"] = books.to_store(composed)
+    # Refuse unknown card effect kinds / icons / clock verbs before the write.
+    verbs.check_book(out["book"])
     if isinstance(order, list):
         out["chapter_order"] = _chapter_order(composed, order)
     if spec is not None:
         out["kernels"] = spec
     posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
+    # engine:true only for ids in PROFILES; kernels overlays are declarative, not builtin.
     runtime_status = ("builtin" if engine else "declarative" if "kernels" in out else "book_only")
     layout_profile = {**out, "runtime_status": runtime_status,
                       "quorum": protocol or bool(engine and current.get("quorum"))}
