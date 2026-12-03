@@ -1,6 +1,6 @@
 //! The scenario inspector. Each entity keeps the fields the original editor writes.
 
-use rune::{El, FileDialogOptions, SurfaceFit, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Select, SelectAppearance, Slider, TextArea, TextInput,
 };

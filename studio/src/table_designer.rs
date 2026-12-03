@@ -1,6 +1,6 @@
 //! Native Table Designer. The preview reads the open Rules draft, never the live session.
 
-use rune::{El, Icon, PointerEvent, TextStyle, col, icon, row, text};
+use rune::{El, Icon, PointerEvent, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use serde_json::{Value, json};
 
