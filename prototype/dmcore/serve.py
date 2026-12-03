@@ -48,7 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import environment
+from . import environment, kernels
 from .audio import content_type, list_loops, resolve_loop, store_loop
 from .author import RevisionConflict, check_document, document_revision, read_document, save_document
 from .dice import Roller, attribute_points, validate_character_dice
@@ -283,6 +283,10 @@ def describe_result(r: dict) -> str:
         return "A third die unlocks — blank faces waiting for face-points."
     if kind == "quilp_bargain":
         return r.get("text") or "Quilp keeps his bargain."
+    if kind == "kernel_action":
+        label = r.get("label") or "Action"
+        face = r.get("roll")
+        return f"{label} — {face}, {'hit' if r.get('hit') else 'miss'}." if face is not None else f"{label}."
     if kind == "quorum_move":
         return _describe_quorum_move(r)
     return json.dumps(r, ensure_ascii=False)
@@ -741,6 +745,7 @@ class App:
         profile = profile_for(c.ruleset)
         light_tier = self.engine._actor_light_tier(pc)
         in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
+        authored = self._kernel_panel(pc)
 
         def _ability_rows(card_abilities) -> list:
             rows = []
@@ -941,6 +946,7 @@ class App:
             "party": self._public_party(),
             # The modular UI contract: capabilities and labels, not ruleset names.
             "system": profile,
+            "authored": authored,
             "provider": "human" if self.session.manual else self.provider.name,
             "gm_mode": "human" if self.session.manual else "ai",
             "location": ({
@@ -1753,12 +1759,47 @@ class App:
         self.last_gate = gate
         self.last_theater = dict(gate)
 
+    def _kernel_panel(self, pc) -> dict | None:
+        spec = self.engine.kernel_spec
+        if spec is None:
+            return None
+        balances = pc.data.get("kernel_resources") or {}
+        targets = self.engine.kernel_targets(pc.id)
+        actions = []
+        for action in spec["actions"]:
+            choices = targets if action["target"] == "actor" else []
+            if not pc.alive() or not balances:
+                reason = "Actor unavailable"
+            elif any(balances.get(key, 0) < amount for key, amount in action["cost"].items()):
+                reason = "Not enough resources"
+            elif action["target"] == "actor" and not choices:
+                reason = "No available target"
+            else:
+                reason = ""
+            actions.append({key: action[key] for key in ("id", "label", "cost", "target")} |
+                           {"targets": choices, "blocked": reason})
+        return {"resources": [{**row, "current": balances.get(row["id"], 0)}
+                              for row in spec["resources"]], "actions": actions}
+
     def run_act(self, body: dict, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
         """Engine-backed panel act: chip → execute_action → theater → transcript."""
         spec = dict(body or {})
         act_type = str(spec.get("type") or "").strip()
         if not act_type:
             return False, "an act type is required", self.state_payload()
+        if act_type == "kernel_action":
+            # Never accept an actor or result supplied by the client.
+            try:
+                result = execute_action({"type": act_type, "actor": self._actor(),
+                                         "action": spec.get("action"), "target": spec.get("target")},
+                                        self.engine)
+            except EngineError as exc:
+                return False, str(exc), self.state_payload()
+            public = {key: value for key, value in result.items() if key != "balances"}
+            self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
+            return True, None, self.state_payload()
+        if self.engine.kernel_spec is not None:
+            return False, "Use an action from this ruleset", self.state_payload()
         family = self._campaign_family()
         if player_only:
             fields = {
@@ -2540,11 +2581,11 @@ class App:
             scenario = load_scenario(str(path))
         except (OSError, ValueError) as exc:
             return False, str(exc)
-        hard = [issue for issue in scenario.validate() if not str(issue).startswith("warning:")]
-        if hard:
-            return False, "; ".join(hard)
         head = None if fresh else self.store.campaign_head(self.base_campaign, scenario.id)
         campaign = self.store.load_campaign(head) if head else None
+        hard = [issue for issue in scenario.validate(campaign=campaign) if not str(issue).startswith("warning:")]
+        if hard:
+            return False, "; ".join(hard)
         if campaign is None:
             campaign_id = (
                 f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
@@ -3099,6 +3140,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     _GM_MUTATIONS = (
                         "/api/scenario", "/api/launch", "/api/reset",
                         "/api/ruleset", "/api/ruleset/delete",
+                        "/api/ruleset/check", "/api/ruleset/preview",
                     )
                     # Player mutations need a claimed seat when the table is multi-seat.
                     manual_gm_turn = path == "/api/turn" and app.session.manual and self._gm_screen()
@@ -3412,9 +3454,20 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         else:
                             self._json(200, app.library_payload(self.headers.get("Host", "")))
                         return
+                    if path in ("/api/ruleset/check", "/api/ruleset/preview"):
+                        try:
+                            result = (kernels.validate(body.get("kernels")) if path.endswith("/check")
+                                      else kernels.preview(body.get("kernels"), body.get("action"),
+                                                           body.get("face", 1)))
+                        except ValueError as exc:
+                            self._json(400, {"error": str(exc)})
+                        else:
+                            self._json(200, {"ok": True, "result": result})
+                        return
                     if path == "/api/ruleset/delete":
                         try:
-                            delete_profile(str(body.get("id") or ""))
+                            delete_profile(str(body.get("id") or ""),
+                                           expected_revision=body.get("revision"))
                         except ValueError as exc:
                             self._json(400, {"error": str(exc)})
                         else:
@@ -3468,7 +3521,8 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
               provider: Provider | None = None, seed: int | None = None,
               reset: bool = False, token: str | None = None,
               transcriber=None, public_url: str | None = None, manual: bool = False,
-              guest_token: str | None = None) -> App:
+              guest_token: str | None = None, validate: bool = False,
+              force: bool = False) -> App:
     scenario = load_scenario(scenario_path)
     store = StateStore(db)
     base_campaign = campaign_id
@@ -3483,6 +3537,14 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
     if campaign is not None and campaign.scenario_id != scenario.id:
         campaign_id = f"{base_campaign}-{secrets.token_hex(6)}"
         campaign = None
+    if validate:
+        issues = scenario.validate(campaign=campaign)
+        if issues and not force:
+            store.close()
+            raise ValueError(f"Scenario {scenario.id!r} has unresolved issues:\n  - " +
+                             "\n  - ".join(issues))
+        if issues:
+            print(f"[warning] running with {len(issues)} unresolved issue(s)")
     if campaign is None:
         campaign = scenario.build_campaign(campaign_id, seed=seed)
         store.create_campaign(campaign, head_slot=base_campaign)
@@ -3529,26 +3591,20 @@ def main(argv: list[str] | None = None) -> int:
     if (args.manual or args.role_scoped) and (args.host != "127.0.0.1" or args.public_url):
         p.error("This mode requires a private host (--host 127.0.0.1).")
 
-    scenario = load_scenario(args.scenario)
-    issues = scenario.validate()
-    if issues and not args.force:
-        print(f"Scenario {scenario.id!r} has {len(issues)} issue(s):")
-        for i in issues:
-            print(f"  - {i}")
-        print("Fix them, or pass --force to run anyway.")
-        return 1
-    if issues:
-        print(f"[warning] running with {len(issues)} unresolved issue(s)")
-
     if args.db != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(args.db)), exist_ok=True)
 
     provider = build_provider("scripted" if args.manual else args.provider, model=args.model,
                               decider_model=args.decider, auto_local=True)
-    app = build_app(args.scenario, db=args.db, campaign_id=args.campaign,
-                    provider=provider, seed=args.seed, reset=args.reset,
-                    token=args.token, public_url=args.public_url, manual=args.manual,
-                    guest_token=secrets.token_urlsafe(24) if args.role_scoped or args.manual else None)
+    try:
+        app = build_app(args.scenario, db=args.db, campaign_id=args.campaign,
+                        provider=provider, seed=args.seed, reset=args.reset,
+                        token=args.token, public_url=args.public_url, manual=args.manual,
+                        guest_token=secrets.token_urlsafe(24) if args.role_scoped or args.manual else None,
+                        validate=True, force=args.force)
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
     httpd = make_server(app, args.host, args.port)
     port = httpd.server_address[1]
     token = app.token

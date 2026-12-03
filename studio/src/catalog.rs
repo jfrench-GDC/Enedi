@@ -11,14 +11,16 @@ use serde::Deserialize;
 use serde_yaml::Value;
 
 use crate::model::{
-    Book, Check, ClockBeat, Door, Fact, Family, Feature, Item, Layer, Person, Place, Prose, Scenario,
-    Sheet, SheetField, Sound, Threat,
+    Book, Check, ClockBeat, Door, Fact, Family, Feature, Item, KernelCatalog, KernelPreview,
+    KernelSpec, Layer, Person, Place, Prose, Scenario, Sheet, SheetField, Sound, Threat,
 };
 
 #[derive(Deserialize)]
 struct RulesFile {
     families: Vec<Family>,
     books: Vec<Book>,
+    #[serde(default)]
+    kernel_catalog: KernelCatalog,
 }
 
 pub fn scenarios() -> Vec<Scenario> {
@@ -47,12 +49,12 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-pub fn rules() -> (Vec<Family>, Vec<Book>) {
-    let file: RulesFile = studio_catalog(None).unwrap_or_else(|_| {
+pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
+    let file: RulesFile = studio_catalog(None::<(&str, &Book)>).unwrap_or_else(|_| {
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
             .expect("rules catalog")
     });
-    (file.families, file.books)
+    (file.families, file.books, file.kernel_catalog)
 }
 
 pub fn save_rules(book: &Book) -> Result<Book, String> {
@@ -63,14 +65,58 @@ pub fn reset_rules(book: &Book) -> Result<Book, String> {
     studio_catalog(Some(("--reset", book)))
 }
 
-fn studio_catalog<T: serde::de::DeserializeOwned>(book: Option<(&str, &Book)>) -> Result<T, String> {
+pub fn check_kernel(spec: &KernelSpec) -> Result<KernelSpec, String> {
+    studio_catalog(Some(("--check-kernels", &serde_json::json!({ "kernels": spec }))))
+}
+
+pub fn preview_kernel(spec: &KernelSpec, action: &str, face: i64) -> Result<KernelPreview, String> {
+    studio_catalog(Some(("--preview-kernels", &serde_json::json!({
+        "kernels": spec, "action": action, "face": face,
+    }))))
+}
+
+pub fn save_kernel(working: &Book, spec: &KernelSpec) -> Result<Book, String> {
+    save_kernel_with(working, spec, studio_command)
+}
+
+fn save_kernel_with(
+    working: &Book, spec: &KernelSpec, command: impl Fn() -> Command,
+) -> Result<Book, String> {
+    let mut book = if working.revision.is_empty() {
+        working.clone()
+    } else {
+        // Use the published document so Engine Save doesn't publish open
+        // Screen/Book drafts. --save checks the revision again under its lock.
+        let current: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>)?;
+        current.books.into_iter()
+            .find(|book| book.id == working.id && book.revision == working.revision)
+            .ok_or("This ruleset changed on disk. Reopen Studio to load the latest version.")?
+    };
+    book.kernels = Some(serde_json::to_value(spec).map_err(|error| error.to_string())?);
+    studio_catalog_with(command(), Some(("--save", &book)))
+}
+
+fn studio_command() -> Command {
     let studio = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut command = Command::new("python3");
     command.arg(studio.join("build_catalog.py"));
-    if let Some((action, _)) = book {
+    command
+}
+
+fn studio_catalog<T: serde::de::DeserializeOwned, P: serde::Serialize>(
+    payload: Option<(&str, &P)>,
+) -> Result<T, String> {
+    studio_catalog_with(studio_command(), payload)
+}
+
+fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
+    mut command: Command,
+    payload: Option<(&str, &P)>,
+) -> Result<T, String> {
+    if let Some((action, _)) = payload {
         command.arg(action);
     }
-    let payload = book.map(|(_, book)| serde_json::to_vec(book)).transpose().map_err(|err| err.to_string())?;
+    let payload = payload.map(|(_, body)| serde_json::to_vec(body)).transpose().map_err(|err| err.to_string())?;
     run_author(&mut command, payload.as_deref())
 }
 
@@ -643,5 +689,54 @@ fn scalar(value: &Value) -> String {
         Value::Number(number) => number.to_string(),
         Value::Bool(flag) => flag.to_string(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_save_checks_revision_and_keeps_other_drafts_out_of_the_profile() {
+        let root = std::env::temp_dir().join(format!("studio-engine-save-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        struct Overlay(PathBuf);
+        impl Drop for Overlay {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let root = Overlay(root);
+        let command = || {
+            let mut command = Command::new("python3");
+            command.args(["-c", r#"
+import runpy, sys
+from pathlib import Path
+from dmcore import systems
+systems.OVERLAY_DIR = Path(sys.argv.pop(1))
+runpy.run_path(sys.argv.pop(1), run_name="__main__")
+"#]);
+            command.arg(&root.0)
+                .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("build_catalog.py"));
+            command
+        };
+        let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let spec: KernelSpec = serde_json::from_value(catalog.kernel_catalog.templates[KernelSpec::HOST].clone()).unwrap();
+        let mut working: Book = serde_json::from_value(serde_json::json!({
+            "id": "studio-engine-test", "name": "Engine Sample", "family": "ember",
+            "runs": false, "says": "", "chapters": [],
+        })).unwrap();
+        let saved = save_kernel_with(&working, &spec, command).unwrap();
+        assert_eq!(saved.kernels, Some(serde_json::to_value(&spec).unwrap()));
+        assert_ne!(saved.runtime_status, "book_only");
+        assert!(save_kernel_with(&working, &spec, command).is_err());
+
+        working = saved;
+        let rail = working.screens.rail.iter_mut().find(|row| row.id == "play").unwrap();
+        let published_label = std::mem::replace(&mut rail.label, "Unsaved screen label".into());
+        let mut next = spec;
+        next.resources[0].label = "Energy".into();
+        let saved = save_kernel_with(&working, &next, command).unwrap();
+        assert_eq!(saved.kernels, Some(serde_json::to_value(&next).unwrap()));
+        assert_eq!(saved.screens.rail.iter().find(|row| row.id == "play").unwrap().label, published_label);
+        assert!(save_kernel_with(&working, &next, command).unwrap_err().contains("changed on disk"));
     }
 }

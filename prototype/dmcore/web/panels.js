@@ -89,7 +89,8 @@
     const actSpec = opts && opts.act && typeof opts.act === "object" ? opts.act : null;
     if (actSpec && actSpec.type) {
       const encoded = esc(JSON.stringify(actSpec));
-      return `<button type="button" class="skill panel-chip" data-act="${encoded}" ${disabled}>
+      const kernelReady = actSpec.type === "kernel_action" && !disabled ? " data-kernel-ready" : "";
+      return `<button type="button" class="skill panel-chip" data-act="${encoded}"${kernelReady} ${disabled}>
         <div class="skill-name">${esc(label)}</div>${hint}</button>`;
     }
     return `<button type="button" class="skill panel-chip" data-suggest="${esc(text)}" ${disabled}>
@@ -229,6 +230,31 @@
       `<p class="empty-line">No hands panel for this ruleset yet.</p>`);
   }
 
+  function authoredPlay(authored) {
+    const resources = authored.resources || [];
+    const labels = new Map(resources.map((r) => [r.id, r.label || r.id]));
+    const tracks = resources.map((r) =>
+      track(labels.get(r.id), r.current, r.maximum)).join("");
+    const actions = (authored.actions || []).flatMap((a) => {
+      const label = a.label || a.id;
+      const cost = Object.entries(a.cost || {}).map(([id, amount]) =>
+        `${amount} ${labels.get(id) || id}`).join(", ");
+      const spec = { type: "kernel_action", action: a.id };
+      const targeted = a.target === "actor";
+      const targets = a.targets || [];
+      const blocked = a.blocked || (targeted && !targets.length ? "No available target" : "");
+      const hint = [cost, blocked].filter(Boolean).join(" · ");
+      if (blocked || !targeted) {
+        return chip(label, "", { act: spec, hint, disabled: !!blocked });
+      }
+      return targets.map((t) => chip(`${label} · ${t.name || t.id}`, "", {
+        act: { ...spec, target: t.id }, hint: [cost, t.kind].filter(Boolean).join(" · "),
+      }));
+    });
+    return section("Resources", tracks)
+      + section("Actions", actions.length ? `<div class="hand">${actions.join("")}</div>` : "");
+  }
+
   function play(state, parts) {
     const mod = resolve((state || {}).system);
     if (mod && typeof mod.play === "function") {
@@ -241,6 +267,7 @@
     if (!root) return;
     root.querySelectorAll("[data-act]").forEach((btn) => {
       btn.onclick = () => {
+        if (btn.disabled) return;
         let spec = null;
         try { spec = JSON.parse(btn.getAttribute("data-act") || "{}"); } catch (_) { spec = null; }
         if (!spec || !spec.type) return;
@@ -258,7 +285,7 @@
   }
 
   global.DMPanels = {
-    register, resolve, you, pack, hands, play, bindChips, act,
+    register, resolve, you, pack, hands, play, authoredPlay, bindChips, act,
     esc, signed, track, stat, ratings, listBlock, section, suggest, chip,
     pairs, sortedPairs, packCards, framedPack, packLabel, appendPlays, playsBlock,
     _registry: registry,

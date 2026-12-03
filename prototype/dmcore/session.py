@@ -527,6 +527,9 @@ def execute_action(spec: dict, engine: Engine) -> dict:
     caller), which is how a rejected action is surfaced *without* changing state.
     """
     t = spec.get("type")
+    if t == "kernel_action":
+        return {"ok": True, **engine.kernel_action(spec.get("actor", "pc"), spec.get("action"),
+                                                   target=spec.get("target"))}
     if t == "roll":
         r = engine.roll(spec.get("formula", "1d20"), actor=spec.get("actor", "gm"),
                         purpose=spec.get("purpose"))
@@ -746,6 +749,10 @@ def _normalize_command(name: str, spec: dict) -> dict:
     words = spec.get("_words", [])
     nums = [float(x) for x in spec.get("_pos", [])]
     ints = [int(x) for x in nums]
+    if name == "kernel_action":
+        # @kernel_action <action-id> [target-id]; Session binds the seated actor.
+        return {"type": name, "action": words[0] if words else "",
+                "target": " ".join(words[1:]) or None}
     if name == "roll":
         # join the word + number tokens into a single formula, e.g. "1d20+3"
         parts = words + [f"{int(n)}" if isinstance(n, float) and n.is_integer() else str(n)

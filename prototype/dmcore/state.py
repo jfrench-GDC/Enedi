@@ -17,12 +17,16 @@ Mutable graph rows (entities / edges / facts) are delete-aware on save.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from typing import Optional
+
+KERNEL_ACTOR_KINDS = frozenset({"pc", "npc", "enemy"})
 
 
 def now() -> str:
@@ -31,6 +35,22 @@ def now() -> str:
 
 def new_id(prefix: str = "e") -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def _spec_digest(spec: dict) -> str:
+    canonical = json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def pin_declarative_runtime(spec: dict | None, revision: str | None) -> dict:
+    """Capture a detached executable spec; its digest covers the spec, not the book."""
+    from . import kernels
+
+    if not isinstance(revision, str) or not revision:
+        raise ValueError("An authored runtime must have a profile revision")
+    spec = kernels.validate(spec)
+    return {"kind": "declarative", "spec": spec, "revision": revision,
+            "digest": _spec_digest(spec)}
 
 
 # --------------------------------------------------------------------------- #
@@ -141,6 +161,25 @@ class Campaign:
     event_log: list = field(default_factory=list)
     # Speech memory (P0 graph spine): {id, role, who, text, ts}. Not engine SoT for legality.
     utterances: list = field(default_factory=list)
+    # Only declarative campaigns pin a runtime. Legacy built-ins have no snapshot.
+    runtime: "dict | None" = None
+
+    def runtime_spec(self) -> "dict | None":
+        """Verify and detach the pinned spec without consulting an authored profile."""
+        from .systems import PROFILES
+
+        builtin = self.ruleset in PROFILES
+        if self.runtime is None:
+            if builtin:
+                return None
+            raise ValueError(f"Ruleset {self.ruleset!r} has no pinned runtime")
+        runtime = self.runtime
+        if builtin or not isinstance(runtime, dict) or runtime.get("kind") != "declarative":
+            raise ValueError(f"Invalid pinned runtime for {self.ruleset!r}")
+        pinned = pin_declarative_runtime(runtime.get("spec"), runtime.get("revision"))
+        if runtime.get("digest") != pinned["digest"]:
+            raise ValueError(f"Pinned runtime digest does not match for {self.ruleset!r}")
+        return pinned["spec"]
 
     # -- lookups --
     def entity(self, ref: str) -> "Entity | None":
@@ -166,6 +205,7 @@ class Campaign:
             "id": self.id,
             "scenario_id": self.scenario_id,
             "ruleset": self.ruleset,
+            "runtime": deepcopy(self.runtime),
             "status": self.status,
             "current_location": self.current_location,
             "objectives": {k: dict(v) for k, v in self.objectives.items()},
@@ -230,7 +270,8 @@ class StateStore:
                 created_at    TEXT NOT NULL,
                 updated_at    TEXT NOT NULL,
                 current_location TEXT,
-                objectives    TEXT NOT NULL DEFAULT '{}'
+                objectives    TEXT NOT NULL DEFAULT '{}',
+                runtime       TEXT
             );
             CREATE TABLE IF NOT EXISTS campaign_heads (
                 slot        TEXT NOT NULL,
@@ -295,6 +336,8 @@ class StateStore:
             );
             """
         )
+        if "runtime" not in {row["name"] for row in c.execute("PRAGMA table_info(campaigns)")}:
+            c.execute("ALTER TABLE campaigns ADD COLUMN runtime TEXT")
         c.commit()
 
     # -- campaign metadata --
@@ -336,23 +379,30 @@ class StateStore:
     def create_campaign(
         self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
     ) -> str:
-        c.touch()
         with self.conn:
-            self.conn.execute(
+            runtime = json.dumps(c.runtime, sort_keys=True) if c.runtime is not None else None
+            updated_at = now()
+            write = self.conn.execute(
                 """INSERT INTO campaigns
-                   (id, scenario_id, ruleset, status, created_at, updated_at, current_location, objectives)
-                   VALUES (?,?,?,?,?,?,?,?)
+                   (id, scenario_id, ruleset, status, created_at, updated_at, current_location,
+                    objectives, runtime)
+                   VALUES (?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, updated_at=excluded.updated_at,
-                     current_location=excluded.current_location, objectives=excluded.objectives""",
-                (c.id, c.scenario_id, c.ruleset, c.status, c.created_at, c.updated_at,
-                 c.current_location, json.dumps(c.objectives)),
+                     current_location=excluded.current_location, objectives=excluded.objectives
+                   WHERE campaigns.ruleset = excluded.ruleset
+                     AND campaigns.runtime IS excluded.runtime""",
+                (c.id, c.scenario_id, c.ruleset, c.status, c.created_at, updated_at,
+                 c.current_location, json.dumps(c.objectives), runtime),
             )
+            if not write.rowcount:
+                raise ValueError("An existing campaign's ruleset and pinned runtime cannot change")
             self._upsert_entities(c)
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
             if head_slot is not None:
                 self._write_campaign_head(head_slot, c.scenario_id, c.id)
+        c.updated_at = updated_at
         self._mirror(c)
         return c.id
 
@@ -466,7 +516,6 @@ class StateStore:
 
     def save(self, c: Campaign) -> None:
         """Persist a campaign (idempotent). This is 'save' in save/resume."""
-        c.touch()
         self.create_campaign(c)
 
     def load_campaign(self, campaign_id: str) -> Campaign:
@@ -483,6 +532,7 @@ class StateStore:
             updated_at=row["updated_at"],
             current_location=row["current_location"],
             objectives=json.loads(row["objectives"] or "{}"),
+            runtime=json.loads(row["runtime"]) if row["runtime"] is not None else None,
         )
         for e in self.conn.execute(
             "SELECT * FROM entities WHERE campaign_id=? ORDER BY id", (campaign_id,)

@@ -12,11 +12,17 @@ the rules editor are stored as JSON overlays and merged here on every read.
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
+import os
 import re
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import book as books
+from . import kernels
 from .rulings import catalog_for, merge_rules
 
 # Every profile has the same keys, so the client can read them without guessing.
@@ -635,6 +641,15 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
     base["voice"] = str(base.get("voice") or "")
     base["wait"] = _wait(base.get("wait"))
     base["engine"] = key in PROFILES
+    base["runtime_status"] = "builtin" if base["engine"] else "book_only"
+    if key not in PROFILES and overlay and overlay.get("kernels") is not None:
+        try:
+            base["kernels"] = kernels.validate(overlay["kernels"])
+            base["runtime_status"] = "declarative"
+            base["engine"] = True
+        except ValueError as exc:
+            base["runtime_status"] = "invalid"
+            base["runtime_error"] = str(exc)
     if key not in PROFILES:
         family = (overlay or {}).get("family")
         base["family"] = family if family in books.family_ids() else books.family_for_sheet(base["sheet"])
@@ -676,7 +691,7 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
     help_pack = guides.for_family(merged.get("family") or "blank")
     if book:
         merged["book"] = books.compose(
-            merged["family"], merged["sheet"], merged["engine"], (overlay or {}).get("book"))
+            merged["family"], merged["sheet"], key in PROFILES, (overlay or {}).get("book"))
         # Prefer the composed book's play/run text when the author rewrote it.
         for chapter in ("play", "run"):
             rows = merged["book"].get(chapter) or []
@@ -688,7 +703,22 @@ def profile_for(ruleset: str, *, book: bool = False) -> dict:
                     for e in rows if e.get("kind") == "rule" or e.get("text") or e.get("title")
                 ]
     merged["help"] = help_pack
+    if book:
+        merged["revision"] = profile_revision(merged)
     return merged
+
+
+def resolve_runtime(ruleset: str) -> dict:
+    key = str(ruleset or "").strip().lower()
+    if key in PROFILES:
+        return {"kind": "builtin"}
+    profile = profile_for(key, book=True)
+    if profile["runtime_status"] == "declarative":
+        return {"kind": "declarative", "spec": profile["kernels"],
+                "revision": profile["revision"]}
+    if profile["runtime_status"] == "invalid":
+        raise ValueError(profile["runtime_error"])
+    raise ValueError("This profile does not have a runnable engine")
 
 
 def rules_catalog(sheet: str) -> list[dict]:
@@ -715,6 +745,7 @@ def rulesets_payload() -> dict:
         "chapters": books.CHAPTERS,
         "shapes": books.SHAPES,
         "lands_on": books.LANDS_ON,
+        "kernel_catalog": kernels.vocabulary(),
     }
 
 
@@ -735,20 +766,45 @@ def _new_id(name: str) -> str:
     return candidate
 
 
-def delete_profile(ruleset_id: str) -> bool:
+def profile_revision(profile: dict) -> str:
+    return hashlib.sha256(json.dumps(
+        {key: value for key, value in profile.items() if key != "revision"},
+        sort_keys=True,
+    ).encode()).hexdigest()
+
+
+@contextmanager
+def _write_lock():
+    # The HTTP host and Studio bridge can be separate processes.
+    OVERLAY_DIR.mkdir(parents=True, exist_ok=True)
+    with (OVERLAY_DIR / ".write.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _check_revision(key: str, expected: str | None) -> None:
+    if expected is not None:
+        actual = profile_for(key, book=True)["revision"] if _exists(key) else ""
+        if expected != actual:
+            raise ValueError("This ruleset changed on disk. Reload it before saving.")
+
+
+def delete_profile(ruleset_id: str, *, expected_revision: str | None = None) -> bool:
     """Remove what the rules editor saved for ``ruleset_id``.
 
     A ruleset made in the editor is gone. A built-in one goes back to the rules
     it shipped with.
     """
     key = str(ruleset_id or "").strip().lower()
-    if not _ID.match(key) or not _exists(key):
-        raise ValueError("no such ruleset")
-    path = OVERLAY_DIR / f"{key}.json"
-    if not path.is_file():
-        return False
-    path.unlink()
-    return True
+    with _write_lock():
+        if not _ID.match(key) or not _exists(key):
+            raise ValueError("no such ruleset")
+        _check_revision(key, expected_revision)
+        path = OVERLAY_DIR / f"{key}.json"
+        if not path.is_file():
+            return False
+        path.unlink()
+        return True
 
 
 def save_profile(posted: dict) -> dict:
@@ -756,28 +812,37 @@ def save_profile(posted: dict) -> dict:
 
     The numbers in ``rules`` are what the engine runs for that resolution model.
     The ``book`` is the written rulebook. A ruleset posted with a name and a
-    family but no id is new: it gets an id and the family's book. Saving never
-    makes a ruleset the engine can run.
+    family but no id is new: it gets an id and the family's book.
     """
     if not isinstance(posted, dict):
         raise ValueError("a profile is required")
+    family = posted.get("family")
+    if family is not None and family not in books.family_ids():
+        raise ValueError("pick a family for the ruleset")
+    if not posted.get("id"):
+        if family is None:
+            raise ValueError("pick a family for the ruleset")
+        if not books.slug(posted.get("name")):
+            raise ValueError("a ruleset needs a name")
+    with _write_lock():
+        return _save_profile(posted)
+
+
+def _save_profile(posted: dict) -> dict:
     if "sheet" in posted and posted.get("sheet") not in _SHEETS:
         raise ValueError(
             "sheet must be one of: " + ", ".join(sorted(_SHEETS))
         )
     family = posted.get("family")
-    if family is not None and family not in books.family_ids():
-        raise ValueError("pick a family for the ruleset")
     if posted.get("id"):
         ruleset_id = str(posted["id"]).strip().lower()
         if not _ID.match(ruleset_id):
             raise ValueError("a ruleset id is a short lowercase name, like dicebound")
     else:
-        if family is None:
-            raise ValueError("pick a family for the ruleset")
         ruleset_id = _new_id(posted.get("name"))
     fresh = not _exists(ruleset_id)
     current = profile_for(ruleset_id, book=True)
+    _check_revision(ruleset_id, posted.get("revision"))
     if posted.get("sheet") in _SHEETS:
         sheet = posted["sheet"]
     elif fresh and family is not None:
@@ -795,7 +860,7 @@ def save_profile(posted: dict) -> dict:
         "name": str(posted.get("name") or current.get("name") or ruleset_id).strip()[:80],
         "family": family,
         "sheet": sheet,
-        "notes": str(posted.get("notes") or "")[:500],
+        "notes": str(posted.get("notes", current.get("notes")) or "")[:500],
         "voice": str((posted["voice"] if "voice" in posted else current.get("voice")) or "")[:2000],
     }
     for flag in _BOOL_KEYS:
@@ -852,7 +917,24 @@ def save_profile(posted: dict) -> dict:
         written = current["book"]
     engine = ruleset_id in PROFILES
     out["book"] = books.to_store(books.compose(family, sheet, engine, written))
-    OVERLAY_DIR.mkdir(parents=True, exist_ok=True)
+    saved = _read_overlay(ruleset_id) or {}
+    spec = posted.get("kernels", saved.get("kernels"))
+    if spec is not None:
+        if engine:
+            raise ValueError("Built-in rulesets cannot replace their engine")
+        out["kernels"] = kernels.validate(spec)
     path = OVERLAY_DIR / f"{ruleset_id}.json"
-    path.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=OVERLAY_DIR, delete=False,
+        ) as stream:
+            tmp = Path(stream.name)
+            stream.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     return profile_for(ruleset_id, book=True)

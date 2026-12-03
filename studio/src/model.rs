@@ -3,9 +3,10 @@
 //! These are the same shapes the browser editors already save. Nothing here is
 //! written to disk; Check only looks at the copy in the window.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rune::{Drag, Phase, Player, TextEdit};
+use rune_kit::NumberFieldState;
 use rune_kit::shell::PaneState;
 use serde::{Deserialize, Serialize};
 
@@ -422,6 +423,306 @@ pub struct Book {
     pub mechanics: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub wait_lines: std::collections::BTreeMap<String, String>,
+    // Keep an unfamiliar kernel intact on the wire. The Engine editor opens
+    // only the version and host it can edit without losing fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernels: Option<serde_json::Value>,
+    #[serde(default)]
+    pub runtime_status: String,
+}
+
+#[derive(Default, Deserialize)]
+pub struct KernelCatalog {
+    pub version: i64,
+    pub hosts: Vec<String>,
+    pub targets: Vec<String>,
+    pub effects: Vec<String>,
+    pub templates: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelSpec {
+    pub version: i64,
+    pub host: String,
+    pub resources: Vec<KernelResource>,
+    pub actions: Vec<KernelAction>,
+}
+
+impl KernelSpec {
+    pub const HOST: &'static str = "pool_spend_roll";
+    pub const VERSION: i64 = 1;
+
+    fn supported(&self, catalog: &KernelCatalog) -> bool {
+        self.version == Self::VERSION && self.version == catalog.version
+            && self.host == Self::HOST && catalog.hosts.contains(&self.host)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelResource {
+    pub id: String,
+    pub label: String,
+    pub initial: i64,
+    pub maximum: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelAction {
+    pub id: String,
+    pub label: String,
+    pub target: String,
+    pub cost: BTreeMap<String, i64>,
+    pub hit: KernelEffect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll: Option<KernelRoll>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub miss: Option<KernelEffect>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelRoll {
+    pub sides: i64,
+    pub threshold: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum KernelEffect {
+    None,
+    Adjust { resource: String, amount: i64 },
+}
+
+#[derive(Deserialize)]
+pub struct KernelPreview {
+    pub target: String,
+    pub roll: Option<i64>,
+    pub hit: bool,
+    pub before: BTreeMap<String, BTreeMap<String, i64>>,
+    pub balances: BTreeMap<String, BTreeMap<String, i64>>,
+}
+
+pub struct DraftResource {
+    pub id: String,
+    pub label: TextEdit,
+    pub initial: NumberFieldState,
+    pub maximum: NumberFieldState,
+}
+
+pub struct DraftAction {
+    pub id: String,
+    pub label: TextEdit,
+    pub target: String,
+    pub costs: BTreeMap<String, NumberFieldState>,
+    pub roll: Option<DraftRoll>,
+    pub hit: DraftEffect,
+    pub miss: Option<DraftEffect>,
+}
+
+pub struct DraftRoll {
+    pub sides: NumberFieldState,
+    pub threshold: NumberFieldState,
+}
+
+pub enum DraftEffect {
+    None,
+    Adjust { resource: String, amount: NumberFieldState },
+}
+
+pub struct EngineDraft {
+    saved: Option<KernelSpec>,
+    pub resources: Vec<DraftResource>,
+    pub actions: Vec<DraftAction>,
+    pub action: String,
+    pub face: NumberFieldState,
+    pub preview: Option<KernelPreview>,
+    pub note: String,
+}
+
+fn number_edit(value: i64) -> NumberFieldState {
+    NumberFieldState::new(Some(value as f64))
+}
+
+fn engine_number(edit: &NumberFieldState, label: &str) -> Result<i64, String> {
+    edit.text().trim().parse().map_err(|_| format!("{label}: enter a whole number."))
+}
+
+impl From<&KernelEffect> for DraftEffect {
+    fn from(effect: &KernelEffect) -> Self {
+        match effect {
+            KernelEffect::None => Self::None,
+            KernelEffect::Adjust { resource, amount } => Self::Adjust {
+                resource: resource.clone(),
+                amount: number_edit(*amount),
+            },
+        }
+    }
+}
+
+impl DraftEffect {
+    pub fn adjust(resource: String) -> Self {
+        Self::Adjust { resource, amount: number_edit(1) }
+    }
+
+    fn spec(&self, label: &str) -> Result<KernelEffect, String> {
+        Ok(match self {
+            Self::None => KernelEffect::None,
+            Self::Adjust { resource, amount } => KernelEffect::Adjust {
+                resource: resource.clone(),
+                amount: engine_number(amount, label)?,
+            },
+        })
+    }
+
+    fn uses(&self, id: &str) -> bool {
+        matches!(self, Self::Adjust { resource, .. } if resource == id)
+    }
+}
+
+impl Default for DraftRoll {
+    fn default() -> Self {
+        Self { sides: number_edit(20), threshold: number_edit(10) }
+    }
+}
+
+impl EngineDraft {
+    fn new(spec: KernelSpec, saved: bool) -> Self {
+        let resources = spec.resources.iter().map(|row| DraftResource {
+            id: row.id.clone(),
+            label: TextEdit::new(&row.label),
+            initial: number_edit(row.initial),
+            maximum: number_edit(row.maximum),
+        }).collect();
+        let actions = spec.actions.iter().map(|row| DraftAction {
+            id: row.id.clone(),
+            label: TextEdit::new(&row.label),
+            target: row.target.clone(),
+            costs: row.cost.iter().map(|(id, amount)| (id.clone(), number_edit(*amount))).collect(),
+            roll: row.roll.as_ref().map(|roll| DraftRoll {
+                sides: number_edit(roll.sides),
+                threshold: number_edit(roll.threshold),
+            }),
+            hit: (&row.hit).into(),
+            miss: row.miss.as_ref().map(DraftEffect::from),
+        }).collect();
+        Self {
+            resources,
+            actions,
+            action: spec.actions.first().map(|row| row.id.clone()).unwrap_or_default(),
+            saved: saved.then_some(spec),
+            face: number_edit(1),
+            preview: None,
+            note: String::new(),
+        }
+    }
+
+    fn spec(&self) -> Result<KernelSpec, String> {
+        let mut resources = Vec::new();
+        for row in &self.resources {
+            resources.push(KernelResource {
+                id: row.id.clone(),
+                label: row.label.text.clone(),
+                initial: engine_number(&row.initial, &format!("{} starting amount", row.id))?,
+                maximum: engine_number(&row.maximum, &format!("{} maximum", row.id))?,
+            });
+        }
+        let mut actions = Vec::new();
+        for row in &self.actions {
+            let mut cost = BTreeMap::new();
+            for (resource, edit) in &row.costs {
+                let amount = engine_number(edit, &format!("{} · {resource} cost", row.id))?;
+                if amount != 0 {
+                    cost.insert(resource.clone(), amount);
+                }
+            }
+            actions.push(KernelAction {
+                id: row.id.clone(),
+                label: row.label.text.clone(),
+                target: row.target.clone(),
+                cost,
+                roll: match &row.roll {
+                    Some(roll) => Some(KernelRoll {
+                        sides: engine_number(&roll.sides, &format!("{} die sides", row.id))?,
+                        threshold: engine_number(&roll.threshold, &format!("{} hit threshold", row.id))?,
+                    }),
+                    None => None,
+                },
+                hit: row.hit.spec(&format!("{} hit adjustment", row.id))?,
+                miss: row.miss.as_ref()
+                    .map(|effect| effect.spec(&format!("{} miss adjustment", row.id))).transpose()?,
+            });
+        }
+        Ok(KernelSpec { version: KernelSpec::VERSION, host: KernelSpec::HOST.into(), resources, actions })
+    }
+
+    pub fn dirty(&self) -> bool {
+        match self.spec() {
+            Ok(spec) => self.saved.as_ref() != Some(&spec),
+            Err(_) => true,
+        }
+    }
+
+    pub fn changed(&mut self) {
+        self.preview = None;
+        self.note.clear();
+    }
+
+    pub fn select(&mut self, id: &str) {
+        self.action = id.into();
+        self.face = number_edit(1);
+        self.changed();
+    }
+
+    pub fn add_resource(&mut self) {
+        if self.resources.len() >= 32 { return; }
+        let id = (1..).map(|n| format!("resource_{n}"))
+            .find(|id| self.resources.iter().all(|row| row.id != *id)).unwrap();
+        self.resources.push(DraftResource {
+            id, label: TextEdit::new("New resource"), initial: number_edit(1), maximum: number_edit(1),
+        });
+        self.changed();
+    }
+
+    pub fn remove_resource(&mut self, index: usize) {
+        if self.resources.len() <= 1 { return; }
+        let id = &self.resources[index].id;
+        if let Some(action) = self.actions.iter().find(|row| {
+            row.costs.get(id).is_some_and(|cost| engine_number(cost, "Cost") != Ok(0))
+                || row.hit.uses(id) || row.miss.as_ref().is_some_and(|effect| effect.uses(id))
+        }) {
+            self.note = format!("{} uses {id}. Clear that cost or outcome before removing it.", action.id);
+            return;
+        }
+        for row in &mut self.actions {
+            row.costs.remove(id);
+        }
+        self.resources.remove(index);
+        self.changed();
+    }
+
+    pub fn add_action(&mut self) {
+        if self.actions.len() >= 32 { return; }
+        let id = (1..).map(|n| format!("action_{n}"))
+            .find(|id| self.actions.iter().all(|row| row.id != *id)).unwrap();
+        self.actions.push(DraftAction {
+            id: id.clone(), label: TextEdit::new("New action"), target: "self".into(),
+            costs: BTreeMap::new(), roll: None, hit: DraftEffect::None, miss: None,
+        });
+        self.select(&id);
+    }
+
+    pub fn remove_action(&mut self, index: usize) {
+        if self.actions.len() <= 1 { return; }
+        let removed = self.actions.remove(index);
+        if self.action == removed.id {
+            let next = self.actions[index.min(self.actions.len() - 1)].id.clone();
+            self.select(&next);
+        }
+        self.changed();
+    }
 }
 
 /// A family a new ruleset can open from. `id` is what gets stored; `name` is the shelf label.
@@ -457,6 +758,9 @@ pub struct Studio {
     pub chapter: String,
     /// The open book is showing Screens, the player and GM desks, rather than a chapter.
     pub screens: bool,
+    pub engine: bool,
+    pub kernel_catalog: KernelCatalog,
+    engine_drafts: HashMap<String, EngineDraft>,
     pub rules_rail_drafts: HashMap<String, TextEdit>,
     pub rules_value_drafts: HashMap<(bool, String), TextEdit>,
     /// Your Stuff → Rules, rather than the shop's rule sets.
@@ -654,7 +958,7 @@ impl Studio {
         let api_model = TextEdit::new(&account.api_model);
         let api_key = TextEdit::new(&account.api_key);
         let scenarios = crate::catalog::scenarios();
-        let (families, books) = crate::catalog::rules();
+        let (families, books, kernel_catalog) = crate::catalog::rules();
         let open = scenarios
             .iter()
             .find(|scene| scene.id == "ember-hollow")
@@ -673,6 +977,9 @@ impl Studio {
             book: None,
             chapter: "resolution".into(),
             screens: false,
+            engine: false,
+            kernel_catalog,
+            engine_drafts: HashMap::new(),
             rules_rail_drafts: HashMap::new(),
             rules_value_drafts: HashMap::new(),
             rules_mine: false,
@@ -902,6 +1209,7 @@ impl Studio {
         self.rules_mine = true;
         self.book = None;
         self.screens = false;
+        self.engine = false;
         self.selection = Selection::None;
         self.load_fields();
     }
@@ -912,6 +1220,7 @@ impl Studio {
         self.surface = Surface::Rules;
         if self.book.is_none() {
             self.screens = false;
+            self.engine = false;
             self.selection = Selection::None;
             self.load_fields();
         }
@@ -1818,6 +2127,7 @@ impl Studio {
                         "Card struggle is already on your shelf. Nothing was charged.".into();
                     return;
                 }
+                self.engine_drafts.remove(id);
                 self.books.push(card_struggle());
                 self.status = "Card struggle is on your shelf. Nothing was charged.".into();
             }
@@ -2163,6 +2473,7 @@ impl Studio {
         self.rules_mine = false;
         self.book = None;
         self.screens = false;
+        self.engine = false;
         self.selection = Selection::None;
         self.load_fields();
     }
@@ -2170,8 +2481,125 @@ impl Studio {
     pub fn show_screens(&mut self) {
         self.surface = Surface::Rules;
         self.screens = true;
+        self.engine = false;
         self.selection = Selection::None;
         self.load_fields();
+    }
+
+    pub fn show_engine(&mut self) {
+        self.surface = Surface::Rules;
+        self.screens = false;
+        self.engine = true;
+        self.selection = Selection::None;
+        self.load_fields();
+        let Some(book) = self.open_book_doc() else { return };
+        if book.built_in || book.runtime_status == "invalid" || self.engine_draft().is_some() {
+            return;
+        }
+        let Some(spec) = book.kernels.as_ref()
+            .and_then(|wire| serde_json::from_value::<KernelSpec>(wire.clone()).ok())
+            .filter(|spec| spec.supported(&self.kernel_catalog))
+        else { return };
+        self.engine_drafts.insert(book.id.clone(), EngineDraft::new(spec, true));
+    }
+
+    fn engine_template(&self) -> Option<KernelSpec> {
+        serde_json::from_value::<KernelSpec>(
+            self.kernel_catalog.templates.get(KernelSpec::HOST)?.clone()
+        ).ok().filter(|spec| spec.supported(&self.kernel_catalog))
+    }
+
+    pub fn can_start_engine(&self) -> bool {
+        self.open_book_doc().is_some_and(|book| {
+            !book.built_in && book.kernels.is_none() && book.runtime_status != "invalid"
+                && self.families.iter().any(|family| family.id == book.family)
+        }) && self.engine_template().is_some()
+    }
+
+    pub fn start_engine(&mut self) {
+        if self.engine_draft().is_none() && self.can_start_engine() {
+            if let (Some(id), Some(spec)) = (self.book.clone(), self.engine_template()) {
+                self.engine_drafts.insert(id, EngineDraft::new(spec, false));
+            }
+        }
+    }
+
+    pub fn engine_draft(&self) -> Option<&EngineDraft> {
+        self.engine_drafts.get(self.book.as_ref()?)
+    }
+
+    pub fn engine_edit(&mut self) -> &mut EngineDraft {
+        self.engine_drafts.get_mut(self.book.as_ref().expect("open Engine book"))
+            .expect("Engine draft control without a draft")
+    }
+
+    pub fn discard_engine(&mut self) {
+        let Some(id) = self.book.clone() else { return };
+        if let Some(draft) = self.engine_drafts.remove(&id) {
+            if let Some(spec) = draft.saved {
+                self.engine_drafts.insert(id, EngineDraft::new(spec, true));
+            }
+        }
+    }
+
+    pub fn preview_engine(&mut self) {
+        let Some(draft) = self.engine_draft() else { return };
+        let result = draft.spec().and_then(|spec| {
+            let action = spec.actions.iter().find(|action| action.id == draft.action)
+                .ok_or("Select an action to preview.")?;
+            let face = if action.roll.is_some() {
+                engine_number(&draft.face, "Sample die face")?
+            } else {
+                1
+            };
+            crate::catalog::preview_kernel(&spec, &action.id, face)
+        });
+        if result.is_ok() {
+            self.inspector.set_open(true);
+        }
+        let draft = self.engine_edit();
+        draft.changed();
+        match result {
+            Ok(preview) => draft.preview = Some(preview),
+            Err(error) => draft.note = error,
+        }
+    }
+
+    pub fn save_engine(&mut self) {
+        let Some(draft) = self.engine_draft().filter(|draft| draft.dirty()) else { return };
+        let Some(book) = self.open_book_doc().filter(|book| !book.built_in) else { return };
+        let first = book.revision.is_empty();
+        let result: Result<(Book, KernelSpec), String> = (|| {
+            let spec = draft.spec()?;
+            let book = if first { self.rules_with_drafts(book)? } else { book.clone() };
+            let spec = crate::catalog::check_kernel(&spec)?;
+            if cfg!(test) {
+                return Err("Use an isolated rules profile to test saving.".into());
+            }
+            let saved = crate::catalog::save_kernel(&book, &spec)?;
+            Ok((saved, spec))
+        })();
+        match result {
+            Ok((saved, spec)) => {
+                if let Some(book) = self.books.iter_mut().find(|book| book.id == saved.id) {
+                    if first {
+                        *book = saved;
+                        self.dirty = false;
+                        self.seed_rules_rail();
+                    } else {
+                        // Screens and chapter edits remain local and retain the new revision.
+                        book.kernels = saved.kernels;
+                        book.revision = saved.revision;
+                        book.runtime_status = saved.runtime_status;
+                        book.runs = saved.runs;
+                    }
+                }
+                let draft = self.engine_edit();
+                draft.saved = Some(spec);
+                draft.note = "Engine settings saved.".into();
+            }
+            Err(error) => self.engine_edit().note = format!("Not written. {error}"),
+        }
     }
 
     fn seed_rules_rail(&mut self) {
@@ -2278,6 +2706,7 @@ impl Studio {
 
     pub fn open_chapter(&mut self, id: &str) {
         self.screens = false;
+        self.engine = false;
         self.chapter = id.to_string();
         let entry = self
             .open_book_doc()
@@ -2296,6 +2725,7 @@ impl Studio {
 
     pub fn select_screen_block(&mut self, face: &str, id: &str) {
         self.screens = true;
+        self.engine = false;
         self.selection = Selection::ScreenBlock {
             face: face.to_string(),
             id: id.to_string(),
@@ -2625,6 +3055,16 @@ impl Studio {
 
     pub fn check(&mut self) {
         if self.surface == Surface::Rules {
+            if self.engine && self.book.is_some() {
+                if let Some(draft) = self.engine_draft() {
+                    let result = draft.spec().and_then(|spec| crate::catalog::check_kernel(&spec));
+                    self.engine_edit().note = match result {
+                        Ok(_) => "Engine draft is valid. Save to publish the settings.".into(),
+                        Err(error) => error,
+                    };
+                }
+                return;
+            }
             if let Some(book) = self.open_book_doc() {
                 self.status = match self.rules_with_drafts(book) {
                     Ok(_) => "Draft field types look valid. Save to apply the shared profile.".into(),
@@ -2642,6 +3082,10 @@ impl Studio {
 
     pub fn save(&mut self) {
         if self.surface == Surface::Rules {
+            if self.engine && self.book.is_some() {
+                self.save_engine();
+                return;
+            }
             let Some(book) = self.open_book_doc() else {
                 self.status = "Choose a ruleset to save.".into();
                 return;
@@ -2694,6 +3138,7 @@ impl Studio {
                 self.selection = Selection::None;
                 self.load_fields();
                 self.seed_rules_rail();
+                    self.engine_drafts.remove(&book.id);
                 self.status = "Built-in Rules defaults restored.".into();
             }
             Err(error) => self.status = format!("Not reset. {error}"),
@@ -2782,6 +3227,7 @@ impl Studio {
                 locked: false,
             });
         }
+        self.engine_drafts.remove(&id);
         self.books.push(Book {
             id: id.clone(),
             name,
@@ -2795,6 +3241,8 @@ impl Studio {
             built_in: false,
             mechanics: Default::default(),
             wait_lines: Default::default(),
+            kernels: None,
+            runtime_status: "book_only".into(),
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
@@ -4590,6 +5038,8 @@ fn card_struggle() -> Book {
         built_in: false,
         mechanics: Default::default(),
         wait_lines: Default::default(),
+        kernels: None,
+        runtime_status: "book_only".into(),
     }
 }
 
@@ -4629,6 +5079,68 @@ fn shelf_of(path: &std::path::Path) -> AssetKind {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn engine_draft_validates_and_previews_without_changing_the_book() {
+        let mut studio = Studio::sample();
+        studio.draft_name = TextEdit::new("Studio Engine Preview Fixture");
+        studio.write_ruleset();
+        studio.show_engine();
+        assert!(studio.can_start_engine());
+        studio.start_engine();
+        assert!(studio.engine_draft().unwrap().dirty());
+        studio.engine_edit().select("strike");
+        studio.engine_edit().face.set_value(Some(10.0));
+        studio.preview_engine();
+        let preview = studio.engine_draft().unwrap().preview.as_ref().unwrap();
+        assert_eq!(preview.roll, Some(10));
+        assert!(preview.hit);
+        assert_eq!(preview.before["player"]["effort"], 2);
+        assert_eq!(preview.balances["player"]["effort"], 1);
+        assert_eq!(preview.balances["sample_target"]["guard"], 3);
+        assert!(studio.open_book_doc().unwrap().kernels.is_none());
+
+        studio.engine_edit().resources[0].maximum.set_value(Some(1.0));
+        studio.check();
+        assert!(studio.engine_draft().unwrap().note.contains("resources[0].initial"));
+        studio.preview_engine();
+        assert!(studio.engine_draft().unwrap().preview.is_none());
+
+        studio.show_screens();
+        assert!(studio.screens && !studio.engine);
+        studio.show_engine();
+        assert!(studio.engine && !studio.screens);
+        assert!(studio.engine_draft().unwrap().dirty());
+        studio.discard_engine();
+        assert!(studio.engine_draft().is_none());
+    }
+
+    #[test]
+    fn engine_discard_restores_saved_order_and_blocks_referenced_resource_removal() {
+        let mut studio = Studio::sample();
+        let spec = studio.engine_template().unwrap();
+        let mut book = card_struggle();
+        book.kernels = Some(serde_json::to_value(&spec).unwrap());
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        studio.show_engine();
+        let draft = studio.engine_edit();
+        assert!(!draft.dirty());
+        draft.remove_resource(0);
+        assert_eq!(draft.resources.len(), 2);
+        assert!(draft.note.contains("uses effort"));
+        draft.add_resource();
+        draft.resources.swap(0, 2);
+        draft.add_action();
+        draft.remove_action(1);
+        let edited = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap();
+        assert_eq!(edited.resources[0].id, "resource_1");
+        assert_eq!(edited.actions[1].id, "action_1");
+        studio.discard_engine();
+        let draft = studio.engine_draft().unwrap();
+        assert_eq!(draft.spec().unwrap(), spec);
+        assert!(!draft.dirty());
+    }
+
     use super::*;
 
     #[test]

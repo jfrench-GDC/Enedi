@@ -211,9 +211,67 @@ fn scenario_fields(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(line(k, s, "Title", "name"))
         .child(scenario_art(s, k, layer))
         .child(area(k, s, "Description", "description"))
+        .child(scenario_ruleset(s, k, layer))
         .child(place_choice(k, s, "Starting place", "starting"))
         .child(area(k, s, "Opening, read aloud", "setup"))
         .child(area(k, s, "Narration voice", "voice"))
+}
+
+fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let Some(scene) = s.open_scenario() else {
+        return col();
+    };
+    const MENU: &str = "pick-scenario-ruleset";
+    let scene_id = scene.id.clone();
+    let current = &scene.ruleset;
+    let choices: Vec<_> = s.books.iter()
+        .filter(|book| book.runs && !s.book_archived(&book.id))
+        .map(|book| (format!("{} · {}", book.name, book.id), book.id.clone()))
+        .collect();
+    let shown = choices.iter().find(|(_, id)| id == current)
+        .map_or_else(|| {
+            if current.is_empty() { "No ruleset".into() } else { current.clone() }
+        }, |(label, _)| label.clone());
+    let options: Vec<_> = choices.iter().map(|(label, _)| label.clone()).collect();
+    let column = col().w_full().gap(6.0).child(shell::kicker(k, "Ruleset"));
+    if options.is_empty() {
+        return column
+            .child(shell::prose(k, &shown))
+            .child(shell::prose(k, "No runnable rulesets on the shelf."));
+    }
+    column
+        .child(Select::new(MENU, &options)
+            .appearance(SelectAppearance::Field)
+            .fill()
+            .label("Ruleset")
+            .current(Some(&shown))
+            .open(s.audio_menu == MENU)
+            .on_toggle(|s: &mut Studio| {
+                if s.audio_menu == MENU { s.audio_menu.clear(); }
+                else { s.audio_menu = MENU.into(); }
+            })
+            .on_close(|s: &mut Studio| {
+                if s.audio_menu == MENU { s.audio_menu.clear(); }
+            })
+            .on_choose(move |s: &mut Studio, value: &str, _| {
+                s.audio_menu.clear();
+                let Some((_, id)) = choices.iter().find(|(label, _)| label == value) else { return; };
+                if s.scenario.as_deref() != Some(&scene_id)
+                    || !s.books.iter().any(|book| book.id == *id && book.runs)
+                    || s.book_archived(id)
+                {
+                    return;
+                }
+                if let Some(scene) = s.scenarios.iter_mut().find(|scene| scene.id == scene_id) {
+                    if scene.ruleset != *id {
+                        scene.ruleset.clone_from(id);
+                        s.dirty = true;
+                        s.status = "Ruleset changed in the draft. Save to use it in a new campaign.".into();
+                    }
+                }
+            })
+            .build(k, layer))
+        .child(shell::prose(k, "A new campaign uses the saved ruleset. An existing campaign keeps its rules."))
 }
 
 fn scenario_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {

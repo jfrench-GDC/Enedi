@@ -15,7 +15,10 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .state import Campaign
 
 try:
     import yaml  # type: ignore
@@ -35,8 +38,17 @@ def _supported_rulesets() -> set[str]:
     return set(PROFILES)
 
 
-# Populated from systems.PROFILES so every built engine can be named on a scenario.
+# Built-in IDs only. Authored runtimes are resolved from disk on each new launch.
 SUPPORTED_RULESETS = _supported_rulesets()
+
+
+def _resolve_runtime(ruleset: str) -> dict:
+    from .systems import resolve_runtime
+
+    try:
+        return resolve_runtime(ruleset)
+    except ValueError as exc:
+        raise ValueError(f"ruleset {ruleset!r} is not supported for play: {exc}") from exc
 
 
 def _as_list(v) -> list:
@@ -247,14 +259,18 @@ class Scenario:
         return self.lookup(self.locations, key)
 
     # -- validation --
-    def validate(self) -> list[str]:
-        """Return a list of issues. Empty means the scenario is play-ready."""
+    def validate(self, *, campaign: Campaign | None = None) -> list[str]:
+        """Check a new launch or a resume, which uses the save's pinned runtime."""
         issues: list[str] = []
-        if self.ruleset not in SUPPORTED_RULESETS:
-            issues.append(
-                f"ruleset {self.ruleset!r} is not supported yet "
-                f"(known: {sorted(SUPPORTED_RULESETS)}); add a ruleset implementation."
-            )
+        try:
+            if campaign is None:
+                _resolve_runtime(self.ruleset)
+            else:
+                if campaign.scenario_id != self.id or campaign.ruleset != self.ruleset:
+                    raise ValueError("The saved campaign no longer matches this scenario's ruleset")
+                campaign.runtime_spec()
+        except ValueError as exc:
+            issues.append(str(exc))
         if not self.starting_location:
             issues.append("no starting_location set")
         else:
@@ -461,15 +477,28 @@ class Scenario:
         return issues
 
     # -- build a starting Campaign from this scenario --
-    def build_campaign(self, campaign_id: str, *, seed: int | None = None) -> "Any":
-        from .state import Campaign, Entity, Edge, Fact
+    def build_campaign(self, campaign_id: str, *, seed: int | None = None) -> Campaign:
+        from . import kernels
+        from .state import Campaign, Entity, Edge, Fact, KERNEL_ACTOR_KINDS, pin_declarative_runtime
+
+        runtime = _resolve_runtime(self.ruleset)
+        snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
+                    if runtime["kind"] == "declarative" else None)
 
         c = Campaign(
             id=campaign_id,
             scenario_id=self.id,
             ruleset=self.ruleset,
             current_location=self.starting_location or None,
+            runtime=snapshot,
         )
+        if snapshot is not None:
+            hard = [issue for issue in self.validate(campaign=c) if not issue.startswith("warning:")]
+            if hard:
+                raise ValueError("; ".join(hard))
+            start = self.location(self.starting_location)
+            if start is not None:
+                c.current_location = start.id
         # NPCs
         for npc in self.npcs.values():
             e = Entity(id=npc.id, kind="npc", name=npc.name, data={
@@ -532,7 +561,7 @@ class Scenario:
         # Party (default player characters), expanding inventory refs to items.
         from .systems import profile_for
         from .dice import proficiency_from_dice
-        tuned = profile_for(self.ruleset).get("rules") or {}
+        tuned = {} if snapshot else (profile_for(self.ruleset).get("rules") or {})
         for member in self.party:
             dice = [d.to_dict() for d in member_dice(member)]  # dicebound: stable faces
             e = Entity(
@@ -647,7 +676,7 @@ class Scenario:
                     "reactions": [dict(r) for r in self.reactions],
                     # Places whose names the player has earned: the start, anywhere
                     # they have walked, and anywhere a scene has named aloud.
-                    "known_places": [self.starting_location] if self.starting_location else [],
+                    "known_places": [c.current_location] if c.current_location else [],
                     # Authored journal book + unlock order (Charles's casebook).
                     "journal_book": [dict(e) for e in (self.journal or [])
                                      if isinstance(e, dict) and e.get("id")],
@@ -744,8 +773,18 @@ class Scenario:
                         "location": enc.location,
                         "encounter": enc.id,
                         "tier": tier,
+                        **({"hidden": bool(enemy.get("hidden"))} if snapshot is not None else {}),
                     },
                 )
+
+        if snapshot is not None:
+            for ent in c.entities.values():
+                if ent.kind in KERNEL_ACTOR_KINDS:
+                    ent.data["kernel_resources"] = kernels.initial_resources(snapshot["spec"])
+                    ref = ent.data.get("location")
+                    location = self.location(ref) if isinstance(ref, str) else None
+                    if location is not None:
+                        ent.data["location"] = location.id
 
         # Relationship edges: an NPC's 'reacts_to' field becomes a queryable graph
         # edge, so Halven -> (rescued_wren) can be traversed by the DM. This is the
@@ -911,7 +950,7 @@ class Scenario:
         return cls(
             id=data.get("id", "scenario"),
             title=data.get("title", "Untitled"),
-            ruleset=data.get("ruleset", "ember-lite"),
+            ruleset=str(data.get("ruleset", "ember-lite") or "").strip().lower(),
             description=data.get("description", ""),
             starting_location=data.get("starting_location", ""),
             setup=data.get("setup", ""),

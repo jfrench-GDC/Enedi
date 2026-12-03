@@ -1,11 +1,13 @@
 """Write the rules shelf the studio reads. The source is the same book the rules editor opens."""
 
-import hashlib
 import json
 import sys
 
+from dmcore import kernels
 from dmcore.book import CHAPTERS, family_list
-from dmcore.systems import PROFILES, delete_profile, list_profiles, profile_for, save_profile
+from dmcore.systems import (
+    PROFILES, delete_profile, list_profiles, profile_for, profile_revision as revision, save_profile,
+)
 
 
 def entry_text(entry: dict) -> str:
@@ -120,10 +122,6 @@ def screens_of(profile: dict) -> dict:
     }
 
 
-def revision(profile: dict) -> str:
-    return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
-
-
 def project(profile: dict, says: dict) -> dict:
     source = profile.get("book") or {}
     chapters = []
@@ -155,6 +153,8 @@ def project(profile: dict, says: dict) -> dict:
         "flags": {key: bool(profile.get(key)) for key in ("hands", "reactions", "improvised", "sanity", "conditions")},
         "mechanics": profile.get("rules") or {},
         "wait_lines": profile.get("wait") or {},
+        "kernels": profile.get("kernels"),
+        "runtime_status": profile["runtime_status"],
     }
 
 
@@ -211,6 +211,9 @@ def save_studio_book(draft: dict, says: dict) -> dict:
                 raise ValueError(f"Unknown or incorrectly typed {field} field: {key}")
         if values:
             profile[target] = {**defaults, **values}
+    if "kernels" in draft:
+        profile["kernels"] = draft["kernels"]
+    profile["revision"] = draft.get("revision", "")
     return project(save_profile(profile), says)
 
 
@@ -220,17 +223,24 @@ def main() -> None:
         for row in family_list()
     ]
     says = {row["id"]: row["says"] for row in families}
-    if sys.argv[1:] in (["--save"], ["--reset"]):
+    if sys.argv[1:] in (["--save"], ["--reset"], ["--check-kernels"], ["--preview-kernels"]):
         try:
             draft = json.load(sys.stdin)
-            result = reset_studio_book(draft, says) if sys.argv[1] == "--reset" else save_studio_book(draft, says)
+            if sys.argv[1] == "--check-kernels":
+                result = kernels.validate(draft.get("kernels"))
+            elif sys.argv[1] == "--preview-kernels":
+                result = kernels.preview(draft.get("kernels"), draft.get("action"), draft.get("face", 1))
+            elif sys.argv[1] == "--reset":
+                result = reset_studio_book(draft, says)
+            else:
+                result = save_studio_book(draft, says)
             json.dump(result, sys.stdout)
         except (KeyError, OSError, TypeError, ValueError) as err:
             raise SystemExit(str(err)) from None
         return
     books = [project(profile, says) for profile in list_profiles()]
     books.sort(key=lambda book: (not book["runs"], book["name"].lower()))
-    json.dump({"families": families, "books": books}, sys.stdout)
+    json.dump({"families": families, "books": books, "kernel_catalog": kernels.vocabulary()}, sys.stdout)
 
 def reset_studio_book(draft: dict, says: dict) -> dict:
     key = draft["id"]
@@ -239,7 +249,7 @@ def reset_studio_book(draft: dict, says: dict) -> dict:
     current = profile_for(key, book=True)
     if revision(current) != draft["revision"]:
         raise ValueError("This ruleset changed on disk. Reload it before restoring defaults.")
-    delete_profile(key)
+    delete_profile(key, expected_revision=draft["revision"])
     return project(profile_for(key, book=True), says)
 
 

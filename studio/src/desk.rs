@@ -28,6 +28,9 @@ pub fn creating(s: &Studio) -> bool {
 }
 
 fn creation_open(state: &Value) -> bool {
+    if authored_panel(state).is_some() {
+        return false;
+    }
     let pool = state
         .get("system")
         .and_then(|system| system.get("pool"))
@@ -546,6 +549,15 @@ fn story(s: &Studio, k: &Kit) -> El {
     if let Some(line) = wait_pill_text(s) {
         page = page.child(think_pill(k, &line));
     }
+    if s.desk_face == DeskFace::Player
+        && authored_panel(state).is_some()
+        && !s.status.is_empty()
+        && !s.status.ends_with("is on the table.")
+        && !s.status.contains("Nothing was charged")
+        && s.status != "Connected as a guest."
+    {
+        page = page.child(shell::prose(k, &s.status).key("desk-action-status"));
+    }
     page.child(composer(s, k).w_full().max_w(720.0))
 }
 
@@ -614,6 +626,9 @@ fn pending_theater(s: &Studio) -> Option<(&Value, String, usize)> {
         return None;
     }
     let state = s.table_state.as_ref()?;
+    if authored_panel(state).is_some() {
+        return None;
+    }
     let theater = state.get("last_theater").filter(|value| value.is_object());
     let gate = state.get("last_gate").filter(|value| value.is_object());
     let result = match (theater, gate) {
@@ -875,13 +890,25 @@ fn composer(s: &Studio, k: &Kit) -> El {
 }
 
 fn rail(s: &Studio, k: &Kit) -> El {
-    let tabs = if s.desk_face == DeskFace::Gm {
+    let mut tabs = if s.desk_face == DeskFace::Gm {
         gm_tabs(s)
     } else {
         player_tabs(s)
     };
+    let authored = s.table_state.as_ref().and_then(authored_panel);
+    if s.desk_face == DeskFace::Player && authored.is_some() {
+        tabs.retain(|(id, _)| id != "hands");
+        if tabs.is_empty() {
+            tabs.push(("play".into(), "Play".into()));
+        }
+    }
     let current = open_tab(s, &tabs);
     let play_page = s.desk_face == DeskFace::Player && current == "play";
+    // Keep authored mechanics available even if a published screen moved or hid Actions.
+    let authored_page = s.desk_face == DeskFace::Player
+        && authored.is_some()
+        && (play_page || !tabs.iter().any(|(id, _)| id == "play")
+            && tabs.first().is_some_and(|(id, _)| *id == current));
     let mut body = col()
         .key("table-panel")
         .w_full()
@@ -905,7 +932,15 @@ fn rail(s: &Studio, k: &Kit) -> El {
             }
         }
     }
-    if blocks.is_empty() {
+    if let Some((state, authored)) = s.table_state.as_ref().zip(authored).filter(|_| authored_page) {
+        if state.get("seated") != Some(&Value::Bool(false)) {
+            body = body.child(authored_resources(k, authored));
+            if campaign_ending(state).is_none() {
+                body = body.child(authored_actions(k, state, authored));
+            }
+        }
+    }
+    if blocks.is_empty() && !authored_page {
         body = body.child(shell::prose(k, "Nothing on this page."));
     }
     for block in &blocks {
@@ -916,7 +951,7 @@ fn rail(s: &Studio, k: &Kit) -> El {
             body = body.child(view);
         }
     }
-    let pool = s.table_state.as_ref().is_some_and(|state| {
+    let pool = authored.is_none() && s.table_state.as_ref().is_some_and(|state| {
         truth(state.get("system").unwrap_or(&Value::Null), "pool")
     });
     // Sheet games keep this line under the play chips. A dice pool replaces it with the well.
@@ -1141,7 +1176,7 @@ fn play_notes(k: &Kit, state: &Value, reach: bool) -> Option<El> {
         return None;
     }
     let system = state.get("system").cloned().unwrap_or(Value::Null);
-    let pool = truth(&system, "pool");
+    let pool = authored_panel(state).is_none() && truth(&system, "pool");
     let place = state.get("location").cloned().unwrap_or(Value::Null);
     let mut column = col().w_full().gap(8.0);
     let mut any = false;
@@ -1221,6 +1256,11 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
     let system = state.get("system").cloned().unwrap_or(Value::Null);
     if s.desk_face == DeskFace::Player && campaign_ending(&state).is_some()
         && matches!(block.id.as_str(), "actions" | "reactions" | "improvised") {
+        return None;
+    }
+    if s.desk_face == DeskFace::Player && authored_panel(&state).is_some()
+        && matches!(block.id.as_str(), "actions" | "reactions" | "improvised" | "hands")
+    {
         return None;
     }
     let body = match block.id.as_str() {
@@ -1427,6 +1467,100 @@ fn improvised_block(k: &Kit, state: &Value) -> Option<El> {
         }
     }
     Some(column)
+}
+
+fn authored_panel(state: &Value) -> Option<&Value> {
+    state.get("authored").filter(|panel| panel.is_object())
+}
+
+fn authored_label(row: &Value, key: &str) -> String {
+    let label = string(row, key);
+    if label.is_empty() { string(row, "id") } else { label }
+}
+
+fn authored_resources(k: &Kit, authored: &Value) -> El {
+    let mut column = col().w_full().gap(8.0).key("authored-resources")
+        .child(shell::kicker(k, "Resources"));
+    for resource in array(authored, "resources") {
+        let label = authored_label(&resource, "label");
+        column = column.child(meter(
+            k, &label, int_of(&resource, "current"), int_of(&resource, "maximum"), "#e0a33a",
+        ).key(format!("authored-resource-{}", string(&resource, "id"))));
+    }
+    column
+}
+
+fn authored_cost(action: &Value, resources: &[Value]) -> String {
+    let costs: Vec<_> = action.get("cost").and_then(Value::as_object).into_iter().flatten()
+        .map(|(id, amount)| {
+            let label = resources.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+                .map_or_else(|| id.clone(), |row| authored_label(row, "label"));
+            format!("{amount} {label}")
+        })
+        .collect();
+    if costs.is_empty() { "Free".into() } else { costs.join(" · ") }
+}
+
+fn authored_request(action: &str, target: Option<&str>) -> Value {
+    match target {
+        Some(target) => serde_json::json!({"type": "kernel_action", "action": action, "target": target}),
+        None => serde_json::json!({"type": "kernel_action", "action": action}),
+    }
+}
+
+fn authored_actions(k: &Kit, state: &Value, authored: &Value) -> El {
+    let mut column = col().w_full().gap(8.0).key("authored-actions")
+        .child(shell::kicker(k, "Actions"));
+    let pending = crate::table::busy() || truth(state, "turn_pending");
+    let resources = array(authored, "resources");
+    for action in array(authored, "actions") {
+        let id = string(&action, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let label = authored_label(&action, "label");
+        let reason = string(&action, "blocked");
+        let disabled = pending || !reason.is_empty();
+        let mut card = col().w_full().gap(4.0)
+            .key(format!("authored-action-{id}"))
+            .child(shell::kicker(k, &label))
+            .child(shell::prose(k, &authored_cost(&action, &resources)));
+        if !reason.is_empty() {
+            card = card.child(shell::prose(k, &reason));
+        }
+        match action.get("target").and_then(Value::as_str) {
+            Some("self") => card = card.child(authored_button(k, label, &id, None, disabled)),
+            Some("actor") => {
+                for target in array(&action, "targets") {
+                    let target_id = string(&target, "id");
+                    if !target_id.is_empty() {
+                        let name = authored_label(&target, "name");
+                        let kind = string(&target, "kind");
+                        let label = if kind.is_empty() { name } else { format!("{name} · {kind}") };
+                        card = card.child(authored_button(k, label, &id, Some(&target_id), disabled));
+                    }
+                }
+            }
+            _ => {}
+        }
+        column = column.child(card);
+    }
+    column
+}
+
+fn authored_button(k: &Kit, label: String, action: &str, target: Option<&str>, disabled: bool) -> El {
+    let body = authored_request(action, target);
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .disabled(disabled)
+        .on_press(move |s: &mut Studio| {
+            if !crate::table::busy() {
+                s.status.clear();
+                s.desk_act("/api/act", body.clone());
+            }
+        })
+        .build(k)
+        .key(format!("authored-send-{action}-{}", target.unwrap_or("")))
 }
 
 fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
@@ -2180,6 +2314,9 @@ fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
     }
     heading = heading.child(shell::stack_title(k, &name));
     let mut column = col().w_full().gap(10.0).child(heading);
+    if let Some(authored) = authored_panel(state) {
+        return column.child(authored_resources(k, authored));
+    }
     if !matches!(kind.as_str(), "highest" | "fudge" | "rank" | "quorum") {
         column = column.child(meter(
             k,
@@ -3596,6 +3733,9 @@ pub fn wait_line(system: &Value, state: &Value, path: &str, body: &str) -> Strin
             return text.to_string();
         }
     }
+    if key == "action" {
+        return "Resolving action…".into();
+    }
     if key != "idle" {
         if let Some(text) = pack.and_then(|pack| pack.get("idle")).and_then(Value::as_str) {
             let text = text.trim();
@@ -3633,11 +3773,90 @@ fn wait_key(state: &Value, path: &str, body: &str) -> String {
             match kind.as_str() {
                 "attack" | "strike" => "strike".into(),
                 "check" => "scene".into(),
+                "kernel_action" => "action".into(),
                 _ => "idle".into(),
             }
         }
         _ => "idle".into(),
     }
+}
+
+#[test]
+fn authored_desk_uses_kernel_ids_and_optional_target() {
+    let state = serde_json::json!({
+        "system": {"pool": true, "rail": {"play": "Play", "hands": "Hands"},
+                   "layout": {"player": {"play": ["improvised", "reactions"], "off": ["actions"]}}},
+        "pc": {"dice_chosen": false},
+        "scene": {"needs_glance": true},
+        "authored": {
+            "resources": [{"id": "stamina", "label": "Stamina", "current": 3, "maximum": 5}],
+            "actions": [
+                {"id": "rest", "label": "Rest", "cost": {}, "target": "self",
+                 "targets": [], "blocked": ""},
+                {"id": "push", "label": "Push", "cost": {"stamina": 2}, "target": "actor",
+                 "targets": [{"id": "foe-1", "name": "Guard", "kind": "enemy"}], "blocked": ""},
+                {"id": "taunt", "label": "Taunt", "cost": {}, "target": "actor",
+                 "targets": [], "blocked": "No available target"}
+            ]
+        }
+    });
+    let panel = authored_panel(&state).unwrap();
+    let resources = array(panel, "resources");
+    let actions = array(panel, "actions");
+    assert!(!creation_open(&state));
+    assert!(authored_panel(&serde_json::json!({"authored": null})).is_none());
+    assert_eq!(authored_cost(&actions[0], &resources), "Free");
+    assert_eq!(authored_cost(&actions[1], &resources), "2 Stamina");
+    let rest = authored_request(&string(&actions[0], "id"), None);
+    assert_eq!(rest, serde_json::json!({"type": "kernel_action", "action": "rest"}));
+    let push = authored_request(
+        &string(&actions[1], "id"),
+        actions[1].pointer("/targets/0/id").and_then(Value::as_str),
+    );
+    assert_eq!(push, serde_json::json!({"type": "kernel_action", "action": "push", "target": "foe-1"}));
+    assert_eq!(wait_line(&Value::Null, &state, "/api/act", &rest.to_string()), "Resolving action…");
+
+    let mut studio = Studio::sample();
+    studio.surface = crate::model::Surface::Desk;
+    studio.desk_face = DeskFace::Player;
+    studio.table_state = Some(state);
+    let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
+    rt.frame(0.0);
+    for key in ["authored-resource-stamina", "authored-send-rest-", "authored-send-push-foe-1", "authored-action-taunt"] {
+        assert!(rt.find(key).is_some(), "missing {key}");
+    }
+    for key in ["authored-send-taunt-", "block-actions", "block-reactions", "block-improvised", "desk-look"] {
+        assert!(rt.find(key).is_none(), "unexpected {key}");
+    }
+}
+
+#[test]
+fn board_can_bind_a_runnable_authored_ruleset_in_the_draft() {
+    let mut studio = Studio::sample();
+    studio.open_scenario_board("ember-hollow");
+    studio.edit_scenario();
+    let mut runnable = studio.books[0].clone();
+    runnable.id = "authored-trial".into();
+    runnable.name = "Authored trial".into();
+    runnable.built_in = false;
+    runnable.runs = true;
+    runnable.runtime_status = "declarative".into();
+    let mut reference = runnable.clone();
+    reference.id = "reference-trial".into();
+    reference.runs = false;
+    reference.runtime_status = "book_only".into();
+    studio.books.clear();
+    studio.books.extend([reference, runnable]);
+    let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 1000.0), rune::Env::default());
+    rt.frame(0.0);
+    for key in ["pick-scenario-ruleset-trigger", "option0"] {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.open_scenario().unwrap().ruleset, "authored-trial");
+    assert!(rt.state.dirty);
 }
 
 fn last_player_text(state: &Value) -> String {

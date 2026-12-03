@@ -2421,6 +2421,12 @@
     return waitLine("idle", "The moment holds.");
   }
 
+  function syncAuthoredBusy() {
+    if (!state || !state.authored) return;
+    const busy = gmBusy || fastBusy || !!state.turn_pending;
+    document.querySelectorAll("[data-kernel-ready]").forEach((btn) => { btn.disabled = busy; });
+  }
+
   function setGmBusy(on, label) {
     gmBusy = on;
     const dead = playerDead(state);
@@ -2433,6 +2439,7 @@
     } else if (!fastBusy) {
       $("thinkpill").classList.add("hidden");
     }
+    syncAuthoredBusy();
     syncMic();
   }
 
@@ -2497,7 +2504,7 @@
 
   function syncRailCapabilities() {
     const sys = (state || {}).system || {};
-    const handsOn = !!sys.hands;
+    const handsOn = !!sys.hands && !(state || {}).authored;
     const railLabels = sys.rail || {};
     for (const name of RAIL_TABS) {
       const tabEl = document.querySelector(`#rail-nav .rail-tab[data-rail="${name}"]`);
@@ -2530,7 +2537,7 @@
   function setRailTab(name) {
     syncRailCapabilities();
     if (!RAIL_TABS.includes(name)) return;
-    if (name === "hands" && !((state || {}).system || {}).hands) name = "play";
+    if (name === "hands" && ((state || {}).authored || !((state || {}).system || {}).hands)) name = "play";
     railPanel = name;
     railPulse[name] = 0;
     if (state) railAck[name] = railAttention(name, state);
@@ -2594,6 +2601,7 @@
     return { canPlay, canFist, anyPool, pending: !!pc.pending_attack };
   }
   function playHot(s) {
+    if (s.authored) return !phoneView && !!(s.scene && s.scene.needs_glance);
     const pc = s.pc || {};
     if (pc.pending_attack) return true;
     if (!phoneView && s.scene && s.scene.needs_glance) return true;
@@ -2873,7 +2881,7 @@
 
   const NARRATIVE_KINDS = new Set([
     "omen", "glance", "look", "examine", "read", "talk", "depart", "remain",
-    "move", "take", "cure", "quorum_move", "objective", "victory",
+    "move", "take", "cure", "quorum_move", "kernel_action", "objective", "victory",
   ]);
 
   function isNarrative(e) {
@@ -3578,7 +3586,8 @@
   }
 
   function renderYou(s) {
-    return DMUI.sheet(s.pc || {}, s.system || {});
+    const sys = s.system || {};
+    return DMUI.sheet(s.pc || {}, s.authored ? { ...sys, pool: false } : sys);
   }
 
   const openJournalIds = new Set();
@@ -3721,10 +3730,10 @@
   function handParts(s) {
     const pc = s.pc || {};
     const sys = s.system || {};
-    const percentile = sys.sheet === "percentile";
-    const poolRules = !!sys.pool;
-    const handRules = !!sys.hands;
-    const pending = pc.pending_attack;
+    const authored = s.authored;
+    const poolRules = !authored && !!sys.pool;
+    const handRules = !authored && !!sys.hands;
+    const pending = !authored && pc.pending_attack;
     let html = sceneLog(s);
 
     // Short toast for the item just gained or lost; auto-dismisses.
@@ -3743,7 +3752,7 @@
     }
     let parts = { scene: html };
     const ailments = pc.ailments || [];
-    if (ailments.length) {
+    if (!authored && ailments.length) {
       parts.ailments = `<div class="seen"><div class="who">Omen</div><div class="hand">${
         ailments.map((a) => {
           const cost = Object.entries(a.cost || {}).map(([k, v]) => `${v} ${k}`).join(", ");
@@ -3801,9 +3810,8 @@
     const handIds = new Set(handList.map((h) => h.id));
     const activeIds = new Set(handList.filter((h) => h.ready).map((h) => h.id));
     const inCombat = !!pc.in_combat;
-    const usableCards = (handRules && inCombat)
-      ? (s.hand || []).filter((c) => activeIds.has(c.id))
-      : (s.hand || []);
+    const usableCards = authored ? [] : (s.hand || []).filter((c) =>
+      !handRules || !inCombat || activeIds.has(c.id));
     const canPlay = usableCards.some((c) => (c.abilities || []).some((ab) =>
       ab.affordable && !(ab.needs_target && !enemies.length)));
     const canFist = handRules && inCombat && enemies.length
@@ -3868,7 +3876,7 @@
     }
 
     // Improvised objects are a die you play once a fight has started.
-    const improvised = inCombat ? (s.improvised || []) : [];
+    const improvised = !authored && inCombat ? (s.improvised || []) : [];
     if (improvised.length) {
       const cards = [];
       for (const q of improvised) {
@@ -3917,6 +3925,12 @@
       if (knownWays.length) {
         parts.improvised = `${parts.improvised || ""}${DMUI.ways(knownWays, { disabled: fastBusy })}`;
       }
+    }
+    const deskGlance = (!phoneView && glance) ? glance : "";
+    if (authored) {
+      // The pinned runtime, not the profile's inherited family/sheet, owns these moves.
+      parts.actions = DMPanels.playsBlock(deskGlance + DMPanels.authoredPlay(authored));
+      return parts;
     }
     if (!canPlay && !canFist) {
       if (!poolRules) {
@@ -3987,7 +4001,6 @@
         : (spentOut ? `Roll round ${roundN + 1}` : `Next round (${roundN + 1})`);
       roll = `<button id="roll" class="xl" ${fastBusy ? "disabled" : ""}>${esc(rollLabel)}</button>`;
     }
-    const deskGlance = (!phoneView && glance) ? glance : "";
     // Player actions (look / strike / cards) stay in .plays; dice + Roll pin to the well.
     if (deskGlance) plays = deskGlance + plays;
     if (plays || dice || roll || dieChart || d20Badges || note || roundMeter) {
@@ -4357,6 +4370,7 @@
       DMPanels.bindChips(document.getElementById("rail-play"));
       DMPanels.bindChips(document.getElementById("hand"));
     }
+    syncAuthoredBusy();
     bindJournal($("journal"));
     syncStoryRoll();
   }
@@ -4423,7 +4437,7 @@
     renderPlace(state);
     const flags = rollFlags();
     rollDice = flags.freshShown;
-    const pendingNow = state.pc && state.pc.pending_attack;
+    const pendingNow = !state.authored && state.pc && state.pc.pending_attack;
     const attackKey = pendingNow ? `${pendingNow.attacker_name}:${pendingNow.d20}` : "";
     const freshAttack = booted && !!attackKey && attackKey !== seenAttack;
     seenAttack = attackKey;
@@ -4478,7 +4492,7 @@
     window.__dmState = state;
     window.placeAudio = placeAudio;
     if (!flags.freshGate) playResultSfxFromState();
-    const pending = state.pc && state.pc.pending_attack;
+    const pending = pendingNow;
     const alertTab = document.querySelector(
       phoneView ? 'nav.dock .tab[data-tab="you"]' : 'nav.dock .tab[data-tab="hand"]'
     );
@@ -4503,7 +4517,7 @@
     }
     syncRailNotices(state);
     if (!deskView) paintRailBadges();
-    const made = !sys.pool || (state.pc.vitals_chosen && state.pc.dice_chosen);
+    const made = state.authored || !sys.pool || (state.pc.vitals_chosen && state.pc.dice_chosen);
     if (pending && !prevPending) {
       setTab(phoneView ? "you" : "hand");
       if (deskView) setRailTab("play");
@@ -4609,6 +4623,7 @@
     if (calloutLive) dismissCallout(calloutLive);
     skipTypewriter();
     fastBusy = true;
+    syncAuthoredBusy();
     $("commit").disabled = true;
     $("thinklabel").textContent = waitLineFor("", kind);
     $("thinkpill").classList.remove("hidden");
@@ -5796,7 +5811,7 @@
   function creationOpen() {
     const sys = (state && state.system) || {};
     const pc = state && state.pc;
-    if (!pc || !sys.pool) return false;
+    if (!pc || state.authored || !sys.pool) return false;
     return pc.vitals_chosen === false || pc.dice_chosen === false;
   }
   function syncCreate() {

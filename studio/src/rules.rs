@@ -1,6 +1,6 @@
 //! The rules shelf, and one open book: chapters on the left, entries on the right.
 //!
-//! A book written here is not a runnable engine. Built-in entries that already run stay marked.
+//! Chapters, screen layout, and declarative engine configuration are separate workspaces.
 
 use rune::{El, col, row, text};
 use rune_kit::shell::SidebarRow;
@@ -9,8 +9,13 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
 use crate::model::{ScreenZone, Selection, Studio};
 use crate::shell;
 
+#[path = "rules_engine.rs"]
+mod engine;
+
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
-    if s.book.is_some() && s.screens {
+    if s.book.is_some() && s.engine {
+        (contents(s, k), engine::workspace(s, k), engine::inspector(s, k))
+    } else if s.book.is_some() && s.screens {
         (contents(s, k), screens(s, k), screen_inspector(s, k))
     } else if s.book.is_some() {
         (contents(s, k), chapter(s, k), entry_inspector(s, k))
@@ -29,11 +34,14 @@ fn contents(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .child(chapter_row(k, "Screens", "screens", s.screens, |s, _| {
             s.show_screens();
+        }))
+        .child(chapter_row(k, "Engine", "engine", s.engine, |s, _| {
+            s.show_engine();
         }));
     if let Some(book) = s.open_book_doc() {
         for chapter in &book.chapters {
             let id = chapter.id.clone();
-            let on = !s.screens && s.chapter == chapter.id;
+            let on = !s.screens && !s.engine && s.chapter == chapter.id;
             column = column.child(chapter_row(
                 k,
                 &chapter.title,
@@ -67,7 +75,7 @@ fn shop_note(k: &Kit) -> El {
         .gap(12.0)
         .child(shell::prose(
             k,
-            "The rulesets on this machine. Opening one shows its chapters. A ruleset runs on the table only when the engine already knows it.",
+            "Open a ruleset to see its chapters, screens, and engine status.",
         ))
 }
 
@@ -79,11 +87,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
     let mut cards = Vec::new();
     for book in books {
         let family = s.family_name(&book.family);
-        let state = if book.runs {
-            "Runs on this table"
-        } else {
-            "Written, not run"
-        };
+        let state = engine::runtime_label(book);
         let foot = format!("{family} · {state}");
         let id = book.id.clone();
         let on = s.book.as_deref() == Some(book.id.as_str());
@@ -155,7 +159,7 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
             .child(shell::stack_title(k, "New ruleset"))
             .child(shell::prose(
                 k,
-                "The family decides which chapters the book opens with. Everything in it can be rewritten. The engine does not roll it yet.",
+                "The family chooses the starting chapters. To configure mechanics, open Engine in the new book.",
             ))
             .child(
                 Field::new()
@@ -225,7 +229,7 @@ fn entry_inspector(s: &Studio, k: &Kit) -> El {
     let mark = if runs {
         "This book runs on the table. An entry the engine already owns stays marked."
     } else {
-        "Written, not run. Saving this book does not make an engine."
+        "Writing a chapter does not change mechanics. Open Engine for this ruleset’s runtime status."
     };
     let active = match &s.selection {
         Selection::Entry { chapter, id, .. } => s.open_book_doc()

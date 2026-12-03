@@ -17,7 +17,7 @@ import shutil
 from contextlib import contextmanager
 from typing import Any
 
-from .scenario import SUPPORTED_RULESETS, Scenario, _as_list, load_scenario
+from .scenario import Scenario, _as_list, load_scenario
 
 try:
     import yaml  # type: ignore
@@ -234,11 +234,8 @@ def _merge(current: dict, posted: dict) -> dict:
         if key in posted:
             merged[key] = posted[key]
     if "ruleset" in posted:
-        name = str(posted.get("ruleset") or "").strip()
-        if name not in SUPPORTED_RULESETS:
-            merged["ruleset"] = name or current.get("ruleset")
-        else:
-            merged["ruleset"] = name
+        # Admission is checked against the live runtime registry by check_document.
+        merged["ruleset"] = str(posted.get("ruleset") or "").strip().lower() or current.get("ruleset")
     # Character sheets and defence reactions have their own editor pages. A blank
     # party is treated as "not editing sheets", so the scenario page cannot wipe them.
     party = posted.get("party")

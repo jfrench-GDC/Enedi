@@ -14,6 +14,7 @@ by the language model. The model can suggest; only the engine can commit.
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import replace
 
 from .dice import (
@@ -23,10 +24,11 @@ from .dice import (
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
 from . import environment
+from . import kernels
 from . import rules
 from .scenario import sound_from_map
 from .state import (
-    Campaign, StateStore, Entity, RollRecord, EventRecord, new_id, now,
+    Campaign, StateStore, Entity, RollRecord, EventRecord, KERNEL_ACTOR_KINDS, new_id, now,
 )
 
 
@@ -302,6 +304,9 @@ class Engine:
         persist: bool = True,
     ) -> None:
         self.campaign = campaign
+        self._kernel_spec = campaign.runtime_spec()
+        self._kernel_limits = ({row["id"]: row["maximum"] for row in self._kernel_spec["resources"]}
+                               if self._kernel_spec is not None else {})
         self.store = store
         self.roller = roller or Roller()
         self.persist = persist and store is not None
@@ -409,6 +414,108 @@ class Engine:
         fumble = int(ruleset.get("fumble_natural", rules.FUMBLE_NATURAL))
         mult = int(ruleset.get("crit_multiplier", 2))
         return crit, fumble, mult
+
+    @property
+    def kernel_spec(self) -> dict | None:
+        """A detached copy of the running campaign's executable rules, if any."""
+        return deepcopy(self._kernel_spec)
+
+    def _kernel_balance(self, ent: Entity) -> dict | None:
+        pool = ent.data.get("kernel_resources")
+        if (isinstance(pool, dict) and pool.keys() == self._kernel_limits.keys()
+                and all(type(value) is int and 0 <= value <= self._kernel_limits[key]
+                        for key, value in pool.items())):
+            return pool
+        return None
+
+    def _kernel_actor(self, actor: str) -> Entity:
+        ent = self.campaign.entities.get(actor) if isinstance(actor, str) else None
+        if ent is None or ent.kind != "pc" or self._kernel_balance(ent) is None:
+            raise EngineError("Actor is not available")
+        if not ent.alive():
+            raise ActorDownError(ent.name, dead="dead" in (ent.conditions or []))
+        place = self.campaign.entities.get(self._actor_here(ent))
+        if place is None or place.kind != "location":
+            raise EngineError("Actor is not available")
+        return ent
+
+    def _kernel_targets(self, actor: Entity) -> dict[str, Entity]:
+        here = self._actor_here(actor)
+        return {
+            ent.id: ent for ent in self.campaign.entities.values()
+            if ent.id != actor.id and ent.kind in KERNEL_ACTOR_KINDS and ent.alive()
+            and not ent.data.get("hidden")
+            and (self._actor_here(ent) if ent.kind == "pc" else ent.data.get("location")) == here
+            and self._kernel_balance(ent) is not None
+        }
+
+    def kernel_targets(self, actor: str) -> list[dict]:
+        """Other visible, living, co-located actors selectable by a player."""
+        if self._kernel_spec is None:
+            return []
+        try:
+            ent = self._kernel_actor(actor)
+        except EngineError:
+            return []
+        return [{"id": target.id, "name": target.name, "kind": target.kind}
+                for target in self._kernel_targets(ent).values()]
+
+    def kernel_action(self, actor: str, action_id: str | None, target: str | None = None) -> dict:
+        """Resolve a player action against pinned rules and the authoritative scene."""
+        spec = self._kernel_spec
+        if spec is None:
+            raise EngineError("This campaign has no authored actions")
+        action = next((row for row in spec["actions"] if row["id"] == action_id), None)
+        if action is None:
+            raise EngineError("Unknown action")
+        ent = self._kernel_actor(actor)
+        if action["target"] == "self":
+            if target not in (None, "", ent.id):
+                raise EngineError("This action targets yourself")
+            tgt = ent
+        else:
+            if target in (None, "", ent.id):
+                raise EngineError("Choose another actor")
+            tgt = self._kernel_targets(ent).get(target) if isinstance(target, str) else None
+            if tgt is None:
+                raise EngineError("Target is not available")
+
+        participants = {ent.id: ent, tgt.id: tgt}
+        before = {key: member.data["kernel_resources"] for key, member in participants.items()}
+        try:
+            resolved = kernels.resolve(spec, action_id, ent.id, tgt.id, before,
+                                       lambda sides: self.roller.roll(f"1d{sides}").total)
+        except ValueError as exc:
+            raise EngineError(str(exc)) from exc
+
+        result = {"kind": "kernel_action", "actor": ent.id, "label": action["label"], **resolved}
+        outcome = "hit" if resolved["hit"] else "miss"
+        roll = None
+        if resolved["roll"] is not None:
+            face = resolved["roll"]
+            roll = RollRecord(new_id("r"), self.campaign.id, now(), ent.id,
+                              f"1d{action['roll']['sides']}", face, [face],
+                              purpose=action["label"], outcome=outcome)
+        event = EventRecord(new_id("ev"), self.campaign.id, now(),
+                            "kernel_action", deepcopy(result))
+        for key, member in participants.items():
+            member.data["kernel_resources"] = dict(resolved["balances"][key])
+        if roll is not None:
+            self.campaign.roll_log.append(roll)
+        self.campaign.event_log.append(event)
+        try:
+            # Only resources and logs changed; there are no graph changes to sync.
+            if self.persist and self.store is not None:
+                self.store.save(self.campaign)
+        except Exception:
+            for key, member in participants.items():
+                member.data["kernel_resources"] = before[key]
+            if roll is not None:
+                self.campaign.roll_log.pop()
+            self.campaign.event_log.pop()
+            raise
+        self._results.append(deepcopy(result))
+        return result
 
     # -- rolls (always recorded) --
     def roll(self, formula: str, actor: str = "gm", purpose: str | None = None,

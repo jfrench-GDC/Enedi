@@ -26,6 +26,7 @@ live-transcript.json
 *.bak
 *.yaml.write.lock
 *.yml.write.lock
+prototype/rulesets/.write.lock
 
 # OS / editor
 .DS_Store

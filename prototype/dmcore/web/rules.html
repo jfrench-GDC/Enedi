@@ -725,7 +725,7 @@ async function save() {
 async function remove() {
   try {
     const id = current.id, at = current.at, builtIn = current.engine;
-    const out = await api("/api/ruleset/delete", { id });
+    const out = await api("/api/ruleset/delete", { id, revision: current.revision });
     data.profiles = out.profiles;
     dirty = false;
     asking = "";
