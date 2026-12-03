@@ -211,6 +211,51 @@
     background: var(--interactive);
   }
   .party-strip .seat-pill.open { opacity: .55; background: transparent; }
+  /* U3: calm mid-pulse Frame / Ledger find cue for Quorum seats. */
+  #protocol-cue {
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 0 var(--space-06) var(--space-04);
+    border-bottom: var(--border-width) solid var(--border-subtle);
+    background: var(--background);
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  #protocol-cue[hidden] { display: none !important; }
+  .protocol-cue {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-03) var(--space-05);
+    max-width: 40rem;
+  }
+  .protocol-cue .cue-kicker {
+    font: 650 .62rem var(--font-sans);
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--gold);
+  }
+  .protocol-cue .cue-jump {
+    appearance: none;
+    margin: 0;
+    padding: var(--space-02) var(--space-04);
+    min-height: 28px;
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--layer-02);
+    color: var(--text-secondary);
+    font: 650 .72rem var(--font-sans);
+    letter-spacing: .02em;
+  }
+  .protocol-cue .cue-jump:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+  .protocol-cue .cue-jump:focus-visible {
+    outline: 2px solid var(--interactive);
+    outline-offset: 2px;
+  }
   .speak {
     margin-left: auto; flex: 0 0 auto;
     background: transparent; color: var(--text-primary);
@@ -1802,6 +1847,9 @@
     bottom: calc(74px + env(safe-area-inset-bottom));
     max-height: min(52vh, 420px);
   }
+  html.phone #protocol-cue {
+    padding-left: 10px; padding-right: 10px;
+  }
   html.phone #place-brief {
     flex: none; padding: 0; border: 0;
     width: 100%; max-width: none;
@@ -1864,6 +1912,7 @@
     </div>
   </div>
 </header>
+<section id="protocol-cue" hidden aria-label="Frame and Ledger"></section>
 <div id="design-sheet" aria-hidden="true">
   <div id="design-panel" role="dialog" aria-label="Design this place">
     <header>
@@ -2532,6 +2581,14 @@
       const pane = document.querySelector(`[data-rail-panel="${name}"]`);
       const heading = pane && pane.querySelector("h2.col");
       if (heading && railLabels[name]) heading.textContent = railLabels[name];
+      // Phone dock mirrors RHSP labels (Pack → Ledger, You → Role on Quorum).
+      const dock = document.querySelector(`nav.dock .tab[data-tab="${name}"]`);
+      if (dock && railLabels[name]) {
+        const dockText = dock.querySelector(".tab-label");
+        if (dockText) dockText.textContent = railLabels[name];
+        dock.setAttribute("aria-label", railLabels[name]);
+        dock.setAttribute("title", railLabels[name]);
+      }
     }
     if (!handsOn && railPanel === "hands") railPanel = "play";
   }
@@ -4269,12 +4326,49 @@
       blocks.dice_pool = DMPanels.section("Dice pool", DMPanels.ratings(ATTRS.map((a) => [a, Number((pc.pool || {})[a] || 0)])));
     }
     if (placed("quorum_frame") && sys.id === "quorum" && s.quorum && !s.authored) {
-      const { frame, digest, locked } = s.quorum;
-      blocks.quorum_frame = DMPanels.section("Beacon Frame", DMPanels.listBlock("", [
+      const { frame, digest, locked, desk: qdesk } = s.quorum;
+      const frameLabel = (qdesk && qdesk.frame_label) || "Frame";
+      blocks.quorum_frame = DMPanels.section(frameLabel, DMPanels.listBlock("", [
         locked ? "Frame locked" : `Digest ${digest || "—"}`,
         ...(frame || []).map((w) => w.text || w.id),
       ]));
     }
+  }
+
+  function jumpProtocolRail(rail) {
+    const name = rail === "pack" ? "pack" : "play";
+    if (deskView) {
+      setRailTab(name);
+      return;
+    }
+    // Phone: Frame lives under You (playbar); Ledger is the Pack dock tab.
+    if (name === "pack") setTab("pack");
+    else setTab("you");
+  }
+
+  function paintProtocolCue(s) {
+    const host = $("protocol-cue");
+    if (!host) return;
+    const q = (s && s.quorum) || null;
+    const desk = (q && q.desk) || null;
+    const sys = (s && s.system) || {};
+    const isQuorum = !!(q && (sys.id === "quorum" || sys.family === "quorum" || sys.quorum));
+    if (!isQuorum || !desk || !desk.visible) {
+      host.hidden = true;
+      host.innerHTML = "";
+      return;
+    }
+    const frameSummary = desk.frame_summary || "Frame: 0 warrants";
+    const ledgerSummary = desk.ledger_summary || "Ledger: 0 facts";
+    host.hidden = false;
+    host.innerHTML = `<div class="protocol-cue">
+      <span class="cue-kicker">Mid-pulse</span>
+      <button type="button" class="cue-jump" data-cue-rail="play">${esc(frameSummary)}</button>
+      <button type="button" class="cue-jump" data-cue-rail="pack">${esc(ledgerSummary)}</button>
+    </div>`;
+    host.querySelectorAll("[data-cue-rail]").forEach((btn) => {
+      btn.onclick = () => jumpProtocolRail(btn.dataset.cueRail);
+    });
   }
 
   function placePlayer(blocks) {
@@ -4560,8 +4654,10 @@
         placeTab.appendChild(mark);
       } else if ((!placeHot || pending) && mark) mark.remove();
     }
+    syncRailCapabilities();
     syncRailNotices(state);
     if (!deskView) paintRailBadges();
+    paintProtocolCue(state);
     const made = state.authored || !sys.pool || (state.pc.vitals_chosen && state.pc.dice_chosen);
     if (pending && !prevPending) {
       setTab(phoneView ? "you" : "hand");

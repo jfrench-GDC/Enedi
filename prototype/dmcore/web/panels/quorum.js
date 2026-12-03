@@ -7,9 +7,18 @@
     return (state && state.quorum) || {};
   }
 
+  function desk(state) {
+    const q = quorum(state);
+    return q.desk || {};
+  }
+
   function warrantLine(w) {
     const cites = (w.cites || []).join(", ") || (w.gap ? "GAP" : "—");
     return `${w.text || w.id} [${cites}]`;
+  }
+
+  function countPhrase(n, one, many) {
+    return `${n} ${n === 1 ? one : many}`;
   }
 
   P.register("quorum", {
@@ -30,12 +39,17 @@
     },
     pack(items, state) {
       const q = quorum(state);
+      const d = desk(state);
       const ledger = q.ledger || [];
-      // Panel h2 already reads as Ledger from the rail label — don't repeat it.
+      // U3: say "Ledger" in-panel so players find facts without relying on rail chrome alone.
+      const label = d.ledger_label || "Ledger";
+      const head = ledger.length
+        ? `${label} · ${countPhrase(ledger.length, "fact", "facts")}`
+        : label;
       let html = ledger.length
-        ? P.section("", P.listBlock("", ledger.map((f) =>
+        ? P.section(head, P.listBlock("", ledger.map((f) =>
           `${f.id}: ${f.text}${f.source ? ` (${f.source})` : ""}`)))
-        : `<p class="empty-line">No citable facts yet.</p>`;
+        : P.section(label, `<p class="empty-line">No citable facts yet.</p>`);
       const list = items || [];
       if (list.length) {
         html += P.section("Hooks / gear", P.packCards(list));
@@ -63,13 +77,19 @@
     },
     play(state, parts) {
       const q = quorum(state);
+      const d = desk(state);
       const frame = q.frame || [];
       const seals = q.seals || {};
       const sealLines = Object.keys(seals).length
         ? Object.entries(seals).map(([who, dig]) => `${who} → ${dig}`)
         : ["No Seals yet"];
+      // U3: RHSP word is "Frame" (Play rail) — keep Beacon as fiction, not the find label.
+      const frameLabel = d.frame_label || "Frame";
+      const frameHead = frame.length
+        ? `${frameLabel} · ${countPhrase(frame.length, "warrant", "warrants")}`
+        : frameLabel;
       let block = P.section(
-        "Beacon Frame",
+        frameHead,
         frame.length
           ? P.listBlock("", frame.map(warrantLine))
           : `<p class="empty-line">Frame blank — propose a warrant.</p>`,

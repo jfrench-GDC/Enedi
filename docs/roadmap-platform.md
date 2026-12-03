@@ -104,14 +104,18 @@ Pin with existing suites (`test_mnestic_parity`, Quorum/engine tests, `test_book
 
 ---
 
-## 5. P0 immediate slice
+## 5. Status + next slice
 
-Do these next; they unlock parallel workstreams without waiting on full kernels or AI.
+**Functional matrix P0–P3 landed (2026-12-03)** on `main` (through composed kernels, provenance, seat privacy). Phase **usability** exits still need real-table dry-runs (U1/U3 phones on LAN; U4 author script on Rules editor → fixture desk).
 
-1. **Graph-mirror Quorum events + speech** — project `quorum_move` / protocol nodes on dual-write; stub or land utterance hooks so speech work has a place to land ([design-graph-memory.md](./design-graph-memory.md) P1–P2 start).
-2. **Signal Accord desk smoke** — scripted host + 3-seat claim, propose → cite → seal path, Frame/Ledger visible; treat failures as P0 blockers for multi-seat and Desk UX.
+### Post-P3 immediate slice
 
-Exit: matrix P0 column green + U1/U3 dry-run once with real phones on LAN.
+1. **O-021 ontology freeze** — pin published graph node/edge/provenance kinds so packs stop thrashing.
+2. **O-012 desktop backup/upgrade drill** — backup → restore → SQLite + mirror agree (mobile/licence/cutover still open).
+3. **Desk U3 Frame/Ledger findability** — mid-pulse cues so seated players locate Frame (Play) and Ledger (Pack) without a coach.
+4. **Usability dry-runs** — one cold 3-seat Signal Accord on LAN; one U4 card-struggle editor pass.
+
+Exit: O-021 decided; desktop backup green; U3 cues in desk state/UI; dry-run notes filed (pass/fail).
 
 ---
 
@@ -124,7 +128,7 @@ Tracked in [open-questions.md](./open-questions.md); these gate phase exits:
 | O-012 | Mnestic mobile / resume / cutover | Graph P3 |
 | O-014 | Remote sync beyond seat auth | Multi-seat WWW polish |
 | O-020 | Kernel interpreter vs native modules | Kernels P2–P3 shape |
-| O-021 | Graph speech / event ontology freeze | Graph P1–P2 queries |
+| O-021 | Graph speech / event ontology freeze | **Resolved 2026-12-03** — `dmcore/ontology.py`; bump to extend |
 | O-022 | AI authoring patch API shape | AI P1 endpoints |
 | O-023 | Card / LCG verb vocabulary | Kernels + editor P2–P3 |
 | O-006 | Rights for named systems | Commercial packaging only |

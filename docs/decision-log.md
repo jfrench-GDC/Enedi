@@ -325,8 +325,10 @@ see `docs/open-questions.md` O-007 for the staffing question.
   systems in the Rules editor; Quorum (D-024) showed protocol-as-engine; dual-write
   (D-002b) needs events/speech for the AI GM; authoring assist must stay inside
   published verbs.
-- **Open:** O-020 (interpreter vs native modules), O-021 (speech/event ontology),
-  O-022 (patch API), O-023 (card/LCG vocabulary).
+- **Open:** O-020 (interpreter vs native modules), O-022 (patch API),
+  O-023 (card/LCG vocabulary).
+- **Resolved:** O-021 (2026-12-03) — graph speech/event ontology frozen in
+  `prototype/dmcore/ontology.py`; see design-graph-memory §2 Frozen.
 - **Links:** [design-rules-kernels.md](./design-rules-kernels.md),
   [design-graph-memory.md](./design-graph-memory.md),
   [design-ai-authoring.md](./design-ai-authoring.md),

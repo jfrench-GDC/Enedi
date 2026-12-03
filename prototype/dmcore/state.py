@@ -14,11 +14,17 @@ O-012). It is a deliberately lightweight graph:
 **The store is the source of truth. Only the engine writes to it, and every
 write is validated and logged.** The AI DM never writes here directly.
 Mutable graph rows (entities / edges / facts) are delete-aware on save.
+
+Schema version is tracked with SQLite ``PRAGMA user_version`` (see
+``SCHEMA_VERSION``). File-level backup/restore copies the sqlite DB plus the
+optional ``*.mnestic.db`` sidecar (O-012 desktop backup drill).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import sqlite3
 import time
 import uuid
@@ -27,6 +33,13 @@ from dataclasses import dataclass, field, asdict
 from typing import Optional
 
 KERNEL_ACTOR_KINDS = frozenset({"pc", "npc", "enemy"})
+
+# Bump when applying structural migrations in ``StateStore._migrate``.
+# Open stamps older (incl. pre-version) DBs forward; newer DBs refuse to open.
+SCHEMA_VERSION = 1
+
+_BACKUP_SQLITE_NAME = "campaign.sqlite"
+_BACKUP_META_NAME = "backup_meta.json"
 
 
 def now() -> str:
@@ -223,6 +236,127 @@ class Campaign:
 
 
 # --------------------------------------------------------------------------- #
+# Backup / restore (file-level; desktop O-012 drill)
+# --------------------------------------------------------------------------- #
+def mirror_sidecar_path(sqlite_path: str) -> "str | None":
+    """Path of the Mnestic sidecar for a on-disk campaign DB, or None if N/A."""
+    if not sqlite_path or sqlite_path == ":memory:":
+        return None
+    if sqlite_path.endswith(".mnestic.db"):
+        return sqlite_path
+    return sqlite_path + ".mnestic.db"
+
+
+def _remove_sqlite_tree(path: str) -> None:
+    """Remove a sqlite file and its WAL/SHM companions if present."""
+    for suffix in ("", "-wal", "-shm"):
+        candidate = path + suffix
+        if os.path.exists(candidate):
+            os.remove(candidate)
+
+
+def _copy_sqlite_tree(src: str, dest: str) -> None:
+    """Copy a sqlite main file plus any WAL/SHM sidecars."""
+    shutil.copy2(src, dest)
+    for suffix in ("-wal", "-shm"):
+        side = src + suffix
+        if os.path.exists(side):
+            shutil.copy2(side, dest + suffix)
+
+
+def backup_campaign_files(
+    sqlite_path: str,
+    dest_dir: str,
+    *,
+    connection: "sqlite3.Connection | None" = None,
+    mirror=None,
+) -> dict:
+    """Copy a campaign sqlite DB (+ Mnestic sidecar if present) into ``dest_dir``.
+
+    Prefer an open ``connection`` (sqlite backup API) and a live ``mirror``
+    (Cozo ``backup``) so WAL contents are flushed. File-copy fallback includes
+    ``-wal``/``-shm`` when the handles are already closed. Returns paths and
+    the stamped schema version.
+    """
+    if not sqlite_path or sqlite_path == ":memory:":
+        raise ValueError("Cannot file-backup an in-memory store")
+    os.makedirs(dest_dir, exist_ok=True)
+    dest_sqlite = os.path.join(dest_dir, _BACKUP_SQLITE_NAME)
+    if connection is not None:
+        connection.commit()
+        dest = sqlite3.connect(dest_sqlite)
+        try:
+            connection.backup(dest)
+        finally:
+            dest.close()
+        schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+    else:
+        if not os.path.exists(sqlite_path):
+            raise FileNotFoundError(sqlite_path)
+        _copy_sqlite_tree(sqlite_path, dest_sqlite)
+        probe = sqlite3.connect(dest_sqlite)
+        try:
+            schema_version = probe.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            probe.close()
+
+    mnestic_dest = os.path.join(dest_dir, _BACKUP_SQLITE_NAME + ".mnestic.db")
+    mnestic_out = None
+    mirrored = False
+    if mirror is not None and hasattr(mirror, "backup_to"):
+        try:
+            mirrored = bool(mirror.backup_to(mnestic_dest))
+        except Exception:
+            mirrored = False
+    if mirrored:
+        mnestic_out = mnestic_dest
+    else:
+        m_src = mirror_sidecar_path(sqlite_path)
+        if m_src and os.path.exists(m_src):
+            _copy_sqlite_tree(m_src, mnestic_dest)
+            mnestic_out = mnestic_dest
+        else:
+            mnestic_dest = None
+
+    meta = {
+        "sqlite": dest_sqlite,
+        "mnestic": mnestic_out,
+        "schema_version": int(schema_version),
+        "source": sqlite_path,
+    }
+    with open(os.path.join(dest_dir, _BACKUP_META_NAME), "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, indent=2, sort_keys=True)
+    return meta
+
+
+def restore_campaign_files(backup_dir: str, dest_sqlite: str) -> dict:
+    """Restore a campaign DB (+ sidecar) from a ``backup_campaign_files`` directory.
+
+    Overwrites ``dest_sqlite`` and its Mnestic sidecar path. Caller must not
+    hold the destination open. Returns the restored paths.
+    """
+    src_sqlite = os.path.join(backup_dir, _BACKUP_SQLITE_NAME)
+    if not os.path.exists(src_sqlite):
+        raise FileNotFoundError(f"No {_BACKUP_SQLITE_NAME!r} in {backup_dir}")
+    parent = os.path.dirname(os.path.abspath(dest_sqlite))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    # Drop live WAL/SHM so a stale journal cannot resurrect pre-restore rows.
+    _remove_sqlite_tree(dest_sqlite)
+    _copy_sqlite_tree(src_sqlite, dest_sqlite)
+
+    src_mirror = os.path.join(backup_dir, _BACKUP_SQLITE_NAME + ".mnestic.db")
+    dest_mirror = mirror_sidecar_path(dest_sqlite)
+    if dest_mirror:
+        _remove_sqlite_tree(dest_mirror)
+    mnestic_out = None
+    if os.path.exists(src_mirror) and dest_mirror:
+        _copy_sqlite_tree(src_mirror, dest_mirror)
+        mnestic_out = dest_mirror
+    return {"sqlite": dest_sqlite, "mnestic": mnestic_out}
+
+
+# --------------------------------------------------------------------------- #
 # Persistent store
 # --------------------------------------------------------------------------- #
 class StateStore:
@@ -231,6 +365,9 @@ class StateStore:
     Open the same path twice to *resume*; the campaign is fully reconstructable
     from its rows. ``save`` is idempotent (INSERT OR IGNORE on append-only logs,
     full rewrite of mutable rows), so closing and reopening recovers exactly.
+
+    ``PRAGMA user_version`` is checked on open (see ``SCHEMA_VERSION``). Use
+    ``backup`` / ``restore_from_backup`` for file-level campaign recovery drills.
     """
 
     def __init__(self, path: str = ":memory:", *, mirror=None,
@@ -245,6 +382,7 @@ class StateStore:
             self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self._create()
+        self._migrate()
         # Dual-write: Mnestic mirrors the graph for Datalog evidence / knowledge.
         # SQLite remains the engine source of truth. Missing mnestic → no-op mirror.
         if mirror is not None:
@@ -254,10 +392,40 @@ class StateStore:
             if mirror_path is not None:
                 mpath = mirror_path
             elif path and path != ":memory:":
-                mpath = path + ".mnestic.db" if not path.endswith(".mnestic.db") else path
+                mpath = mirror_sidecar_path(path) or ":memory:"
             else:
                 mpath = ":memory:"
             self.mirror = open_mirror(mpath)
+
+    def schema_version(self) -> int:
+        """SQLite ``user_version`` stamped by ``_migrate`` on open."""
+        return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
+
+    def _migrate(self) -> None:
+        """Stamp / refuse based on ``SCHEMA_VERSION``. No structural steps yet."""
+        ver = self.schema_version()
+        if ver > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Campaign DB schema version {ver} is newer than supported "
+                f"{SCHEMA_VERSION} ({self.path})"
+            )
+        if ver < SCHEMA_VERSION:
+            # Pre-version DBs (user_version 0) and future bumps land here.
+            # Structural ALTER/CREATE steps go above the stamp when added.
+            self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            self.conn.commit()
+
+    def backup(self, dest_dir: str) -> dict:
+        """Snapshot this store's sqlite file (+ Mnestic sidecar) into ``dest_dir``."""
+        return backup_campaign_files(
+            self.path, dest_dir, connection=self.conn, mirror=getattr(self, "mirror", None),
+        )
+
+    @classmethod
+    def restore_from_backup(cls, backup_dir: str, dest_path: str, **kwargs) -> "StateStore":
+        """Restore files from ``backup_dir`` onto ``dest_path`` and open a store."""
+        restore_campaign_files(backup_dir, dest_path)
+        return cls(dest_path, **kwargs)
 
     def _create(self) -> None:
         c = self.conn

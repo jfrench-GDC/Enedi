@@ -33,6 +33,23 @@ The AI GM must recall what happened, what each actor may know, and what may be s
 
 Kinds are logical; physical Mnestic relations may denormalize fields (as today: `dm_entity`, `dm_edge`, `dm_fact`, …).
 
+### Frozen (P3+) — O-021 resolved 2026-12-03
+
+**Single source of truth:** [`prototype/dmcore/ontology.py`](../prototype/dmcore/ontology.py).
+
+P0–P3 landed the emit shapes; they are now pinned so packs/tests do not thrash:
+
+| Freeze | Contents |
+| --- | --- |
+| `PROTOCOL_NODE_KINDS` | `ledger_fact`, `warrant`, `frame_digest`, `quorum_pulse`, `event`, `utterance` |
+| `PROTOCOL_EDGE_RELATIONS` | `cites`, `on_frame`, `sealed`, `ledger_of`, `frame_of`, `pulse_of`, `in_pulse`, `acted`, `targets`, `said`, `grounds` |
+| `STRUCTURAL_EDGE_RELATIONS` | `has_feature`, `located_at`, `placed_on`, `sealed_in`, `holds`, `knows` |
+| `PLAY_EVENT_TYPES` | `quorum_move` |
+| `PROVENANCE_KEYS` / sources | `campaign_id`, `scenario_id`, `source`, `node_id`, `event_id`, `utterance_id`, `at` — sources: `scenario` \| `engine` \| `speech` \| `gm` |
+| Id prefixes | `qledger:`, `qwarrant:`, `qdigest:`, `qpulse:`, `qev:`, `utt:` / `qutt:` |
+
+`graph.sync_quorum` imports the protocol replace-sets from this module. **Additions require an explicit ontology bump** (`ONTOLOGY_VERSION` + this section); do not rename existing node ids in a breaking way. Tables below remain the narrative map; unpublished target edges (`authored`, `challenged`, `derived_from`, …) stay aspirational until bumped.
+
 ### Nodes
 
 | Layer | Kinds (examples) | Notes |
@@ -197,7 +214,8 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 
 - Incremental puts instead of full wipe; optional bitemporal fields.  
 - Provenance on pack lines (event/utterance/scenario ids).  
-- Mobile binding, background resume, backup/upgrade drill; licence pass. Cutover decision only after green.  
+- Mobile binding, background resume; licence pass. Cutover decision only after green.  
+- **Desktop landed:** kill/reopen + pack provenance (`test_pack_provenance`); file-level backup/restore + `SCHEMA_VERSION` / `user_version` (`test_campaign_backup`). Still open: mobile, licence, cutover, incremental sync.  
 - **Tests:** kill/reopen host mid-session → SQLite + mirror agree; backup restore; pack provenance ids stable across reopen.
 
 ---
@@ -218,8 +236,10 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 
 ## Implementation anchors
 
+- Ontology freeze (O-021): `prototype/dmcore/ontology.py`  
 - Ontology walk + grounding: `prototype/dmcore/graph.py`  
 - Mnestic schema + Datalog: `prototype/dmcore/mnestic_store.py`  
 - Dual-write hook: `prototype/dmcore/state.py` (`StateStore._mirror`)  
 - Quorum SoT: `prototype/dmcore/engine.py` (`_quorum_state`, `quorum_move`)  
-- Parity tests: `prototype/tests/test_mnestic_parity.py`
+- Parity tests: `prototype/tests/test_mnestic_parity.py`  
+- Ontology guard: `prototype/tests/test_ontology.py`

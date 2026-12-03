@@ -120,8 +120,21 @@ class MnesticMirror:
             self._ensure_schema()
 
     def close(self) -> None:
+        db = self.db
         self.db = None
         self.ok = False
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    def backup_to(self, path: str) -> bool:
+        """Flush a durable sidecar copy via Cozo's backup API. False if no-op."""
+        if not self.ok or self.db is None:
+            return False
+        self.db.backup(path)
+        return True
 
     def _run(self, script: str, params: dict | None = None):
         if not self.ok:

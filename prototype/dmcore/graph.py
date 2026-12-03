@@ -9,6 +9,11 @@ from __future__ import annotations
 
 import re
 
+from .ontology import (
+    PLAY_EVENT_TYPES,
+    PROTOCOL_EDGE_RELATIONS,
+    PROTOCOL_NODE_KINDS,
+)
 from .state import Edge, Entity
 
 
@@ -117,16 +122,10 @@ def sync_perception(campaign, knower: str) -> None:
             _link(campaign, knower, e.id, "knows")
 
 
-# Protocol / play / speech projection kinds + edges (replace on each sync).
-_QUORUM_NODE_KINDS = (
-    "ledger_fact", "warrant", "frame_digest", "quorum_pulse", "event", "utterance",
-)
-_QUORUM_EDGE_RELS = (
-    "cites", "on_frame", "sealed", "ledger_of", "frame_of", "pulse_of",
-    "in_pulse", "acted", "targets", "said", "grounds",
-)
-# Engine event types projected as rich graph event nodes (P0: Quorum play).
-_PLAY_EVENT_TYPES = frozenset({"quorum_move"})
+# Protocol / play / speech projection kinds + edges — frozen in ontology.py (O-021).
+_QUORUM_NODE_KINDS = PROTOCOL_NODE_KINDS
+_QUORUM_EDGE_RELS = PROTOCOL_EDGE_RELATIONS
+_PLAY_EVENT_TYPES = PLAY_EVENT_TYPES
 
 
 def _quorum_move_targets(payload: dict) -> list[str]:

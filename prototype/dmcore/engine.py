@@ -4929,6 +4929,7 @@ class Engine:
             return {}
         state = self._quorum_state()
         frame = list(state.get("frame") or [])
+        ledger = list(state.get("ledger") or [])
         digest = _eng.quorum.frame_digest(frame)
         return {
             "ticks": int(state.get("ticks") or 0),
@@ -4940,7 +4941,7 @@ class Engine:
             "max_open_challenges": self._quorum_protocol.max_open_challenges,
             "pulse": int(state.get("pulse") or 1),
             "frame": frame,
-            "ledger": list(state.get("ledger") or []),
+            "ledger": ledger,
             "cache_remaining": len(state.get("cache") or []),
             "seals": dict(state.get("seals") or {}),
             "challenges": list(state.get("challenges") or []),
@@ -4949,6 +4950,8 @@ class Engine:
             "locked": bool(state.get("locked")),
             "failed": bool(state.get("failed")),
             "fail_reason": str(state.get("fail_reason") or ""),
+            # U3: seated desks find Frame / Ledger mid-pulse without a coach.
+            "desk": _eng.quorum.desk_find_cues(frame, ledger),
         }
 
     def quorum_move(self, actor: str, move: str, **kwargs) -> dict:

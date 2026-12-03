@@ -102,6 +102,16 @@ class SignalAccordDeskSmoke(unittest.TestCase):
         rail = ((state.get("system") or {}).get("rail") or {})
         self.assertEqual(rail.get("play"), "Frame", rail)
         self.assertEqual(rail.get("pack"), "Ledger", rail)
+
+        desk = q.get("desk")
+        self.assertIsInstance(desk, dict, "quorum.desk find cues missing")
+        self.assertEqual(desk.get("frame_label"), "Frame")
+        self.assertEqual(desk.get("ledger_label"), "Ledger")
+        self.assertTrue(str(desk.get("ledger_summary") or "").startswith("Ledger:"))
+        self.assertTrue(desk.get("ledger_lines"))
+        if expect_frame:
+            self.assertTrue(str(desk.get("frame_summary") or "").startswith("Frame:"))
+            self.assertTrue(desk.get("frame_lines"))
         return q
 
     def test_host_three_seats_propose_cite_seal_win(self) -> None:

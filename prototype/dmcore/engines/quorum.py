@@ -355,3 +355,48 @@ def recount_drift(frame: Sequence[dict] | None, *, peeked: bool = False) -> int:
     if peeked:
         drift += 2
     return drift
+
+
+def _desk_count_phrase(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def desk_find_cues(
+    frame: Sequence[dict] | None,
+    ledger: Sequence[dict] | None,
+) -> dict[str, Any]:
+    """RHSP mid-pulse find contract for seated desks (roadmap U3).
+
+    Labels match Quorum rails: Play → Frame, Pack → Ledger. Clients can render
+    summaries and warrant/fact lines without facilitator chrome.
+    """
+    frame_rows = [w for w in (frame or []) if isinstance(w, dict)]
+    ledger_rows = [f for f in (ledger or []) if isinstance(f, dict)]
+    frame_n = len(frame_rows)
+    ledger_n = len(ledger_rows)
+    frame_lines = []
+    for w in frame_rows:
+        text = str(w.get("text") or "").strip() or str(w.get("id") or "").strip()
+        if text:
+            frame_lines.append(text)
+    ledger_lines = []
+    for f in ledger_rows:
+        text = str(f.get("text") or "").strip()
+        fid = str(f.get("id") or "").strip()
+        if text and fid:
+            ledger_lines.append(f"{fid}: {text}")
+        elif text or fid:
+            ledger_lines.append(text or fid)
+    return {
+        "frame_label": "Frame",
+        "ledger_label": "Ledger",
+        "play_rail": "Frame",
+        "pack_rail": "Ledger",
+        "frame_count": frame_n,
+        "ledger_count": ledger_n,
+        "frame_summary": f"Frame: {_desk_count_phrase(frame_n, 'warrant', 'warrants')}",
+        "ledger_summary": f"Ledger: {_desk_count_phrase(ledger_n, 'fact', 'facts')}",
+        "frame_lines": frame_lines,
+        "ledger_lines": ledger_lines,
+        "visible": bool(frame_n or ledger_n),
+    }
