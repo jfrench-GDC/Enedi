@@ -566,7 +566,9 @@ pub(crate) fn campaign_ending(state: &Value) -> Option<&'static str> {
 
 fn reset_controls(s: &Studio, k: &Kit, state: &Value) -> El {
     let multi = array(state, "party").len() > 1;
-    if multi && s.desk_face == DeskFace::Player {
+    if s.desk.as_ref().is_some_and(|desk| desk.is_guest()) ||
+        (multi && s.desk_face == DeskFace::Player)
+    {
         return shell::prose(k, "The host can start the next campaign.");
     }
     let label = if s.desk_reset_confirm { "Confirm new game" } else { "New game" };
@@ -3127,12 +3129,31 @@ fn gm_sheet(s: &Studio, k: &Kit, state: &Value) -> El {
     }
     let join = string(state, "join_url");
     if !join.is_empty() {
-        column = column.child(shell::prose(k, &join));
+        column = column
+            .child(shell::kicker(k, "Local guest invite · select and copy"))
+            .child(text(join).font(k.ty.small).w_full().selectable(true).key("gm-invite"));
     }
     column
 }
 
 fn faces(s: &Studio, k: &Kit) -> El {
+    if s.desk.as_ref().is_some_and(|desk| desk.is_guest()) {
+        let mut controls = col().w_full().gap(6.0).child(shell::kicker(k, "Guest · Player"));
+        let seat = s.table_state.as_ref().and_then(|state| state.pointer("/pc/id"))
+            .and_then(Value::as_str).map(str::to_owned);
+        if let Some(seat) = seat {
+            controls = controls.child(Button::new("Release my seat")
+                .variant(ButtonVariant::Outline).disabled(crate::table::busy())
+                .on_press(move |s: &mut Studio| s.desk_act("/api/seats/release", serde_json::json!({"seat":seat})))
+                .build(k).key("guest-release-seat"));
+        } else {
+            controls = controls.child(Button::new("Disconnect")
+                .variant(ButtonVariant::Outline).disabled(crate::table::busy())
+                .on_press(|s: &mut Studio| s.disconnect_guest())
+                .build(k).key("guest-disconnect"));
+        }
+        return controls;
+    }
     row()
         .w_full()
         .gap(6.0)

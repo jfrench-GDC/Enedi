@@ -2945,8 +2945,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(403, {"error": "unauthorized"})
                     return
                 with readable_state() as view:
-                    self._json(200, view.seats_payload(
-                        self.headers.get("Host", ""), gm=self._is_gm(view)))
+                    payload = view.seats_payload(
+                        self.headers.get("Host", ""), gm=self._is_gm(view))
+                    payload["access"] = self._auth_role()
+                    self._json(200, payload)
                 return
             if parsed.path == "/api/audio":
                 if not self._token_ok():

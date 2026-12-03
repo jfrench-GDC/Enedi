@@ -17,8 +17,7 @@ pub struct Desk {
     pub scenario_id: String,
     pub port: u16,
     token: String,
-    child: Child,
-    launch: Launch,
+    host: Option<(Child, Launch)>,
 }
 
 impl Desk {
@@ -27,7 +26,11 @@ impl Desk {
     }
 
     pub fn uses(&self, launch: &Launch) -> bool {
-        &self.launch == launch
+        self.host.as_ref().is_some_and(|(_, current)| current == launch)
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.host.is_none()
     }
 
     pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
@@ -41,9 +44,34 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some((child, _)) = self.host.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
+}
+
+fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
+    let error = || "Paste a local Studio guest invite (http://127.0.0.1:port/join?k=…).".to_string();
+    let (port, token) = invite.trim().strip_prefix("http://127.0.0.1:")
+        .and_then(|invite| invite.split_once("/join?k=")).ok_or_else(error)?;
+    let port: u16 = port.parse().ok().filter(|n| *n != 0).ok_or_else(error)?;
+    if token.is_empty() || token.len() > 128 ||
+        !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(error());
+    }
+    Ok((port, token))
+}
+
+pub fn join_local(invite: &str) -> Result<Desk, String> {
+    let (port, token) = parse_local_invite(invite)?;
+    let roster = request_with_timeout(port, token, false, "GET", "/api/seats", None, Duration::from_secs(2), false)
+        .map_err(|error| error.message)?;
+    if roster["access"] != "guest" {
+        return Err("That link is not a Studio guest invite.".into());
+    }
+    Ok(Desk { scenario_id: String::new(), port, token: token.to_string(), host: None })
 }
 
 /// The model the next table asks. Empty model fields leave the server's usual choice.
@@ -92,10 +120,10 @@ pub fn serve_args(file: &str, port: u16, token: &str, launch: &Launch) -> Vec<St
 }
 
 pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
-    start_in(file, scenario_id, launch, fresh, "data/studio.sqlite")
+    start_in(file, scenario_id, launch, fresh, "data/studio.sqlite", None)
 }
 
-fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str) -> Result<Desk, String> {
+fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str, seed: Option<u32>) -> Result<Desk, String> {
     let prototype = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype");
     let scenario = prototype.join("scenarios").join(file);
     if !scenario.is_file() {
@@ -121,6 +149,9 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
         .current_dir(&prototype);
     if fresh {
         child.arg("--reset");
+    }
+    if let Some(seed) = seed {
+        child.arg("--seed").arg(seed.to_string());
     }
     if !launch.ollama_url.is_empty() {
         child.env("DM_OLLAMA_URL", &launch.ollama_url);
@@ -173,8 +204,7 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
                 scenario_id: scenario_id.to_string(),
                 port,
                 token,
-                child,
-                launch: launch.clone(),
+                host: Some((child, launch.clone())),
             });
         }
         if Instant::now() >= deadline {
@@ -479,16 +509,20 @@ impl From<String> for TableRefusal {
 }
 
 fn request(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, TableRefusal> {
+    request_with_timeout(port, token, gm, method, path, body, Duration::from_secs(180), true)
+}
+
+fn request_with_timeout(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>, timeout: Duration, send_seat: bool) -> Result<Value, TableRefusal> {
     let addr: SocketAddr = format!("127.0.0.1:{port}")
         .parse()
         .map_err(|_| format!("Bad port {port}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+    let mut stream = TcpStream::connect_timeout(&addr, timeout.min(Duration::from_secs(5)))
         .map_err(|err| format!("The table did not answer: {err}"))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(180)))
+        .set_read_timeout(Some(timeout))
         .map_err(|err| err.to_string())?;
     stream
-        .set_write_timeout(Some(Duration::from_secs(10)))
+        .set_write_timeout(Some(timeout.min(Duration::from_secs(10))))
         .map_err(|err| err.to_string())?;
     let seat = inbox()
         .cookies
@@ -496,7 +530,7 @@ fn request(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Opt
         .unwrap_or_else(|err| err.into_inner())
         .clone();
     let mut cookie = format!("dm_token={token}");
-    if !seat.is_empty() {
+    if send_seat && !seat.is_empty() {
         cookie.push_str("; ");
         cookie.push_str(&seat);
     }
@@ -629,6 +663,20 @@ mod live_tests {
     use super::*;
 
     #[test]
+    fn local_invites_accept_only_the_supported_origin_and_token() {
+        assert_eq!(parse_local_invite(" http://127.0.0.1:8080/join?k=guest_A-2 ").unwrap(),
+            (8080, "guest_A-2"));
+        for invite in [
+            "http://example.test:8080/join?k=token",
+            "http://127.0.0.1:0/join?k=token",
+            "http://127.0.0.1:8080/join?k=bad;dm_gm=1",
+            "http://127.0.0.1:8080/join?k=good&other=x",
+        ] {
+            assert!(parse_local_invite(invite).is_err(), "{invite}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires Python with the prototype dependencies installed"]
     fn dicebound_transport_switch_and_resume() {
         struct Workspace(PathBuf);
@@ -661,14 +709,14 @@ mod live_tests {
         assert_eq!(std::fs::read(&fixture).unwrap(), before);
         let saved = crate::catalog::apply_board_in(&scene, false, &root.0).unwrap();
         assert_eq!(saved["ok"], true, "{saved}");
-        let mut desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap()).unwrap();
+        let mut desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap(), Some(23)).unwrap();
         let get = |desk: &Desk| request(desk.port, desk.token(), true, "GET", "/api/state", None)
             .map_err(|err| err.message).unwrap();
         let initial = get(&desk);
         let campaign_id = initial["campaign_id"].clone();
         assert_eq!(initial["scenario"], scene.title);
         assert_eq!(initial["scenario_revision"], saved["revision"]);
-        let post = |path, body| request(desk.port, desk.token(), false, "POST", path, Some(body))
+        let post = |path: &str, body: &str| request(desk.port, desk.token(), false, "POST", path, Some(body))
             .map_err(|err| err.message).unwrap();
         post("/api/character", r#"{"skip":true,"hp":15,"sanity":10}"#);
         let glanced = post("/api/glance", "{}");
@@ -684,22 +732,68 @@ mod live_tests {
         assert_eq!(journal_row(&equipped)["status"], "new");
         let reviewed = post("/api/journal/review", r#"{"id":"scenario:dock-arrival"}"#);
         assert_eq!(journal_row(&reviewed)["status"], "reviewed");
+        let examined = post("/api/examine", r#"{"feature":"barrel"}"#);
+        assert_eq!(examined["pc"]["face_points"], 1);
+        post("/api/talk", r#"{"topic":"stay"}"#);
         let round = post("/api/round", "{}");
         assert_eq!(round["pc"]["round"], 1);
+        let foe = round["enemies"].as_array().unwrap().iter()
+            .find(|row| row["name"] == "Red Townsman").unwrap();
+        let strike = serde_json::json!({"target": foe["id"], "attribute": "Brawn"});
+        let attacked = post("/api/strike", &strike.to_string());
+        assert_eq!(attacked["pc"]["pool"]["Brawn"], 2);
+        assert_eq!(attacked["pc"]["pending_attack"]["would_hit"], true);
+        let blocked = post("/api/react", r#"{"reaction":"block"}"#);
+        assert_eq!(blocked["pc"]["pool"]["Brawn"], 1);
+        assert_eq!(blocked["pc"]["pending_attack"]["would_hit"], false);
+        let resolved = post("/api/resolve", "{}");
+        assert!(resolved["pc"]["pending_attack"].is_null());
+        assert_eq!(resolved["last_attack"]["damage"], 0);
+        let upgraded = post("/api/upgrade", r#"{"die":"iron","face":4,"attribute":"Brawn"}"#);
+        assert_eq!(upgraded["pc"]["dice"][0]["faces"][4]["Brawn"], 1);
+        assert_eq!(upgraded["pc"]["face_points"], 0);
         let port = desk.port;
         desk.switch("the_haunting.yaml", "the-haunting", true).unwrap();
         assert_ne!(get(&desk)["campaign_id"], campaign_id);
         desk.switch(file, &scene.id, false).unwrap();
         assert_eq!(desk.port, port);
-        assert_eq!(get(&desk)["transcript"], round["transcript"]);
+        assert_eq!(get(&desk)["transcript"], upgraded["transcript"]);
         drop(desk);
-        let desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap()).unwrap();
+        let desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap(), None).unwrap();
         let restarted = get(&desk);
         assert_eq!(restarted["campaign_id"], campaign_id);
         assert_eq!(restarted["scenario_revision"], saved["revision"]);
-        assert_eq!(restarted["pc"]["round"], 1);
-        assert_eq!(restarted["pc"]["hands"], round["pc"]["hands"]);
+        assert_eq!(restarted["pc"]["round"], upgraded["pc"]["round"]);
+        assert_eq!(restarted["pc"]["hands"], upgraded["pc"]["hands"]);
+        assert_eq!(restarted["pc"]["dice"], upgraded["pc"]["dice"]);
         assert_eq!(journal_row(&restarted)["status"], "reviewed");
-        assert_eq!(restarted["transcript"], round["transcript"]);
+        assert_eq!(restarted["transcript"], upgraded["transcript"]);
+
+        // A separate guest connection uses the join credential and must claim a seat
+        // before receiving any view of Signal Accord's table.
+        let mut desk = desk;
+        desk.switch("signal_accord.yaml", "signal-accord", true).unwrap();
+        clear_seat();
+        let host_state = get(&desk);
+        let invite = host_state["join_url"].as_str().unwrap();
+        let host_link = format!("http://127.0.0.1:{}/join?k={}", desk.port, desk.token());
+        assert!(join_local(&host_link).is_err());
+        let guest = join_local(invite).unwrap();
+        let guest_state = || call(guest.port, guest.token(), false, "GET", "/api/state", None).unwrap();
+        let unseated = guest_state();
+        assert_eq!(unseated["seated"], false);
+        let seat = unseated["seats"].as_array().unwrap().iter()
+            .find(|row| row["open"] == true).unwrap()["id"].clone();
+        let claim = serde_json::json!({"seat": seat}).to_string();
+        let guest_post = |path| call(guest.port, guest.token(), false, "POST", path, Some(&claim)).unwrap();
+        guest_post("/api/seats/claim");
+        assert_eq!(guest_state()["pc"]["id"], seat);
+        guest_post("/api/seats/claim");
+        assert!(guest_state().get("party_sheets").is_none());
+        guest_post("/api/seats/release");
+        assert_eq!(guest_state()["seated"], false);
+        drop(guest);
+        clear_seat();
+        assert_eq!(get(&desk)["campaign_id"], host_state["campaign_id"]);
     }
 }

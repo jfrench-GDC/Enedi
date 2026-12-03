@@ -3,7 +3,7 @@
 //! Cards on the left, the table panel on the right. Editor and Rules live in the header.
 
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 use crate::model::{Company, Studio};
 use crate::shell;
@@ -64,8 +64,27 @@ fn cards(s: &Studio, k: &Kit) -> El {
                     .child(rune::el().grow(1.0))
                     .child(shell::archived_pill(k, s.archived_view)),
             )
+            .child(join_table(s, k))
             .child(shell::cover_rows(covers)),
     )
+}
+
+fn join_table(s: &Studio, k: &Kit) -> El {
+    let panel = col().max_w(640.0).gap(6.0).key("join-table");
+    if s.desk.is_some() {
+        return panel.child(Button::new("Return to current table")
+            .variant(ButtonVariant::Outline).on_press(|s: &mut Studio| s.reveal_desk())
+            .build(k).key("return-table"));
+    }
+    panel
+        .child(shell::stack_title(k, "Join an existing table"))
+        .child(shell::prose(k, "Paste a guest invite from a Studio host on this computer."))
+        .child(TextInput::new(&s.desk_invite).label("Guest invite").width(None)
+            .on_edit(|s: &mut Studio| &mut s.desk_invite).on_change(|_: &mut Studio, _| {}).build(k))
+        .child(Button::new("Join table").variant(ButtonVariant::Outline)
+            .disabled(s.desk_invite.text.trim().is_empty())
+            .on_press(|s: &mut Studio| s.join_desk()).build(k).key("join-table-button"))
+        .child(shell::prose(k, &s.status))
 }
 
 fn panel(s: &Studio, k: &Kit) -> El {

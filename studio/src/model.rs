@@ -529,6 +529,7 @@ pub struct Studio {
     /// The last table state drawn on the desk.
     pub table_state: Option<serde_json::Value>,
     pub desk_line: TextEdit,
+    pub desk_invite: TextEdit,
     pub desk_ability: Option<AbilityDraft>,
     pub desk_theater_seen: [Option<String>; 2],
     pub desk_reaction: Option<String>,
@@ -715,6 +716,7 @@ impl Studio {
             desk_face: DeskFace::Player,
             table_state: None,
             desk_line: TextEdit::new(""),
+            desk_invite: TextEdit::new(""),
             desk_ability: None,
             desk_theater_seen: [None, None],
             desk_reaction: None,
@@ -1055,6 +1057,43 @@ impl Studio {
         self.refresh_desk();
     }
 
+    pub fn join_desk(&mut self) {
+        if self.desk.is_some() {
+            self.status = "Disconnect from the current table before joining another.".into();
+            return;
+        }
+        if crate::table::busy() {
+            self.status = "Wait for the current table request to finish.".into();
+            return;
+        }
+        match crate::table::join_local(&self.desk_invite.text) {
+            Ok(desk) => {
+                crate::table::clear_seat();
+                self.desk = Some(desk);
+                self.table_state = None;
+                self.desk_invite = TextEdit::new("");
+                self.desk_tab.clear();
+                self.desk_theater_seen = [None, None];
+                self.desk_at = None;
+                self.status = "Connected as a guest.".into();
+                self.show_desk(DeskFace::Player);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn disconnect_guest(&mut self) {
+        if crate::table::busy() || !self.desk.as_ref().is_some_and(|desk| desk.is_guest()) {
+            return;
+        }
+        self.desk = None;
+        self.table_state = None;
+        self.desk_line = TextEdit::new("");
+        crate::table::clear_seat();
+        self.surface = Surface::Library;
+        self.status = "Disconnected from the table.".into();
+    }
+
     pub fn open_player_desk(&mut self) {
         if self.desk.is_none() {
             self.play_table();
@@ -1070,6 +1109,10 @@ impl Studio {
     }
 
     fn show_desk(&mut self, face: DeskFace) {
+        if face == DeskFace::Gm && self.desk.as_ref().is_some_and(|desk| desk.is_guest()) {
+            self.status = "Only the host can open the GM desk.".into();
+            return;
+        }
         if self.desk_face != face {
             self.desk_tab.clear();
         }
