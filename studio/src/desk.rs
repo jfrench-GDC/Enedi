@@ -817,7 +817,7 @@ fn composer(s: &Studio, k: &Kit) -> El {
         (true, DeskFace::Player) => "Message the GM",
         _ => "Talk, look, act…",
     };
-    row()
+    let controls = row()
         .w_full()
         .gap(8.0)
         .items_end()
@@ -842,11 +842,10 @@ fn composer(s: &Studio, k: &Kit) -> El {
             col()
                 .gap(6.0)
                 .child(
-                    Button::new("Voice")
+                    Button::new("Import voice")
                         .variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut Studio| {
-                            s.status = "Voice uses the table listener.".into();
-                        })
+                        .disabled(s.desk.is_none() || s.desk_transcription.is_some())
+                        .on_press_tx(|s: &mut Studio, tx| s.import_voice(tx))
                         .build(k)
                         .key("desk-voice"),
                 )
@@ -857,7 +856,12 @@ fn composer(s: &Studio, k: &Kit) -> El {
                         .build(k)
                         .key("desk-say"),
                 ),
-        )
+        );
+    let mut composer = col().w_full().gap(4.0).child(controls);
+    if !s.desk_voice_note.is_empty() {
+        composer = composer.child(shell::prose(k, &s.desk_voice_note).key("desk-voice-note"));
+    }
+    composer
 }
 
 fn rail(s: &Studio, k: &Kit) -> El {

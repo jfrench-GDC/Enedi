@@ -115,7 +115,15 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::from_secs(2));
         }
     }
-    playing || desk || crate::wave::take_fresh()
+    let models = s.take_model_discovery();
+    if s.model_discovery.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(100));
+    }
+    let voice = s.take_transcription();
+    if s.desk_transcription.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(100));
+    }
+    playing || desk || models || voice || crate::wave::take_fresh()
 }
 
 fn main() {

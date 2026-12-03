@@ -24,6 +24,10 @@ Studio Human GM mode starts a private host without an AI GM. The GM composer can
 
 Studio starts role-scoped tables on loopback. Library accepts a local guest invite, the native player face can claim or release a seat, and the GM can copy the local guest URL and release occupied seats on party tables. The live gate switches to Signal Accord and verifies native guest credential checks, claim/reclaim/release, and continued host access after the guest disconnects. LAN, QR, and real-phone interoperability are not signed off.
 
+The browser reference bound the example dice through its UI and replayed the seeded combat/upgrade path through same-origin HTTP requests: one earned face-point, a counter that would hit, zero damage after Block, and one Brawn pip added. This checks outcome parity, not a full click-by-click browser walkthrough.
+
+Studio can import a recording into the active table's editable composer using the shared host transcription service. Import and transcription run off the UI thread, retain existing draft text, and never send a turn automatically. Native microphone capture and real Hex verification remain open. Account settings now resolve Ollama hostnames without blocking the UI, surface save errors, and omit API keys from newly saved settings; keys may be supplied in memory or through `DM_OPENAI_KEY`.
+
 - **Ember:** attribute chips, attack target/prompt, Search, AC/to-hit/damage panel, known exits and d20 Theater. The play-rail regression now asserts the real browser chips and keeps reactions/glance gated.
 - **Dicebound:** creation, pool, ready/replace/stow, target and spend, bare fist, improvised moves, reaction/resolve, face upgrades and journal.
 - **Quorum:** suggested Propose/Cite, direct Challenge/Retrieve/Seal/Pass, Role/Ledger/Pulse/Frame and terminal/deadline gating; Signal Accord host plus three phones.

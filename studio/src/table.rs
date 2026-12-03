@@ -513,6 +513,10 @@ fn request(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Opt
 }
 
 fn request_with_timeout(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>, timeout: Duration, send_seat: bool) -> Result<Value, TableRefusal> {
+    request_bytes(port, token, gm, method, path, body.map(|text| ("application/json", text.as_bytes())), timeout, send_seat)
+}
+
+fn request_bytes(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<(&str, &[u8])>, timeout: Duration, send_seat: bool) -> Result<Value, TableRefusal> {
     let addr: SocketAddr = format!("127.0.0.1:{port}")
         .parse()
         .map_err(|_| format!("Bad port {port}"))?;
@@ -540,20 +544,44 @@ fn request_with_timeout(port: u16, token: &str, gm: bool, method: &str, path: &s
     let mut head = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nConnection: close\r\nAccept: application/json\r\n"
     );
-    if let Some(body) = body {
-        head.push_str("Content-Type: application/json\r\n");
-        head.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
-    } else {
-        head.push_str("\r\n");
+    if let Some((mime, data)) = body {
+        head.push_str(&format!("Content-Type: {mime}\r\nContent-Length: {}\r\n", data.len()));
     }
+    head.push_str("\r\n");
     stream
         .write_all(head.as_bytes())
         .map_err(|err| format!("The table did not take the request: {err}"))?;
+    if let Some((_, data)) = body {
+        stream.write_all(data).map_err(|err| format!("The table did not take the upload: {err}"))?;
+    }
     let mut raw = Vec::new();
     stream
         .read_to_end(&mut raw)
         .map_err(|err| format!("The table closed the reply: {err}"))?;
     parse_http(&raw)
+}
+
+pub fn transcribe(port: u16, token: &str, file: &std::path::Path) -> Result<String, String> {
+    let mime = match file.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+        "wav" => "audio/wav",
+        "m4a" | "mp4" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "webm" => "audio/webm",
+        "flac" => "audio/flac",
+        "mp3" => "audio/mpeg",
+        _ => return Err("Choose a WAV, M4A, Ogg, WebM, FLAC, or MP3 recording.".into()),
+    };
+    const LIMIT: usize = 25 * 1024 * 1024;
+    let mut data = Vec::new();
+    std::fs::File::open(file).and_then(|f| f.take((LIMIT + 1) as u64).read_to_end(&mut data))
+        .map_err(|err| format!("Could not read the recording: {err}"))?;
+    if data.is_empty() || data.len() > LIMIT {
+        return Err("Choose a non-empty recording under 25 MiB.".into());
+    }
+    let reply = request_bytes(port, token, false, "POST", "/api/transcribe", Some((mime, &data)),
+        Duration::from_secs(180), false).map_err(|err| err.message)?;
+    reply.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
+        .map(str::to_owned).ok_or_else(|| "No speech was transcribed.".into())
 }
 
 fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
@@ -661,6 +689,35 @@ fn free_port() -> Result<u16, String> {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+
+    #[test]
+    fn voice_import_uses_raw_audio_and_returns_only_draft_text() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            use std::io::BufRead;
+            let (mut client, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(&mut client);
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+                head.push_str(&line);
+            }
+            assert!(head.starts_with("POST /api/transcribe HTTP/1.1\r\n"));
+            assert!(head.contains("Content-Type: audio/wav\r\n"));
+            let mut audio = [0; 5];
+            reader.read_exact(&mut audio).unwrap();
+            assert_eq!(audio, [b'R', b'I', b'F', b'F', 0xff]);
+            client.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"text\":\"open the door\"}").unwrap();
+        });
+        let file = std::env::temp_dir().join(format!("studio-voice-{}-{port}.wav", std::process::id()));
+        std::fs::write(&file, [b'R', b'I', b'F', b'F', 0xff]).unwrap();
+        let result = transcribe(port, "test", &file);
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(result.unwrap(), "open the door");
+        server.join().unwrap();
+    }
 
     #[test]
     fn local_invites_accept_only_the_supported_origin_and_token() {

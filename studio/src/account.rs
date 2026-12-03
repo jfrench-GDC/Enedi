@@ -5,8 +5,10 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use rune::{El, TextEdit, col, row};
@@ -17,6 +19,11 @@ use serde_json::Value;
 use crate::model::Studio;
 use crate::shell;
 use crate::table::Launch;
+
+pub struct ModelDiscovery {
+    url: String,
+    result: Receiver<Result<Vec<String>, String>>,
+}
 
 /// Where the GM's model runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +59,7 @@ pub struct Account {
     pub api_url: String,
     #[serde(default)]
     pub api_model: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub api_key: String,
 }
 
@@ -108,17 +115,28 @@ fn settings_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/data/studio-settings.json")
 }
 
-pub fn store(account: &Account) {
-    store_to(&settings_path(), account);
+pub fn store(account: &Account) -> Result<(), String> {
+    store_to(&settings_path(), account)
+        .map_err(|error| format!("Could not save settings: {error}"))
 }
 
-fn store_to(path: &Path, account: &Account) {
+fn store_to(path: &Path, account: &Account) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
-    if let Ok(text) = serde_json::to_string_pretty(account) {
-        let _ = fs::write(path, text);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_nanos();
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+    let result = (|| {
+        serde_json::to_writer_pretty(&mut file, account)?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
+    result
 }
 
 /// Models named in an Ollama `/api/tags` body.
@@ -158,21 +176,20 @@ fn http_get(url: &str) -> Result<String, String> {
     if hostport.is_empty() || hostport.starts_with(':') {
         return Err("That address needs a host.".into());
     }
-    let (host, port) = match hostport.split_once(':') {
-        Some((host, port)) => {
-            let port = port
-                .parse::<u16>()
-                .map_err(|_| "That address has no port I can use.".to_string())?;
-            (host, port)
-        }
-        None => (hostport, 80),
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) || hostport.contains('@')
+        || url.contains(['?', '#'])
+    {
+        return Err("Use an Ollama base URL without credentials, query, or fragment.".into());
+    }
+    let addr = if !hostport.contains(':') || hostport.ends_with(']') {
+        format!("{hostport}:80")
+    } else {
+        hostport.to_owned()
     };
-    let addr = format!("{host}:{port}");
-    let sock = addr
-        .parse()
-        .map_err(|_| "Ollama did not answer on this machine.".to_string())?;
-    let mut stream = TcpStream::connect_timeout(&sock, Duration::from_secs(3))
-        .map_err(|_| "Ollama did not answer on this machine.".to_string())?;
+    let sockets = addr.to_socket_addrs().map_err(|_| "Could not resolve the Ollama address.")?;
+    let mut stream = sockets.take(6)
+        .find_map(|socket| TcpStream::connect_timeout(&socket, Duration::from_secs(2)).ok())
+        .ok_or("Could not connect to Ollama at the configured address.")?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let request = format!("GET {path} HTTP/1.0\r\nHost: {hostport}\r\nConnection: close\r\n\r\n");
@@ -250,6 +267,9 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
     if !s.model_note.is_empty() {
         body = body.child(shell::kicker(k, &s.model_note));
     }
+    if !s.account_save_error.is_empty() {
+        body = body.child(shell::prose(k, &s.account_save_error).key("settings-save-error"));
+    }
     if s.desk.is_some() {
         body = body.child(shell::prose(
             k,
@@ -284,7 +304,11 @@ fn next_table(s: &Studio) -> String {
             } else {
                 launch.model.as_str()
             };
-            format!("The next table asks {model} on an API. Nothing was charged.")
+            if launch.api_key.is_empty() && std::env::var("DM_OPENAI_KEY").ok().is_none_or(|key| key.trim().is_empty()) {
+                format!("API model: {model}. No key is configured; only unauthenticated endpoints can work.")
+            } else {
+                format!("API model: {model}. A key is configured; the provider has not been verified.")
+            }
         }
         "routed" => {
             let narrator = if launch.model.is_empty() {
@@ -324,6 +348,7 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
         ),
         Button::new("Look for models")
             .variant(ButtonVariant::Outline)
+            .disabled(s.model_discovery.is_some())
             .on_press(|s: &mut Studio| s.look_for_models())
             .build(k)
             .key("look-models"),
@@ -391,7 +416,7 @@ fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
     vec![
         shell::prose(
             k,
-            "An OpenAI-compatible API. The key stays on this machine. Nothing was charged.",
+            "An OpenAI-compatible API. Enter a key for this session or set DM_OPENAI_KEY before starting Studio. Keys are not saved to settings.",
         ),
         named_field(
             k,
@@ -470,7 +495,7 @@ impl Studio {
         self.keep_account();
         self.model_note = match home {
             ModelHome::Local => "The next table asks a model on this machine.".into(),
-            ModelHome::Api => "The next table asks an API. Nothing was charged.".into(),
+            ModelHome::Api => "The next AI table will use the configured API. The service may charge for requests.".into(),
             ModelHome::Offline => "The next table uses the scripted GM.".into(),
         };
     }
@@ -491,8 +516,34 @@ impl Studio {
 
     pub fn look_for_models(&mut self) {
         self.pull_account();
-        self.keep_account();
-        match ollama_models(&self.account.ollama_url) {
+        let url = self.account.ollama_url.clone();
+        let query = url.clone();
+        let (send, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(ollama_models(&query));
+        });
+        self.found_models.clear();
+        self.model_note = "Checking Ollama for available models…".into();
+        self.model_discovery = Some(ModelDiscovery { url, result });
+    }
+
+    pub fn take_model_discovery(&mut self) -> bool {
+        let Some(discovery) = self.model_discovery.as_ref() else { return false; };
+        let result = match discovery.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("The Ollama check stopped before returning a result.".into()),
+        };
+        let url_matches = discovery.url == self.ollama_url.text.trim();
+        self.model_discovery = None;
+        if self.account.home != ModelHome::Local || !url_matches {
+            self.found_models.clear();
+            if self.account.home == ModelHome::Local {
+                self.model_note = "The Ollama address changed. Check for models again.".into();
+            }
+            return true;
+        }
+        match result {
             Ok(names) => {
                 let count = names.len();
                 self.found_models = names;
@@ -507,6 +558,7 @@ impl Studio {
                 self.model_note = err;
             }
         }
+        true
     }
 
     pub fn keep_account(&mut self) {
@@ -514,7 +566,7 @@ impl Studio {
         if cfg!(test) {
             return;
         }
-        store(&self.account);
+        self.account_save_error = store(&self.account).err().unwrap_or_default();
     }
 
     pub fn pull_account(&mut self) {
@@ -586,5 +638,35 @@ mod tests {
         )
         .expect("tags");
         assert_eq!(names, vec!["decider:1b".to_string(), "narrator:8b".to_string()]);
+    }
+
+    #[test]
+    fn discovery_resolves_localhost_and_lists_models() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            use std::io::BufRead;
+            let (mut client, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(&mut client);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, "GET /api/tags HTTP/1.0\r\n");
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+            }
+            client.write_all(b"HTTP/1.0 200 OK\r\n\r\n{\"models\":[{\"name\":\"local:1b\"}]}").unwrap();
+        });
+        assert_eq!(ollama_models(&format!("http://localhost:{port}")).unwrap(), ["local:1b"]);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn settings_keep_preferences_but_do_not_serialize_api_keys() {
+        let legacy = serde_json::from_str::<Account>(r#"{"name":"Keeper","api_key":"old-secret"}"#).unwrap();
+        assert_eq!(legacy.launch().api_key, "old-secret");
+        let saved = serde_json::to_string(&legacy).unwrap();
+        assert!(saved.contains("Keeper"));
+        assert!(!saved.contains("old-secret") && !saved.contains("api_key"));
     }
 }

@@ -477,6 +477,8 @@ pub struct Studio {
     /// Models the last lookup found on this machine. Session only.
     pub found_models: Vec<String>,
     pub model_note: String,
+    pub account_save_error: String,
+    pub model_discovery: Option<crate::account::ModelDiscovery>,
     /// Shelves are showing archived things.
     pub archived_view: bool,
     /// The last Delete press, waiting for a second press.
@@ -530,6 +532,8 @@ pub struct Studio {
     pub table_state: Option<serde_json::Value>,
     pub desk_line: TextEdit,
     pub desk_invite: TextEdit,
+    pub desk_transcription: Option<(u16, serde_json::Value, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    pub desk_voice_note: String,
     pub desk_ability: Option<AbilityDraft>,
     pub desk_theater_seen: [Option<String>; 2],
     pub desk_reaction: Option<String>,
@@ -677,6 +681,8 @@ impl Studio {
             api_key,
             found_models: Vec::new(),
             model_note: String::new(),
+            account_save_error: String::new(),
+            model_discovery: None,
             archived_view: false,
             pending_delete: None,
             hold: crate::hold::Hold::load(),
@@ -717,6 +723,8 @@ impl Studio {
             table_state: None,
             desk_line: TextEdit::new(""),
             desk_invite: TextEdit::new(""),
+            desk_transcription: None,
+            desk_voice_note: String::new(),
             desk_ability: None,
             desk_theater_seen: [None, None],
             desk_reaction: None,
@@ -1438,6 +1446,62 @@ impl Studio {
     /// Puts a line in the composer. Family chips suggest speech; they do not fire a check.
     pub fn desk_prompt(&mut self, text: &str) {
         self.desk_line = TextEdit::new(text);
+    }
+
+    pub fn import_voice(&mut self, tx: &mut rune::Tx) {
+        if self.desk_transcription.is_some() {
+            return;
+        }
+        let Some(desk) = self.desk.as_ref() else { return; };
+        let port = desk.port;
+        let token = desk.token().to_string();
+        let campaign = self.table_state.as_ref().map(|state| state["campaign_id"].clone())
+            .unwrap_or_default();
+        let options = rune::FileDialogOptions { title: "Transcribe a recording".into(), ..Default::default() }
+            .filter("Recordings", &["wav", "m4a", "mp4", "ogg", "opus", "webm", "flac", "mp3"]);
+        tx.open_file(options, move |s: &mut Studio, result, _| {
+            match result {
+                Ok(Some(file)) => {
+                    if s.desk.as_ref().is_none_or(|desk| desk.port != port || desk.token() != token) ||
+                        s.table_state.as_ref().is_none_or(|state| state["campaign_id"] != campaign) {
+                        return;
+                    }
+                    let (send, receive) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = send.send(crate::table::transcribe(port, &token, &file));
+                    });
+                    s.desk_transcription = Some((port, campaign, receive));
+                    s.desk_voice_note = "Transcribing on the host…".into();
+                }
+                Ok(None) => {}
+                Err(error) => s.desk_voice_note = format!("Could not open the recording: {error:?}"),
+            }
+        });
+    }
+
+    pub fn take_transcription(&mut self) -> bool {
+        let Some((port, campaign, receive)) = self.desk_transcription.as_ref() else { return false; };
+        let result = match receive.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("Transcription stopped unexpectedly.".into()),
+        };
+        let still_here = self.desk.as_ref().is_some_and(|desk| desk.port == *port) &&
+            self.table_state.as_ref().is_some_and(|state| state["campaign_id"] == *campaign);
+        self.desk_transcription = None;
+        if !still_here {
+            self.desk_voice_note.clear();
+            return true;
+        }
+        match result {
+            Ok(text) => {
+                let draft = self.desk_line.text.trim_end();
+                self.desk_line = TextEdit::new(&if draft.is_empty() { text } else { format!("{draft}\n{text}") });
+                self.desk_voice_note = "Transcribed into your draft. Review it before sending.".into();
+            }
+            Err(error) => self.desk_voice_note = error,
+        }
+        true
     }
 
     pub fn desk_act(&mut self, path: &str, body: serde_json::Value) {
