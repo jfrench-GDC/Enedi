@@ -216,7 +216,11 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                     k,
                     "The vestry is a quiet room off the nave. The keeper knows who the letter names.",
                 ))
-                .child(purchase(k, owned, "In your library", "Purchase", "add-vestry-lamp", |studio| {
+                .child(shell::prose(
+                    k,
+                    "Shop preview only in this window — it cannot launch a table until it has a scenario file.",
+                ))
+                .child(purchase(k, owned, "In your library", "Add preview", "add-vestry-lamp", |studio| {
                     studio.add_from_shelf("vestry-lamp");
                 }));
         }
@@ -226,11 +230,15 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                 .child(shell::stack_title(k, "Card struggle"))
                 .child(shell::kicker(k, "Ruleset"))
                 .child(shell::prose(k, "Icons on cards, spent in a struggle."))
+                .child(shell::prose(
+                    k,
+                    "Written only — the engine does not roll this ruleset yet.",
+                ))
                 .child(purchase(
                     k,
                     owned,
                     "On your shelf",
-                    "Purchase",
+                    "Add to shelf",
                     "add-card-struggle",
                     |studio| studio.add_from_shelf("card-struggle"),
                 ));
@@ -282,7 +290,7 @@ fn inspector(s: &Studio, k: &Kit) -> El {
             rune::text(s.status.clone())
                 .key("status-line")
                 .font(k.ty.small)
-                .color(k.c.text_muted)
+                .color(shell::status_color(&s.status))
                 .wrap(),
         );
     }
@@ -302,6 +310,12 @@ fn purchase(
             ButtonVariant::Outline
         } else {
             ButtonVariant::Submit
+        })
+        .disabled(owned)
+        .help(if owned {
+            "Already added in this window"
+        } else {
+            "Adds a local preview. Nothing is charged."
         })
         .on_press(on_press)
         .build(k)

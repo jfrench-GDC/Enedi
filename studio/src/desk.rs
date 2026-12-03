@@ -371,7 +371,6 @@ fn face_slot(index: usize, attr: &str, key: &str) -> El {
 }
 
 fn create_actions(k: &Kit, labels: &Value, ready: bool) -> El {
-    let _ = ready;
     row()
         .w_full()
         .gap(12.0)
@@ -390,6 +389,12 @@ fn create_actions(k: &Kit, labels: &Value, ready: bool) -> El {
         .child(
             Button::new(labeled(labels, "create_commit", "Bind"))
                 .variant(ButtonVariant::Submit)
+                .disabled(!ready)
+                .help(if ready {
+                    "Commit these dice and vitals"
+                } else {
+                    "Need ten face marks and vitals that spend the full budget"
+                })
                 .on_press(|s: &mut Studio| s.bind_dice(false))
                 .build(k)
                 .grow(1.0)

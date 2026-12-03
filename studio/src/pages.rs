@@ -12,8 +12,8 @@ pub fn news(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         .padding(24.0)
         .pl(shell::PAGE_INSET)
         .gap(12.0)
-        .child(shell::stack_title(k, "Local activity"))
-        .child(shell::prose(k, "This is activity from your Studio, not a live news feed."));
+        .child(shell::stack_title(k, "Activity"))
+        .child(shell::prose(k, "Local table and shop activity on this machine."));
     let mut any = false;
     if let Some(desk) = &s.desk {
         any = true;
@@ -57,6 +57,7 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let archived = s.archived_view;
         let restore_file = file.clone();
         let delete_file = file.clone();
+        let pending = format!("scenario:{file}");
         covers.push(
             col()
                 .w(260.0)
@@ -68,15 +69,29 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 )
                 .child(shell::file_actions(
                     k,
+                    s,
                     archived,
                     format!("archive-scenario-{}", scene.id),
                     format!("delete-scenario-{}", scene.id),
+                    &pending,
                     move |s| s.archive_scenario(&restore_file),
                     move |s| s.delete_scenario(&delete_file),
                 )),
         );
     }
-    let list = shell::cover_rows(covers);
+    let empty = covers.is_empty();
+    let list = if empty {
+        shell::prose(
+            k,
+            if s.archived_view {
+                "Nothing archived yet."
+            } else {
+                "No custom scenarios on this machine yet."
+            },
+        )
+    } else {
+        shell::cover_rows(covers)
+    };
     (
         col().w(0.0),
         shell::scrolling(
@@ -96,7 +111,14 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                     k,
                     "The scenarios on this machine. Open one to edit it. Come back here to choose another.",
                 ))
-                .child(list),
+                .child(list)
+                .child(
+                    text(s.status.clone())
+                        .font(k.ty.small)
+                        .color(shell::status_color(&s.status))
+                        .wrap()
+                        .key("custom-status"),
+                ),
         ),
         col().w(0.0),
     )
@@ -201,11 +223,14 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             } else {
                 "audio"
             };
+            let pending = format!("asset:{}|{}", file.file, file.name);
             let actions = shell::file_actions(
                 k,
+                s,
                 archived,
                 format!("archive-asset-{}-{}", file.file, file.name),
                 format!("delete-asset-{}-{}", file.file, file.name),
+                &pending,
                 move |s| s.archive_asset(&restore_file, &restore_name),
                 move |s| s.delete_asset(&delete_file, &delete_name, folder),
             );
@@ -253,6 +278,30 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 page = page.child(shell::cover_rows(pictures));
             }
         }
+        if !s.status.is_empty() {
+            page = page.child(
+                text(s.status.clone())
+                    .font(k.ty.small)
+                    .color(shell::status_color(&s.status))
+                    .wrap()
+                    .key("assets-status"),
+            );
+        }
+    } else {
+        page = page
+            .child(shell::prose(
+                k,
+                "Community Assets opens the Shop Assets shelf. Local files live under Your Stuff → Asset Library.",
+            ))
+            .child(
+                Button::new("Open Shop Assets")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|s: &mut Studio| {
+                        s.show_shop(crate::model::ShopSection::Assets);
+                    })
+                    .build(k)
+                    .key("assets-open-shop"),
+            );
     }
     (
         col().w(0.0),

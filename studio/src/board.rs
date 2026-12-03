@@ -220,7 +220,7 @@ fn main(s: &Studio, k: &Kit) -> El {
             .h_full()
             .min_w(0.0)
             .padding(24.0)
-            .child(shell::prose(k, "Open a scenario from Custom Scenarios."));
+            .child(shell::prose(k, "Pick a scenario under Scenarios or Custom Scenarios, then open Scenario Editor."));
     };
     let mut head = col()
         .w_full()

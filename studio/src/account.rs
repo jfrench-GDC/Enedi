@@ -281,8 +281,13 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .child(shell::prose(k, &voice_detail()).key("settings-voice"))
         .child(shell::prose(
             k,
-            "These choices stay on this machine. A scenario file is left as it is.",
+            "Settings save automatically on this machine. Scenario files are left as they are.",
         ));
+    if !s.status.is_empty() && s.surface == crate::model::Surface::Account {
+        body = body.child(
+            shell::prose(k, &s.status).key("settings-status"),
+        );
+    }
 
     (
         col().w(0.0),
@@ -600,7 +605,15 @@ impl Studio {
         if cfg!(test) {
             return;
         }
-        self.account_save_error = store(&self.account).err().unwrap_or_default();
+        match store(&self.account) {
+            Ok(()) => {
+                self.account_save_error.clear();
+                if self.surface == crate::model::Surface::Account {
+                    self.status = "Saved on this machine.".into();
+                }
+            }
+            Err(error) => self.account_save_error = error,
+        }
     }
 
     pub fn pull_account(&mut self) {

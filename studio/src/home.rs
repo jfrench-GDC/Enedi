@@ -60,10 +60,10 @@ fn main(s: &Studio, k: &Kit) -> El {
         .child(shell::kicker(k, "Author"))
         .child(action(
             k,
-            "Continue Ember Hollow",
+            "Edit Ember Hollow",
             "continue-board",
             ButtonVariant::Outline,
-            |s| s.open_board(),
+            |s| s.open_scenario_board("ember-hollow"),
         ))
         .child(action(
             k,

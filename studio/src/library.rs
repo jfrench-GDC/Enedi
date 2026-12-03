@@ -31,6 +31,7 @@ fn cards(s: &Studio, k: &Kit) -> El {
         let on = s.scenario.as_deref() == Some(scene.id.as_str());
         let archived = s.archived_view;
         let restore_file = file.clone();
+        let pending = format!("scenario:{file}");
         let delete_file = file;
         covers.push(
             col()
@@ -43,9 +44,11 @@ fn cards(s: &Studio, k: &Kit) -> El {
                 )
                 .child(shell::file_actions(
                     k,
+                    s,
                     archived,
                     format!("archive-library-{}", scene.id),
                     format!("delete-library-{}", scene.id),
+                    &pending,
                     move |s| s.archive_scenario(&restore_file),
                     move |s| s.delete_scenario(&delete_file),
                 )),
@@ -65,7 +68,18 @@ fn cards(s: &Studio, k: &Kit) -> El {
                     .child(shell::archived_pill(k, s.archived_view)),
             )
             .child(join_table(s, k))
-            .child(shell::cover_rows(covers)),
+            .child(if covers.is_empty() {
+                shell::prose(
+                    k,
+                    if s.archived_view {
+                        "Nothing archived yet."
+                    } else {
+                        "No scenarios here yet. Open Custom Scenarios to author one."
+                    },
+                )
+            } else {
+                shell::cover_rows(covers)
+            }),
     )
 }
 
@@ -83,9 +97,19 @@ fn join_table(s: &Studio, k: &Kit) -> El {
             .on_edit(|s: &mut Studio| &mut s.desk_invite).on_change(|_: &mut Studio, _| {}).build(k))
         .child(Button::new("Join table").variant(ButtonVariant::Outline)
             .disabled(s.desk_invite.text.trim().is_empty())
+            .help("Paste a guest invite URL first")
             .on_press(|s: &mut Studio| s.join_desk()).build(k).key("join-table-button"))
-        .child(shell::prose(k, &s.status))
+        .child(status_line(k, &s.status))
 }
+
+fn status_line(k: &Kit, status: &str) -> El {
+    text(status.to_owned())
+        .font(k.ty.small)
+        .color(shell::status_color(status))
+        .wrap()
+        .key("library-status")
+}
+
 
 fn panel(s: &Studio, k: &Kit) -> El {
     let Some(scene) = s.open_scenario() else {
@@ -134,8 +158,8 @@ fn panel(s: &Studio, k: &Kit) -> El {
                 .gap(6.0)
                 .child(cream(
                     k,
-                    "Player",
-                    "Desk",
+                    "Play",
+                    "as player",
                     "play-solo",
                     |s| {
                         s.stage_picked();
@@ -145,8 +169,8 @@ fn panel(s: &Studio, k: &Kit) -> El {
                 ))
                 .child(cream(
                     k,
-                    "GM",
-                    "Desk",
+                    "Host",
+                    "as GM",
                     "play-gm",
                     |s| {
                         s.stage_picked();
@@ -162,10 +186,7 @@ fn panel(s: &Studio, k: &Kit) -> El {
                 .min_h(0.0),
         )
         .child(
-            text(s.status.clone())
-                .font(k.ty.small)
-                .color(shell::color("#3d7a52"))
-                .wrap(),
+            status_line(k, &s.status),
         )
 }
 

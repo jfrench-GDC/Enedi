@@ -1895,7 +1895,7 @@ impl Studio {
             Surface::Play => "Play".into(),
             Surface::Exchange => "Shop".into(),
             Surface::Library => "Scenarios".into(),
-            Surface::News => "News".into(),
+            Surface::News => "Activity".into(),
             Surface::Custom => "Custom Scenarios".into(),
             Surface::Assets => "Assets".into(),
             Surface::Account => "Account".into(),
@@ -2068,6 +2068,7 @@ impl Studio {
 
     pub fn new_campaign(&mut self) {
         let Some(id) = self.table.scenario.clone() else {
+            self.status = "Pick a scenario for the table.".into();
             return;
         };
         if self.confirm_new_for.as_ref() != Some(&id) {

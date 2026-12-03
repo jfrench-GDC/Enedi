@@ -892,3 +892,13 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         assert_eq!(loss.after.ticks, 5);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn shelf_lists_playable_scenario_files() {
+    let scenes = scenarios();
+    let titles: Vec<_> = scenes.iter().map(|s| s.title.clone()).collect();
+    assert!(titles.iter().any(|t| t.contains("Ember")), "{titles:?}");
+    // Non-archived playable files should remain visible in the library shelf.
+    assert!(scenes.len() >= 3, "{titles:?}");
+}

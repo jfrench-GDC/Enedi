@@ -116,7 +116,7 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
             SidebarSection::new("Community")
                 .collapsed(!s.community_open)
                 .on_toggle(|s: &mut Studio, _| s.toggle_community())
-                .row(nav_row(k, &icons::SEAL, "News", "nav-news", 0, s.surface == Surface::News, |s, _| {
+                .row(nav_row(k, &icons::SEAL, "Activity", "nav-news", 0, s.surface == Surface::News, |s, _| {
                     s.show_news();
                 }))
                 .row(nav_row(
@@ -132,7 +132,9 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     let count = s
                         .scenarios
                         .iter()
-                        .filter(|scene| !s.scenario_archived(&scene.file))
+                        .filter(|scene| {
+                            !scene.file.is_empty() && !s.scenario_archived(&scene.file)
+                        })
                         .count()
                         .to_string();
                     SidebarRow::new("Scenarios")
@@ -359,9 +361,11 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
 /// Archive or restore, and delete. Delete asks for a second press in the model.
 pub fn file_actions<A, D>(
     k: &Kit,
+    s: &Studio,
     archived: bool,
     archive_key: String,
     delete_key: String,
+    pending_key: &str,
     on_archive: A,
     on_delete: D,
 ) -> El
@@ -370,6 +374,7 @@ where
     D: Fn(&mut Studio) + 'static,
 {
     let archive_label = if archived { "Restore" } else { "Archive" };
+    let confirming = s.pending_delete.as_deref() == Some(pending_key);
     row().gap(6.0).child(
         Button::new(archive_label)
             .variant(ButtonVariant::Outline)
@@ -377,10 +382,19 @@ where
             .build(k)
             .key(archive_key),
     ).child(
-        Button::new("Delete")
-            .variant(ButtonVariant::Outline)
+        Button::new(if confirming { "Confirm delete" } else { "Delete" })
+            .variant(if confirming {
+                ButtonVariant::Submit
+            } else {
+                ButtonVariant::Outline
+            })
             .on_press(on_delete)
             .build(k)
+            .help(if confirming {
+                "Removes the file from this machine"
+            } else {
+                "Asks once more before deleting"
+            })
             .key(delete_key),
     )
 }
@@ -398,12 +412,31 @@ pub fn archived_pill(k: &Kit, on: bool) -> El {
 }
 
 pub fn cover_rows(cards: Vec<El>) -> El {
-    row()
-        .w_full()
-        .gap(16.0)
-        .flex_wrap()
-        .items_start()
-        .children(cards)
+    // Explicit rows avoid a flex-wrap height clip that hid every card after the first.
+    let mut column = col().w_full().gap(16.0).items_start();
+    let mut row_cards = Vec::new();
+    for card in cards {
+        row_cards.push(card);
+        if row_cards.len() == 2 {
+            column = column.child(
+                row()
+                    .w_full()
+                    .gap(16.0)
+                    .items_start()
+                    .children(std::mem::take(&mut row_cards)),
+            );
+        }
+    }
+    if !row_cards.is_empty() {
+        column = column.child(
+            row()
+                .w_full()
+                .gap(16.0)
+                .items_start()
+                .children(row_cards),
+        );
+    }
+    column
 }
 
 fn cover_title(k: &Kit) -> TextStyle {
@@ -478,6 +511,14 @@ fn actions(s: &Studio, k: &Kit) -> El {
     if s.dirty && document {
         band = band.child(kicker(k, "Unsaved"));
     }
+    if document && !s.status.is_empty() {
+        band = band.child(
+            text(s.status.clone())
+                .font(k.ty.small)
+                .color(status_color(&s.status))
+                .key("toolbar-status"),
+        );
+    }
     if s.surface == Surface::Desk {
         let open = s.editor_open;
         return band.child(
@@ -505,6 +546,26 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .build(k)
             .key("save"),
     )
+}
+
+/// Green for quiet success notes; warm tone when something failed or needs another press.
+pub fn status_color(status: &str) -> rune::Color {
+    let lower = status.to_ascii_lowercase();
+    if lower.contains("not written")
+        || lower.contains("could not")
+        || lower.contains("failed")
+        || lower.contains("press delete")
+        || lower.contains("press again")
+        || lower.contains("invalid")
+        || lower.contains("wait for")
+        || lower.starts_with("pick ")
+        || lower.contains("no scenario file")
+        || lower.contains("only in this window")
+    {
+        color("#c44a3a")
+    } else {
+        color("#3d7a52")
+    }
 }
 
 fn label_style(k: &Kit) -> TextStyle {

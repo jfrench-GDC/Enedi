@@ -98,6 +98,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         let archived = s.book_archived(&book.id);
         let restore_id = id.clone();
         let delete_id = id.clone();
+        let pending = format!("book:{id}");
         cards.push(
             col()
                 .w(260.0)
@@ -109,9 +110,11 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 )
                 .child(shell::file_actions(
                     k,
+                    s,
                     archived,
                     format!("archive-book-{}", book.id),
                     format!("delete-book-{}", book.id),
+                    &pending,
                     move |s| s.archive_book(&restore_id),
                     move |s| s.delete_book(&delete_id),
                 )),

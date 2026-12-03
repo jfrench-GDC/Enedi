@@ -116,6 +116,7 @@ fn setup(s: &Studio, k: &Kit) -> El {
         .child(new_campaign_button(s, k))
         .child(company_row(s, k))
         .child(guide_row(s, k))
+        .child(join_panel(s, k))
         .child(status(s, k));
     let detail = detail(s, k, scene);
     col()
@@ -174,17 +175,62 @@ fn detail(s: &Studio, k: &Kit, scene: Option<&Scenario>) -> El {
 }
 
 fn start_button(s: &Studio, k: &Kit) -> El {
-    Button::new(if s.desk.as_ref().is_some_and(|desk| {
+    let scene = s.table.scenario.as_deref().and_then(|id| {
+        s.scenarios.iter().find(|scene| scene.id == id)
+    });
+    let missing_file = scene.is_some_and(|scene| scene.file.is_empty());
+    let label = if missing_file {
+        "Preview only"
+    } else if s.desk.as_ref().is_some_and(|desk| {
         Some(desk.scenario_id.as_str()) != s.table.scenario.as_deref()
     }) {
         "Switch table"
     } else {
         "Play or continue"
-    })
-    .variant(ButtonVariant::Submit)
-    .on_press(|s: &mut Studio| s.play_table())
-    .build(k)
-    .key("set-table")
+    };
+    Button::new(label)
+        .variant(ButtonVariant::Submit)
+        .disabled(scene.is_none() || missing_file)
+        .help(if missing_file {
+            "Shop previews in this window have no scenario file to run"
+        } else if scene.is_none() {
+            "Choose a scenario first"
+        } else {
+            "Start or resume this table"
+        })
+        .on_press(|s: &mut Studio| s.play_table())
+        .build(k)
+        .key("set-table")
+}
+
+fn join_panel(s: &Studio, k: &Kit) -> El {
+    use rune_kit::TextInput;
+    col()
+        .w_full()
+        .gap(6.0)
+        .key("play-join")
+        .child(shell::kicker(k, "Join a table"))
+        .child(shell::prose(
+            k,
+            "Paste a guest invite from a Studio host on this computer or the same Wi‑Fi.",
+        ))
+        .child(
+            TextInput::new(&s.desk_invite)
+                .label("Guest invite")
+                .width(None)
+                .on_edit(|s: &mut Studio| &mut s.desk_invite)
+                .on_change(|_: &mut Studio, _| {})
+                .build(k),
+        )
+        .child(
+            Button::new("Join table")
+                .variant(ButtonVariant::Outline)
+                .disabled(s.desk_invite.text.trim().is_empty())
+                .help("Paste a guest invite URL first")
+                .on_press(|s: &mut Studio| s.join_desk())
+                .build(k)
+                .key("play-join-table"),
+        )
 }
 
 fn new_campaign_button(s: &Studio, k: &Kit) -> El {
@@ -280,6 +326,6 @@ fn status(s: &Studio, k: &Kit) -> El {
     text(s.status.clone())
         .key("status-line")
         .font(k.ty.small)
-        .color(shell::color("#3d7a52"))
+        .color(shell::status_color(&s.status))
         .wrap()
 }
