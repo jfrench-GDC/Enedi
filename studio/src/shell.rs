@@ -3,7 +3,7 @@
 //! One theme: the player design system's TE-dark values. Components read a kit
 //! derived from that ground, cream, and orange.
 
-use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextStyle, col, el, row, text};
+use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
 
 use crate::icons;
@@ -298,8 +298,18 @@ pub fn body_field(k: &Kit, s: &Studio, label: &str) -> El {
 
 /// A shelf cover. Grids wrap these to however many fit the width.
 pub fn cover(k: &Kit, title: &str, foot: &str, on: bool) -> El {
+    cover_with_art(k, title, foot, on, None)
+}
+
+/// A shelf cover that shows scenario art when present, otherwise a monogram plate.
+pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option<&Pixels>) -> El {
     let border = if on { "#ff5c00" } else { "#3a342c" };
     let fill = if on { "#2a1810" } else { "#1a1816" };
+    let label = if foot.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}. {foot}")
+    };
     col()
         .size(260.0, 380.0)
         .padding(16.0)
@@ -308,7 +318,8 @@ pub fn cover(k: &Kit, title: &str, foot: &str, on: bool) -> El {
         .fill(color(fill))
         .border(if on { 2.0 } else { 1.0 }, color(border))
         .clip_soft(0.0)
-        .child(el().grow(1.0).a11y_hidden())
+        .label(label)
+        .child(cover_plate(k, title, on, pixels))
         .child(
             text(title.to_owned())
                 .font(cover_title(k))
@@ -325,16 +336,28 @@ pub fn cover(k: &Kit, title: &str, foot: &str, on: bool) -> El {
 
 /// A cover with the picture filling the plate and the name along the bottom.
 pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El {
+    let label = if foot.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}. {foot}")
+    };
     let mut card = col()
         .size(260.0, 380.0)
         .radius(2.0)
         .fill(color("#1a1816"))
         .border(1.0, color("#3a342c"))
-        .clip_soft(0.0);
+        .clip_soft(0.0)
+        .label(label);
     if let Some(pixels) = pixels {
         card = card.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .pixels_fit(pixels, SurfaceFit::Fill),
+                .pixels_fit(pixels, SurfaceFit::Fill)
+                .a11y_hidden(),
+        );
+    } else {
+        card = card.child(
+            cover_placeholder(k, title, false)
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
         );
     }
     card.child(
@@ -358,10 +381,91 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
     )
 }
 
+fn cover_plate(k: &Kit, title: &str, on: bool, pixels: Option<&Pixels>) -> El {
+    if let Some(pixels) = pixels {
+        return el()
+            .grow(1.0)
+            .w_full()
+            .min_h(180.0)
+            .radius(2.0)
+            .clip_soft(0.0)
+            .a11y_hidden()
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .pixels_fit(pixels, SurfaceFit::Fill),
+            );
+    }
+    cover_placeholder(k, title, on)
+        .grow(1.0)
+        .w_full()
+        .min_h(180.0)
+}
+
+fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
+    let ground = if on { "#3a2218" } else { "#24201c" };
+    let band = if on { "#4a2c1c" } else { "#2c2824" };
+    col()
+        .center()
+        .gap(10.0)
+        .radius(2.0)
+        .fill(color(ground))
+        .clip_soft(0.0)
+        .a11y_hidden()
+        .child(
+            el().pin(Some(0.0), Some(0.0), None, None)
+                .size(140.0, 90.0)
+                .fill(color(band).alpha(0.55)),
+        )
+        .child(
+            el().pin(None, None, Some(0.0), Some(0.0))
+                .size(160.0, 70.0)
+                .fill(color(band).alpha(0.35)),
+        )
+        .child(
+            text(cover_initials(title))
+                .font(TextStyle {
+                    family: Family::Named("Georgia"),
+                    size: 52.0,
+                    weight: 650.0,
+                    ..k.ty.body_medium
+                })
+                .color(color("#ff5c00").alpha(0.88)),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    el().size(14.0, 14.0)
+                        .child(icon(&icons::MAP, 14.0).color(color("#a89b88"))),
+                )
+                .child(
+                    text("Cover art".to_owned())
+                        .font(k.ty.small)
+                        .color(color("#a89b88")),
+                ),
+        )
+}
+
+pub fn cover_initials(title: &str) -> String {
+    let letters: String = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect();
+    if letters.is_empty() {
+        "·".into()
+    } else {
+        letters.to_uppercase()
+    }
+}
+
 /// Archive or restore, and delete. Delete asks for a second press in the model.
 pub fn file_actions<A, D>(
     k: &Kit,
     s: &Studio,
+    name: &str,
     archived: bool,
     archive_key: String,
     delete_key: String,
@@ -375,14 +479,21 @@ where
 {
     let archive_label = if archived { "Restore" } else { "Archive" };
     let confirming = s.pending_delete.as_deref() == Some(pending_key);
+    let delete_label = if confirming { "Confirm delete" } else { "Delete" };
     row().gap(6.0).child(
         Button::new(archive_label)
             .variant(ButtonVariant::Outline)
             .on_press(on_archive)
             .build(k)
+            .label(format!("{archive_label} {name}"))
+            .help(if archived {
+                "Returns this file to the active shelf"
+            } else {
+                "Moves this file to Archived"
+            })
             .key(archive_key),
     ).child(
-        Button::new(if confirming { "Confirm delete" } else { "Delete" })
+        Button::new(delete_label)
             .variant(if confirming {
                 ButtonVariant::Submit
             } else {
@@ -390,6 +501,7 @@ where
             })
             .on_press(on_delete)
             .build(k)
+            .label(format!("{delete_label} {name}"))
             .help(if confirming {
                 "Removes the file from this machine"
             } else {
@@ -585,7 +697,14 @@ pub fn color(hex: &str) -> rune::Color {
 
 #[cfg(test)]
 mod tests {
-    use super::ui_zoom;
+    use super::{cover_initials, ui_zoom};
+
+    #[test]
+    fn cover_initials_take_the_first_letters_of_title_words() {
+        assert_eq!(cover_initials("Ember Hollow"), "EH");
+        assert_eq!(cover_initials("The Haunting"), "TH");
+        assert_eq!(cover_initials("   "), "·");
+    }
 
     #[test]
     fn a_4k_window_at_scale_one_draws_at_twice_the_size() {

@@ -76,13 +76,18 @@ fn scenario_cards(s: &Studio, k: &Kit) -> Vec<El> {
         };
         let pick = id.clone();
         let selected = s.shop_pick.as_deref() == Some(id.as_str());
-        cards.push(offer(
-            k,
-            &scene.title,
-            &format!("listed-{}", scene.id),
-            selected,
-            move |studio| studio.pick_shop(&pick),
-        ));
+        let art = crate::pictures::open_scenario_art(&scene.art);
+        cards.push(
+            shell::cover_with_art(
+                k,
+                &scene.title,
+                "",
+                selected,
+                art.as_ref(),
+            )
+            .on_press(move |studio: &mut Studio| studio.pick_shop(&pick))
+            .key(format!("listed-{}", scene.id)),
+        );
     }
     cards
 }

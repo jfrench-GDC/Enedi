@@ -28,6 +28,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         .w_full()
         .gap(16.0)
         .padding(16.0)
+        .pb(32.0)
         .pl(shell::PAGE_INSET)
         .child(shell::kicker(k, "Personal"));
     if personal.is_empty() {
@@ -73,7 +74,8 @@ fn poster(s: &Studio, k: &Kit, scene: &Scenario) -> El {
     } else {
         ruleset_name
     };
-    shell::cover(k, &scene.title, &foot, on)
+    let art = crate::pictures::open_scenario_art(&scene.art);
+    shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
         .on_press(move |s: &mut Studio| s.pick_table_scenario(&id))
         .key(format!("play-card-{}", scene.id))
 }

@@ -33,18 +33,20 @@ fn cards(s: &Studio, k: &Kit) -> El {
         let restore_file = file.clone();
         let pending = format!("scenario:{file}");
         let delete_file = file;
+        let art = crate::pictures::open_scenario_art(&scene.art);
         covers.push(
             col()
                 .w(260.0)
                 .gap(8.0)
                 .child(
-                    shell::cover(k, &scene.title, &scene.ruleset, on)
+                    shell::cover_with_art(k, &scene.title, &scene.ruleset, on, art.as_ref())
                         .on_press(move |s: &mut Studio| s.pick_scenario(&id))
                         .key(format!("scenario-{}", scene.id)),
                 )
                 .child(shell::file_actions(
                     k,
                     s,
+                    &scene.title,
                     archived,
                     format!("archive-library-{}", scene.id),
                     format!("delete-library-{}", scene.id),
@@ -58,6 +60,7 @@ fn cards(s: &Studio, k: &Kit) -> El {
         col()
             .w_full()
             .padding(16.0)
+            .pb(32.0)
             .pl(shell::PAGE_INSET)
             .gap(16.0)
             .child(

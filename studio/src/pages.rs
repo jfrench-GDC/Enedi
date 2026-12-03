@@ -58,18 +58,20 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let restore_file = file.clone();
         let delete_file = file.clone();
         let pending = format!("scenario:{file}");
+        let art = crate::pictures::open_scenario_art(&scene.art);
         covers.push(
             col()
                 .w(260.0)
                 .gap(8.0)
                 .child(
-                    shell::cover(k, &scene.title, &foot, on)
+                    shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
                         .on_press(move |s: &mut Studio| s.open_scenario_board(&id))
                         .key(format!("custom-{}", scene.id)),
                 )
                 .child(shell::file_actions(
                     k,
                     s,
+                    &scene.title,
                     archived,
                     format!("archive-scenario-{}", scene.id),
                     format!("delete-scenario-{}", scene.id),
@@ -98,6 +100,7 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             col()
                 .w_full()
                 .padding(24.0)
+                .pb(40.0)
                 .pl(shell::PAGE_INSET)
                 .gap(12.0)
                 .child(
@@ -227,6 +230,7 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             let actions = shell::file_actions(
                 k,
                 s,
+                &file.name,
                 archived,
                 format!("archive-asset-{}-{}", file.file, file.name),
                 format!("delete-asset-{}-{}", file.file, file.name),

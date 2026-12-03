@@ -111,6 +111,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 .child(shell::file_actions(
                     k,
                     s,
+                    &book.name,
                     archived,
                     format!("archive-book-{}", book.id),
                     format!("delete-book-{}", book.id),
@@ -124,6 +125,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         col()
             .w_full()
             .padding(16.0)
+            .pb(32.0)
             .pl(shell::PAGE_INSET)
             .gap(16.0)
             .child({
