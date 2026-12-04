@@ -14,7 +14,7 @@ The browser is the reference for controls, visibility, outcome order and recover
 
 ## Family fixtures
 
-**Primary parity gate: Dicebound.** Use the same scripted campaign and authored revision in both clients. Run binding → roll pool → glance/examine → equip and use an ability with explicit target/spend → react/resolve → upgrade → journal → save and resume. Compare emitted actions, state changes, dice/gate readouts and recovery. Run the other families as focused checks for mechanics Dicebound does not exercise.
+**Primary parity gate: Dicebound.** Commercial proving ground per **D-028** — stabilize this loop before rules-family breadth. Use the same scripted campaign and authored revision in both clients. Run binding → roll pool → glance/examine → equip and use an ability with explicit target/spend → react/resolve → upgrade → journal → save and resume. Compare emitted actions, state changes, dice/gate readouts and recovery. Run the other families as focused checks for mechanics Dicebound does not exercise. Human gates: roadmap **U5** (author cold) and **U6** (player cold).
 
 The live Dicebound gate covers edit/check/save → bind → glance → take/stow/equip → review a journal entry → examine for a face-point → roll → spend on a targeted strike → block/resolve the counterattack → upgrade a face → switch → resume. It asserts the same revision, campaign, equipment, reviewed status, upgraded dice, round, and transcript after restart. Native interaction tests cover ready/stow availability, targeted fist/improvised actions, ability target and pour selection, face-point gating, and result/counterattack sequencing. The native result readout shows the engine's proficiency, extra spend, omen penalty, and effective target. A browser walkthrough and visual comparison are still open.
 
@@ -29,6 +29,8 @@ Landed against the WritersBlok-style board ports and chrome work:
 - **Quorum U3 desk cues:** Studio player rail reads `quorum.desk` for Frame/Ledger labels and shows a Mid-pulse strip (`frame_summary` / `ledger_summary`) that jumps to Play / Pack — contract parity with web `#protocol-cue`.
 - **Place stamp path:** Locations sidebar “Add a place” opens the same center stamp draft as the board Place button (name-before-commit), instead of instantly inserting “New place”.
 - **Locked-exits filter:** Toggling the filter cancels an in-flight port connect, clears auto-fit so remapped wires re-layout, and status-notes when no locked exits exist.
+- **Ruleset Kit:** Rules → Kit rail; scenario inspector “From kit” / “Add to kit” (D-026).
+- **Asset attach:** Cover/portrait/audio pickers copy library files into the open scenario. Scenario `art` persists in YAML. Locations/Docs shelves are browse-only (no attach field yet).
 
 Still open:
 
@@ -59,6 +61,6 @@ Rules Screens exposes editable engine values and waiting lines with type validat
 - Python: `cd prototype && PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider`. Also run against an isolated export of the tracked tree to distinguish changes in authored content from baseline failures.
 - Capture both desks at desktop and phone breakpoints with scripted fixtures, including keyboard focus, reduced motion and zoom. Measure guest join/rejoin and voice on real devices separately.
 
-Initial audit: Studio 35 passed and 1 failed before the Ember fixture correction, and 36 passed after it. Python 579 passed and 32 failed on the working tree, compared with 581 passed and 30 failed on an isolated export of HEAD. The two additional failures cover the skiffman's dialogue in the server and its Mnestic projection. Shared failures cluster around Dicebound encounter and journal fixtures, combat, and percentile rolls. Keep those clusters separate when deciding whether to fix behavior or update a fixture; preserve authored scenario changes.
+**Baseline (2026-12-04, D-028 Phase 1):** Python `778 passed` (`PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider`). Studio `117 passed`, `0 failed`, `1 ignored` (`cd studio && cargo test`). Author checklist: [dicebound-author-checklist.md](./dicebound-author-checklist.md). Cold briefs: [dicebound-cold-briefs.md](./dicebound-cold-briefs.md). Keep fixture-vs-defect triage when failures return; preserve authored scenario YAML.
 
-Dicebound follow-up: combat tests explicitly stage the Red Townsman where the tests assume a fight is active, and supply separate damage and counterattack faces. This exposed two production defects: an authored `1d6+1` critical became the invalid `1d6+1+1` and dealt zero damage, and the renamed “Find Jamerson's Fate” objective never completed on discovery. Both now have regression tests. Journal and Skiffman assertions were aligned with the current authored start entries and dialogue, without changing the authored files.
+Dicebound proving-ground alignment: rules book is **4×d4 / face_cap 1 / Insight** (Resolve aliases Insight); Quilp unlocks one die beyond the book. Combat tests stage foes in the actor's place. Percentile FakeRoller allows a units digit of `0`. NPC bubble grounding no longer treats `You'd` as an invented proper noun.

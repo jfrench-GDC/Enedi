@@ -34,14 +34,18 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Links:** O-012
 
 ### D-002b — Mnestic dual-write for evidence and knowledge ceilings
-- **Status:** accepted (2026-12-01)
+- **Status:** accepted (2026-12-01; speech contract clarified 2026-12-04)
 - **Decision:** Keep **SQLite `StateStore` as the engine source of truth**. Dual-write the campaign graph into
   **Mnestic** on every save. GM evidence packs and NPC “may say” ceilings read from Mnestic Datalog when the
   mirror is live; the Python walk remains the fallback and the parity oracle. Full store cutover stays deferred
   until parity stays green and mobile/O-012 checks land.
+  **NPC speech (2026-12-04):** Authored `lines` are **reference beats** that inform tone — not forced monologues.
+  Anti-hallucination is **graph-based** (`npc_may_say` / `ground_npc_speech`): after generation, NPC dialogue is
+  stripped of other people's secrets and invented proper nouns outside the ceiling + scene pack. Ordinary ask/talk
+  is performed by the GM under that ceiling; knife/plea/stay stay engine-authored when mechanical.
 - **Rationale:** Concept already named Mnestic for graph recall and knowledge/visibility. Dual-write proves
   retrieval without moving rolls, HP, or inventory off SQLite.
-- **Links:** O-012
+- **Links:** O-012; `graph.ground_npc_speech`, `graph.npc_ceiling_lines`
 
 ### D-003 — Gate the programme on Experiment A
 - **Status:** accepted
@@ -150,7 +154,9 @@ see `docs/open-questions.md` O-007 for the staffing question.
   listening-and-adaptation experience is tested.
 - **Constraint:** Keep boundaries flexible enough to support these later **without** building a general-purpose
   engine prematurely (avoid hard-wiring RPG-specific concepts; see concept "Design for future game formats").
-- **Links:** O-005, O-006, remote-play (O — see open-questions)
+- **Update (2026-12-04):** Marketplace remains deferred **and** additionally blocked by **content longevity**
+  (D-027 / O-024). Remote play remains deferred and is not required for a first commercial Studio release.
+- **Links:** O-005, O-006, O-014, O-024, D-027
 
 ---
 
@@ -234,15 +240,15 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Still deferred:** turn locks, streamed narration, OAuth/accounts, automatic tunnels.
 - **Links:** D-014, O-014
 
-### D-015 — The enemy answers, and the phone can spend dice to meet it
-- **Status:** accepted (built, previously unlogged)
-- **Decision:** A card ability that damages a living enemy stages **one** counterattack as a pending blow. The enemy's d20 is rolled and shown immediately; damage is rolled only when the player resolves it. Until then the player may spend leftover pool on Block, Dodge, or cover, each raising AC against that one blow. A killing blow provokes nothing.
+### D-015 — Enemies open at the start of a Dicebound round
+- **Status:** accepted (revised)
+- **Decision:** **Dicebound only.** While a scene threat is live, each successful `roll_round` opens enemy attacks before the player spends the new pool. Every living foe sharing the PC's place that is not status-blocked stages a pending blow (first as `pending_attack`, the rest in `pending_attack_queue`; resolve promotes the next). The enemy's d20 is rolled and shown immediately; damage is rolled only when the player resolves it. Until then the player may spend leftover pool on Block, Dodge, or cover, each raising AC against that one blow. A connecting PC hit no longer stages a counter — it only wakes the threat. Player initiative on engage: the first enemy open is the next `roll_round` after the fight starts. Status gates: **Knocked Down** lasts N rounds and blocks attack while active; **Confused** rolls 1d6 each open and clears (then attacks) on a roll ≥ `max(2, 7 − Mind)` (default Mind 3 → 4+). Other rulesets keep their own combat paths.
 - **Links:** D-013, D-014
 
 ### D-016 — Faces are the stats; the d20 is the moment
-- **Status:** accepted
-- **Decision:** Die-face attributes are **Brawn, Finesse, Vision, Resolve**. **Sanity is mind-health** beside HP (body), not a face. Level 1 is **10 points** across the two dice; those face totals **are** the four stats. Proficiency is **derived**, `min(3, points // 2)`, and stored so it can be overridden after load. Spending less than an ability's cost is rejected. Points spent **above** the check's requirement add +1 to the d20 per point, **capped at +3**, and are still spent. Resistance **shifts the DC** (hit and partial thresholds). It does not reduce damage. A natural 20, or a modified total ≥ 20, is a **crit**: the listed damage plus the **force** (points of the check attribute actually committed). The phone starts at character creation; the Dock's knife, crowbar, and lantern are on the scene, not in hand. The phone animates the server's dice, including the d20 — the client does not choose the number.
-- **Links:** O-017, O-019, D-013, D-014, D-015
+- **Status:** accepted (revised 2026-12-04 for Dock proving ground)
+- **Decision:** Die-face attributes are **Brawn, Finesse, Vision, Insight** (older books used **Resolve** for the Insight slot; the engine aliases Resolve → Insight). **Sanity is mind-health** beside HP (body), not a face. Level 1 is **10 points** across **four d4s** (`die_count` 4, `die_sides` 4, `face_cap` 1); those face totals **are** the four stats. Proficiency is **derived**, `min(3, points // 2)`, and stored so it can be overridden after load. Spending less than an ability's cost is rejected. Points spent **above** the check's requirement add +1 to the d20 per point, **capped at +3**, and are still spent. Resistance **shifts the DC** (hit and partial thresholds). It does not reduce damage. A natural 20, or a modified total ≥ 20, is a **crit**: the listed damage plus the **force** (points of the check attribute actually committed). The phone starts at character creation; the Dock's knife, crowbar, and lantern are on the scene, not in hand. The phone animates the server's dice, including the d20 — the client does not choose the number. Quilp's bargain unlocks one die beyond the book count.
+- **Links:** O-017, O-019, D-013, D-014, D-015, D-028
 
 ### D-017 — The session guarantees the round; the model only proposes the spend
 - **Status:** accepted (built; regression-pinned)
@@ -333,6 +339,29 @@ see `docs/open-questions.md` O-007 for the staffing question.
   [design-graph-memory.md](./design-graph-memory.md),
   [design-ai-authoring.md](./design-ai-authoring.md),
   [roadmap-platform.md](./roadmap-platform.md); O-020–O-023; D-002b, D-021, D-022, D-024
+
+### D-026 — Ruleset Kit holds templates; scenarios hold instances; promote is explicit
+- **Status:** accepted (2026-12-03; built)
+- **Decision:** Rulesets get a Kit (Items / NPCs / Enemies / Puzzles / Tokens). Scenarios keep instances with optional `template_id`. Stamp from kit; promote only via **Add to kit** (never on save). Book `scene` stays mechanics; Kit is named content. Load: kit defaults under instance fields; enemies prefer kit id for codex stability.
+- **Why:** Shared content without stuffing catalogs into book chapters.
+- **Links:** D-021, D-023; `dmcore/kit.py`, Studio Rules → Kit
+
+### D-027 — Creator product first; content longevity before marketplace; remote after
+- **Status:** accepted (2026-12-04; commercial release sequence)
+- **Decision:** Treat **Dungeon Master Studio** as a locally hosted **creator platform**. Commercial sequencing is:
+  1. **Creator product** — authoring, rulesets, scenarios, assets, AI GM, and local multiplayer excellent enough that Studio is worth buying *without* a marketplace catalogue.
+  2. **Content longevity** — durable schemas, dependency contracts, and compatibility guarantees (engine N loads content authored on N−k); see O-024.
+  3. **Creator ecosystem** — publishing, distribution, marketplace payments, discovery.
+  4. **Remote multiplayer** — identity, encrypted transport, hosting options (builds on D-014b; still gated by O-014).
+  **Marketplace stays blocked** until O-024's compatibility contract exists and is tested. Revision fingerprints / revision-checked saves are *not* that contract — they prevent edit races, not engine/content drift. Remote multiplayer is **not** a prerequisite for a first commercial Studio release if local hosting already delivers a complete experience. Marketplace is a growth accelerator, not the sole reason to pay for Studio.
+- **Why:** Selling purchased packs without longevity creates long-term liability; cloud services must not become the product's reason to exist before the local core is valuable.
+- **Links:** D-009 (marketplace still deferred), O-005, O-006, O-014, O-024; [roadmap-platform.md](./roadmap-platform.md) § commercial sequence
+
+### D-028 — Dicebound + Nightmare is the commercial proving ground
+- **Status:** accepted (2026-12-04)
+- **Decision:** Until a **cold author** and a **cold player** session both succeed without facilitator debugging, treat **Dicebound + Nightmare Dock** (`prototype/scenarios/nightmare_dicebound.yaml`) as the sole commercial proving ground for D-027 step 1 (creator product). Sequence: stabilize the automated baseline → Studio author Check→Save→Launch→Play→Close→Resume → cold creators then cold players on real devices → fix highest friction and repeat. Park rules-family breadth, new mechanics, and marketplace work. Quorum U1/U3 cold LAN dry-runs remain secondary platform checks, not the commercial gate. **O-024** (content compatibility) starts only after this proving ground exits.
+- **Why:** Willingness to pay is learned from one polished original ruleset/scenario working cold, not from another partially verified system.
+- **Links:** D-013, D-014, D-027, O-004, O-024; [roadmap-platform.md](./roadmap-platform.md) §5; [studio-parity.md](./studio-parity.md)
 
 ---
 

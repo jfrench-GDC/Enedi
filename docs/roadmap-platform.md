@@ -15,8 +15,18 @@
 | **AI authoring** | Propose → validate → commit patches for scenario + ruleset | [design-ai-authoring.md](./design-ai-authoring.md), `author.py`, editors |
 | **Multi-seat** | QR join, private hands/sheets, stable 3-seat Quorum tables | D-014b, `serve` / seat cookies, desk clients |
 | **Desk UX** | RHSP clarity: Frame/Ledger/Play/You/Pack/Journal findable under time pressure | `engines/status/panel-*.md`, player panels, Quorum desk |
+| **Content longevity** | Schema versions, dependency/compat ranges, migrations, pre-load refuse, package compat tests | O-024, D-027; scenario/ruleset loaders, Studio validate |
 
 Workstreams advance in parallel where dependencies allow; P0 slices below are the immediate cross-cut.
+
+### Commercial release sequence (D-027)
+
+Not a build phase of P0–P3 — a product order that keeps the local creator core valuable without premature cloud liability:
+
+1. **Creator product** — Studio authoring + local play excellent enough to buy without a marketplace.
+2. **Content longevity** — O-024 contract (engine N loads N−k content); marketplace blocked until green.
+3. **Creator ecosystem** — publish / distribute / pay / discover.
+4. **Remote multiplayer** — identity + secure remote connectivity (O-014); not required for first commercial Studio if LAN/local already completes the loop.
 
 ---
 
@@ -106,16 +116,28 @@ Pin with existing suites (`test_mnestic_parity`, Quorum/engine tests, `test_book
 
 ## 5. Status + next slice
 
-**Functional matrix P0–P3 landed (2026-12-03)** on `main` (through composed kernels, provenance, seat privacy). Phase **usability** exits still need real-table dry-runs (U1/U3 phones on LAN; U4 author script on Rules editor → fixture desk).
+**Functional matrix P0–P3 landed (2026-12-03)** on `main` (through composed kernels, provenance, seat privacy). **Commercial next slice (D-028):** Dicebound + Nightmare Dock proving ground — not Quorum cold LAN — until a cold author and cold player session both pass.
 
-### Post-P3 immediate slice
+### Post-P3 immediate slice (D-028 proving ground)
 
-1. **O-021 ontology freeze** — pin published graph node/edge/provenance kinds so packs stop thrashing.
-2. **O-012 desktop backup/upgrade drill** — backup → restore → SQLite + mirror agree; incremental sync + eng licence note landed (mobile/legal review/cutover still open).
-3. **Desk U3 Frame/Ledger findability** — mid-pulse cues so seated players locate Frame (Play) and Ledger (Pack) without a coach.
-4. **Usability dry-runs** — one cold 3-seat Signal Accord on LAN; one U4 card-struggle editor pass.
+1. **Stabilize** — green Python + Studio unit baselines on the working tree; triage fixture drift vs defects (Dicebound/server/session first).
+2. **Author E2E** — Studio Board Check→Save→Launch→Play→Close→Resume on Dock; file the human checklist; fix only loop blockers.
+3. **Cold humans** — 2–3 creators with a one-page brief; then an in-person player session on real devices (solo/LAN Dicebound per D-014).
+4. **Friction loop** — onboarding, validation literacy, recovery, narration-vs-engine; re-run cold scripts until both exit green.
 
-Exit: O-021 decided; desktop backup green; U3 cues in desk state/UI; dry-run notes filed (pass/fail).
+Exit: automated baseline green; one cold creator + one cold player session succeed without facilitator debugging. **Then** start O-024. Quorum U1/U3/U4 remain secondary platform checks.
+
+### U5 — Dicebound author cold (commercial gate)
+
+1. Brief only: open Nightmare / Dicebound in Studio, change something small, Check, Save, launch, play ~5 minutes, close, resume.
+2. Mistake probes (facilitator observes, does not coach): invalid field, stale revision if available, edit while a campaign is live.
+3. **Pass:** Check/Save/Launch/Resume complete from in-product copy; author can say what the engine enforced vs what was prose.
+
+### U6 — Dicebound player cold (commercial gate)
+
+1. Host starts Dock on LAN; player uses phone (or solo desk) with in-product copy only.
+2. Critical path: glance / take or equip / roll / spend or react / journal touch.
+3. **Pass:** session reaches a meaningful beat without YAML edits or restarts; narration does not contradict resolved engine state.
 
 ### Simulated dry-run (2026-12-03, this host)
 
@@ -127,7 +149,7 @@ Automated stand-ins for U1/U3/U4 (cookie clients + engine/API, not real phones):
 | **U3** Frame/Ledger find | `test_desk_frame_ledger_find` — `/api/state` `quorum.desk` + RHSP labels; no facilitator strings | **pass** |
 | **U4** Struggle editor→desk | `test_struggle_schema` + `test_composed_kernels` — check/preview, unknown icon refuse, legal spend + unaffordable refuse on `lantern-struggle` | **pass** |
 
-Still **not** covered by simulation: QR/camera join, touch layout, cold human timing (30s / 45m), or facilitator-free orientation with strangers.
+Still **not** covered by simulation: QR/camera join, touch layout, cold human timing (30s / 45m), facilitator-free orientation, or **U5/U6** Dicebound commercial gates. Briefs and author checklist: [dicebound-cold-briefs.md](./dicebound-cold-briefs.md), [dicebound-author-checklist.md](./dicebound-author-checklist.md). O-024 spec (gated): [content-compatibility.md](./content-compatibility.md).
 
 ---
 
@@ -144,13 +166,14 @@ Tracked in [open-questions.md](./open-questions.md); these gate phase exits:
 | O-022 | AI authoring patch API shape | AI P1 endpoints |
 | O-023 | Card / LCG verb vocabulary | Kernels + editor P2–P3 |
 | O-006 | Rights for named systems | Commercial packaging only |
+| O-024 | Content compatibility contract | Marketplace (D-027); **after** D-028 proving ground exits |
 
 ---
 
 ## 7. Links
 
 - Concept & listening gate: [concept.md](./concept.md), [experiment-a.md](./experiment-a.md)
-- Decisions: [decision-log.md](./decision-log.md) (esp. D-002b, D-014b, D-022–D-025)
+- Decisions: [decision-log.md](./decision-log.md) (esp. D-002b, D-014b, D-022–D-025, D-027, D-028)
 - Engine contract: [engine-completeness.md](./engine-completeness.md)
 - Desk panels: [player-panels.md](./player-panels.md)
 - Doc index: [README.md](./README.md)

@@ -26,3 +26,6 @@ Index of concept, decisions, experiments, and platform design notes.
 | Doc | What it is |
 | --- | --- |
 | [roadmap-platform.md](./roadmap-platform.md) | North star, workstreams, P0–P3, usability scripts |
+| [dicebound-author-checklist.md](./dicebound-author-checklist.md) | D-028 U5 author Check→Save→Launch→Play→Resume |
+| [dicebound-cold-briefs.md](./dicebound-cold-briefs.md) | D-028 U5/U6 cold creator and player briefs |
+| [content-compatibility.md](./content-compatibility.md) | O-024 schema/compat contract (gated) |
