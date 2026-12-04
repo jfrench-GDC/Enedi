@@ -2,6 +2,7 @@
 id: minster-requiem
 title: The Bell's Red Requiem
 ruleset: dicebound
+art: nightmare_dicebound.yaml|cover.png
 voice: |
   Victorian gothic horror. Charles Mayhew on the Isle of Sheppey: fog, salt, crimson
   corruption, abbey bell, Jamerson's trail. Second person as you. Vivid, paced for reading aloud.
@@ -1580,9 +1581,31 @@ encounters:
   - the procession is put down
   trigger: the fog parts like a curtain
 - enemies:
-  - ac: 12
+  - ac: 14
+    # Dicebound marks (any foe): Look/Examine unlocks; aim the mark. body_shot:
+    # glance makes unmarked hits half; omit it when marks only change the hit
+    # (ac_mod / vuln / damage_bonus / on_hit) without shrugging the body.
+    body_shot: glance
+    attack_table:
+    - band: 2-12
+      damage: 1d6
+      line: The Abomata's bulk rolls through you like a falling wall of wet iron.
+      name: Crushing Bulk
+    - band: 13-22
+      damage: 1d8
+      line: The tongue of the dead bell snaps out — a black cable of bronze and meat.
+      name: Bell-Tongue Lash
+    - band: 23-32
+      damage: 1d10
+      line: The seal on its chest screams. The note peels Sanity from the bone.
+      name: Seal-Scream
+      sanity: -1
+    - band: 33-40
+      damage: 2d6
+      line: Red fog tears open. The square fills with the Abomata's hunger.
+      name: Red Tide
     damage: 1d8
-    hp: 18
+    hp: 22
     id: enemy-The Bell-Horror
     name: The Sealed Abomata
     resist:
@@ -1592,10 +1615,24 @@ encounters:
     to_hit: 2
     vuln:
       pierce: 1
+    weak_points:
+    - ac_mod: -3
+      hint: A hairline fracture runs the sealed plate on its chest — pierce there.
+      id: cracked-seal
+      name: cracked seal
+      vuln:
+        pierce: 2
+    - ac_mod: -2
+      hint: Deep in the bell-cage, a wet eye watches — the softest mark on the horror.
+      id: bell-eye
+      name: bell's eye
+      vuln:
+        pierce: 1
   id: bell-horror
   location: ''
   name: The Bell That Hungers
-  note: The Sealed Abomata walks the square. The bell was its prison.
+  note: The Sealed Abomata walks the square. The bell was its prison. Look harder or examine
+    it to find the cracked seal and the bell's eye — the rest of it shrugs off blows.
   reward:
   - escape-key
   - mayors-letter
@@ -1791,23 +1828,33 @@ party:
     we hunted a truth others meant to bury. At the British Library the trail pointed past London to
     the Isle of Sheppey. Then his letter: come at once, tell no one. Minster-on-Sea is not the source.
     It is a testing ground. What I learn here must lead me back—if anything of me remains to return.
+  # 4×d4 · face_cap 1 · 10 points — spread marks across all four dice so a
+  # round usually shows pool instead of blanking bone/ash under the old 2×d6 cut.
   dice:
   - faces:
-    - Brawn: 3
-    - Brawn: 2
+    - Brawn: 1
+    - Brawn: 1
     - Finesse: 1
-    - Vision: 1
     - null
-    - Insight: 1
     id: iron
   - faces:
     - Finesse: 1
     - Vision: 1
-    - null
-    - null
-    - null
+    - Vision: 1
     - null
     id: glass
+  - faces:
+    - Insight: 1
+    - Insight: 1
+    - null
+    - null
+    id: bone
+  - faces:
+    - Brawn: 1
+    - Brawn: 1
+    - null
+    - null
+    id: ash
   hp: 15
   id: pc
   inventory:

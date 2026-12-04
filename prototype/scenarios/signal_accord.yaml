@@ -2,6 +2,7 @@
 id: signal-accord
 title: Signal Accord
 ruleset: quorum
+art: signal_accord.yaml|cover.jpg
 voice: |
   Protocol / signal-ops sci-fi. Cool precise diction — Pulses, Frames, Ledgers,
   warrants, Attention, Drift, Seals, scrap telemetry. No Victorian fog, plague,

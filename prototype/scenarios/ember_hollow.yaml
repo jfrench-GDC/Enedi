@@ -1,6 +1,7 @@
 id: ember-hollow
 title: Ember Hollow
 ruleset: ember-lite
+art: ember_hollow.yaml|cover.png
 
 description: >
   The village of Ember Hollow has lost its fires. For three nights the hearths

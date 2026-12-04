@@ -2,6 +2,7 @@
 id: lattice-handshake
 title: The Lattice Handshake
 ruleset: contextbound
+art: lattice_handshake.yaml|cover.png
 voice: |
   Cyberpunk systems sci-fi inside The Lattice. Tone: cool, precise, slightly uncanny —
   context shards, membranes, Bindings, Tokens, Hooks, Drift, Canonical Frames, Overflow Bay.

@@ -5,6 +5,8 @@ Procedural seed one-shots (local sine/noise stubs for design-mode preview; repla
 `sfx-barrel-fail.mp3`, `sfx-barrel-partial.mp3`, `sfx-barrel-open.mp3`, `sfx-paper-read.mp3`,
 `sfx-knife-fail.mp3`, `sfx-knife-resolve.mp3`, `sfx-knife-finesse.mp3`.
 
+Pool tumble layers (Kenney Casino Audio — https://kenney.nl/assets/casino-audio — CC0 1.0). Bank of 16 single-die one-shots (`sfx-dice-01`…`16` from `dice-throw-*`, `die-throw-*`, and short `dice-shake-*` onsets). Studio plays one Voice per pool die (up to 4 concurrent), each a random take with bright pitch/gain via LoopSpan, timed to that die's tumble impact. Theater d20 rolls (action, enemy, boss pair, omen) reuse the bank but as a heavy single-die voice: 1–2 layers, lower pitch, slam + soft settle — not the pool cascade.
+
 - `abbey-wind.mp3` — "AMB_Wind_Howling_empty Church close to window_48kHz.wav" by Tonmeister88 — https://freesound.org/people/Tonmeister88/sounds/557380/ — CC0 1.0
 - `alley-drone.mp3` — "Mysterious_Ambiance_Dark_Alley_Deep_Drone_Weird_Creepy_02_24bit_48k_2ch_92s" by BlueShrimp- — https://freesound.org/people/BlueShrimp-/sounds/689831/ — CC0 1.0
 - `causeway-water.mp3` — "WavesOnTheShore.wav" by richardemoore — https://freesound.org/s/260263/ — CC0 1.0
