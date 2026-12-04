@@ -6,6 +6,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -85,24 +87,82 @@ pub fn data_root() -> PathBuf {
         let _ = fs::create_dir_all(&path);
         return path;
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let packaged = PathBuf::from(home).join("Library/Application Support/DungeonMaster");
-        // Only use Application Support when the binary is outside the source tree.
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        if std::env::current_exe()
-            .ok()
-            .is_some_and(|exe| !exe.starts_with(&source))
-            && !std::env::var_os("DM_PROTOTYPE").is_some()
-        {
-            let _ = fs::create_dir_all(&packaged);
-            if packaged.is_dir() {
-                return packaged;
+    // Packaged binaries keep saves in the user profile. A `cargo run` from
+    // the source tree keeps them beside the prototype instead.
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let packaged = std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| !exe.starts_with(&source))
+        && std::env::var_os("DM_PROTOTYPE").is_none();
+    if packaged {
+        if let Some(dir) = user_data_dir() {
+            let _ = fs::create_dir_all(&dir);
+            if dir.is_dir() {
+                return dir;
             }
         }
     }
     let path = prototype_root().join("data");
     let _ = fs::create_dir_all(&path);
     path
+}
+
+/// Settings folder for a binary that is not running out of the source tree.
+fn user_data_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = std::env::var_os("APPDATA") {
+            return Some(PathBuf::from(dir).join("DungeonMaster"));
+        }
+        return std::env::var_os("USERPROFILE").map(|home| {
+            PathBuf::from(home)
+                .join("AppData")
+                .join("Roaming")
+                .join("DungeonMaster")
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home).join("Library/Application Support/DungeonMaster")
+        })
+    }
+}
+
+/// Python 3 on this machine. Windows installs usually expose `py` or `python`,
+/// not `python3`. UTF-8 mode keeps scenario text from being read as the
+/// console code page.
+pub fn python_command() -> Command {
+    let mut command = Command::new(python_program());
+    command.env("PYTHONUTF8", "1");
+    command.env("PYTHONIOENCODING", "utf-8");
+    command
+}
+
+fn python_program() -> String {
+    static PROGRAM: OnceLock<String> = OnceLock::new();
+    PROGRAM
+        .get_or_init(|| {
+            let candidates: &[&str] = if cfg!(windows) {
+                &["py", "python", "python3"]
+            } else {
+                &["python3", "python"]
+            };
+            for candidate in candidates {
+                let ok = Command::new(candidate)
+                    .args(["-c", "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success());
+                if ok {
+                    return (*candidate).to_string();
+                }
+            }
+            candidates[0].to_string()
+        })
+        .clone()
 }
 
 fn archive_path() -> PathBuf {

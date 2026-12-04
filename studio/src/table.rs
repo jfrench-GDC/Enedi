@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -153,6 +153,13 @@ pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Res
     start_in(file, scenario_id, launch, fresh, crate::hold::data_root().join("studio.sqlite").to_string_lossy().as_ref(), None)
 }
 
+fn private_token() -> Result<String, String> {
+    let mut secret = [0u8; 24];
+    getrandom::fill(&mut secret)
+        .map_err(|err| format!("Could not generate a private table token: {err}"))?;
+    Ok(secret.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str, seed: Option<u32>) -> Result<Desk, String> {
     let prototype = crate::hold::prototype_root();
     let scenario = prototype.join("scenarios").join(file);
@@ -160,12 +167,8 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
         return Err(format!("{file} is not in the scenario folder."));
     }
     let port = free_port()?;
-    let mut secret = [0u8; 24];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut secret))
-        .map_err(|err| format!("Could not generate a private table token: {err}"))?;
-    let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
-    let mut child = Command::new("python3");
+    let token = private_token()?;
+    let mut child = crate::hold::python_command();
     let mut args = serve_args(file, port, &token, launch);
     if std::path::Path::new(file).is_absolute() {
         let index = args.iter().position(|arg| arg == "--scenario").unwrap();

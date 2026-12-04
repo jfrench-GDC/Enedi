@@ -6,7 +6,6 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
@@ -135,7 +134,14 @@ fn store_to(path: &Path, account: &Account) -> std::io::Result<()> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default().as_nanos();
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
-    let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
     let result = (|| {
         serde_json::to_writer_pretty(&mut file, account)?;
         file.sync_all()?;
@@ -314,7 +320,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
 
 fn voice_detail() -> String {
     let prototype = crate::hold::prototype_root();
-    let output = std::process::Command::new("python3")
+    let output = crate::hold::python_command()
         .args([
             "-c",
             "from dmcore.voice import get_transcriber; print(get_transcriber().status().get('detail',''))",

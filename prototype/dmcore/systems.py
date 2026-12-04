@@ -13,7 +13,6 @@ the rules editor are stored as JSON overlays and merged here on every read.
 from __future__ import annotations
 
 import copy
-import fcntl
 import hashlib
 import json
 import os
@@ -27,6 +26,7 @@ from . import book as books
 from . import kit as kits
 from . import kernels
 from . import verbs
+from .filelock import exclusive
 from .rulings import catalog_for, merge_rules
 
 # Every profile has the same keys, so the client can read them without guessing.
@@ -866,8 +866,7 @@ def profile_revision(profile: dict) -> str:
 def _write_lock():
     # The HTTP host and Studio bridge can be separate processes.
     OVERLAY_DIR.mkdir(parents=True, exist_ok=True)
-    with (OVERLAY_DIR / ".write.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive(OVERLAY_DIR / ".write.lock"):
         yield
 
 

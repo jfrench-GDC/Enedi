@@ -3696,6 +3696,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "flacenc",
+ "getrandom",
  "qrcode",
  "rune",
  "rune-kit",
