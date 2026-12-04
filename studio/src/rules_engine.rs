@@ -26,9 +26,12 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col();
     };
+    let values = super::profile_fields(s, k, book, false);
+    let waiting = super::profile_fields(s, k, book, true);
     let page = col()
         .key(format!("engine-{}", book.id))
         .w_full()
+        .min_w(0.0)
         .padding(24.0)
         .pl(shell::PAGE_INSET)
         .gap(14.0)
@@ -39,23 +42,23 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         let cards = s.can_start_engine_named(KernelSpec::CARD_TEMPLATE);
         let quorum = s.can_start_engine_named(EngineSpec::QUORUM);
         let explanation = if book.built_in {
-            "This ruleset uses a built-in engine. Its engine cannot be replaced here. Its existing screen settings are in Screens."
+            "Built-in runtime. Tune the values below; open Table Designer for layout."
         } else if book.runtime_status == "invalid" {
-            "The saved engine settings did not validate. Studio cannot edit them in this workspace."
+            "Saved engine is invalid."
         } else if book.kernels.is_some() {
-            "This saved engine version or host cannot be edited in this version of Studio."
+            "This engine can't be edited here."
         } else if !s.families.iter().any(|family| family.id == book.family) {
-            "This is a reference book. Create a ruleset with a supported family to configure an engine."
+            "Reference book. Make a ruleset from a supported family."
         } else if pool || cards || quorum {
-            "This ruleset has no configured engine. Choose a starter, then change it to fit your rules."
+            "No engine yet. Pick a starter, or edit the shared values below."
         } else {
-            "No compatible engine starter is available from the rules catalog."
+            "No compatible starter."
         };
         let mut starters = buttons();
         if pool {
             starters = starters.child(button(
                 k,
-                "Use pool, spend, and roll starter",
+                "Pool & roll",
                 "engine-start",
                 true,
                 false,
@@ -65,7 +68,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         if cards {
             starters = starters.child(button(
                 k,
-                "Use card struggle starter",
+                "Card struggle",
                 "engine-start-cards",
                 false,
                 false,
@@ -75,14 +78,19 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         if quorum {
             starters = starters.child(button(
                 k,
-                "Use Quorum protocol starter",
+                "Quorum",
                 "engine-start-quorum",
                 false,
                 false,
                 |s| s.start_engine_named(EngineSpec::QUORUM),
             ));
         }
-        return shell::scrolling(page.child(shell::prose(k, explanation)).child(starters));
+        return shell::scrolling(
+            page.child(shell::prose(k, explanation))
+                .child(starters)
+                .child(values)
+                .child(waiting),
+        );
     };
 
     let dirty = draft.dirty();
@@ -135,7 +143,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 "Saving this starter changes the ruleset to the Quorum family and enables its protocol screens.",
             ));
         }
-        return shell::scrolling(page.child(quorum_editor(s, k, draft, quorum)));
+        return shell::scrolling(
+            page.child(quorum_editor(s, k, draft, quorum))
+                .child(values)
+                .child(waiting),
+        );
     }
 
     let mut choices = buttons();
@@ -169,7 +181,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         page = page.child(action_editor(s, k, draft, index));
     }
     page = page.child(shell::kicker(k, "Resources"))
-        .child(shell::prose(k, "Every actor starts with these pools. Costs are paid by the actor taking the action; adjustments affect its target."));
+        .child(shell::prose(k, "Starting pools. Costs come from the actor."));
     for (index, resource) in draft.resources.iter().enumerate() {
         let panel = panel(k)
             .key(format!("resource-panel-{}", resource.id))
@@ -224,7 +236,9 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     ));
     shell::scrolling(
         page.child(track_editor(s, k, draft))
-            .child(struggle_editor(s, k, draft)),
+            .child(struggle_editor(s, k, draft))
+            .child(values)
+            .child(waiting),
     )
 }
 
@@ -240,21 +254,18 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::stack_title(k, "Sample preview"))
-        .child(shell::prose(
-            k,
-            "Preview uses the unsaved draft and two sample actors. It never writes to a ruleset or campaign.",
-        ));
+        .child(shell::stack_title(k, "Sample"))
+        .child(shell::prose(k, "Draft preview. Nothing is saved."));
     let Some(draft) = s.engine_draft() else {
         let note = s.open_book_doc().map(|book| {
             if book.built_in {
-                "Built-in engines have no sample preview here. Open Screens to adjust the desk layout."
+                "Built-in. Open Screens for layout."
             } else if book.runtime_status == "invalid" {
-                "Fix or replace the saved engine settings before a sample preview can run."
+                "Fix the saved engine first."
             } else {
-                "Choose an engine starter in the middle pane to unlock sample rolls here."
+                "Pick a starter to unlock sample rolls."
             }
-        }).unwrap_or("Open a ruleset to configure an engine.");
+        }).unwrap_or("Open a ruleset.");
         return shell::scrolling(panel.child(shell::prose(k, note)));
     };
     if let Some(preview) = &draft.preview {
@@ -446,11 +457,11 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
         }));
     }
     win = win.child(buttons()
-        .child(button(k, "Any number of open challenges", "quorum-any-challenges", uncapped, uncapped, |s| {
+        .child(button(k, "No challenge cap", "quorum-any-challenges", uncapped, uncapped, |s| {
             quorum_edit(s).max_open_challenges = None;
             s.engine_edit().changed();
         }))
-        .child(button(k, "Cap open challenges", "quorum-cap-challenges", !uncapped, !uncapped, |s| {
+        .child(button(k, "Cap challenges", "quorum-cap-challenges", !uncapped, !uncapped, |s| {
             quorum_edit(s).max_open_challenges = Some(number_edit(0));
             s.engine_edit().changed();
         })));
@@ -501,8 +512,8 @@ fn quorum_label(id: &str) -> &str {
 
 fn quorum_inspector(k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum) -> El {
     let mut panel = col().key("engine-inspector").w_full().padding(16.0).gap(10.0)
-        .child(shell::stack_title(k, "Sample preview"))
-        .child(shell::prose(k, "The unsaved draft runs in a sample campaign. Preview never writes to a ruleset or campaign."));
+        .child(shell::stack_title(k, "Sample"))
+        .child(shell::prose(k, "Draft preview. Nothing is saved."));
     if let Some(preview) = &quorum.preview {
         panel = panel.child(shell::kicker(k, &format!("{} · {}", quorum_label(&draft.action), quorum_label(&quorum.sample_role))));
         if let Some(blocked) = &preview.blocked {
@@ -969,7 +980,7 @@ fn cost_editor(
 fn track_editor(s: &Studio, k: &Kit, draft: &EngineDraft) -> El {
     let mut group = col().w_full().gap(12.0)
         .child(shell::kicker(k, "Tracks and clocks"))
-        .child(shell::prose(k, "Every actor starts with these counters. Effects can fill or drain them; filling a clock does not trigger another action."));
+        .child(shell::prose(k, "Starting counters. Fill or drain; clocks don't fire actions."));
     let mut add = buttons();
     for kind in &s.kernel_catalog.track_kinds {
         let add_label = match kind.as_str() {
@@ -1360,8 +1371,14 @@ fn order(
     move_row: impl Fn(&mut Studio, usize) + Clone + 'static,
     remove: impl Fn(&mut Studio) + 'static,
 ) -> El {
-    move_order(k, index, count, move_row)
-        .child(button(k, "Remove", "remove", false, keep, remove))
+    move_order(k, index, count, move_row).child(shell::icon_action_gated(
+        k,
+        &crate::icons::TRASH,
+        "Remove",
+        "remove",
+        keep,
+        remove,
+    ))
 }
 
 fn move_order(
@@ -1372,11 +1389,11 @@ fn move_order(
 ) -> El {
     let move_up = move_row.clone();
     buttons()
-        .child(button(
+        .child(shell::icon_action_gated(
             k,
+            k.glyph.chevron_up,
             "Move up",
             "move-up",
-            false,
             index == 0,
             move |s| {
                 if index > 0 {
@@ -1384,11 +1401,11 @@ fn move_order(
                 }
             },
         ))
-        .child(button(
+        .child(shell::icon_action_gated(
             k,
+            k.glyph.chevron_down,
             "Move down",
             "move-down",
-            false,
             index + 1 == count,
             move |s| {
                 if index + 1 < count {

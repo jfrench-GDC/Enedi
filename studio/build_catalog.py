@@ -7,9 +7,10 @@ from copy import deepcopy
 
 from dmcore import guides, kernels
 from dmcore.book import CHAPTERS, LANDS_ON, SHAPES, compose, family_list, family_sheet
+from dmcore.kit import KINDS as KIT_KINDS, empty_kit
 from dmcore.systems import (
     PROFILES, component_catalog, delete_profile, layout_zones, list_profiles,
-    profile_for, profile_revision as revision, save_profile,
+    profile_for, profile_revision as revision, rules_catalog, save_profile,
 )
 
 
@@ -41,26 +42,57 @@ def screen_zones(layout: dict, face: str, zones: dict, catalog: list[dict]) -> l
     ]
 
 
+_RAIL_ORDER = (
+    ("play", "Play"),
+    ("you", "You"),
+    ("pack", "Pack"),
+    ("journal", "Journal"),
+    ("hands", "Hands"),
+)
+_RAIL_KNOWN = {key for key, _ in _RAIL_ORDER}
+
+
 def screens_of(profile: dict, catalog: list[dict]) -> dict:
     layout = profile.get("layout") if isinstance(profile.get("layout"), dict) else {}
     rail = profile.get("rail") if isinstance(profile.get("rail"), dict) else {}
+    icons = profile.get("rail_icons") if isinstance(profile.get("rail_icons"), dict) else {}
     tabs = []
-    for key, fallback in (
-        ("play", "Play"),
-        ("you", "You"),
-        ("pack", "Pack"),
-        ("journal", "Journal"),
-        ("hands", "Hands"),
-    ):
+    seen = set()
+    for key, fallback in _RAIL_ORDER:
         label = rail.get(key)
         if label:
-            tabs.append({"id": key, "label": str(label)})
+            tabs.append({
+                "id": key,
+                "label": str(label),
+                "icon": str(icons.get(key) or ""),
+            })
+            seen.add(key)
         elif key != "hands":
-            tabs.append({"id": key, "label": fallback})
-    return {
-        "rail": tabs,
-        **{face: screen_zones(layout, face, zones, catalog) for face, zones in layout_zones().items()},
-    }
+            tabs.append({"id": key, "label": fallback, "icon": str(icons.get(key) or "")})
+            seen.add(key)
+    for key, label in rail.items():
+        if key in seen or not label:
+            continue
+        tabs.append({
+            "id": str(key),
+            "label": str(label),
+            "icon": str(icons.get(key) or ""),
+        })
+        seen.add(key)
+    faces = {}
+    for face, zones in layout_zones().items():
+        zone_titles = dict(zones)
+        if face == "player":
+            layout_player = layout.get("player") if isinstance(layout.get("player"), dict) else {}
+            for key in layout_player:
+                if key not in zone_titles and key != "off":
+                    zone_titles[key] = str(key).replace("-", " ").title()
+            for tab in tabs:
+                zone_id = "hero" if tab["id"] == "you" else tab["id"]
+                if zone_id not in zone_titles and zone_id != "off":
+                    zone_titles[zone_id] = tab["label"]
+        faces[face] = screen_zones(layout, face, zone_titles, catalog)
+    return {"rail": tabs, **faces}
 
 
 def project_chapters(source: dict, family: str, order: list | None = None) -> list:
@@ -82,18 +114,40 @@ def project(profile: dict, says: dict) -> dict:
         "name": profile["name"],
         "family": family,
         "says": says.get(family) or str(profile.get("voice") or ""),
+        "art": str(profile.get("art") or ""),
         "runs": bool(profile.get("engine")),
         "built_in": profile["id"] in PROFILES,
         "chapters": project_chapters(profile.get("book") or {}, family, profile.get("chapter_order")),
         "screens": screens_of(profile, components),
         "component_catalog": components,
         "revision": revision(profile),
-        "flags": {key: bool(profile.get(key)) for key in ("hands", "reactions", "improvised", "sanity", "conditions")},
+        "flags": sync_capability_flags(profile),
         "mechanics": profile.get("rules") or {},
         "wait_lines": profile.get("wait") or {},
+        "ruling_sections": rules_catalog(str(profile.get("sheet") or family_sheet(family) or "d20")),
         "kernels": profile.get("kernels"),
         "runtime_status": profile["runtime_status"],
+        "kit": profile.get("kit") if isinstance(profile.get("kit"), dict) else empty_kit(),
     }
+
+
+def sync_capability_flags(profile: dict) -> dict:
+    """Prefer engine rule bools when both flag and rules carry the same switch."""
+    rules = profile.get("rules") if isinstance(profile.get("rules"), dict) else {}
+    flags = {
+        key: bool(profile.get(key))
+        for key in ("hands", "reactions", "improvised", "sanity", "conditions")
+    }
+    for key in ("reactions", "improvised", "sanity", "conditions"):
+        if key in rules:
+            flags[key] = bool(rules[key])
+    if "hand_slots" in rules:
+        try:
+            slots = int(rules.get("hand_slots") or 0)
+        except (TypeError, ValueError):
+            slots = 0
+        flags["hands"] = slots > 0 or bool(profile.get("hands"))
+    return flags
 
 
 def typed_fields(source: dict, schema: dict) -> dict:
@@ -185,9 +239,30 @@ def save_studio_book(draft: dict, says: dict) -> dict:
             for face in ("player", "gm")
         }
     if "rail" in screen:
-        profile["rail"] = {**(profile.get("rail") or {}), **{
-            tab["id"]: tab["label"].strip() for tab in screen["rail"] if tab["label"].strip()
-        }}
+        if not isinstance(screen["rail"], list):
+            raise ValueError("screens.rail must be a list of tabs.")
+        posted = {}
+        icons = {}
+        for tab in screen["rail"]:
+            if not isinstance(tab, dict):
+                raise ValueError("Each rail tab must be an object.")
+            tab_id = str(tab.get("id") or "").strip()
+            label = str(tab.get("label") or "").strip()
+            if not tab_id or not label:
+                continue
+            posted[tab_id] = label
+            icon = str(tab.get("icon") or "").strip()
+            if icon:
+                icons[tab_id] = icon
+        for key in _RAIL_KNOWN:
+            if key not in posted:
+                posted[key] = None
+        # Clear customs that left the draft so systems can drop them.
+        for key in list((profile.get("rail") or {})):
+            if key not in posted and key not in _RAIL_KNOWN:
+                posted[key] = None
+        profile["rail"] = posted
+        profile["rail_icons"] = icons
     for key in ("hands", "reactions", "improvised", "sanity", "conditions"):
         if key in draft.get("flags", {}):
             profile[key] = bool(draft["flags"][key])
@@ -205,6 +280,19 @@ def save_studio_book(draft: dict, says: dict) -> dict:
             profile[target] = {**defaults, **values}
     if draft.get("kernels") is not None:
         profile["kernels"] = draft["kernels"]
+    if "kit" in draft:
+        kit = draft["kit"]
+        if not isinstance(kit, dict):
+            raise ValueError("kit must be a mapping of template tables.")
+        for kind in KIT_KINDS:
+            if kind in kit and not isinstance(kit[kind], dict):
+                raise ValueError(f"kit.{kind} must be a mapping of templates.")
+        profile["kit"] = kit
+    if "art" in draft:
+        art = draft["art"]
+        if not isinstance(art, str):
+            raise ValueError("art must be a string.")
+        profile["art"] = art
     profile["revision"] = expected
     return project(save_profile(profile), says)
 

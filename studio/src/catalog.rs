@@ -265,7 +265,7 @@ fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
         description: field(map, "description"),
         setup: field(map, "setup"),
         voice: field(map, "voice"),
-        art: String::new(),
+        art: field(map, "art"),
         starting,
         ending: field(map, "ending_location"),
         places,
@@ -379,6 +379,7 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
             Some(Person {
                 id,
                 name: field(map, "name"),
+                template_id: field(map, "template_id"),
                 personality: field(map, "personality"),
                 motivations: field(map, "motivations"),
                 place: field(map, "location"),
@@ -418,6 +419,7 @@ fn items_of(value: Option<&Value>) -> Vec<Item> {
             Some(Item {
                 id,
                 name: field(map, "name"),
+                template_id: field(map, "template_id"),
                 at: field(map, "at"),
                 feature: field(map, "feature"),
                 kind: {
@@ -677,6 +679,7 @@ fn doors_of(value: Option<&Value>) -> Vec<Door> {
                 Some(Door {
                     to,
                     locked: flag(map, "locked"),
+                    template_id: field(map, "template_id"),
                     opens_with: field(map, "opens_with"),
                     opens_with_feature: field(map, "opens_with_feature"),
                     requires_fact: field(map, "requires_fact"),

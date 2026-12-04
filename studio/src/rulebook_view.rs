@@ -74,7 +74,7 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
         if chapter.entries.is_empty() {
             entries = entries.child(shell::prose(
                 k,
-                "Nothing is written here yet. Add a rule, resolution, table, or other entry below.",
+                "Empty chapter. Add an entry.",
             ));
         } else {
             for entry in &chapter.entries {
@@ -100,7 +100,7 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
             .child(shell::kicker(k, "Add entry"))
             .child(choices);
     } else {
-        page = page.child(shell::stack_title(k, "An empty book"));
+        page = page.child(shell::stack_title(k, "Empty"));
     }
     shell::scrolling(page.child(add))
 }
@@ -233,9 +233,19 @@ fn entry_summary(k: &Kit, entry: &Entry) -> El {
     shell::prose(k, &lines.join(" · "))
 }
 
-pub(super) fn entry_inspector(s: &Studio, k: &Kit) -> El {
-    let mut page = col().w_full().padding(16.0).gap(12.0);
+pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let mut page = col()
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
+        .clip_soft(0.0);
     let Some((chapter, entry)) = s.current_chapter().zip(s.selected_rule_entry()) else {
+        if let Some(book) = s.open_book_doc() {
+            return page
+                .child(shell::prose(k, "Select an entry to read or edit it."))
+                .child(super::ruleset_art(s, k, book, layer));
+        }
         return page.child(shell::prose(k, "Select an entry to read or edit it."));
     };
     let index = chapter
@@ -243,44 +253,61 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit) -> El {
         .iter()
         .position(|row| row.id == entry.id)
         .unwrap_or(0);
+    let last = index + 1 == chapter.entries.len();
     let mut tools = row()
-        .gap(6.0)
-        .flex_wrap()
-        .child(button(k, "Entry up", "entry-up", index == 0, |s| {
-            s.move_rule_entry(-1)
-        }))
-        .child(button(
+        .gap(4.0)
+        .shrink()
+        .items_center()
+        .child(shell::icon_action_gated(
             k,
-            "Entry down",
+            k.glyph.chevron_up,
+            "Move entry up",
+            "entry-up",
+            index == 0,
+            |s| s.move_rule_entry(-1),
+        ))
+        .child(shell::icon_action_gated(
+            k,
+            k.glyph.chevron_down,
+            "Move entry down",
             "entry-down",
-            index + 1 == chapter.entries.len(),
+            last,
             |s| s.move_rule_entry(1),
         ));
     if chapter.may_remove_entry(entry) {
-        tools = tools.child(button(
+        tools = tools.child(shell::icon_action(
             k,
+            &crate::icons::TRASH,
             "Remove entry",
             "remove-entry",
-            false,
             Studio::remove_rule_entry,
         ));
     }
     let locked = entry.locked;
+    let header = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_start()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(shell::kicker(
+                    k,
+                    if locked { "Protected" } else { "Entry" },
+                ))
+                .child(shell::stack_title(k, entry.display_title())),
+        )
+        .child(tools);
     page = page
         .key(format!("entry-inspector-{}", entry.id))
-        .child(shell::stack_title(
-            k,
-            if locked {
-                "Protected reference"
-            } else {
-                "Entry"
-            },
-        ))
-        .child(tools);
+        .child(header);
     if locked {
-        page = page
-            .child(shell::stack_title(k, entry.display_title()))
-            .child(shell::prose(k, &entry.text));
+        if !entry.text.trim().is_empty() {
+            page = page.child(shell::prose(k, &entry.text));
+        }
     } else {
         page = page
             .child(shell::name_field(k, s, "Title"))
@@ -297,21 +324,25 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
     let mut content = col().w_full().gap(10.0);
     match entry.kind.as_str() {
         "bound" => {
+            let section = if d.section.is_empty() {
+                "table settings".to_string()
+            } else {
+                d.section.replace('_', " ")
+            };
             content = content
+                .child(shell::kicker(k, "Bound reference"))
                 .child(shell::prose(
                     k,
-                    &format!(
-                        "Reference: {}. Edit supported values in Table Designer.",
-                        d.section
-                    ),
+                    &format!("Linked to {section}. Change values in Table Designer."),
                 ))
-                .child(button(
-                    k,
-                    "Open Table Designer",
-                    "bound-settings",
-                    false,
-                    Studio::show_screens,
-                ))
+                .child(
+                    Button::new("Open Table Designer")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(Studio::show_screens)
+                        .build(k)
+                        .w_full()
+                        .key("bound-settings"),
+                )
         }
         "resolution" => {
             let shape = SHAPES
@@ -583,11 +614,13 @@ mod tests {
     use rune::{Cx, Env, Runtime};
 
     fn view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        let mut layer = Vec::new();
         row()
             .w_full()
             .h_full()
             .child(chapter(s, &shell::theme()))
-            .child(entry_inspector(s, &shell::theme()))
+            .child(entry_inspector(s, &shell::theme(), &mut layer))
+            .children(layer)
     }
 
     #[test]

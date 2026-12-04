@@ -86,10 +86,20 @@ pub static FACE_VISION: Icon = Icon {
     body: r#"<path d="M2.8 12s3.4-5.2 9.2-5.2S21.2 12 21.2 12s-3.4 5.2-9.2 5.2S2.8 12 2.8 12z" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.5" stroke="currentColor" fill="none" stroke-width="1.75"/><path d="M12 6.8V4.8M7.2 8.2 5.8 6.8M16.8 8.2l1.4-1.4" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round"/>"#,
 };
 
+const FACE_WILL_BODY: &str = r#"<path d="M12 3.2 19 6.2v5c0 4.6-3 7.8-7 9.4-4-1.6-7-4.8-7-9.4v-5z" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 8v6.4M9.2 11.2h5.6" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round"/>"#;
+
+/// Will / Insight face mark (same crest used when the book still said Resolve).
+pub static FACE_INSIGHT: Icon = Icon {
+    name: "face-insight",
+    view: 24.0,
+    body: FACE_WILL_BODY,
+};
+
+/// Older book name for Insight — keep the mark so legacy faces still paint.
 pub static FACE_RESOLVE: Icon = Icon {
     name: "face-resolve",
     view: 24.0,
-    body: r#"<path d="M12 3.2 19 6.2v5c0 4.6-3 7.8-7 9.4-4-1.6-7-4.8-7-9.4v-5z" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 8v6.4M9.2 11.2h5.6" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round"/>"#,
+    body: FACE_WILL_BODY,
 };
 
 pub static FACE_EMPTY: Icon = Icon {
@@ -126,6 +136,13 @@ pub static RAIL_HANDS: Icon = Icon {
     name: "rail-hands",
     view: 24.0,
     body: r#"<path d="M9.1 11.4V5.8a1.4 1.4 0 0 1 2.8 0v5.6" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/><path d="M11.9 11.4V4.6a1.4 1.4 0 0 1 2.8 0v6.8" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/><path d="M14.7 11.5V6.4a1.4 1.4 0 0 1 2.8 0v6.4" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/><path d="M8 12.2V9a1.4 1.4 0 0 0-2.8 0v5.4c0 4.2 3.2 7.2 7.3 7.2h1c3.7 0 6.3-2.7 6.3-6.3v-3.2" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.2 12.6c1.2.3 2.7.9 3.2 2.2" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/>"#,
+};
+
+/// Composer dictate control.
+pub static MIC: Icon = Icon {
+    name: "mic",
+    view: 24.0,
+    body: r#"<path d="M12 3.5a3.2 3.2 0 0 0-3.2 3.2v5.1a3.2 3.2 0 1 0 6.4 0V6.7A3.2 3.2 0 0 0 12 3.5z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.8 11.4a5.2 5.2 0 0 0 10.4 0M12 16.6v3.9" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/>"#,
 };
 
 pub static JOURNAL_SCENARIO: Icon = Icon {
@@ -189,4 +206,11 @@ pub static OUTCOMES: Icon = Icon {
     name: "dm-outcomes",
     view: 16.0,
     body: r#"<path d="M3.2 11.6 5.6 4.8 8 11.6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M7.2 11.6 9.6 4.8 12 11.6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.4 8.8h7.2" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/><circle cx="5.6" cy="13.2" r=".75" fill="currentColor"/><circle cx="8" cy="13.2" r=".75" fill="currentColor"/><circle cx="10.4" cy="13.2" r=".75" fill="currentColor"/>"#,
+};
+
+/// Trash can — remove from draft / delete row.
+pub static TRASH: Icon = Icon {
+    name: "dm-trash",
+    view: 16.0,
+    body: r#"<path d="M3.5 4.5h9M6.2 4.5V3.3h3.6v1.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.2 4.5l.55 8.3h4.5L10.8 4.5" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M7 7v4M9 7v4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#,
 };

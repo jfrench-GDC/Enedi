@@ -1,9 +1,9 @@
 //! The platform home: play, author, and the exchange. The scenario list is one door off this.
 
 use rune::{El, col};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
-use crate::model::{Company, Studio};
+use crate::model::{Company, Guide, Studio};
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
@@ -11,6 +11,14 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
 }
 
 fn main(s: &Studio, k: &Kit) -> El {
+    let company = match s.table.company {
+        Some(Company::Group) => 1,
+        _ => 0,
+    };
+    let guide = match s.table.guide {
+        Guide::Human => 1,
+        Guide::Ai => 0,
+    };
     let mut page = col()
         .key("home")
         .w_full()
@@ -19,44 +27,34 @@ fn main(s: &Studio, k: &Kit) -> El {
         .gap(14.0)
         .child(shell::kicker(k, "DungeonMaster"))
         .child(shell::stack_title(k, "Your table"))
-        .child(shell::prose(
-            k,
-            "Play solo or with a group, with an AI GM or a human one. Author scenarios and rulesets. List them, or bring someone else's work to your table.",
-        ))
-        .child(shell::kicker(k, "Play"));
-    page = page
-        .child(action(
-            k,
-            "Solo with the AI GM",
-            "play-solo",
-            ButtonVariant::Submit,
-            |s| {
-                s.set_company(Company::Solo);
-                s.play_table();
-            },
-        ))
-        .child(action(
-            k,
-            "A group with the AI GM",
-            "play-group-ai",
-            ButtonVariant::Outline,
-            |s| {
-                s.set_company(Company::Group);
-                s.set_guide(crate::model::Guide::Ai);
-                s.play_table();
-            },
-        ))
-        .child(action(
-            k,
-            "A group with a human GM",
-            "play-group-human",
-            ButtonVariant::Outline,
-            |s| {
-                s.set_company(Company::Group);
-                s.set_guide(crate::model::Guide::Human);
-                s.play_table();
-            },
-        ))
+        .child(shell::kicker(k, "Play"))
+        .child(
+            SegmentedControl::new(&["Solo", "Group"], Some(company))
+                .label("Company")
+                .width(None)
+                .on_pick(|s: &mut Studio, i, _| {
+                    s.set_company(if i == 1 {
+                        Company::Group
+                    } else {
+                        Company::Solo
+                    });
+                })
+                .build(k)
+                .key("home-company"),
+        )
+        .child(
+            SegmentedControl::new(&["AI GM", "Human GM"], Some(guide))
+                .label("Guide")
+                .width(None)
+                .on_pick(|s: &mut Studio, i, _| {
+                    s.set_guide(if i == 1 { Guide::Human } else { Guide::Ai });
+                })
+                .build(k)
+                .key("home-guide"),
+        )
+        .child(action(k, "Play", "home-play", ButtonVariant::Submit, |s| {
+            s.play_table();
+        }))
         .child(shell::kicker(k, "Author"))
         .child(action(
             k,
@@ -89,13 +87,9 @@ fn main(s: &Studio, k: &Kit) -> El {
             },
         ))
         .child(shell::kicker(k, "Exchange"))
-        .child(shell::prose(
-            k,
-            "List a scenario or a ruleset you wrote, or bring one home from the shelf.",
-        ))
         .child(action(
             k,
-            "Open the exchange",
+            "Open Shop",
             "open-exchange",
             ButtonVariant::Outline,
             |s| s.show_exchange(),
@@ -112,17 +106,17 @@ fn main(s: &Studio, k: &Kit) -> El {
 
 fn inspector(s: &Studio, k: &Kit) -> El {
     let plan = match s.table.company {
-        None => "No table set yet.".to_string(),
+        None => "Choose Solo or Group, then Play.".to_string(),
         Some(company) => {
             let who = match company {
                 Company::Solo => "Solo",
-                Company::Group => "A group in the room",
+                Company::Group => "Group",
             };
             let guide = match s.table.guide {
-                crate::model::Guide::Ai => "the AI GM",
-                crate::model::Guide::Human => "a human GM",
+                Guide::Ai => "AI GM",
+                Guide::Human => "Human GM",
             };
-            format!("{who}, with {guide}.")
+            format!("{who} · {guide}")
         }
     };
     col()
@@ -132,10 +126,6 @@ fn inspector(s: &Studio, k: &Kit) -> El {
         .gap(14.0)
         .child(shell::stack_title(k, "This table"))
         .child(shell::prose(k, &plan))
-        .child(shell::prose(
-            k,
-            "Phones hold each player's sheet. A human GM keeps the private facts. Remote play is not this table.",
-        ))
 }
 
 fn action(
@@ -153,7 +143,11 @@ fn action(
 }
 
 fn status(s: &Studio, k: &Kit) -> El {
-    rune::text(s.status.clone())
+    let status = shell::visible_status(s.surface, &s.status);
+    if status.is_empty() {
+        return rune::col().key("status-line");
+    }
+    rune::text(status.to_string())
         .key("status-line")
         .font(k.ty.small)
         .color(k.c.text_muted)

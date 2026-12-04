@@ -8,7 +8,8 @@ use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
 
 use crate::icons;
 use rune_kit::{
-    Button, ButtonVariant, Field, Kit, PaletteFocus, PaletteSeed, SidebarRow, TextArea, TextInput,
+    Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, Kit, PaletteFocus,
+    PaletteSeed, SidebarRow, TextArea, TextInput, glyphs,
 };
 
 use crate::model::{AssetKind, Studio, Surface};
@@ -40,6 +41,29 @@ pub fn ui_zoom(prev: f32, reported_scale: f32, reported_size: (f32, f32)) -> f32
     if fit < 1.2 { 1.0 } else { fit }
 }
 
+/// Display-fit zoom times the user's ⌘+/⌘− preference. Same clamp a page zoom allows.
+pub fn applied_ui_zoom(auto: f32, user: f32) -> f32 {
+    let auto = if auto.is_finite() && auto > 0.0 { auto } else { 1.0 };
+    let user = if user.is_finite() && user > 0.0 { user } else { 1.0 };
+    (auto * user).clamp(0.25, 5.0)
+}
+
+/// Step factor for ⌘= / ⌘−, matching common page-zoom increments.
+pub const UI_ZOOM_STEP: f32 = 1.1;
+pub const UI_ZOOM_USER_MIN: f32 = 0.5;
+pub const UI_ZOOM_USER_MAX: f32 = 3.0;
+
+/// Nudge a user zoom preference one step larger (`direction > 0`) or smaller.
+pub fn nudge_user_zoom(user: f32, direction: i8) -> f32 {
+    let user = if user.is_finite() && user > 0.0 { user } else { 1.0 };
+    let next = if direction >= 0 {
+        user * UI_ZOOM_STEP
+    } else {
+        user / UI_ZOOM_STEP
+    };
+    ((next * 100.0).round() / 100.0).clamp(UI_ZOOM_USER_MIN, UI_ZOOM_USER_MAX)
+}
+
 pub fn theme() -> Kit {
     Kit::from_palette_focus(
         PaletteSeed {
@@ -49,6 +73,18 @@ pub fn theme() -> Kit {
         },
         PaletteFocus::Accent,
     )
+}
+
+/// Drawn, branded tips (not AppKit). Snappy show; cream on ink plate.
+pub fn help_look(k: &Kit) -> rune::HelpLook {
+    rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact)
+        .fill(color("#1a1816"))
+        .ink(cream())
+        .border(1.0, cream().alpha(0.14))
+        .radius(4.0)
+        .help_look()
+        .delay(0.18)
+        .skip_delay(0.08)
 }
 
 pub fn frame(
@@ -82,18 +118,16 @@ pub fn frame(
         .frame_inset(0.0)
         .hide_sidebar_toggle()
         .reduced_motion(cx.is_reduced_motion());
-    if !crate::desk::creating(s)
-        && matches!(
-            s.surface,
-            Surface::Board
-                | Surface::Rules
-                | Surface::Play
-                | Surface::Exchange
-                | Surface::Home
-                | Surface::Library
-                | Surface::Desk
-        )
-    {
+    if matches!(
+        s.surface,
+        Surface::Board
+            | Surface::Rules
+            | Surface::Play
+            | Surface::Exchange
+            | Surface::Home
+            | Surface::Library
+            | Surface::Desk
+    ) {
         split = split.inspector(&s.inspector, |s: &mut Studio| &mut s.inspector, inspector);
     }
     split.build(k)
@@ -101,8 +135,8 @@ pub fn frame(
 
 fn system_nav(s: &Studio, k: &Kit) -> El {
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
-    let my_rules = s.surface == Surface::Rules && s.rules_mine && s.book.is_none();
-    let rule_editor = s.surface == Surface::Rules && s.rules_mine && s.book.is_some();
+    let my_rules = s.surface == Surface::Rules && s.rules_mine;
+    let my_assets = s.surface == Surface::Assets && s.assets_mine;
     Sidebar::new()
         .label("DungeonMaster")
         .child(nav_row(
@@ -187,53 +221,26 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     "Custom Scenarios",
                     "nav-custom",
                     0,
-                    s.surface == Surface::Custom,
+                    s.surface == Surface::Custom || s.surface == Surface::Board,
                     |s, _| s.show_custom(),
                 ))
                 .row(nav_row(
                     k,
-                    &icons::BLADE,
-                    "Scenario Editor",
-                    "nav-editor",
-                    1,
-                    s.surface == Surface::Board,
-                    |s, _| s.open_board(),
-                ))
-                .row(nav_row(k, &icons::CHAINED_TOME, "Rules", "nav-my-rules", 0, my_rules, |s, _| {
-                    s.show_my_rules();
-                }))
-                .row(nav_row(
-                    k,
-                    &icons::QUILL_SEAL,
-                    "Rule Editor",
-                    "rule-editor",
-                    1,
-                    rule_editor,
-                    |s, _| s.show_rule_editor(),
-                ))
-                .row(nav_row(k, &icons::VAULT, "Asset Library", "nav-assets", 0, false, |s, _| {
-                    s.show_assets(true, AssetKind::Shelf);
-                }))
-                .row(nav_row(
-                    k,
-                    &icons::CHEST,
-                    "Assets",
-                    "my-assets",
-                    1,
-                    s.surface == Surface::Assets && s.assets_mine,
-                    |s, _| {
-                        let kind = s.asset;
-                        s.show_assets(true, kind);
-                    },
+                    &icons::CHAINED_TOME,
+                    "Rules",
+                    "nav-my-rules",
+                    0,
+                    my_rules,
+                    |s, _| s.show_my_rules(),
                 ))
                 .row(nav_row(
                     k,
-                    &icons::SCROLL,
-                    "Docs",
-                    "nav-docs",
-                    1,
-                    s.surface == Surface::Assets && s.assets_mine && s.asset == AssetKind::Docs,
-                    |s, _| s.show_assets(true, AssetKind::Docs),
+                    &icons::VAULT,
+                    "Asset Library",
+                    "nav-assets",
+                    0,
+                    my_assets,
+                    |s, _| s.show_assets(true, AssetKind::Shelf),
                 )),
         )
         .footer({
@@ -313,9 +320,9 @@ pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option
         format!("{title}. {foot}")
     };
     col()
-        .size(260.0, 380.0)
-        .padding(16.0)
-        .gap(8.0)
+        .size(COVER_CARD_W, COVER_CARD_H)
+        .padding(10.0)
+        .gap(5.0)
         .radius(2.0)
         .fill(color(fill))
         .border(if on { 2.0 } else { 1.0 }, color(border))
@@ -348,7 +355,7 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
         format!("{title}. {foot}")
     };
     let mut card = col()
-        .size(260.0, 380.0)
+        .size(COVER_CARD_W, COVER_CARD_H)
         .radius(2.0)
         .fill(color("#1a1816"))
         .border(1.0, color("#3a342c"))
@@ -369,8 +376,8 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
     card.child(
         col()
             .pin(Some(0.0), None, Some(0.0), Some(0.0))
-            .padding(14.0)
-            .gap(4.0)
+            .padding(8.0)
+            .gap(3.0)
             .min_w(0.0)
             .fill(color("#0e0d0c").alpha(0.78))
             .child(
@@ -397,7 +404,7 @@ fn cover_plate(k: &Kit, title: &str, on: bool, pixels: Option<&Pixels>) -> El {
         return el()
             .grow(1.0)
             .w_full()
-            .min_h(180.0)
+            .min_h(108.0)
             .radius(2.0)
             .clip_soft(0.0)
             .a11y_hidden()
@@ -409,7 +416,7 @@ fn cover_plate(k: &Kit, title: &str, on: bool, pixels: Option<&Pixels>) -> El {
     cover_placeholder(k, title, on)
         .grow(1.0)
         .w_full()
-        .min_h(180.0)
+        .min_h(108.0)
 }
 
 fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
@@ -417,26 +424,26 @@ fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
     let band = if on { "#4a2c1c" } else { "#2c2824" };
     col()
         .center()
-        .gap(10.0)
+        .gap(6.0)
         .radius(2.0)
         .fill(color(ground))
         .clip_soft(0.0)
         .a11y_hidden()
         .child(
             el().pin(Some(0.0), Some(0.0), None, None)
-                .size(140.0, 90.0)
+                .size(84.0, 54.0)
                 .fill(color(band).alpha(0.55)),
         )
         .child(
             el().pin(None, None, Some(0.0), Some(0.0))
-                .size(160.0, 70.0)
+                .size(96.0, 42.0)
                 .fill(color(band).alpha(0.35)),
         )
         .child(
             text(cover_initials(title))
                 .font(TextStyle {
                     family: Family::Named("Georgia"),
-                    size: 52.0,
+                    size: 32.0,
                     weight: 650.0,
                     ..k.ty.body_medium
                 })
@@ -444,11 +451,11 @@ fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
         )
         .child(
             row()
-                .gap(6.0)
+                .gap(4.0)
                 .center_y()
                 .child(
-                    el().size(14.0, 14.0)
-                        .child(icon(&icons::MAP, 14.0).color(color("#a89b88"))),
+                    el().size(12.0, 12.0)
+                        .child(icon(&icons::MAP, 12.0).color(color("#a89b88"))),
                 )
                 .child(
                     text("Cover art".to_owned())
@@ -472,6 +479,80 @@ pub fn cover_initials(title: &str) -> String {
     }
 }
 
+/// Square icon control with hover tooltip. Prefer this over labeled Outline buttons for
+/// inspector / toolbar row actions (move, remove, promote, add).
+pub fn icon_action(
+    k: &Kit,
+    mark: &'static Icon,
+    tip: impl Into<String>,
+    key: impl Into<String>,
+    on_press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    icon_action_variant(k, mark, tip, key, IconButtonVariant::Neutral, false, on_press)
+}
+
+/// Like [`icon_action`], but greyed out when `disabled`.
+pub fn icon_action_gated(
+    k: &Kit,
+    mark: &'static Icon,
+    tip: impl Into<String>,
+    key: impl Into<String>,
+    disabled: bool,
+    on_press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    icon_action_variant(
+        k,
+        mark,
+        tip,
+        key,
+        IconButtonVariant::Neutral,
+        disabled,
+        on_press,
+    )
+}
+
+/// Quieter icon action for inline list removes (trigger / layer / beat rows).
+pub fn icon_action_ghost(
+    k: &Kit,
+    mark: &'static Icon,
+    tip: impl Into<String>,
+    key: impl Into<String>,
+    on_press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    icon_action_variant(k, mark, tip, key, IconButtonVariant::Ghost, false, on_press)
+}
+
+fn icon_action_variant(
+    k: &Kit,
+    mark: &'static Icon,
+    tip: impl Into<String>,
+    key: impl Into<String>,
+    variant: IconButtonVariant,
+    disabled: bool,
+    on_press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    let tip = tip.into();
+    IconButton::new(mark)
+        .variant(variant)
+        .control_size(ControlSize::Regular)
+        .disabled(disabled)
+        .label(tip.clone())
+        .help(tip)
+        .on_press(on_press)
+        .build(k)
+        .key(key)
+}
+
+/// Kit plus mark for stamp / add-row actions.
+pub fn plus_mark() -> &'static Icon {
+    &glyphs::PLUS
+}
+
+/// Kit minus mark for zoom-out and similar.
+pub fn minus_mark() -> &'static Icon {
+    &glyphs::MINUS
+}
+
 /// Archive or restore, and delete. Delete asks for a second press in the model.
 pub fn file_actions<A, D>(
     k: &Kit,
@@ -488,38 +569,41 @@ where
     A: Fn(&mut Studio) + 'static,
     D: Fn(&mut Studio) + 'static,
 {
-    let archive_label = if archived { "Restore" } else { "Archive" };
     let confirming = s.pending_delete.as_deref() == Some(pending_key);
-    let delete_label = if confirming { "Confirm delete" } else { "Delete" };
-    row().gap(6.0).child(
-        Button::new(archive_label)
-            .variant(ButtonVariant::Outline)
-            .on_press(on_archive)
-            .build(k)
-            .label(format!("{archive_label} {name}"))
-            .help(if archived {
-                "Returns this file to the active shelf"
+    let delete_tip = if confirming {
+        format!("Confirm delete {name}")
+    } else {
+        format!("Delete {name}")
+    };
+    let archive_tip = if archived {
+        format!("Restore {name}")
+    } else {
+        format!("Archive {name}")
+    };
+    row()
+        .gap(6.0)
+        .child(icon_action(
+            k,
+            if archived {
+                &icons::CHEST
             } else {
-                "Moves this file to Archived"
-            })
-            .key(archive_key),
-    ).child(
-        Button::new(delete_label)
-            .variant(if confirming {
-                ButtonVariant::Submit
-            } else {
-                ButtonVariant::Outline
-            })
-            .on_press(on_delete)
-            .build(k)
-            .label(format!("{delete_label} {name}"))
-            .help(if confirming {
-                "Removes the file from this machine"
-            } else {
-                "Asks once more before deleting"
-            })
-            .key(delete_key),
-    )
+                &icons::VAULT
+            },
+            archive_tip,
+            archive_key,
+            on_archive,
+        ))
+        .child(if confirming {
+            Button::new("Confirm delete")
+                .variant(ButtonVariant::Submit)
+                .help(format!("Removes {name} from this machine"))
+                .on_press(on_delete)
+                .build(k)
+                .label(format!("Confirm delete {name}"))
+                .key(delete_key)
+        } else {
+            icon_action(k, &icons::TRASH, delete_tip, delete_key, on_delete)
+        })
 }
 
 pub fn archived_pill(k: &Kit, on: bool) -> El {
@@ -529,15 +613,22 @@ pub fn archived_pill(k: &Kit, on: bool) -> El {
         } else {
             ButtonVariant::Outline
         })
+        .help(if on {
+            "Showing archived files"
+        } else {
+            "Show archived files"
+        })
         .on_press(|s: &mut Studio| s.show_archived())
         .build(k)
         .key("view-archived")
 }
 
 /// Card plate width used by [`cover`] / [`picture`].
-pub const COVER_CARD_W: f32 = 260.0;
+pub const COVER_CARD_W: f32 = 156.0;
+/// Card plate height used by [`cover`] / [`picture`].
+pub const COVER_CARD_H: f32 = 228.0;
 /// Gap between cover cards in a shelf.
-pub const COVER_GAP: f32 = 16.0;
+pub const COVER_GAP: f32 = 10.0;
 
 /// How many cover cards fit across `width` without wrapping mid-card.
 pub fn cover_columns(width: f32) -> usize {
@@ -582,7 +673,7 @@ pub fn cover_rows(s: &Studio, cards: Vec<El>) -> El {
 fn cover_title(k: &Kit) -> TextStyle {
     TextStyle {
         family: Family::Named("Georgia"),
-        size: 22.0,
+        size: 14.0,
         weight: 650.0,
         ..k.ty.body_medium
     }
@@ -707,6 +798,11 @@ fn actions(s: &Studio, k: &Kit) -> El {
         return band.child(
             Button::new("Edit")
                 .variant(if open { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .help(if open {
+                    "Close the scenario editor"
+                } else {
+                    "Open the scenario editor"
+                })
                 .on_press(|s: &mut Studio| s.open_editor())
                 .build(k)
                 .key("edit-mode"),
@@ -721,6 +817,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
     band.child(
         Button::new("Check")
             .variant(ButtonVariant::Outline)
+            .help("Validate this draft")
             .on_press(|s: &mut Studio| s.check())
             .build(k)
             .key("check"),
@@ -728,9 +825,125 @@ fn actions(s: &Studio, k: &Kit) -> El {
     .child(
         Button::new("Save")
             .variant(ButtonVariant::Submit)
+            .help("Write the draft to disk")
             .on_press(|s: &mut Studio| s.save())
             .build(k)
             .key("save"),
+    )
+}
+
+/// Pending "New campaign?" confirm — toast + Play button label, never sticky chrome.
+pub fn is_campaign_confirm(status: &str) -> bool {
+    status.trim().starts_with("Start a new campaign?")
+}
+
+/// One-shot feedback that becomes a top-center flash pill, not page status.
+pub fn is_flash_status(status: &str) -> bool {
+    let status = status.trim();
+    is_campaign_confirm(status)
+        || status.ends_with(" is deleted.")
+        || status.ends_with(" is archived.")
+        || status.ends_with(" is back on the shelf.")
+        || status.ends_with(" is back in the library.")
+        || status.ends_with(" is still in the library.")
+        || status.ends_with(" is in the library.")
+        || status.ends_with(" unlisted.")
+        || status.ends_with(" listed.")
+        || status.ends_with(" is on the table.")
+        || status.starts_with("Playing ")
+        || status.starts_with("Stopped")
+        || status.starts_with("Copied ")
+        || status.starts_with("Stored ")
+        || status.starts_with("Added ")
+        || status.starts_with("Tab ")
+        || status.starts_with("Puzzle step ")
+        || status.starts_with("Keep at least one")
+        || status.starts_with("Too many custom")
+        || status.starts_with("Linked ")
+        || status.starts_with("Moved onto ")
+        || status.starts_with("Board view ")
+        || status.starts_with("Starting place is ")
+        || status.starts_with("Ending place is ")
+        || status.starts_with("Connect from ")
+        || status.starts_with("Built-in ")
+        || status.starts_with("Layout ")
+        || status == "Already added."
+        || status == "Not on the shelf."
+        || status == "Connected as a guest."
+        || status == "Disconnected from the table."
+        || status == "Added. Save the ruleset."
+}
+
+/// Fade curve for the flash pill: in → hold → out.
+pub const FLASH_FADE_IN: f32 = 0.18;
+pub const FLASH_HOLD: f32 = 1.85;
+pub const FLASH_FADE_OUT: f32 = 0.45;
+
+pub fn flash_opacity(at: std::time::Instant) -> f32 {
+    let t = at.elapsed().as_secs_f32();
+    if t < FLASH_FADE_IN {
+        (t / FLASH_FADE_IN).clamp(0.0, 1.0)
+    } else if t < FLASH_FADE_IN + FLASH_HOLD {
+        1.0
+    } else if t < FLASH_FADE_IN + FLASH_HOLD + FLASH_FADE_OUT {
+        let out = t - FLASH_FADE_IN - FLASH_HOLD;
+        (1.0 - out / FLASH_FADE_OUT).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Status text for a page body. Flash notes ride the top-center pill instead.
+pub fn visible_status(_surface: crate::model::Surface, status: &str) -> &str {
+    if status.is_empty() || is_flash_status(status) {
+        return "";
+    }
+    status
+}
+
+/// Quiet top-center flash — same plate as HelpLook, not a carnival pill.
+pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
+    // Prefer the timed flash; fall back to pending flash status for the click frame
+    // before poll promotes it.
+    let (message, opacity, seq) = if let Some(flash) = s.flash.as_ref() {
+        let opacity = flash_opacity(flash.at);
+        if opacity <= 0.01 {
+            return None;
+        }
+        (flash.text.as_str(), opacity, flash.seq)
+    } else if is_flash_status(&s.status) {
+        (s.status.as_str(), 1.0, 0)
+    } else {
+        return None;
+    };
+    let max_w = (window_w - 160.0).clamp(200.0, 340.0);
+    // Same plate language as inspector buttons / HelpLook: cream on ink, hairline, 4px.
+    let note = row()
+        .key(format!("flash-pill-{seq}"))
+        .px(10.0)
+        .py(6.0)
+        .items_center()
+        .radius(4.0)
+        .fill(color("#1a1816"))
+        .border(1.0, cream().alpha(0.16))
+        .opacity(opacity)
+        .role("status")
+        .child(
+            text(message.to_string())
+                .font(k.ty.small)
+                .color(cream())
+                .wrap()
+                .max_w(max_w - 20.0)
+                .min_w(0.0),
+        );
+    Some(
+        row()
+            .key("flash-banner")
+            .absolute(0.0, 48.0)
+            .w(window_w.max(320.0))
+            .justify_center()
+            .inert()
+            .child(note),
     )
 }
 
@@ -745,8 +958,8 @@ pub fn toolbar_status(status: &str) -> String {
         .or_else(|| status.split_once(" Warnings:"))
         .map(|(head, rest)| (head.trim(), Some(rest.trim())))
         .unwrap_or((status, None));
-    // Audio preview chatter stays in the inspector / asset card, not the toolbar.
-    if head.starts_with("Playing ") || head.starts_with("Stopped") {
+    // Audio / archive chatter stays on the page that produced it, not the toolbar.
+    if is_flash_status(head) {
         return String::new();
     }
     let head = if let Some(rest) = head.strip_prefix("Saved revision ") {
@@ -807,7 +1020,7 @@ pub fn status_color(status: &str) -> rune::Color {
         || lower.contains("wait for")
         || lower.starts_with("pick ")
         || lower.contains("no scenario file")
-        || lower.contains("only in this window")
+        || lower.contains("has no scenario file")
     {
         color("#c44a3a")
     } else if lower.contains("warning") {
@@ -835,7 +1048,9 @@ pub fn color(hex: &str) -> rune::Color {
 #[cfg(test)]
 mod tests {
     use super::{
-        COVER_CARD_W, COVER_GAP, cover_columns, cover_initials, toolbar_status, ui_zoom,
+        COVER_CARD_W, COVER_GAP, applied_ui_zoom, cover_columns, cover_initials, flash_opacity,
+        is_campaign_confirm, is_flash_status, nudge_user_zoom, toolbar_status, ui_zoom,
+        visible_status,
     };
 
     #[test]
@@ -856,6 +1071,29 @@ mod tests {
         assert_eq!(toolbar_status("Playing abbey-wind.mp3."), "");
         assert_eq!(toolbar_status("Stopped."), "");
         assert_eq!(toolbar_status("Stopped playing."), "");
+        assert_eq!(toolbar_status("join-table.png is deleted."), "");
+        assert!(is_flash_status("join-table.png is deleted."));
+        let confirm = "Start a new campaign? Your existing campaign stays saved.";
+        assert!(is_campaign_confirm(confirm));
+        assert!(is_flash_status(confirm));
+        assert_eq!(toolbar_status(confirm), "");
+        assert_eq!(visible_status(crate::model::Surface::Play, confirm), "");
+        assert_eq!(visible_status(crate::model::Surface::Custom, confirm), "");
+        assert_eq!(visible_status(crate::model::Surface::Rules, confirm), "");
+        assert_eq!(
+            visible_status(crate::model::Surface::Home, "join-table.png is deleted."),
+            ""
+        );
+        assert_eq!(
+            visible_status(crate::model::Surface::Assets, "join-table.png is deleted."),
+            ""
+        );
+        assert!(is_flash_status("Added Card struggle."));
+        assert_eq!(
+            visible_status(crate::model::Surface::Assets, "Added Card struggle."),
+            ""
+        );
+        assert!((flash_opacity(std::time::Instant::now()) - 0.0).abs() < 0.05);
         assert_eq!(
             toolbar_status(
                 "Ember Hollow: 4 places. Starting place is The Square. Names and doors line up."
@@ -869,7 +1107,10 @@ mod tests {
         assert_eq!(cover_columns(COVER_CARD_W), 1);
         assert_eq!(cover_columns(COVER_CARD_W * 2.0 + COVER_GAP), 2);
         assert_eq!(cover_columns(COVER_CARD_W * 3.0 + COVER_GAP * 2.0), 3);
-        assert_eq!(cover_columns(1_200.0), 4);
+        assert_eq!(
+            cover_columns(1_200.0),
+            ((1_200.0 + COVER_GAP) / (COVER_CARD_W + COVER_GAP)).floor() as usize
+        );
     }
 
     #[test]
@@ -890,5 +1131,15 @@ mod tests {
         let zoom = ui_zoom(1.0, 1.0, (1600.0, 1000.0));
         assert!((zoom - 1600.0 / 1080.0).abs() < 0.001);
         assert_eq!(ui_zoom(zoom, 1.0 * zoom, (1600.0 / zoom, 1000.0 / zoom)), zoom);
+    }
+
+    #[test]
+    fn user_zoom_multiplies_the_display_fit() {
+        assert_eq!(applied_ui_zoom(2.0, 1.1), 2.2);
+        assert_eq!(applied_ui_zoom(1.0, 1.0), 1.0);
+        assert!((nudge_user_zoom(1.0, 1) - 1.1).abs() < 0.001);
+        assert!((nudge_user_zoom(1.1, -1) - 1.0).abs() < 0.001);
+        assert_eq!(nudge_user_zoom(0.5, -1), 0.5);
+        assert_eq!(nudge_user_zoom(3.0, 1), 3.0);
     }
 }

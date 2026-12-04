@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use rune::{El, TextEdit, col, row};
-use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, TextInput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -51,9 +51,9 @@ pub struct Account {
     pub home: ModelHome,
     #[serde(default = "default_ollama")]
     pub ollama_url: String,
-    #[serde(default)]
+    #[serde(default = "default_narrator")]
     pub narrator: String,
-    #[serde(default)]
+    #[serde(default = "default_decider")]
     pub decider: String,
     #[serde(default)]
     pub api_url: String,
@@ -69,8 +69,8 @@ impl Default for Account {
             name: String::new(),
             home: ModelHome::Local,
             ollama_url: default_ollama(),
-            narrator: String::new(),
-            decider: String::new(),
+            narrator: default_narrator(),
+            decider: default_decider(),
             api_url: String::new(),
             api_model: String::new(),
             api_key: String::new(),
@@ -80,6 +80,14 @@ impl Default for Account {
 
 fn default_ollama() -> String {
     "http://localhost:11434".into()
+}
+
+fn default_narrator() -> String {
+    "qwen3:8b".into()
+}
+
+fn default_decider() -> String {
+    "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M".into()
 }
 
 impl Account {
@@ -195,36 +203,33 @@ fn http_get(url: &str) -> Result<String, String> {
     let request = format!("GET {path} HTTP/1.0\r\nHost: {hostport}\r\nConnection: close\r\n\r\n");
     stream
         .write_all(request.as_bytes())
-        .map_err(|_| "Ollama did not answer on this machine.".to_string())?;
+        .map_err(|_| "Ollama did not answer.".to_string())?;
     let mut buf = String::new();
     stream
         .read_to_string(&mut buf)
-        .map_err(|_| "Ollama did not answer on this machine.".to_string())?;
+        .map_err(|_| "Ollama did not answer.".to_string())?;
     let (head, body) = buf
         .split_once("\r\n\r\n")
         .or_else(|| buf.split_once("\n\n"))
         .ok_or("Ollama answered, and the list was not readable.")?;
     let status = head.lines().next().unwrap_or("");
     if !status.contains(" 200 ") {
-        return Err("Ollama did not answer on this machine.".into());
+        return Err("Ollama did not answer.".into());
     }
     Ok(body.to_string())
 }
 
 pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
+    let home = match s.account.home {
+        ModelHome::Local => 0,
+        ModelHome::Api => 1,
+        ModelHome::Offline => 2,
+    };
     let identity = col()
         .w_full()
         .min_w(0.0)
         .gap(10.0)
-        .padding(12.0)
-        .radius(4.0)
-        .fill(shell::color("#211e1b"))
-        .border(1.0, shell::cream().alpha(0.12))
-        .child(shell::kicker(k, "Account"))
-        .child(shell::prose(
-            k,
-            "Your name on this machine. The next table uses the GM you set below.",
-        ))
+        .child(shell::kicker(k, "You"))
         .child(named_field(
             k,
             "Name",
@@ -238,48 +243,28 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .w_full()
         .min_w(0.0)
         .gap(10.0)
-        .padding(12.0)
-        .radius(4.0)
-        .fill(shell::color("#211e1b"))
-        .border(1.0, shell::cream().alpha(0.12))
         .child(shell::kicker(k, "The GM"))
         .child(shell::prose(k, &next_table(s)))
         .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .wrap()
-                .child(home_button(
-                    k,
-                    "On this machine",
-                    "model-local",
-                    s.account.home == ModelHome::Local,
-                    ModelHome::Local,
-                ))
-                .child(home_button(
-                    k,
-                    "An API",
-                    "model-api",
-                    s.account.home == ModelHome::Api,
-                    ModelHome::Api,
-                ))
-                .child(home_button(
-                    k,
-                    "No model",
-                    "model-offline",
-                    s.account.home == ModelHome::Offline,
-                    ModelHome::Offline,
-                )),
+            SegmentedControl::new(&["Local", "API", "Offline"], Some(home))
+                .label("GM model")
+                .width(None)
+                .on_pick(|s: &mut Studio, i, _| {
+                    let home = match i {
+                        1 => ModelHome::Api,
+                        2 => ModelHome::Offline,
+                        _ => ModelHome::Local,
+                    };
+                    s.set_model_home(home);
+                })
+                .build(k)
+                .key("model-home"),
         );
 
     gm = match s.account.home {
         ModelHome::Local => gm.children(local_fields(s, k)),
         ModelHome::Api => gm.children(api_fields(s, k)),
-        ModelHome::Offline => gm.child(shell::prose(
-            k,
-            "The table runs with the scripted GM. No model is called.",
-        )),
+        ModelHome::Offline => gm.child(shell::prose(k, "Scripted GM. No model.")),
     };
     if !s.model_note.is_empty() {
         gm = gm.child(shell::kicker(k, &s.model_note));
@@ -298,30 +283,19 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .w_full()
         .min_w(0.0)
         .gap(10.0)
-        .padding(12.0)
-        .radius(4.0)
-        .fill(shell::color("#211e1b"))
-        .border(1.0, shell::cream().alpha(0.12))
         .child(shell::kicker(k, "Voice"))
-        .child(shell::prose(k, &voice_detail()).key("settings-voice"))
-        .child(shell::prose(
-            k,
-            "Settings save automatically on this machine. Scenario files are left as they are.",
-        ));
+        .child(shell::prose(k, &voice_detail()).key("settings-voice"));
 
     let mut body = col()
         .w(560.0)
         .min_w(0.0)
-        .gap(18.0)
+        .gap(22.0)
         .child(identity)
         .child(gm)
         .child(voice);
-    if !s.status.is_empty()
-        && s.surface == crate::model::Surface::Account
-        && !s.status.starts_with("Playing ")
-        && !s.status.starts_with("Stopped")
-    {
-        body = body.child(shell::prose(k, &s.status).key("settings-status"));
+    let status = shell::visible_status(s.surface, &s.status);
+    if !status.is_empty() && s.surface == crate::model::Surface::Account {
+        body = body.child(shell::prose(k, status).key("settings-status"));
     }
 
     (
@@ -360,12 +334,12 @@ fn voice_detail() -> String {
         Ok(result) => {
             let err = String::from_utf8_lossy(&result.stderr).trim().to_string();
             if err.is_empty() {
-                "Could not check Hex transcription on this machine.".into()
+                "Could not check Hex.".into()
             } else {
-                err.lines().last().unwrap_or("Could not check Hex transcription.").to_string()
+                err.lines().last().unwrap_or("Could not check Hex.").to_string()
             }
         }
-        Err(_) => "Could not check Hex transcription on this machine.".into(),
+        Err(_) => "Could not check Hex.".into(),
     }
 }
 
@@ -402,17 +376,14 @@ fn next_table(s: &Studio) -> String {
             } else {
                 launch.model.as_str()
             };
-            format!("The next table asks {model} on this machine.")
+            format!("Next table uses {model} locally.")
         }
     }
 }
 
 fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
     let mut fields = vec![
-        shell::prose(
-            k,
-            "The narrator writes the scene. Name a decider and it picks the engine's actions, then the narrator only speaks. Leave the decider empty and one model does both.",
-        ),
+        shell::prose(k, "Narrator speaks. Optional decider picks actions."),
         named_field(
             k,
             "Ollama address",
@@ -429,11 +400,8 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
             .key("look-models"),
     ];
     if !s.found_models.is_empty() {
-        fields.push(shell::kicker(k, "On this machine"));
-        fields.push(shell::prose(
-            k,
-            "Choose a narrator, and a decider if you want the turn split.",
-        ));
+        fields.push(shell::kicker(k, "Models"));
+        fields.push(shell::prose(k, "Pick a narrator. Decider is optional."));
     }
     for (index, name) in s.found_models.iter().enumerate() {
         let narrator_on = s.account.narrator == *name;
@@ -489,10 +457,7 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
 
 fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
     vec![
-        shell::prose(
-            k,
-            "An OpenAI-compatible API. Enter a key for this session or set DM_OPENAI_KEY before starting Studio. Keys are not saved to settings.",
-        ),
+        shell::prose(k, "API for this session. Key is not saved."),
         named_field(
             k,
             "API address",
@@ -512,24 +477,12 @@ fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
         named_field(
             k,
             "API key",
-            "Stays on this machine",
+            "Session only",
             &s.api_key,
             |s| &mut s.api_key,
             true,
         ),
     ]
-}
-
-fn home_button(k: &Kit, label: &str, key: &str, on: bool, home: ModelHome) -> El {
-    Button::new(label)
-        .variant(if on {
-            ButtonVariant::Submit
-        } else {
-            ButtonVariant::Outline
-        })
-        .on_press(move |s: &mut Studio| s.set_model_home(home))
-        .build(k)
-        .key(key)
 }
 
 fn named_field(
@@ -561,7 +514,7 @@ fn named_field(
 
 impl Studio {
     pub fn show_account(&mut self) {
-        self.surface = crate::model::Surface::Account;
+        self.enter_surface(crate::model::Surface::Account);
     }
 
     pub fn set_model_home(&mut self, home: ModelHome) {
@@ -569,9 +522,9 @@ impl Studio {
         self.account.home = home;
         self.keep_account();
         self.model_note = match home {
-            ModelHome::Local => "The next table asks a model on this machine.".into(),
-            ModelHome::Api => "The next AI table will use the configured API. The service may charge for requests.".into(),
-            ModelHome::Offline => "The next table uses the scripted GM.".into(),
+            ModelHome::Local => "Next table uses a local model.".into(),
+            ModelHome::Api => "Next table uses this API.".into(),
+            ModelHome::Offline => "Next table uses the scripted GM.".into(),
         };
     }
 
@@ -625,7 +578,7 @@ impl Studio {
                 self.model_note = if count == 0 {
                     "Ollama answered, and it has no models.".into()
                 } else {
-                    format!("{count} models on this machine.")
+                    format!("{count} models found.")
                 };
             }
             Err(err) => {
@@ -645,7 +598,7 @@ impl Studio {
             Ok(()) => {
                 self.account_save_error.clear();
                 if self.surface == crate::model::Surface::Account {
-                    self.status = "Saved on this machine.".into();
+                    self.status = "Saved.".into();
                 }
             }
             Err(error) => self.account_save_error = error,
@@ -707,7 +660,10 @@ mod tests {
 
     #[test]
     fn an_empty_narrator_leaves_the_model_to_the_table() {
-        let launch = Account::default().launch();
+        let mut account = Account::default();
+        account.narrator.clear();
+        account.decider.clear();
+        let launch = account.launch();
         assert_eq!(launch.provider, "ollama");
         assert!(launch.model.is_empty());
         let args = crate::table::serve_args("ember_hollow.yaml", 9, "studio", &launch);

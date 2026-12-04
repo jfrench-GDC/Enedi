@@ -1,10 +1,7 @@
-//! Play lists the scenarios you can sit down at.
-//!
-//! Personal scenarios are the files on this machine. Purchased ones were added from the shop
-//! in this window. Nothing is charged. Choosing a card shows its setup; Start opens the desk.
+//! Play lists scenarios you can sit down at.
 
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 
 use crate::model::{Book, Company, Guide, Scenario, Studio};
 use crate::shell;
@@ -32,16 +29,13 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .child(shell::kicker(k, "Personal"));
     if personal.is_empty() {
-        list = list.child(shell::prose(k, "No scenario files on this machine."));
+        list = list.child(shell::prose(k, "No scenarios yet."));
     } else {
         list = list.child(poster_grid(s, k, &personal));
     }
     list = list.child(shell::kicker(k, "Purchased"));
     if purchased.is_empty() {
-        list = list.child(shell::prose(
-            k,
-            "Nothing purchased in this window. Adding one from the shop does not charge you.",
-        ));
+        list = list.child(shell::prose(k, "Nothing from the shop yet."));
     } else {
         list = list.child(poster_grid(s, k, &purchased));
     }
@@ -114,25 +108,18 @@ fn setup(s: &Studio, k: &Kit) -> El {
     } else {
         head = head.child(shell::prose(k, "Choose a scenario."));
     }
-    head = head
-        .child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .padding(12.0)
-                .radius(4.0)
-                .fill(shell::color("#211e1b"))
-                .border(1.0, shell::cream().alpha(0.12))
-                .child(shell::kicker(k, "Table"))
-                .child(start_button(s, k))
-                .child(new_campaign_button(s, k))
-                .child(company_row(s, k))
-                .child(guide_row(s, k)),
-        )
-        .child(join_panel(s, k))
-        .child(status(s, k));
     let detail = detail(s, k, scene);
+    let foot = col()
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(14.0)
+        .child(start_button(s, k).w_full())
+        .child(table_options(s, k))
+        .child(new_campaign_button(s, k).w_full())
+        .child(join_panel(s, k))
+        .child(desk_actions(s, k))
+        .child(status(s, k));
     col()
         .key("play-inspector")
         .w_full()
@@ -141,6 +128,7 @@ fn setup(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .child(head)
         .child(shell::scrolling(detail).grow(1.0).min_h(0.0))
+        .child(foot)
 }
 
 fn detail(s: &Studio, k: &Kit, scene: Option<&Scenario>) -> El {
@@ -149,43 +137,21 @@ fn detail(s: &Studio, k: &Kit, scene: Option<&Scenario>) -> El {
     };
     let book = ruleset(s, &scene.ruleset);
     let mut body = col().w_full().padding(16.0).gap(12.0);
-    if let Some(book) = book {
-        let says = book.says.trim();
-        if !says.is_empty() {
-            body = body.child(shell::prose(k, says));
-        }
-        let rail = book
-            .screens
-            .rail
-            .iter()
-            .map(|tab| tab.label.clone())
-            .collect::<Vec<_>>()
-            .join("  ·  ");
-        if !rail.is_empty() {
-            body = body.child(shell::kicker(k, &format!("This desk  {rail}")));
-        }
-        if book.runs {
-            body = body.child(shell::prose(k, "This ruleset runs on the table."));
-        } else {
-            body = body.child(shell::prose(
-                k,
-                "This ruleset is written here. The engine does not roll it yet.",
-            ));
-        }
+    if !scene.description.trim().is_empty() {
+        body = body
+            .child(shell::kicker(k, "Premise"))
+            .child(shell::prose(k, scene.description.trim()));
     }
     body = body.child(shell::kicker(k, "How it begins"));
     if scene.setup.trim().is_empty() {
-        body = body.child(shell::prose(k, "No setup is written for this scenario."));
+        body = body.child(shell::prose(k, "No setup written."));
     } else {
         body = body.child(shell::prose(k, scene.setup.trim()));
     }
-    if !scene.description.trim().is_empty() {
-        body = body
-            .child(shell::kicker(k, "The premise"))
-            .child(shell::prose(k, scene.description.trim()));
+    if book.is_some_and(|book| !book.runs) {
+        body = body.child(shell::prose(k, "Engine doesn't run this yet."));
     }
-    body.child(desk_actions(s, k))
-        .child(shell::prose(k, "Remote play is not this table."))
+    body
 }
 
 fn start_button(s: &Studio, k: &Kit) -> El {
@@ -199,35 +165,74 @@ fn start_button(s: &Studio, k: &Kit) -> El {
         Some(desk.scenario_id.as_str()) != s.table.scenario.as_deref()
     }) {
         "Switch table"
+    } else if s.desk.is_some() {
+        "Continue"
     } else {
-        "Play or continue"
+        "Play"
     };
     Button::new(label)
         .variant(ButtonVariant::Submit)
         .disabled(scene.is_none() || missing_file)
         .help(if missing_file {
-            "Shop previews in this window have no scenario file to run"
+            "No scenario file"
         } else if scene.is_none() {
             "Choose a scenario first"
         } else {
-            "Start or resume this table"
+            "Start or resume"
         })
         .on_press(|s: &mut Studio| s.play_table())
         .build(k)
         .key("set-table")
 }
 
-fn join_panel(s: &Studio, k: &Kit) -> El {
-    use rune_kit::TextInput;
+fn table_options(s: &Studio, k: &Kit) -> El {
+    let company = match s.table.company {
+        Some(Company::Group) => 1,
+        _ => 0,
+    };
+    let guide = match s.table.guide {
+        Guide::Human => 1,
+        Guide::Ai => 0,
+    };
     col()
         .w_full()
-        .gap(6.0)
+        .gap(10.0)
+        .key("table-options")
+        .child(shell::kicker(k, "Company"))
+        .child(
+            SegmentedControl::new(&["Solo", "Group"], Some(company))
+                .label("Company")
+                .width(None)
+                .on_pick(|s: &mut Studio, i, _| {
+                    s.set_company(if i == 1 {
+                        Company::Group
+                    } else {
+                        Company::Solo
+                    });
+                })
+                .build(k)
+                .key("table-company"),
+        )
+        .child(shell::kicker(k, "Guide"))
+        .child(
+            SegmentedControl::new(&["AI GM", "Human GM"], Some(guide))
+                .label("Guide")
+                .width(None)
+                .on_pick(|s: &mut Studio, i, _| {
+                    s.set_guide(if i == 1 { Guide::Human } else { Guide::Ai });
+                })
+                .build(k)
+                .key("table-guide"),
+        )
+}
+
+fn join_panel(s: &Studio, k: &Kit) -> El {
+    let ready = !s.desk_invite.text.trim().is_empty();
+    col()
+        .w_full()
+        .gap(8.0)
         .key("play-join")
-        .child(shell::kicker(k, "Join a table"))
-        .child(shell::prose(
-            k,
-            "Paste a guest invite from a Studio host on this computer or the same Wi‑Fi.",
-        ))
+        .child(shell::kicker(k, "Join"))
         .child(
             TextInput::new(&s.desk_invite)
                 .label("Guest invite")
@@ -238,65 +243,38 @@ fn join_panel(s: &Studio, k: &Kit) -> El {
         )
         .child(
             Button::new("Join table")
-                .variant(ButtonVariant::Outline)
-                .disabled(s.desk_invite.text.trim().is_empty())
+                .variant(if ready {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .disabled(!ready)
                 .help("Paste a guest invite URL first")
                 .on_press(|s: &mut Studio| s.join_desk())
                 .build(k)
+                .w_full()
                 .key("play-join-table"),
         )
 }
 
 fn new_campaign_button(s: &Studio, k: &Kit) -> El {
     let confirm = s.confirm_new_for.is_some() && s.confirm_new_for == s.table.scenario;
-    Button::new(if confirm { "Confirm new campaign" } else { "New campaign" })
-        .variant(ButtonVariant::Outline)
-        .on_press(|s: &mut Studio| s.new_campaign())
-        .build(k)
-        .key("new-campaign")
-}
-
-fn company_row(s: &Studio, k: &Kit) -> El {
-    row()
-        .w_full()
-        .gap(6.0)
-        .child(choice(
-            k,
-            "Solo",
-            "table-solo",
-            s.table.company == Some(Company::Solo),
-            |s| s.set_company(Company::Solo),
-        ))
-        .child(choice(
-            k,
-            "Group",
-            "table-group",
-            s.table.company == Some(Company::Group),
-            |s| s.set_company(Company::Group),
-        ))
-}
-
-fn guide_row(s: &Studio, k: &Kit) -> El {
-    row()
-        .w_full()
-        .gap(6.0)
-        .child(choice(k, "AI GM", "guide-ai", s.table.guide == Guide::Ai, |s| {
-            s.set_guide(Guide::Ai);
-        }))
-        .child(choice(
-            k,
-            "Human GM",
-            "guide-human",
-            s.table.guide == Guide::Human,
-            |s| s.set_guide(Guide::Human),
-        ))
+    Button::new(if confirm {
+        "Confirm new campaign"
+    } else {
+        "New campaign"
+    })
+    .variant(ButtonVariant::Ghost)
+    .on_press(|s: &mut Studio| s.new_campaign())
+    .build(k)
+    .key("new-campaign")
 }
 
 fn desk_actions(s: &Studio, k: &Kit) -> El {
     let Some(_) = s.desk.as_ref() else {
         return col().key("desk-actions");
     };
-    col()
+    row()
         .key("desk-actions")
         .w_full()
         .gap(8.0)
@@ -305,6 +283,7 @@ fn desk_actions(s: &Studio, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut Studio| s.open_player_desk())
                 .build(k)
+                .grow(1.0)
                 .key("open-player"),
         )
         .child(
@@ -312,24 +291,9 @@ fn desk_actions(s: &Studio, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut Studio| s.open_gm_desk())
                 .build(k)
+                .grow(1.0)
                 .key("open-gm"),
         )
-        .child(shell::prose(
-            k,
-            "The player and GM desks open in this window. This table is private to this computer.",
-        ))
-}
-
-fn choice(k: &Kit, label: &str, key: &str, on: bool, press: impl Fn(&mut Studio) + 'static) -> El {
-    Button::new(label)
-        .variant(if on {
-            ButtonVariant::Submit
-        } else {
-            ButtonVariant::Outline
-        })
-        .on_press(press)
-        .build(k)
-        .key(key)
 }
 
 fn ruleset<'a>(s: &'a Studio, id: &str) -> Option<&'a Book> {
@@ -337,13 +301,14 @@ fn ruleset<'a>(s: &'a Studio, id: &str) -> Option<&'a Book> {
 }
 
 fn status(s: &Studio, k: &Kit) -> El {
-    if s.status.starts_with("Playing ") || s.status.starts_with("Stopped") {
+    let status = shell::visible_status(s.surface, &s.status);
+    if status.is_empty() {
         return col().key("status-line");
     }
-    text(s.status.clone())
+    text(status.to_string())
         .key("status-line")
         .font(k.ty.small)
-        .color(shell::status_color(&s.status))
+        .color(shell::status_color(status))
         .wrap()
         .w_full()
         .min_w(0.0)

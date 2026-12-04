@@ -54,7 +54,7 @@ impl Recording {
             cpal::SampleFormat::F32 => capture!(f32, |v| v),
             cpal::SampleFormat::I16 => capture!(i16, |v| f32::from(v) / 32768.0),
             cpal::SampleFormat::U16 => capture!(u16, |v| (f32::from(v) - 32768.0) / 32768.0),
-            other => return Err(format!("Unsupported microphone format: {other}. Use Import voice instead.")),
+            other => return Err(format!("Unsupported microphone format: {other}.")),
         }.map_err(|error| format!("Could not open the microphone: {error}"))?;
         stream.play().map_err(|error| format!("Could not start recording: {error}"))?;
         Ok(Self { stream, samples, error, rate, limit, started: std::time::Instant::now() })

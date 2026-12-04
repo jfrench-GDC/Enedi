@@ -329,48 +329,8 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(scenario_ruleset(s, k, layer)),
     };
     page = page.child(body);
-    if matches!(
-        s.selection,
-        Selection::Place(_)
-            | Selection::Feature { .. }
-            | Selection::Person(_)
-            | Selection::Item(_)
-            | Selection::Threat(_)
-            | Selection::Sheet(_)
-            | Selection::Fact(_)
-            | Selection::Aim(_)
-    ) {
-        page = page
-            .child(
-                row()
-                    .gap(6.0)
-                    .child(
-                        Button::new("Move up")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(|s: &mut Studio| {
-                                keep_tab(s, |s| s.edit_entity_order(Some(-1)))
-                            })
-                            .build(k)
-                            .key("board-row-up"),
-                    )
-                    .child(
-                        Button::new("Move down")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(|s: &mut Studio| {
-                                keep_tab(s, |s| s.edit_entity_order(Some(1)))
-                            })
-                            .build(k)
-                            .key("board-row-down"),
-                    ),
-            )
-            .child(
-                Button::new("Remove from draft")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut Studio| s.edit_entity_order(None))
-                    .build(k)
-                    .key("board-row-remove"),
-            );
-    }
+    page = page.child(draft_actions(s, k));
+    page = page.child(kit_stamps(s, k));
     if !s.status.is_empty() {
         page = page.child(shell::prose(k, &s.status));
     }
@@ -389,6 +349,95 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .child(tab_rail(k, tabs, tab))
         .child(page.grow(1.0).min_w(0.0))
+}
+
+fn draft_actions(s: &Studio, k: &Kit) -> El {
+    let promote = matches!(
+        s.selection,
+        Selection::Person(_) | Selection::Item(_) | Selection::Threat(_)
+    );
+    let reorder = matches!(
+        s.selection,
+        Selection::Place(_)
+            | Selection::Feature { .. }
+            | Selection::Person(_)
+            | Selection::Item(_)
+            | Selection::Threat(_)
+            | Selection::Sheet(_)
+            | Selection::Fact(_)
+            | Selection::Aim(_)
+    );
+    if !promote && !reorder {
+        return col();
+    }
+    let mut actions = row().gap(6.0).pt(8.0).w_full();
+    if promote {
+        actions = actions.child(shell::icon_action(
+            k,
+            &icons::CHEST,
+            "Add to kit",
+            "kit-promote",
+            |s: &mut Studio| s.promote_selection_to_kit(),
+        ));
+    }
+    if reorder {
+        actions = actions
+            .child(shell::icon_action(
+                k,
+                k.glyph.chevron_up,
+                "Move up",
+                "board-row-up",
+                |s: &mut Studio| keep_tab(s, |s| s.edit_entity_order(Some(-1))),
+            ))
+            .child(shell::icon_action(
+                k,
+                k.glyph.chevron_down,
+                "Move down",
+                "board-row-down",
+                |s: &mut Studio| keep_tab(s, |s| s.edit_entity_order(Some(1))),
+            ))
+            .child(shell::icon_action(
+                k,
+                &icons::TRASH,
+                "Remove from draft",
+                "board-row-remove",
+                |s: &mut Studio| s.edit_entity_order(None),
+            ));
+    }
+    actions
+}
+
+fn kit_stamps(s: &Studio, k: &Kit) -> El {
+    let stamp_kind = match s.section {
+        crate::model::Section::People => "npcs",
+        crate::model::Section::Items | crate::model::Section::Weapons => "items",
+        crate::model::Section::Flow => "enemies",
+        _ => "",
+    };
+    if stamp_kind.is_empty() {
+        return col();
+    }
+    let stamps = s.kit_template_names(stamp_kind);
+    if stamps.is_empty() {
+        return col();
+    }
+    let mut column = col().w_full().gap(6.0).pt(8.0);
+    column = column.child(shell::kicker(k, "From kit"));
+    for (id, name) in stamps.into_iter().take(12) {
+        let kind = stamp_kind.to_string();
+        let template = id.clone();
+        let tip = format!("Stamp {name} into the draft");
+        column = column.child(
+            Button::new(name.as_str())
+                .variant(ButtonVariant::Outline)
+                .icon(shell::plus_mark())
+                .help(tip)
+                .on_press(move |s: &mut Studio| s.stamp_from_kit(&kind, &template))
+                .build(k)
+                .key(format!("kit-stamp-{stamp_kind}-{id}")),
+        );
+    }
+    column
 }
 
 fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -456,18 +505,12 @@ fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                         if scene.ruleset != *id {
                             scene.ruleset.clone_from(id);
                             s.dirty = true;
-                            s.status =
-                                "Ruleset changed in the draft. Save to use it in a new campaign."
-                                    .into();
+                            s.status = "Ruleset changed. Save for new campaigns.".into();
                         }
                     }
                 })
                 .build(k, layer),
         )
-        .child(shell::prose(
-            k,
-            "A new campaign uses the saved ruleset. An existing campaign keeps its rules.",
-        ))
 }
 
 fn scenario_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -488,13 +531,12 @@ fn scenario_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(6.0)
-        .child(shell::kicker(k, "Scenario Art"))
-        .child(shell::prose(k, "A picture from the asset library."))
+        .child(shell::kicker(k, "Cover"))
         .child(
             Select::new("pick-art", &options)
                 .appearance(SelectAppearance::Field)
                 .fill()
-                .label("Scenario Art")
+                .label("Cover")
                 .placeholder("No art")
                 .current(Some(shown.as_str()))
                 .open(open)
@@ -517,7 +559,17 @@ fn scenario_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                         .map(|(_, stored)| stored.clone())
                         .unwrap_or_default();
                     s.audio_menu.clear();
-                    s.set_draft("art", &next);
+                    if next.is_empty() {
+                        s.set_draft("art", "");
+                        return;
+                    }
+                    if let Some((owner, name)) = next.split_once('|') {
+                        if let Some(stored) = s.adopt_scenario_art(owner, name) {
+                            s.set_draft("art", &stored);
+                        }
+                    } else {
+                        s.set_draft("art", &next);
+                    }
                 })
                 .build(k, layer),
         )
@@ -528,7 +580,7 @@ fn library_art(s: &Studio) -> Vec<(String, String)> {
     let mut choices = vec![("No art".to_string(), String::new())];
     let mut labels = vec!["No art".to_string()];
     for file in crate::assets::on_machine(&s.scenarios) {
-        if !file.portrait {
+        if !file.art && !file.portrait {
             continue;
         }
         let stored = format!("{}|{}", file.file, file.name);
@@ -552,12 +604,8 @@ fn library_art(s: &Studio) -> Vec<(String, String)> {
 
 fn art_plate(s: &Studio) -> El {
     let pixels = chosen_art(s).and_then(|(file, name)| {
-        let path = crate::audio::portraits(&file)?.join(name);
-        if path.is_file() {
-            crate::pictures::open(&path)
-        } else {
-            None
-        }
+        let path = crate::audio::picture_path(&file, &name)?;
+        crate::pictures::open(&path)
     });
     let mut plate = el()
         .key("scenario-art-plate")
@@ -596,21 +644,20 @@ fn chosen_art(s: &Studio) -> Option<(String, String)> {
 fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
     let count = bed_len(s, bed);
     let add_bed = bed.to_string();
-    let mut column = col()
-        .w_full()
-        .gap(8.0)
-        .child(shell::kicker(k, "Triggers"))
-        .child(shell::prose(
-            k,
-            "This bed turns on or off when an event happens. Choose fade in, fade out, or instant.",
-        ))
-        .child(
-            Button::new("Add trigger")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Studio| keep_tab(s, |s| s.add_bed_trigger(&add_bed)))
-                .build(k)
-                .key(format!("add-trigger-{bed}")),
-        );
+    let mut column = col().w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(shell::kicker_inline(k, "Triggers").grow(1.0).min_w(0.0))
+            .child(shell::icon_action(
+                k,
+                shell::plus_mark(),
+                "Add trigger",
+                format!("add-trigger-{bed}"),
+                move |s: &mut Studio| keep_tab(s, |s| s.add_bed_trigger(&add_bed)),
+            )),
+    );
     for index in 0..count {
         let prefix = if bed == "ambience" {
             format!("ambience.trigger.{index}")
@@ -642,13 +689,15 @@ fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
                     ],
                 ))
                 .child(
-                    Button::new("Remove trigger")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut Studio| {
+                    row().w_full().justify_end().child(shell::icon_action_ghost(
+                        k,
+                        &icons::TRASH,
+                        "Remove trigger",
+                        format!("remove-trigger-{bed}-{index}"),
+                        move |s: &mut Studio| {
                             keep_tab(s, |s| s.remove_bed_trigger(&remove_bed, index))
-                        })
-                        .build(k)
-                        .key(format!("remove-trigger-{bed}-{index}")),
+                        },
+                    )),
                 ),
         );
     }
@@ -756,13 +805,19 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut column = col()
         .w_full()
         .gap(8.0)
-        .child(shell::kicker(k, "Ambience layers"))
         .child(
-            Button::new("Add layer")
-                .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| keep_tab(s, |s| s.add_layer()))
-                .build(k)
-                .key("add-layer"),
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(shell::kicker_inline(k, "Ambience layers").grow(1.0).min_w(0.0))
+                .child(shell::icon_action(
+                    k,
+                    shell::plus_mark(),
+                    "Add layer",
+                    "add-layer",
+                    |s: &mut Studio| keep_tab(s, |s| s.add_layer()),
+                )),
         );
     for index in 0..count {
         column = column.child(
@@ -780,11 +835,13 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 ))
                 .child(bed_triggers(s, k, layer, &format!("layer.{index}")))
                 .child(
-                    Button::new("Remove layer")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut Studio| keep_tab(s, |s| s.remove_layer(index)))
-                        .build(k)
-                        .key(format!("remove-layer-{index}")),
+                    row().w_full().justify_end().child(shell::icon_action_ghost(
+                        k,
+                        &icons::TRASH,
+                        "Remove layer",
+                        format!("remove-layer-{index}"),
+                        move |s: &mut Studio| keep_tab(s, |s| s.remove_layer(index)),
+                    )),
                 ),
         );
     }
@@ -803,18 +860,21 @@ fn clock(s: &Studio, k: &Kit) -> El {
     let mut column = col()
         .w_full()
         .gap(8.0)
-        .child(shell::kicker(k, "Place clock"))
-        .child(shell::prose(
-            k,
-            "Fires after counted player rounds here. Do: note, cast_off, close_in, draw.",
-        ))
         .child(
-            Button::new("Add beat")
-                .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| keep_tab(s, |s| s.add_clock()))
-                .build(k)
-                .key("add-clock"),
-        );
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(shell::kicker_inline(k, "Place clock").grow(1.0).min_w(0.0))
+                .child(shell::icon_action(
+                    k,
+                    shell::plus_mark(),
+                    "Add beat",
+                    "add-clock",
+                    |s: &mut Studio| keep_tab(s, |s| s.add_clock()),
+                )),
+        )
+        .child(shell::prose(k, "After N rounds here."));
     for index in 0..count {
         column = column.child(
             col()
@@ -846,11 +906,13 @@ fn clock(s: &Studio, k: &Kit) -> El {
                 ))
                 .child(area_owned(k, s, "Text", format!("clock.{index}.text")))
                 .child(
-                    Button::new("Remove beat")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut Studio| keep_tab(s, |s| s.remove_clock(index)))
-                        .build(k)
-                        .key(format!("remove-clock-{index}")),
+                    row().w_full().justify_end().child(shell::icon_action_ghost(
+                        k,
+                        &icons::TRASH,
+                        "Remove beat",
+                        format!("remove-clock-{index}"),
+                        move |s: &mut Studio| keep_tab(s, |s| s.remove_clock(index)),
+                    )),
                 ),
         );
     }
@@ -950,31 +1012,64 @@ fn audio_field(
         .get(file_key)
         .map(|edit| edit.text.clone())
         .unwrap_or_default();
-    let mut options = vec!["Silence".to_string()];
+    let open_file = s
+        .open_scenario()
+        .map(|scene| scene.file.clone())
+        .unwrap_or_default();
+    let mut picks: Vec<(String, String)> = vec![("".into(), "Silence".into())];
+    let mut seen_names = std::collections::HashSet::new();
     for name in s.audio_names() {
-        if name != "Silence" {
-            options.push(name);
+        if name == "Silence" || !seen_names.insert(name.clone()) {
+            continue;
         }
+        picks.push((format!("{open_file}|{name}"), name));
     }
-    if !current.is_empty() && !options.iter().any(|name| name == &current) {
-        options.push(current.clone());
+    for file in crate::assets::on_machine(&s.scenarios) {
+        if !crate::assets::is_sound(&file) || file.file == open_file {
+            continue;
+        }
+        if file.file != crate::assets::LIBRARY {
+            continue;
+        }
+        if !seen_names.insert(file.name.clone()) {
+            continue;
+        }
+        picks.push((
+            format!("{}|{}", file.file, file.name),
+            format!("{} · Library", file.name),
+        ));
+    }
+    if !current.is_empty()
+        && !picks
+            .iter()
+            .any(|(token, _)| token.ends_with(&format!("|{current}")) || token == &current)
+    {
+        picks.push((current.clone(), format!("{current} (authored)")));
     }
     let shown = if current.is_empty() {
         "Silence".to_string()
     } else {
-        current.clone()
+        picks
+            .iter()
+            .find(|(token, _)| {
+                token == &current || token.ends_with(&format!("|{current}"))
+            })
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| current.clone())
     };
     let menu = format!("pick-{file_key}");
     let open = s.audio_menu == menu;
     let choose_key = file_key.to_string();
     let toggle_key = menu.clone();
     let close_key = menu.clone();
+    let pick_map = picks.clone();
+    let labels: Vec<String> = picks.iter().map(|(_, label)| label.clone()).collect();
     let mut column = col()
         .w_full()
         .gap(6.0)
         .child(shell::kicker(k, label))
         .child(
-            Select::new(&menu, &options)
+            Select::new(&menu, &labels)
                 .appearance(SelectAppearance::Field)
                 .fill()
                 .label(label)
@@ -994,9 +1089,21 @@ fn audio_field(
                     }
                 })
                 .on_choose(move |s: &mut Studio, value: &str, _| {
-                    let next = if value == "Silence" { "" } else { value };
                     s.audio_menu.clear();
-                    s.set_draft(&choose_key, next);
+                    if value == "Silence" {
+                        s.set_draft(&choose_key, "");
+                        return;
+                    }
+                    let Some((token, _)) = pick_map.iter().find(|(_, label)| label == value) else {
+                        return;
+                    };
+                    if let Some((owner, name)) = token.split_once('|') {
+                        if let Some(local) = s.adopt_into_open(owner, name, "audio") {
+                            s.set_draft(&choose_key, &local);
+                        }
+                    } else {
+                        s.set_draft(&choose_key, token);
+                    }
                 })
                 .build(k, layer),
         )
@@ -1223,18 +1330,14 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
         .collect::<Vec<_>>();
     if !inbound.is_empty() {
         column = column
-            .child(shell::kicker(k, "Ways in"))
-            .child(shell::prose(
-                k,
-                "Other places already walk here. Add a return door if this place should walk back.",
-            ));
+            .child(shell::kicker(k, "Ways in"));
         for other in inbound {
             let name = reference(&other.id, &other.name).1;
             let already = place.exits.iter().any(|exit| exit == &other.id);
             let from_id = from.to_string();
             let back = other.id.clone();
             column = column.child(if already {
-                shell::prose(k, &format!("From {name} (return already linked)"))
+                shell::prose(k, &format!("From {name} (linked)"))
             } else {
                 Button::new(format!("Add return from {name}"))
                     .variant(ButtonVariant::Outline)
@@ -1365,16 +1468,58 @@ fn door_force_toggle(k: &Kit, s: &Studio, place: &crate::model::Place, exit: &st
 }
 
 fn portrait_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>) -> El {
+    let open = s
+        .open_scenario()
+        .map(|scene| scene.file.clone())
+        .unwrap_or_default();
     let mut options = vec![pair("", "No portrait")];
     for file in crate::assets::on_machine(&s.scenarios) {
-        if file.portrait {
-            options.push((
-                file.name.clone(),
-                format!("{} · {}", file.name, file.scenario),
-            ));
+        if !file.portrait {
+            continue;
         }
+        let token = format!("{}|{}", file.file, file.name);
+        let label = if file.file == open {
+            file.name.clone()
+        } else {
+            format!("{} · {}", file.name, file.scenario)
+        };
+        options.push((token, label));
     }
-    draft_select(k, s, layer, "Portrait", "portrait", options)
+    let current = s
+        .drafts
+        .get("portrait")
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default();
+    // Authored bare names map to the open scenario's file for display.
+    let current_token = if current.is_empty() || current.contains('|') {
+        current
+    } else if !open.is_empty() {
+        format!("{open}|{current}")
+    } else {
+        current
+    };
+    select(
+        k,
+        s,
+        layer,
+        "Portrait",
+        "portrait",
+        &current_token,
+        options,
+        move |s, value| {
+            if value.is_empty() {
+                s.set_draft("portrait", "");
+                return;
+            }
+            let Some((owner, name)) = value.split_once('|') else {
+                s.set_draft("portrait", value);
+                return;
+            };
+            if let Some(local) = s.adopt_into_open(owner, name, "portraits") {
+                s.set_draft("portrait", &local);
+            }
+        },
+    )
 }
 
 fn place_choice(k: &Kit, s: &Studio, layer: &mut Vec<El>, label: &str, key: &'static str) -> El {

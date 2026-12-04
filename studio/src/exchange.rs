@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
 use crate::assets::{self, Filed};
 use crate::model::{AssetKind, ShopSection, Studio};
@@ -18,41 +18,37 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
 }
 
 fn main(s: &Studio, k: &Kit) -> El {
-    let mut filters = row().w_full().gap(6.0);
-    for (label, section, key) in [
-        ("Scenarios", ShopSection::Scenarios, "shop-scenarios"),
-        ("Rule Sets", ShopSection::Rules, "shop-rules"),
-        ("Assets", ShopSection::Assets, "shop-assets"),
-    ] {
-        let on = s.shop == section;
-        filters = filters.child(
-            Button::new(label)
-                .variant(if on {
-                    ButtonVariant::Submit
-                } else {
-                    ButtonVariant::Outline
-                })
-                .on_press(move |studio: &mut Studio| studio.show_shop(section))
-                .build(k)
-                .key(key),
-        );
-    }
-
+    let section = match s.shop {
+        ShopSection::Scenarios => 0,
+        ShopSection::Rules => 1,
+        ShopSection::Assets => 2,
+    };
     let mut page = col()
         .key("exchange")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .padding(24.0)
+        .pt(8.0)
+        .pb(24.0)
         .pl(shell::PAGE_INSET)
-        .gap(14.0)
+        .pr(16.0)
+        .gap(12.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(shell::stack_title(k, "Shop preview"))
-        .child(shell::prose(
-            k,
-            "Sample content and local listings only. There is no checkout or publishing.",
-        ))
-        .child(filters);
+        .child(
+            SegmentedControl::new(&["Scenarios", "Rule Sets", "Assets"], Some(section))
+                .label("Shop section")
+                .fit()
+                .on_pick(|studio: &mut Studio, i, _| {
+                    let section = match i {
+                        1 => ShopSection::Rules,
+                        2 => ShopSection::Assets,
+                        _ => ShopSection::Scenarios,
+                    };
+                    studio.show_shop(section);
+                })
+                .build(k)
+                .key("shop-section"),
+        );
 
     page = match s.shop {
         ShopSection::Scenarios => page.child(shell::cover_rows(s, scenario_cards(s, k))),
@@ -128,11 +124,8 @@ fn assets_body(s: &Studio, k: &Kit) -> El {
     } else {
         let cards = image_cards(s, k);
         if cards.is_empty() {
-            shell::prose(
-                k,
-                "No local files match this filter yet. Import into the asset library first.",
-            )
-            .key("shop-assets-empty")
+            shell::prose(k, "Nothing here. Import in Assets.")
+                .key("shop-assets-empty")
         } else {
             shell::cover_rows(s, cards)
         }
@@ -142,11 +135,7 @@ fn assets_body(s: &Studio, k: &Kit) -> El {
 fn audio_packs_body(s: &Studio, k: &Kit) -> El {
     let packs = audio_packs(s);
     if packs.is_empty() {
-        return shell::prose(
-            k,
-            "No local audio packs match this filter yet. Import into the asset library first.",
-        )
-        .key("shop-assets-empty");
+        return shell::prose(k, "Nothing here. Import in Assets.").key("shop-assets-empty");
     }
 
     if let Some(key) = open_pack_key(s) {
@@ -171,14 +160,7 @@ fn audio_packs_body(s: &Studio, k: &Kit) -> El {
                 .key(format!("shop-pack-{}", pack.key)),
         );
     }
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(shell::prose(
-            k,
-            "Audio Packs group the clips from a scenario or the library. Open a pack to preview each sound in the Audio Asset format.",
-        ))
-        .child(shell::cover_rows(s, covers))
+    shell::cover_rows(s, covers)
 }
 
 fn pack_contents(s: &Studio, k: &Kit, pack: &AudioPack) -> El {
@@ -211,15 +193,6 @@ fn pack_contents(s: &Studio, k: &Kit, pack: &AudioPack) -> El {
                 .gap(10.0)
                 .items_center()
                 .child(
-                    Button::new("All packs")
-                        .variant(ButtonVariant::Outline)
-                        .on_press(|studio: &mut Studio| {
-                            studio.shop_pick = None;
-                        })
-                        .build(k)
-                        .key("shop-packs-back"),
-                )
-                .child(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
@@ -233,6 +206,15 @@ fn pack_contents(s: &Studio, k: &Kit, pack: &AudioPack) -> El {
                                 format!("Audio Pack · {} sounds", pack.sounds.len())
                             },
                         )),
+                )
+                .child(
+                    Button::new("Back")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|studio: &mut Studio| {
+                            studio.shop_pick = None;
+                        })
+                        .build(k)
+                        .key("shop-packs-back"),
                 )
                 .child(
                     Button::new("Select pack")
@@ -308,7 +290,11 @@ fn image_cards(s: &Studio, k: &Kit) -> Vec<El> {
         } else {
             "docs"
         };
-        let path = crate::audio::beside_kind(&file.file, folder).map(|dir| dir.join(&file.name));
+        let path = if file.art || file.portrait {
+            crate::audio::picture_path(&file.file, &file.name)
+        } else {
+            crate::audio::beside_kind(&file.file, folder).map(|dir| dir.join(&file.name))
+        };
         let pixels = path.as_ref().and_then(|path| crate::pictures::open(path));
         let open = pick.clone();
         if file.doc {
@@ -337,33 +323,29 @@ fn image_cards(s: &Studio, k: &Kit) -> Vec<El> {
 }
 
 fn asset_filters(s: &Studio, k: &Kit) -> El {
-    let mut filters = row().w_full().gap(6.0).wrap().min_w(0.0);
-    for (label, kind, key) in [
-        ("Packs", AssetKind::Shelf, "shop-packs"),
-        ("SFX", AssetKind::Sfx, "shop-sfx"),
-        ("Music", AssetKind::Music, "shop-music"),
-        ("Amb", AssetKind::Amb, "shop-amb"),
-        ("Art", AssetKind::Art, "shop-art"),
-        ("Portraits", AssetKind::Portraits, "shop-portraits"),
-        ("Locations", AssetKind::Locations, "shop-locations"),
-    ] {
-        let on = s.shop_asset == kind;
-        filters = filters.child(
-            Button::new(label)
-                .variant(if on {
-                    ButtonVariant::Submit
-                } else {
-                    ButtonVariant::Outline
-                })
-                .on_press(move |studio: &mut Studio| {
-                    studio.shop_asset = kind;
-                    studio.shop_pick = None;
-                })
-                .build(k)
-                .key(key),
-        );
-    }
-    filters
+    let kinds = [
+        ("Packs", AssetKind::Shelf),
+        ("SFX", AssetKind::Sfx),
+        ("Music", AssetKind::Music),
+        ("Amb", AssetKind::Amb),
+        ("Art", AssetKind::Art),
+        ("Portraits", AssetKind::Portraits),
+        ("Locations", AssetKind::Locations),
+    ];
+    let selected = kinds
+        .iter()
+        .position(|(_, kind)| *kind == s.shop_asset);
+    let labels: Vec<&str> = kinds.iter().map(|(label, _)| *label).collect();
+    let pick_kinds: Vec<AssetKind> = kinds.iter().map(|(_, kind)| *kind).collect();
+    SegmentedControl::new(&labels, selected)
+        .label("Asset kind")
+        .fit()
+        .on_pick(move |studio: &mut Studio, i, _| {
+            studio.shop_asset = pick_kinds.get(i).copied().unwrap_or(AssetKind::Shelf);
+            studio.shop_pick = None;
+        })
+        .build(k)
+        .key("shop-asset-kind")
 }
 
 fn offer(
@@ -399,7 +381,7 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                     .child(shell::prose(
                         k,
                         &format!(
-                            "{} in this pack{}. Shop preview only — use the asset library to attach or edit.",
+                            "{}{}. Edit in Assets.",
                             if pack.sounds.len() == 1 {
                                 "1 sound".into()
                             } else {
@@ -434,13 +416,8 @@ fn inspector(s: &Studio, k: &Kit) -> El {
             let (scenario, name) = rest.split_once(':').unwrap_or(("", rest));
             column = column
                 .child(shell::stack_title(k, name))
-                .child(shell::kicker(k, "Local preview"))
-                .child(shell::prose(
-                    k,
-                    &format!(
-                        "From {scenario}. Shop preview only — use the asset library to attach or edit."
-                    ),
-                ));
+                .child(shell::kicker(k, "Preview"))
+                .child(shell::prose(k, &format!("From {scenario}. Edit in Assets.")));
         }
         "vestry-lamp" => {
             let owned = s.scenarios.iter().any(|scene| scene.id == "vestry-lamp");
@@ -451,18 +428,11 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                     k,
                     "A sealed letter lies in the vestry, known to one person.",
                 ))
-                .child(shell::prose(
-                    k,
-                    "The vestry is a quiet room off the nave. The keeper knows who the letter names.",
-                ))
-                .child(shell::prose(
-                    k,
-                    "Shop preview only in this window — it cannot launch a table until it has a scenario file.",
-                ))
+                .child(shell::prose(k, "Preview only — no file to run."))
                 .child(purchase(
                     k,
                     owned,
-                    "In your library",
+                    "In library",
                     "Add preview",
                     "add-vestry-lamp",
                     |studio| {
@@ -531,12 +501,13 @@ fn inspector(s: &Studio, k: &Kit) -> El {
             }
         }
     }
-    if !s.status.is_empty() {
+    let status = shell::visible_status(s.surface, &s.status);
+    if !status.is_empty() {
         column = column.child(
-            text(s.status.clone())
+            text(status.to_string())
                 .key("status-line")
                 .font(k.ty.small)
-                .color(shell::status_color(&s.status))
+                .color(shell::status_color(status))
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -575,9 +546,9 @@ fn purchase(
         })
         .disabled(owned)
         .help(if owned {
-            "Already added in this window"
+            "Already added"
         } else {
-            "Adds a local preview. Nothing is charged."
+            "Add a local preview"
         })
         .on_press(on_press)
         .build(k)

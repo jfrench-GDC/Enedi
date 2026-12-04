@@ -29,10 +29,11 @@ mod recording;
 mod wave;
 
 use model::Studio;
-use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Tx};
+use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Keybind, Tx};
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
-    let zoom = shell::ui_zoom(s.ui_zoom.get(), cx.env().scale, cx.window_size());
+    let auto = shell::ui_zoom(s.ui_zoom.get(), cx.env().scale, cx.window_size());
+    let zoom = shell::applied_ui_zoom(auto, s.ui_zoom_user);
     s.ui_zoom.set(zoom);
     // Prefer the measured shelf; otherwise seed from the window so the first
     // paint does not lock to a single column while the inspector is open.
@@ -51,6 +52,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     cx.zoom(zoom);
     let k = shell::theme();
+    cx.help_look(shell::help_look(&k));
     let mut layer = Vec::new();
     let (sidebar, main, inspector) = match s.surface {
         model::Surface::Home => home::panes(s, &k),
@@ -58,13 +60,16 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Exchange => exchange::panes(s, &k),
         model::Surface::Library => library::panes(s, &k),
         model::Surface::Board => board::panes(s, &k, &mut layer),
-        model::Surface::Rules => rules::panes(s, &k),
+        model::Surface::Rules => rules::panes(s, &k, &mut layer),
         model::Surface::News => pages::news(s, &k),
         model::Surface::Custom => pages::custom(s, &k),
         model::Surface::Assets => pages::assets(s, &k),
         model::Surface::Account => account::page(s, &k),
         model::Surface::Desk => desk::panes(s, &k),
     };
+    if let Some(pill) = shell::flash_pill(s, &k, cx.window_size().0) {
+        layer.push(pill);
+    }
     rune::el()
         .w_full()
         .h_full()
@@ -84,7 +89,41 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         })
 }
 
-fn on_key(s: &mut Studio, ev: &KeyEvent, _: &mut Tx) -> bool {
+fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Standard interface zoom: ⌘=/⌘+ larger, ⌘− smaller, ⌘0 reset (Ctrl on Windows/Linux).
+    use std::sync::LazyLock;
+    static ZOOM_IN: LazyLock<Keybind> = LazyLock::new(|| Keybind::new("mod+=, mod++"));
+    static ZOOM_OUT: LazyLock<Keybind> = LazyLock::new(|| Keybind::new("mod+-"));
+    static ZOOM_RESET: LazyLock<Keybind> = LazyLock::new(|| Keybind::new("mod+0"));
+    static DICTATE: LazyLock<Keybind> = LazyLock::new(|| Keybind::new("shift+mod+d"));
+    if ZOOM_IN.matches_tx(ev, tx) {
+        s.nudge_ui_zoom(1);
+        return true;
+    }
+    if ZOOM_OUT.matches_tx(ev, tx) {
+        s.nudge_ui_zoom(-1);
+        return true;
+    }
+    if ZOOM_RESET.matches_tx(ev, tx) {
+        s.reset_ui_zoom();
+        return true;
+    }
+    if DICTATE.matches_tx(ev, tx)
+        && s.surface == model::Surface::Desk
+        && !s.editor_open
+        && s.desk.is_some()
+        && s.desk_transcription.is_none()
+    {
+        s.toggle_recording();
+        return true;
+    }
+    if matches!(&ev.key, rune::Key::Escape)
+        && s.surface == model::Surface::Desk
+        && s.desk_recording.is_some()
+    {
+        s.cancel_recording();
+        return true;
+    }
     if rune_kit::shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
         return true;
@@ -122,6 +161,14 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
+    let flashed = s.promote_flash_status();
+    let flash_alive = s.tick_flash();
+    if flash_alive {
+        tx.wake_after(std::time::Duration::from_millis(32));
+    }
+    if s.tick_scene_bed_fades() {
+        tx.wake_after(std::time::Duration::from_millis(32));
+    }
     s.follow_preview();
     let playing = s.is_previewing();
     if playing {
@@ -146,10 +193,18 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         if (s.table_state.is_none() || due) && s.refresh_desk() {
             s.desk_at = Some(std::time::Instant::now());
         }
-        if s.dice_until
+        s.ensure_theater_tumble();
+        if s.tick_dice_sfx() {
+            tx.wake_after(std::time::Duration::from_millis(16));
+            desk = true;
+        }
+        let dice_spinning = s
+            .dice_until
             .is_some_and(|until| std::time::Instant::now() < until)
-        {
-            tx.wake_after(std::time::Duration::from_millis(32));
+            || s.theater_dice_until
+                .is_some_and(|until| std::time::Instant::now() < until);
+        if dice_spinning {
+            tx.wake_after(std::time::Duration::from_millis(16));
             desk = true;
         } else if crate::table::busy() || s.table_state.is_none() {
             tx.wake_after(std::time::Duration::from_millis(200));
@@ -166,7 +221,14 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     if s.desk_transcription.is_some() || s.desk_recording.is_some() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
-    playing || desk || models || voice || recording || crate::wave::take_fresh()
+    playing
+        || desk
+        || models
+        || voice
+        || recording
+        || flashed
+        || flash_alive
+        || crate::wave::take_fresh()
 }
 
 fn main() {
@@ -185,6 +247,8 @@ fn main() {
             ("book", |s: &mut Studio| s.open_rules_book("ember-lite")),
             ("exchange", |s: &mut Studio| s.show_exchange()),
         ],
+        // Pack unread ? and rail mark-q — same blackletter as the HTML desk.
+        fonts: &[include_bytes!("../assets/fonts/UnifrakturMaguntia-Book.ttf")],
         on_key: Some(on_key),
         setup: Some(|_s, wake| {
             crate::wave::set_waker(wake.clone());
@@ -231,9 +295,39 @@ mod tests {
     }
 
     #[test]
+    fn command_zoom_keys_resize_the_interface() {
+        use rune::{Key, Mods};
+        let mut rt = studio();
+        rt.on_key = Some(on_key);
+        let press = |rt: &mut Runtime<Studio>, key: Key, shift: bool| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods {
+                    cmd: true,
+                    shift,
+                    ..Mods::default()
+                },
+            });
+            rt.frame(0.0);
+        };
+        assert_eq!(rt.state.ui_zoom_user, 1.0);
+        press(&mut rt, Key::Command('='), false);
+        assert!((rt.state.ui_zoom_user - 1.1).abs() < 0.001);
+        press(&mut rt, Key::Command('+'), true);
+        assert!((rt.state.ui_zoom_user - 1.21).abs() < 0.001);
+        press(&mut rt, Key::Command('-'), false);
+        assert!((rt.state.ui_zoom_user - 1.1).abs() < 0.001);
+        press(&mut rt, Key::Command('0'), false);
+        assert_eq!(rt.state.ui_zoom_user, 1.0);
+    }
+
+    #[test]
     fn the_library_opens_the_board_on_the_starting_place() {
         let mut rt = studio();
-        click(&mut rt, "continue-board");
+        rt.state.hold.scenarios.clear();
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-custom");
+        click(&mut rt, "custom-ember-hollow");
         assert_eq!(rt.state.surface, model::Surface::Board);
         assert!(
             rt.find("place-the-square").is_some(),
@@ -249,7 +343,10 @@ mod tests {
     #[test]
     fn check_names_the_starting_place_and_save_does_not_write() {
         let mut rt = studio();
-        click(&mut rt, "continue-board");
+        rt.state.hold.scenarios.clear();
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-custom");
+        click(&mut rt, "custom-ember-hollow");
         click(&mut rt, "check");
         assert!(
             rt.state.status.contains("Starting place is The Square"),
@@ -285,11 +382,14 @@ mod tests {
         rt.invalidate();
         rt.frame(0.2);
         assert!(rt.find("scenario-ember-hollow").is_none());
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-custom");
         rt.state.archived_view = true;
         rt.invalidate();
         rt.frame(0.4);
-        assert!(rt.find("archive-library-ember-hollow").is_some());
-        assert!(rt.find("delete-library-ember-hollow").is_some());
+        assert!(rt.find("custom-ember-hollow").is_some());
+        assert!(rt.find("archive-scenario-ember-hollow").is_some());
+        assert!(rt.find("delete-scenario-ember-hollow").is_some());
     }
 
     #[test]
@@ -334,16 +434,13 @@ mod tests {
         assert_eq!(rt.state.surface, model::Surface::Play);
         assert_eq!(rt.state.table.company, Some(model::Company::Solo));
         assert_eq!(rt.state.table.guide, model::Guide::Ai);
-        click(&mut rt, "guide-human");
+        // Solo refuses a Human GM — the control is visible, the pick is ignored.
+        click(&mut rt, "table-guide/segment1");
         assert_eq!(rt.state.table.guide, model::Guide::Ai);
         assert!(rt.state.status.contains("AI GM"), "{}", rt.state.status);
         click(&mut rt, "set-table");
         assert!(rt.state.status.contains("Solo"), "{}", rt.state.status);
-        assert!(
-            rt.state.status.contains("Nothing was charged"),
-            "{}",
-            rt.state.status
-        );
+        assert!(rt.state.status.contains("AI GM"), "{}", rt.state.status);
     }
 
     #[test]
@@ -366,15 +463,16 @@ mod tests {
     #[test]
     fn the_exchange_lists_and_adds_without_charging() {
         let mut rt = studio();
+        rt.state.hold.scenarios.clear();
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-custom");
         click(&mut rt, "list-ember-hollow");
         assert!(rt.state.is_listed("scenario:ember-hollow"));
+        assert!(rt.state.status.contains("listed"), "{}", rt.state.status);
         click(&mut rt, "open-exchange");
         assert_eq!(rt.state.surface, model::Surface::Exchange);
-        assert!(
-            rt.state.status.contains("Nothing was charged"),
-            "{}",
-            rt.state.status
-        );
+        // Listing is held on `listed`; opening Exchange clears the status line.
+        assert!(rt.state.is_listed("scenario:ember-hollow"));
         click(&mut rt, "shelf-vestry-lamp");
         click(&mut rt, "add-vestry-lamp");
         assert!(
@@ -383,12 +481,8 @@ mod tests {
                 .iter()
                 .any(|scene| scene.id == "vestry-lamp")
         );
-        assert!(
-            rt.state.status.contains("Nothing was charged"),
-            "{}",
-            rt.state.status
-        );
-        click(&mut rt, "shop-rules");
+        assert!(rt.state.status.contains("Added"), "{}", rt.state.status);
+        click(&mut rt, "shop-section/segment1");
         click(&mut rt, "shelf-card-struggle");
         click(&mut rt, "add-card-struggle");
         assert!(
@@ -403,7 +497,10 @@ mod tests {
     fn choosing_library_art_sets_the_scenario_draft_and_does_not_write() {
         let before = scenario_disk();
         let mut rt = studio();
-        click(&mut rt, "continue-board");
+        rt.state.hold.scenarios.clear();
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-custom");
+        click(&mut rt, "custom-ember-hollow");
         click(&mut rt, "edit-scenario");
         assert!(
             matches!(rt.state.selection, model::Selection::Scenario(_)),
@@ -413,7 +510,17 @@ mod tests {
             .into_iter()
             .find(|file| file.portrait)
             .expect("a library image");
-        let expected = format!("{}|{}", first.file, first.name);
+        let open_file = rt
+            .state
+            .open_scenario()
+            .map(|scene| scene.file.clone())
+            .expect("open scenario");
+        // Foreign/library picks are copied beside the open scenario.
+        let expected = format!("{open_file}|{}", first.name);
+        let adopted = crate::audio::beside_kind(&open_file, "art").map(|dir| dir.join(&first.name));
+        if let Some(path) = adopted.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
         click(&mut rt, "pick-art-trigger");
         assert_eq!(rt.state.audio_menu, "pick-art");
         click(&mut rt, "option1");
@@ -431,12 +538,22 @@ mod tests {
                 .unwrap_or_default(),
             expected
         );
+        assert!(
+            adopted.as_ref().is_some_and(|path| path.is_file()),
+            "cover art is adopted into the open scenario .art shelf"
+        );
         click(&mut rt, "save");
         assert!(
             rt.state.status.starts_with("Not written."),
             "{}",
             rt.state.status
         );
+        if let Some(path) = adopted.as_ref() {
+            let _ = std::fs::remove_file(path);
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
         assert_eq!(scenario_disk(), before);
     }
 
@@ -821,7 +938,7 @@ mod tests {
         assert!(rt.find("create-case").is_some());
         assert!(rt.find("forge-skip").is_some());
         assert!(rt.find("forge-go").is_some());
-        assert!(rt.find("forge-iron-0-0").is_some());
+        assert!(rt.find("forge-chip-iron-0").is_some());
         assert!(rt.find("desk-say").is_none());
     }
 
@@ -919,13 +1036,13 @@ mod tests {
         let mut rt = studio();
         click(&mut rt, "nav-account");
         assert_eq!(rt.state.surface, model::Surface::Account);
-        assert!(rt.find("model-local").is_some());
-        assert!(rt.find("model-api").is_some());
-        click(&mut rt, "model-api");
+        assert!(rt.find("model-home/segment0").is_some());
+        assert!(rt.find("model-home/segment1").is_some());
+        click(&mut rt, "model-home/segment1");
         assert_eq!(rt.state.account.home, crate::account::ModelHome::Api);
-        click(&mut rt, "model-offline");
+        click(&mut rt, "model-home/segment2");
         assert_eq!(rt.state.account.home, crate::account::ModelHome::Offline);
-        click(&mut rt, "model-local");
+        click(&mut rt, "model-home/segment0");
         assert_eq!(rt.state.account.home, crate::account::ModelHome::Local);
         assert!(rt.find("look-models").is_some());
     }

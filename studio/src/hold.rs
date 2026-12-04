@@ -212,7 +212,7 @@ impl Studio {
             return;
         }
         if !remove_scenario(&scenarios_dir(), file) && !self.scenario_archived(file) {
-            self.status = format!("{title} is still on this machine.");
+            self.status = format!("{title} restored.");
             return;
         }
         let id = self
@@ -254,9 +254,10 @@ impl Studio {
             return;
         }
         let dir = crate::audio::beside_kind(scenario_file, folder);
-        let removed = dir
-            .as_ref()
-            .is_some_and(|dir| remove_asset(dir, name));
+        let removed = dir.as_ref().is_some_and(|dir| {
+            remove_asset(dir, name)
+                || (folder == "art" && remove_asset(&dir.join("rulesets"), name))
+        });
         if !removed {
             self.status = format!("{name} is still in the library.");
             return;

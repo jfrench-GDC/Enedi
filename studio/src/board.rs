@@ -229,7 +229,7 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .h_full()
             .min_w(0.0)
             .padding(24.0)
-            .child(shell::prose(k, "Pick a scenario under Scenarios or Custom Scenarios, then open Scenario Editor."));
+            .child(shell::prose(k, "Open a scenario first."));
     };
     let mut head = col()
         .w_full()
@@ -282,24 +282,25 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .center_y()
         .w_full()
         .min_w(0.0)
-        .child(
-            Button::new("−")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut Studio| s.zoom_board(-0.15))
-                .build(k)
-                .key("zoom-out"),
-        )
+        .child(shell::icon_action_ghost(
+            k,
+            shell::minus_mark(),
+            "Zoom out",
+            "zoom-out",
+            |s: &mut Studio| s.zoom_board(-0.15),
+        ))
         .child(shell::kicker_inline(k, &zoom).key("camera-zoom-label"))
-        .child(
-            Button::new("+")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut Studio| s.zoom_board(0.15))
-                .build(k)
-                .key("zoom-in"),
-        )
+        .child(shell::icon_action_ghost(
+            k,
+            shell::plus_mark(),
+            "Zoom in",
+            "zoom-in",
+            |s: &mut Studio| s.zoom_board(0.15),
+        ))
         .child(
             Button::new("Fit")
                 .variant(ButtonVariant::Outline)
+                .help("Fit the map in view")
                 .on_press(|s: &mut Studio| s.fit_board())
                 .build(k)
                 .key("zoom-fit"),
@@ -307,6 +308,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(
             Button::new("Tidy")
                 .variant(ButtonVariant::Outline)
+                .help("Snap places into a clean layout")
                 .on_press(|s: &mut Studio| s.tidy_board())
                 .build(k)
                 .key("board-tidy"),
@@ -316,6 +318,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         strip = strip.child(
             Button::new("Place")
                 .variant(ButtonVariant::Submit)
+                .help("Add a place at the map center")
                 .on_press(|s: &mut Studio| s.stamp_place_at_center())
                 .build(k)
                 .key("board-stamp-place"),
@@ -325,6 +328,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         let view_trigger = Button::new("View")
             .variant(ButtonVariant::Ghost)
             .expanded(view_open)
+            .help("Saved camera views")
             .on_press(|s: &mut Studio| {
                 s.board_menu = None;
                 s.board_view_menu = !s.board_view_menu;
@@ -377,6 +381,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         strip = strip.child(
             Button::new("Link back")
                 .variant(ButtonVariant::Submit)
+                .help("Finish the two-way link")
                 .on_press(|s: &mut Studio| s.board_accept_reverse())
                 .build(k)
                 .key("board-link-back"),
@@ -391,6 +396,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         strip = strip.child(
             Button::new("Place here")
                 .variant(ButtonVariant::Outline)
+                .help("Put the selection in this place")
                 .on_press(|s: &mut Studio| s.place_selection_on_focus())
                 .build(k)
                 .key("board-place-here"),
@@ -418,6 +424,11 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(
                     Button::new(if locked { "Unlock" } else { "Lock" })
                         .variant(ButtonVariant::Outline)
+                        .help(if locked {
+                            "Allow dragging this link"
+                        } else {
+                            "Keep this link from drifting"
+                        })
                         .on_press(|s: &mut Studio| s.toggle_graph_edge_lock())
                         .build(k)
                         .key("board-edge-lock"),
@@ -425,6 +436,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(
                     Button::new("Disconnect")
                         .variant(ButtonVariant::Ghost)
+                        .help("Remove this link")
                         .on_press(|s: &mut Studio| s.disconnect_graph_edge())
                         .build(k)
                         .key("board-edge-disconnect"),
@@ -806,7 +818,22 @@ fn wire_endpoints(from: &Card, to: &Card) -> Option<([f32; 2], [f32; 2])> {
     let a = [from.x + from.w / 2.0, from.y + from.h / 2.0];
     let b = [to.x + to.w / 2.0, to.y + to.h / 2.0];
     let d = [b[0] - a[0], b[1] - a[1]];
-    let inset = |card: &Card| (card.w / d[0].abs()).min(card.h / d[1].abs()) / 2.0;
+    if d[0] == 0.0 && d[1] == 0.0 {
+        return None;
+    }
+    let inset = |card: &Card| {
+        let x = if d[0] == 0.0 {
+            f32::INFINITY
+        } else {
+            card.w / d[0].abs()
+        };
+        let y = if d[1] == 0.0 {
+            f32::INFINITY
+        } else {
+            card.h / d[1].abs()
+        };
+        x.min(y) / 2.0
+    };
     let start = inset(from);
     let end = inset(to);
     (start + end < 1.0).then(|| {
@@ -2174,6 +2201,44 @@ mod tests {
             wire.from < laid.cards.len() && wire.to < laid.cards.len()
         }));
         let _ = paint_wires(&laid);
+    }
+
+    #[test]
+    fn paint_wires_skips_stale_indices_instead_of_panicking() {
+        let s = Studio::sample();
+        let scene = scene(vec![place("a", &["b"], &[]), place("b", &["a"], &[])]);
+        let mut laid = lay_map(&s, &scene);
+        // Simulate a stale wire that still points at the unfiltered place list.
+        laid.wires.push(Wire {
+            from: 13,
+            to: 0,
+            lock: Lock::Both,
+        });
+        laid.wires.push(Wire {
+            from: 0,
+            to: 99,
+            lock: Lock::None,
+        });
+        let _ = paint_wires(&laid);
+    }
+
+    #[test]
+    fn open_scenario_board_paints_with_and_without_locked_filter() {
+        let mut s = Studio::sample();
+        let Some(scene) = s.open_scenario().cloned() else {
+            return;
+        };
+        for locked in [false, true] {
+            s.board_filter_locked = locked;
+            let laid = lay_map(&s, &scene);
+            assert!(
+                laid.wires
+                    .iter()
+                    .all(|wire| wire.from < laid.cards.len() && wire.to < laid.cards.len()),
+                "locked={locked}"
+            );
+            let _ = paint_wires(&laid);
+        }
     }
 
     #[test]

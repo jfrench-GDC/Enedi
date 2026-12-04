@@ -1,7 +1,7 @@
 //! News, the scenarios you keep, and the asset library.
 
 use rune::{El, Phase, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Slider};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Slider};
 
 use crate::model::{AssetKind, Studio};
 use crate::shell;
@@ -11,10 +11,9 @@ pub fn news(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         .w_full()
         .padding(24.0)
         .pl(shell::PAGE_INSET)
-        .gap(12.0)
-        .child(shell::stack_title(k, "Activity"))
-        .child(shell::prose(k, "Local table and shop activity on this machine."));
+        .gap(14.0);
     let mut any = false;
+
     if let Some(desk) = &s.desk {
         any = true;
         let title = s
@@ -22,23 +21,94 @@ pub fn news(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             .iter()
             .find(|scene| scene.id == desk.scenario_id)
             .map(|scene| scene.title.clone())
-            .unwrap_or_else(|| if desk.is_guest() { "A guest session".into() } else { desk.scenario_id.clone() });
-        page = page.child(note(k, &format!("{title} is on a table.")));
+            .unwrap_or_else(|| {
+                if desk.is_guest() {
+                    "Guest table".into()
+                } else {
+                    desk.scenario_id.clone()
+                }
+            });
+        let line = if desk.is_guest() {
+            format!("{title} (guest)")
+        } else {
+            title
+        };
+        page = page
+            .child(shell::kicker(k, "Table"))
+            .child(shell::prose(k, &line))
+            .child(
+                Button::new("Open")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|s: &mut Studio| s.show_play())
+                    .build(k)
+                    .key("activity-open-table"),
+            );
     }
-    for id in &s.listed {
+
+    if !s.listed.is_empty() {
         any = true;
-        page = page.child(note(
-            k,
-            &format!("{id} is listed in your local shop preview."),
-        ));
+        page = page.child(shell::kicker(k, "Shop"));
+        for id in &s.listed {
+            let label = listed_label(s, id);
+            let unlist = id.clone();
+            let title = label.clone();
+            page = page.child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .child(shell::prose(k, &label).grow(1.0).min_w(0.0))
+                    .child(
+                        Button::new("Unlist")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut Studio| s.toggle_list(&unlist, &title))
+                            .build(k)
+                            .key(format!("activity-unlist-{id}")),
+                    ),
+            );
+        }
     }
+
     if !any {
-        page = page.child(note(
-            k,
-            "Nothing yet. Table activity and local preview listings appear here.",
-        ));
+        page = page
+            .child(shell::prose(k, "No table. No shop listings."))
+            .child(
+                Button::new("Play")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|s: &mut Studio| s.show_play())
+                    .build(k)
+                    .key("activity-open-play"),
+            )
+            .child(
+                Button::new("Shop")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.show_exchange())
+                    .build(k)
+                    .key("activity-open-shop"),
+            );
     }
+
     (col().w(0.0), shell::scrolling(page), col().w(0.0))
+}
+
+fn listed_label(s: &Studio, id: &str) -> String {
+    if let Some(rest) = id.strip_prefix("scenario:") {
+        return s
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == rest)
+            .map(|scene| scene.title.clone())
+            .unwrap_or_else(|| rest.to_string());
+    }
+    if let Some(rest) = id.strip_prefix("ruleset:") {
+        return s
+            .books
+            .iter()
+            .find(|book| book.id == rest)
+            .map(|book| book.name.clone())
+            .unwrap_or_else(|| rest.to_string());
+    }
+    id.to_string()
 }
 
 pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
@@ -58,27 +128,45 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let restore_file = file.clone();
         let delete_file = file.clone();
         let pending = format!("scenario:{file}");
+        let list_id = format!("scenario:{}", scene.id);
+        let list_title = scene.title.clone();
+        let listed = s.is_listed(&list_id);
         let art = crate::pictures::open_scenario_art(&scene.art);
         covers.push(
             col()
-                .w(260.0)
+                .w(shell::COVER_CARD_W)
                 .gap(8.0)
                 .child(
                     shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
                         .on_press(move |s: &mut Studio| s.open_scenario_board(&id))
                         .key(format!("custom-{}", scene.id)),
                 )
-                .child(shell::file_actions(
-                    k,
-                    s,
-                    &scene.title,
-                    archived,
-                    format!("archive-scenario-{}", scene.id),
-                    format!("delete-scenario-{}", scene.id),
-                    &pending,
-                    move |s| s.archive_scenario(&restore_file),
-                    move |s| s.delete_scenario(&delete_file),
-                )),
+                .child(
+                    row()
+                        .gap(6.0)
+                        .child(shell::icon_action(
+                            k,
+                            &crate::icons::CREST,
+                            if listed {
+                                "Listed in the shop"
+                            } else {
+                                "List in the shop"
+                            },
+                            format!("list-{}", scene.id),
+                            move |s: &mut Studio| s.toggle_list(&list_id, &list_title),
+                        ))
+                        .child(shell::file_actions(
+                            k,
+                            s,
+                            &scene.title,
+                            archived,
+                            format!("archive-scenario-{}", scene.id),
+                            format!("delete-scenario-{}", scene.id),
+                            &pending,
+                            move |s| s.archive_scenario(&restore_file),
+                            move |s| s.delete_scenario(&delete_file),
+                        )),
+                ),
         );
     }
     let empty = covers.is_empty();
@@ -86,9 +174,9 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         shell::prose(
             k,
             if s.archived_view {
-                "Nothing archived yet."
+                "Nothing archived."
             } else {
-                "No custom scenarios on this machine yet."
+                "No custom scenarios."
             },
         )
     } else {
@@ -103,88 +191,83 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 .pb(40.0)
                 .pl(shell::PAGE_INSET)
                 .gap(12.0)
-                .child(shell::prose(
-                    k,
-                    "The scenarios on this machine. Open one to edit it. Come back here to choose another.",
-                ))
                 .child(list)
-                .child(
-                    text(s.status.clone())
-                        .font(k.ty.small)
-                        .color(shell::status_color(&s.status))
-                        .wrap()
-                        .w_full()
-                        .min_w(0.0)
-                        .key("custom-status"),
-                ),
+                .child({
+                    let status = shell::visible_status(s.surface, &s.status);
+                    if status.is_empty() {
+                        text(String::new()).key("custom-status")
+                    } else {
+                        text(status.to_string())
+                            .font(k.ty.small)
+                            .color(shell::status_color(status))
+                            .wrap()
+                            .w_full()
+                            .min_w(0.0)
+                            .key("custom-status")
+                    }
+                }),
         ),
         col().w(0.0),
     )
 }
 
-fn note(k: &rune_kit::Kit, line: &str) -> El {
-    col()
-        .w_full()
-        .padding(16.0)
-        .radius(2.0)
-        .fill(shell::color("#1a1816"))
-        .border(1.0, shell::color("#3a342c"))
-        .child(shell::prose(k, line))
-}
-
 pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
     let place = if s.assets_mine { "Your library" } else { "Shop" };
     let mine = s.assets_mine;
-    let mut filters = row().w_full().gap(6.0).wrap().min_w(0.0);
-    for (label, kind, key) in [
-        ("SFX", AssetKind::Sfx, "filter-sfx"),
-        ("Music", AssetKind::Music, "filter-music"),
-        ("Amb", AssetKind::Amb, "filter-amb"),
-        ("Art", AssetKind::Art, "filter-art"),
-        ("Portraits", AssetKind::Portraits, "filter-portraits"),
-        ("Locations", AssetKind::Locations, "filter-locations"),
-    ] {
-        let on = s.asset == kind && !s.archived_view;
-        filters = filters.child(
-            Button::new(label)
-                .variant(if on {
-                    ButtonVariant::Submit
-                } else {
-                    ButtonVariant::Outline
-                })
-                .on_press(move |s: &mut Studio| {
+    let kinds: Vec<(&str, AssetKind)> = if mine {
+        vec![
+            ("SFX", AssetKind::Sfx),
+            ("Music", AssetKind::Music),
+            ("Amb", AssetKind::Amb),
+            ("Art", AssetKind::Art),
+            ("Portraits", AssetKind::Portraits),
+            ("Locations", AssetKind::Locations),
+            ("Icons", AssetKind::Icons),
+            ("Docs", AssetKind::Docs),
+        ]
+    } else {
+        vec![
+            ("SFX", AssetKind::Sfx),
+            ("Music", AssetKind::Music),
+            ("Amb", AssetKind::Amb),
+            ("Art", AssetKind::Art),
+            ("Portraits", AssetKind::Portraits),
+            ("Locations", AssetKind::Locations),
+            ("Icons", AssetKind::Icons),
+        ]
+    };
+    let selected = kinds
+        .iter()
+        .position(|(_, kind)| *kind == s.asset && !s.archived_view);
+    let labels: Vec<&str> = kinds.iter().map(|(label, _)| *label).collect();
+    let pick_kinds: Vec<AssetKind> = kinds.iter().map(|(_, kind)| *kind).collect();
+    let mut filters = row()
+        .w_full()
+        .gap(8.0)
+        .min_w(0.0)
+        .child(
+            SegmentedControl::new(&labels, selected)
+                .label("Asset kind")
+                .width(None)
+                .on_pick(move |s: &mut Studio, i, _| {
+                    let kind = pick_kinds.get(i).copied().unwrap_or(AssetKind::Sfx);
                     s.archived_view = false;
                     s.show_assets(mine, kind);
                 })
                 .build(k)
-                .key(key),
+                .grow(1.0)
+                .min_w(0.0)
+                .key("asset-kind"),
         );
-    }
-    if mine {
-        let on = s.asset == AssetKind::Docs && !s.archived_view;
+    if mine && !s.archived_view {
         filters = filters.child(
-            Button::new("Docs")
-                .variant(if on {
-                    ButtonVariant::Submit
-                } else {
-                    ButtonVariant::Outline
-                })
-                .on_press(|s: &mut Studio| {
-                    s.archived_view = false;
-                    s.show_assets(true, AssetKind::Docs);
-                })
+            Button::new("Add")
+                .variant(ButtonVariant::Submit)
+                .help("Add a file to this shelf")
+                .on_press_tx(|s: &mut Studio, tx| s.pick_asset(tx))
                 .build(k)
-                .key("filter-docs"),
+                .key("add-asset"),
         );
-        if !s.archived_view {
-            filters = filters.child(
-                Button::new("Add")
-                    .variant(ButtonVariant::Submit)
-                    .on_press_tx(|s: &mut Studio, tx| s.pick_asset(tx))
-                    .build(k)
-                    .key("add-asset"),
-            );
-        }
     }
     let mut page = col()
         .w_full()
@@ -215,6 +298,8 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 "art"
             } else if file.location {
                 "locations"
+            } else if file.icon {
+                "icons"
             } else if file.doc {
                 "docs"
             } else {
@@ -232,12 +317,16 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 move |s| s.archive_asset(&restore_file, &restore_name),
                 move |s| s.delete_asset(&delete_file, &delete_name, folder),
             );
-            if file.portrait || file.art || file.location {
-                let path = crate::audio::beside_kind(&file.file, folder).map(|dir| dir.join(&file.name));
+            if file.portrait || file.art || file.location || file.icon {
+                let path = if file.art || file.portrait || file.icon {
+                    crate::audio::picture_path(&file.file, &file.name)
+                } else {
+                    crate::audio::beside_kind(&file.file, folder).map(|dir| dir.join(&file.name))
+                };
                 let pixels = path.as_ref().and_then(|path| crate::pictures::open(path));
                 pictures.push(
                     col()
-                        .w(260.0)
+                        .w(shell::COVER_CARD_W)
                         .gap(8.0)
                         .child(
                             shell::picture(k, &file.name, &file.scenario, pixels.as_ref())
@@ -248,7 +337,7 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             } else if file.doc {
                 pictures.push(
                     col()
-                        .w(260.0)
+                        .w(shell::COVER_CARD_W)
                         .gap(8.0)
                         .padding(14.0)
                         .radius(2.0)
@@ -264,10 +353,7 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             }
         }
         if sounds.is_empty() && pictures.is_empty() {
-            page = page.child(shell::prose(
-                k,
-                "None of these are filed beside a scenario on this machine.",
-            ));
+            page = page.child(shell::prose(k, "Nothing here. Add one."));
         } else {
             if !sounds.is_empty() {
                 page = page.child(shell::cover_rows(s, sounds));
@@ -276,32 +362,30 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 page = page.child(shell::cover_rows(s, pictures));
             }
         }
-        if !s.status.is_empty() {
-            page = page.child(
-                text(s.status.clone())
-                    .font(k.ty.small)
-                    .color(shell::status_color(&s.status))
-                    .wrap()
-                    .w_full()
-                    .min_w(0.0)
-                    .key("assets-status"),
-            );
+        {
+            let status = shell::visible_status(s.surface, &s.status);
+            if !status.is_empty() {
+                page = page.child(
+                    text(status.to_string())
+                        .font(k.ty.small)
+                        .color(shell::status_color(status))
+                        .wrap()
+                        .w_full()
+                        .min_w(0.0)
+                        .key("assets-status"),
+                );
+            }
         }
     } else {
-        page = page
-            .child(shell::prose(
-                k,
-                "Community Assets opens the Shop Assets shelf. Local files live under Your Stuff → Asset Library.",
-            ))
-            .child(
-                Button::new("Open Shop Assets")
-                    .variant(ButtonVariant::Submit)
-                    .on_press(|s: &mut Studio| {
-                        s.show_shop(crate::model::ShopSection::Assets);
-                    })
-                    .build(k)
-                    .key("assets-open-shop"),
-            );
+        page = page.child(
+            Button::new("Open Shop")
+                .variant(ButtonVariant::Submit)
+                .on_press(|s: &mut Studio| {
+                    s.show_shop(crate::model::ShopSection::Assets);
+                })
+                .build(k)
+                .key("assets-open-shop"),
+        );
     }
     (
         col().w(0.0),

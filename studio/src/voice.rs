@@ -1,6 +1,6 @@
-//! Filtered preview. The clip player has no tone insert, so a low pass, high
-//! pass, or band pass is a biquad on decoded samples. Cutoff moves update the
-//! coefficients in place and the loop keeps playing.
+//! Shared voice bus. One cpal output stream stays open (FMOD/Wwise style);
+//! each [`Voice`] is a slot mixed onto that bus. Opening or ending a voice
+//! never creates or tears down a device stream, so beds and SFX do not glitch.
 
 use std::fs::File;
 use std::path::Path;
@@ -165,7 +165,11 @@ impl Shared {
         self.fade_out.store(bits(span.fade_out.max(0.0)), Ordering::Relaxed);
     }
 
-    fn render(&self, data: &mut [f32], device_channels: usize, biquads: &mut [Biquad]) {
+    /// Mix this voice into `data` (additive). Silent when paused or ended.
+    fn mix_into(&self, data: &mut [f32], device_channels: usize, biquads: &mut [Biquad]) {
+        if !self.playing.load(Ordering::Relaxed) {
+            return;
+        }
         let samples = self.samples.as_slice();
         let file_channels = self.channels.max(1);
         let frames = (samples.len() / file_channels).max(1) as f64;
@@ -187,9 +191,7 @@ impl Shared {
         let mut index = 0;
         while index < data.len() {
             if !self.playing.load(Ordering::Relaxed) {
-                data[index] = 0.0;
-                index += 1;
-                continue;
+                break;
             }
             let time = pos / f64::from(file_rate);
             let start_s = start / f64::from(file_rate);
@@ -211,9 +213,9 @@ impl Shared {
                     let remain = (end_s - time).max(0.0) as f32 / fade_out as f32;
                     level *= remain.clamp(0.0, 1.0);
                 }
-                heard[channel] = (level * gain).clamp(-1.0, 1.0);
+                heard[channel] = level * gain;
             }
-            write_frame(&heard[..file_channels.min(8)], device_channels, &mut index, data);
+            mix_frame(&heard[..file_channels.min(8)], device_channels, &mut index, data);
             pos += step;
             if looping && pos >= end {
                 pos = start + lead.min(region * 0.5);
@@ -222,26 +224,28 @@ impl Shared {
                 self.playing.store(false, Ordering::Relaxed);
                 self.ended.store(true, Ordering::Relaxed);
                 pos = end;
+                break;
             }
         }
         self.frame.store(frame_bits(pos), Ordering::Relaxed);
     }
 }
 
-/// One file frame onto the device. A mono file plays in every speaker. A stereo file keeps left and right apart.
-fn write_frame(file: &[f32], device_channels: usize, index: &mut usize, data: &mut [f32]) {
+/// One file frame added onto the device buffer.
+fn mix_frame(file: &[f32], device_channels: usize, index: &mut usize, data: &mut [f32]) {
     let file_channels = file.len().max(1);
     for dev in 0..device_channels {
         if *index >= data.len() {
             return;
         }
-        data[*index] = if file_channels == 1 {
+        let sample = if file_channels == 1 {
             file[0]
         } else if dev < file_channels {
             file[dev]
         } else {
             0.0
         };
+        data[*index] += sample;
         *index += 1;
     }
 }
@@ -267,15 +271,23 @@ fn mixed(
 
 #[cfg(test)]
 mod tests {
-    use super::write_frame;
+    use super::mix_frame;
 
     #[test]
     fn stereo_stays_split_and_mono_plays_in_both_speakers() {
         let mut data = [0.0f32; 4];
         let mut index = 0;
-        write_frame(&[0.5, -0.25], 2, &mut index, &mut data);
-        write_frame(&[0.8], 2, &mut index, &mut data);
+        mix_frame(&[0.5, -0.25], 2, &mut index, &mut data);
+        mix_frame(&[0.8], 2, &mut index, &mut data);
         assert_eq!(data, [0.5, -0.25, 0.8, 0.8]);
+    }
+
+    #[test]
+    fn voices_sum_on_the_bus() {
+        let mut data = [0.1f32; 2];
+        let mut index = 0;
+        mix_frame(&[0.2], 2, &mut index, &mut data);
+        assert!((data[0] - 0.3).abs() < 1e-4 && (data[1] - 0.3).abs() < 1e-4);
     }
 }
 
@@ -295,31 +307,177 @@ fn at(samples: &[f32], frame: f64, channel: usize, channels: usize) -> f32 {
     left + (right - left) * frac
 }
 
+struct VoiceSlot {
+    shared: Arc<Shared>,
+    biquads: Vec<Biquad>,
+    shaped: (u32, u32, u32),
+}
+
+struct Bus {
+    voices: Arc<Mutex<Vec<VoiceSlot>>>,
+    device_rate: f32,
+}
+
+fn bus() -> Result<&'static Bus, String> {
+    static BUS: OnceLock<Bus> = OnceLock::new();
+    static FAIL: OnceLock<String> = OnceLock::new();
+    if let Some(bus) = BUS.get() {
+        return Ok(bus);
+    }
+    if let Some(err) = FAIL.get() {
+        return Err(err.clone());
+    }
+    match Bus::start() {
+        Ok(started) => {
+            let _ = BUS.set(started);
+            Ok(BUS.get().expect("voice bus set"))
+        }
+        Err(err) => {
+            let _ = FAIL.set(err.clone());
+            Err(err)
+        }
+    }
+}
+
+impl Bus {
+    fn start() -> Result<Self, String> {
+        let voices = Arc::new(Mutex::new(Vec::<VoiceSlot>::new()));
+        let mix = Arc::clone(&voices);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<f32, String>>();
+        // cpal::Stream is !Sync on CoreAudio; park it on a dedicated owner thread
+        // so the process-wide bus handle can live in a OnceLock.
+        std::thread::Builder::new()
+            .name("voice-bus".into())
+            .spawn(move || match open_stream(mix) {
+                Ok((stream, rate)) => {
+                    let _ = ready_tx.send(Ok(rate));
+                    // Hold the stream for the process lifetime.
+                    std::thread::park();
+                    drop(stream);
+                }
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err));
+                }
+            })
+            .map_err(|_| "The voice bus thread would not start.".to_string())?;
+        let device_rate = ready_rx
+            .recv()
+            .map_err(|_| "The voice bus failed to start.".to_string())??;
+        Ok(Self {
+            voices,
+            device_rate,
+        })
+    }
+
+    fn attach(&self, shared: Arc<Shared>) {
+        let channels = shared.channels.max(1);
+        if let Ok(mut slots) = self.voices.lock() {
+            slots.push(VoiceSlot {
+                shared,
+                biquads: vec![Biquad::new(); channels],
+                shaped: (99, 0, 0),
+            });
+        }
+    }
+
+    fn detach(&self, shared: &Arc<Shared>) {
+        if let Ok(mut slots) = self.voices.lock() {
+            slots.retain(|slot| !Arc::ptr_eq(&slot.shared, shared));
+        }
+    }
+}
+
+fn open_stream(
+    voices: Arc<Mutex<Vec<VoiceSlot>>>,
+) -> Result<(cpal::Stream, f32), String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "No audio output is available for the filter.".to_string())?;
+    let config = device
+        .default_output_config()
+        .map_err(|_| "The audio output would not open for the filter.".to_string())?;
+    if config.sample_format() != cpal::SampleFormat::F32 {
+        return Err("The audio output sample format can't take a filter.".into());
+    }
+    let device_rate = config.sample_rate().0 as f32;
+    let device_channels = config.channels() as usize;
+    let stream = device
+        .build_output_stream(
+            &config.into(),
+            move |data: &mut [f32], _| {
+                data.fill(0.0);
+                let Ok(mut slots) = voices.lock() else {
+                    return;
+                };
+                for slot in slots.iter_mut() {
+                    let kind = slot.shared.filter.load(Ordering::Relaxed);
+                    let cutoff = slot.shared.cutoff.load(Ordering::Relaxed);
+                    let resonance = slot.shared.resonance.load(Ordering::Relaxed);
+                    if (kind, cutoff, resonance) != slot.shaped {
+                        let tone = match kind {
+                            1 => ToneFilter::Low,
+                            2 => ToneFilter::High,
+                            3 => ToneFilter::Band,
+                            _ => ToneFilter::Off,
+                        };
+                        for biquad in &mut slot.biquads {
+                            biquad.set(
+                                tone,
+                                f32::from_bits(cutoff),
+                                f32::from_bits(resonance),
+                                slot.shared.file_rate,
+                            );
+                        }
+                        slot.shaped = (kind, cutoff, resonance);
+                    }
+                    slot.shared
+                        .mix_into(data, device_channels, &mut slot.biquads);
+                }
+                // Drop finished one-shots so the bus stays lean.
+                slots.retain(|slot| {
+                    slot.shared.playing.load(Ordering::Relaxed)
+                        || !slot.shared.ended.load(Ordering::Relaxed)
+                });
+                for sample in data.iter_mut() {
+                    *sample = sample.clamp(-1.0, 1.0);
+                }
+            },
+            |err| eprintln!("voice bus: {err}"),
+            None,
+        )
+        .map_err(|_| "The filter output would not start.".to_string())?;
+    stream
+        .play()
+        .map_err(|_| "The filter output would not start.".to_string())?;
+    Ok((stream, device_rate))
+}
+
 pub struct Voice {
-    _stream: cpal::Stream,
     shared: Arc<Shared>,
     frames: f64,
 }
 
+impl Drop for Voice {
+    fn drop(&mut self) {
+        self.shared.playing.store(false, Ordering::Relaxed);
+        if let Ok(bus) = bus() {
+            bus.detach(&self.shared);
+        }
+    }
+}
+
 impl Voice {
     pub fn open(path: &Path, span: LoopSpan, level: f32, speed: f32, at: f64) -> Result<Self, String> {
+        let bus = bus()?;
         let pcm = load(path)?;
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| "No audio output is available for the filter.".to_string())?;
-        let config = device
-            .default_output_config()
-            .map_err(|_| "The audio output would not open for the filter.".to_string())?;
-        let device_rate = config.sample_rate().0 as f32;
-        let channels = config.channels() as usize;
         let file_channels = pcm.channels.max(1);
         let frames = pcm.samples.len() as f64 / file_channels as f64;
         let start_frame = (at * f64::from(pcm.rate)).max(0.0);
         let shared = Arc::new(Shared {
             samples: Arc::clone(&pcm.samples),
             file_rate: pcm.rate as f32,
-            device_rate,
+            device_rate: bus.device_rate,
             frame: AtomicU64::new(frame_bits(start_frame)),
             playing: AtomicBool::new(true),
             ended: AtomicBool::new(false),
@@ -338,45 +496,8 @@ impl Voice {
             channels: file_channels,
         });
         shared.retune(span, level, speed);
-        let render = Arc::clone(&shared);
-        let mut biquads = vec![Biquad::new(); file_channels];
-        let mut shaped = (99u32, 0u32, 0u32);
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => device.build_output_stream(
-                &config.into(),
-                move |data: &mut [f32], _| {
-                    let kind = render.filter.load(Ordering::Relaxed);
-                    let cutoff = render.cutoff.load(Ordering::Relaxed);
-                    let resonance = render.resonance.load(Ordering::Relaxed);
-                    if (kind, cutoff, resonance) != shaped {
-                        let tone = match kind {
-                            1 => ToneFilter::Low,
-                            2 => ToneFilter::High,
-                            3 => ToneFilter::Band,
-                            _ => ToneFilter::Off,
-                        };
-                        for biquad in &mut biquads {
-                            biquad.set(
-                                tone,
-                                f32::from_bits(cutoff),
-                                f32::from_bits(resonance),
-                                render.file_rate,
-                            );
-                        }
-                        shaped = (kind, cutoff, resonance);
-                    }
-                    render.render(data, channels, &mut biquads);
-                },
-                |err| eprintln!("filter output: {err}"),
-                None,
-            ),
-            _ => {
-                return Err("The audio output sample format can't take a filter.".into());
-            }
-        }
-        .map_err(|_| "The filter output would not start.".to_string())?;
-        stream.play().map_err(|_| "The filter output would not start.".to_string())?;
-        Ok(Self { _stream: stream, shared, frames })
+        bus.attach(Arc::clone(&shared));
+        Ok(Self { shared, frames })
     }
 
     pub fn retune(&self, span: LoopSpan, level: f32, speed: f32) {

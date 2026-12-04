@@ -2,12 +2,18 @@
 //!
 //! Chapters, screen layout, and declarative engine configuration are separate workspaces.
 
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::shell::SidebarRow;
-use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Field, Kit, SegmentedControl, Select, SelectAppearance, TextInput,
+};
 
+use crate::icons;
 use crate::model::Studio;
 use crate::shell;
+
+const SETTINGS_TAB: &str = "@screens.settings_tab";
+const SETTINGS_TABS: &[&str] = &["Cover", "Tabs", "Dice", "Mechanics", "Waiting"];
 
 #[path = "rules_engine.rs"]
 mod engine;
@@ -15,14 +21,18 @@ mod engine;
 mod designer;
 #[path = "rulebook_view.rs"]
 mod book_view;
+#[path = "rules_kit.rs"]
+mod kit_view;
 
-pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
+pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.book.is_some() && s.engine {
         (contents(s, k), engine::workspace(s, k), engine::inspector(s, k))
     } else if s.book.is_some() && s.screens {
-        (contents(s, k), designer::workspace(s, k), screen_settings(s, k))
+        (contents(s, k), designer::workspace(s, k), screen_settings(s, k, layer))
+    } else if s.book.is_some() && s.kit {
+        (contents(s, k), kit_view::workspace(s, k), kit_view::inspector(s, k, layer))
     } else if s.book.is_some() {
-        (contents(s, k), book_view::chapter(s, k), book_view::entry_inspector(s, k))
+        (contents(s, k), book_view::chapter(s, k), book_view::entry_inspector(s, k, layer))
     } else if s.rules_mine {
         (col().w(0.0), shelf(s, k), new_ruleset(s, k))
     } else {
@@ -41,11 +51,17 @@ fn contents(s: &Studio, k: &Kit) -> El {
         }))
         .child(chapter_row(k, "Engine", "engine", s.engine, |s, _| {
             s.show_engine();
+        }))
+        .child(chapter_row(k, "Kit", "kit", s.kit, |s, _| {
+            s.show_kit();
         }));
+    if s.kit {
+        return column.child(kit_view::kinds_rail(s, k));
+    }
     if let Some(book) = s.open_book_doc() {
         for chapter in &book.chapters {
             let id = chapter.id.clone();
-            let on = !s.screens && !s.engine && s.chapter == chapter.id;
+            let on = !s.screens && !s.engine && !s.kit && s.chapter == chapter.id;
             column = column.child(chapter_row(
                 k,
                 &chapter.title,
@@ -99,27 +115,30 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         let restore_id = id.clone();
         let delete_id = id.clone();
         let pending = format!("book:{id}");
-        cards.push(
-            col()
-                .w(260.0)
-                .gap(8.0)
-                .child(
-                    shell::cover(k, &book.name, &foot, on)
-                        .on_press(move |s: &mut Studio| s.open_rules_book(&id))
-                        .key(format!("book-{}", book.id)),
-                )
-                .child(shell::file_actions(
-                    k,
-                    s,
-                    &book.name,
-                    archived,
-                    format!("archive-book-{}", book.id),
-                    format!("delete-book-{}", book.id),
-                    &pending,
-                    move |s| s.archive_book(&restore_id),
-                    move |s| s.delete_book(&delete_id),
-                )),
-        );
+        let art = crate::pictures::open_book_cover(&book.art, &book.id);
+        let mut card = col()
+            .w(shell::COVER_CARD_W)
+            .gap(8.0)
+            .child(
+                shell::cover_with_art(k, &book.name, &foot, on, art.as_ref())
+                    .on_press(move |s: &mut Studio| s.open_rules_book(&id))
+                    .key(format!("book-{}", book.id)),
+            );
+        // Archive / delete belong on Your Stuff, not Community Rule Sets.
+        if s.rules_mine {
+            card = card.child(shell::file_actions(
+                k,
+                s,
+                &book.name,
+                archived,
+                format!("archive-book-{}", book.id),
+                format!("delete-book-{}", book.id),
+                &pending,
+                move |s| s.archive_book(&restore_id),
+                move |s| s.delete_book(&delete_id),
+            ));
+        }
+        cards.push(card);
     }
     let mut page = col()
         .w_full()
@@ -128,7 +147,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .gap(16.0);
     if !s.rules_mine {
-        page = page.child(shell::kicker(k, "On this machine"));
+        page = page.child(shell::kicker(k, "Runnable"));
     }
     shell::scrolling(
         page.child(shell::cover_rows(s, cards))
@@ -137,22 +156,12 @@ fn shelf(s: &Studio, k: &Kit) -> El {
 }
 
 fn new_ruleset(s: &Studio, k: &Kit) -> El {
-    let mut families = col().key("family").w_full().min_w(0.0).gap(6.0);
-    for family in &s.families {
-        let id = family.id.clone();
-        let selected = s.draft_family == family.id;
-        families = families.child(
-            Button::new(family.name.clone())
-                .variant(if selected {
-                    ButtonVariant::Submit
-                } else {
-                    ButtonVariant::Outline
-                })
-                .on_press(move |s: &mut Studio| s.draft_family = id.clone())
-                .build(k)
-                .key(format!("family-{}", family.id)),
-        );
-    }
+    let labels: Vec<String> = s.families.iter().map(|family| family.name.clone()).collect();
+    let selected = s
+        .families
+        .iter()
+        .position(|family| family.id == s.draft_family);
+    let ids: Vec<String> = s.families.iter().map(|family| family.id.clone()).collect();
     shell::scrolling(
         col()
             .key("new-ruleset")
@@ -161,10 +170,6 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
             .padding(16.0)
             .gap(14.0)
             .child(shell::stack_title(k, "New ruleset"))
-            .child(shell::prose(
-                k,
-                "The family chooses the starting chapters. To configure mechanics, open Engine in the new book.",
-            ))
             .child(
                 Field::new()
                     .label("Name")
@@ -178,116 +183,759 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
                     )
                     .build(k),
             )
+            .child(shell::kicker(k, "Family"))
             .child(
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(8.0)
-                    .padding(12.0)
-                    .radius(4.0)
-                    .fill(shell::color("#211e1b"))
-                    .border(1.0, shell::cream().alpha(0.12))
-                    .child(shell::kicker(k, "Family"))
-                    .child(shell::prose(
-                        k,
-                        "One family seeds the chapters. Switch Engine later if the table needs different mechanics.",
-                    ))
-                    .child(families),
+                SegmentedControl::new(&labels, selected)
+                    .label("Family")
+                    .width(None)
+                    .on_pick(move |s: &mut Studio, i, _| {
+                        if let Some(id) = ids.get(i) {
+                            s.draft_family = id.clone();
+                        }
+                    })
+                    .build(k)
+                    .key("family-pick"),
             )
             .child(
                 Button::new("Write it down")
                     .variant(ButtonVariant::Submit)
                     .on_press(|s: &mut Studio| s.write_ruleset())
                     .build(k)
+                    .w_full()
                     .key("write-ruleset"),
             ),
     )
 }
 
-fn screen_settings(s: &Studio, k: &Kit) -> El {
+fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(book) = s.open_book_doc() else {
         return col()
             .padding(24.0)
             .child(shell::prose(k, "Open a ruleset."));
     };
-    let mut rail = col().w_full().gap(6.0).child(shell::kicker(k, "Player tab labels"));
-    for tab in &book.screens.rail {
-        let Some(draft) = s.rules_rail_drafts.get(&tab.id) else { continue };
-        let edit = tab.id.clone();
-        let change = tab.id.clone();
-        let label = format!("{} label", tab.id);
-        rail = rail.child(Field::new().label(&label).control(
-            TextInput::new(draft).label(&label).width(Some(220.0))
-                .on_edit(move |s: &mut Studio| s.edit_rules_rail(&edit))
-                .on_change(move |s: &mut Studio, _| s.write_rules_rail(&change))
-                .build(k).key(format!("rail-label-{}", tab.id)),
-        ).build(k));
-    }
-    let mut flags = row().gap(6.0).flex_wrap();
-    for (key, label) in [("hands", "Hands"), ("reactions", "Reactions"),
-        ("improvised", "Improvised"), ("sanity", "Sanity"), ("conditions", "Conditions")] {
-        if let Some(on) = book.flags.get(key) {
-            flags = flags.child(Button::new(format!("{label}: {}", if *on { "On" } else { "Off" }))
-                .variant(if *on { ButtonVariant::Submit } else { ButtonVariant::Outline })
-                .on_press(move |s: &mut Studio| s.toggle_rules_flag(key))
-                .build(k).key(format!("rules-flag-{key}")));
+    let tab = s
+        .drafts
+        .get(SETTINGS_TAB)
+        .map(|edit| edit.text.as_str())
+        .and_then(|current| SETTINGS_TABS.iter().copied().find(|name| *name == current))
+        .unwrap_or(SETTINGS_TABS[0]);
+    let mut page = col()
+        .w_full()
+        .gap(12.0)
+        .pt(6.0)
+        .px(16.0)
+        .pb(16.0)
+        .key(format!("screen-settings-{tab}"))
+        .child(shell::stack_title(k, "Table settings"))
+        .child(shell::kicker(k, tab))
+        .child(status(s, k));
+    page = match tab {
+        "Cover" => {
+            let mut body = page.child(ruleset_art(s, k, book, layer));
+            if book.built_in {
+                body = body.child(restore_defaults(s, k, &book.id));
+            }
+            body
         }
-    }
+        "Tabs" => page.child(player_tabs_panel(s, k, book, layer)),
+        "Dice" => page.child(dice_looks_panel(s, k, book)),
+        "Mechanics" => page.child(mechanics_panel(s, k, book)),
+        "Waiting" => page.child(profile_fields(s, k, book, true)),
+        _ => page,
+    };
     let page = col()
         .w_full()
-        .padding(16.0)
-        .gap(14.0)
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .fill(shell::color("#1a1816"))
+        .child(shell::scrolling(page).grow(1.0).min_w(0.0).min_h(0.0));
+    row()
         .key("screen-settings")
-        .child(shell::stack_title(k, "Table settings"))
-        .child(status(s, k))
-        .child(rail)
-        .child(shell::kicker(k, "Mechanics and visibility"))
-        .child(flags)
-        .child(profile_fields(s, k, book));
-    let page = if book.built_in {
-        let confirm = s.pending_delete.as_deref() == Some(&format!("reset-rules:{}", book.id));
-        let mut actions = row().gap(8.0).child(Button::new(if confirm { "Confirm restore defaults" } else { "Restore built-in defaults" })
-            .variant(ButtonVariant::Outline).on_press(|s: &mut Studio| s.reset_rules_profile())
-            .build(k).key("restore-rules"));
-        if confirm {
-            actions = actions.child(Button::new("Cancel").variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.pending_delete = None).build(k));
-        }
-        page.child(actions)
-    } else {
-        page
-    };
-    shell::scrolling(page)
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .child(settings_tab_rail(k, tab))
+        .child(page.grow(1.0).min_w(0.0))
 }
 
-fn profile_fields(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
-    let mut group = col().w_full().gap(8.0);
-    for (wait, heading) in [(false, "Engine values"), (true, "Waiting lines")] {
-        group = group.child(shell::kicker(k, heading));
-        if !wait {
-            group = group.child(shell::prose(k, "Keep the original value type: numbers, true/false, and lists or maps use JSON. Text values do not need quotes."));
+fn settings_tab_rail(k: &Kit, current: &str) -> El {
+    let _ = k;
+    let mut rail = col()
+        .w(48.0)
+        .grow(0.0)
+        .h_full()
+        .items_center()
+        .justify_center()
+        .gap(4.0)
+        .py(12.0)
+        .px(6.0)
+        .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10))
+        .role("tablist")
+        .label("Table settings");
+    for &tab in SETTINGS_TABS {
+        let on = tab == current;
+        let ink = if on {
+            shell::color("#ff5c00")
+        } else {
+            shell::color("#a89b88")
+        };
+        rail = rail.child(
+            col()
+                .w_full()
+                .size(36.0, 36.0)
+                .items_center()
+                .justify_center()
+                .radius(8.0)
+                .fill(if on {
+                    shell::cream().alpha(0.06)
+                } else {
+                    shell::color("#1a1816").alpha(0.0)
+                })
+                .border(
+                    1.0,
+                    if on {
+                        shell::color("#ff5c00")
+                    } else {
+                        shell::cream().alpha(0.0)
+                    },
+                )
+                .child(icon(settings_tab_mark(tab), 22.0).color(ink).a11y_hidden())
+                .key(format!("settings-tab-{tab}"))
+                .role("tab")
+                .label(tab)
+                .checked(on)
+                .help(tab)
+                .on_press(move |s: &mut Studio| {
+                    s.audio_menu.clear();
+                    s.draft_mut(SETTINGS_TAB).text = tab.into();
+                }),
+        );
+    }
+    rail
+}
+
+fn settings_tab_mark(tab: &str) -> &'static rune::Icon {
+    match tab {
+        "Cover" => &icons::SCROLL,
+        "Tabs" => &icons::RAIL_PLAY,
+        "Dice" => &icons::OUTCOMES,
+        "Mechanics" => &icons::GEAR,
+        "Waiting" => &icons::HOURGLASS,
+        _ => &icons::GEAR,
+    }
+}
+
+fn player_tabs_panel(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<El>) -> El {
+    let icon_choices = library_icon_choices(s);
+    let mut rail = col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::prose(
+            k,
+            "Add or remove RHSP tabs. Icons come from Assets → Icons.",
+        ));
+    for tab in &book.screens.rail {
+        let Some(draft) = s.rules_rail_drafts.get(&tab.id) else {
+            continue;
+        };
+        let edit = tab.id.clone();
+        let change = tab.id.clone();
+        let remove_id = tab.id.clone();
+        let icon_id = tab.id.clone();
+        let icon_pick = icon_choices.clone();
+        let label = format!("{} label", tab.id);
+        let menu = format!("pick-rail-icon-{}", tab.id);
+        let open = s.audio_menu == menu;
+        let shown = if tab.icon.is_empty() {
+            "Built-in mark".to_string()
+        } else {
+            icon_choices
+                .iter()
+                .find(|(_, stored)| stored == &tab.icon)
+                .map(|(name, _)| name.clone())
+                .unwrap_or_else(|| tab.icon.clone())
+        };
+        let options: Vec<String> = std::iter::once("Built-in mark".to_string())
+            .chain(icon_choices.iter().map(|(name, _)| name.clone()))
+            .collect();
+        rail = rail.child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    Field::new()
+                        .label(&label)
+                        .control(
+                            TextInput::new(draft)
+                                .label(&label)
+                                .width(Some(220.0))
+                                .on_edit(move |s: &mut Studio| s.edit_rules_rail(&edit))
+                                .on_change(move |s: &mut Studio, _| s.write_rules_rail(&change))
+                                .build(k)
+                                .key(format!("rail-label-{}", tab.id)),
+                        )
+                        .build(k),
+                )
+                .child(
+                    Select::new(&menu, &options)
+                        .appearance(SelectAppearance::Field)
+                        .fill()
+                        .label("Icon")
+                        .placeholder("Built-in mark")
+                        .current(Some(shown.as_str()))
+                        .open(open)
+                        .on_toggle({
+                            let menu = menu.clone();
+                            move |s: &mut Studio| {
+                                if s.audio_menu == menu {
+                                    s.audio_menu.clear();
+                                } else {
+                                    s.audio_menu = menu.clone();
+                                }
+                            }
+                        })
+                        .on_close(|s: &mut Studio| {
+                            if s.audio_menu.starts_with("pick-rail-icon-") {
+                                s.audio_menu.clear();
+                            }
+                        })
+                        .on_choose(move |s: &mut Studio, value: &str, _| {
+                            s.audio_menu.clear();
+                            let icon = if value == "Built-in mark" {
+                                String::new()
+                            } else {
+                                icon_pick
+                                    .iter()
+                                    .find(|(label, _)| label == value)
+                                    .map(|(_, stored)| stored.clone())
+                                    .unwrap_or_default()
+                            };
+                            s.set_rules_rail_icon(&icon_id, icon);
+                        })
+                        .build(k, layer)
+                        .key(format!("rail-icon-{}", tab.id)),
+                )
+                .child(
+                    Button::new("Remove tab")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| s.remove_rules_rail_tab(&remove_id))
+                        .build(k)
+                        .key(format!("rail-remove-{}", tab.id)),
+                ),
+        );
+    }
+    rail.child(
+        Button::new("Add tab")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.add_rules_rail_tab())
+            .build(k)
+            .key("rail-add-tab"),
+    )
+}
+
+fn dice_looks_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
+    let kinds = book
+        .mechanics
+        .get("die_kinds")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let mut panel = col()
+        .w_full()
+        .gap(12.0)
+        .child(shell::prose(
+            k,
+            "Die types, faces, colours, and patterns. The desk and phone paint from these. Boss attacks always roll 2× d20 keep-highest — chrome here, not the pair count.",
+        ));
+    if !kinds.is_object() {
+        return panel.child(shell::prose(
+            k,
+            "This ruleset has no die_kinds yet. Add them under Engine → Die looks, or restore defaults on a built-in book.",
+        ));
+    }
+    for key in ["player", "enemy", "boss", "omen", "pool"] {
+        let Some(spec) = kinds.get(key).filter(|value| value.is_object()) else {
+            continue;
+        };
+        let chrome = match key {
+            "enemy" => crate::desk::DieChrome::Enemy,
+            "boss" => crate::desk::DieChrome::Boss,
+            "omen" => crate::desk::DieChrome::Omen,
+            _ => crate::desk::DieChrome::Player,
+        };
+        let label = spec
+            .get("label")
+            .and_then(|value| value.as_str())
+            .unwrap_or(key);
+        let preview = if key == "pool" {
+            let sides = spec.get("sides").and_then(|value| value.as_u64()).unwrap_or(4) as usize;
+            let fill = shell::color(
+                spec.get("fill")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("#f4ecdd"),
+            );
+            let rim = shell::color(
+                spec.get("rim")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("#1a1410"),
+            );
+            rune::el()
+                .size(64.0, 64.0)
+                .shape(crate::desk::die_face_shape_for_rules(sides, fill, rim))
+                .center()
+        } else {
+            crate::desk::d20_plate(k, 12, chrome, &kinds, None, 0)
+        };
+        let mut card = col()
+            .w_full()
+            .gap(8.0)
+            .padding(12.0)
+            .radius(4.0)
+            .border(1.0, shell::cream().alpha(0.10))
+            .key(format!("die-kind-{key}"))
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(12.0)
+                    .child(preview)
+                    .child(
+                        col()
+                            .gap(2.0)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(shell::stack_title(k, label))
+                            .child(shell::kicker(k, &key.to_uppercase())),
+                    ),
+            );
+        for field in [
+            ("label", "Label"),
+            ("sides", "Faces"),
+            ("count", "Count"),
+            ("keep", "Keep"),
+            ("fill", "Fill"),
+            ("rim", "Rim"),
+            ("ink", "Ink"),
+            ("rim_width", "Rim width"),
+            ("pattern", "Pattern"),
+        ] {
+            let draft_key = format!("die_kinds.{key}.{}", field.0);
+            let Some(draft) = s.rules_value_drafts.get(&(false, draft_key.clone())) else {
+                continue;
+            };
+            let kind = key.to_string();
+            let field_id = field.0.to_string();
+            let edit_kind = kind.clone();
+            let edit_field = field_id.clone();
+            let write_kind = kind;
+            let write_field = field_id;
+            card = card.child(
+                Field::new()
+                    .label(field.1)
+                    .control(
+                        TextInput::new(draft)
+                            .label(field.1)
+                            .width(None)
+                            .on_edit(move |s: &mut Studio| {
+                                s.edit_rules_value(
+                                    false,
+                                    &format!("die_kinds.{edit_kind}.{edit_field}"),
+                                )
+                            })
+                            .on_change(move |s: &mut Studio, _| {
+                                s.write_die_kind_field(&write_kind, &write_field);
+                            })
+                            .build(k)
+                            .key(format!("die-kind-{key}-{}", field.0)),
+                    )
+                    .build(k),
+            );
         }
-        let keys: Vec<_> = if wait { book.wait_lines.keys().collect() } else { book.mechanics.keys().collect() };
-        for key in keys {
-            let Some(draft) = s.rules_value_drafts.get(&(wait, key.clone())) else { continue; };
-            let id = key.clone();
-            let label = key.replace('_', " ");
-            group = group.child(Field::new().label(&label).control(
-                TextInput::new(draft).label(&label).width(None)
-                    .on_edit(move |s: &mut Studio| s.edit_rules_value(wait, &id))
-                    .on_change(|s: &mut Studio, _| s.dirty = true)
-                    .build(k).key(format!("profile-{wait}-{key}")),
-            ).build(k));
+        panel = panel.child(card);
+    }
+    panel
+}
+
+fn mechanics_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
+    let mut flags = col().w_full().gap(6.0).child(shell::prose(
+        k,
+        "Turn table capabilities on or off for this ruleset.",
+    ));
+    for (key, label) in [
+        ("hands", "Hands"),
+        ("reactions", "Reactions"),
+        ("improvised", "Improvised"),
+        ("sanity", "Sanity"),
+        ("conditions", "Conditions"),
+    ] {
+        if let Some(on) = book.flags.get(key) {
+            flags = flags.child(
+                Button::new(format!("{label}: {}", if *on { "On" } else { "Off" }))
+                    .variant(if *on {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .on_press(move |s: &mut Studio| s.toggle_rules_flag(key))
+                    .build(k)
+                    .w_full()
+                    .key(format!("rules-flag-{key}")),
+            );
         }
+    }
+    flags
+}
+
+fn restore_defaults(s: &Studio, k: &Kit, book_id: &str) -> El {
+    let confirm = s.pending_delete.as_deref() == Some(&format!("reset-rules:{book_id}"));
+    let mut actions = row().gap(8.0).child(
+        Button::new(if confirm {
+            "Confirm restore"
+        } else {
+            "Restore defaults"
+        })
+        .variant(ButtonVariant::Outline)
+        .on_press(|s: &mut Studio| s.reset_rules_profile())
+        .build(k)
+        .key("restore-rules"),
+    );
+    if confirm {
+        actions = actions.child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.pending_delete = None)
+                .build(k),
+        );
+    }
+    actions
+}
+
+fn ruleset_art(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<El>) -> El {
+    let choices = library_art_choices(s, &book.art);
+    let shown = choices
+        .iter()
+        .find(|(_, stored)| stored == &book.art)
+        .map(|(label, _)| label.clone())
+        .unwrap_or_else(|| {
+            if book.art.is_empty() {
+                "Default cover".to_string()
+            } else {
+                book.art.clone()
+            }
+        });
+    let options: Vec<String> = choices.iter().map(|(label, _)| label.clone()).collect();
+    let pick = choices.clone();
+    let open = s.audio_menu == "pick-ruleset-art";
+    let pixels = crate::pictures::open_book_cover(&book.art, &book.id);
+    let mut plate = rune::el()
+        .key("ruleset-art-plate")
+        .w(160.0)
+        .h(234.0)
+        .radius(2.0)
+        .fill(shell::color("#1a1816"))
+        .border(1.0, shell::color("#3a342c"))
+        .clip_soft(0.0);
+    if let Some(pixels) = pixels.as_ref() {
+        plate = plate.child(
+            rune::el()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(pixels, rune::SurfaceFit::Fill),
+        );
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(shell::kicker(k, "Cover"))
+        .child(shell::prose(
+            k,
+            "Pick art from Assets, or Default cover to clear a custom plate.",
+        ))
+        .child(
+            Select::new("pick-ruleset-art", &options)
+                .appearance(SelectAppearance::Field)
+                .fill()
+                .label("Cover")
+                .placeholder("Default cover")
+                .current(Some(shown.as_str()))
+                .open(open)
+                .on_toggle(|s: &mut Studio| {
+                    if s.audio_menu == "pick-ruleset-art" {
+                        s.audio_menu.clear();
+                    } else {
+                        s.audio_menu = "pick-ruleset-art".into();
+                    }
+                })
+                .on_close(|s: &mut Studio| {
+                    if s.audio_menu == "pick-ruleset-art" {
+                        s.audio_menu.clear();
+                    }
+                })
+                .on_choose(move |s: &mut Studio, value: &str, _| {
+                    let next = pick
+                        .iter()
+                        .find(|(label, _)| label == value)
+                        .map(|(_, stored)| stored.clone())
+                        .unwrap_or_default();
+                    s.audio_menu.clear();
+                    if next.is_empty() {
+                        s.set_book_art("");
+                        return;
+                    }
+                    if let Some((owner, name)) = next.split_once('|') {
+                        if let Some(stored) = s.adopt_ruleset_art(owner, name) {
+                            s.set_book_art(&stored);
+                        }
+                    } else {
+                        s.set_book_art(&next);
+                    }
+                })
+                .build(k, layer),
+        )
+        .child(plate)
+}
+
+fn library_art_choices(s: &Studio, current: &str) -> Vec<(String, String)> {
+    let mut choices = vec![("Default cover".to_string(), String::new())];
+    let mut labels = vec!["Default cover".to_string()];
+    for file in crate::assets::on_machine(&s.scenarios) {
+        if !file.art && !file.portrait {
+            continue;
+        }
+        let stored = format!("{}|{}", file.file, file.name);
+        let mut label = format!("{} · {}", file.name, file.scenario);
+        if labels.iter().any(|row| row == &label) {
+            label = format!("{label} · {}", file.file);
+        }
+        labels.push(label.clone());
+        choices.push((label, stored));
+    }
+    if !current.is_empty() && choices.iter().all(|(_, stored)| stored != current) {
+        choices.push((current.to_string(), current.to_string()));
+    }
+    choices
+}
+
+fn library_icon_choices(s: &Studio) -> Vec<(String, String)> {
+    let mut choices = Vec::new();
+    let mut labels = Vec::new();
+    for file in crate::assets::on_machine(&s.scenarios) {
+        if !file.icon {
+            continue;
+        }
+        let stored = format!("{}|{}", file.file, file.name);
+        let mut label = format!("{} · {}", file.name, file.scenario);
+        if labels.iter().any(|row| row == &label) {
+            label = format!("{label} · {}", file.file);
+        }
+        labels.push(label.clone());
+        choices.push((label, stored));
+    }
+    choices
+}
+
+pub(super) fn profile_fields(s: &Studio, k: &Kit, book: &crate::model::Book, wait: bool) -> El {
+    if wait {
+        return waiting_lines_panel(s, k, book);
+    }
+    engine_values_panel(s, k, book)
+}
+
+fn waiting_lines_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
+    let mut group = col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Waiting lines"))
+        .child(shell::prose(k, "Copy shown while the table waits on a path."));
+    if book.wait_lines.is_empty() {
+        return group.child(shell::prose(k, "No waiting lines on this ruleset."));
+    }
+    for key in book.wait_lines.keys() {
+        group = group.child(profile_value_field(s, k, true, key, &key.replace('_', " ")));
     }
     group
 }
 
+fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
+    let mut group = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(16.0)
+        .child(shell::kicker(k, "Engine values"))
+        .child(shell::prose(
+            k,
+            "Numbers and switches this ruleset’s resolution model runs. Each group explains the rule; edit a field to retune it.",
+        ));
+    if book.mechanics.is_empty() {
+        return group.child(shell::prose(k, "No engine values on this ruleset."));
+    }
+
+    let mut claimed = std::collections::BTreeSet::new();
+    let sections = book.ruling_sections.clone();
+
+    // Sheet copy is intro-only (no fields) — keep it as a quiet note, not an empty card.
+    if let Some(sheet) = sections.iter().find(|section| section.id == "sheet") {
+        let blurb = fill_ruling_sentence(s, &sheet.sentence, &sheet.fields);
+        if !blurb.is_empty() {
+            group = group.child(shell::prose(k, &blurb).key("ruling-sheet-note"));
+        }
+    }
+
+    for section in &sections {
+        if section.id == "sheet" {
+            continue;
+        }
+        let present: Vec<_> = section
+            .fields
+            .iter()
+            .filter(|field| book.mechanics.contains_key(&field.key))
+            .collect();
+        if present.is_empty() {
+            continue;
+        }
+        for field in &present {
+            claimed.insert(field.key.clone());
+        }
+        let mut panel = col()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .padding(12.0)
+            .radius(4.0)
+            .border(1.0, shell::cream().alpha(0.10))
+            .key(format!("ruling-{}", section.id))
+            .child(shell::stack_title(k, &section.title));
+        if !section.runs {
+            panel = panel.child(shell::kicker(k, "Stored · not applied by the engine yet"));
+        }
+        let blurb = fill_ruling_sentence(s, &section.sentence, &section.fields);
+        if !blurb.is_empty() {
+            panel = panel.child(shell::prose(k, &blurb));
+        }
+        for field in present {
+            panel = panel.child(profile_value_field(s, k, false, &field.key, &field.label));
+        }
+        group = group.child(panel);
+    }
+
+    let leftovers: Vec<_> = book
+        .mechanics
+        .keys()
+        .filter(|key| !claimed.contains(*key))
+        .cloned()
+        .collect();
+    if !leftovers.is_empty() {
+        let mut panel = col()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .padding(12.0)
+            .radius(4.0)
+            .border(1.0, shell::cream().alpha(0.10))
+            .key("ruling-other")
+            .child(shell::stack_title(k, "Other"))
+            .child(shell::prose(
+                k,
+                "Extra values on this ruleset that are not part of a named group.",
+            ));
+        for key in leftovers {
+            panel = panel.child(profile_value_field(
+                s,
+                k,
+                false,
+                &key,
+                &key.replace('_', " "),
+            ));
+        }
+        group = group.child(panel);
+    }
+    group
+}
+
+fn profile_value_field(s: &Studio, k: &Kit, wait: bool, key: &str, label: &str) -> El {
+    let Some(draft) = s.rules_value_drafts.get(&(wait, key.to_string())) else {
+        return col();
+    };
+    let id = key.to_string();
+    Field::new()
+        .label(label)
+        .control(
+            TextInput::new(draft)
+                .label(label)
+                .width(None)
+                .on_edit(move |s: &mut Studio| s.edit_rules_value(wait, &id))
+                .on_change(|s: &mut Studio, _| s.dirty = true)
+                .build(k)
+                .key(format!("profile-{wait}-{key}")),
+        )
+        .build(k)
+}
+
+fn fill_ruling_sentence(
+    s: &Studio,
+    template: &str,
+    fields: &[crate::model::RulingField],
+) -> String {
+    if template.trim().is_empty() {
+        return String::new();
+    }
+    let mut out = template.to_string();
+    for field in fields {
+        let needle = format!("{{{}}}", field.key);
+        if !out.contains(&needle) {
+            continue;
+        }
+        let raw = s
+            .rules_value_drafts
+            .get(&(false, field.key.clone()))
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("");
+        out = out.replace(&needle, &format_ruling_value(raw, &field.kind));
+    }
+    out
+}
+
+fn format_ruling_value(raw: &str, kind: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "…".into();
+    }
+    match kind {
+        "bool" => match trimmed {
+            "true" => "on".into(),
+            "false" => "off".into(),
+            other => other.to_string(),
+        },
+        "lines" => match serde_json::from_str::<Vec<String>>(trimmed) {
+            Ok(rows) if !rows.is_empty() => rows.join(", "),
+            _ => trimmed.to_string(),
+        },
+        "map" => match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(trimmed)
+        {
+            Ok(map) if !map.is_empty() => map
+                .into_iter()
+                .map(|(key, value)| match value {
+                    serde_json::Value::Number(n) => format!("{key} {n}"),
+                    serde_json::Value::String(text) => format!("{key} {text}"),
+                    other => format!("{key} {other}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => trimmed.to_string(),
+        },
+        _ => trimmed.to_string(),
+    }
+}
+
 fn status(s: &Studio, k: &Kit) -> El {
-    text(s.status.clone())
+    let status = shell::visible_status(s.surface, &s.status);
+    if status.is_empty() {
+        return col().key("status-line");
+    }
+    text(status.to_string())
         .key("status-line")
         .font(k.ty.small)
-        .color(k.c.text_muted)
+        .color(shell::status_color(status))
         .wrap()
         .w_full()
         .min_w(0.0)

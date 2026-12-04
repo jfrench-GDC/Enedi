@@ -145,7 +145,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         .min_h(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::stack_title(k, "Table Designer"))
+        .child(shell::kicker(k, "Layout"))
         .child(shell::prose(
             k,
             "Preview with sample data. Save to publish the layout to the table.",
@@ -337,7 +337,7 @@ fn preview(
         if zone.blocks.is_empty() {
             body = body.child(shell::prose(
                 k,
-                "This tab is empty. Add a component from the palette.",
+                "Empty. Add a component.",
             ));
         }
         let end = ScreenInsertion {
@@ -418,7 +418,7 @@ fn palette(s: &Studio, k: &Kit, book: &Book, face: DeskFace, current: Option<&Sc
     let picked = selected(s, face);
     let mut sidebar = col().h_full().min_h(0.0).gap(6.0).padding(10.0).radius(8.0).fill(k.c.layer_01)
         .child(shell::stack_title(k, "Components"))
-        .child(shell::prose(k, "Drag a component into the preview or onto another tab. To use the keyboard, select a component, then choose a tab and placement."));
+        .child(shell::prose(k, "Drag into the preview, or select then place."));
     if let Some(off) = off {
         let at = ScreenInsertion {
             zone: off.id.clone(),
@@ -443,14 +443,16 @@ fn palette(s: &Studio, k: &Kit, book: &Book, face: DeskFace, current: Option<&Sc
             let id = id.to_owned();
             let place = at.clone();
             removed = removed.child(
-                Button::new("Remove selected")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Studio| {
+                shell::icon_action(
+                    k,
+                    &crate::icons::TRASH,
+                    "Remove selected",
+                    "designer-remove-selected",
+                    move |s: &mut Studio| {
                         s.place_screen_block(face, &id, &place);
-                    })
-                    .build(k)
-                    .press_on_return()
-                    .key("designer-remove-selected"),
+                    },
+                )
+                .press_on_return(),
             );
         }
         if let Some(id) = picked.filter(|id| off.blocks.iter().any(|block| block.id == *id))

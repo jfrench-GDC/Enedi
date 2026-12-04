@@ -24,6 +24,33 @@ pub fn beside_kind(scenario_file: &str, extension: &str) -> Option<PathBuf> {
     beside(scenario_file, extension)
 }
 
+/// Resolve `owner.yaml|name.jpg` from `*.art`, `*.art/rulesets`, then `*.portraits`.
+pub fn picture_path(owner: &str, name: &str) -> Option<PathBuf> {
+    if owner.is_empty()
+        || name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('|')
+    {
+        return None;
+    }
+    for kind in ["art", "portraits", "icons"] {
+        if let Some(dir) = beside(owner, kind) {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+            if kind == "art" {
+                let nested = dir.join("rulesets").join(name);
+                if nested.is_file() {
+                    return Some(nested);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn list_ext(dir: &Path, extensions: &[&str]) -> Vec<String> {
     let mut names = fs::read_dir(dir)
         .ok()

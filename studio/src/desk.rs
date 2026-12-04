@@ -4,7 +4,9 @@
 //! Pack, Journal, and Hands are the player rail. The scene and the table are the
 //! GM desk. Each block reads the table and sends the same actions as the desk client.
 
-use rune::{Align, El, Family, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune::{
+    Align, El, Family, LineCap, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text,
+};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Slider, TextInput};
 use serde_json::Value;
 
@@ -15,7 +17,7 @@ use crate::shell;
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
     if let Some(state) = desk_state(s).filter(|_| s.desk_face == DeskFace::Player) {
         if creation_open(state) {
-            return (col().w(0.0), create_screen(s, k, state), col().w(0.0));
+            return (col().w(0.0), create_screen(s, k, state), create_case_panel(s, k, state));
         }
     }
     let story = story(s, k);
@@ -60,10 +62,6 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
     let system = state.get("system").cloned().unwrap_or(Value::Null);
     let labels = system.get("labels").cloned().unwrap_or(Value::Null);
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
-    let game = {
-        let name = string(&system, "name");
-        if name.is_empty() { "Dicebound".into() } else { name }
-    };
     let budget = state
         .get("pc")
         .and_then(|pc| pc.get("vitals_budget"))
@@ -72,6 +70,8 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
         .max(2) as i32;
     let points = s.forge_points();
     let vital_sum = s.forge_hp + s.forge_sanity;
+    let (_, _, _, point_budget) = s.forge_shape();
+    let ready = points == point_budget && vital_sum == budget;
     let page = col()
         .key("create-screen")
         .w_full()
@@ -79,7 +79,7 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .fill(shell::color("#0e0d0c"))
-        .child(create_head(k, &game, &labels, state))
+        .child(create_identity(s, k, &pc, &labels))
         .child(
             col()
                 .w_full()
@@ -87,20 +87,19 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(
-                    row()
+                    col()
                         .w_full()
-                        .gap(28.0)
-                        .padding(24.0)
+                        .gap(18.0)
+                        .padding(20.0)
+                        .pt(12.0)
                         .pl(shell::PAGE_INSET)
-                        .child(create_portrait(s, k, &pc).grow(0.92).min_w(240.0).h_full())
-                        .child(create_rail(s, k, state, &pc, &labels, budget).grow(1.2).min_w(0.0)),
+                        .pr(20.0)
+                        .child(create_vitals(s, k, &labels, budget))
+                        .child(create_forge(s, k)),
                 ),
         )
-        .child(create_actions(k, &labels, points == 10 && vital_sum == budget));
-    if s.status.is_empty()
-        || s.status.ends_with("is on the table.")
-        || s.status.contains("Nothing was charged")
-    {
+        .child(create_actions(k, &labels, ready, point_budget, points, vital_sum, budget));
+    if s.status.is_empty() || s.status.ends_with("is on the table.") {
         page
     } else {
         page.child(
@@ -115,188 +114,182 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
     }
 }
 
-fn create_head(k: &Kit, game: &str, labels: &Value, state: &Value) -> El {
-    let party = state
-        .get("party")
-        .and_then(Value::as_array)
-        .map(|rows| rows.len())
-        .unwrap_or(1);
-    let provider = string(state, "provider").to_lowercase();
-    let full_ai = !provider.is_empty() && provider != "manual" && provider != "none";
-    let mut modes = row().gap(8.0).pt(12.0);
-    modes = modes.child(mode_pill(k, if party <= 1 { "Solo" } else { "Party" }));
-    modes = modes.child(mode_pill(k, if full_ai { "Full AI GM" } else { "Table" }));
-    row()
-        .w_full()
-        .padding(24.0)
-        .pl(shell::PAGE_INSET)
-        .pb(0.0)
-        .gap(16.0)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(display(k, game, 42.0))
-                .child(kicker_line(
-                    k,
-                    &labeled(labels, "create_title", "Bind your Dice").to_uppercase(),
-                ))
-                .child(modes),
-        )
-}
-
-fn mode_pill(k: &Kit, label: &str) -> El {
-    text(label.to_uppercase())
-        .font(TextStyle {
-            weight: 700.0,
-            size: 10.0,
-            ..k.ty.small
-        })
-        .color(shell::color("#a89b88"))
-        .py(6.0)
-        .px(10.0)
-        .border(1.0, shell::color("#f4ecdd").alpha(0.28))
-        .radius(2.0)
-}
-
-fn create_portrait(s: &Studio, k: &Kit, pc: &Value) -> El {
+/// Compact recognition strip — portrait thumb + name + Bind kicker. Not a hero image.
+fn create_identity(s: &Studio, k: &Kit, pc: &Value, labels: &Value) -> El {
     let name = {
         let named = string(pc, "name");
         if named.is_empty() { "You".into() } else { named }
     };
-    let mut plate = col()
-        .h_full()
-        .min_h(420.0)
+    let thumb = create_portrait_thumb(s, k, pc, &name);
+    row()
+        .key("create-identity")
         .w_full()
-        .fill(shell::color("#1f1c19"))
-        .border(1.0, shell::color("#f4ecdd").alpha(0.28))
-        .clip_soft(0.0);
-    if let Some(pixels) = portrait_art(s, &string(pc, "portrait")) {
-        plate = plate.child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .pixels_fit(&pixels, SurfaceFit::Fit),
-        );
-    } else {
-        plate = plate.child(
+        .center_y()
+        .gap(14.0)
+        .padding(16.0)
+        .pl(shell::PAGE_INSET)
+        .pr(20.0)
+        .pb(10.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#f4ecdd").alpha(0.12))
+        .child(thumb)
+        .child(
             col()
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .center()
-                .child(display(k, &initials(&name), 28.0).color(shell::color("#ff5c00"))),
-        );
-    }
-    plate
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(kicker_line(
+                    k,
+                    &labeled(labels, "create_title", "Bind your Dice").to_uppercase(),
+                ))
+                .child(display(k, &name, 24.0)),
+        )
 }
 
-fn create_rail(s: &Studio, k: &Kit, state: &Value, pc: &Value, labels: &Value, budget: i32) -> El {
+fn create_portrait_thumb(s: &Studio, k: &Kit, pc: &Value, name: &str) -> El {
+    let plate = el()
+        .key("create-portrait")
+        .size(64.0, 64.0)
+        .fill(shell::color("#1f1c19"))
+        .border(1.0, shell::color("#f4ecdd").alpha(0.22))
+        .radius(5.0)
+        .clip_soft(0.0);
+    if let Some(pixels) = portrait_art(s, &string(pc, "portrait")) {
+        plate.pixels_fit(&pixels, SurfaceFit::Fill)
+    } else {
+        plate.child(
+            col()
+                .w_full()
+                .h_full()
+                .center()
+                .child(display(k, &initials(name), 18.0).color(shell::color("#ff5c00"))),
+        )
+    }
+}
+
+fn create_case_panel(s: &Studio, k: &Kit, state: &Value) -> El {
+    let _ = s;
+    let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let name = {
-        let named = string(pc, "name");
+        let named = string(&pc, "name");
         if named.is_empty() { "You".into() } else { named }
     };
     let title = case_title(&string(state, "scenario"));
     let briefing = paras(&string(state, "scenario_description"));
     let prologue = string(state, "intro");
-    let background = paras(&string(pc, "background"));
-    let mut page = col().w_full().min_w(0.0).gap(16.0).key("create-case");
-    if !title.is_empty() || !briefing.is_empty() || !prologue.is_empty() {
-        page = page.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .padding(12.0)
-                .radius(4.0)
-                .fill(shell::color("#211e1b"))
-                .border(1.0, shell::cream().alpha(0.12))
-                .child(kicker_line(k, "CASE"))
-                .child(if title.is_empty() {
-                    col()
-                } else {
-                    display(k, &title, 26.0)
-                })
-                .child(if let Some(first) = briefing.first() {
-                    quote(k, first)
-                } else {
-                    col()
-                })
-                .children({
-                    let mut deeper = briefing.iter().skip(1).cloned().collect::<Vec<_>>();
-                    if !prologue.is_empty() {
-                        deeper.push(prologue);
-                    }
-                    if deeper.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![
-                            kicker_line(k, "FULL BRIEFING"),
-                            quote(k, &deeper.join("\n\n")),
-                        ]
-                    }
-                }),
-        );
+    let background = paras(&string(&pc, "background"));
+    let lede = briefing
+        .first()
+        .cloned()
+        .or_else(|| (!prologue.is_empty()).then_some(prologue))
+        .unwrap_or_default();
+    let inv_blurb = background.first().cloned().unwrap_or_default();
+    let mut body = col().w_full().min_w(0.0).gap(16.0).key("create-case");
+    if !title.is_empty() {
+        body = body.child(display(k, &title, 20.0));
     }
-    page = page.child(
-        col()
+    if !lede.is_empty() {
+        body = body.child(quote(k, &trim_words(&lede, 42)));
+    }
+    if !name.is_empty() {
+        let mut inv = col()
             .w_full()
             .min_w(0.0)
-            .gap(8.0)
-            .padding(12.0)
-            .radius(4.0)
-            .fill(shell::color("#211e1b"))
-            .border(1.0, shell::cream().alpha(0.12))
+            .gap(6.0)
+            .pt(4.0)
             .child(kicker_line(k, "INVESTIGATOR"))
-            .child(display(k, &name, 22.0))
-            .child(if let Some(first) = background.first() {
-                quote(k, first)
-            } else {
-                col()
-            })
-            .children(if background.len() > 1 {
-                vec![
-                    kicker_line(k, "BEFORE MINSTER"),
-                    quote(k, &background[1..].join("\n\n")),
-                ]
-            } else {
-                Vec::new()
-            }),
-    );
-    let points = s.forge_points();
+            .child(display(k, &name, 17.0));
+        if !inv_blurb.is_empty() {
+            inv = inv.child(lead(k, &trim_words(&inv_blurb, 28)));
+        }
+        body = body.child(inv);
+    }
+    col()
+        .key("create-case-panel")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .fill(shell::color("#1a1816"))
+        .child(
+            shell::scrolling(body.padding(16.0).pt(20.0))
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(0.0),
+        )
+}
+
+fn trim_words(raw: &str, max: usize) -> String {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    if words.len() <= max {
+        return raw.to_string();
+    }
+    format!("{}…", words[..max].join(" "))
+}
+
+fn create_vitals(s: &Studio, k: &Kit, labels: &Value, budget: i32) -> El {
     let vital_sum = s.forge_hp + s.forge_sanity;
-    let (dies, sides, slots, point_budget) = s.forge_shape();
-    let dice_lead = format!(
-        "{point_budget} points across {dies} dice. {slots} icon slots per face — mix stats. Icons are the points. Each die has {sides} faces."
-    );
-    page.child(
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(14.0)
-            .padding(12.0)
-            .radius(4.0)
-            .fill(shell::color("#211e1b"))
-            .border(1.0, shell::cream().alpha(0.12))
-            .child(kicker_line(k, &labeled(labels, "create_body", "Body and Sanity").to_uppercase()))
-            .child(lead(k, &labeled(labels, "create_body_lead", "Twenty-five points, split between HP and Sanity. You choose the balance.")))
-            .child(vital_row(k, "HP", "vital-hp", s.forge_hp, budget, true))
-            .child(vital_row(k, &labeled(labels, "sanity", "Sanity"), "vital-sanity", s.forge_sanity, budget, false))
-            .child(budget_line(k, vital_sum, budget, vital_sum == budget))
-            .child(kicker_line(k, &labeled(labels, "create_dice", "Iron and Glass").to_uppercase()))
-            .child(lead(k, &labeled(labels, "create_dice_lead", &dice_lead)))
-            .child(forge_grid(s, k))
-            .child(budget_line(k, points, point_budget, points == point_budget)),
-    )
+    col()
+        .key("create-vitals")
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.0)
+                .child(
+                    kicker_line(k, &labeled(labels, "create_body", "Body and Sanity").to_uppercase())
+                        .grow(1.0),
+                )
+                .child(budget_line(k, vital_sum, budget, vital_sum == budget)),
+        )
+        .child(vital_row(k, "HP", "vital-hp", s.forge_hp, budget, true))
+        .child(vital_row(
+            k,
+            &labeled(labels, "sanity", "Sanity"),
+            "vital-sanity",
+            s.forge_sanity,
+            budget,
+            false,
+        ))
+}
+
+fn create_forge(s: &Studio, k: &Kit) -> El {
+    let points = s.forge_points();
+    let (dies, sides, _slots, point_budget) = s.forge_shape();
+    let shape = format!("{dies} × d{sides} · {point_budget} points");
+    col()
+        .key("create-forge")
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.0)
+                .child(kicker_line(k, "DICE").grow(1.0))
+                .child(budget_line(k, points, point_budget, points == point_budget)),
+        )
+        .child(
+            text(shape)
+                .font(TextStyle { weight: 650.0, size: 12.0, ..k.ty.small })
+                .color(shell::color("#a89b88")),
+        )
+        .child(forge_grid(s, k))
 }
 
 fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool) -> El {
     row()
         .w_full()
         .center_y()
-        .gap(12.0)
+        .gap(10.0)
         .child(
             text(label.to_owned())
-                .font(TextStyle { weight: 700.0, size: 14.0, ..k.ty.body })
+                .font(TextStyle { weight: 700.0, size: 13.0, ..k.ty.body })
                 .color(shell::cream())
-                .w(64.0),
+                .w(56.0),
         )
         .child(
             Slider::new(key, value as f32)
@@ -306,163 +299,214 @@ fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool)
                 .step(1.0)
                 .width(220.0)
                 .on_change(move |s: &mut Studio, next, _done| {
-                    if hp { s.set_vital_hp(next); } else { s.set_vital_sanity(next); }
+                    if hp {
+                        s.set_vital_hp(next);
+                    } else {
+                        s.set_vital_sanity(next);
+                    }
                 })
-                .build(k),
+                .build(k)
+                .grow(1.0),
         )
         .child(
             text(value.to_string())
                 .font(TextStyle {
                     family: Family::Named("Georgia"),
-                    size: 18.0,
+                    size: 16.0,
                     weight: 700.0,
                     ..k.ty.body
                 })
                 .color(shell::color("#ff5c00"))
-                .w(36.0),
+                .w(32.0),
         )
 }
 
 fn forge_grid(s: &Studio, k: &Kit) -> El {
     let (dies, sides, slots, _) = s.forge_shape();
     let names = ["iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel"];
-    let mut grid = col().w_full().gap(16.0);
-    for die in 0..dies {
-        let name = names
-            .get(die)
-            .copied()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("die{}", die + 1));
-        let cols = sides.max(1).min(8);
-        let mut faces = row().w_full().equal_columns(cols).gap(6.0);
-        for face in 0..sides {
-            faces = faces.child(face_cell(s, k, die, face, sides, slots, &name));
+    // Two columns when there are several dice so 4×d4 stays above the fold.
+    let columns = if dies >= 4 { 2 } else { 1 };
+    let mut rows = col().w_full().gap(10.0);
+    let mut index = 0usize;
+    while index < dies {
+        let mut pair = row().w_full().gap(12.0).equal_columns(columns);
+        for _ in 0..columns {
+            if index >= dies {
+                pair = pair.child(col().grow(1.0));
+                break;
+            }
+            let name = names
+                .get(index)
+                .copied()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("die{}", index + 1));
+            let die = index;
+            index += 1;
+            let mut faces = row().w_full().gap(4.0);
+            for face in 0..sides {
+                faces = faces.child(
+                    face_chip(s, k, die, face, sides, slots, &name).grow(1.0).min_w(0.0),
+                );
+            }
+            pair = pair.child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(6.0)
+                    .padding(10.0)
+                    .radius(6.0)
+                    .fill(shell::color("#f4ecdd").alpha(0.04))
+                    .border(1.0, shell::color("#f4ecdd").alpha(0.12))
+                    .child(die_row_label(k, &name, sides))
+                    .child(faces),
+            );
         }
-        grid = grid.child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(
-                    text(name.to_uppercase())
-                        .font(TextStyle { weight: 750.0, size: 11.0, ..k.ty.small })
-                        .color(shell::color("#a89b88")),
-                )
-                .child(faces),
-        );
+        rows = rows.child(pair);
     }
-    grid
+    rows
 }
 
-fn face_cell(s: &Studio, k: &Kit, die: usize, face: usize, sides: usize, slots: usize, name: &str) -> El {
-    let mut counts: Vec<(String, i32)> = Vec::new();
-    let mut built: Vec<Option<El>> = Vec::with_capacity(slots);
+fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            el()
+                .size(16.0, 16.0)
+                .shape(die_face_shape(
+                    sides,
+                    shell::color("#f4ecdd").alpha(0.12),
+                    shell::color("#ff5c00").alpha(0.9),
+                    1.0,
+                )),
+        )
+        .child(
+            text(format!("{} · d{sides}", name.to_uppercase()))
+                .font(TextStyle { weight: 750.0, size: 10.0, ..k.ty.small })
+                .color(shell::color("#a89b88")),
+        )
+}
+
+/// One face of a die — compact chip, not a tall empty card.
+fn face_chip(
+    s: &Studio,
+    k: &Kit,
+    die: usize,
+    face: usize,
+    sides: usize,
+    slots: usize,
+    name: &str,
+) -> El {
     let stride = sides * slots;
+    let mut attrs = Vec::new();
     for slot in 0..slots {
         let index = die * stride + face * slots + slot;
         let attr = s.forge_slots.get(index).cloned().unwrap_or_default();
         if !attr.is_empty() {
-            if let Some(found) = counts.iter_mut().find(|(mark, _)| mark == &attr) {
-                found.1 += 1;
-            } else {
-                counts.push((attr.clone(), 1));
-            }
+            attrs.push(attr);
         }
-        built.push(Some(face_slot(index, &attr, &format!("forge-{name}-{face}-{slot}"))));
     }
-    let set = !counts.is_empty();
-    let lab = if counts.is_empty() {
-        "Blank".into()
+    let set = !attrs.is_empty();
+    // Primary tap cycles the first slot; extra slots (face_cap > 1) show as stacked marks.
+    let primary = die * stride + face * slots;
+    let mut marks = row().gap(2.0).justify_center();
+    if attrs.is_empty() {
+        let (mark, tint) = face_mark("");
+        marks = marks.child(icon(mark, 14.0).color(tint));
     } else {
-        counts
-            .into_iter()
-            .map(|(attr, n)| if n > 1 { format!("{attr}×{n}") } else { attr })
-            .collect::<Vec<_>>()
-            .join(" · ")
-    };
-    let icons = if slots == 3 && built.len() >= 3 {
-        let top = built[0].take().unwrap().w(28.0);
-        let left = built[1].take().unwrap().grow(1.0);
-        let right = built[2].take().unwrap().grow(1.0);
-        col()
-            .w_full()
-            .grow(1.0)
-            .gap(3.0)
-            .child(row().w_full().justify_center().child(top))
-            .child(row().w_full().gap(3.0).child(left).child(right))
-    } else {
-        let mut row_icons = row().w_full().gap(3.0).wrap();
-        for cell in built.into_iter().flatten() {
-            row_icons = row_icons.child(cell.grow(1.0));
+        for attr in &attrs {
+            let (mark, tint) = face_mark(attr);
+            marks = marks.child(icon(mark, 14.0).color(tint));
         }
-        col().w_full().grow(1.0).child(row_icons)
-    };
-    col()
-        .w_full()
-        .min_h(78.0)
-        .aspect_ratio(1.0)
-        .fill(if set { shell::color("#24211e") } else { shell::color("#1f1c19") })
-        .border(1.0, if set { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.28) })
-        .radius(2.0)
-        .padding(4.0)
-        .gap(3.0)
-        .child(icons)
-        .child(
-            text(lab.to_uppercase())
-                .font(TextStyle { weight: 650.0, size: 8.0, ..k.ty.small })
-                .color(if set { shell::color("#a89b88") } else { shell::color("#5c5146") }),
-        )
-}
-
-fn face_slot(index: usize, attr: &str, key: &str) -> El {
-    let (mark, tint) = match attr {
-        "Brawn" => (&icons::FACE_BRAWN, shell::color("#c44a3a")),
-        "Finesse" => (&icons::FACE_FINESSE, shell::color("#8a9a7a")),
-        "Vision" => (&icons::FACE_VISION, shell::color("#6a8aaa")),
-        "Resolve" | "Insight" => (&icons::FACE_RESOLVE, shell::color("#e0a33a")),
-        _ => (&icons::FACE_EMPTY, shell::color("#a89b88")),
-    };
+    }
     el()
-        .h(22.0)
+        .h(36.0)
         .center()
-        .border(1.0, if attr.is_empty() { shell::color("#f4ecdd").alpha(0.18) } else { shell::color("#ff5c00") })
-        .radius(2.0)
-        .fill(if attr.is_empty() { shell::color("#1f1c19") } else { shell::color("#24211e") })
-        .child(icon(mark, 14.0).color(tint))
-        .on_press(move |s: &mut Studio| s.cycle_forge_slot(index))
-        .key(key)
+        .fill(if set {
+            shell::color("#24211e")
+        } else {
+            shell::color("#1f1c19")
+        })
+        .border(
+            1.0,
+            if set {
+                shell::color("#ff5c00")
+            } else {
+                shell::color("#f4ecdd").alpha(0.20)
+            },
+        )
+        .radius(4.0)
+        .child(marks)
+        .on_press(move |s: &mut Studio| s.cycle_forge_slot(primary))
+        .key(format!("forge-chip-{name}-{face}"))
+        .help(if set {
+            attrs.join(" · ")
+        } else {
+            "Blank face — click to mark".into()
+        })
 }
 
-fn create_actions(k: &Kit, labels: &Value, ready: bool) -> El {
-    row()
+fn create_actions(
+    k: &Kit,
+    labels: &Value,
+    ready: bool,
+    point_budget: i32,
+    points: i32,
+    vital_sum: i32,
+    vital_budget: i32,
+) -> El {
+    let need = if !ready {
+        format!("Face marks {points}/{point_budget} · vitals {vital_sum}/{vital_budget}")
+    } else {
+        String::new()
+    };
+    let mut bar = col()
         .w_full()
-        .gap(12.0)
+        .gap(8.0)
         .padding(16.0)
         .pl(shell::PAGE_INSET)
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.16))
-        .child(
-            Button::new(labeled(labels, "create_skip", "Take the example dice"))
-                .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.bind_dice(true))
-                .build(k)
-                .grow(1.0)
-                .h(52.0)
-                .key("forge-skip"),
-        )
-        .child(
-            Button::new(labeled(labels, "create_commit", "Bind"))
-                .variant(ButtonVariant::Submit)
-                .disabled(!ready)
-                .help(if ready {
-                    "Commit these dice and vitals"
-                } else {
-                    "Need ten face marks and vitals that spend the full budget"
-                })
-                .on_press(|s: &mut Studio| s.bind_dice(false))
-                .build(k)
-                .grow(1.0)
-                .h(52.0)
-                .key("forge-go"),
-        )
+        .pr(24.0)
+        .fill(shell::color("#12100e"))
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.14));
+    if !need.is_empty() {
+        bar = bar.child(
+            text(need)
+                .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
+                .color(shell::color("#e7a29b"))
+                .align(Align::Center)
+                .w_full(),
+        );
+    }
+    bar.child(
+        row()
+            .w_full()
+            .gap(12.0)
+            .child(
+                Button::new(labeled(labels, "create_skip", "Take the example dice"))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.bind_dice(true))
+                    .build(k)
+                    .grow(1.0)
+                    .h(48.0)
+                    .key("forge-skip"),
+            )
+            .child(
+                Button::new(labeled(labels, "create_commit", "Bind"))
+                    .variant(ButtonVariant::Submit)
+                    .disabled(!ready)
+                    .help(if ready {
+                        "Commit these dice and vitals".to_string()
+                    } else {
+                        "Spend the full face and vitals budgets".into()
+                    })
+                    .on_press(|s: &mut Studio| s.bind_dice(false))
+                    .build(k)
+                    .grow(1.0)
+                    .h(48.0)
+                    .key("forge-go"),
+            ),
+    )
 }
 
 fn display(k: &Kit, value: &str, size: f32) -> El {
@@ -518,15 +562,23 @@ fn budget_line(k: &Kit, have: i32, need: i32, ok: bool) -> El {
 }
 
 fn portrait_art(s: &Studio, url: &str) -> Option<rune::Pixels> {
-    let name = url.rsplit('/').next().filter(|name| !name.is_empty())?;
+    let raw = url.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some((owner, name)) = raw.split_once('|') {
+        let path = crate::audio::picture_path(owner, name)?;
+        return crate::pictures::open(&path);
+    }
+    let name = raw.rsplit('/').next().filter(|name| !name.is_empty())?;
     let file = s.desk.as_ref().and_then(|desk| {
         s.scenarios
             .iter()
             .find(|scene| scene.id == desk.scenario_id)
             .map(|scene| scene.file.clone())
     })?;
-    let dir = crate::audio::portraits(&file)?;
-    crate::pictures::open(&dir.join(name))
+    let path = crate::audio::picture_path(&file, name)?;
+    crate::pictures::open(&path)
 }
 
 fn initials(name: &str) -> String {
@@ -605,7 +657,7 @@ fn story(s: &Studio, k: &Kit) -> El {
         }
         return page
             .child(shell::stack_title(k, &string(state, "scenario")))
-            .child(shell::prose(k, "Choose an open seat to enter the room."))
+            .child(shell::prose(k, "Choose a seat."))
             .child(seats)
             .child(shell::prose(k, &s.status));
     }
@@ -630,7 +682,8 @@ fn story(s: &Studio, k: &Kit) -> El {
         };
     }
     if let Some((result, key, stage)) = pending_theater(s) {
-        return page.child(theater(k, result, key, stage));
+        let kinds = die_kinds_wire(s.table_state.as_ref());
+        return page.child(theater(s, k, result, key, stage, &kinds));
     }
     if let Some(line) = wait_pill_text(s) {
         page = page.child(think_pill(k, &line));
@@ -639,7 +692,6 @@ fn story(s: &Studio, k: &Kit) -> El {
         && authored_panel(state).is_some()
         && !s.status.is_empty()
         && !s.status.ends_with("is on the table.")
-        && !s.status.contains("Nothing was charged")
         && s.status != "Connected as a guest."
     {
         page = page.child(shell::prose(k, &s.status).key("desk-action-status"));
@@ -700,7 +752,7 @@ fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
         .child(shell::stack_title(k, title))
         .child(shell::prose(k, &detail))
         .child(reset_controls(s, k, state))
-        .child(Button::new("Stay with the story")
+        .child(Button::new("Keep reading")
             .variant(ButtonVariant::Outline)
             .on_press(|s: &mut Studio| s.desk_terminal_dismissed = true)
             .build(k))
@@ -799,20 +851,46 @@ fn theater_uses_authoritative_dicebound_gate_math() {
     );
 }
 
-fn theater(k: &Kit, result: &Value, key: String, stage: usize) -> El {
-    let shown = match string(result, "mode").as_str() {
-        "protocol" => "◇".to_string(),
+fn theater(s: &Studio, k: &Kit, result: &Value, key: String, stage: usize, kinds: &Value) -> El {
+    let mode = string(result, "mode");
+    let face = result
+        .get("natural")
+        .filter(|value| !value.is_null())
+        .or_else(|| result.get("d20").filter(|value| !value.is_null()))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tumbling = s
+        .theater_dice_until
+        .is_some_and(|until| std::time::Instant::now() < until);
+    let face_mark = match mode.as_str() {
+        "protocol" => plain_face(k, "◇"),
         "fudge" => {
-            let faces = array(result, "dice").iter()
-                .map(|face| match face.as_i64() {
-                    Some(n) if n < 0 => "−", Some(n) if n > 0 => "+", _ => "○",
-                }).collect::<Vec<_>>().join(" ");
-            if faces.is_empty() { "4dF".into() } else { faces }
+            let faces = array(result, "dice")
+                .iter()
+                .map(|die| match die.as_i64() {
+                    Some(n) if n < 0 => "−",
+                    Some(n) if n > 0 => "+",
+                    _ => "○",
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            plain_face(k, if faces.is_empty() { "4dF" } else { &faces })
         }
-        _ => result.get("natural").filter(|value| !value.is_null())
-            .or_else(|| result.get("d20").filter(|value| !value.is_null()))
-            .map(value_text)
-            .unwrap_or_else(|| "·".into()),
+        // Gates and incoming attacks: real d20 plate; own clock, not the pool well.
+        _ if face > 0 || mode == "d20" || result.get("d20").is_some() => {
+            let chrome = die_chrome_of(result);
+            let faces = theater_d20_faces(result, face);
+            d20_plates(k, &faces, chrome, kinds, s.theater_dice_until)
+        }
+        _ => plain_face(
+            k,
+            &result
+                .get("natural")
+                .filter(|value| !value.is_null())
+                .or_else(|| result.get("d20").filter(|value| !value.is_null()))
+                .map(value_text)
+                .unwrap_or_else(|| "·".into()),
+        ),
     };
     let outcome = string(result, "outcome");
     let action = string(result, "action");
@@ -836,10 +914,10 @@ fn theater(k: &Kit, result: &Value, key: String, stage: usize) -> El {
     row().w_full().max_w(608.0).items_center().gap(12.0).padding(12.0)
         .border(1.0, shell::color("#e0a33a").alpha(0.65))
         .radius(8.0)
-        .child(col().size(64.0, 64.0).center().fill(shell::cream()).radius(12.0)
-            .child(text(shown).font(k.ty.body_medium).color(shell::ink())))
+        .child(face_mark)
         .child(detail)
         .child(Button::new("Continue").variant(ButtonVariant::Submit)
+            .disabled(tumbling)
             .on_press(move |s: &mut Studio| {
                 s.desk_theater_seen[stage] = Some(key.clone());
                 if s.table_state.as_ref().is_some_and(reaction_waiting) {
@@ -847,6 +925,15 @@ fn theater(k: &Kit, result: &Value, key: String, stage: usize) -> El {
                 }
             }).build(k).key("theater-continue"))
         .key("result-theater")
+}
+
+fn plain_face(k: &Kit, shown: &str) -> El {
+    col()
+        .size(64.0, 64.0)
+        .center()
+        .fill(shell::cream())
+        .radius(12.0)
+        .child(text(shown.to_owned()).font(k.ty.body_medium).color(shell::ink()))
 }
 
 fn story_switch(k: &Kit, log: bool) -> El {
@@ -918,57 +1005,82 @@ fn composer(s: &Studio, k: &Kit) -> El {
         (true, DeskFace::Player) => "Message the GM",
         _ => "Talk, look, act…",
     };
-    let controls = row()
+    let listening = s.desk_recording.is_some();
+    let busy = s.desk_transcription.is_some();
+    let mic_ready = s.desk.is_some() && !busy;
+    let mic_ink = if listening {
+        shell::color("#ff5c00")
+    } else if mic_ready {
+        shell::color("#a89b88")
+    } else {
+        shell::color("#5c5146")
+    };
+    let mic_help = if listening {
+        "Stop dictation (⇧⌘D)"
+    } else if busy {
+        "Transcribing…"
+    } else {
+        "Dictate (⇧⌘D)"
+    };
+    let bar = row()
         .w_full()
         .gap(8.0)
-        .items_end()
+        .items_center()
+        .padding(8.0)
+        .radius(12.0)
+        .fill(shell::color("#141210"))
+        .border(
+            1.0,
+            if listening {
+                shell::color("#ff5c00").alpha(0.55)
+            } else {
+                shell::color("#f4ecdd").alpha(0.14)
+            },
+        )
         .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(
-                    Field::new()
-                        .control(
-                            TextInput::new(&s.desk_line)
-                                .label(label)
-                                .width(None)
-                                .on_edit(|s: &mut Studio| &mut s.desk_line)
-                                .on_change(|_s: &mut Studio, _| {})
-                                .build(k),
-                        )
+            Field::new()
+                .control(
+                    TextInput::new(&s.desk_line)
+                        .label(label)
+                        .width(None)
+                        .on_edit(|s: &mut Studio| &mut s.desk_line)
+                        .on_change(|_s: &mut Studio, _| {})
                         .build(k),
-                ),
+                )
+                .build(k)
+                .grow(1.0)
+                .min_w(0.0),
         )
         .child(
             col()
-                .gap(6.0)
-                .child(Button::new(if s.desk_recording.is_some() { "Stop and transcribe" } else { "Record voice" })
-                    .variant(ButtonVariant::Outline)
-                    .disabled(s.desk.is_none() || s.desk_transcription.is_some())
-                    .on_press(|s: &mut Studio| s.toggle_recording())
-                    .build(k).key("desk-record"))
-                .child(if s.desk_recording.is_some() {
-                    Button::new("Discard recording").variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut Studio| s.cancel_recording())
-                        .build(k).key("desk-discard-recording")
-                } else { col() })
-                .child(
-                    Button::new("Import voice")
-                        .variant(ButtonVariant::Outline)
-                        .disabled(s.desk.is_none() || s.desk_transcription.is_some() || s.desk_recording.is_some())
-                        .on_press_tx(|s: &mut Studio, tx| s.import_voice(tx))
-                        .build(k)
-                        .key("desk-voice"),
-                )
-                .child(
-                    Button::new("Send")
-                        .variant(ButtonVariant::Submit)
-                        .on_press(|s: &mut Studio| s.say_line())
-                        .build(k)
-                        .key("desk-say"),
-                ),
+                .size(36.0, 36.0)
+                .radius(18.0)
+                .items_center()
+                .justify_center()
+                .fill(if listening {
+                    shell::color("#ff5c00").alpha(0.18)
+                } else {
+                    shell::color("#1a1816").alpha(0.0)
+                })
+                .child(icon(&icons::MIC, 20.0).color(mic_ink).a11y_hidden())
+                .on_press(|s: &mut Studio| {
+                    if s.desk.is_none() || s.desk_transcription.is_some() {
+                        return;
+                    }
+                    s.toggle_recording();
+                })
+                .key("desk-dictate")
+                .label(if listening { "Stop dictation" } else { "Dictate" })
+                .help(mic_help),
+        )
+        .child(
+            Button::new("Send")
+                .variant(ButtonVariant::Submit)
+                .on_press(|s: &mut Studio| s.say_line())
+                .build(k)
+                .key("desk-say"),
         );
-    let mut composer = col().w_full().gap(4.0).child(controls);
+    let mut composer = col().w_full().gap(4.0).child(bar);
     if !s.desk_voice_note.is_empty() {
         composer = composer.child(shell::prose(k, &s.desk_voice_note).key("desk-voice-note"));
     }
@@ -978,6 +1090,9 @@ fn composer(s: &Studio, k: &Kit) -> El {
 fn rail(s: &Studio, k: &Kit) -> El {
     let tabs = if s.desk_face == DeskFace::Gm {
         gm_tabs(s)
+            .into_iter()
+            .map(|(id, label)| (id, label, String::new()))
+            .collect()
     } else {
         player_tabs(s)
     };
@@ -1029,7 +1144,7 @@ fn rail(s: &Studio, k: &Kit) -> El {
     });
     // Sheet games keep this line under the play chips. A dice pool replaces it with the well.
     if play_page && !pool {
-        body = body.child(shell::prose(k, "Speak below — look, ask, move."));
+        body = body.child(shell::prose(k, "Type below."));
     }
     let can_roll = state.is_some_and(|state| {
         !reaction_waiting(state) && campaign_ending(state).is_none()
@@ -1052,31 +1167,51 @@ fn rail(s: &Studio, k: &Kit) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(icon_rail(k, &tabs, &current))
+        .child(icon_rail(s, k, &tabs, &current))
         .child(page.grow(1.0).min_w(0.0))
 }
 
-fn player_tabs(s: &Studio) -> Vec<(String, String)> {
-    if let Some(state) = desk_state(s) {
-        if let Some(tabs) = live_rail(state) {
-            return tabs;
-        }
-    }
+fn player_tabs(s: &Studio) -> Vec<(String, String, String)> {
     if let Some(book) = rules_book_for(s) {
         if !book.screens.rail.is_empty() {
-            return book
+            let tabs: Vec<_> = book
                 .screens
                 .rail
                 .iter()
-                .map(|tab| (tab.id.clone(), tab.label.clone()))
+                .map(|tab| (tab.id.clone(), tab.label.clone(), tab.icon.clone()))
+                .collect();
+            if let Some(state) = desk_state(s) {
+                if let Some(live) = live_rail(state) {
+                    // Prefer live labels/order when the table is up; keep Studio icons.
+                    let icons: std::collections::HashMap<&str, &str> = tabs
+                        .iter()
+                        .map(|(id, _, icon)| (id.as_str(), icon.as_str()))
+                        .collect();
+                    return live
+                        .into_iter()
+                        .map(|(id, label)| {
+                            let icon = icons.get(id.as_str()).unwrap_or(&"").to_string();
+                            (id, label, icon)
+                        })
+                        .collect();
+                }
+            }
+            return tabs;
+        }
+    }
+    if let Some(state) = desk_state(s) {
+        if let Some(tabs) = live_rail(state) {
+            return tabs
+                .into_iter()
+                .map(|(id, label)| (id, label, String::new()))
                 .collect();
         }
     }
     vec![
-        ("play".into(), "Play".into()),
-        ("you".into(), "You".into()),
-        ("pack".into(), "Pack".into()),
-        ("journal".into(), "Journal".into()),
+        ("play".into(), "Play".into(), String::new()),
+        ("you".into(), "You".into(), String::new()),
+        ("pack".into(), "Pack".into(), String::new()),
+        ("journal".into(), "Journal".into(), String::new()),
     ]
 }
 
@@ -1099,12 +1234,12 @@ fn gm_tabs(s: &Studio) -> Vec<(String, String)> {
     ]
 }
 
-fn open_tab(s: &Studio, tabs: &[(String, String)]) -> String {
-    if tabs.iter().any(|(id, _)| id == &s.desk_tab) {
+fn open_tab(s: &Studio, tabs: &[(String, String, String)]) -> String {
+    if tabs.iter().any(|(id, _, _)| id == &s.desk_tab) {
         return s.desk_tab.clone();
     }
     tabs.first()
-        .map(|(id, _)| id.clone())
+        .map(|(id, _, _)| id.clone())
         .unwrap_or_default()
 }
 
@@ -1210,10 +1345,22 @@ fn block_title(id: &str) -> &str {
 fn live_rail(state: &Value) -> Option<Vec<(String, String)>> {
     let rail = state.get("system")?.get("rail")?.as_object()?;
     let mut tabs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for key in ["play", "you", "pack", "journal", "hands"] {
         if let Some(Value::String(label)) = rail.get(key) {
             if !label.is_empty() {
                 tabs.push((key.to_string(), label.clone()));
+                seen.insert(key.to_string());
+            }
+        }
+    }
+    for (key, value) in rail {
+        if seen.contains(key) {
+            continue;
+        }
+        if let Value::String(label) = value {
+            if !label.is_empty() {
+                tabs.push((key.clone(), label.clone()));
             }
         }
     }
@@ -1529,7 +1676,7 @@ fn placed_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, state: &Value
             && state.pointer("/system/pool") == Some(&Value::Bool(true))
             && authored_panel(state).is_none() => {
             let pool = pc?.get("pool").unwrap_or(&Value::Null);
-            let ratings = ["Brawn", "Finesse", "Vision", "Resolve"].into_iter()
+            let ratings = ["Brawn", "Finesse", "Vision", "Insight"].into_iter()
                 .map(|attr| (attr.to_string(), int_of(pool, attr).to_string()));
             col().w_full().gap(8.0)
                 .child(shell::kicker(k, "Dice pool"))
@@ -1697,6 +1844,53 @@ mod placement_tests {
         rt.frame(0.0);
         assert!(rt.find("block-dice_pool").is_some());
         assert!(rt.find("roll-pool").is_none());
+    }
+
+    #[test]
+    fn rail_pulses_when_pack_or_journal_gains_a_row() {
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.desk_tab = "play".into();
+        studio.table_state = Some(json!({
+            "hand": [{"id": "knife", "name": "Knife"}],
+            "journal": [{"id": "j1", "text": "Fog"}],
+            "journal_codex": {"scenario": [{"id": "j1", "text": "Fog"}]},
+            "objectives": [],
+            "pc": {"hp": 10, "sanity": 10, "conditions": [], "hands": [], "ailments": [], "pool": {}},
+            "system": {"id": "dicebound", "pool": true, "help": {}},
+            "last_shown": []
+        }));
+        sync_rail_notices(&mut studio);
+        assert!(studio.rail_pulse.get("pack").copied().unwrap_or(0) == 0);
+
+        studio.table_state = Some(json!({
+            "hand": [
+                {"id": "knife", "name": "Knife"},
+                {"id": "letter", "name": "Letter", "unread": true, "readable": true}
+            ],
+            "journal": [
+                {"id": "j1", "text": "Fog"},
+                {"id": "j2", "text": "Bell"}
+            ],
+            "journal_codex": {
+                "scenario": [
+                    {"id": "j1", "text": "Fog"},
+                    {"id": "j2", "text": "Bell"}
+                ]
+            },
+            "objectives": [],
+            "pc": {"hp": 10, "sanity": 10, "conditions": [], "hands": [], "ailments": [], "pool": {}},
+            "system": {"id": "dicebound", "pool": true, "help": {}},
+            "last_shown": []
+        }));
+        sync_rail_notices(&mut studio);
+        assert_eq!(studio.rail_pulse.get("pack").copied().unwrap_or(0), 1);
+        assert_eq!(studio.rail_pulse.get("journal").copied().unwrap_or(0), 1);
+        assert_eq!(pack_unread_count(studio.table_state.as_ref().unwrap()), 1);
+
+        studio.set_desk_tab("pack");
+        assert_eq!(studio.rail_pulse.get("pack").copied().unwrap_or(0), 0);
     }
 }
 
@@ -2659,7 +2853,11 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
                         format!("{who} strikes")
                     },
                 ))
-                .child(d20_plate(k, face, true))
+                .child({
+                    let chrome = die_chrome_of(&pending);
+                    let faces = theater_d20_faces(&pending, face);
+                    d20_plates(k, &faces, chrome, &die_kinds_wire(Some(state)), None)
+                })
                 .child(shell::prose(k, if hit {
                     if defence > 0 { "Still hits — spend more or take it" } else { "Would hit" }
                 } else if defence > 0 { "You slip it" } else { "Would miss" }))
@@ -2876,6 +3074,9 @@ fn percentile_sheet(k: &Kit, pc: &Value) -> El {
     column.child(stat_rows(k, pairs(pc.get("skills"))))
 }
 
+const DICE_FACE_ATTRS: &[&str] = &["Brawn", "Finesse", "Vision", "Insight"];
+const DICE_FACE_CAP: i64 = 3;
+
 fn dice_sheet(k: &Kit, pc: &Value) -> El {
     let prof = pc.get("proficiency");
     let tiles = pairs(pc.get("stats"))
@@ -2888,71 +3089,139 @@ fn dice_sheet(k: &Kit, pc: &Value) -> El {
             (name, score, signed_num(bonus))
         })
         .collect::<Vec<_>>();
+    // Proficiency lives on the tiles as +N — do not dump it again below.
     let mut column = stat_grid(k, tiles);
     if pc.get("ac").is_some() {
         column = column.child(shell::prose(k, &format!("AC  {}", number(pc, "ac"))));
     }
-    let bonuses = pairs(prof);
-    if !bonuses.is_empty() {
-        column = column.child(shell::kicker(k, "Proficiency"));
-        column = column.child(stat_rows(k, bonuses));
-    }
-    let mut faces = Vec::new();
-    for die in array(pc, "dice") {
-        let id = {
-            let named = string(&die, "id");
-            if named.is_empty() { "die".into() } else { named }
-        };
-        let marked = array(&die, "faces")
-            .iter()
-            .map(|face| face_line(Some(face)))
-            .filter(|line| !line.is_empty() && line != "—")
-            .collect::<Vec<_>>()
-            .join("; ");
-        if !marked.is_empty() {
-            faces.push(format!("{id}: {marked}"));
-        }
-    }
-    if !faces.is_empty() {
-        column = column.child(shell::kicker(k, "Die faces"));
-        for line in faces {
-            column = column.child(shell::prose(k, &line));
-        }
-    }
     let points = pc.get("face_points").and_then(Value::as_i64).unwrap_or(0);
+    let unlocked = pc.get("dice_unlocked").and_then(Value::as_u64).unwrap_or(2);
+    let dice = array(pc, "dice");
     if points > 0 {
-        let unlocked = pc.get("dice_unlocked").and_then(Value::as_u64).unwrap_or(2);
-        column = column.child(shell::kicker(k, &format!("Face-points · {points}")));
-        for (di, die) in array(pc, "dice").into_iter().enumerate() {
-            let locked = di as u64 >= unlocked;
-            let id = string(&die, "id");
-            let label = if locked { format!("{id} · Locked") } else { id };
-            column = column.child(shell::prose(k, &label));
-            for (fi, face) in array(&die, "faces").into_iter().enumerate() {
-                let used: i64 = ["Brawn", "Finesse", "Vision", "Resolve"].into_iter()
-                    .map(|attribute| face.get(attribute).and_then(Value::as_i64).unwrap_or(0).clamp(0, 3))
-                    .sum();
-                column = column.child(shell::prose(k, &format!("{} · {}", fi + 1, face_line(Some(&face)))));
-                if locked || used >= 3 {
-                    continue;
-                }
-                let mut controls = row().gap(4.0);
-                for attribute in ["Brawn", "Finesse", "Vision", "Resolve"] {
-                    controls = controls.child(
-                        Button::new(&attribute[..1])
-                            .variant(ButtonVariant::Outline)
-                            .on_press(move |s: &mut Studio| {
-                                s.desk_act("/api/upgrade", serde_json::json!({
-                                    "die": di, "face": fi, "attribute": attribute,
-                                }));
-                            })
-                            .build(k)
-                            .key(format!("upgrade-{di}-{fi}-{}", slug(attribute))),
-                    );
-                }
-                column = column.child(controls);
-            }
+        column = column.child(face_spend_panel(k, &dice, points, unlocked));
+    } else if !dice.is_empty() {
+        column = column.child(die_map_panel(k, &dice, unlocked));
+    }
+    column
+}
+
+fn face_used(face: &Value) -> i64 {
+    DICE_FACE_ATTRS
+        .iter()
+        .chain(std::iter::once(&"Resolve"))
+        .map(|attribute| face.get(*attribute).and_then(Value::as_i64).unwrap_or(0).max(0))
+        .sum::<i64>()
+        .min(DICE_FACE_CAP)
+}
+
+fn die_id(die: &Value, index: usize) -> String {
+    let named = string(die, "id");
+    if named.is_empty() {
+        format!("die {}", index + 1)
+    } else {
+        named
+    }
+}
+
+fn die_map_panel(k: &Kit, dice: &[Value], unlocked: u64) -> El {
+    let mut column = col().w_full().gap(8.0).child(shell::kicker(k, "Dice"));
+    for (di, die) in dice.iter().enumerate() {
+        let locked = di as u64 >= unlocked;
+        let mut card = col()
+            .w_full()
+            .gap(4.0)
+            .padding(10.0)
+            .radius(8.0)
+            .fill(shell::color("#2a2622"))
+            .border(1.0, shell::color("#f4ecdd").alpha(if locked { 0.06 } else { 0.12 }))
+            .child(shell::kicker(
+                k,
+                &if locked {
+                    format!("{} · locked", die_id(die, di))
+                } else {
+                    die_id(die, di)
+                },
+            ));
+        for (fi, face) in array(die, "faces").into_iter().enumerate() {
+            card = card.child(shell::prose(
+                k,
+                &format!("{}  {}", fi + 1, face_line(Some(&face))),
+            ));
         }
+        column = column.child(card);
+    }
+    column
+}
+
+fn face_spend_panel(k: &Kit, dice: &[Value], points: i64, unlocked: u64) -> El {
+    let mut column = col()
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(8.0)
+        .fill(shell::color("#2a2622"))
+        .border(1.0, shell::color("#ff5c00").alpha(0.35))
+        .child(shell::kicker(
+            k,
+            &format!(
+                "Face-point{} · {points} to place",
+                if points == 1 { "" } else { "s" }
+            ),
+        ))
+        .child(shell::prose(k, "Add 1 to an open face (max 3)."));
+
+    let mut open = 0usize;
+    for (di, die) in dice.iter().enumerate() {
+        if di as u64 >= unlocked {
+            continue;
+        }
+        let id = die_id(die, di);
+        let mut face_block = col().w_full().gap(6.0).child(shell::kicker(k, &id));
+        let mut face_open = 0usize;
+        for (fi, face) in array(die, "faces").into_iter().enumerate() {
+            let used = face_used(&face);
+            if used >= DICE_FACE_CAP {
+                continue;
+            }
+            face_open += 1;
+            open += 1;
+            let room = DICE_FACE_CAP - used;
+            let mut line = col().w_full().gap(4.0).child(shell::prose(
+                k,
+                &format!(
+                    "{} · {} · room {room}",
+                    fi + 1,
+                    face_line(Some(&face))
+                ),
+            ));
+            let mut controls = row().gap(4.0).w_full();
+            for attribute in DICE_FACE_ATTRS {
+                let label = attribute[..1].to_string();
+                controls = controls.child(
+                    Button::new(label)
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| {
+                            s.desk_act(
+                                "/api/upgrade",
+                                serde_json::json!({
+                                    "die": di, "face": fi, "attribute": attribute,
+                                }),
+                            );
+                        })
+                        .build(k)
+                        .help(format!("Put 1 {attribute} on {id} face {}", fi + 1))
+                        .key(format!("upgrade-{di}-{fi}-{}", slug(attribute))),
+                );
+            }
+            line = line.child(controls);
+            face_block = face_block.child(line);
+        }
+        if face_open > 0 {
+            column = column.child(face_block);
+        }
+    }
+    if open == 0 {
+        column = column.child(shell::prose(k, "Every unlocked face is full."));
     }
     column
 }
@@ -3541,13 +3810,12 @@ fn pack_block(k: &Kit, state: &Value) -> El {
             let named = string(&item, "kind");
             if named.is_empty() { "Item".into() } else { named }
         };
+        let unread = truth(&item, "unread");
         let readable = truth(&item, "readable") && !id.is_empty();
-        let mut card = col()
-            .w_full()
+        let mut body = col()
+            .grow(1.0)
+            .min_w(0.0)
             .gap(4.0)
-            .padding(12.0)
-            .radius(8.0)
-            .fill(shell::color("#f4ecdd"))
             .child(kicker_line(k, &kind.to_uppercase()).color(shell::color("#8a5a12")))
             .child(
                 text(name.clone())
@@ -3561,14 +3829,8 @@ fn pack_block(k: &Kit, state: &Value) -> El {
                     .wrap(),
             );
         if readable {
-            let sent = id.clone();
-            card = card
-                .child(
-                    text(if truth(&item, "unread") {
-                        "UNREAD"
-                    } else {
-                        "TAP TO READ"
-                    })
+            body = body.child(
+                text(if unread { "UNREAD — TAP TO READ" } else { "TAP TO READ" })
                     .font(TextStyle {
                         weight: 700.0,
                         size: 10.0,
@@ -3576,7 +3838,42 @@ fn pack_block(k: &Kit, state: &Value) -> El {
                         ..k.ty.small
                     })
                     .color(shell::color("#8a5a12")),
-                )
+            );
+        }
+        let mut card = row()
+            .w_full()
+            .items_start()
+            .gap(8.0)
+            .padding(12.0)
+            .radius(8.0)
+            .fill(shell::color("#f4ecdd"))
+            .border(
+                1.0,
+                if unread {
+                    shell::color("#c44a3a").alpha(0.55)
+                } else if readable {
+                    shell::color("#8a5a12").alpha(0.35)
+                } else {
+                    shell::color("#f4ecdd").alpha(0.0)
+                },
+            )
+            .child(body);
+        if unread {
+            card = card.child(
+                text("?")
+                    .font(TextStyle {
+                        family: Family::Named("UnifrakturMaguntia"),
+                        size: 26.0,
+                        weight: 400.0,
+                        ..k.ty.body
+                    })
+                    .color(shell::color("#c44a3a"))
+                    .label("Not yet looked at"),
+            );
+        }
+        if readable {
+            let sent = id.clone();
+            card = card
                 .on_press(move |s: &mut Studio| {
                     s.desk_act("/api/read", serde_json::json!({ "item": sent }));
                 })
@@ -4021,10 +4318,7 @@ fn gm_sheet(s: &Studio, k: &Kit, state: &Value) -> El {
         }
         column = column
             .child(text(join).font(k.ty.small).w_full().selectable(true).key("gm-invite"))
-            .child(shell::prose(
-                k,
-                "Scan the code or open the link on a phone browser. Studio on this computer can paste the same invite in Library.",
-            ));
+            .child(shell::prose(k, "Scan or open on a phone."));
     }
     column
 }
@@ -4065,8 +4359,13 @@ fn face_button(k: &Kit, label: &str, key: &str, on: bool, face: DeskFace) -> El 
         .key(key)
 }
 
-fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
+fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &str) -> El {
     let _ = k;
+    let pack_unread = s
+        .table_state
+        .as_ref()
+        .map(pack_unread_count)
+        .unwrap_or(0);
     let mut line = col()
         .w(52.0)
         .grow(0.0)
@@ -4077,27 +4376,44 @@ fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
         .py(12.0)
         .px(6.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.10));
-    for (id, label) in tabs {
+    for (id, label, icon_ref) in tabs {
         let tab = id.clone();
         let on = id == current;
         let ink = if on { shell::color("#ff5c00") } else { shell::color("#a89b88") };
+        let custom = crate::pictures::open_scenario_art(icon_ref);
+        let mark = if let Some(pixels) = custom.as_ref() {
+            rune::el()
+                .size(22.0, 22.0)
+                .radius(4.0)
+                .clip_soft(0.0)
+                .pixels_fit(pixels, rune::SurfaceFit::Fill)
+                .a11y_hidden()
+        } else {
+            icon(rail_mark(id), 22.0).color(ink).a11y_hidden()
+        };
+        let pulse = *s.rail_pulse.get(id).unwrap_or(&0);
+        let badge = rail_badge(id, pulse, pack_unread);
+        let mut slot = col()
+            .w_full()
+            .size(40.0, 40.0)
+            .items_center()
+            .justify_center()
+            .radius(8.0)
+            .fill(if on {
+                shell::color("#f4ecdd").alpha(0.06)
+            } else {
+                shell::color("#1a1816").alpha(0.0)
+            })
+            .border(
+                1.0,
+                if on { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.0) },
+            )
+            .child(mark);
+        if let Some(chip) = badge {
+            slot = slot.child(chip.pin(None, Some(2.0), Some(2.0), None));
+        }
         line = line.child(
-            col()
-                .w_full()
-                .size(40.0, 40.0)
-                .items_center()
-                .justify_center()
-                .radius(8.0)
-                .fill(if on {
-                    shell::color("#f4ecdd").alpha(0.06)
-                } else {
-                    shell::color("#1a1816").alpha(0.0)
-                })
-                .border(
-                    1.0,
-                    if on { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.0) },
-                )
-                .child(icon(rail_mark(id), 22.0).color(ink).a11y_hidden())
+            slot
                 .on_press(move |s: &mut Studio| s.set_desk_tab(&tab))
                 .key(format!("rail-{id}"))
                 .label(label.clone())
@@ -4105,6 +4421,405 @@ fn icon_rail(k: &Kit, tabs: &[(String, String)], current: &str) -> El {
         );
     }
     line
+}
+
+/// Snapshot of table attention used to pulse RHSP badges (HTML `railSnap`).
+#[derive(Clone, Debug, Default)]
+pub struct RailSnap {
+    pack_ids: Vec<String>,
+    hands_key: String,
+    ailment_ids: Vec<String>,
+    you_key: String,
+    journal_key: String,
+    play_key: String,
+    play_hot: bool,
+}
+
+const RAIL_TABS: &[&str] = &["play", "you", "pack", "journal", "hands"];
+
+/// Compare the new table to the last snap and bump RHSP badges.
+pub fn sync_rail_notices(s: &mut Studio) {
+    if s.desk_face != DeskFace::Player {
+        return;
+    }
+    let Some(state) = s.table_state.clone() else {
+        return;
+    };
+    let next = rail_snap_of(&state);
+    let current = if s.desk_tab.is_empty() {
+        "play".to_string()
+    } else {
+        s.desk_tab.clone()
+    };
+    let Some(prev) = s.rail_snap.clone() else {
+        s.rail_snap = Some(next);
+        for name in RAIL_TABS {
+            s.rail_ack
+                .insert((*name).to_string(), rail_attention(name, &state));
+        }
+        s.rail_pulse.insert(current, 0);
+        return;
+    };
+
+    let was_pack: std::collections::HashSet<_> = prev.pack_ids.iter().cloned().collect();
+    let mut pack_add = 0u32;
+    for id in &next.pack_ids {
+        if !was_pack.contains(id) {
+            pack_add += 1;
+        }
+    }
+    if pack_add > 0 && current != "pack" {
+        *s.rail_pulse.entry("pack".into()).or_insert(0) += pack_add;
+    }
+
+    let was_ail: std::collections::HashSet<_> = prev.ailment_ids.iter().cloned().collect();
+    let mut hand_hits = 0u32;
+    for id in &next.ailment_ids {
+        if !was_ail.contains(id) {
+            hand_hits += 1;
+        }
+    }
+    if hand_hits == 0 && prev.hands_key != next.hands_key {
+        hand_hits = 1;
+    }
+    if hand_hits > 0 && current != "hands" {
+        *s.rail_pulse.entry("hands".into()).or_insert(0) += hand_hits;
+    }
+
+    if prev.you_key != next.you_key && current != "you" {
+        *s.rail_pulse.entry("you".into()).or_insert(0) += 1;
+    }
+    if prev.journal_key != next.journal_key && current != "journal" {
+        *s.rail_pulse.entry("journal".into()).or_insert(0) += 1;
+    }
+    if next.play_hot && prev.play_key != next.play_key && current != "play" {
+        *s.rail_pulse.entry("play".into()).or_insert(0) += 1;
+    }
+
+    for name in RAIL_TABS {
+        let attn = rail_attention(name, &state);
+        if *name == current {
+            s.rail_pulse.insert((*name).to_string(), 0);
+            s.rail_ack.insert((*name).to_string(), attn);
+            continue;
+        }
+        // Sticky attention (cure ready, unread pack, pending blow) without re-firing.
+        let ack = s.rail_ack.get(*name).cloned().unwrap_or_default();
+        let pulse = *s.rail_pulse.get(*name).unwrap_or(&0);
+        if !attn.is_empty() && attn != ack && pulse == 0 {
+            s.rail_pulse.insert((*name).to_string(), 1);
+        }
+    }
+    s.rail_snap = Some(next);
+}
+
+/// Fingerprint of what deserves attention on a rail tab.
+pub fn rail_attention(name: &str, state: &Value) -> String {
+    match name {
+        "you" => you_key(state),
+        "pack" => {
+            let ids = pack_ids(state);
+            let mut sorted = ids.clone();
+            sorted.sort();
+            format!("{}|u:{}", sorted.join(","), pack_unread_key(state))
+        }
+        "journal" => journal_key(state),
+        "hands" => {
+            let pc = state.get("pc").unwrap_or(&Value::Null);
+            let pool = pc.get("pool").cloned().unwrap_or(Value::Null);
+            let cures: Vec<String> = array(pc, "ailments")
+                .into_iter()
+                .filter_map(|a| {
+                    let id = string(&a, "id");
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let cost = a.get("cost")?.as_object()?;
+                    for (k, v) in cost {
+                        let need = v.as_i64().unwrap_or(0);
+                        let have = pool.get(k).and_then(Value::as_i64).unwrap_or(0);
+                        if have < need {
+                            return None;
+                        }
+                    }
+                    Some(id)
+                })
+                .collect();
+            let held: std::collections::HashSet<_> = array(pc, "hands")
+                .into_iter()
+                .map(|h| string(&h, "id"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let offers: Vec<_> = array(state, "hand")
+                .into_iter()
+                .filter(|c| {
+                    let id = string(c, "id");
+                    if id.is_empty() || held.contains(&id) {
+                        return false;
+                    }
+                    !array(c, "abilities").is_empty() || string(c, "kind") == "weapon"
+                })
+                .map(|c| string(&c, "id"))
+                .collect();
+            format!(
+                "{}|cure:{}|offer:{}",
+                hands_key(state),
+                cures.join(","),
+                offers.join(",")
+            )
+        }
+        "play" => {
+            if play_hot(state) {
+                play_key(state)
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn rail_snap_of(state: &Value) -> RailSnap {
+    RailSnap {
+        pack_ids: pack_ids(state),
+        hands_key: hands_key(state),
+        ailment_ids: ailment_ids(state),
+        you_key: you_key(state),
+        journal_key: journal_key(state),
+        play_key: play_key(state),
+        play_hot: play_hot(state),
+    }
+}
+
+fn pack_ids(state: &Value) -> Vec<String> {
+    array(state, "hand")
+        .into_iter()
+        .map(|c| string(&c, "id"))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn pack_unread_count(state: &Value) -> usize {
+    array(state, "hand")
+        .into_iter()
+        .filter(|c| truth(c, "unread"))
+        .count()
+}
+
+fn pack_unread_key(state: &Value) -> String {
+    let mut ids: Vec<_> = array(state, "hand")
+        .into_iter()
+        .filter(|c| truth(c, "unread"))
+        .map(|c| string(&c, "id"))
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.sort();
+    ids.join(",")
+}
+
+fn ailment_ids(state: &Value) -> Vec<String> {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    array(pc, "ailments")
+        .into_iter()
+        .map(|a| string(&a, "id"))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn hands_key(state: &Value) -> String {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    let hands = array(pc, "hands")
+        .into_iter()
+        .map(|h| format!("{}:{}", string(&h, "id"), if truth(&h, "ready") { 1 } else { 0 }))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{hands}|{}", ailment_ids(state).join(","))
+}
+
+fn you_key(state: &Value) -> String {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    let cond = array(pc, "conditions")
+        .into_iter()
+        .map(|c| {
+            if let Some(name) = c.as_str() {
+                name.to_string()
+            } else {
+                let id = string(&c, "id");
+                if id.is_empty() { string(&c, "name") } else { id }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{}:{}|{cond}",
+        pc.get("hp").map(value_text).unwrap_or_default(),
+        pc.get("sanity").map(value_text).unwrap_or_default()
+    )
+}
+
+fn journal_key(state: &Value) -> String {
+    let aims = array(state, "objectives")
+        .into_iter()
+        .map(|o| format!("{}:{}", string(&o, "name"), string(&o, "status")))
+        .collect::<Vec<_>>()
+        .join("|");
+    let codex = state.get("journal_codex").cloned().unwrap_or(Value::Null);
+    let parts: Vec<String> = ["scenario", "locations", "evidence", "enemies", "gear"]
+        .into_iter()
+        .map(|sec| {
+            let rows = codex
+                .get(sec)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_else(|| {
+                    if sec == "scenario" {
+                        array(state, "journal")
+                    } else {
+                        Vec::new()
+                    }
+                });
+            rows.into_iter()
+                .map(|e| {
+                    let text = string(&e, "text");
+                    let page = string(&e, "page");
+                    format!(
+                        "{}:{}:{}:{}:{}",
+                        string(&e, "id"),
+                        string(&e, "status"),
+                        array(&e, "expansions").len(),
+                        text.chars().take(24).collect::<String>(),
+                        page.chars().take(16).collect::<String>()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect();
+    let system = state.get("system").unwrap_or(&Value::Null);
+    let help = system.get("help").cloned().unwrap_or(Value::Null);
+    let help_n = array(&help, "play").len() + array(&help, "run").len();
+    format!(
+        "{aims}::{}::{}:{help_n}",
+        parts.join("||"),
+        string(system, "id")
+    )
+}
+
+fn play_hot(state: &Value) -> bool {
+    if authored_panel(state).is_some() {
+        return state
+            .get("scene")
+            .and_then(|scene| scene.get("needs_glance"))
+            .and_then(Value::as_bool)
+            == Some(true);
+    }
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    if pc.get("pending_attack").is_some_and(|v| !v.is_null()) {
+        return true;
+    }
+    if state
+        .get("scene")
+        .and_then(|scene| scene.get("needs_glance"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
+    let system = state.get("system").unwrap_or(&Value::Null);
+    if !truth(system, "pool") {
+        return false;
+    }
+    // Next beat is hot when something is playable or a roll is waiting.
+    true
+}
+
+fn play_key(state: &Value) -> String {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    let pool = pc.get("pool").cloned().unwrap_or(Value::Null);
+    let pool_fp = ["Brawn", "Finesse", "Instinct", "Resolve", "Vision", "Insight"]
+        .into_iter()
+        .map(|a| format!("{a}:{}", pool.get(a).and_then(Value::as_i64).unwrap_or(0)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let shown = array(state, "last_shown")
+        .into_iter()
+        .map(|d| format!("{}:{}", string(&d, "die"), string(&d, "value")))
+        .collect::<Vec<_>>()
+        .join(",");
+    let pending = pc
+        .get("pending_attack")
+        .filter(|v| !v.is_null())
+        .map(|p| format!("{}:{}", string(p, "attacker_name"), string(p, "d20")))
+        .unwrap_or_default();
+    let glance = if state
+        .get("scene")
+        .and_then(|scene| scene.get("needs_glance"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        "1"
+    } else {
+        "0"
+    };
+    let hot = if play_hot(state) { "1" } else { "0" };
+    let combat = if truth(pc, "in_combat") { 1 } else { 0 };
+    format!("{pending}|{glance}|{shown}|{pool_fp}|{hot}|{combat}")
+}
+
+fn rail_badge(id: &str, pulse: u32, pack_unread: usize) -> Option<El> {
+    // Unread documents take the gothic ? over a numeric pack pulse.
+    if id == "pack" && pack_unread > 0 {
+        return Some(
+            col()
+                .size(16.0, 16.0)
+                .radius(8.0)
+                .fill(shell::color("#ff5c00"))
+                .center()
+                .child(
+                    text("?")
+                        .font(TextStyle {
+                            family: Family::Named("UnifrakturMaguntia"),
+                            size: 11.0,
+                            weight: 400.0,
+                            ..TextStyle::new(11.0, 400.0)
+                        })
+                        .color(shell::color("#1a1206")),
+                )
+                .label(format!("{pack_unread} unread in pack")),
+        );
+    }
+    if pulse == 0 {
+        return None;
+    }
+    if pulse == 1 {
+        return Some(
+            el()
+                .size(8.0, 8.0)
+                .radius(4.0)
+                .fill(shell::color("#ff5c00"))
+                .label("New on this page"),
+        );
+    }
+    let shown = if pulse > 9 { "9+".to_string() } else { pulse.to_string() };
+    Some(
+        col()
+            .min_w(15.0)
+            .h(15.0)
+            .px(4.0)
+            .radius(8.0)
+            .fill(shell::color("#ff5c00"))
+            .center()
+            .child(
+                text(shown)
+                    .font(TextStyle {
+                        weight: 800.0,
+                        size: 9.0,
+                        ..TextStyle::new(9.0, 800.0)
+                    })
+                    .color(shell::color("#1a1206")),
+            )
+            .label(format!("{pulse} new on this page")),
+    )
 }
 
 fn rail_mark(id: &str) -> &'static rune::Icon {
@@ -4703,7 +5418,16 @@ fn transcript(s: &Studio, k: &Kit) -> El {
                     let written = string(omen, "line");
                     if written.is_empty() { string(omen, "does") } else { written }
                 };
-                lines = lines.child(result_card(k, &title, "Red Die", &line, face, true));
+                let label = die_kind_label(&die_kinds_wire(Some(state)), DieChrome::Omen);
+                lines = lines.child(result_card(
+                    k,
+                    &title,
+                    &label,
+                    &line,
+                    face,
+                    DieChrome::Omen,
+                    &die_kinds_wire(Some(state)),
+                ));
             }
         }
     }
@@ -4753,14 +5477,18 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
         .and_then(Value::as_i64);
     let mut turn = col().w_full().gap(10.0);
     if let Some(face) = d20 {
-        let red = kind == "omen";
         let meta = row.get("meta").cloned().unwrap_or(Value::Null);
+        let chrome = if kind == "omen" {
+            DieChrome::Omen
+        } else {
+            die_chrome_of(&meta)
+        };
         let outcome = string(&meta, "outcome");
         let title = {
             let action = string(&meta, "name");
             if !action.is_empty() {
                 action
-            } else if red {
+            } else if chrome == DieChrome::Omen {
                 "Red Die".into()
             } else if outcome.is_empty() {
                 "Check".into()
@@ -4768,17 +5496,26 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
                 outcome.clone()
             }
         };
-        let label = if red {
-            "Red Die".into()
-        } else if outcome.is_empty() {
-            "D20".into()
-        } else {
-            outcome
+        let kinds = die_kinds_wire(s.table_state.as_ref());
+        let label = match chrome {
+            DieChrome::Player if !outcome.is_empty() => outcome,
+            _ => die_kind_label(&kinds, chrome),
         };
-        turn = turn.child(result_card(k, &title, &label, "", face, red));
+        turn = turn.child(result_card(k, &title, &label, "", face, chrome, &kinds));
     }
     if role == "player" || role == "user" {
         return turn.child(speech_bubble(k, "You", body, true));
+    }
+    // Server already peeled the quote into role=npc with bare text + who.
+    // Do not run lift_speech — without quotes it would flatten into narrative.
+    if role == "npc" {
+        let who = string(row, "who");
+        let who = if who.is_empty() {
+            present.first().cloned().unwrap_or_else(|| "Someone".into())
+        } else {
+            who
+        };
+        return turn.child(speech_bubble(k, &who, &shown_text(s, row, body), false));
     }
     let page = page_text(row);
     if role == "gm" && (kind == "read" || kind == "clock") {
@@ -4824,6 +5561,20 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
     }
     for (who, line) in said {
         let line = if prose.is_empty() { shown_text(s, row, &line) } else { line };
+        turn = turn.child(speech_bubble(k, &who, &line, false));
+    }
+    // GM turns also carry pre-split bubbles from the server (quotes already gone).
+    for bubble in row.get("bubbles").and_then(Value::as_array).into_iter().flatten() {
+        let line = string(bubble, "text");
+        if line.is_empty() {
+            continue;
+        }
+        let who = string(bubble, "who");
+        let who = if who.is_empty() {
+            present.first().cloned().unwrap_or_else(|| "Someone".into())
+        } else {
+            who
+        };
         turn = turn.child(speech_bubble(k, &who, &line, false));
     }
     turn
@@ -4991,15 +5742,20 @@ fn engine_line(k: &Kit, body: &str) -> El {
         .min_w(0.0)
 }
 
+fn omen_type(k: &Kit, size: f32) -> TextStyle {
+    // Match the phone's blackletter omens (Unifraktur), not a fat peach serif.
+    TextStyle {
+        family: Family::Named("UnifrakturMaguntia"),
+        size,
+        weight: 400.0,
+        ..k.ty.body
+    }
+}
+
 fn omen_line(k: &Kit, body: &str) -> El {
     text(body.to_owned())
-        .font(TextStyle {
-            family: Family::Named("Georgia"),
-            size: 18.0,
-            weight: 650.0,
-            ..k.ty.body
-        })
-        .color(shell::color("#e7a29b"))
+        .font(omen_type(k, 19.0))
+        .color(shell::color("#c44a3a"))
         .align(Align::Center)
         .wrap()
         .w_full()
@@ -5045,16 +5801,35 @@ fn effect_card(k: &Kit, call: &Value) -> El {
     card
 }
 
-fn result_card(k: &Kit, title: &str, label: &str, body: &str, face: i64, red: bool) -> El {
-    let edge = if red {
-        shell::color("#c23a2e")
+fn result_card(
+    k: &Kit,
+    title: &str,
+    label: &str,
+    body: &str,
+    face: i64,
+    chrome: DieChrome,
+    kinds: &Value,
+) -> El {
+    let look = die_look(kinds, chrome);
+    let omen = chrome == DieChrome::Omen;
+    // Die-face ink is for the plate (dark on red). Card titles sit on a dark field —
+    // omens need pale ink + blackletter; player checks need cream, not die-face black.
+    let title_ink = if omen {
+        shell::color("#f0c8c4")
+    } else if chrome == DieChrome::Player {
+        shell::cream()
     } else {
-        shell::color("#e0a33a")
+        look.ink
     };
-    let ink = if red {
-        shell::color("#e7a29b")
+    let title_font = if omen {
+        omen_type(k, 20.0)
     } else {
-        shell::color("#e0a33a")
+        TextStyle {
+            family: Family::Named("Georgia"),
+            size: 18.0,
+            weight: 650.0,
+            ..k.ty.body
+        }
     };
     let mut card = col()
         .w_full()
@@ -5062,18 +5837,24 @@ fn result_card(k: &Kit, title: &str, label: &str, body: &str, face: i64, red: bo
         .gap(8.0)
         .padding(16.0)
         .radius(10.0)
-        .fill(shell::color("#1a1208"))
-        .border(1.0, edge)
+        .fill(if omen {
+            shell::color("#2a1410")
+        } else {
+            shell::color("#1a1208")
+        })
+        .border(
+            1.0,
+            if omen {
+                shell::color("#c44a3a").alpha(0.75)
+            } else {
+                look.rim
+            },
+        )
         .items_center()
         .child(
             text(title.to_owned())
-                .font(TextStyle {
-                    family: Family::Named("Georgia"),
-                    size: 18.0,
-                    weight: 650.0,
-                    ..k.ty.body
-                })
-                .color(ink)
+                .font(title_font)
+                .color(title_ink)
                 .align(Align::Center)
                 .wrap(),
         )
@@ -5081,55 +5862,317 @@ fn result_card(k: &Kit, title: &str, label: &str, body: &str, face: i64, red: bo
     if !body.is_empty() {
         card = card.child(
             text(body.to_owned())
-                .font(TextStyle {
-                    family: Family::Named("Georgia"),
-                    size: 16.0,
-                    weight: 450.0,
-                    ..k.ty.body
+                .font(if omen {
+                    omen_type(k, 16.0)
+                } else {
+                    TextStyle {
+                        family: Family::Named("Georgia"),
+                        size: 16.0,
+                        weight: 450.0,
+                        ..k.ty.body
+                    }
                 })
-                .color(shell::cream())
+                .color(if omen {
+                    shell::color("#e7a29b")
+                } else {
+                    shell::cream()
+                })
                 .align(Align::Center)
                 .wrap(),
         );
     }
-    card.child(d20_plate(k, face, red))
+    card.child(d20_plate(k, face, chrome, kinds, None, 0))
 }
 
-fn d20_plate(k: &Kit, face: i64, red: bool) -> El {
-    let shown = if face > 0 { face.to_string() } else { "·".into() };
-    col()
-        .size(96.0, 96.0)
-        .radius(18.0)
-        .fill(if red {
-            shell::color("#c23a2e")
-        } else {
-            shell::color("#e0a33a")
+/// Desk chrome for the reading face — player gold, enemy black/red, boss black/gold, omen red.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DieChrome {
+    Player,
+    Enemy,
+    Boss,
+    Omen,
+}
+
+fn die_chrome_key(chrome: DieChrome) -> &'static str {
+    match chrome {
+        DieChrome::Player => "player",
+        DieChrome::Enemy => "enemy",
+        DieChrome::Boss => "boss",
+        DieChrome::Omen => "omen",
+    }
+}
+
+fn die_chrome_of(result: &Value) -> DieChrome {
+    let die = string(result, "die").to_lowercase();
+    let tier = string(result, "tier").to_lowercase();
+    if die == "red" || die == "omen" {
+        return DieChrome::Omen;
+    }
+    if die == "boss" || tier == "boss" {
+        return DieChrome::Boss;
+    }
+    if die == "enemy"
+        || truth(result, "enemy")
+        || truth(result, "incoming")
+        || string(result, "kind") == "enemy_attack"
+    {
+        return DieChrome::Enemy;
+    }
+    DieChrome::Player
+}
+
+fn die_kinds_wire(state: Option<&Value>) -> Value {
+    state
+        .and_then(|value| value.pointer("/system/rules/die_kinds"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn die_kind_label(kinds: &Value, chrome: DieChrome) -> String {
+    let key = die_chrome_key(chrome);
+    kinds
+        .get(key)
+        .and_then(|row| row.get("label"))
+        .and_then(Value::as_str)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| match chrome {
+            DieChrome::Player => "Action Die".into(),
+            DieChrome::Enemy => "Enemy Die".into(),
+            DieChrome::Boss => "Boss Die".into(),
+            DieChrome::Omen => "Red Die".into(),
         })
+}
+
+struct DieLook {
+    fill: rune::Color,
+    rim: rune::Color,
+    ink: rune::Color,
+    rim_width: f32,
+    sides: usize,
+}
+
+fn die_look(kinds: &Value, chrome: DieChrome) -> DieLook {
+    let defaults = match chrome {
+        DieChrome::Player => ("#c4922e", "#6d4c14", "#1a1206", 2.0_f32, 20usize),
+        DieChrome::Enemy => ("#121218", "#a0121c", "#f0c8c4", 3.0, 20),
+        DieChrome::Boss => ("#0c0c10", "#e0a33a", "#f6e2a8", 4.0, 20),
+        DieChrome::Omen => ("#c23a2e", "#5a1210", "#2a0c0a", 2.0, 20),
+    };
+    let row = kinds.get(die_chrome_key(chrome)).unwrap_or(&Value::Null);
+    let color_of = |key: &str, fallback: &'static str| -> rune::Color {
+        let hex = row
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| value.starts_with('#') && value.len() >= 7)
+            .unwrap_or(fallback);
+        shell::color(hex)
+    };
+    let rim_width = row
+        .get("rim_width")
+        .and_then(Value::as_f64)
+        .map(|n| n as f32)
+        .filter(|n| *n > 0.0)
+        .unwrap_or(defaults.3);
+    let sides = row
+        .get("sides")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .filter(|n| *n >= 3)
+        .unwrap_or(defaults.4);
+    DieLook {
+        fill: color_of("fill", defaults.0),
+        rim: color_of("rim", defaults.1),
+        ink: color_of("ink", defaults.2),
+        rim_width,
+        sides,
+    }
+}
+
+fn theater_d20_faces(result: &Value, fallback: i64) -> Vec<i64> {
+    let mut faces = array(result, "dice")
+        .iter()
+        .filter_map(|die| die.as_i64().or_else(|| die.as_f64().map(|n| n as i64)))
+        .filter(|n| *n > 0)
+        .collect::<Vec<_>>();
+    if faces.is_empty() && fallback > 0 {
+        faces.push(fallback);
+    }
+    if die_chrome_of(result) == DieChrome::Boss {
+        // Boss attacks are always 2× d20 on the desk.
+        match faces.len() {
+            0 if fallback > 0 => faces = vec![fallback, fallback],
+            1 => faces.push(faces[0]),
+            n if n > 2 => faces.truncate(2),
+            _ => {}
+        }
+    }
+    faces
+}
+
+fn d20_plates(
+    k: &Kit,
+    faces: &[i64],
+    chrome: DieChrome,
+    kinds: &Value,
+    until: Option<std::time::Instant>,
+) -> El {
+    if faces.len() <= 1 {
+        return d20_plate(k, faces.first().copied().unwrap_or(0), chrome, kinds, until, 0);
+    }
+    let mut row_el = row().gap(10.0).items_center();
+    for (i, face) in faces.iter().enumerate() {
+        row_el = row_el.child(
+            d20_plate(k, *face, chrome, kinds, until, i).key(format!("d20-plate-{i}")),
+        );
+    }
+    row_el
+}
+
+pub(crate) fn d20_plate(
+    k: &Kit,
+    face: i64,
+    chrome: DieChrome,
+    kinds: &Value,
+    until: Option<std::time::Instant>,
+    index: usize,
+) -> El {
+    let look = die_look(kinds, chrome);
+    let (energy, elapsed) = die_roll_energy(until, index);
+    let spinning = energy > 0.14;
+    let plant = (1.0 - energy.min(1.0)).powi(2);
+    let direction = if index % 2 == 0 { -1.0 } else { 1.0 };
+    let wobble = (elapsed * 26.0 + index as f32 * 1.9).sin();
+    let tumble = (elapsed * 19.0 + index as f32 * 2.4).cos();
+    let lift = energy * 92.0;
+    let slide = direction * energy * (28.0 + 18.0 * wobble) * (1.0 - plant);
+    let spin = direction * energy * (8.6 + tumble * 1.8) * (1.0 - plant);
+    let zoom = 1.0 + energy * 0.34 * (1.0 - plant);
+    let shown = if spinning {
+        const FRAMES: &[&str] = &[
+            "·", "17", "4", "20", "11", "8", "15", "2", "19", "6", "13", "9", "16", "3", "18", "7",
+            "14", "1", "12", "5",
+        ];
+        FRAMES[((elapsed * 14.0) as usize + index * 5) % FRAMES.len()].to_string()
+    } else if face > 0 {
+        face.to_string()
+    } else {
+        "·".into()
+    };
+    let fill = if spinning {
+        look.fill.alpha(0.78 + energy.min(1.0) * 0.22)
+    } else {
+        look.fill
+    };
+    let rim = if spinning {
+        look.rim.alpha(0.55 + energy.min(1.0) * 0.45)
+    } else {
+        look.rim
+    };
+    // Same silhouette + tumble motion as the pool dice.
+    el()
+        .size(88.0, 88.0)
+        .shape(die_face_shape_rim(
+            look.sides.max(3),
+            fill,
+            rim,
+            plant,
+            look.rim_width,
+        ))
+        .offset(slide, -lift)
+        .rotate(spin)
+        .scale(zoom)
         .center()
         .child(
             text(shown)
                 .font(TextStyle {
                     weight: 750.0,
-                    size: 36.0,
+                    size: 28.0,
                     ..k.ty.body
                 })
-                .color(if red {
-                    shell::color("#2a0c0a")
-                } else {
-                    shell::color("#1a1206")
-                }),
+                .color(look.ink),
         )
 }
 
+/// Length of the pool tumble. SFX schedule is derived from the same curve.
+pub const DICE_ROLL_MS: u64 = 2000;
+const DICE_ROLL_SECS: f32 = DICE_ROLL_MS as f32 / 1000.0;
+/// Per-die start delay inside the tumble (matches `die_roll_energy`).
+const DICE_STAGGER_SECS: f32 = 0.13;
+/// Fraction of each die's local span before the slam (matches `die_roll_energy`).
+const DICE_IMPACT_LOCAL: f32 = 0.22;
+/// Bounce window start (matches `die_roll_energy`).
+const DICE_BOUNCE_LOCAL: f32 = 0.72;
+/// Fire the transient a hair early so the hit lands on visual contact.
+const DICE_SFX_LEAD_SECS: f32 = 0.05;
+
+/// Pool tumble kind vs theater d20 — same motion clock, different hit voice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DiceSfxKind {
+    /// Iron/glass pool: several small dice, rattly cascade.
+    Pool,
+    /// Action / enemy / omen / boss d20: one (or two) heavier hits.
+    D20,
+}
+
+/// Hit schedule for die `index`: `(delay_ms from tumble start, gain scale)`.
+/// Pool: slam + bounce ticks. D20: one solid impact and a soft settle.
+pub fn dice_hit_schedule(index: usize, kind: DiceSfxKind) -> Vec<(u64, f32)> {
+    let stagger = index as f32 * DICE_STAGGER_SECS;
+    let span = (DICE_ROLL_SECS - stagger).max(0.6);
+    let impact = stagger + DICE_IMPACT_LOCAL * span;
+    let lead = DICE_SFX_LEAD_SECS;
+    let hits = match kind {
+        DiceSfxKind::Pool => {
+            let bounce_a = stagger + (DICE_BOUNCE_LOCAL + 0.06) * span;
+            let bounce_b = stagger + (DICE_BOUNCE_LOCAL + 0.16) * span;
+            vec![
+                ((impact - lead).max(0.0), 1.0),
+                ((bounce_a - lead * 0.4).max(0.0), 0.42),
+                ((bounce_b - lead * 0.4).max(0.0), 0.26),
+            ]
+        }
+        // Single heavy die — no rattly multi-tick. One table hit, one quiet settle.
+        DiceSfxKind::D20 => {
+            let settle = stagger + (DICE_BOUNCE_LOCAL + 0.10) * span;
+            vec![
+                ((impact - lead).max(0.0), 1.0),
+                ((settle - lead * 0.3).max(0.0), 0.38),
+            ]
+        }
+    };
+    hits.into_iter()
+        .map(|(secs, gain)| ((secs * 1000.0).round() as u64, gain))
+        .collect()
+}
+
+/// Theater / incoming / omen roll waiting on the player desk.
+pub fn pending_theater_roll(s: &Studio) -> Option<(String, usize)> {
+    let (result, key, _) = pending_theater(s)?;
+    let mode = string(result, "mode");
+    if mode == "protocol" || mode == "fudge" {
+        return None;
+    }
+    let face = result
+        .get("natural")
+        .filter(|value| !value.is_null())
+        .or_else(|| result.get("d20").filter(|value| !value.is_null()))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if face <= 0 && result.get("d20").is_none() && mode != "d20" {
+        return None;
+    }
+    let count = if die_chrome_of(result) == DieChrome::Boss {
+        2
+    } else {
+        theater_d20_faces(result, face).len().max(1).min(2)
+    };
+    Some((key, count))
+}
+
 fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
-    let tumble = s
-        .dice_until
-        .map(|until| {
-            let left = until.saturating_duration_since(std::time::Instant::now()).as_secs_f32();
-            (left / 1.6).clamp(0.0, 1.0)
-        })
-        .unwrap_or(0.0);
     let shown = array(state, "last_shown");
+    let (_, book_sides, _, _) = s.forge_shape();
     let round = pc.get("round").and_then(Value::as_i64).unwrap_or(0);
     let label = if shown.is_empty() {
         "No round yet".into()
@@ -5139,7 +6182,7 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
         "Round 1".into()
     };
     let roll = if shown.is_empty() {
-        "Roll for round 1".into()
+        format!("Roll d{book_sides} for round 1")
     } else {
         format!("Next round ({})", round + 1)
     };
@@ -5151,13 +6194,32 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.16))
         .child(kicker_line(k, &label));
     if shown.is_empty() {
-        well = well.child(shell::prose(k, "Roll to open the round and fill the pool."));
+        well = well.child(shell::prose(
+            k,
+            &format!("Roll the d{book_sides} to open the round and fill the pool."),
+        ));
     } else {
-        let mut dice = row().gap(16.0).justify_center();
-        for (index, die) in shown.iter().enumerate() {
-            dice = dice.child(pool_die(k, die, index, tumble));
+        // Four d4s at 104px overflow the inspector; shrink and wrap so every
+        // rolled die stays on-screen instead of clipping off the sides.
+        let count = shown.len();
+        let (tile, gap, per_row) = if count >= 4 {
+            (72.0_f32, 8.0_f32, 2usize)
+        } else if count == 3 {
+            (84.0, 10.0, 3)
+        } else {
+            (104.0, 16.0, count.max(1))
+        };
+        let mut grid = col().gap(gap).items_center().w_full();
+        for (row_index, chunk) in shown.chunks(per_row).enumerate() {
+            let mut dice = row().gap(gap).justify_center();
+            for (col_index, die) in chunk.iter().enumerate() {
+                let index = row_index * per_row + col_index;
+                let sides = pool_die_sides(pc, die, book_sides);
+                dice = dice.child(pool_die(k, die, index, s.dice_until, sides, tile));
+            }
+            grid = grid.child(dice);
         }
-        well = well.child(dice);
+        well = well.child(grid);
     }
     well = well.child(die_chart(k, pc, &shown));
     if !shown.is_empty() {
@@ -5168,63 +6230,160 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
     }
     well = well.child(
         play_face(k, &roll, "", true)
-            .on_press(|s: &mut Studio| s.desk_act("/api/round", serde_json::json!({})))
+            .on_press(|s: &mut Studio| s.begin_dice_roll())
             .key("roll-pool"),
     );
     well
 }
 
-fn pool_die(k: &Kit, die: &Value, index: usize, tumble: f32) -> El {
+fn pool_die_sides(pc: &Value, shown: &Value, fallback: usize) -> usize {
+    let id = string(shown, "die");
+    array(pc, "dice")
+        .into_iter()
+        .find(|die| string(die, "id") == id)
+        .map(|die| array(&die, "faces").len().max(1))
+        .unwrap_or(fallback.max(1))
+}
+
+/// Per-die energy: 1 mid-air, 0 settled. Staggered so the pool cascades.
+fn die_roll_energy(until: Option<std::time::Instant>, index: usize) -> (f32, f32) {
+    let Some(until) = until else {
+        return (0.0, 1.0);
+    };
+    let left = until
+        .saturating_duration_since(std::time::Instant::now())
+        .as_secs_f32();
+    let elapsed = (DICE_ROLL_SECS - left).max(0.0);
+    let stagger = index as f32 * DICE_STAGGER_SECS;
+    let span = (DICE_ROLL_SECS - stagger).max(0.6);
+    let local = ((elapsed - stagger) / span).clamp(0.0, 1.0);
+    // Hold the throw, snap hard onto the table (matches SFX primary), then bounce.
+    let settled = if local < DICE_IMPACT_LOCAL {
+        0.0
+    } else {
+        let u = ((local - DICE_IMPACT_LOCAL) / (1.0 - DICE_IMPACT_LOCAL)).clamp(0.0, 1.0);
+        // Fast slam through the first ~12% after contact, then ease the rest down.
+        if u < 0.12 {
+            (u / 0.12).powf(1.6) * 0.78
+        } else {
+            0.78 + 0.22 * (1.0 - (1.0 - ((u - 0.12) / 0.88)).powi(2))
+        }
+    };
+    let bounce = if local > DICE_BOUNCE_LOCAL {
+        let u = ((local - DICE_BOUNCE_LOCAL) / (1.0 - DICE_BOUNCE_LOCAL)).clamp(0.0, 1.0);
+        (1.0 - u) * (u * std::f32::consts::PI * 3.4).sin().abs() * 0.55
+    } else {
+        0.0
+    };
+    let energy = ((1.0 - settled) + bounce).clamp(0.0, 1.35);
+    (energy, elapsed)
+}
+
+fn pool_die(
+    _k: &Kit,
+    die: &Value,
+    index: usize,
+    until: Option<std::time::Instant>,
+    sides: usize,
+    tile: f32,
+) -> El {
     let id = {
         let name = string(die, "die");
         if name.is_empty() { "die".into() } else { name }
     };
     let face = die.get("face");
-    let spinning = tumble > 0.22;
-    let label = if spinning { "·".into() } else { face_line(face) };
+    let (energy, elapsed) = die_roll_energy(until, index);
+    let spinning = energy > 0.14;
+    // 0 mid-air → 1 planted on a face (tetrahedron tip-up, base flat on the table).
+    let plant = (1.0 - energy.min(1.0)).powi(2);
     let direction = if index % 2 == 0 { -1.0 } else { 1.0 };
-    let mut plate = col()
-        .key(format!("pool-die-{id}"))
-        .size(104.0, 118.0)
-        .radius(10.0)
-        .fill(shell::color("#f4ecdd"))
-        .offset(direction * tumble * 10.0, -tumble * 46.0)
-        .rotate(direction * tumble * 1.15)
-        .center()
-        .gap(6.0)
-        .child(
-            text(id.to_uppercase())
-                .font(TextStyle {
-                    weight: 700.0,
-                    size: 10.0,
-                    ..k.ty.small
-                })
-                .color(shell::color("#5c5146")),
-        );
-    if !spinning {
-        let mut marks = row().gap(4.0).justify_center();
-        if let Some(face) = face.and_then(Value::as_object) {
-            for (attr, value) in face {
-                if attr == "raw" || value.as_i64().unwrap_or(0) <= 0 {
-                    continue;
-                }
-                let (icon_ref, tint) = face_mark(attr);
-                marks = marks.child(icon(icon_ref, 22.0).color(tint));
-            }
+    let wobble = (elapsed * 26.0 + index as f32 * 1.9).sin();
+    let tumble = (elapsed * 19.0 + index as f32 * 2.4).cos();
+    let compact = tile < 90.0;
+    let icon_size = if compact { 22.0 } else { 28.0 };
+    // Icons only on the die — no name or "Brawn 1" chrome over the silhouette.
+    let marks = if spinning {
+        let cycle = ["Brawn", "Finesse", "Vision", "Insight"];
+        let tick = ((elapsed * 12.0) as usize + index * 3) % cycle.len();
+        let (icon_ref, tint) = face_mark(cycle[tick]);
+        row()
+            .justify_center()
+            .child(icon(icon_ref, icon_size).color(tint.alpha(0.55 + energy.min(1.0) * 0.4)))
+    } else {
+        face_icons(face, icon_size)
+    };
+    // Slight left/right lean once planted — never a 120° spin, which puts the
+    // tetra on a vertex/edge in 2D. The reading face stays tip-up, base down.
+    let face_n = die
+        .get("value")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    let rest_angle = if sides == 4 {
+        match face_n % 3 {
+            1 => -0.12,
+            2 => 0.12,
+            _ => 0.0,
         }
-        plate = plate.child(marks);
+    } else {
+        0.0
+    };
+    let lift = energy * 92.0;
+    let slide = direction * energy * (28.0 + 18.0 * wobble) * (1.0 - plant);
+    // Airborne tumble dies out into a face-aligned rest (base flat on the table).
+    let spin = direction * energy * (8.6 + tumble * 1.8) * (1.0 - plant) + rest_angle * plant;
+    let zoom = 1.0 + energy * 0.34 * (1.0 - plant);
+    // Sit the result icon on the reading face (yawed tetra), not the center ridge.
+    let (icon_dx, icon_dy) = if sides == 4 {
+        let (cx, cy) = d4_reading_face_center();
+        (
+            (cx - 50.0) / 100.0 * tile * plant,
+            (cy - 50.0) / 100.0 * tile * plant,
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let fill = if spinning {
+        shell::color("#f4ecdd").alpha(0.78 + energy.min(1.0) * 0.22)
+    } else {
+        shell::color("#f4ecdd")
+    };
+    let stroke = if spinning {
+        shell::color("#ff5c00").alpha(0.25 + energy.min(1.0) * 0.45)
+    } else {
+        shell::color("#1a1410").alpha(0.55)
+    };
+    el()
+        .key(format!("pool-die-{id}"))
+        .size(tile, tile)
+        .shape(die_face_shape(sides, fill, stroke, plant))
+        .offset(slide, -lift)
+        .rotate(spin)
+        .scale(zoom)
+        .center()
+        .child(marks.offset(icon_dx, icon_dy))
+}
+
+fn face_icons(face: Option<&Value>, icon_size: f32) -> El {
+    let mut marks = row().gap(5.0).justify_center();
+    let mut any = false;
+    if let Some(face) = face.and_then(Value::as_object) {
+        for (attr, value) in face {
+            if attr == "raw" || value.as_i64().unwrap_or(0) <= 0 {
+                continue;
+            }
+            let (icon_ref, tint) = face_mark(attr);
+            marks = marks.child(icon(icon_ref, icon_size).color(tint));
+            any = true;
+        }
     }
-    plate.child(
-        text(label)
-            .font(TextStyle {
-                weight: 700.0,
-                size: 13.0,
-                ..k.ty.small
-            })
-            .color(shell::color("#1a1410"))
-            .align(Align::Center)
-            .wrap(),
-    )
+    if any {
+        marks
+    } else {
+        row()
+            .justify_center()
+            .child(icon(&icons::FACE_EMPTY, icon_size).color(shell::color("#5c5146").alpha(0.55)))
+    }
 }
 
 fn die_chart(k: &Kit, pc: &Value, shown: &[Value]) -> El {
@@ -5232,105 +6391,228 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value]) -> El {
     if dice.is_empty() {
         return col();
     }
-    let mut chart = row().w_full().gap(8.0);
-    for die in dice {
-        let id = {
-            let name = string(&die, "id");
-            if name.is_empty() { "die".into() } else { name }
-        };
-        let up = shown.iter().find_map(|row| {
-            if string(row, "die") == id {
-                row.get("value").and_then(Value::as_i64)
-            } else {
-                None
+    // Four 4-face dice in one row are too tight for pips — wrap 2×2 and give
+    // each hull a bit more room so blanks and marks stay readable.
+    let wrap = dice.len() >= 4;
+    let per_row = if wrap { 2usize } else { dice.len().max(1) };
+    let mut chart = col().w_full().gap(8.0);
+    for chunk in dice.chunks(per_row) {
+        let mut row_el = row().w_full().gap(8.0);
+        for die in chunk {
+            let id = {
+                let name = string(die, "id");
+                if name.is_empty() { "die".into() } else { name }
+            };
+            let faces = array(die, "faces");
+            let sides = faces.len().max(1);
+            let up = shown.iter().find_map(|row| {
+                if string(row, "die") == id {
+                    row.get("value").and_then(Value::as_i64)
+                } else {
+                    None
+                }
+            });
+            let mut face_row = row().gap(4.0).justify_center();
+            for (index, face) in faces.into_iter().enumerate() {
+                let live = up == Some(index as i64 + 1);
+                let fill = if live {
+                    shell::color("#ff5c00").alpha(0.22)
+                } else {
+                    shell::color("#f4ecdd").alpha(0.06)
+                };
+                let stroke = if live {
+                    shell::color("#ff5c00")
+                } else {
+                    shell::color("#f4ecdd").alpha(0.16)
+                };
+                let pip = face_pip(&face, live);
+                face_row = face_row.child(
+                    el()
+                        .h(if wrap { 26.0 } else { 20.0 })
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .aspect_ratio(1.0)
+                        .shape(die_face_shape(sides, fill, stroke, 1.0))
+                        .center()
+                        .child(pip),
+                );
             }
-        });
-        let mut faces = row().gap(3.0).justify_center();
-        for (index, face) in array(&die, "faces").into_iter().enumerate() {
-            let live = up == Some(index as i64 + 1);
-            faces = faces.child(
-                el()
-                    .h(16.0)
+            row_el = row_el.child(
+                col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .radius(3.0)
-                    .fill(if live {
-                        shell::color("#ff5c00").alpha(0.22)
-                    } else {
-                        shell::color("#f4ecdd").alpha(0.06)
-                    })
-                    .border(
-                        1.0,
-                        if live {
-                            shell::color("#ff5c00")
-                        } else {
-                            shell::color("#f4ecdd").alpha(0.16)
-                        },
-                    )
-                    .center()
+                    .gap(6.0)
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(shell::color("#f4ecdd").alpha(0.05))
+                    .border(1.0, shell::color("#f4ecdd").alpha(0.16))
                     .child(
-                        text(face_short(&face))
+                        text(format!("{} · d{sides}", id.to_uppercase()))
                             .font(TextStyle {
                                 weight: 700.0,
-                                size: 8.0,
+                                size: 10.0,
                                 ..k.ty.small
                             })
-                            .color(if live {
-                                shell::color("#ff5c00")
-                            } else {
-                                shell::color("#a89b88")
-                            }),
-                    ),
+                            .color(shell::color("#a89b88"))
+                            .align(Align::Center),
+                    )
+                    .child(face_row),
             );
         }
-        chart = chart.child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .padding(8.0)
-                .radius(8.0)
-                .fill(shell::color("#f4ecdd").alpha(0.05))
-                .border(1.0, shell::color("#f4ecdd").alpha(0.16))
-                .child(
-                    text(id.to_uppercase())
-                        .font(TextStyle {
-                            weight: 700.0,
-                            size: 10.0,
-                            ..k.ty.small
-                        })
-                        .color(shell::color("#a89b88"))
-                        .align(Align::Center),
-                )
-                .child(faces),
-        );
+        chart = chart.child(row_el);
     }
     chart
 }
 
-fn face_short(face: &Value) -> String {
+/// Classic RPG silhouettes in a 100×100 view box, keyed by face count.
+fn die_poly(sides: usize) -> Vec<[f32; 2]> {
+    match sides {
+        // Outer hull of a tetrahedron (true d4). Internal faces are drawn in
+        // `die_face_shape` — a flat triangle alone is not a d4.
+        4 => vec![[50.0, 6.0], [94.0, 88.0], [6.0, 88.0]],
+        6 => vec![[14.0, 14.0], [86.0, 14.0], [86.0, 86.0], [14.0, 86.0]],
+        8 => vec![[50.0, 6.0], [94.0, 50.0], [50.0, 94.0], [6.0, 50.0]],
+        10 => vec![
+            [50.0, 5.0],
+            [88.0, 40.0],
+            [72.0, 94.0],
+            [28.0, 94.0],
+            [12.0, 40.0],
+        ],
+        12 => regular_poly(5, 50.0, 52.0, 42.0, -std::f32::consts::FRAC_PI_2),
+        20 => regular_poly(6, 50.0, 50.0, 44.0, 0.0),
+        n if n >= 3 => regular_poly(
+            n.min(24),
+            50.0,
+            50.0,
+            44.0,
+            -std::f32::consts::FRAC_PI_2,
+        ),
+        _ => die_poly(6),
+    }
+}
+
+fn regular_poly(n: usize, cx: f32, cy: f32, radius: f32, rot: f32) -> Vec<[f32; 2]> {
+    let n = n.max(3);
+    (0..n)
+        .map(|i| {
+            let angle = rot + (i as f32) * std::f32::consts::TAU / n as f32;
+            [cx + radius * angle.cos(), cy + radius * angle.sin()]
+        })
+        .collect()
+}
+
+/// Rules Settings preview helper — same hull as the live desk.
+pub(crate) fn die_face_shape_for_rules(
+    sides: usize,
+    fill: rune::Color,
+    stroke: rune::Color,
+) -> Shape {
+    die_face_shape_rim(sides, fill, stroke, 1.0, 1.75)
+}
+
+/// `plant` 0 = airborne (vertex toward camera); 1 = resting on a face (tip up, base flat).
+fn die_face_shape(sides: usize, fill: rune::Color, stroke: rune::Color, plant: f32) -> Shape {
+    die_face_shape_rim(sides, fill, stroke, plant, 1.75)
+}
+
+fn die_face_shape_rim(
+    sides: usize,
+    fill: rune::Color,
+    stroke: rune::Color,
+    plant: f32,
+    rim: f32,
+) -> Shape {
+    if sides == 4 {
+        return d4_tetrahedron(fill, stroke, plant.clamp(0.0, 1.0));
+    }
+    let pts = die_poly(sides);
+    Shape::new()
+        .view_box(100.0, 100.0)
+        .fill(pts.clone(), fill)
+        .stroke_with(pts, true, rim, LineCap::Round, stroke)
+}
+
+fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/// Centroid of the planted reading face (viewBox 100×100). Icon sits here.
+fn d4_reading_face_center() -> (f32, f32) {
+    let (tip, _, right, near) = d4_land_points();
+    (
+        (tip[0] + near[0] + right[0]) / 3.0,
+        (tip[1] + near[1] + right[1]) / 3.0,
+    )
+}
+
+/// Tip-up tetra on its base. `near` is shifted left so the right rising face
+/// is the broad reading face. Returns (tip, left base, right base, near).
+fn d4_land_points() -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
+    let tip = [50.0, 8.0];
+    let left = [8.0, 90.0];
+    let right = [92.0, 90.0];
+    let near = [34.0, 66.0];
+    (tip, left, right, near)
+}
+
+fn d4_tetrahedron(fill: rune::Color, stroke: rune::Color, plant: f32) -> Shape {
+    // Airborne: ridge toward camera. Landed: same topology, near vertex yawed
+    // onto the reading face — one solid tetra, never a detached bevel shard.
+    let air_tip = [50.0, 10.0];
+    let air_left = [8.0, 86.0];
+    let air_right = [92.0, 86.0];
+    let air_near = [50.0, 48.0];
+    let (land_tip, land_left, land_right, land_near) = d4_land_points();
+    let tip = lerp2(air_tip, land_tip, plant);
+    let left = lerp2(air_left, land_left, plant);
+    let right = lerp2(air_right, land_right, plant);
+    let near = lerp2(air_near, land_near, plant);
+    let edge = 1.7_f32;
+    let far = fill.alpha(0.68 + 0.08 * plant);
+    let reading = fill;
+    let base = fill.alpha(0.36 + 0.20 * plant);
+    let mut shape = Shape::new()
+        .view_box(100.0, 100.0)
+        .fill(vec![tip, left, near], far)
+        .fill(vec![tip, near, right], reading)
+        .fill(vec![near, left, right], base)
+        .stroke_with(vec![tip, right, left], true, edge, LineCap::Round, stroke)
+        .line(tip, near, edge, LineCap::Round, stroke)
+        .line(near, left, edge * (0.85 + 0.15 * plant), LineCap::Round, stroke)
+        .line(near, right, edge * (0.85 + 0.15 * plant), LineCap::Round, stroke);
+    if plant > 0.55 {
+        shape = shape.line(left, right, edge * 1.2, LineCap::Round, stroke.alpha(0.9));
+    }
+    shape
+}
+
+fn face_pip(face: &Value, live: bool) -> El {
+    let tint = if live {
+        shell::color("#ff5c00")
+    } else {
+        shell::color("#a89b88")
+    };
     if face.as_str() == Some("blank") {
-        return "—".into();
+        return icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55));
     }
     let Some(map) = face.as_object() else {
-        return "—".into();
+        return icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55));
     };
-    let mut bits = Vec::new();
+    let mut marks = row().gap(1.0).justify_center();
+    let mut any = false;
     for (attr, value) in map {
-        if attr == "raw" {
+        if attr == "raw" || value.as_i64().unwrap_or(0) <= 0 {
             continue;
         }
-        let count = value.as_i64().unwrap_or(0);
-        if count <= 0 {
-            continue;
-        }
-        let letter = attr.chars().next().unwrap_or('?');
-        bits.push(format!("{letter}{count}"));
+        let (icon_ref, attr_tint) = face_mark(attr);
+        marks = marks.child(icon(icon_ref, 10.0).color(if live { tint } else { attr_tint }));
+        any = true;
     }
-    if bits.is_empty() {
-        "—".into()
+    if any {
+        marks
     } else {
-        bits.join("")
+        icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55))
     }
 }
 
@@ -5339,7 +6621,8 @@ fn face_mark(attr: &str) -> (&'static rune::Icon, rune::Color) {
         "Brawn" => (&icons::FACE_BRAWN, shell::color("#c44a3a")),
         "Finesse" => (&icons::FACE_FINESSE, shell::color("#8a9a7a")),
         "Vision" => (&icons::FACE_VISION, shell::color("#6a8aaa")),
-        "Resolve" => (&icons::FACE_RESOLVE, shell::color("#e0a33a")),
+        // Dicebound's fourth face is Insight; Resolve is the older name for the same mark.
+        "Insight" | "Resolve" => (&icons::FACE_INSIGHT, shell::color("#e0a33a")),
         _ => (&icons::FACE_EMPTY, shell::color("#5c5146")),
     }
 }
@@ -5724,14 +7007,20 @@ fn lines(k: &Kit, rows: &[String]) -> El {
 
 fn face_line(face: Option<&Value>) -> String {
     let Some(face) = face.and_then(Value::as_object) else {
-        return "—".into();
+        return "blank".into();
     };
-    let parts: Vec<_> = face
-        .iter()
-        .filter(|(key, value)| *key != "raw" && value.as_i64().unwrap_or(0) > 0)
-        .map(|(key, value)| format!("{key} {}", value_text(value)))
-        .collect();
-    if parts.is_empty() { "—".into() } else { parts.join(" · ") }
+    let mut parts = Vec::new();
+    for attribute in DICE_FACE_ATTRS.iter().chain(std::iter::once(&"Resolve")) {
+        let n = face.get(*attribute).and_then(Value::as_i64).unwrap_or(0);
+        if n > 0 {
+            parts.push(format!("{attribute} {n}"));
+        }
+    }
+    if parts.is_empty() {
+        "blank".into()
+    } else {
+        parts.join(" · ")
+    }
 }
 
 fn check_line(check: &Value) -> String {

@@ -7,6 +7,6 @@
     <key>CFBundleName</key>
     <string>DungeonMaster Studio</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Studio records your voice when you choose Record voice, so the table can transcribe it into an editable draft.</string>
+    <string>Studio records your voice when you dictate from the desk composer, so the table can transcribe it into an editable draft.</string>
 </dict>
 </plist>

@@ -17,6 +17,7 @@ pub struct Filed {
     pub portrait: bool,
     pub art: bool,
     pub location: bool,
+    pub icon: bool,
     pub doc: bool,
     /// A playlist of takes. `name` is the `.playlist.json` file.
     pub playlist: bool,
@@ -47,6 +48,7 @@ pub fn on_machine(scenarios: &[Scenario]) -> Vec<Filed> {
                     portrait: false,
                     art: false,
                     location: false,
+                    icon: false,
                     doc: false,
                     playlist: false,
                     takes: Vec::new(),
@@ -65,7 +67,87 @@ pub fn on_machine(scenarios: &[Scenario]) -> Vec<Filed> {
                     portrait: true,
                     art: false,
                     location: false,
+                    icon: false,
                     doc: false,
+                    playlist: false,
+                    takes: Vec::new(),
+                });
+            }
+        }
+        if let Some(dir) = audio::beside_kind(&scene.file, "art") {
+            for name in images(&dir) {
+                filed.push(Filed {
+                    scenario: scene.title.clone(),
+                    file: scene.file.clone(),
+                    name,
+                    sfx: false,
+                    music: false,
+                    amb: false,
+                    portrait: false,
+                    art: true,
+                    location: false,
+                    icon: false,
+                    doc: false,
+                    playlist: false,
+                    takes: Vec::new(),
+                });
+            }
+        }
+        if let Some(dir) = audio::beside_kind(&scene.file, "locations") {
+            for name in images(&dir) {
+                filed.push(Filed {
+                    scenario: scene.title.clone(),
+                    file: scene.file.clone(),
+                    name,
+                    sfx: false,
+                    music: false,
+                    amb: false,
+                    portrait: false,
+                    art: false,
+                    location: true,
+                    icon: false,
+                    doc: false,
+                    playlist: false,
+                    takes: Vec::new(),
+                });
+            }
+        }
+        if let Some(dir) = audio::beside_kind(&scene.file, "icons") {
+            for name in images(&dir) {
+                filed.push(Filed {
+                    scenario: scene.title.clone(),
+                    file: scene.file.clone(),
+                    name,
+                    sfx: false,
+                    music: false,
+                    amb: false,
+                    portrait: false,
+                    art: false,
+                    location: false,
+                    icon: true,
+                    doc: false,
+                    playlist: false,
+                    takes: Vec::new(),
+                });
+            }
+        }
+        if let Some(dir) = audio::beside_kind(&scene.file, "docs") {
+            for name in audio::list_ext(
+                &dir,
+                &["pdf", "txt", "md", "html", "png", "jpg", "jpeg", "webp"],
+            ) {
+                filed.push(Filed {
+                    scenario: scene.title.clone(),
+                    file: scene.file.clone(),
+                    name,
+                    sfx: false,
+                    music: false,
+                    amb: false,
+                    portrait: false,
+                    art: false,
+                    location: false,
+                    icon: false,
+                    doc: true,
                     playlist: false,
                     takes: Vec::new(),
                 });
@@ -102,11 +184,24 @@ fn library_files() -> Vec<Filed> {
             row.art = true;
             filed.push(row);
         }
+        // Built-in ruleset covers live one folder down so they stay grouped on disk.
+        for name in images(&dir.join("rulesets")) {
+            let mut row = blank("Rule Sets", LIBRARY, name, false, false, false);
+            row.art = true;
+            filed.push(row);
+        }
     }
     if let Some(dir) = audio::beside_kind(LIBRARY, "locations") {
         for name in images(&dir) {
             let mut row = blank("Library", LIBRARY, name, false, false, false);
             row.location = true;
+            filed.push(row);
+        }
+    }
+    if let Some(dir) = audio::beside_kind(LIBRARY, "icons") {
+        for name in images(&dir) {
+            let mut row = blank("Library", LIBRARY, name, false, false, false);
+            row.icon = true;
             filed.push(row);
         }
     }
@@ -131,6 +226,7 @@ fn blank(scenario: &str, file: &str, name: String, sfx: bool, music: bool, amb: 
         portrait: false,
         art: false,
         location: false,
+        icon: false,
         doc: false,
         playlist: false,
         takes: Vec::new(),
@@ -201,13 +297,14 @@ pub fn shows(shelf: AssetKind, file: &Filed) -> bool {
         AssetKind::Art => file.art || file.portrait,
         AssetKind::Portraits => file.portrait,
         AssetKind::Locations => file.location,
+        AssetKind::Icons => file.icon,
         AssetKind::Docs => file.doc,
     }
 }
 
 /// Sound files (clips and playlists), not pictures or docs.
 pub fn is_sound(file: &Filed) -> bool {
-    !file.portrait && !file.art && !file.location && !file.doc
+    !file.portrait && !file.art && !file.location && !file.icon && !file.doc
 }
 
 /// Shop filters that browse audio packs instead of picture covers.
@@ -317,5 +414,58 @@ mod tests {
                 .iter()
                 .any(|file| file.name == "charles.jpg" && file.portrait)
         );
+        assert!(
+            filed
+                .iter()
+                .any(|file| file.name == "KEYART_Temp_01.jpg" && file.art && file.file == LIBRARY),
+            "library.art imports must appear as art for the scenario cover picker"
+        );
+        assert!(
+            filed.iter().any(|file| {
+                file.name == "dark-woods.png"
+                    && file.art
+                    && file.file == LIBRARY
+                    && file.scenario == "Rule Sets"
+            }),
+            "built-in ruleset covers under library.art/rulesets must appear in Assets"
+        );
+    }
+
+    #[test]
+    fn picture_path_finds_library_art_and_portraits() {
+        let art = crate::audio::picture_path(LIBRARY, "KEYART_Temp_01.jpg")
+            .expect("library.art image");
+        assert!(art.is_file());
+        assert!(art.to_string_lossy().contains("library.art"));
+        let ruleset = crate::audio::picture_path(LIBRARY, "dark-woods.png")
+            .expect("library.art/rulesets image");
+        assert!(ruleset.is_file());
+        assert!(ruleset.to_string_lossy().contains("rulesets"));
+        let face = crate::audio::picture_path("nightmare_dicebound.yaml", "charles.jpg")
+            .expect("scenario portrait");
+        assert!(face.is_file());
+        assert!(face.to_string_lossy().contains(".portraits"));
+    }
+
+    #[test]
+    fn catalog_loads_persisted_scenario_art() {
+        let root = crate::hold::scenarios_dir();
+        let path = root.join("_art_persist_probe.yaml");
+        let body = r#"
+id: art-persist-probe
+title: Art Persist Probe
+ruleset: ember-lite
+starting_location: square
+art: library.yaml|KEYART_Temp_01.jpg
+locations:
+  - id: square
+    name: Square
+    description: A square.
+"#;
+        std::fs::write(&path, body).expect("write probe");
+        let loaded = crate::catalog::read_scenario(&path);
+        let _ = std::fs::remove_file(&path);
+        let scene = loaded.expect("probe scenario");
+        assert_eq!(scene.art, "library.yaml|KEYART_Temp_01.jpg");
     }
 }

@@ -14,6 +14,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build_catalog.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/book.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/systems.py");
+    println!("cargo:rerun-if-changed=../prototype/dmcore/kit.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/guides.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/rulings.py");
 
