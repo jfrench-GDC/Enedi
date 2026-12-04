@@ -1036,7 +1036,7 @@
     box-shadow: inset 0 0 0 3px rgba(80, 16, 12, .45);
     filter: drop-shadow(0 12px 16px rgba(80, 10, 8, .5)) saturate(.9);
   }
-  /* Enemy counter — obsidian with red ichor, not the player's gold die. */
+  /* Enemy counter — black die, red rim; not the player's gold die. */
   .d20.enemy-die {
     background:
       radial-gradient(circle at 70% 78%, rgba(160, 18, 28, .85) 0%, transparent 42%),
@@ -1052,8 +1052,25 @@
       radial-gradient(circle at 70% 78%, rgba(140, 12, 22, .9) 0%, transparent 44%),
       radial-gradient(circle at 28% 22%, #2e2e36, #0c0c10 52%, #030306);
   }
-  .oncoming .d20.enemy-die {
+  /* Boss counter — black die, gold rim; always shown as a pair. */
+  .d20.boss-die {
+    background:
+      radial-gradient(circle at 72% 78%, rgba(224, 163, 58, .35) 0%, transparent 40%),
+      radial-gradient(circle at 28% 22%, #3a3a42, #121218 52%, #050508);
+    color: #f6e2a8;
+    text-shadow: 0 0 8px rgba(224, 163, 58, .45);
+    filter: drop-shadow(0 12px 16px rgba(0, 0, 0, .65));
+    box-shadow: inset 0 0 0 2px rgba(224, 163, 58, .7);
+  }
+  .oncoming .d20.enemy-die,
+  .oncoming .d20.boss-die {
     width: 96px; height: 96px; font-size: 2.1rem;
+  }
+  .oncoming-dice {
+    display: flex; gap: var(--space-03); justify-content: center; flex-wrap: wrap;
+  }
+  .theater-dice {
+    display: flex; gap: var(--space-03); justify-content: center; align-items: center;
   }
   .theater-die-label {
     align-self: center;
@@ -1067,6 +1084,9 @@
   }
   .theater-die-label.enemy-die {
     color: #d07070;
+  }
+  .theater-die-label.boss-die {
+    color: #e0a33a;
   }
   .theater-omen {
     display: flex; flex-wrap: wrap; gap: var(--space-03); justify-content: center;
@@ -1970,7 +1990,10 @@
     <div id="theater" class="theater hidden" aria-live="polite">
       <div id="theater-read"></div>
       <div id="theater-die-label" class="theater-die-label"></div>
-      <div class="d20" id="theater-die">·</div>
+      <div class="theater-dice">
+        <div class="d20" id="theater-die">·</div>
+        <div class="d20 hidden" id="theater-die-b">·</div>
+      </div>
       <div id="theater-omen" class="theater-omen"></div>
       <div class="theater-actions"><button id="theater-ok" class="primary" type="button">Continue</button></div>
     </div>
@@ -4113,11 +4136,23 @@
     const verdict = hitNow
       ? (pending.defence ? "Still hits — spend more or take it" : "Would hit — Block / Dodge / Cover or take it")
       : (pending.defence ? "You slip it" : "Would miss");
+    const boss = String(pending.die || "") === "boss"
+      || String(pending.tier || "").toLowerCase() === "boss";
+    const dieClass = boss ? "boss-die" : "enemy-die";
+    let faces = (pending.dice && pending.dice.length)
+      ? pending.dice.slice() : [pending.d20];
+    if (boss) {
+      if (faces.length === 1) faces = [faces[0], faces[0]];
+      if (faces.length > 2) faces = faces.slice(0, 2);
+    }
+    const diceHtml = faces.map((n) =>
+      `<div class="d20 ${dieClass}">${esc(n)}</div>`).join("");
+    const faceHint = faces.length > 1 ? faces.join(" · ") : pending.d20;
     return `<div class="oncoming">
         <div class="who">${esc(pending.attacker_name || "Something")} strikes</div>
-        <div class="d20 enemy-die">${esc(pending.d20)}</div>
+        <div class="oncoming-dice">${diceHtml}</div>
         <div class="verdict ${hitNow ? "hit" : "dodge"}">${esc(verdict)}</div>
-        <div class="hint">d20 ${esc(pending.d20)}${pending.to_hit ? ` ${signed(pending.to_hit)}` : ""}
+        <div class="hint">d20 ${esc(faceHint)}${pending.to_hit ? ` ${signed(pending.to_hit)}` : ""}
           vs AC ${esc(pending.effective_ac)}${pending.defence ? ` (base ${esc(pending.ac)} +${esc(pending.defence)})` : ""}</div>
       </div>
       <div class="hand">${btns}
@@ -5572,19 +5607,29 @@
   }
 
   function setTheaterDieMode(mode) {
-    // mode: falsy | "red" (omen) | "enemy" (counter / resolve) | true → "red"
+    // mode: falsy | "red" (omen) | "enemy" | "boss" | true → "red"
     const kind = mode === true ? "red" : (mode || "");
     const die = $("theater-die");
+    const dieB = $("theater-die-b");
     const label = $("theater-die-label");
     if (die) {
       die.classList.toggle("red-die", kind === "red");
       die.classList.toggle("enemy-die", kind === "enemy");
+      die.classList.toggle("boss-die", kind === "boss");
+    }
+    if (dieB) {
+      dieB.classList.toggle("red-die", kind === "red");
+      dieB.classList.toggle("enemy-die", kind === "enemy");
+      dieB.classList.toggle("boss-die", kind === "boss");
+      dieB.classList.toggle("hidden", kind !== "boss");
     }
     if (label) {
-      const text = kind === "red" ? "Red Die" : (kind === "enemy" ? "Enemy Die" : "");
+      const text = kind === "red" ? "Red Die"
+        : (kind === "boss" ? "Boss Die" : (kind === "enemy" ? "Enemy Die" : ""));
       label.textContent = text;
       label.classList.toggle("red-die", kind === "red");
       label.classList.toggle("enemy-die", kind === "enemy");
+      label.classList.toggle("boss-die", kind === "boss");
       label.classList.toggle("hidden", !kind);
     }
   }
@@ -5594,6 +5639,21 @@
     if (g.incoming || g.enemy) return true;
     if (String(g.kind || "") === "enemy_attack") return true;
     return false;
+  }
+
+  function isBossTheater(g) {
+    if (!g) return false;
+    if (String(g.die || "").toLowerCase() === "boss") return true;
+    if (String(g.tier || "").toLowerCase() === "boss") return true;
+    return false;
+  }
+
+  function theaterDieKind(g) {
+    if (!g) return "";
+    if (String(g.die || "").toLowerCase() === "red") return "red";
+    if (isBossTheater(g)) return "boss";
+    if (isEnemyTheater(g)) return "enemy";
+    return "";
   }
 
   const D100_FRAMES = ["·", "17", "44", "03", "88", "62", "25", "71", "09", "55", "96", "33"];
@@ -5624,23 +5684,36 @@
     g = theaterPayload(g);
     if (!g) return;
     const die = $("theater-die");
+    const dieB = $("theater-die-b");
     const panel = $("theater");
     const marks = omenMarks(state && state.pc);
     const mode = theaterMode(g);
     const enemy = isEnemyTheater(g);
-    setTheaterDieMode(enemy ? "enemy" : false);
+    const boss = isBossTheater(g);
+    setTheaterDieMode(theaterDieKind(g));
     die.textContent = "·";
     die.classList.remove("settled", "omen-short", "omen-worse");
-    // Enemy ichor die stays visually distinct — don't muddle it with omen marks.
+    // Enemy / boss chrome stays visually distinct — don't muddle with omen marks.
     die.classList.toggle("omen-short", !enemy && !!marks.shortThrow);
     die.classList.toggle("omen-worse", !enemy && !!marks.worseRoll);
     die.classList.toggle("protocol", mode === "protocol");
+    let faces = (g.dice && g.dice.length) ? g.dice.filter((n) => n != null && n !== "") : null;
+    const face = theaterFace(g);
+    if (boss) {
+      if (!faces || !faces.length) faces = [face];
+      if (faces.length === 1) faces = [faces[0], faces[0]];
+      if (faces.length > 2) faces = faces.slice(0, 2);
+    }
+    const faceB = boss && faces && faces.length > 1 ? String(faces[1]) : "";
+    if (dieB) {
+      dieB.textContent = "·";
+      dieB.classList.remove("settled", "omen-short", "omen-worse", "rolling");
+    }
     const omenHost = $("theater-omen");
     if (omenHost) omenHost.innerHTML = (!enemy && mode === "d20") ? omenD20Badges(marks) : "";
     $("theater-read").innerHTML = gateBriefHtml(g);
     panel.classList.remove("hidden");
     followStory(true);
-    const face = theaterFace(g);
     if (mode === "protocol") {
       die.classList.remove("rolling");
       die.classList.add("settled");
@@ -5649,18 +5722,27 @@
       return;
     }
     die.classList.add("rolling");
+    if (dieB && faceB) dieB.classList.add("rolling");
     diceSfx.d20();
     const reveal = () => {
       die.classList.remove("rolling");
       die.classList.add("settled");
-      die.textContent = face;
+      die.textContent = boss && faces && faces.length ? String(faces[0]) : face;
+      if (dieB && faceB) {
+        dieB.classList.remove("rolling");
+        dieB.classList.add("settled");
+        dieB.textContent = faceB;
+      }
       $("theater-read").innerHTML = gateHtml(g, marks);
     };
     if (!motionOk()) { reveal(); return; }
-    tumbleFace(die, face, {
+    tumbleFace(die, boss && faces && faces.length ? String(faces[0]) : face, {
       ms: 1600, frames: theaterFrames(g),
       onDone: () => { $("theater-read").innerHTML = gateHtml(g, marks); },
     });
+    if (dieB && faceB) {
+      tumbleFace(dieB, faceB, { ms: 1600, frames: theaterFrames(g), delay: 180 });
+    }
   }
 
   function omenBriefHtml(o) {

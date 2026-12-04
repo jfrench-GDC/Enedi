@@ -107,10 +107,16 @@ class FakeRoller:
         mod = int(m.group(3)) if m and m.group(3) else 0
         faces = []
         for _ in range(count):
-            # Every face must be legal for the die: clamp queued values too, so a
-            # leftover '10' meant for a d20 cannot silently become 10 damage on a d4.
+            # Clamp queued values to the die so a leftover '10' meant for a d20
+            # cannot silently become 10 damage on a d4. Allow 0 through: percentile
+            # tests prescribe a units digit of 0, and `_percentile_digit` treats
+            # face 0 the same as the d10 zero face.
             raw = self.queue.pop(0) if self.queue else min(10, sides)
-            faces.append(max(1, min(int(raw), sides)))
+            value = int(raw)
+            if value == 0:
+                faces.append(0)
+            else:
+                faces.append(max(1, min(value, sides)))
         r = Roll(formula=text, dice=tuple(faces), modifier=mod, kept=tuple(faces))
         self.history.append(r)
         return r

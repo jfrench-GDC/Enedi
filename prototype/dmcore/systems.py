@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import book as books
+from . import kit as kits
 from . import kernels
 from . import verbs
 from .rulings import catalog_for, merge_rules
@@ -43,10 +44,13 @@ _BASE = {
     "attributes": [],
     "labels": {},
     "voice": "",
+    "art": "",
     "wait": {},
     "notes": "",
     # Full investigative Trace by default; Quorum-like families narrow this.
     "journal": list(_JOURNAL_SECTIONS),
+    # Reusable content templates (items, NPCs, enemies, puzzles, tokens).
+    "kit": kits.empty_kit(),
 }
 
 # Player wait-pill lines while the table resolves. Keys match client kinds /
@@ -157,6 +161,20 @@ def _journal(*parts):
     return out or ["scenario", "help"]
 
 
+def _cover_art(value):
+    """Studio cover ref as ``owner.yaml|file.jpg``, or empty for the default plate."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) > 240 or "|" not in text:
+        return ""
+    owner, name = text.split("|", 1)
+    owner, name = owner.strip(), name.strip()
+    if not owner or not name or "/" in name or "\\" in name or "|" in name:
+        return ""
+    return f"{owner}|{name}"
+
+
 PROFILES = {
     "dicebound": {
         **_BASE,
@@ -168,7 +186,7 @@ PROFILES = {
         "hands": True,
         "improvised": True,
         "reactions": True,
-        "attributes": ["Brawn", "Finesse", "Vision", "Resolve"],
+        "attributes": ["Brawn", "Finesse", "Vision", "Insight"],
         "voice": (
             "Victorian gothic horror: fog, salt, plague dread. Second person as you. "
             "Vivid and paced for reading aloud."
@@ -185,8 +203,8 @@ PROFILES = {
             "create_title": "Bind your Dice",
             "create_body": "Body and Sanity",
             "create_body_lead": "Twenty-five points, split between HP and Sanity. You choose the balance.",
-            "create_dice": "Iron and Glass",
-            "create_dice_lead": "Ten points across two dice. Three icon slots per face — mix stats. Icons are the points.",
+            "create_dice": "Four dice",
+            "create_dice_lead": "Ten points across four d4s. One icon per face — mix stats. Icons are the points.",
             "create_commit": "Bind",
             "create_skip": "Take the example dice",
         },
@@ -695,11 +713,17 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["notes"] = overlay["notes"][:500]
         if isinstance(overlay.get("voice"), str):
             base["voice"] = overlay["voice"][:2000]
+        if isinstance(overlay.get("art"), str):
+            base["art"] = _cover_art(overlay["art"])
         if isinstance(overlay.get("wait"), dict):
             base["wait"] = _wait({**(base.get("wait") or {}), **overlay["wait"]})
+        if "kit" in overlay:
+            base["kit"] = kits.normalize_kit(overlay.get("kit"))
     base["notes"] = str(base.get("notes") or "")
     base["voice"] = str(base.get("voice") or "")
+    base["art"] = _cover_art(base.get("art"))
     base["wait"] = _wait(base.get("wait"))
+    base["kit"] = kits.normalize_kit(base.get("kit"))
     base["engine"] = key in PROFILES
     base["runtime_status"] = "builtin" if base["engine"] else "book_only"
     if spec is not None:
@@ -720,6 +744,7 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
         "attributes": list(base.get("attributes") or []),
         "labels": dict(base.get("labels") or {}),
         "wait": dict(base.get("wait") or {}),
+        "kit": kits.normalize_kit(base.get("kit")),
     }
     merged["rules"] = merge_rules(merged.get("sheet"), (overlay or {}).get("rules"))
     tuned = merged["rules"].get("attributes") or merged["rules"].get("abilities")
@@ -942,6 +967,7 @@ def _save_profile(posted: dict) -> dict:
         "sheet": sheet,
         "notes": str(posted.get("notes", current.get("notes")) or "")[:500],
         "voice": str((posted["voice"] if "voice" in posted else current.get("voice")) or "")[:2000],
+        "art": _cover_art(posted["art"] if "art" in posted else current.get("art")),
     }
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
@@ -964,6 +990,10 @@ def _save_profile(posted: dict) -> dict:
     if not isinstance(wait_src, dict):
         raise ValueError("wait must be a map")
     out["wait"] = _wait(wait_src)
+    if "kit" in posted:
+        out["kit"] = kits.normalize_kit(posted.get("kit"))
+    else:
+        out["kit"] = kits.normalize_kit(current.get("kit"))
     out["rules"] = merge_rules(out["sheet"], posted.get("rules") if isinstance(posted.get("rules"), dict) else current.get("rules"))
     tuned = out["rules"].get("attributes") or out["rules"].get("abilities")
     if tuned:
@@ -984,7 +1014,29 @@ def _save_profile(posted: dict) -> dict:
         rail["hands"] = (out.get("labels") or {}).get("hands") or "Hands"
     if not out.get("hands"):
         rail["hands"] = None
+    # Null clears a tab. Keep nulls only for the built-in RHSP keys.
+    rail = {
+        key: value for key, value in rail.items()
+        if value is not None or key in ("play", "you", "pack", "journal", "hands")
+    }
     out["rail"] = rail
+    if isinstance(posted.get("rail_icons"), dict):
+        icons = {
+            str(key): str(value).strip()
+            for key, value in posted["rail_icons"].items()
+            if str(key).strip() and str(value).strip() and str(key) in {
+                k for k, v in rail.items() if v
+            }
+        }
+        out["rail_icons"] = icons
+    elif isinstance(current.get("rail_icons"), dict):
+        out["rail_icons"] = {
+            str(key): str(value).strip()
+            for key, value in current["rail_icons"].items()
+            if str(key).strip() and str(value).strip() and rail.get(str(key))
+        }
+    else:
+        out["rail_icons"] = {}
     if isinstance(posted.get("journal"), list):
         out["journal"] = _journal(*posted["journal"])
     else:

@@ -8,14 +8,81 @@ from __future__ import annotations
 
 import copy
 
+# Named die types on the desk: sides, how many, keep rule, and chrome.
+# ``pattern`` is a look hint (gold / obsidian / blood / bone / solid); fill/rim/ink are the paint.
+_DIE_KIND = {
+    "label": "Die",
+    "sides": 20,
+    "count": 1,
+    "keep": "all",  # all | highest | lowest
+    "fill": "#c4922e",
+    "rim": "#6d4c14",
+    "ink": "#1a1206",
+    "rim_width": 2,
+    "pattern": "solid",
+}
+
+_DIE_KINDS = {
+    "player": {
+        **_DIE_KIND,
+        "label": "Action Die",
+        "fill": "#c4922e",
+        "rim": "#6d4c14",
+        "ink": "#1a1206",
+        "rim_width": 2,
+        "pattern": "gold",
+    },
+    "enemy": {
+        **_DIE_KIND,
+        "label": "Enemy Die",
+        "fill": "#121218",
+        "rim": "#a0121c",
+        "ink": "#f0c8c4",
+        "rim_width": 3,
+        "pattern": "obsidian",
+    },
+    "boss": {
+        **_DIE_KIND,
+        "label": "Boss Die",
+        "count": 2,
+        "keep": "highest",
+        "fill": "#0c0c10",
+        "rim": "#e0a33a",
+        "ink": "#f6e2a8",
+        "rim_width": 4,
+        "pattern": "obsidian",
+    },
+    "omen": {
+        **_DIE_KIND,
+        "label": "Red Die",
+        "fill": "#c23a2e",
+        "rim": "#5a1210",
+        "ink": "#2a0c0a",
+        "rim_width": 2,
+        "pattern": "blood",
+    },
+    "pool": {
+        **_DIE_KIND,
+        "label": "Pool Die",
+        "sides": 4,
+        "fill": "#f4ecdd",
+        "rim": "#1a1410",
+        "ink": "#1a1206",
+        "rim_width": 2,
+        "pattern": "bone",
+    },
+}
+
 _DICE = {
-    "die_count": 2,
-    "die_sides": 6,
-    "face_cap": 3,
+    # Dock / D-028 shape: 4×d4, face_cap 1, Insight (alias Resolve) — matches
+    # nightmare_dicebound example dice so forge and play share one book.
+    "die_count": 4,
+    "die_sides": 4,
+    "face_cap": 1,
     "point_budget": 10,
     "prof_cap": 3,
     "prof_divisor": 2,
-    "attributes": ["Brawn", "Finesse", "Vision", "Resolve"],
+    "attributes": ["Brawn", "Finesse", "Vision", "Insight"],
     "hand_slots": 2,
     "ready_after_rounds": 1,
     "improvised": True,
@@ -39,6 +106,7 @@ _DICE = {
     "env_vision": {"darkness": 2, "fog": 1, "dim": 0, "lit": 0},
     "env_sanity": {"darkness": -2, "fog": -1, "dim": 0, "lit": 0},
     "lit_entry_heal": 1,
+    "die_kinds": copy.deepcopy(_DIE_KINDS),
     "labels": {
         "pool": "Pool",
         "round": "Roll the round",
@@ -175,6 +243,12 @@ DEFAULTS = {
     "storyteller": _STORYTELLER, "rank": _RANK,
 }
 
+_ALL_SHEETS = [
+    "dice", "percentile", "d20", "set", "highest", "spend", "hits",
+    "osr", "icrpg", "under3d6", "fourth", "fifth", "fudge",
+    "storyteller", "rank",
+]
+
 # What the rules page shows. ``sentence`` is the rule, with field values filled in.
 CATALOG = [
     {
@@ -190,6 +264,15 @@ CATALOG = [
             {"key": "prof_divisor", "label": "Proficiency divisor", "kind": "int"},
             {"key": "prof_cap", "label": "Proficiency cap", "kind": "int"},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
+        ],
+    },
+    {
+        "id": "die_looks",
+        "title": "Die looks",
+        "sheets": ["dice"],
+        "sentence": "Named die types paint the desk: player action, enemy counter, boss pair, omen Red Die, and the pool. Each kind sets sides, count, keep rule, colours, rim width, and pattern.",
+        "fields": [
+            {"key": "die_kinds", "label": "Die kinds", "kind": "die_kinds"},
         ],
     },
     {
@@ -227,6 +310,16 @@ CATALOG = [
             {"key": "fumble_natural", "label": "Fumble", "kind": "int"},
             {"key": "crit_natural", "label": "Critical", "kind": "int"},
             {"key": "crit_multiplier", "label": "Critical multiplier", "kind": "int"},
+        ],
+    },
+    {
+        "id": "attack_fifth",
+        "title": "Attack",
+        "sheets": ["fifth"],
+        "sentence": "A natural {fumble_natural} misses. A natural {crit_natural} is a critical hit.",
+        "fields": [
+            {"key": "fumble_natural", "label": "Fumble", "kind": "int"},
+            {"key": "crit_natural", "label": "Critical", "kind": "int"},
         ],
     },
     {
@@ -285,7 +378,7 @@ CATALOG = [
     {
         "id": "d20",
         "title": "Ability check",
-        "sheets": ["d20"],
+        "sheets": ["d20", "fifth"],
         "sentence": "Roll {die} and add the ability. Easy is {dc_easy}, medium is {dc_medium}, hard is {dc_hard}.",
         "fields": [
             {"key": "die", "label": "Die", "kind": "text"},
@@ -293,28 +386,166 @@ CATALOG = [
             {"key": "dc_medium", "label": "Medium", "kind": "int"},
             {"key": "dc_hard", "label": "Hard", "kind": "int"},
             {"key": "abilities", "label": "Abilities", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "fourth",
+        "title": "Power check",
+        "sheets": ["fourth"],
+        "sentence": "Roll {die} and add the ability. Degree-of-success banding is {degrees}.",
+        "fields": [
+            {"key": "die", "label": "Die", "kind": "text"},
+            {"key": "degrees", "label": "Degrees of success", "kind": "bool"},
+            {"key": "abilities", "label": "Abilities", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "osr",
+        "title": "Old-school check",
+        "sheets": ["osr"],
+        "sentence": "Roll {die} for ability checks. A {chance_die} chance succeeds on {chance_success} or lower.",
+        "fields": [
+            {"key": "die", "label": "Check die", "kind": "text"},
+            {"key": "chance_die", "label": "Chance die", "kind": "text"},
+            {"key": "chance_success", "label": "Chance succeeds on", "kind": "int"},
+            {"key": "abilities", "label": "Abilities", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "icrpg",
+        "title": "Target check",
+        "sheets": ["icrpg"],
+        "sentence": "Roll {die} against target {target_default}. Easy lowers the target by {easy_mod}; hard raises it by {hard_mod}.",
+        "fields": [
+            {"key": "die", "label": "Die", "kind": "text"},
+            {"key": "target_default", "label": "Default target", "kind": "int"},
+            {"key": "easy_mod", "label": "Easy modifier", "kind": "int"},
+            {"key": "hard_mod", "label": "Hard modifier", "kind": "int"},
+            {"key": "abilities", "label": "Abilities", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "under3d6",
+        "title": "Roll under",
+        "sheets": ["under3d6"],
+        "sentence": "Roll {die} ({dice} dice) under the attribute.",
+        "fields": [
+            {"key": "die", "label": "Dice expression", "kind": "text"},
+            {"key": "dice", "label": "Dice count", "kind": "int"},
+            {"key": "attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "set",
+        "title": "One-roll sets",
+        "sheets": ["set"],
+        "sentence": "Build a pool up to {pool_cap} dice. Default difficulty is {difficulty_default}. Matching sets read width and height.",
+        "fields": [
+            {"key": "pool_cap", "label": "Pool cap", "kind": "int"},
+            {"key": "difficulty_default", "label": "Default difficulty", "kind": "int"},
+            {"key": "attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "highest",
+        "title": "Action roll",
+        "sheets": ["highest"],
+        "sentence": "Roll action dice and keep the highest. Stress tops out at {stress_max}; trauma at {trauma_max}.",
+        "fields": [
+            {"key": "stress_max", "label": "Max stress", "kind": "int"},
+            {"key": "trauma_max", "label": "Max trauma", "kind": "int"},
+            {"key": "attributes", "label": "Actions", "kind": "lines"},
+            {"key": "sanity", "label": "Use stress as sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "spend",
+        "title": "Spend pools",
+        "sheets": ["spend"],
+        "sentence": "Spend from ability pools. General tests roll {die} against difficulty {default_difficulty}. {hand_slots} pool track sits on the table.",
+        "fields": [
+            {"key": "die", "label": "Die", "kind": "text"},
+            {"key": "default_difficulty", "label": "Default difficulty", "kind": "int"},
+            {"key": "hand_slots", "label": "Pool tracks", "kind": "int"},
+            {"key": "attributes", "label": "Abilities", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity / Stability", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "hits",
+        "title": "Hit dice",
+        "sheets": ["hits"],
+        "sentence": "Roll {dice} dice. A face of {success_on}+ succeeds; {focus_on}+ can focus.",
+        "fields": [
+            {"key": "dice", "label": "Dice", "kind": "int"},
+            {"key": "success_on", "label": "Success on", "kind": "int"},
+            {"key": "focus_on", "label": "Focus on", "kind": "int"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "fudge",
+        "title": "Fate dice",
+        "sheets": ["fudge"],
+        "sentence": "Roll {dice} Fate dice. Fate points refresh to {refresh}. The table keeps {hand_slots} point track.",
+        "fields": [
+            {"key": "dice", "label": "Fate dice", "kind": "int"},
+            {"key": "refresh", "label": "Refresh", "kind": "int"},
+            {"key": "hand_slots", "label": "Point tracks", "kind": "int"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "storyteller",
+        "title": "Dice pool",
+        "sheets": ["storyteller"],
+        "sentence": "Roll a pool of d10s. Faces of {difficulty}+ succeed. Tens explode again when again is set.",
+        "fields": [
+            {"key": "difficulty", "label": "Difficulty", "kind": "int"},
+            {"key": "again", "label": "Again (explode)", "kind": "text"},
+            {"key": "attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "rank",
+        "title": "Ranked compare",
+        "sheets": ["rank"],
+        "sentence": "No dice — compare ranked attributes directly.",
+        "fields": [
+            {"key": "attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
             {"key": "conditions", "label": "Conditions", "kind": "bool"},
         ],
     },
     {
         "id": "sheet",
         "title": "Character sheet",
-        "sheets": [
-            "dice", "percentile", "d20", "set", "highest", "spend", "hits",
-            "osr", "icrpg", "under3d6", "fourth", "fifth", "fudge",
-            "storyteller", "rank",
-        ],
+        "sheets": list(_ALL_SHEETS),
         "sentence": "",
         "fields": [],
     },
     {
         "id": "words",
         "title": "Words",
-        "sheets": [
-            "dice", "percentile", "d20", "set", "highest", "spend", "hits",
-            "osr", "icrpg", "under3d6", "fourth", "fifth", "fudge",
-            "storyteller", "rank",
-        ],
+        "sheets": list(_ALL_SHEETS),
         "sentence": "The words on the table's controls.",
         "fields": [
             {"key": "labels", "label": "Labels", "kind": "map"},
@@ -367,6 +598,7 @@ def catalog_for(sheet: str) -> list[dict]:
             "title": section["title"],
             "sentence": sheet_sentence(sheet) if section["id"] == "sheet" else section["sentence"],
             "fields": section["fields"],
+            "runs": bool(section.get("runs", True)),
         }
         rows.append(item)
     return rows
@@ -378,6 +610,11 @@ def _coerce(sample, value):
     if isinstance(sample, int) and not isinstance(sample, bool):
         try:
             return int(value)
+        except (TypeError, ValueError):
+            return sample
+    if isinstance(sample, float):
+        try:
+            return float(value)
         except (TypeError, ValueError):
             return sample
     if isinstance(sample, str):
@@ -398,7 +635,28 @@ def _coerce(sample, value):
         return [str(item).strip()[:24] for item in value if str(item).strip()][:12] or list(sample)
     if isinstance(sample, dict):
         if not isinstance(value, dict):
-            return dict(sample)
+            return copy.deepcopy(sample)
+        sample_vals = list(sample.values())
+        # Nested map of objects (die_kinds): deep-merge each named kind.
+        if sample_vals and isinstance(sample_vals[0], dict):
+            template = sample_vals[0]
+            out = copy.deepcopy(sample)
+            for key, item in value.items():
+                name = str(key).strip()[:32]
+                if not name or not isinstance(item, dict):
+                    continue
+                base = copy.deepcopy(out.get(name) or template)
+                for field, raw in item.items():
+                    field_name = str(field).strip()[:32]
+                    if not field_name:
+                        continue
+                    if field_name in base:
+                        base[field_name] = _coerce(base[field_name], raw)
+                    elif isinstance(raw, (str, int, float, bool)):
+                        # Allow a new colour/label field on a custom kind.
+                        base[field_name] = raw if not isinstance(raw, str) else raw[:80]
+                out[name] = base
+            return out
         out = {}
         for key, item in value.items():
             name = str(key).strip()[:32]
@@ -413,3 +671,18 @@ def _coerce(sample, value):
                 out[name] = str(item)[:80]
         return out or dict(sample)
     return sample
+
+
+def die_kind(rules: dict | None, name: str) -> dict:
+    """One named die look from a rules profile, with defaults filled in."""
+    kinds = (rules or {}).get("die_kinds") if isinstance(rules, dict) else None
+    row = kinds.get(name) if isinstance(kinds, dict) else None
+    base = copy.deepcopy(_DIE_KINDS.get(name) or _DIE_KIND)
+    if isinstance(row, dict):
+        for key, sample in list(base.items()):
+            if key in row:
+                base[key] = _coerce(sample, row[key])
+        for key, value in row.items():
+            if key not in base and isinstance(value, (str, int, float, bool)):
+                base[key] = value if not isinstance(value, str) else value[:80]
+    return base

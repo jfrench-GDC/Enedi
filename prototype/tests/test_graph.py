@@ -7,7 +7,15 @@ dropped. Reading the pack does not write.
 import unittest
 
 from dmcore.gm import GM
-from dmcore.graph import evidence, ground_text, speakers
+from dmcore.graph import (
+    describe,
+    evidence,
+    ground_text,
+    index_world,
+    npc_surroundings_lines,
+    speakers,
+    sync_perception,
+)
 from dmcore.provider import ScriptedProvider
 from ._util import FakeRoller, make_campaign, signature, BaseTest
 
@@ -123,6 +131,54 @@ class TestEvidenceWalk(BaseTest):
         block = self.gm.context_block()
         self.assertIn("No NPC is here", block)
         self.assertNotIn("the-captain (", block)
+
+
+class TestNpcSurroundings(BaseTest):
+    def setUp(self):
+        self.sc, self.eng, _ = make_campaign(DOCK)
+        self.gm = GM(self.sc, self.eng, ScriptedProvider())
+        index_world(self.eng.campaign)
+        for who in ("pc", "the-captain"):
+            sync_perception(self.eng.campaign, who)
+
+    def test_captain_sees_pc_and_open_place(self):
+        reached = evidence(self.eng.campaign, "the-captain", mirror=None)
+        self.assertIn("pc", reached)
+        self.assertIn("the-dock", reached)
+        self.assertIn("the-dock#barrel", reached)
+        self.assertNotIn("harbour-chart", reached)
+        seen = npc_surroundings_lines(self.eng.campaign, "the-captain", mirror=None)
+        blob = "\n".join(seen)
+        self.assertIn("People in sight:", blob)
+        self.assertIn("Places in sight:", blob)
+        block = "\n".join(describe(self.eng.campaign, "pc", mirror=None))
+        self.assertIn("What The Skiffman perceives here", block)
+        self.assertIn("live — updates as the place changes", block)
+
+    def test_opening_and_taking_chart_updates_captain_sight(self):
+        self.eng.roller.queue = [20]
+        out = self.eng.examine("pc", "barrel")
+        self.assertIn("harbour-chart", out["found"])
+        reached = evidence(self.eng.campaign, "the-captain", mirror=None)
+        self.assertIn("harbour-chart", reached)
+        self.assertNotIn("the-dock#tide-stairs", reached)
+        self.eng.take("pc", "harbour-chart")
+        reached = evidence(self.eng.campaign, "the-captain", mirror=None)
+        self.assertIn("harbour-chart", reached)
+        holds = [
+            e for e in self.eng.campaign.edges
+            if e.relation == "holds" and e.src == "pc" and e.dst == "harbour-chart"
+        ]
+        self.assertTrue(holds, "take must refresh holds so watchers see the grab")
+        seen = npc_surroundings_lines(self.eng.campaign, "the-captain", mirror=None)
+        people = next((ln for ln in seen if ln.startswith("People in sight:")), "")
+        self.assertIn("Harbour Chart", people)
+        blob = "\n".join(seen).lower()
+        self.assertIn("recent changes here:", blob)
+        self.assertIn("took", blob)
+        block = self.gm.context_block().lower()
+        self.assertIn("perceives here", block)
+        self.assertIn("harbour chart", block)
 
 
 if __name__ == "__main__":

@@ -264,31 +264,47 @@ def from_incoming(pending: dict, *, family: str | None = None) -> dict | None:
     if not isinstance(pending, dict) or pending.get("d20") is None:
         return None
     natural = pending.get("d20")
+    faces = list(pending.get("dice") or ([natural] if natural is not None else []))
     to_hit = int(pending.get("to_hit") or 0)
     total = int(pending.get("total") or (natural + to_hit))
     ac = pending.get("effective_ac", pending.get("ac"))
     would = bool(pending.get("would_hit"))
     who = pending.get("attacker_name") or "Enemy"
+    tier = str(pending.get("tier") or "").strip().lower()
+    boss = tier == "boss" or str(pending.get("die") or "").lower() == "boss"
+    die = "boss" if boss else "enemy"
     bands = {
         "success": "Would hit — Block, Dodge, Cover, or take the blow.",
         "fail": "Would miss — you can still take it, or let it go.",
     }
+    note_faces = " · ".join(str(d) for d in faces) if len(faces) > 1 else str(natural)
+    attack_name = str(pending.get("attack_name") or "").strip()
+    action = f"{who} · {attack_name}" if attack_name else f"{who} strikes"
+    table_bit = ""
+    if pending.get("table_total") is not None and len(faces) > 1:
+        table_bit = f" · table {pending.get('table_total')}"
     return {
         "family": family or "dicebound",
         "mode": "d20",
-        "action": f"{who} strikes",
+        "action": action,
         "outcome": "success" if would else "fail",
         "natural": natural,
         "total": total,
         "target": ac,
-        "dice": [natural],
+        "dice": faces,
         "d20": natural,
         "proficiency": to_hit,
         "effective_dc": ac,
         "bands": bands,
-        "note": f"d20 {natural}" + (f" {to_hit:+d}" if to_hit else "") + f" vs AC {ac}",
+        "note": f"d20 {note_faces}" + (f" {to_hit:+d}" if to_hit else "")
+                + f" vs AC {ac}{table_bit}",
         "incoming": True,
         "enemy": True,
+        "tier": tier or None,
+        "die": die,
+        "die_label": pending.get("die_label") or ("Boss Die" if boss else "Enemy Die"),
+        "attack_name": attack_name or None,
+        "attack_line": pending.get("attack_line") or None,
     }
 
 
@@ -300,25 +316,33 @@ def from_enemy_attack(result: dict, *, family: str | None = None) -> dict | None
     natural = result.get("d20")
     if natural is None:
         return None
+    faces = list(result.get("dice") or [natural])
     hit = bool(result.get("hit"))
     ac = result.get("effective_ac", result.get("ac"))
     to_hit = int(result.get("to_hit") or 0)
     total = int(result.get("total") or (natural + to_hit))
     dmg = int(result.get("damage") or 0)
     who = result.get("attacker_name") or "Enemy"
+    tier = str(result.get("tier") or "").strip().lower()
+    boss = tier == "boss" or str(result.get("die") or "").lower() == "boss"
+    attack_name = str(result.get("attack_name") or "").strip()
+    attack_line = str(result.get("attack_line") or "").strip()
+    hit_band = f"Hits for {dmg} damage." if dmg else "Hits."
+    if attack_line and hit:
+        hit_band = f"{attack_line} {hit_band}".strip()
     bands = {
-        "success": f"Hits for {dmg} damage." if dmg else "Hits.",
+        "success": hit_band,
         "fail": "Misses.",
     }
     return {
         "family": family or "dicebound",
         "mode": "d20",
-        "action": f"{who} strikes",
+        "action": f"{who} · {attack_name}" if attack_name else f"{who} strikes",
         "outcome": "success" if hit else "fail",
         "natural": natural,
         "total": total,
         "target": ac,
-        "dice": [natural],
+        "dice": faces,
         "d20": natural,
         "proficiency": to_hit,
         "effective_dc": ac,
@@ -328,6 +352,11 @@ def from_enemy_attack(result: dict, *, family: str | None = None) -> dict | None
         "damage": dmg,
         "enemy": True,
         "kind": "enemy_attack",
+        "tier": tier or None,
+        "die": "boss" if boss else "enemy",
+        "die_label": result.get("die_label") or ("Boss Die" if boss else "Enemy Die"),
+        "attack_name": attack_name or None,
+        "attack_line": attack_line or None,
     }
 
 

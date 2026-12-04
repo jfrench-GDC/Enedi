@@ -240,7 +240,7 @@ def _place(row, before, after):
     if before.get("doors", []) != after["doors"]:
         def door(existing, old, edit):
             _fields(existing, old, edit, _spec(
-                "to", "locked", "force",
+                "to", "locked", "force", "template_id",
                 opens_with=("opens_with", None),
                 opens_with_feature=("opens_with_feature", None),
                 requires_fact=("requires_fact", None),
@@ -350,7 +350,7 @@ def _item(row, before, after):
     special = {"read_sound": "read", "take_sound": "take"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
-            _spec("id", "name", "at", "feature", "kind", "tucked", "text", "journal",
+            _spec("id", "name", "template_id", "at", "feature", "kind", "tucked", "text", "journal",
                   note=("found", None), discovers=("discovers", _csv), effect=("effect", json.loads),
                   abilities=("abilities", json.loads)))
     _sounds(row, before, after, special)
@@ -361,7 +361,7 @@ def _person(row, before, after):
     special = {"lines", "sounds", "plea_dc", "knife_dc"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
-            _spec("id", "name", "personality", "motivations", "portrait", place=("location", None),
+            _spec("id", "name", "template_id", "personality", "motivations", "portrait", place=("location", None),
                   knowledge=("knowledge", _lines), relationships=("relationships", _lines),
                   reacts_to=("reacts_to", _csv)))
     for source in ("lines", "sounds"):
@@ -390,19 +390,19 @@ def board_changes(current, before, after):
                                               enemies=("enemies", json.loads), reward=("reward", json.loads)))),
         "sheets": ("party", _sheet),
     }
-    session = {"file", "art", "id"}
+    session = {"file", "id"}
     skip = sections.keys() | session | {"aims"}
     _fields(posted, {k: v for k, v in before.items() if k not in skip},
             {k: v for k, v in after.items() if k not in skip},
-            _spec("title", "description", "setup", "voice", "ruleset",
+            _spec("title", "description", "setup", "voice", "art", "ruleset",
                   starting=("starting_location", None), ending=("ending_location", None)))
     for field, label in (("title", "a title"), ("starting", "a starting location"), ("ruleset", "a ruleset")):
         if before[field] != after[field] and not after[field].strip():
             raise ValueError(f"Choose {label} before saving.")
     # Explicit blank scenario fields clear editable values on merge.
-    for field in ("description", "setup", "voice"):
-        if before[field] != after[field]:
-            posted[field] = after[field]
+    for field in ("description", "setup", "voice", "art"):
+        if before.get(field, "") != after.get(field, ""):
+            posted[field] = after.get(field, "")
     for field, (dest, apply) in sections.items():
         if before[field] != after[field]:
             posted[dest] = _rows(current.get(dest), before[field], after[field], apply)

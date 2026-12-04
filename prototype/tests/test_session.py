@@ -149,8 +149,9 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_look_without_a_pool_rolls_the_round_first(self):
         sc, eng, _ = make_campaign(DOCK)
-        # Dock lantern lifts fog, so the preamble is only the attribute dice + look d20.
-        eng.roller = FakeRoller(faces=[4, 2, 15])
+        # Dock lantern lifts fog, so the preamble is four attribute dice + look d20.
+        # Glass face 2 is Vision 1 — the look spends it; Brawn remains from iron/ash.
+        eng.roller = FakeRoller(faces=[1, 2, 1, 1, 15])
         provider = ScriptedProvider(responses=[
             "The fog presses in.\n\n"
             "```json\n"
@@ -167,7 +168,8 @@ class TestDiceboundRoundPreamble(BaseTest):
         self.assertFalse(any("cannot afford" in rj["reason"] for rj in tr.rejections),
                          tr.rejections)
         pool = eng._resolve("pc").data.get("pool") or {}
-        self.assertEqual(pool.get("Vision"), 1)  # 2 rolled, 1 spent on the look
+        self.assertNotIn("Vision", pool)  # the look spent the only Vision pip
+        self.assertEqual(pool.get("Brawn"), 2)
         # Preamble roll opens the pool but does not start the dock clock.
         self.assertEqual(eng.captain_state("pc"), "here")
         self.assertEqual(int(eng._resolve("pc").data.get("clock_round", 0) or 0), 0)
@@ -333,6 +335,20 @@ class TestDiceboundRoundPreamble(BaseTest):
         self.assertEqual(eng.campaign.current_location, "the-dock")
         from dmcore.serve import describe_result
         self.assertEqual(describe_result(result), "")
+
+    def test_return_visit_does_not_repeat_location_description(self):
+        sc, eng, _ = make_campaign(DOCK)
+        first = execute_action(
+            {"type": "move", "actor": "pc", "location": "the-causeway"}, eng)
+        self.assertTrue(first.get("first_visit"))
+        self.assertTrue(str(first.get("description") or "").strip())
+        eng._resolve("pc").data.pop("moved_round", None)
+        execute_action({"type": "move", "actor": "pc", "location": "the-dock"}, eng)
+        eng._resolve("pc").data.pop("moved_round", None)
+        back = execute_action(
+            {"type": "move", "actor": "pc", "location": "the-causeway"}, eng)
+        self.assertFalse(back.get("first_visit"))
+        self.assertEqual(str(back.get("description") or "").strip(), "")
 
     def test_a_check_without_a_difficulty_is_refused(self):
         sc, eng, _ = make_campaign(DOCK)

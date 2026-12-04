@@ -615,7 +615,11 @@ reached[cid, who, feat] := *dm_entity{campaign: cid, id: who, loc},
 reached[cid, who, other] := *dm_entity{campaign: cid, id: who, loc},
     *dm_entity{campaign: cid, id: other, kind: 'npc', loc},
     other != who, loc != '', cid = $cid, who = $who
-reached[cid, who, enemy] := *dm_entity{campaign: cid, id: who, kind: 'pc', threat: true, loc},
+reached[cid, who, other] := *dm_entity{campaign: cid, id: who, loc},
+    *dm_entity{campaign: cid, id: other, kind: 'pc', loc},
+    other != who, loc != '', cid = $cid, who = $who
+reached[cid, who, enemy] := *dm_entity{campaign: cid, id: who, loc},
+    *dm_entity{campaign: cid, id: witness, kind: 'pc', threat: true, loc},
     *dm_entity{campaign: cid, id: enemy, kind: 'enemy', loc, alive: true},
     loc != '', cid = $cid, who = $who
 reached[cid, who, item] := reached[cid, who, holder],

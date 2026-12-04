@@ -59,6 +59,19 @@ def test_shared_save_rejects_stale_revision_and_changed_source(tmp_path):
     assert read_document(str(path))["title"] == "First editor"
 
 
+def test_board_persists_scenario_art():
+    current = {"title": "Test", "starting_location": "dock", "ruleset": "dicebound"}
+    before = {"title": "Test", "starting": "dock", "ruleset": "dicebound",
+              "description": "", "setup": "", "voice": "", "art": "",
+              "places": [], "items": [], "facts": [], "threats": [], "sheets": [{"id": "pc"}],
+              "aims": [], "people": []}
+    after = {**before, "art": "library.yaml|KEYART_Temp_01.jpg"}
+    changed = board_changes(current, before, after)
+    assert changed["art"] == "library.yaml|KEYART_Temp_01.jpg"
+    cleared = board_changes(current, after, {**after, "art": ""})
+    assert cleared["art"] == ""
+
+
 def test_board_removal_and_order_preserve_unprojected_rows_and_fields():
     current = {"npcs": [
         {"id": "first", "name": "First", "sheet_extra": {"unprojected": True}},

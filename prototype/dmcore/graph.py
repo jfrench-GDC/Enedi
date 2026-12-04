@@ -85,11 +85,42 @@ def index_world(campaign) -> None:
                 _link(campaign, ent.id, str(iid), "knows")
 
 
+def refresh_object_edges(campaign, obj_id: str) -> None:
+    """Reconcile located_at / holds / placed_on for one object after it moves.
+
+    Stale containment edges would leave a taken item 'on the ground' in the
+    walk, or hide it from people watching the new holder.
+    """
+    obj = campaign.entities.get(obj_id)
+    if obj is None or obj.kind != "object":
+        return
+    campaign.edges = [
+        e for e in campaign.edges
+        if not (
+            (e.src == obj_id and e.relation in ("located_at", "sealed_in", "placed_on"))
+            or (e.dst == obj_id and e.relation == "holds")
+        )
+    ]
+    at = obj.data.get("at")
+    if at:
+        _link(campaign, obj.id, str(at), "located_at")
+        feature = obj.data.get("feature")
+        if feature:
+            rel = "sealed_in" if obj.data.get("tucked") else "placed_on"
+            _link(campaign, obj.id, feature_id(str(at), str(feature)), rel)
+    holder = obj.data.get("held_by")
+    if holder:
+        _link(campaign, str(holder), obj.id, "holds")
+
+
 def sync_perception(campaign, knower: str) -> None:
     """Write ``knows`` edges for what this person has already perceived.
 
     The scene and ``known_by`` are the engine's record of a reveal. The edge is
     what a later walk follows. Writing the same edge twice is a no-op.
+
+    NPCs standing with the PC inherit open features and publicly revealed
+    objects at that place, so their surroundings stay live as the scene changes.
     """
     ent = campaign.entities.get(knower)
     if ent is None:
@@ -97,6 +128,26 @@ def sync_perception(campaign, knower: str) -> None:
     for fact in campaign.facts:
         if knower in (fact.known_by or []):
             _link(campaign, knower, fact.id, "knows")
+    if ent.kind == "npc":
+        loc = str(ent.data.get("location") or "")
+        if not loc or loc == "gone":
+            return
+        for edge in campaign.edges:
+            if edge.src != loc or edge.relation != "has_feature":
+                continue
+            feat = campaign.entities.get(edge.dst)
+            if feat is not None and not feat.data.get("hidden"):
+                _link(campaign, knower, edge.dst, "knows")
+        if campaign.current_location == loc:
+            for witness in campaign.entities.values():
+                if witness.kind != "pc":
+                    continue
+                scene = (witness.data.get("scenes") or {}).get(loc) or {}
+                for fid in scene.get("features") or []:
+                    _link(campaign, knower, feature_id(loc, str(fid)), "knows")
+                for iid in scene.get("revealed") or []:
+                    _link(campaign, knower, str(iid), "knows")
+        return
     if ent.kind != "pc":
         return
     loc = campaign.current_location or ""
@@ -456,20 +507,37 @@ def evidence(campaign, knower: str, mirror=None) -> set[str]:
             continue
         if edge.dst in reached or not feat.data.get("hidden"):
             reached.add(edge.dst)
+    # Anyone standing here: other NPCs and the PC(s) at this place.
+    pcs_here = campaign.current_location == loc
     for other in campaign.entities.values():
         if other.id in reached:
             continue
         if other.kind == "npc" and other.data.get("location") == loc:
             reached.add(other.id)
-    if ent is not None and ent.kind == "pc":
-        scene = (ent.data.get("scenes") or {}).get(loc) or {}
-        if scene.get("threat"):
-            for other in campaign.entities.values():
-                if other.kind != "enemy" or not other.alive():
-                    continue
-                where = other.data.get("location")
-                if where == loc:
-                    reached.add(other.id)
+        elif other.kind == "pc" and pcs_here:
+            reached.add(other.id)
+    # Public reveals: once any co-located PC has found something, people here
+    # can see it too (the object is no longer private to that PC's pack alone).
+    threat_here = False
+    if pcs_here:
+        for witness in campaign.entities.values():
+            if witness.kind != "pc":
+                continue
+            scene = (witness.data.get("scenes") or {}).get(loc) or {}
+            if scene.get("threat"):
+                threat_here = True
+            if ent is not None and ent.kind == "pc":
+                continue
+            for iid in scene.get("revealed") or []:
+                reached.add(str(iid))
+            for fid in scene.get("features") or []:
+                reached.add(feature_id(loc, str(fid)))
+    if threat_here:
+        for other in campaign.entities.values():
+            if other.kind != "enemy" or not other.alive():
+                continue
+            if other.data.get("location") == loc:
+                reached.add(other.id)
     holders = set(reached)
     for edge in campaign.edges:
         if edge.relation == "holds" and edge.src in holders:
@@ -869,12 +937,182 @@ def protocol_pack(campaign, knower: str = "pc", *,
     return pack
 
 
+def _format_scene_change(campaign, etype: str, payload: dict) -> str:
+    """One short line for a consequential event someone here could have noticed."""
+    def _name(eid) -> str:
+        ent = campaign.entities.get(str(eid or ""))
+        return ent.name if ent is not None else str(eid or "someone")
+
+    actor = _name(payload.get("actor") or payload.get("entity") or payload.get("from"))
+    if etype == "take":
+        return f"{actor} took {_name(payload.get('item'))}."
+    if etype == "item_transfer":
+        return f"{_name(payload.get('item'))} moved from {actor} to {_name(payload.get('to'))}."
+    if etype == "examine":
+        target = payload.get("target") or payload.get("feature") or payload.get("item")
+        if target:
+            return f"{actor} examined {_name(target)}."
+        return f"{actor} examined something here."
+    if etype == "read":
+        return f"{actor} read {_name(payload.get('item') or payload.get('target'))}."
+    if etype in ("arrive", "move"):
+        dest = payload.get("to") or payload.get("location")
+        if dest:
+            return f"{actor} arrived at {_name(dest)}."
+        return f"{actor} moved."
+    if etype == "depart":
+        return f"{actor} left this place."
+    if etype == "remain":
+        if payload.get("captain") == "left":
+            return "The skiffman cast off and left."
+        if payload.get("threat"):
+            return "Threat rose here."
+        return ""
+    if etype == "strike":
+        return f"{actor} struck {_name(payload.get('target'))}."
+    if etype == "damage":
+        return f"{_name(payload.get('target'))} took damage."
+    if etype == "death":
+        return f"{_name(payload.get('entity') or payload.get('target'))} fell."
+    if etype == "talk":
+        other = payload.get("npc") or payload.get("to") or payload.get("target")
+        if other:
+            return f"{actor} spoke with {_name(other)}."
+        return f"{actor} spoke here."
+    if etype == "improvised":
+        return f"{actor} improvised with {_name(payload.get('item'))}."
+    return ""
+
+
+def _recent_changes_at(campaign, loc_id: str, *, limit: int = 5) -> list[str]:
+    """Recent consequential events involving this place or people standing here."""
+    if not loc_id or limit <= 0:
+        return []
+    here: set[str] = {loc_id}
+    for e in campaign.entities.values():
+        if e.kind == "npc" and e.data.get("location") == loc_id:
+            here.add(e.id)
+        elif e.kind == "pc" and campaign.current_location == loc_id:
+            here.add(e.id)
+        elif e.kind == "enemy" and e.data.get("location") == loc_id:
+            here.add(e.id)
+    for edge in list(campaign.edges):
+        if edge.relation == "located_at" and edge.dst == loc_id:
+            here.add(edge.src)
+        elif edge.relation == "holds" and edge.src in here:
+            here.add(edge.dst)
+    skip = {"glance", "look", "roll_round", "face_point_spent", "face_points_earned",
+            "dice_forged", "dice_kept", "vitals_chosen", "level_up", "journal",
+            "journal_review", "quorum_move"}
+    out: list[str] = []
+    for ev in reversed(list(campaign.event_log or [])):
+        if len(out) >= limit:
+            break
+        etype = str(getattr(ev, "type", "") or "")
+        if etype in skip:
+            continue
+        payload = getattr(ev, "payload", None) or {}
+        if not isinstance(payload, dict):
+            continue
+        involved = set()
+        for key in ("actor", "entity", "target", "item", "from", "to", "npc",
+                    "location", "captain"):
+            val = payload.get(key)
+            if isinstance(val, str) and val:
+                involved.add(val)
+        if etype == "move" and payload.get("to") == loc_id:
+            pass
+        elif etype == "arrive" and payload.get("location") == loc_id:
+            pass
+        elif not (involved & here):
+            continue
+        line = _format_scene_change(campaign, etype, payload)
+        if line and line not in out:
+            out.append(line)
+    return out
+
+
+def npc_surroundings_lines(campaign, npc_id: str, mirror=None, *, recent_n: int = 5) -> list[str]:
+    """What this NPC can currently perceive where they stand (live + recent changes)."""
+    ent = campaign.entities.get(npc_id)
+    if ent is None or ent.kind != "npc":
+        return []
+    loc_id = str(ent.data.get("location") or "")
+    if not loc_id or loc_id == "gone":
+        return []
+    reached = evidence(campaign, npc_id, mirror=mirror)
+    lines: list[str] = []
+    loc = campaign.entities.get(loc_id)
+    if loc is not None and loc_id in reached:
+        desc = str(loc.data.get("description") or "").strip()
+        lines.append(f"Place: {loc.name}." + (f" {desc}" if desc else ""))
+    people: list[str] = []
+    for oid in sorted(reached):
+        other = campaign.entities.get(oid)
+        if other is None or other.id == npc_id or other.kind not in ("pc", "npc"):
+            continue
+        if other.kind == "npc" and other.data.get("location") != loc_id:
+            continue
+        if other.kind == "pc" and campaign.current_location != loc_id:
+            continue
+        held = []
+        for edge in campaign.edges:
+            if edge.relation == "holds" and edge.src == other.id and edge.dst in reached:
+                item = campaign.entities.get(edge.dst)
+                if item is not None:
+                    held.append(item.name)
+        bit = other.name
+        if held:
+            bit += " (holding " + ", ".join(held) + ")"
+        people.append(bit)
+    if people:
+        lines.append("People in sight: " + "; ".join(people))
+    feats: list[str] = []
+    if loc is not None:
+        for edge in campaign.edges:
+            if edge.src != loc.id or edge.relation != "has_feature":
+                continue
+            feat = campaign.entities.get(edge.dst)
+            if feat is None or feat.id not in reached:
+                continue
+            local = feat.data.get("local_id") or feat.id
+            text = str(feat.data.get("text") or "").strip()
+            feats.append(f"{local} ({feat.name})" + (f": {text}" if text else ""))
+    if feats:
+        lines.append("Places in sight: " + "; ".join(feats))
+    found: list[str] = []
+    for edge in campaign.edges:
+        if edge.relation != "located_at" or edge.dst != loc_id:
+            continue
+        obj = campaign.entities.get(edge.src)
+        if obj is not None and obj.id in reached:
+            found.append(f"{obj.id} ({obj.name})")
+    if found:
+        lines.append("Things in sight: " + "; ".join(found))
+    foes = [
+        campaign.entities[oid].name
+        for oid in sorted(reached)
+        if oid in campaign.entities
+        and campaign.entities[oid].kind == "enemy"
+        and campaign.entities[oid].alive()
+    ]
+    if foes:
+        lines.append("Threat in sight: " + "; ".join(foes))
+    changes = _recent_changes_at(campaign, loc_id, limit=recent_n)
+    if changes:
+        lines.append("Recent changes here:")
+        for text in changes:
+            lines.append(f"  - {text}")
+    return lines
+
+
 def describe(campaign, knower: str = "pc", mirror=None) -> list[str]:
     """Lines for a prompt: the pack, and a count of what the walk did not reach.
 
     Unreached nodes contribute no name and no id. When a Mnestic mirror is
     present, evidence and NPC speech ceilings come from Datalog queries.
     Quorum Frame/Ledger/seal + last-N protocol events append when projected (P1).
+    Co-located NPCs get a live surroundings pack so they can react to the place.
     """
     reached = evidence(campaign, knower, mirror=mirror)
     lines = ["Evidence (name only what this walk reaches):"]
@@ -949,32 +1187,30 @@ def describe(campaign, knower: str = "pc", mirror=None) -> list[str]:
         for other in campaign.entities.values():
             if other.kind != "npc" or other.data.get("location") != loc_id:
                 continue
-            if mirror is not None and getattr(mirror, "ok", False):
-                try:
-                    ceiling = mirror.npc_may_say(campaign.id, other.id)
-                except Exception:
-                    ceiling = []
-                if ceiling:
-                    lines.append(
-                        f"What {other.name} knows and may say "
-                        f"(HARD CEILING — invent nothing beyond this):"
-                    )
-                    for text in ceiling:
+            seen = npc_surroundings_lines(campaign, other.id, mirror=mirror)
+            if seen:
+                lines.append(
+                    f"What {other.name} perceives here "
+                    f"(live — updates as the place changes; react in character):"
+                )
+                for text in seen:
+                    if text.startswith("Recent changes here:"):
+                        lines.append(f"  {text}")
+                    elif text.startswith("  - "):
+                        lines.append(f"  {text}")
+                    else:
                         lines.append(f"  - {text}")
-                    continue
-            theirs = evidence(campaign, other.id, mirror=mirror)
-            extra = [f.text.strip() for f in campaign.facts
-                     if f.id in theirs and f.id not in reached and f.text.strip()]
-            authored = list((other.data or {}).get("knowledge") or [])
-            pack = []
-            for text in authored:
-                t = str(text).strip()
-                if t and t not in pack:
-                    pack.append(t)
-            for text in extra:
-                if text and text not in pack:
-                    pack.append(text)
+            pack = npc_ceiling_lines(campaign, other.id, mirror=mirror)
             if not pack:
+                # Still surface reference beats when knowledge is empty.
+                beats = npc_reference_beats(other.data or {})
+                if beats:
+                    lines.append(
+                        f"Reference beats for {other.name} "
+                        f"(paraphrase; answer the player; do not dump):"
+                    )
+                    for text in beats[:2]:
+                        lines.append(f"  - {text}")
                 continue
             lines.append(
                 f"What {other.name} knows and may say "
@@ -982,6 +1218,14 @@ def describe(campaign, knower: str = "pc", mirror=None) -> list[str]:
             )
             for text in pack:
                 lines.append(f"  - {text}")
+            beats = npc_reference_beats(other.data or {})
+            if beats:
+                lines.append(
+                    f"Reference beats for {other.name} "
+                    f"(paraphrase in character; do not paste as a monologue):"
+                )
+                for text in beats[:2]:
+                    lines.append(f"  - {text}")
     # P1: Quorum Frame/Ledger/seal slice + last-N protocol events.
     proto = protocol_pack(campaign, knower, mirror=mirror)
     if proto.get("lines"):
@@ -1117,4 +1361,168 @@ def ground_text(campaign, text: str, mirror=None) -> str:
         if any(p.search(sentence.lower()) for p in phrases):
             continue
         kept.append(sentence.strip())
+    return " ".join(kept).strip()
+
+
+def npc_reference_beats(npc_data: dict | None) -> list[str]:
+    """Authored ``lines`` beats for tone/guidance — not forced speech."""
+    lines = (npc_data or {}).get("lines") or {}
+    if not isinstance(lines, dict):
+        return []
+    beats = []
+    for key, value in lines.items():
+        if not isinstance(value, str):
+            continue
+        if key.endswith("_dc") or key.endswith("_sfx"):
+            continue
+        text = value.strip()
+        if len(text) >= 24:
+            beats.append(text)
+    return beats
+
+
+def npc_ceiling_lines(campaign, npc_id: str, mirror=None) -> list[str]:
+    """What this NPC may say: Mnestic ``npc_may_say`` or Python fallback pack."""
+    if mirror is not None and getattr(mirror, "ok", False):
+        try:
+            ceiling = mirror.npc_may_say(campaign.id, npc_id)
+            if ceiling:
+                return list(ceiling)
+        except Exception:
+            pass
+    ent = campaign.entities.get(npc_id)
+    if ent is None:
+        return []
+    pack: list[str] = []
+    for text in list((ent.data or {}).get("knowledge") or []):
+        t = str(text).strip()
+        if t and t not in pack:
+            pack.append(t)
+    theirs = evidence(campaign, npc_id, mirror=mirror)
+    for fact in campaign.facts:
+        if fact.id in theirs and fact.text and fact.text.strip() not in pack:
+            pack.append(fact.text.strip())
+    return pack
+
+
+def _npc_forbidden_phrases(campaign, npc_id: str, ceiling: list[str],
+                           mirror=None) -> list:
+    """Distinctive phrases other people know that this NPC may not say."""
+    allowed_corpus = " ".join(ceiling).lower()
+    ent = campaign.entities.get(npc_id)
+    if ent is not None:
+        data = ent.data or {}
+        for key in ("personality", "motivations", "name"):
+            if data.get(key):
+                allowed_corpus += " " + str(data.get(key)).lower()
+        allowed_corpus += " " + (ent.name or "").lower()
+    for beat in npc_reference_beats((ent.data if ent else None) or {}):
+        allowed_corpus += " " + beat.lower()
+
+    phrases = []
+    seen: set[str] = set()
+
+    def _add_secret(text: str) -> None:
+        raw = str(text or "").strip()
+        if len(raw.split()) < 4:
+            return
+        # Prefer a mid-length distinctive span so paraphrases of secrets still match.
+        words = re.findall(r"[A-Za-z0-9']+", raw.lower())
+        if len(words) < 4:
+            return
+        for width in (6, 5, 4):
+            if len(words) < width:
+                continue
+            for i in range(0, len(words) - width + 1):
+                span = " ".join(words[i:i + width])
+                if span in seen or span in allowed_corpus:
+                    continue
+                pat = _phrase(span)
+                if pat is None:
+                    continue
+                seen.add(span)
+                phrases.append(pat)
+                return
+
+    for other in campaign.entities.values():
+        if other.kind != "npc" or other.id == npc_id:
+            continue
+        for line in npc_ceiling_lines(campaign, other.id, mirror=mirror):
+            _add_secret(line)
+    theirs = evidence(campaign, npc_id, mirror=mirror)
+    for fact in campaign.facts:
+        if fact.id in theirs or not fact.text:
+            continue
+        # GM / unreached facts this NPC does not hold.
+        if fact.kind in ("gm", "secret") or npc_id not in (fact.known_by or []):
+            _add_secret(fact.text)
+    return phrases
+
+
+_PROPER = re.compile(r"\b([A-Z][a-zA-Z0-9'\-]{2,})\b")
+_PROPER_OK = {
+    "The", "A", "An", "And", "But", "Or", "If", "When", "Then", "You", "Your",
+    "He", "She", "They", "His", "Her", "Their", "I", "We", "It", "Its", "This",
+    "That", "There", "Here", "What", "Why", "How", "Where", "Who", "Aye", "Yes",
+    "No", "Sir", "Captain", "Fog",  # ordinary dock address
+}
+
+
+def _proper_base(word: str) -> str:
+    """Strip English clitics so ``You'd`` / ``You'll`` compare as ``You``."""
+    base = re.sub(r"'(?:d|ll|re|ve|s|m)$", "", word or "", flags=re.IGNORECASE)
+    return base or word
+
+
+def _npc_invented_proper_nouns(sentence: str, allowed_corpus: str) -> bool:
+    """True when the line names a proper noun absent from the ceiling/scene pack."""
+    corpus = allowed_corpus.lower()
+    for match in _PROPER.finditer(sentence):
+        word = match.group(1)
+        base = _proper_base(word)
+        if word in _PROPER_OK or base in _PROPER_OK:
+            continue
+        # Sentence-initial common words already filtered; require absence from pack.
+        if word.lower() not in corpus and base.lower() not in corpus:
+            return True
+    return False
+
+
+def ground_npc_speech(campaign, text: str, npc_id: str, mirror=None) -> str:
+    """Graph anti-hallucination for one NPC's spoken line.
+
+    1. Reachability gate (``ground_text``) — unreached objects/pages stay shut.
+    2. Drop sentences that leak other NPCs' exclusive knowledge / unknown facts.
+    3. Drop sentences that introduce proper nouns outside this NPC's Mnestic ceiling
+       and the shared scene pack (new secret lore).
+    """
+    if not text or not str(text).strip() or not npc_id:
+        return text or ""
+    base = ground_text(campaign, text, mirror=mirror)
+    if not base.strip():
+        return ""
+    ceiling = npc_ceiling_lines(campaign, npc_id, mirror=mirror)
+    forbidden = _npc_forbidden_phrases(campaign, npc_id, ceiling, mirror=mirror)
+    # Scene pack words the player can already see — allowed colour.
+    scene_allowed: set[str] = set()
+    for knower in speakers(campaign):
+        scene_allowed |= evidence(campaign, knower, mirror=mirror)
+    scene_corpus = _corpus(campaign, scene_allowed)
+    allowed_corpus = (" ".join(ceiling) + " " + scene_corpus).lower()
+    ent = campaign.entities.get(npc_id)
+    if ent is not None:
+        allowed_corpus += " " + (ent.name or "").lower()
+        for beat in npc_reference_beats(ent.data or {}):
+            allowed_corpus += " " + beat.lower()
+
+    kept = []
+    for match in _SENTENCE.finditer(base):
+        sentence = match.group(0).strip()
+        if not sentence:
+            continue
+        if any(p.search(sentence.lower()) for p in forbidden):
+            continue
+        if _npc_invented_proper_nouns(sentence, allowed_corpus):
+            continue
+        kept.append(sentence)
     return " ".join(kept).strip()

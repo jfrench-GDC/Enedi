@@ -29,7 +29,7 @@ class TestAuthor(unittest.TestCase):
         again = read_document(self.path)
         self.assertEqual(again["title"], "The Dock, revised")
         self.assertEqual(again["party"][0]["id"], "pc")
-        self.assertEqual(len(again["party"][0]["dice"]), 2)
+        self.assertEqual(len(again["party"][0]["dice"]), 4)
         knife = next(i for i in again["items"] if i["id"] == "knife")
         self.assertIn("hard_stab", [a.get("name") for a in knife["abilities"]])
 
@@ -160,6 +160,6 @@ class TestAuthor(unittest.TestCase):
         self.assertEqual(again["party"][0]["name"], "Ada Mayhew")
         self.assertEqual(again["party"][0]["hp"], 18)
         self.assertEqual(again["party"][0]["sanity"], 7)
-        self.assertEqual(len(again["party"][0]["dice"]), 2)
+        self.assertEqual(len(again["party"][0]["dice"]), 4)
         block = next(r for r in again["reactions"] if r["id"] == "block")
         self.assertEqual(block["defence"], 3)

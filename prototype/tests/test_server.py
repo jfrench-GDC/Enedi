@@ -118,17 +118,18 @@ class TestServer(unittest.TestCase):
         self.assertIn(f"dm_token={TOKEN}", headers.get("Set-Cookie", ""))
         state = self._get_json("/api/state")
         self.assertEqual(state["pc"]["id"], "pc")
-        self.assertEqual(state["scenario"], "The Bell's Red Requiem (dicebound)")
+        self.assertEqual(state["scenario"], "The Bell's Red Requiem")
 
     # -- the phone's dice loop --
     def test_round_then_a_gated_strike(self) -> None:
         self._login()
-        # iron face 1 = Brawn 3; glass face 1 = Finesse 1
-        self.app.engine.roller = FakeRoller([1, 1])
+        # Face 1 on each die: Brawn, Finesse, Insight, Brawn.
+        n = len(self.app.engine.campaign.entities["pc"].data.get("dice") or [])
+        self.app.engine.roller = FakeRoller([1] * max(2, n))
         state = self._post("/api/round", {})[1]
         self.assertEqual(state["pc"]["pool"],
-                         {"Brawn": 3, "Finesse": 1, "Vision": 0, "Resolve": 0})
-        self.assertEqual(state["pc"]["pool_at_roll"]["Brawn"], 3)
+                         {"Brawn": 2, "Finesse": 1, "Vision": 0, "Insight": 1})
+        self.assertEqual(state["pc"]["pool_at_roll"]["Brawn"], 2)
         self.assertEqual(state["pc"]["round"], 1)
         self.assertTrue(any("Rolled" in e["text"] for e in state["transcript"]))
 
@@ -140,16 +141,16 @@ class TestServer(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual([h["id"] for h in state["pc"]["hands"]], ["knife"])
         self.assertFalse(state["pc"]["hands"][0]["ready"])
-        # A second round refills the pool from the dice; the knife is now active.
-        self.app.engine.roller = FakeRoller([1, 1])
+        # A second round refills the pool; the knife is active; enemies open (D-015).
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 2])  # pool + miss open
         state = self._post("/api/round", {})[1]
         self.assertTrue(state["pc"]["hands"][0]["ready"])
-        self.assertEqual(state["pc"]["pool"],
-                         {"Brawn": 3, "Finesse": 1, "Vision": 0, "Resolve": 0})
         self.assertEqual(state["pc"]["round"], 2)
+        self.assertIsNotNone(state["pc"]["pending_attack"])
+        self._post("/api/resolve", {})
         # d20 16 + Finesse proficiency 1 = 17 >= the Red Townsman's cut-resistant DC 15.
-        # Then damage 1d6+1 (face 3 → 4), then the enemy's counter d20.
-        self.app.engine.roller = FakeRoller([16, 3, 10])
+        # Then damage 1d6+1 (face 3 → 4). No counter on hit.
+        self.app.engine.roller = FakeRoller([16, 3])
         code, state = self._post("/api/use", {
             "item": "knife", "ability": "hard_stab", "target": "red townsman",
         })
@@ -157,18 +158,16 @@ class TestServer(unittest.TestCase):
         self.assertEqual(state["last_gate"]["effective_dc"], 15)  # base 14 + cut 1
         self.assertEqual(state["last_gate"]["target_mod"], 1)
         self.assertEqual(state["last_gate"]["outcome"], "success")
-        self.assertEqual(state["pc"]["pool"]["Brawn"], 2)          # both dice spent
-        self.assertEqual(state["pc"]["pool_at_roll"]["Brawn"], 3)  # snapshot of the roll
         townsman = next(e for e in state["enemies"] if e["name"] == "Red Townsman")
         self.assertEqual(townsman["hp"], 2)                        # 6 - 4 damage
-        self.assertIsNotNone(state["pc"]["pending_attack"])
+        self.assertIsNone(state["pc"]["pending_attack"])
 
     def test_partial_band_is_visible_on_the_phone(self) -> None:
         self._login()
-        # iron face 4 = Vision 1; glass face 2 = Vision 1
-        self.app.engine.roller = FakeRoller([4, 2])
+        # Four d4s: glass face 2 = Vision 1 (iron/bone/ash blank or other attrs).
+        self.app.engine.roller = FakeRoller([4, 2, 4, 4])
         state = self._post("/api/round", {})[1]
-        self.assertEqual(state["pc"]["pool"]["Vision"], 2)
+        self.assertEqual(state["pc"]["pool"]["Vision"], 1)
         self._post("/api/glance", {})
         self._post("/api/take", {"item": "lantern"})  # empty hands → auto-equipped
         # Lantern dims the fog (D-018): DC 12, partial band [9, 12).
@@ -252,7 +251,7 @@ class TestServer(unittest.TestCase):
 
     def test_round_commit_failure_does_not_consume_dice_or_save_a_partial_round(self) -> None:
         self._login()
-        self.app.engine.roller = FakeRoller([1, 1])
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1])
         before = self._get_json("/api/state")
         initial = signature(self.app.store.load_campaign("srv-test"))
         with patch.object(self.app.store, "_write_transcript", side_effect=ValueError("injected")):
@@ -263,7 +262,7 @@ class TestServer(unittest.TestCase):
         code, retried = self._post("/api/round", {})
         self.assertEqual(code, 200)
         self.assertEqual(retried["pc"]["round"], 1)
-        self.assertEqual(retried["pc"]["pool"]["Brawn"], 3)
+        self.assertEqual(retried["pc"]["pool"]["Brawn"], 2)
 
     def test_a_turn_returns_narration_and_keeps_engine_state(self) -> None:
         self._login()
@@ -313,8 +312,8 @@ class TestServer(unittest.TestCase):
 
     def test_looking_is_an_engine_roll_even_if_the_model_forgets(self) -> None:
         self._login()
-        # iron 4 and glass 2 are Vision; dock lantern dims fog so no omen; look d20 10.
-        self.app.engine.roller = FakeRoller([4, 2, 10])
+        # glass face 2 = Vision 1; dock lantern dims fog; look d20 10 → partial.
+        self.app.engine.roller = FakeRoller([4, 2, 4, 4, 10])
         self._post("/api/round", {})
         script = ScriptedProvider([
             "You lean in. The fog hides everything and you see a knife.",
@@ -323,7 +322,7 @@ class TestServer(unittest.TestCase):
         self.app.session.gm.provider = script
         code, state = self._post("/api/turn", {"text": "I look into the fog."})
         self.assertEqual(code, 200)
-        self.assertEqual(state["pc"]["pool"]["Vision"], 1)  # both faces, then one spent
+        self.assertEqual(int((state["pc"]["pool"] or {}).get("Vision") or 0), 0)
         self.assertEqual(state["last_gate"]["d20"], 10)
         self.assertEqual(state["last_gate"]["outcome"], "partial")
         said = [e["text"] for e in state["transcript"] if e["role"] == "gm"][-1]
@@ -333,7 +332,7 @@ class TestServer(unittest.TestCase):
 
     def test_a_model_look_discards_the_invented_result(self) -> None:
         self._login()
-        self.app.engine.roller = FakeRoller([4, 2, 3])
+        self.app.engine.roller = FakeRoller([4, 2, 4, 4, 3])
         self._post("/api/round", {})
         script = ScriptedProvider([
             "You step to the edge of the planks.\n\n"
@@ -345,7 +344,7 @@ class TestServer(unittest.TestCase):
         self.app.session.gm.provider = script
         code, state = self._post("/api/turn", {"text": "I peer into the mist."})
         self.assertEqual(code, 200)
-        self.assertEqual(state["pc"]["pool"]["Vision"], 1)
+        self.assertEqual(int((state["pc"]["pool"] or {}).get("Vision") or 0), 0)
         self.assertEqual(state["last_gate"]["d20"], 3)
         said = [e["text"] for e in state["transcript"] if e["role"] == "gm"][-1]
         self.assertIn("step to the edge", said)
@@ -385,7 +384,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual([h["id"] for h in state["hand"]], ["jamersons-letter"])
         self.assertEqual(state["pc"]["ailments"], [])
         self.assertEqual(state["pc"]["pool"],
-                         {"Brawn": 0, "Finesse": 0, "Vision": 0, "Resolve": 0})
+                         {"Brawn": 0, "Finesse": 0, "Vision": 0, "Insight": 0})
         self.assertFalse(state["pc"]["vitals_chosen"])
         self.assertFalse(state["pc"]["dice_chosen"])
         self.assertFalse(state["pc"]["in_combat"])
@@ -411,6 +410,30 @@ class TestServer(unittest.TestCase):
         self.assertTrue(first.startswith("srv-test-"), first)
         self.assertTrue(second.startswith("srv-test-"), second)
 
+    def test_reset_reloads_example_dice_from_disk(self) -> None:
+        """New game must pick up authored party dice, not a stale in-memory book."""
+        self._login()
+        pc = self.app.engine._resolve("pc")
+        # Poison the live book the way an old 2×d6 truncate used to look.
+        self.app.scenario.party[0]["dice"] = [
+            {"id": "iron", "faces": [{"Brawn": 3}, {"Brawn": 2}, {"Finesse": 1}, {"Vision": 1}]},
+            {"id": "glass", "faces": [{"Finesse": 1}, {"Vision": 1}, {}, {}]},
+        ]
+        pc.data["dice"] = list(self.app.scenario.party[0]["dice"]) + [
+            {"id": "bone", "faces": [{}, {}, {}, {}]},
+            {"id": "ash", "faces": [{}, {}, {}, {}]},
+        ]
+        code, state = self._post("/api/reset", {})
+        self.assertEqual(code, 200, state)
+        faces = {
+            die["id"]: die["faces"]
+            for die in (state["pc"].get("dice") or [])
+        }
+        self.assertEqual(faces["iron"][0], {"Brawn": 1})
+        self.assertEqual(faces["bone"][0], {"Insight": 1})
+        self.assertEqual(faces["ash"][0], {"Brawn": 1})
+        self.assertNotEqual(faces["iron"][0], {"Brawn": 3})
+
     def test_unknown_route_is_404(self) -> None:
         self._login()
         with self.assertRaises(urllib.error.HTTPError) as err:
@@ -432,37 +455,30 @@ class TestServer(unittest.TestCase):
             urllib.request.urlopen(self._url("/gm"))
         self.assertEqual(err.exception.code, 403)
 
-    # -- the enemy's answer: the reaction window, end to end over HTTP --
+    # -- Dicebound enemy open: reaction window over HTTP (D-015) --
     def _armed_fight(self, faces: list) -> None:
-        """Wake the Red Townsman, ready the knife (D-019), refill the pool."""
+        """Ready the knife (D-019), then wake the Red Townsman without opening yet."""
         self.app.engine.roller = FakeRoller(faces[:2] if len(faces) >= 2 else faces)
         self._post("/api/round", {})
         self._take("knife")
-        self._wake()
         self._post("/api/equip", {"item": "knife"})
-        # Second roll activates the hand and refreshes the pool.
+        # Second roll activates the hand before the fight opens.
         self.app.engine.roller = FakeRoller(faces[:2] if len(faces) >= 2 else [1, 1])
         self._post("/api/round", {})
+        self._wake()
 
-    def test_striking_a_living_enemy_opens_a_reaction_window(self) -> None:
+    def test_a_new_round_opens_a_reaction_window(self) -> None:
         self._login()
-        # Ready the knife in a live fight, then land quick_slash (Finesse 1, 1d4).
-        # Roller: activate faces, then damage die, then the enemy's counter d20.
-        self._armed_fight([1, 1])
-        self.app.engine.roller = FakeRoller([2, 10])  # 1d4 → 2, counter d20 → 10
-        code, state = self._post("/api/use",
-                                 {"item": "knife", "ability": "quick_slash",
-                                  "target": "red townsman"})
+        self._armed_fight([1, 1, 1, 1])
+        # Four pool faces then the enemy's open d20.
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10])
+        code, state = self._post("/api/round", {})
         self.assertEqual(code, 200)
         pend = state["pc"]["pending_attack"]
-        self.assertIsNotNone(pend, "a living target must provoke a counterattack")
+        self.assertIsNotNone(pend, "a fighting round must open an enemy blow")
         self.assertEqual(pend["d20"], 10)
         self.assertTrue(pend["would_hit"])            # 10 + 0 >= AC 10
         self.assertEqual(pend["effective_ac"], 10)
-        # Player damage die + enemy counter d20 both surface as theater envelopes.
-        theater = state.get("last_theater") or state.get("last_gate")
-        self.assertIsNotNone(theater)
-        self.assertEqual(theater.get("natural"), 2)
         incoming = state.get("last_incoming")
         self.assertIsNotNone(incoming)
         self.assertEqual(incoming.get("d20"), 10)
@@ -470,10 +486,9 @@ class TestServer(unittest.TestCase):
 
     def test_a_reaction_raises_ac_and_can_dodge_the_pending_blow(self) -> None:
         self._login()
-        self._armed_fight([1, 1])
-        self.app.engine.roller = FakeRoller([2, 10])
-        self._post("/api/use", {"item": "knife", "ability": "quick_slash",
-                                "target": "red townsman"})
+        self._armed_fight([1, 1, 1, 1])
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10])
+        self._post("/api/round", {})
         # Block costs Brawn 1 -> +2 AC. The d20 is already in the air (10); +2 AC
         # (10 -> 12) turns the 10-vs-10 hit into a dodge.
         code, state = self._post("/api/react", {"reaction": "block"})
@@ -481,14 +496,13 @@ class TestServer(unittest.TestCase):
         pend = state["pc"]["pending_attack"]
         self.assertEqual(pend["effective_ac"], 12)
         self.assertFalse(pend["would_hit"])            # 10 + 0 < 12 now
-        self.assertEqual(state["pc"]["pool"]["Brawn"], 2)   # spent one of the 3
+        self.assertEqual(state["pc"]["pool"]["Brawn"], 1)   # spent one of the two from face-1 pool
 
     def test_resolving_a_dodged_blow_deals_no_damage_and_clears_the_window(self) -> None:
         self._login()
-        self._armed_fight([1, 1])
-        self.app.engine.roller = FakeRoller([2, 10])
-        self._post("/api/use", {"item": "knife", "ability": "quick_slash",
-                                "target": "red townsman"})
+        self._armed_fight([1, 1, 1, 1])
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10])
+        self._post("/api/round", {})
         self._post("/api/react", {"reaction": "block"})     # AC 10 -> 12, now dodged
         code, state = self._post("/api/resolve", {})
         self.assertEqual(code, 200)
@@ -660,13 +674,15 @@ class TestServer(unittest.TestCase):
         self.assertEqual(rolled["pc"]["sanity"], 10)
         self.assertEqual(rolled["pc"]["ailments"], [])
 
-        # Without the open lantern (move inland), fog tolls and can jinx.
+        # Without the open lantern (stand inland), fog tolls and can jinx.
         code, _ = self._post("/api/reset", {})
         self.assertEqual(code, 200)
         self._login()
         dice = self.app.engine._resolve("pc").data.get("dice") or []
         self._post("/api/character", {"dice": dice, "hp": 15, "sanity": 10})
-        self.app.engine.set_location("the-causeway")
+        # Warp so the setup itself is not a walked round (walks also toll fog).
+        self.app.engine.campaign.current_location = "the-causeway"
+        self.app.engine.learn_places("pc", ["the-causeway"])
         self.app.engine.roller = FakeRoller([1, 1, 10])
         code, fogged = self._post("/api/round", {})
         self.assertEqual(code, 200, fogged)
@@ -922,6 +938,9 @@ class TestServer(unittest.TestCase):
         self._login()
         code, _ = self._post("/api/move", {"location": "the-causeway"})
         self.assertEqual(code, 200)
+        # One door per round — roll before the next step.
+        code, _ = self._post("/api/round", {})
+        self.assertEqual(code, 200)
         code, state = self._post("/api/move", {"location": "the-town-square"})
         self.assertEqual(code, 200)
         self.assertEqual(state["location"]["id"], "the-town-square")
@@ -933,7 +952,8 @@ class TestServer(unittest.TestCase):
 
     def test_a_look_harder_finds_what_the_dock_hides(self) -> None:
         self._login()
-        self.app.engine.roller = FakeRoller([4, 2, 15])  # Vision pool, then look (lantern dims fog)
+        # Four pool faces then look d20 15 (lantern dims fog → success).
+        self.app.engine.roller = FakeRoller([4, 2, 4, 4, 15])
         self._post("/api/round", {})
         code, state = self._post("/api/look", {})
         self.assertEqual(code, 200)
@@ -958,7 +978,7 @@ class TestServer(unittest.TestCase):
     def test_a_partial_look_lists_only_part_of_what_is_here(self) -> None:
         self._login()
         # Dock lantern dims fog: DC 12, partial [9, 12). d20 10 + Vision 1 = 11.
-        self.app.engine.roller = FakeRoller([4, 2, 10])
+        self.app.engine.roller = FakeRoller([4, 2, 4, 4, 10])
         self._post("/api/round", {})
         code, state = self._post("/api/look", {})
         self.assertEqual(code, 200)
@@ -970,7 +990,7 @@ class TestServer(unittest.TestCase):
 
     def test_a_failed_look_adds_nothing_but_does_not_blind_the_player(self) -> None:
         self._login()
-        self.app.engine.roller = FakeRoller([4, 2, 1])
+        self.app.engine.roller = FakeRoller([4, 2, 4, 4, 1])
         self._post("/api/round", {})
         code, state = self._post("/api/look", {})
         self.assertEqual(code, 200)
@@ -1071,14 +1091,18 @@ class TestServer(unittest.TestCase):
         })
         self.assertEqual(code, 200)
         townsman = next(e for e in state["enemies"] if e["name"] == "Red Townsman")
-        self.assertEqual(townsman["hp"], 5)  # 6 - 1, and a natural 20 would still be 1
+        fist = int(self.app.engine._rules().get("fist_damage", 1))
+        self.assertEqual(townsman["hp"], 6 - fist)
         self.assertEqual(state["pc"]["pool"]["Brawn"], 0)
-        self.assertIsNotNone(state["pc"]["pending_attack"])
+        # Fist wakes the fight; enemies open on the next round (D-015).
+        self.assertIsNone(state["pc"]["pending_attack"])
+        self.assertTrue(state["pc"]["in_combat"])
         self.assertEqual(state["pc"]["sanity"], 10)  # dock lantern keeps fog from draining
 
     def test_an_improvised_bottle_is_used_and_breaks(self) -> None:
         self._login()
         for loc in ("the-causeway", "the-town-square", "the-side-street", "the-inn"):
+            self.app.engine._resolve("pc").data.pop("moved_round", None)
             self.app.engine.set_location(loc)
         self._wake()
         self.app.engine.glance("pc")
@@ -1178,8 +1202,10 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         self.assertNotIn("The fog is not weather", gm[-1]["text"])
 
     def test_a_gone_skiffman_is_not_spoken_as_present(self) -> None:
+        # Decide + look consequence each consume a scripted reply.
         app = self._app(ScriptedProvider([
-            'The Skiffman: "I am still at the tiller." The fog alone answers.'
+            "You search the empty slip.",
+            'No skiff. A voice on the wind says: "I am still at the tiller." The fog alone answers.',
         ]))
         app.engine.roller = FakeRoller([1, 1, 1, 1])
         app.engine.roll_round("pc")
@@ -1269,10 +1295,12 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         self.assertEqual(state["callout"]["item"], "Fisher's Knife")
 
     def test_an_omen_already_shown_is_not_printed_on_the_next_roll(self) -> None:
+        from tests.test_dicebound import warp
         app = self._app(ScriptedProvider(["You have it."]))
         # Snatch rolls action d20 then Red Die: 18 success, 18 Restless Mind Sign.
-        # Round inland (no dock lantern): pool faces, then Red Die 3 = Spawn Maggot.
-        app.engine.roller = FakeRoller([18, 18, 1, 1, 3])
+        # Round inland (no dock lantern): four pool faces, then Red Die 3 = Spawn Maggot.
+        # Warp so the fog toll is only the inland roll, not a walk.
+        app.engine.roller = FakeRoller([18, 18, 1, 1, 1, 1, 3])
         state = app.turn("I snatch the knife off his belt.")
         signs = [e for e in state["transcript"] if "only the quiet" in (e.get("text") or "")]
         self.assertEqual(len(signs), 1, [e.get("text") for e in state["transcript"]])
@@ -1280,7 +1308,7 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         self.assertEqual(state["last_omen"]["die"], "red")
         self.assertEqual(state["last_omen"]["die_label"], "Red Die")
         self.assertEqual(state["last_omen"]["d20"], 18)
-        app.engine.set_location("the-causeway")
+        warp(app.engine, "the-causeway")
         state = app.roll_round()
         signs = [e for e in state["transcript"] if "only the quiet" in (e.get("text") or "")]
         self.assertEqual(len(signs), 1, [e.get("text") for e in state["transcript"]])
@@ -1364,10 +1392,11 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         self.assertEqual(bubbles[0]["who"], "The Skiffman")
         self.assertNotIn("mind the water", gm["text"])
 
-    def test_asking_about_the_bell_uses_his_ask_line_not_invented_lore(self) -> None:
-        """Dock questions hit the engine ask line — no freestyle prisons/kings."""
+    def test_asking_about_the_bell_uses_ceiling_not_invented_lore(self) -> None:
+        """Lore talk is performed from the Mnestic ceiling — not freestyle prisons/kings."""
         app = self._app(ScriptedProvider([
-            'The Skiffman: "The bell is a prison for the abomination king."'
+            'The Skiffman: "The bell is a prison for the abomination king."',
+            'The Skiffman looks away. "The fog is not natural. That is all I know of it."',
         ]))
         state = app.turn("What do you mean the bell?")
         blob = " ".join(
@@ -1386,7 +1415,48 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         talks = [e for e in state["transcript"]
                  if (e.get("meta") or {}).get("kind") == "talk"]
         self.assertTrue(talks)
-        self.assertEqual((talks[-1].get("meta") or {}).get("topic"), "ask")
+        meta = talks[-1].get("meta") or {}
+        self.assertEqual(meta.get("topic"), "ask")
+        self.assertTrue(meta.get("perform"))
+
+    def test_thanking_the_captain_does_not_dump_his_ask_monologue(self) -> None:
+        """Social address stays free narration — not a forced ask dump."""
+        app = self._app(ScriptedProvider([
+            'The Skiffman tips his cap. "Aye. Keep your wits."'
+        ]))
+        state = app.turn(
+            "Thank you, Captain. Much appreciated. I won't forget this."
+        )
+        blob = " ".join(
+            (e.get("text") or "")
+            + " "
+            + " ".join(b.get("text") or "" for b in (e.get("bubbles") or []))
+            for e in state["transcript"]
+        ).lower()
+        self.assertNotIn("fog is not natural", blob)
+        self.assertNotIn("inspector", blob)
+        talks = [e for e in state["transcript"]
+                 if (e.get("meta") or {}).get("kind") == "talk"]
+        self.assertFalse(talks, talks)
+        gm = [e for e in state["transcript"] if e["role"] == "gm"]
+        self.assertTrue(gm)
+        bubbles = gm[-1].get("bubbles") or []
+        self.assertTrue(
+            any("keep your wits" in (b.get("text") or "").lower() for b in bubbles)
+            or "keep your wits" in (gm[-1].get("text") or "").lower(),
+            gm[-1],
+        )
+
+    def test_gm_context_exposes_skiffman_hard_ceiling(self) -> None:
+        """Present NPCs carry a single HARD CEILING pack for speech (D-002b)."""
+        app = self._app(ScriptedProvider(["The fog holds."]))
+        block = app.session.gm.context_block()
+        self.assertIn("HARD CEILING", block)
+        self.assertIn("fog is not natural", block.lower())
+        self.assertIn("jamerson", block.lower())
+        # Personality stays on the NPC card; knowledge is not duplicated there.
+        self.assertIn("The Skiffman", block)
+        self.assertNotIn("knows (HARD CEILING — invent nothing beyond this):", block)
 
 
 class FakeTranscriber:

@@ -93,7 +93,7 @@ from .voice import MAX_AUDIO_BYTES, get_transcriber
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "dm_token"
 GM_COOKIE = "dm_gm"
-ATTRS = ("Brawn", "Finesse", "Vision", "Resolve")
+ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
 # Host-only faces: set dm_gm so multi-seat players holding the join token
 # cannot read every sheet or call scenario/reset/ruleset mutations.
@@ -235,9 +235,17 @@ def describe_result(r: dict) -> str:
         hit = "hit" if r.get("hit") else "miss"
         ac = r.get("effective_ac", r.get("ac"))
         dealt = int(r.get("damage") or 0)
-        extra = f", {dealt} damage" if hit and dealt else ""
-        return (f"{r.get('attacker_name') or 'An enemy'} strikes: d20 {r.get('d20')} "
-                f"vs AC {ac} → {hit}{extra}.")
+        extra = f", {dealt} damage" if hit == "hit" and dealt else ""
+        who = r.get("attacker_name") or "An enemy"
+        named = str(r.get("attack_name") or "").strip()
+        verb = f"{who} · {named}" if named else f"{who} strikes"
+        faces = r.get("dice") or [r.get("d20")]
+        shown = " · ".join(str(d) for d in faces if d is not None)
+        line = str(r.get("attack_line") or "").strip()
+        bits = [f"{verb}: d20 {shown} vs AC {ac} → {hit}{extra}."]
+        if line and hit == "hit":
+            bits.append(line)
+        return " ".join(bits)
     if kind in ("damage", "heal"):
         return f"{r.get('kind')}: now {r.get('new_hp')} hp."
     if kind == "transfer":
@@ -259,6 +267,11 @@ def describe_result(r: dict) -> str:
     if kind == "read":
         return r.get("note") or "You read it."
     if kind == "talk":
+        if r.get("perform") or not str(r.get("text") or "").strip():
+            # Spoken reply is GM/Mnestic — no canned engine dump.
+            if r.get("sanity_to") is not None and r.get("sanity_from") != r.get("sanity_to"):
+                return f"Sanity {r.get('sanity_from')} → {r.get('sanity_to')}."
+            return ""
         text = r.get("text") or "The captain speaks."
         if r.get("sanity_to") is not None and r.get("sanity_from") != r.get("sanity_to"):
             text += f" Sanity {r.get('sanity_from')} → {r.get('sanity_to')}."
@@ -965,17 +978,39 @@ class App:
         threat = bool(scene.get("threat"))
         enemies = []
         if threat:
-            enemies = [
-                {"id": e.id, "name": e.name, "hp": e.hp, "max_hp": e.max_hp,
-                 "ac": e.ac, "to_hit": e.data.get("to_hit", 0),
-                 "damage": e.data.get("damage"),
-                 "resist": e.data.get("resist") or {},
-                 "vuln": e.data.get("vuln") or {},
-                 "conditions": e.conditions}
-                for e in c.entities.values()
-                if e.kind == "enemy" and e.alive()
-                and e.data.get("location") == c.current_location
-            ]
+            known_marks = pc.data.get("known_weak_points") or {}
+            if not isinstance(known_marks, dict):
+                known_marks = {}
+            for e in c.entities.values():
+                if not (e.kind == "enemy" and e.alive()
+                        and e.data.get("location") == c.current_location):
+                    continue
+                row = {
+                    "id": e.id, "name": e.name, "hp": e.hp, "max_hp": e.max_hp,
+                    "ac": e.ac, "to_hit": e.data.get("to_hit", 0),
+                    "damage": e.data.get("damage"),
+                    "resist": e.data.get("resist") or {},
+                    "vuln": e.data.get("vuln") or {},
+                    "conditions": e.conditions,
+                    "tier": e.data.get("tier") or None,
+                }
+                authored = e.data.get("weak_points") or []
+                seen = {
+                    str(x) for x in (known_marks.get(e.id) or [])
+                    if str(x).strip()
+                }
+                if isinstance(authored, list) and seen:
+                    row["weak_points"] = [
+                        {
+                            "id": p.get("id"),
+                            "name": p.get("name"),
+                            "hint": p.get("hint"),
+                        }
+                        for p in authored
+                        if isinstance(p, dict)
+                        and str(p.get("id") or p.get("name") or "").strip() in seen
+                    ]
+                enemies.append(row)
 
         facts = []
         for f in c.facts:
@@ -1340,7 +1375,42 @@ class App:
             prose, roster, pc_key, player_text=player_text, speaker_hint=hint,
             present=present)
         bubbles.extend(extra)
+        bubbles = self._ground_npc_bubbles(bubbles)
         return prose, bubbles
+
+    def _npc_id_for_name(self, name: str) -> str | None:
+        want = (name or "").strip().lower()
+        if not want:
+            return None
+        for n in self.scenario.npcs.values():
+            full = n.name.strip().lower()
+            if want == full or want == full.split()[-1] or full.split()[-1] in want:
+                return n.id
+        for e in self.engine.campaign.entities.values():
+            if e.kind != "npc":
+                continue
+            full = (e.name or "").strip().lower()
+            if want == full or want == full.split()[-1]:
+                return e.id
+        return None
+
+    def _ground_npc_bubbles(self, bubbles: list) -> list:
+        """Post-check: each NPC line must stay inside their Mnestic/graph ceiling."""
+        if not bubbles:
+            return bubbles
+        from .graph import ground_npc_speech
+        mirror = getattr(getattr(self.engine, "store", None), "mirror", None)
+        out = []
+        for bubble in bubbles:
+            who = str(bubble.get("who") or "")
+            text = str(bubble.get("text") or "")
+            npc_id = self._npc_id_for_name(who)
+            if npc_id:
+                text = ground_npc_speech(
+                    self.engine.campaign, text, npc_id, mirror=mirror)
+            if text.strip():
+                out.append({"who": who, "text": text})
+        return out
 
     def _present_roster(self) -> list:
         """NPCs standing here, as (full key, last word, display name)."""
@@ -1546,10 +1616,20 @@ class App:
     def _record_speech(self, result: dict, player_text: str = "") -> None:
         """The scene stays prose. A quote in it is the NPC's dialogue card.
 
-        The player's own words are not that card. Engine talk lines are still
-        role system for the narration; each quote is its own npc line.
+        The player's own words are not that card. Authoritative engine talk
+        (knife/plea/stay) still lands as system/npc lines. Performed talk leaves
+        speech to the GM narration already on the transcript.
         """
+        if result.get("perform") or not str(result.get("text") or "").strip():
+            # Attach talk meta to the latest GM beat so journal/facts still track.
+            for e in reversed(self.transcript):
+                if e.get("role") in ("gm", "npc"):
+                    e["meta"] = e.get("meta") or result
+                    break
+            return
         text = describe_result(result)
+        if not text:
+            return
         who = str(result.get("who") or "").strip()
         prose, bubbles = self._split_dialogue(
             text, player_text=player_text, speaker_hint=who)
@@ -1999,14 +2079,28 @@ class App:
         return True, None, self.state_payload()
 
     def roll_round(self) -> dict:
+        # First pool roll of the session: return faces at once. Do not wait on (or
+        # call) the LLM — clock/omen prose stays the authored engine line.
+        prior_token = int(self._pc().data.get("round_token") or 0)
         r = execute_action({"type": "roll_round", "actor": self._actor()}, self.engine)
         self.last_shown = r.get("shown") or []
         self.last_gate = None
         self.last_theater = None
         self.last_callout = None
+        # Dicebound (D-015): enemies may open on this new player round.
+        pending = r.get("pending_attack") or self._pc().data.get("pending_attack")
+        self._remember_incoming(pending if isinstance(pending, dict) else None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
-        self._speak_clock_beat(r)
-        self._append_omens()
+        first_pool = prior_token == 0
+        if first_pool:
+            clock = str(r.get("clock") or "").strip()
+            if clock:
+                beat = {"kind": "clock", "line": clock, "note": clock, "name": "the place"}
+                self.transcript.append({"role": "system", "text": clock, "meta": beat})
+            self._append_omens(narrate=False)
+        else:
+            self._speak_clock_beat(r)
+            self._append_omens()
         return self.state_payload()
 
     def _remember_omen(self, result: dict) -> None:
@@ -2026,8 +2120,12 @@ class App:
             "does": result.get("does") or "",
         }
 
-    def _append_omens(self) -> None:
-        """A loss of hit points or Sanity may have rolled a table the action did not return."""
+    def _append_omens(self, *, narrate: bool = True) -> None:
+        """A loss of hit points or Sanity may have rolled a table the action did not return.
+
+        ``narrate=False`` keeps the Red Die chrome and an authored system line without
+        calling the LLM (used for the first pool roll so dice are not held up).
+        """
         for result in self.engine._results:
             kind = result.get("kind")
             if kind not in ("omen", "death", "victory", "rout", "objective") or result.get("_shown"):
@@ -2035,7 +2133,12 @@ class App:
             result["_shown"] = True
             if kind == "omen":
                 self._remember_omen(result)
-                self._speak_theater([result], "Something takes hold.")
+                if narrate:
+                    self._speak_theater([result], "Something takes hold.")
+                else:
+                    line = describe_result(result) or str(result.get("line") or "").strip()
+                    if line:
+                        self.transcript.append({"role": "system", "text": line, "meta": result})
                 continue
             self.transcript.append({
                 "role": "system", "text": describe_result(result), "meta": result,
@@ -2057,10 +2160,8 @@ class App:
             })
             return False, str(e)
         self._remember_theater(r)
-        # Counter d20 is staged after a connecting blow — queue it for a second theater.
-        pending = r.get("pending_attack") or (self._pc().data.get("pending_attack")
-                                              if r.get("damage") else None)
-        self._remember_incoming(pending if isinstance(pending, dict) else None)
+        # Dicebound enemies open on roll_round, not on a connecting blow (D-015).
+        self._remember_incoming(None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         self._speak_clock_beat(r)
         self._append_omens()
@@ -2106,8 +2207,8 @@ class App:
             })
             return False, str(e)
         self._remember_theater(r)
-        pending = self._pc().data.get("pending_attack") if r.get("hit") else None
-        self._remember_incoming(pending if isinstance(pending, dict) else None)
+        # Round-start opens the enemy blow; a fist hit only wakes the threat.
+        self._remember_incoming(None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         self._speak_clock_beat(r)
         self._append_omens()
@@ -2130,9 +2231,7 @@ class App:
         if world is not None:
             r["item_name"] = world.name
         self._remember_theater(r)
-        pending = r.get("pending_attack") or (
-            self._pc().data.get("pending_attack") if r.get("damage") else None)
-        self._remember_incoming(pending if isinstance(pending, dict) else None)
+        self._remember_incoming(None)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return True, None
 
@@ -2413,7 +2512,11 @@ class App:
             })
             return False, str(e)
         self.last_attack = r
-        self.last_incoming = None
+        # Multi-foe wave may promote the next pending blow (D-015).
+        nxt = r.get("next_pending") if isinstance(r, dict) else None
+        if not isinstance(nxt, dict):
+            nxt = self._pc().data.get("pending_attack")
+        self._remember_incoming(nxt if isinstance(nxt, dict) else None)
         self._remember_theater(r)
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         self._append_omens()
@@ -2637,7 +2740,17 @@ class App:
 
         The previous campaign row stays in the store ("this one stays saved").
         The phone must re-forge dicebound vitals/dice before play continues.
+        Reloads the YAML so New game picks up authored party dice / places
+        edited while the table was running.
         """
+        path = str(getattr(self, "scenario_path", "") or "").strip()
+        if path:
+            try:
+                self.scenario = load_scenario(path)
+                self.scenario_revision = document_revision(path, self.scenario.raw)
+            except (OSError, ValueError):
+                # Keep the in-memory book if the file is briefly unreadable.
+                pass
         cid = f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
         campaign = self.scenario.build_campaign(cid, seed=self.seed)
         self.store.create_campaign(campaign, head_slot=self.base_campaign)

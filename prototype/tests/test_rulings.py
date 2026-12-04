@@ -21,6 +21,24 @@ class TestRulings(unittest.TestCase):
         self.assertIn("Ability check", d20)
         self.assertIn("Attack", d20)
 
+    def test_every_default_key_is_in_a_named_group(self):
+        from dmcore.rulings import DEFAULTS, catalog_for
+
+        for sheet, defaults in DEFAULTS.items():
+            if not defaults:
+                continue
+            covered = {
+                field["key"]
+                for section in catalog_for(sheet)
+                for field in section["fields"]
+            }
+            missing = sorted(set(defaults) - covered)
+            self.assertEqual(
+                missing,
+                [],
+                f"{sheet} still dumps {missing} outside named groups",
+            )
+
     def test_defaults_match_the_procedures_already_in_the_engine(self):
         dice = profile_for("dicebound")["rules"]
         self.assertEqual(dice["starting_vitals"], 25)
@@ -52,12 +70,14 @@ class TestRulings(unittest.TestCase):
 
     def test_the_engine_deals_the_saved_fist_damage(self):
         from tests._util import FakeRoller, make_campaign
+        from tests.test_dicebound import townsman_here
         path = OVERLAY_DIR / "dicebound.json"
         path.unlink(missing_ok=True)
         try:
             save_profile({"id": "dicebound", "rules": {"fist_damage": 4}})
             _, eng, _ = make_campaign("scenarios/nightmare_dicebound.yaml")
-            eng._scene(eng._resolve("pc"), create=True)["threat"] = {"name": "Red Townsman"}
+            townsman_here(eng)
+            eng._scene(eng._resolve("pc"), create=True)["threat"] = True
             eng._resolve("pc").data["pool"] = {"Brawn": 2}
             eng.roller = FakeRoller(faces=[12])
             blow = eng.strike("pc", "red townsman", attribute="Brawn")

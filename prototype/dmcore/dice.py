@@ -121,19 +121,21 @@ class Roller:
 # Level 1 spends POINT_BUDGET points across both dice; those face totals *are*
 # the four stats (D-016). Die.validate still checks only the per-face cap so a
 # die can be inspected on its own; the budget is checked when a character is forged.
-FACE_CAP = 3
+FACE_CAP = 1
 POINT_BUDGET = 10
 PROF_CAP = 3
-DIE_SIDES = 6
+DIE_SIDES = 4
 # Progression: unspent face-points earned in play (combat / passed gates).
 FACE_POINT_COMBAT = 1
 FACE_POINT_BOSS = 2
 FACE_POINT_CHECK = 1
 QUILP_SEED_POINTS = 3
-STARTING_DICE = 2
-MAX_DICE = 3
+STARTING_DICE = 4
+MAX_DICE = 5  # book die_count plus one Quilp bargain die
 # Die-face attributes. Sanity is a mind-health track, not a face (D-016).
-ATTRIBUTES = ("Brawn", "Finesse", "Vision", "Resolve")
+# Insight is the current fourth face; older books used Resolve for the same slot.
+ATTRIBUTES = ("Brawn", "Finesse", "Vision", "Insight")
+_ATTRIBUTE_ALIASES = {"Resolve": "Insight", "resolve": "Insight"}
 
 
 def face_points(face) -> int:
@@ -219,6 +221,23 @@ def allowed_attributes(rules: dict | None = None) -> tuple[str, ...]:
     return ATTRIBUTES
 
 
+def canonical_attribute(name, rules: dict | None = None) -> str:
+    """Map a face/check attribute onto the live book (Resolve → Insight)."""
+    text = str(name or "").strip()
+    if not text:
+        return text
+    attrs = allowed_attributes(rules)
+    if text in attrs:
+        return text
+    titled = text[:1].upper() + text[1:]
+    if titled in attrs:
+        return titled
+    alias = _ATTRIBUTE_ALIASES.get(text) or _ATTRIBUTE_ALIASES.get(titled)
+    if alias and alias in attrs:
+        return alias
+    return titled
+
+
 _DIE_NAMES = ("iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel")
 
 
@@ -259,8 +278,8 @@ def validate_character_dice(dice_spec, rules: dict | None = None) -> list[str]:
     """Issues with a level-1 forge. Empty means the dice may be stored.
 
     Die count, sides, face cap, point budget, and attributes come from the
-    ruleset profile when provided; otherwise the module defaults (two dice,
-    six faces, face cap 3, budget 10, Brawn/Finesse/Vision/Resolve).
+    ruleset profile when provided; otherwise the module defaults (four dice,
+    four faces, face_cap 1, budget 10, Brawn/Finesse/Vision/Insight).
     """
     count, sides, cap, budget = dice_shape(rules)
     attrs = allowed_attributes(rules)

@@ -21,12 +21,13 @@ from .dice import (
     ATTRIBUTES, FACE_CAP, FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
     MAX_DICE, QUILP_SEED_POINTS, STARTING_DICE, Die, DiceError, Roller, normalise_face,
     parse_formula, proficiency_from_dice, validate_character_dice, conform_dice,
-    dice_shape, allowed_attributes,
+    dice_shape, allowed_attributes, canonical_attribute,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
 from . import environment
 from . import kernels
 from . import rules
+from .rulings import die_kind
 from .scenario import sound_from_map
 from .state import (
     Campaign, StateStore, Entity, RollRecord, EventRecord, KERNEL_ACTOR_KINDS, new_id, now,
@@ -334,8 +335,9 @@ class Engine:
         index_world(campaign)
         sync_quorum(campaign)
         for ent in campaign.entities.values():
-            if ent.kind == "pc":
+            if ent.kind in ("pc", "npc"):
                 sync_perception(campaign, ent.id)
+            if ent.kind == "pc":
                 # Starting pack counts as discovered without waiting for a state poll.
                 for card in (ent.inventory or []):
                     iid = str((card or {}).get("id") or "")
@@ -348,10 +350,11 @@ class Engine:
     def _save(self) -> None:
         # A successful change records what the actor can now reach, as edges.
         # A rejected action never gets here, so a refusal cannot grow the graph.
+        # NPCs get public reveals / open features so their surroundings stay live.
         from .graph import sync_perception, sync_quorum
         sync_quorum(self.campaign)
         for ent in self.campaign.entities.values():
-            if ent.kind == "pc":
+            if ent.kind in ("pc", "npc"):
                 sync_perception(self.campaign, ent.id)
         if self.persist and self.store is not None:
             self.store.save(self.campaign)
@@ -381,9 +384,167 @@ class Engine:
             raise TargetDownError(f"{tgt.name!r} is already down")
         return tgt
 
+    def _weak_points(self, foe: Entity) -> list[dict]:
+        """Authored marks on any foe. Look/Examine unlocks them; aim applies their effects."""
+        found = foe.data.get("weak_points")
+        return [dict(p) for p in found] if isinstance(found, list) else []
+
+    def _match_weak_point(self, foe: Entity, target_ref: str) -> dict | None:
+        """Match a player aim to an authored weak point on ``foe``, or None."""
+        key = str(target_ref or "").strip().lower()
+        if not key:
+            return None
+        for point in self._weak_points(foe):
+            pid = str(point.get("id") or "").strip().lower()
+            name = str(point.get("name") or "").strip().lower()
+            words = [str(w).strip().lower() for w in (point.get("words") or []) if str(w).strip()]
+            if key in (pid, name, *words):
+                return point
+            if name and (key.endswith(name) or name in key):
+                return point
+        return None
+
+    def _known_weak_ids(self, pc: Entity, foe: Entity) -> set[str]:
+        known = pc.data.get("known_weak_points") or {}
+        if not isinstance(known, dict):
+            return set()
+        return {
+            str(x).strip() for x in (known.get(foe.id) or [])
+            if str(x).strip()
+        }
+
+    def _resolve_combat_aim(
+        self, actor_ent: Entity, target_ref: str,
+    ) -> tuple[Entity, dict | None]:
+        """Resolve a strike target to ``(foe, weak_point|None)``.
+
+        Naming a mark aims it only after Look/Examine has unlocked it. Naming the
+        foe itself is a body shot — foes with ``body_shot: glance`` shrug those off.
+        """
+        key = str(target_ref or "").strip()
+        if not key:
+            raise EngineError("no target")
+        for foe in self._living_foes_here(actor_ent):
+            point = self._match_weak_point(foe, key)
+            if point is not None:
+                pid = str(point.get("id") or point.get("name") or "").strip()
+                if pid not in self._known_weak_ids(actor_ent, foe):
+                    raise EngineError(
+                        "you have not made that mark out — look harder, or examine it"
+                    )
+                return foe, point
+        return self._require_hostile_here(actor_ent, key), None
+
+    def _boss_attack_row(self, foe: Entity, total: int) -> dict | None:
+        """Pick a row from the foe's 2d20 attack table by summed faces."""
+        table = foe.data.get("attack_table")
+        if not isinstance(table, list):
+            return None
+        for row in table:
+            if isinstance(row, dict) and self._band_holds(row.get("band"), total):
+                return dict(row)
+        return None
+
+    def _body_shot_glances(self, foe: Entity) -> bool:
+        """True when unmarked hits against this foe are authored to glance."""
+        if not self._weak_points(foe):
+            return False
+        mode = str(foe.data.get("body_shot") or "full").strip().lower()
+        return mode in ("glance", "glancing", "half")
+
+    def _scale_body_shot(
+        self, foe: Entity, amount: int, weak_point: dict | None,
+    ) -> int:
+        """Apply authored body-shot glance and per-mark damage bonuses.
+
+        Any foe may list ``weak_points``. Set ``body_shot: glance`` when unmarked
+        hits should half; omit it (or ``full``) when marks only change the hit
+        (``ac_mod``, ``vuln``, ``damage_bonus``, ``on_hit``) without shrugging
+        the body.
+        """
+        if amount <= 0:
+            return amount
+        if weak_point is not None:
+            amount = amount + int(weak_point.get("damage_bonus") or 0)
+            mult = weak_point.get("damage_mult")
+            if mult is not None:
+                try:
+                    amount = max(1, int(round(float(mult) * amount)))
+                except (TypeError, ValueError):
+                    pass
+            return max(0, amount)
+        if self._body_shot_glances(foe):
+            return max(1, amount // 2)
+        return amount
+
+    def _apply_mark_on_hit(
+        self, actor_ent: Entity, foe: Entity, weak_point: dict | None,
+    ) -> dict:
+        """Fire a mark's authored ``on_hit`` effect (status, sanity, …) at the foe."""
+        if weak_point is None:
+            return {}
+        on_hit = weak_point.get("on_hit")
+        if not isinstance(on_hit, dict) or not on_hit:
+            return {}
+        return self._apply_effect(actor_ent, foe.id, dict(on_hit))
+
     def _ensure_fight(self, actor_ent: Entity) -> None:
         """A blow that lands here wakes the scene's threat clock."""
         self._raise_threat(self._scene(actor_ent, create=True))
+
+    def _reveal_weak_points(
+        self, pc: Entity, foe: Entity, *, limit: int | None = None,
+    ) -> list[dict]:
+        """Unlock authored weak points on ``foe`` (Look/Examine). Returns newly found."""
+        points = self._weak_points(foe)
+        if not points:
+            return []
+        known = pc.data.setdefault("known_weak_points", {})
+        if not isinstance(known, dict):
+            known = {}
+            pc.data["known_weak_points"] = known
+        have = {
+            str(x).strip() for x in (known.get(foe.id) or [])
+            if str(x).strip()
+        }
+        fresh: list[dict] = []
+        for point in points:
+            pid = str(point.get("id") or point.get("name") or "").strip()
+            if not pid or pid in have:
+                continue
+            fresh.append(point)
+            if limit is not None and len(fresh) >= limit:
+                break
+        if not fresh:
+            return []
+        unlocked = list(have) + [
+            str(p.get("id") or p.get("name") or "").strip() for p in fresh
+        ]
+        known[foe.id] = unlocked
+        hints = [
+            str(p.get("hint") or p.get("name") or "").strip()
+            for p in fresh
+            if str(p.get("hint") or p.get("name") or "").strip()
+        ]
+        names = [
+            str(p.get("name") or p.get("id") or "").strip()
+            for p in fresh
+            if str(p.get("name") or p.get("id") or "").strip()
+        ]
+        if len(names) == 1:
+            line = f"{foe.name} — you mark the {names[0]}."
+        else:
+            line = f"{foe.name} — you mark the " + ", ".join(names) + "."
+        if hints:
+            line = f"{line} " + " ".join(hints)
+        self.record_fact("character", line, [pc.id])
+        self._results.append({
+            "kind": "intel", "actor": pc.id, "foe": foe.id, "line": line,
+            "weak_points": [
+                str(p.get("id") or p.get("name") or "").strip() for p in fresh
+            ],
+        })
+        return fresh
 
     def _find_item(self, ent: Entity, item: str):
         """Find an item in an entity's inventory by name or id. Returns it or None."""
@@ -571,9 +732,11 @@ class Engine:
         recorded roll so the log reads naturally (e.g. "1d20+3 = 16").
         """
         ent = self._resolve(actor)
-        mod = (ent.data.get("modifiers") or {}).get(ability, 0)
+        attr = canonical_attribute(ability, self._rules())
+        mod = (ent.data.get("modifiers") or {}).get(attr, 0) or (ent.data.get("modifiers") or {}).get(ability, 0)
         if not mod:
-            mod = int((ent.data.get("proficiency") or {}).get(ability, 0) or 0)
+            mod = int((ent.data.get("proficiency") or {}).get(attr, 0)
+                      or (ent.data.get("proficiency") or {}).get(ability, 0) or 0)
         if not mod:
             rated = _rating(ent, ability)
             mod = int(rated or 0)
@@ -1075,14 +1238,13 @@ class Engine:
                                        crit_on=crit, fumble_on=fumble, crit_multiplier=mult)
         if outcome.hit and outcome.damage:
             self.apply_damage(target, outcome.damage, source=f"{attacker}'s attack")
-        # A player's connecting blow on a living enemy opens a *reaction window*
-        # rather than letting the enemy hit instantly: its d20 is rolled now (and
-        # shown), the player may spend leftover dice on defence, then resolves it.
-        # A miss does not provoke an answer.
+        # Dicebound: a connecting blow wakes the threat; enemies open on the next
+        # roll_round (D-015). Other rulesets may still stage an immediate answer.
         if (atk.kind == "pc" and tgt.kind == "enemy" and outcome.hit
                 and tgt.alive()):
             self._ensure_fight(atk)
-            self.begin_pending_attack(atk, tgt.id)
+            if self.campaign.ruleset != "dicebound":
+                self.begin_pending_attack(atk, tgt.id)
         attacked = {"kind": "attack", "attacker": attacker, "target": target,
                     "result": outcome.to_dict()}
         self._results.append(attacked)
@@ -1093,7 +1255,7 @@ class Engine:
             attacked["clock"] = clock
         return outcome
 
-    # -- the enemy's answer: a pending attack + a dice-powered reaction window --
+    # -- Dicebound enemy open: pending attack + dice-powered reaction window --
     def begin_pending_attack(self, actor_ent: Entity, target_ref: str) -> "dict | None":
         """Stage one attack from a living enemy against the actor.
 
@@ -1108,32 +1270,78 @@ class Engine:
             return None
         if not actor_ent.alive():
             return None
-        # Never stage a counter from a foe that is not sharing this place.
+        # Never stage a blow from a foe that is not sharing this place.
         if not self._shares_place(actor_ent, foe):
             return None
         to_hit = int(foe.data.get("to_hit", 0) or 0)
-        rec = self.roll("1d20", actor=foe.id,
+        tier = str(foe.data.get("tier") or "").strip().lower()
+        boss = tier == "boss"
+        look = die_kind(self._rules(), "boss" if boss else "enemy")
+        sides = max(2, int(look.get("sides") or 20))
+        # Boss attacks are always 2× d20 keep-highest. Chrome comes from die_kinds;
+        # the pair itself is not optional.
+        if boss:
+            count, keep = 2, "highest"
+        else:
+            count = max(1, int(look.get("count") or 1))
+            keep = str(look.get("keep") or "all").lower()
+        formula = f"{count}d{sides}"
+        rec = self.roll(formula, actor=foe.id,
                         purpose=f"{foe.name} attacks {actor_ent.name}")
-        natural = sum(rec.dice)
+        faces = [int(d) for d in rec.dice]
+        if boss and len(faces) < 2:
+            # Guarantee two faces on the wire even if a roller misbehaves.
+            while len(faces) < 2:
+                faces.append(int(self.roller.roll(f"1d{sides}").dice[0]))
+        if keep == "lowest":
+            natural = min(faces) if faces else 0
+        elif keep == "highest" or count > 1:
+            natural = max(faces) if faces else 0
+        else:
+            natural = faces[0] if faces else 0
         ac = int(actor_ent.data.get("ac", 10) or 10)
+        damage = foe.data.get("damage")
+        attack_name = ""
+        attack_line = ""
+        table_total = sum(faces) if faces else natural
+        attack_extra: dict = {}
+        if boss:
+            row = self._boss_attack_row(foe, table_total)
+            if row is not None:
+                if row.get("damage") is not None:
+                    damage = row.get("damage")
+                attack_name = str(row.get("name") or "").strip()
+                attack_line = str(row.get("line") or "").strip()
+                if row.get("sanity") is not None:
+                    attack_extra["sanity"] = int(row.get("sanity") or 0)
         pending = {
             "id": new_id("atk"),
             "attacker": foe.id,
             "attacker_name": foe.name,
             "target": actor_ent.id,
             "d20": natural,
+            "dice": faces,
+            "tier": tier or None,
+            "die": "boss" if boss else "enemy",
+            "die_label": str(look.get("label") or ("Boss Die" if boss else "Enemy Die")),
             "to_hit": to_hit,
             "total": natural + to_hit,
+            "table_total": table_total if boss else None,
             "ac": ac,
             "defence": 0,
             "effective_ac": ac,
             "would_hit": attack_hits(natural, to_hit, ac),
             "used": [],
-            "damage": foe.data.get("damage"),
+            "damage": damage,
+            "attack_name": attack_name or None,
+            "attack_line": attack_line or None,
+            "attack_extra": attack_extra or None,
             "reactions": [dict(r) for r in (actor_ent.data.get("reactions") or [])],
         }
         rec.outcome = "pending"
         actor_ent.data["pending_attack"] = pending
+        if actor_ent.kind == "pc":
+            self._note_enemy_attack(actor_ent, foe)
         self.record_event("attack_pending", {"actor": actor_ent.id, **pending})
         self._save()
         return pending
@@ -1205,13 +1413,21 @@ class Engine:
                 if natural == crit:
                     damage *= mult
             if damage:
-                self.apply_damage(ent.id, damage,
-                                  source=f"{pending['attacker_name']}'s attack")
+                source = pending.get("attack_name") or f"{pending['attacker_name']}'s attack"
+                self.apply_damage(ent.id, damage, source=str(source))
+            extra = pending.get("attack_extra") or {}
+            if isinstance(extra, dict) and extra.get("sanity"):
+                self._apply_sanity(ent, int(extra["sanity"]),
+                                   str(pending.get("attack_name") or "boss attack"))
         result = {**pending, "hit": hit, "damage": damage,
                   "damage_dice": damage_dice, "resolved": True}
         ent.data.pop("pending_attack", None)
         self.record_event("enemy_attack", {"actor": ent.id, **result})
         self._results.append({"kind": "enemy_attack", **result})
+        # Multi-foe wave: promote the next queued attacker into the reaction window.
+        nxt = self._promote_pending_attack(ent)
+        if nxt:
+            result["next_pending"] = nxt
         self._save()
         return result
 
@@ -1234,10 +1450,11 @@ class Engine:
                            if e.kind == "pc"), None)
                 if pc is not None:
                     enc = str(tgt.data.get("encounter") or "")
-                    foe_key = enc or str(tgt.data.get("template") or tgt.id)
-                    self._note_seen_enemy(pc, foe_key)
+                    self._note_enemy_defeated(pc, tgt)
                     self._unlock_journal(
-                        pc, on="defeat", enemy=enc or tgt.id, encounter=enc or tgt.id)
+                        pc, on="defeat",
+                        enemy=enc or self._enemy_codex_key(tgt) or tgt.id,
+                        encounter=enc or tgt.id)
                     if enc == "bell-horror":
                         self._maybe_finish_case(pc, self.campaign.current_location)
         self.record_event("damage", {"target": tgt.id, "amount": amount,
@@ -1331,6 +1548,16 @@ class Engine:
         if was_fighting and scene.get("threat"):
             scene["combat_round"] = max(1, prior_round) + 1
             rolled["combat_round"] = scene["combat_round"]
+        # Dicebound (D-015): enemies open at the start of a new player round.
+        if scene.get("threat"):
+            opened = self._open_round_enemy_attacks(ent)
+            if opened:
+                if opened.get("pending_attack"):
+                    rolled["pending_attack"] = opened["pending_attack"]
+                if opened.get("queue"):
+                    rolled["pending_attack_queue"] = opened["queue"]
+                if opened.get("skips"):
+                    rolled["enemy_skips"] = opened["skips"]
         self._save()
         return dict(pool)
 
@@ -1356,6 +1583,30 @@ class Engine:
         reach. Outside combat the pack can be used freely.
         """
         ent = self._resolve(actor)
+        if ent.data.get("pending_attack"):
+            return True
+        return bool(self._scene(ent).get("threat"))
+
+    def _living_enemies_here(self, loc: str | None = None) -> list:
+        """Living enemies standing in ``loc`` (default: the party's current place)."""
+        here = loc if loc is not None else self.campaign.current_location
+        if not here:
+            return []
+        return [
+            e for e in self.campaign.entities.values()
+            if e.kind == "enemy" and e.alive() and e.data.get("location") == here
+        ]
+
+    def _foes_block_exit(self, actor: str | Entity = "pc") -> bool:
+        """True when a living foe here has already seen this actor.
+
+        Threat (or a staged blow) means they have noticed you — you cannot walk
+        or force a door out while they still stand. Enemies staged but not yet
+        woken do not block the exit.
+        """
+        ent = actor if isinstance(actor, Entity) else self._resolve(actor)
+        if not self._living_enemies_here():
+            return False
         if ent.data.get("pending_attack"):
             return True
         return bool(self._scene(ent).get("threat"))
@@ -1570,11 +1821,12 @@ class Engine:
                            ("effect", "partial_effect", "fail_effect"))
         if wants_target and not target:
             target = self._sole_foe_ref(ent)
+        aim_point: dict | None = None
         # Hostile targets must share the actor's place — no dock→square telefrag.
+        # A weak-point name resolves to the foe and marks the aimed seal/eye/…
         if target and wants_target:
-            tgt_ent = self._resolve(target)
-            if tgt_ent.kind == "enemy":
-                self._require_hostile_here(ent, target)
+            foe, aim_point = self._resolve_combat_aim(ent, target)
+            target = foe.id
         check = ab.get("check")
         force = 0
         if check:
@@ -1582,7 +1834,8 @@ class Engine:
             force = int(commit.get(check_attr, 0)) if check_attr else 0
             excess_pts = max(0, force - int(cost.get(check_attr, 0)))
             bonus = min(EXCESS_CAP, excess_pts)
-            gate = self._build_gate(ent, target, check, cost, excess=bonus)
+            gate = self._build_gate(ent, target, check, cost, excess=bonus,
+                                   weak_point=aim_point)
             natural, gate, res, rec = self._resolve_gate(
                 ent, gate, purpose or f"{item_label}: {ability} gate")
             result = res.outcome  # "crit" | "success" | "partial" | "fail"
@@ -1608,14 +1861,15 @@ class Engine:
                             )
             breakdown = gate.breakdown(natural)
             breakdown["force"] = force
+            if aim_point is not None:
+                breakdown["weak_point"] = str(aim_point.get("id") or aim_point.get("name") or "")
             rec.outcome = result
         else:
             result = "done"
             effect = dict(ab.get("effect") or {})
             breakdown = None
-        applied = self._apply_effect(ent, target, effect)
-        # Only a connecting blow draws an answer — a failed cut does not.
-        pending = None
+        applied = self._apply_effect(ent, target, effect, weak_point=aim_point)
+        # A connecting blow wakes the threat; Dicebound enemies open on roll_round (D-015).
         dealt = int(applied.get("damage") or 0)
         if target and dealt > 0:
             try:
@@ -1624,27 +1878,30 @@ class Engine:
                 tgt_ent = None
             if tgt_ent is not None and tgt_ent.kind == "enemy":
                 self._ensure_fight(ent)
-            pending = self.begin_pending_attack(ent, target)
         target_name = ""
         if target:
             try:
                 target_name = self._resolve(target).name
             except Exception:
                 target_name = str(target)
+        if aim_point is not None:
+            mark = str(aim_point.get("name") or aim_point.get("id") or "").strip()
+            if mark:
+                target_name = f"{target_name}'s {mark}" if target_name else mark
         payload = {"actor": ent.id, "item": item_label, "ability": ability, "cost": commit,
                    "result": result, "effect": effect, "target": target,
                    "target_name": target_name}
+        if aim_point is not None:
+            payload["weak_point"] = str(aim_point.get("id") or aim_point.get("name") or "")
         if breakdown is not None:
             payload["gate"] = breakdown
-        if pending:
-            payload["pending_attack"] = pending
         self.record_event("ability_used", payload)
         out = {"kind": kind, "actor": actor, "item": item_label, "ability": ability,
                "cost": commit, "result": result, "target": target,
                "target_name": target_name, "effect": effect,
-               **({"gate": breakdown} if breakdown else {}), **applied}
-        if pending:
-            out["pending_attack"] = pending
+               **({"gate": breakdown} if breakdown else {}),
+               **({"weak_point": payload.get("weak_point")} if aim_point else {}),
+               **applied}
         self._results.append(out)
         self._save()
         return out
@@ -1656,14 +1913,14 @@ class Engine:
         The fallback when no weapon is in hand. It costs one attribute-point from the
         round's pool (the player names Brawn or Finesse; omitted, the engine takes the
         first the pool can pay). The d20 carries no to-hit bonus, a hit deals a flat
-        1 damage, and a natural 20 is only a hit — never a doubled critical. Like any
-        attack on a living enemy it stages the enemy's answer (D-015).
+        1 damage, and a natural 20 is only a hit — never a doubled critical. A hit wakes
+        the threat; Dicebound enemies open on the next ``roll_round`` (D-015).
         """
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
             raise PendingAttackError(actor)
-        tgt = self._require_hostile_here(ent, target)
+        tgt, aim_point = self._resolve_combat_aim(ent, target)
         tuned = self._rules()
         cost = int(tuned.get("fist_cost", 1))
         names = tuned.get("fist_attributes") or ["Brawn", "Finesse"]
@@ -1685,26 +1942,39 @@ class Engine:
             del pool[attr]
         ent.data["pool"] = pool
         to_hit = int(tuned.get("fist_to_hit", 0) or 0) - self._omen_penalty(ent)
+        ac = int(tgt.ac or 0)
+        if aim_point is not None:
+            ac = max(1, ac + int(aim_point.get("ac_mod") or 0))
         natural, rec = self._player_natural(ent, purpose or f"bare fist at {tgt.name}")
         crit_on, fumble_on, mult = self._hit_bounds()
-        hit = attack_hits(natural, to_hit, tgt.ac or 0, crit=crit_on, fumble=fumble_on)
+        hit = attack_hits(natural, to_hit, ac, crit=crit_on, fumble=fumble_on)
         rec.outcome = "hit" if hit else "miss"
         damage = 0
         critical = False
+        glancing = False
         if hit:
             damage = int(tuned.get("fist_damage", 1))
             if tuned.get("fist_crit") and natural == crit_on:
                 critical = True
                 damage *= mult
+            scaled = self._scale_body_shot(tgt, damage, aim_point)
+            glancing = bool(aim_point is None and scaled != damage)
+            damage = scaled
             self.apply_damage(tgt.id, damage, source=f"{ent.name}'s fist")
-        # A connecting bare-fist draws an answer; a miss does not (D-015 tightened).
+        mark_hit = self._apply_mark_on_hit(ent, tgt, aim_point) if hit else {}
+        # Wake the fight; round-start opens the enemy blow (D-015).
         if hit and tgt.alive():
             self._ensure_fight(ent)
-            self.begin_pending_attack(ent, tgt.id)
         clock = self._advance_round(ent)
         payload = {"actor": ent.id, "target": tgt.id, "attribute": attr,
-                   "cost": {attr: cost}, "d20": natural, "ac": tgt.ac or 0, "hit": hit,
+                   "cost": {attr: cost}, "d20": natural, "ac": ac, "hit": hit,
                    "critical": critical, "damage": damage}
+        if aim_point is not None:
+            payload["weak_point"] = str(aim_point.get("id") or aim_point.get("name") or "")
+        if glancing:
+            payload["glancing"] = True
+        if mark_hit:
+            payload["mark_effect"] = mark_hit
         if clock:
             payload["clock"] = clock
         self.record_event("strike", payload)
@@ -1758,7 +2028,8 @@ class Engine:
         return out
 
     # -- the situational gate (decision D-013 / open question O-019) --
-    def _build_gate(self, actor_ent, target_ref, check, cost, excess: int = 0) -> "Gate":
+    def _build_gate(self, actor_ent, target_ref, check, cost, excess: int = 0,
+                    weak_point: dict | None = None) -> "Gate":
         """Assemble the situational gate for a checked ability.
 
         The DC is *derived*: ``base + environment + target - choice`` (a per-point
@@ -1790,12 +2061,19 @@ class Engine:
         if target_ref:
             tgt = self.campaign.entity(target_ref)
             if tgt is not None:
-                target_tbl = tgt.data.get("resist", {}) or {}
-        # Proficiency: the actor's d20 bonus for this attribute.
+                target_tbl = dict(tgt.data.get("resist", {}) or {})
+        # Aimed weak points stack extra vulnerability and ease the mark (ac_mod).
+        if weak_point is not None:
+            for tag_name, shift in (weak_point.get("vuln") or {}).items():
+                key = str(tag_name)
+                target_tbl[key] = int(target_tbl.get(key, 0) or 0) - abs(int(shift or 0))
+            choice = int(choice) + max(0, -int(weak_point.get("ac_mod") or 0))
+        # Proficiency: the actor's d20 bonus for this attribute (Resolve → Insight).
         prof_tbl = actor_ent.data.get("proficiency", {}) or {}
-        prof = int(prof_tbl.get(ability, 0)) if ability else 0
-        spent = int(cost.get(ability, 0)) if ability else 0
-        return Gate(base=base, ability=ability, tag=tag, environment=env,
+        prof_key = canonical_attribute(ability, self._rules()) if ability else ""
+        prof = int(prof_tbl.get(prof_key, 0) or prof_tbl.get(ability, 0) or 0) if ability else 0
+        spent = int(cost.get(ability, 0) or cost.get(prof_key, 0) or 0) if ability else 0
+        return Gate(base=base, ability=prof_key or ability, tag=tag, environment=env,
                     target=target_tbl, choice=choice, per_point=per_point,
                     proficiency=prof, partial=partial, spent=spent, excess=int(excess))
 
@@ -1810,14 +2088,169 @@ class Engine:
             return dict(ab.get("partial_effect") or {})
         return dict(ab.get("fail_effect") or {})
 
-    def _sole_foe_ref(self, ent: Entity) -> str | None:
-        """When exactly one living enemy shares the actor's place, return its id."""
+    def _living_foes_here(self, ent: Entity) -> list:
+        """Living enemies that share the actor's place, stable campaign order."""
         here = ent.data.get("location") or self.campaign.current_location
-        foes = [
+        return [
             e for e in self.campaign.entities.values()
             if e.kind == "enemy" and e.alive() and e.data.get("location") == here
         ]
+
+    def _sole_foe_ref(self, ent: Entity) -> str | None:
+        """When exactly one living enemy shares the actor's place, return its id."""
+        foes = self._living_foes_here(ent)
         return foes[0].id if len(foes) == 1 else None
+
+    # -- Dicebound enemy combat statuses (D-015) --------------------------------
+    def _enemy_statuses(self, foe: Entity) -> list:
+        found = foe.data.get("statuses")
+        return list(found) if isinstance(found, list) else []
+
+    def _confused_recovery_threshold(self, foe: Entity) -> int:
+        """d6 face needed to shake Confused: higher Mind → easier (lower bar)."""
+        mind = max(1, int(foe.data.get("mind", 3) or 3))
+        return max(2, 7 - mind)
+
+    def _add_enemy_status(self, foe: Entity, status, *, rounds=None) -> dict:
+        """Attach a combat status card to an enemy (Knocked Down, Confused, …)."""
+        if isinstance(status, dict):
+            raw_name = str(status.get("name") or status.get("id") or status.get("kind") or "")
+            if rounds is None and status.get("rounds") is not None:
+                rounds = status.get("rounds")
+        else:
+            raw_name = str(status or "")
+        key = raw_name.strip().lower().replace(" ", "_").replace("-", "_")
+        if key in ("knocked_down", "knockeddown"):
+            card = {
+                "id": new_id("st"),
+                "name": "Knocked Down",
+                "kind": "knocked_down",
+                "blocks_attack": True,
+                "rounds": int(rounds if rounds is not None else 1),
+            }
+        elif key == "confused":
+            card = {
+                "id": new_id("st"),
+                "name": "Confused",
+                "kind": "confused",
+            }
+        else:
+            card = {
+                "id": new_id("st"),
+                "name": raw_name.strip() or "Status",
+                "kind": key or "status",
+                "blocks_attack": True,
+            }
+            if rounds is not None:
+                card["rounds"] = int(rounds)
+        statuses = self._enemy_statuses(foe)
+        statuses.append(card)
+        foe.data["statuses"] = statuses
+        self.record_event("status", {"entity": foe.id, "add": card})
+        return card
+
+    def _tick_enemy_statuses(self, foe: Entity) -> None:
+        """After an attack-open check, decrement lasting statuses and drop expired."""
+        kept: list = []
+        for st in self._enemy_statuses(foe):
+            if "rounds" not in st:
+                kept.append(st)
+                continue
+            left = int(st.get("rounds") or 0) - 1
+            if left <= 0:
+                self.record_event("status", {
+                    "entity": foe.id, "remove": st.get("name") or st.get("kind"),
+                    "reason": "expired",
+                })
+                continue
+            card = dict(st)
+            card["rounds"] = left
+            kept.append(card)
+        foe.data["statuses"] = kept
+
+    def _enemy_attack_skip_reason(self, foe: Entity) -> str | None:
+        """Why this foe cannot open this round, or None if it attacks.
+
+        Knocked Down (and any ``blocks_attack`` card with remaining rounds) skips.
+        Confused rolls 1d6: on threshold+ it clears and may attack; otherwise skips.
+        """
+        for st in list(self._enemy_statuses(foe)):
+            kind = str(st.get("kind") or "").lower()
+            if kind == "confused":
+                threshold = self._confused_recovery_threshold(foe)
+                rec = self.roll("1d6", actor=foe.id,
+                                purpose=f"{foe.name} shakes confusion")
+                face = int(rec.dice[0]) if rec.dice else int(rec.total)
+                if face >= threshold:
+                    foe.data["statuses"] = [
+                        s for s in self._enemy_statuses(foe)
+                        if s.get("id") != st.get("id")
+                    ]
+                    self.record_event("status", {
+                        "entity": foe.id, "remove": "Confused",
+                        "reason": "recovered", "roll": face, "need": threshold,
+                    })
+                    continue
+                return "Confused"
+            if st.get("blocks_attack") or kind == "knocked_down":
+                if "rounds" in st and int(st.get("rounds") or 0) <= 0:
+                    continue
+                return str(st.get("name") or kind or "status")
+        return None
+
+    def _promote_pending_attack(self, actor_ent: Entity) -> "dict | None":
+        """Stage the next queued foe after a pending blow resolves."""
+        queue = [str(x) for x in (actor_ent.data.get("pending_attack_queue") or []) if x]
+        while queue:
+            foe_id = queue.pop(0)
+            actor_ent.data["pending_attack_queue"] = list(queue)
+            foe = self.campaign.entity(foe_id)
+            if foe is None or foe.kind != "enemy" or not foe.alive():
+                continue
+            if not self._shares_place(actor_ent, foe):
+                continue
+            pending = self.begin_pending_attack(actor_ent, foe_id)
+            if pending:
+                return pending
+        actor_ent.data.pop("pending_attack_queue", None)
+        return None
+
+    def _open_round_enemy_attacks(self, actor_ent: Entity) -> "dict | None":
+        """Dicebound: stage living foes' attacks at the start of a player round."""
+        if self.campaign.ruleset != "dicebound":
+            return None
+        if not self._scene(actor_ent).get("threat"):
+            return None
+        if actor_ent.data.get("pending_attack"):
+            return None
+        if actor_ent.kind == "pc":
+            # Clock/omen draws can raise threat before journal saw them.
+            self._journal_see_enemies_here(actor_ent)
+        foes = self._living_foes_here(actor_ent)
+        skips: list = []
+        attackers: list = []
+        for foe in foes:
+            reason = self._enemy_attack_skip_reason(foe)
+            if reason:
+                skip = {"attacker": foe.id, "attacker_name": foe.name, "reason": reason}
+                skips.append(skip)
+                self.record_event("enemy_skip", {"actor": actor_ent.id, **skip})
+            else:
+                attackers.append(foe)
+        # Lasting statuses tick after the open check so "1 round" skips this open.
+        for foe in foes:
+            self._tick_enemy_statuses(foe)
+        if not attackers:
+            actor_ent.data.pop("pending_attack_queue", None)
+            return {"pending_attack": None, "queue": [], "skips": skips}
+        first, rest = attackers[0], attackers[1:]
+        actor_ent.data["pending_attack_queue"] = [f.id for f in rest]
+        pending = self.begin_pending_attack(actor_ent, first.id)
+        return {
+            "pending_attack": pending,
+            "queue": list(actor_ent.data.get("pending_attack_queue") or []),
+            "skips": skips,
+        }
 
     def _damage_amount(self, raw, *, actor: str, purpose: str) -> tuple[int, list]:
         """Resolve a flat damage number or a dice formula into (total, dice faces)."""
@@ -1839,22 +2272,36 @@ class Engine:
             except (TypeError, ValueError):
                 return 0, []
 
-    def _apply_effect(self, actor_ent, target, effect: dict) -> dict:
+    def _apply_effect(self, actor_ent, target, effect: dict,
+                      weak_point: dict | None = None) -> dict:
         """Apply an ability's effect dict. Recognises damage / heal / sanity / grant /
-        journal / condition; unknown keys pass through. Returns a small summary dict."""
+        journal / condition / status; unknown keys pass through. Returns a small summary."""
         out: dict = {}
-        for key, val in (effect or {}).items():
+        effect = effect or {}
+        for key, val in effect.items():
+            if key == "status_rounds":
+                continue  # consumed with ``status``
             if key == "damage":
                 if target:
                     amount, dice = self._damage_amount(
                         val, actor=actor_ent.id,
                         purpose=f"{actor_ent.name}'s damage")
-                    old = (self._resolve(target).hp or 0)
+                    tgt = self._resolve(target)
+                    if tgt.kind == "enemy":
+                        before_scale = amount
+                        amount = self._scale_body_shot(tgt, amount, weak_point)
+                        if weak_point is None and amount != before_scale:
+                            out["glancing"] = True
+                    old = (tgt.hp or 0)
                     new = self.apply_damage(target, amount, source=f"{actor_ent.name}'s {key}")
                     out["damage"] = old - new      # the amount actually dealt
                     out["new_hp"] = new
                     if dice:
                         out["damage_dice"] = dice
+                    if tgt.kind == "enemy" and weak_point is not None and out.get("damage", 0) > 0:
+                        mark_hit = self._apply_mark_on_hit(actor_ent, tgt, weak_point)
+                        if mark_hit:
+                            out["mark_effect"] = mark_hit
             elif key == "heal":
                 out["heal"] = self.heal(actor_ent.name, int(val), source="ability")
             elif key == "sanity":
@@ -1882,6 +2329,12 @@ class Engine:
             elif key == "condition":
                 self.add_condition(actor_ent.name, val)
                 out["condition"] = val
+            elif key == "status":
+                # Combat status on the effect target (Knocked Down / Confused / …).
+                who = self._resolve(target) if target else actor_ent
+                rounds = effect.get("status_rounds")
+                card = self._add_enemy_status(who, val, rounds=rounds)
+                out["status"] = card
             else:
                 out[f"effect:{key}"] = val
         return out
@@ -2176,10 +2629,13 @@ class Engine:
             line = str(row.get("line") or row.get("effect") or "").strip()
             if detail:
                 line = f"{line} {detail}".strip()
+            omen_look = die_kind(self._rules(), "omen")
             payload = {
                 "kind": "omen", "actor": ent.id, "table": table_id, "d20": natural,
                 # Phone chrome: omen faces are the Red Die, not the action d20.
-                "die": "red", "die_label": "Red Die", "dice": [natural],
+                "die": "red",
+                "die_label": str(omen_look.get("label") or "Red Die"),
+                "dice": [natural],
                 "name": row.get("name") or "", "does": row.get("does") or "",
                 "effect": row.get("effect") or "", "line": line,
                 "tier": row.get("tier") or "",
@@ -2309,6 +2765,8 @@ class Engine:
             conds = [c for c in (src.data.get("conditions") or []) if c != "down"]
             src.data["conditions"] = conds
             self._raise_threat(self._scene(ent, create=True))
+            if ent.kind == "pc":
+                self._journal_see_enemies_here(ent)
             return f"{src.name} is here, in the fog."
         clone_id = new_id(src.id)
         self.campaign.entities[clone_id] = Entity(
@@ -2322,9 +2780,15 @@ class Engine:
                 "resist": dict(src.data.get("resist") or {}),
                 "location": here,
                 "encounter": src.data.get("encounter"),
+                **({"template": src.data.get("template")}
+                   if src.data.get("template") else {}),
+                **({"journal": src.data.get("journal")}
+                   if src.data.get("journal") else {}),
             },
         )
         self._raise_threat(self._scene(ent, create=True))
+        if ent.kind == "pc":
+            self._journal_see_enemies_here(ent)
         return f"Another {src.name} steps out of the fog."
 
     def cure_ailment(self, actor: str, ailment_id: str) -> dict:
@@ -2379,11 +2843,12 @@ class Engine:
         self._apply_sanity(ent, delta, f"{status} (light {tier})" if status else "environment")
 
     def _advance_round(self, ent: Entity, *, tick_clock: bool = True) -> str:
-        """A new round begins (a roll of the dice, or a combat strike); pay the place.
+        """A new round begins (roll, strike, attack, or a walked door); pay the place.
 
         Returns the place's clock line for this round, or "" when the clock is quiet.
         ``tick_clock`` False still advances ``round_token`` (pool / environment) but
-        does not count toward the place's authored ``after_round`` beats.
+        does not count toward the place's authored ``after_round`` beats — used when
+        walking so linger clocks stay paused until you stay and roll.
         """
         ent.data["round_token"] = int(ent.data.get("round_token", 0) or 0) + 1
         self._tick_environment(ent)
@@ -2493,7 +2958,18 @@ class Engine:
                 e.data["location"] = self.campaign.current_location
         pc = next((x for x in self.campaign.entities.values() if x.kind == "pc"), None)
         if pc is not None:
-            self._unlock_journal(pc, on="see_enemy", enemy=enc_id, encounter=enc_id)
+            # Scenario journal unlock + Enemies tab (seen_enemies / intel).
+            self._journal_see_enemies_here(pc)
+
+    def _enemy_codex_key(self, foe: Entity) -> str:
+        """Stable Enemies-tab id: kit template, else the entity id."""
+        if foe is None:
+            return ""
+        return str(foe.data.get("template") or foe.id or "").strip()
+
+    def _enemy_intel_map(self, ent: Entity) -> dict:
+        raw = ent.data.get("enemy_intel") if ent is not None else None
+        return dict(raw) if isinstance(raw, dict) else {}
 
     def _note_seen_enemy(self, ent: Entity, enemy_id: str) -> None:
         """Record an enemy type for the Enemies codex section."""
@@ -2506,6 +2982,49 @@ class Engine:
         seen.append(eid)
         ent.data["seen_enemies"] = seen
         self._codex_touch(ent, f"enemy:{eid}")
+
+    def _note_enemy_attack(self, pc: Entity, foe: Entity) -> None:
+        """Learn the foe's attack once they use it; bump the Enemies card."""
+        if pc is None or foe is None or foe.kind != "enemy":
+            return
+        key = self._enemy_codex_key(foe)
+        if not key:
+            return
+        self._note_seen_enemy(pc, key)
+        damage = foe.data.get("damage")
+        if damage is None or str(damage).strip() == "":
+            return
+        label = str(damage).strip()
+        intel = self._enemy_intel_map(pc)
+        row = dict(intel.get(key) or {})
+        attacks = [str(a) for a in (row.get("attacks") or [])]
+        if label in attacks:
+            return
+        attacks.append(label)
+        row["attacks"] = attacks
+        intel[key] = row
+        pc.data["enemy_intel"] = intel
+        self._codex_touch(pc, f"enemy:{key}", bump=True)
+
+    def _note_enemy_defeated(self, pc: Entity, foe: Entity) -> None:
+        """Learn total health once the foe is put down."""
+        if pc is None or foe is None or foe.kind != "enemy":
+            return
+        key = self._enemy_codex_key(foe)
+        if not key:
+            return
+        self._note_seen_enemy(pc, key)
+        max_hp = int(foe.data.get("max_hp") or foe.data.get("hp") or 0)
+        if max_hp <= 0:
+            return
+        intel = self._enemy_intel_map(pc)
+        row = dict(intel.get(key) or {})
+        if int(row.get("max_hp") or 0) == max_hp:
+            return
+        row["max_hp"] = max_hp
+        intel[key] = row
+        pc.data["enemy_intel"] = intel
+        self._codex_touch(pc, f"enemy:{key}", bump=True)
 
     def _note_discovered_item(self, ent: Entity, item_id: str) -> None:
         """Record gear for the Gear codex (weapons, tools, keys, and the like)."""
@@ -2527,20 +3046,20 @@ class Engine:
     def _journal_see_enemies_here(self, ent: Entity) -> None:
         """Unlock see_enemy passages for living foes in the current location."""
         here = self.campaign.current_location
-        seen = set()
+        unlocked = set()
         for foe in self.campaign.entities.values():
             if not (foe.kind == "enemy" and foe.alive()
                     and foe.data.get("location") == here):
                 continue
             enc = str(foe.data.get("encounter") or "")
-            if enc and enc not in seen:
-                seen.add(enc)
-                self._note_seen_enemy(ent, enc)
-                self._unlock_journal(ent, on="see_enemy", enemy=enc, encounter=enc)
-            tid = str(foe.data.get("template") or foe.id or "")
-            if tid:
-                self._note_seen_enemy(ent, tid)
-                self._unlock_journal(ent, on="see_enemy", enemy=tid, encounter=enc)
+            key = self._enemy_codex_key(foe)
+            if key:
+                self._note_seen_enemy(ent, key)
+            unlock_key = enc or key
+            if unlock_key and unlock_key not in unlocked:
+                unlocked.add(unlock_key)
+                self._unlock_journal(
+                    ent, on="see_enemy", enemy=unlock_key, encounter=enc or unlock_key)
 
     def learn_places(self, actor: str, places: list) -> list:
         """Remember place names the player has earned (a chart, a visit, a line)."""
@@ -2824,13 +3343,17 @@ class Engine:
         return heal
 
     def look(self, actor: str = "pc") -> dict:
-        """Spend one Vision to look harder: find what the place is hiding.
+        """Spend one Vision to look harder: find what the place (or foe) is hiding.
 
         Standing somewhere already shows what is openly beside you (D-018). This
         optional action searches past that: a failure finds nothing new (but does
         not blind you to what you already see), a partial finds the nearest hidden
         thing, and a success finds all of it. It does not empty tucked items into
         the player's hands — that still takes an ``examine``.
+
+        When a living foe with authored ``weak_points`` shares this place, the
+        same look can unlock those marks (partial: one; success: all remaining).
+        Any foe can carry marks; their hit effects are authored per enemy.
         """
         ent = self._resolve(actor)
         self._require_alive(ent)
@@ -2876,6 +3399,18 @@ class Engine:
         still = [f for f in self._here_features() if f.get("id") not in seen]
         scene["look"] = res.outcome
         scene["sight"] = "all" if not still else ("partial" if seen else "none")
+        found_marks: list[dict] = []
+        if res.outcome != "fail":
+            limit = None if res.outcome in ("success", "crit") else 1
+            for foe in self._living_foes_here(ent):
+                if not self._weak_points(foe):
+                    continue
+                remaining = max(0, (limit or 99) - len(found_marks)) if limit is not None else None
+                if limit is not None and remaining <= 0:
+                    break
+                found_marks.extend(
+                    self._reveal_weak_points(ent, foe, limit=remaining)
+                )
         if res.outcome == "fail":
             place = self._seen_place_prose(scene)
             open_names = [e.name for e in self._here_objects()
@@ -2888,16 +3423,32 @@ class Engine:
                 note += " Within reach: " + ", ".join(open_names) + "."
             note += (" What it hides stays hidden, but what is plainly here "
                      "is still here.")
-        elif not found_places:
+        elif not found_places and not found_marks:
             note = "You look harder, but see nothing you had not already made out."
         elif res.outcome == "partial":
-            named = found_places[0].get("name") or "something"
-            note = (f"The fog thins in one place. You can just make out {named}. "
-                    "The rest stays hidden.")
+            if found_marks and not found_places:
+                named = found_marks[0].get("name") or "a weak point"
+                note = (f"You catch one soft mark on the thing before you: the {named}. "
+                        "The rest of its armour stays sealed.")
+            else:
+                named = found_places[0].get("name") or "something"
+                note = (f"The fog thins in one place. You can just make out {named}. "
+                        "The rest stays hidden.")
         else:
+            bits = []
             names = [f.get("name") for f in self._here_features() if f.get("id") in seen]
-            note = ("You can see " + ", ".join(names)
-                    + ". Only what is out in the open is within reach.")
+            if names:
+                bits.append("You can see " + ", ".join(names)
+                            + ". Only what is out in the open is within reach.")
+            if found_marks:
+                marks = ", ".join(
+                    str(p.get("name") or p.get("id") or "").strip()
+                    for p in found_marks
+                    if str(p.get("name") or p.get("id") or "").strip()
+                )
+                bits.append(f"On the beast you mark: {marks}.")
+            note = " ".join(bits) if bits else (
+                "You look harder, but see nothing you had not already made out.")
         self.record_fact("character", note, [ent.id])
         self._award_check_points(ent, res.outcome, reason="look")
         breakdown = self._decorate_gate(
@@ -2912,6 +3463,11 @@ class Engine:
                    "found": [e.id for e in found], "revealed": list(revealed),
                    "places": list(seen),
                    "found_places": [str(f.get("id")) for f in found_places],
+                   "weak_points": [
+                       str(p.get("id") or p.get("name") or "").strip()
+                       for p in found_marks
+                       if str(p.get("id") or p.get("name") or "").strip()
+                   ],
                    "gate": breakdown,
                    "face_points": int(ent.data.get("face_points", 0) or 0)}
         self.record_event("look", payload)
@@ -3054,16 +3610,126 @@ class Engine:
         self._save()
         return out
 
+    def _examine_weak_point(self, ent: Entity, key: str) -> dict | None:
+        """Examine a foe or one of its marks. Returns an examine result, or None."""
+        if not key:
+            return None
+        foes = [f for f in self._living_foes_here(ent) if self._weak_points(f)]
+        if not foes:
+            return None
+        want_marks = key in ("weak point", "weak points", "weak-point", "weak-points",
+                             "mark", "marks", "seal", "eye")
+        target_foe: Entity | None = None
+        named_point: dict | None = None
+        for foe in foes:
+            fname = foe.name.lower()
+            if key in (foe.id.lower(), fname) or key in fname or fname in key:
+                target_foe = foe
+                break
+            point = self._match_weak_point(foe, key)
+            if point is not None:
+                target_foe = foe
+                named_point = point
+                break
+        if target_foe is None and want_marks and len(foes) == 1:
+            target_foe = foes[0]
+        if target_foe is None:
+            return None
+        if named_point is not None:
+            pid = str(named_point.get("id") or named_point.get("name") or "").strip()
+            known = self._known_weak_ids(ent, target_foe)
+            hint = str(named_point.get("hint") or named_point.get("name") or "").strip()
+            mark = str(named_point.get("name") or pid)
+            if pid not in known:
+                bag = ent.data.setdefault("known_weak_points", {})
+                if not isinstance(bag, dict):
+                    bag = {}
+                    ent.data["known_weak_points"] = bag
+                have = [str(x).strip() for x in (bag.get(target_foe.id) or []) if str(x).strip()]
+                have.append(pid)
+                bag[target_foe.id] = have
+                note = f"{target_foe.name} — you mark the {mark}."
+                if hint:
+                    note = f"{note} {hint}"
+                self.record_fact("character", note, [ent.id])
+                self._results.append({
+                    "kind": "intel", "actor": ent.id, "foe": target_foe.id,
+                    "line": note, "weak_points": [pid],
+                })
+            else:
+                note = f"You study the {mark}."
+                if hint:
+                    note = f"{note} {hint}"
+            payload = {
+                "actor": ent.id, "feature": pid, "foe": target_foe.id,
+                "note": note, "found": [], "weak_points": [pid],
+                "opened": True,
+            }
+            self.record_event("examine", payload)
+            out = {"kind": "examine", **payload}
+            self._results.append(out)
+            self._save()
+            return out
+        # Examine the foe / "weak points": unlock every remaining mark.
+        fresh = self._reveal_weak_points(ent, target_foe)
+        if fresh:
+            names = [
+                str(p.get("name") or p.get("id") or "").strip()
+                for p in fresh
+                if str(p.get("name") or p.get("id") or "").strip()
+            ]
+            note = (f"You study {target_foe.name}. Soft marks show through the armour: "
+                    + ", ".join(names) + ".")
+            for p in fresh:
+                hint = str(p.get("hint") or "").strip()
+                if hint:
+                    note = f"{note} {hint}"
+        else:
+            known = self._known_weak_ids(ent, target_foe)
+            if known:
+                labels = []
+                for p in self._weak_points(target_foe):
+                    pid = str(p.get("id") or p.get("name") or "").strip()
+                    if pid in known:
+                        labels.append(str(p.get("name") or pid))
+                note = (f"You already marked {target_foe.name}: "
+                        + ", ".join(labels) + ".")
+            else:
+                note = f"You study {target_foe.name}, but no soft mark shows yet."
+        payload = {
+            "actor": ent.id, "feature": target_foe.id, "foe": target_foe.id,
+            "note": note, "found": [],
+            "weak_points": [
+                str(p.get("id") or p.get("name") or "").strip()
+                for p in fresh
+                if str(p.get("id") or p.get("name") or "").strip()
+            ],
+            "opened": True,
+        }
+        self.record_fact("character", note, [ent.id])
+        self.record_event("examine", payload)
+        out = {"kind": "examine", **payload}
+        self._results.append(out)
+        self._save()
+        return out
+
     def examine(self, actor: str = "pc", feature: str = "") -> dict:
         """Look at one place the player can already see.
 
         This does not spend Vision and does not reveal the rest of the dock.
         A tucked item comes out only for the place being searched.
+
+        Against a living foe with weak points, examine unlocks those marks (or
+        restates a mark already found). That is the Examine half of the weak-point
+        mechanic; Look can find them too when you spend Vision.
         """
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
         key = str(feature or "").strip().lower()
+        weak = self._examine_weak_point(ent, key)
+        if weak is not None:
+            return weak
         places = self._here_features()
         match = None
         for f in places:
@@ -3262,10 +3928,11 @@ class Engine:
         granted = None
         sfx = None
         captain_sounds = (captain.data.get("sounds") if captain is not None else None) or {}
+        perform = False
         if topic == "ask":
-            text = lines.get("ask") or (
-                "He will not meet your eye. The fog is not weather, he says. "
-                "He brought you in. He will not stay to see what it hides.")
+            # Speech comes from the Mnestic HARD CEILING via the GM — not a canned dump.
+            text = ""
+            perform = True
             sfx = self._line_sound(captain_sounds, "ask")
         elif topic == "stay":
             text = lines.get("stay") or (
@@ -3314,14 +3981,16 @@ class Engine:
             )
         else:
             raise EngineError(f"no such conversation: {topic!r}")
-        self.record_fact("character", text, [ent.id])
+        if text:
+            self.record_fact("character", text, [ent.id])
         stage = self._bump_journal_talk(ent, "the-captain")
         if self._impart_fact_id(ent, "skiffman-uneasy"):
             self._on_facts_learned(ent, ["skiffman-uneasy"])
         self._unlock_journal(ent, on="talk", npc="the-captain", stage=stage)
         payload = {"actor": ent.id, "topic": topic, "text": text,
                    "who": captain.name if captain is not None else "the captain",
-                   "captain": scene.get("captain"), "threat": bool(scene.get("threat"))}
+                   "captain": scene.get("captain"), "threat": bool(scene.get("threat")),
+                   "perform": perform}
         if gate is not None:
             payload["gate"] = gate
         if granted:
@@ -3334,7 +4003,6 @@ class Engine:
         self._results.append(out)
         self._save()
         return out
-
     def _bump_journal_talk(self, ent: Entity, npc_id: str) -> int:
         talks = ent.data.get("journal_talk")
         if not isinstance(talks, dict):
@@ -3381,21 +4049,12 @@ class Engine:
         if fid and self._impart_fact_id(ent, fid):
             learned.append(fid)
             self._on_facts_learned(ent, [fid])
-        knowledge = list(npc.data.get("knowledge") or [])
-        if stage == 1 and knowledge:
-            text = f"{npc.name} watches you. {knowledge[0].rstrip('.')}."
-        elif stage == 2 and len(knowledge) > 1:
-            text = f"{npc.name}'s voice thins. {knowledge[1].rstrip('.')}."
-        elif stage >= 3 and len(knowledge) > 2:
-            text = f"Something in {npc.name} answers the plague. {knowledge[-1].rstrip('.')}."
-        else:
-            text = f"{npc.name} gives you little, and less gladly."
-        self.record_fact("character", text, [ent.id])
+        # Journal/facts advance here; spoken reply is performed from Mnestic ceiling.
         self._unlock_journal(ent, on="talk", npc=npc.id, stage=stage)
         payload = {
-            "actor": ent.id, "topic": topic, "text": text,
+            "actor": ent.id, "topic": topic, "text": "",
             "who": npc.name, "npc": npc.id, "stage": stage,
-            "learned": learned,
+            "learned": learned, "perform": True,
         }
         self.record_event("talk", payload)
         out = {"kind": "talk", **payload}
@@ -3409,25 +4068,22 @@ class Engine:
         if topic not in ("ask", "bargain", "quilp"):
             raise EngineError(f"no such conversation: {topic!r}")
         # Handing over the scrap completes the bargain.
+        count, _sides, _cap, _budget = dice_shape(self._rules())
+        ceiling = max(MAX_DICE, count + 1)
         if self._find_item(ent, "red-seal-scrap") is not None and topic in (
                 "ask", "bargain", "quilp"):
-            if int(ent.data.get("dice_unlocked", STARTING_DICE) or STARTING_DICE) < MAX_DICE:
+            if int(ent.data.get("dice_unlocked", count) or count) < ceiling:
                 return self.complete_quilp_bargain(ent.id)
         if self._impart_fact_id(ent, "quilp-bargain"):
             self._on_facts_learned(ent, ["quilp-bargain"])
         stage = self._bump_journal_talk(ent, quilp.id)
         self._unlock_journal(ent, on="talk", npc=quilp.id, stage=stage)
-        text = (
-            "Quilp's smile holds too long. Bring me a scrap of the red seal "
-            "from the warehouse crates, he says — proof the cargo is real — "
-            "and the fog will give you another die. No coins. Just the seal."
-        )
-        self.record_fact("character", text, [ent.id])
+        # Bargain terms live on his knowledge ceiling; GM performs the reply.
         payload = {
-            "actor": ent.id, "topic": topic, "text": text,
-            "who": quilp.name, "quilp": True,
+            "actor": ent.id, "topic": topic, "text": "",
+            "who": quilp.name, "quilp": True, "perform": True,
             "face_points": int(ent.data.get("face_points", 0) or 0),
-            "dice_unlocked": int(ent.data.get("dice_unlocked", STARTING_DICE) or STARTING_DICE),
+            "dice_unlocked": int(ent.data.get("dice_unlocked", count) or count),
         }
         self.record_event("talk", payload)
         out = {"kind": "talk", **payload}
@@ -3457,21 +4113,24 @@ class Engine:
             if world.data.get("at") != self.campaign.current_location:
                 raise EngineError("the knife is not his to give")
         chosen = str(ability or "").strip().capitalize()
-        if chosen not in ("Resolve", "Finesse"):
+        # Insight is the live face; Resolve remains the authored talk tag / alias.
+        persuade = chosen in ("Resolve", "Insight")
+        if not persuade and chosen != "Finesse":
             text = lines.get("knife_hold") or (
                 "His hand stays on the blade. He has not offered it.")
             return text, None, None, self._line_sound(sounds, "knife_hold")
         dc = int(lines.get("knife_dc", 12) or 12)
-        check = {"ability": chosen, "dc": dc,
-                 "tag": "persuade" if chosen == "Resolve" else "steal",
+        check_ability = canonical_attribute(chosen, self._rules()) if persuade else "Finesse"
+        check = {"ability": check_ability, "dc": dc,
+                 "tag": "persuade" if persuade else "steal",
                  "partial": 3}
         built = self._build_gate(ent, None, check, {})
         natural, built, res, rec = self._resolve_gate(
             ent, built,
-            "convince him to give you the knife" if chosen == "Resolve"
+            "convince him to give you the knife" if persuade
             else "take the knife off his belt")
         rec.outcome = res.outcome
-        if chosen == "Resolve":
+        if persuade:
             win = lines.get("knife_resolve") or (
                 "He puts the knife in your hand and stays at the tiller.")
             action = "Asking for the knife"
@@ -3483,7 +4142,7 @@ class Engine:
             near = "Your hand misses. The knife stays on his belt."
         lose = lines.get("knife_fail") or (
             "His hand stays on the blade. This is the only thing he trusts in the fog.")
-        win_key = "knife_resolve" if chosen == "Resolve" else "knife_finesse"
+        win_key = "knife_resolve" if persuade else "knife_finesse"
         gate = self._decorate_gate(
             built.breakdown(natural),
             action=action,
@@ -3509,6 +4168,7 @@ class Engine:
 
     def _hand_over(self, ent: Entity, world: Entity) -> dict:
         """Move an object from whoever holds it into the actor's pack."""
+        from .graph import refresh_object_edges
         card = {
             "id": world.id,
             "name": world.name,
@@ -3519,6 +4179,7 @@ class Engine:
         ent.data.setdefault("inventory", []).append(card)
         world.data["at"] = None
         world.data["held_by"] = ent.id
+        refresh_object_edges(self.campaign, world.id)
         self._note_discovered_item(ent, world.id)
         self.record_event("take", {"actor": ent.id, "item": world.id, "from": "the-captain"})
         return card
@@ -3615,9 +4276,11 @@ class Engine:
             "effect": world.data.get("effect"),
             "abilities": list(world.data.get("abilities") or []),
         }
+        from .graph import refresh_object_edges
         ent.data.setdefault("inventory", []).append(card)
         world.data["at"] = None
         world.data["held_by"] = ent.id
+        refresh_object_edges(self.campaign, world.id)
         self._note_discovered_item(ent, world.id)
         # A free hand → the take is a grab into grip, not a pack stow (D-019).
         equipped = self._auto_equip_empty_hands(ent, world.id)
@@ -3696,13 +4359,16 @@ class Engine:
 
         Authored example dice and older campaigns keep their face values on the
         faces that still fit; truncated or padded shapes are written back so the
-        next roll matches the book the player just saved.
+        next roll matches the book the player just saved. Dice unlocked past the
+        book count (Quilp) are kept — the align target is max(book, unlocked).
         """
         tuned = self._rules()
         count, sides, _cap, _budget = dice_shape(tuned)
+        unlocked = int(ent.data.get("dice_unlocked", count) or count)
+        target = max(count, unlocked)
         current = list(ent.data.get("dice") or [])
         needs = (
-            len(current) != count
+            len(current) != target
             or any(
                 not isinstance(die, dict) or len(die.get("faces") or []) != sides
                 for die in current
@@ -3710,12 +4376,17 @@ class Engine:
         )
         if not needs:
             return current
-        built = conform_dice(current, tuned)
+        shaped = dict(tuned)
+        shaped["die_count"] = target
+        built = conform_dice(current, shaped)
         ent.data["dice"] = built
-        unlocked = int(ent.data.get("dice_unlocked", count) or count)
         ent.data["dice_unlocked"] = max(unlocked, count)
         ent.data["proficiency"] = proficiency_from_dice(
             built, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
+        # A saved die_count / die_sides change invalidates the prior forge —
+        # reopen Bind so the player allocates the new shape instead of silently
+        # carrying truncated or blank-padded faces into play.
+        ent.data["dice_chosen"] = False
         self._save()
         return built
 
@@ -3814,15 +4485,14 @@ class Engine:
             raise EngineError("you have no face-points to spend")
         tuned = self._rules()
         attrs = allowed_attributes(tuned)
-        attr = str(attribute or "").strip()
-        attr = attr[:1].upper() + attr[1:].lower() if attr else ""
+        attr = canonical_attribute(attribute, tuned)
         if attr not in attrs:
             raise EngineError(f"unknown attribute {attribute!r}")
         dice = self._aligned_dice(ent)
         count, _sides, cap, _budget = dice_shape(tuned)
         unlocked = int(ent.data.get("dice_unlocked", count) or count)
         if len(dice) > unlocked:
-            raise EngineError("a third die is still locked")
+            raise EngineError("that die is still locked")
         # Resolve die by index or id.
         die_index = None
         if isinstance(die, int) or (isinstance(die, str) and str(die).isdigit()):
@@ -3881,8 +4551,11 @@ class Engine:
                          die_id: str = "bone") -> dict:
         """Unlock die slot 3 and seed face-points. Idempotent if already unlocked."""
         ent = self._resolve(actor)
-        unlocked = int(ent.data.get("dice_unlocked", STARTING_DICE) or STARTING_DICE)
-        if unlocked >= MAX_DICE and len(ent.data.get("dice") or []) >= MAX_DICE:
+        tuned = self._rules()
+        count, sides, _cap, _budget = dice_shape(tuned)
+        ceiling = max(MAX_DICE, count + 1)
+        unlocked = int(ent.data.get("dice_unlocked", count) or count)
+        if unlocked >= ceiling and len(ent.data.get("dice") or []) >= ceiling:
             return {
                 "kind": "third_die",
                 "actor": ent.id,
@@ -3892,22 +4565,25 @@ class Engine:
             }
         grant = QUILP_SEED_POINTS if seed is None else max(0, int(seed))
         dice = list(ent.data.get("dice") or [])
-        if len(dice) < MAX_DICE:
-            blank = Die(id=str(die_id or "bone"), faces=["blank"] * 6)
+        new_id = str(die_id or "ember")
+        if len(dice) < ceiling:
+            # Prefer an unused kit name when the book already filled iron..ash.
+            if any(str((d or {}).get("id") or "").lower() == new_id.lower() for d in dice):
+                new_id = "ember"
+            blank = Die(id=new_id, faces=["blank"] * sides)
             dice.append(blank.to_dict())
             ent.data["dice"] = dice
-        ent.data["dice_unlocked"] = MAX_DICE
+        ent.data["dice_unlocked"] = ceiling
         if grant:
             self._award_face_points(ent, grant, reason="quilp")
-        tuned = self._rules()
         ent.data["proficiency"] = proficiency_from_dice(
             ent.data.get("dice") or [],
             cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor"))
         out = {
             "kind": "third_die",
             "actor": ent.id,
-            "dice_unlocked": MAX_DICE,
-            "die": die_id,
+            "dice_unlocked": ceiling,
+            "die": new_id,
             "seed": grant,
             "face_points": int(ent.data.get("face_points", 0) or 0),
             "already": False,
@@ -3926,7 +4602,9 @@ class Engine:
         quilp = self._present_npc("the-curio-shop-keeper")
         if quilp is None:
             raise EngineError("Mortimer Quilp is not here")
-        if int(ent.data.get("dice_unlocked", STARTING_DICE) or STARTING_DICE) >= MAX_DICE:
+        count, _sides, _cap, _budget = dice_shape(self._rules())
+        ceiling = max(MAX_DICE, count + 1)
+        if int(ent.data.get("dice_unlocked", count) or count) >= ceiling:
             raise EngineError("Quilp has already kept his bargain")
         scrap = self._find_item(ent, "red-seal-scrap")
         if scrap is None:
@@ -3946,10 +4624,10 @@ class Engine:
             self._on_facts_learned(ent, learned)
         if "Quilp's Bargain" in self.campaign.objectives:
             self.set_objective("Quilp's Bargain", "complete")
-        unlocked = self.unlock_third_die(actor, seed=QUILP_SEED_POINTS, die_id="bone")
+        unlocked = self.unlock_third_die(actor, seed=QUILP_SEED_POINTS, die_id="ember")
         text = (
             "Quilp takes the wax scrap with both hands and laughs too long. "
-            "A third die settles into your palm — bone-pale, blank faces waiting. "
+            "Another die settles into your palm — blank faces waiting. "
             "He presses a few points of fate into the grain. Spend them wisely."
         )
         self.record_fact("character", text, [ent.id])
@@ -4301,6 +4979,7 @@ class Engine:
 
         enemies = []
         seen = [str(i) for i in (ent.data.get("seen_enemies") or [])]
+        intel_map = self._enemy_intel_map(ent)
         for key in seen:
             src = self._enemy_codex_source(key)
             title = (src.name if src is not None else "") or key
@@ -4311,9 +4990,19 @@ class Engine:
                         or f"Encountered in the fog: {title}.")
             else:
                 text = f"Encountered in the fog: {title}."
+            expansions = []
+            intel = intel_map.get(key) or {}
+            for atk in intel.get("attacks") or []:
+                label = str(atk or "").strip()
+                if label:
+                    expansions.append({"text": f"Attack: {label}"})
+            max_hp = int(intel.get("max_hp") or 0)
+            if max_hp > 0:
+                expansions.append({"text": f"Total health: {max_hp}"})
             enemies.append(self._codex_card(
                 ent, section="enemy", local_id=key,
                 title=title, text=text, kind="enemy",
+                expansions=expansions or None,
             ))
 
         gear = []
@@ -4417,6 +5106,12 @@ class Engine:
 
         Returns the canonical location id. A rejected move leaves the world
         unchanged — the engine is the source of truth for movement, not the model.
+
+        Dicebound: walking is one move per round. A successful step advances the
+        round (environment toll, ready timers) at the place you arrive in. Place
+        linger clocks still count only while you stay and roll — leaving pauses
+        them. A second door the same round is refused until ``roll_round`` (or
+        another round-advancing action) opens the next round.
         """
         dest = self._location_entity(location)
         if dest is None:
@@ -4427,6 +5122,13 @@ class Engine:
         pc = next((e for e in self.campaign.entities.values() if e.kind == "pc"), None)
         if pc is not None and pc.data.get("pending_attack"):
             raise EngineError("a blow is still coming; resolve it before you move")
+        if pc is not None and self._foes_block_exit(pc):
+            raise EngineError(
+                "a foe has seen you; you cannot leave while they still stand here"
+            )
+        if (pc is not None and self.campaign.ruleset == "dicebound"
+                and pc.data.get("moved_round") == int(pc.data.get("round_token", 0) or 0)):
+            raise EngineError("you already moved this round")
         if current:
             here = self.campaign.entities.get(current)
             exits = list((here.data.get("exits") if here is not None else None) or [])
@@ -4474,6 +5176,12 @@ class Engine:
             self._journal_see_enemies_here(pc)
             if dest.id == "the-forest" and self._escape_phase(pc):
                 self._finish_escape(pc, "forest")
+            if self.campaign.ruleset == "dicebound":
+                # Time passes on the walk: fog/darkness toll and ready clocks tick.
+                # Linger beats stay paused until a counted roll while standing here.
+                self._advance_round(pc, tick_clock=False)
+                pc.data["moved_round"] = int(pc.data.get("round_token", 0) or 0)
+                self._save()
         return dest.id
 
     def wake_encounter_here(self, actor: str = "pc") -> str:
@@ -4694,6 +5402,10 @@ class Engine:
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
             raise PendingAttackError(actor)
+        if self._foes_block_exit(ent):
+            raise EngineError(
+                "a foe has seen you; you cannot force a way out while they still stand here"
+            )
         dest = self._location_entity(location)
         if dest is None:
             raise EngineError(f"there is no place called {location!r}")
@@ -4862,6 +5574,18 @@ class Engine:
                    "granted": ["escape-key", "mayors-letter"]}
         self.record_event("rout", payload)
         self._results.append(payload)
+        # Hell breaks loose: the square fight ends and lesser foes scatter so the
+        # escape roads open. A fresh scrap later can raise threat again.
+        scene = self._scene(pc, create=True)
+        scene["threat"] = False
+        scene.pop("combat_round", None)
+        pc.data.pop("pending_attack", None)
+        square = here or self.campaign.current_location
+        for foe in self.campaign.entities.values():
+            if (foe.kind == "enemy" and foe.alive()
+                    and foe.data.get("location") == square
+                    and foe.data.get("encounter") != "bell-horror"):
+                foe.data["location"] = None
 
     def _finish_escape(self, pc: Entity, route: str) -> None:
         """Leaving town after the Abomata falls closes the case."""

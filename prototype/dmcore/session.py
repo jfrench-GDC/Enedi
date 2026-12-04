@@ -114,12 +114,28 @@ def _consequence(results: list, rejections: list, *, voice: str | None = None) -
                 "Do not emit actions."
             )
         elif r.get("kind") == "talk":
-            lines.append(
-                f"Talk {r.get('topic')}. AUTHORITATIVE LINE (add no lore): "
-                f"<<<\n{r.get('text')}\n>>> "
-                "This already happened. Do not contradict it, do not invent explanations "
-                "around it, and do not emit depart or remain for it."
-            )
+            who = r.get("who") or "the NPC"
+            if r.get("perform") or not str(r.get("text") or "").strip():
+                learned = r.get("learned") or []
+                learned_bit = (
+                    f" The player newly learned: {', '.join(str(x) for x in learned)}."
+                    if learned else ""
+                )
+                lines.append(
+                    f"Talk with {who} (topic {r.get('topic')}).{learned_bit} "
+                    f"Perform {who}'s reply as a person answering what was said. "
+                    f"Speak ONLY from their HARD CEILING in GAME STATE — invent nothing "
+                    f"beyond it; do not dump every fact they know; if asked beyond the "
+                    f"ceiling, hedge or refuse. Do not emit depart or remain unless the "
+                    f"player asked to leave with them or sent them away."
+                )
+            else:
+                lines.append(
+                    f"Talk {r.get('topic')}. AUTHORITATIVE LINE (add no lore): "
+                    f"<<<\n{r.get('text')}\n>>> "
+                    "This already happened. Do not contradict it, do not invent explanations "
+                    "around it, and do not emit depart or remain for it."
+                )
         elif r.get("kind") == "omen":
             beat = str(r.get("line") or r.get("effect") or "").strip()
             lines.append(
@@ -153,14 +169,21 @@ def _consequence(results: list, rejections: list, *, voice: str | None = None) -
             name = r.get("name") or r.get("location")
             desc = str(r.get("description") or "").strip()
             woke = str(r.get("woke") or "").strip()
-            lines.append(
-                f"Arrive at {name}. "
-                "PLACE (authoritative facts from the graph — render in second-person "
-                "prose matching VOICE; do not paste as a travel brochure; invent no exits "
-                "or secrets): "
-                f"<<<\n{desc}\n>>> "
-                "Second person as you. Never open with 'You come to'. Do not emit actions."
-            )
+            if desc:
+                lines.append(
+                    f"Arrive at {name}. "
+                    "PLACE (authoritative facts from the graph — render in second-person "
+                    "prose matching VOICE; do not paste as a travel brochure; invent no exits "
+                    "or secrets): "
+                    f"<<<\n{desc}\n>>> "
+                    "Second person as you. Never open with 'You come to'. Do not emit actions."
+                )
+            else:
+                lines.append(
+                    f"Return to {name}. "
+                    "A brief second-person beat only — do not re-describe the place as if "
+                    "new, and do not repeat the location blurb. Do not emit actions."
+                )
             if woke:
                 lines.append(
                     f"Also true now (must appear in the narration): <<<\n{woke}\n>>>"
@@ -254,36 +277,51 @@ def _mentions_knife(text: str) -> bool:
     return bool(re.search(r"\b(knife|blade)\b", text or "", re.IGNORECASE))
 
 
-_CAPTAIN_ADDRESS_RE = re.compile(
-    r"\b(?:captain|skiffman|sir)\b|"
+# Information-seeking talk that must use his authored ask line (not freestyle lore).
+_CAPTAIN_LORE_ASK_RE = re.compile(
     r"\bwhat do you mean\b|"
     r"\b(?:do you know|can you tell|tell me|ask (?:him|you|the ))\b|"
     r"\b(?:anything (?:i|you) should|should i know|any (?:advice|warning))\b|"
-    r"\b(?:what|why|where|how)\b.{0,48}\b(?:fog|bell|town|inspector|jamerson)\b",
+    r"\b(?:what|why|where|how)\b.{0,48}\b(?:fog|bell|town|inspector|jamerson|here|this place)\b|"
+    r"\b(?:fog|bell|town|inspector|jamerson)\b.{0,40}\?",
+    re.IGNORECASE,
+)
+_CAPTAIN_NAME_RE = re.compile(r"\b(?:captain|skiffman)\b", re.IGNORECASE)
+# Thanks / farewell addressed to him — model narrates; do not dump the ask monologue.
+_CAPTAIN_SOCIAL_RE = re.compile(
+    r"\b(?:thank(?:s|\s+you)?|cheers|much appreciated|appreciate it|obliged|"
+    r"goodbye|farewell|good luck|godspeed|take care)\b",
     re.IGNORECASE,
 )
 
 
-def _player_speaks_to_captain(engine: Engine, text: str, actor: str | None = None) -> bool:
-    """True when the words are conversation with the skiffman at the tiller.
+def _player_asks_captain_lore(engine: Engine, text: str, actor: str | None = None) -> bool:
+    """True when the player is pressing him for dock/town knowledge.
 
-    Free narration invents bell lore he does not know. The engine ask line is
-    the source of truth for what he will say.
+    The authored ``ask`` line is the source of truth for fog/inspector talk.
+    Mere address — "Thank you, Captain" — must not force that monologue; the
+    model answers under his knows-list constraints instead.
     """
     who = _party_actor(engine, actor)
     if who is None or engine.captain_state(who) != "here":
         return False
-    if _mentions_knife(text):
+    raw = text or ""
+    if _mentions_knife(raw):
         return False
-    if _PASSAGE_RE.search(text or "") or _SEND_HIM_RE.search(text or ""):
+    if _PASSAGE_RE.search(raw) or _SEND_HIM_RE.search(raw):
         return False
-    if player_wants_to_look(text) or player_wants_to_glance(text):
+    if player_wants_to_look(raw) or player_wants_to_glance(raw):
         return False
-    if player_wants_to_take(text) or player_wants_to_move(text):
+    if player_wants_to_take(raw) or player_wants_to_move(raw):
         return False
-    if _documents_named(engine, text):
+    if _documents_named(engine, raw):
         return False
-    return bool(_CAPTAIN_ADDRESS_RE.search(text or ""))
+    if _CAPTAIN_SOCIAL_RE.search(raw) and not _CAPTAIN_LORE_ASK_RE.search(raw):
+        return False
+    if _CAPTAIN_LORE_ASK_RE.search(raw):
+        return True
+    # "Captain, what's going on?" — named + question, not pure thanks.
+    return bool(_CAPTAIN_NAME_RE.search(raw) and "?" in raw)
 
 
 def _knife_approach(text: str) -> str | None:
@@ -445,18 +483,65 @@ def _drop_placeholder_actions(actions: list) -> list:
     return kept
 
 
+def _talk_is_performed(results: list) -> bool:
+    """True when talk results leave speech to the GM (Mnestic ceiling), not a canned line."""
+    talks = [r for r in results if r.get("kind") == "talk"]
+    if not talks:
+        return False
+    return all(r.get("perform") or not str(r.get("text") or "").strip() for r in talks)
+
+
+_NPC_LINE_RE = re.compile(
+    r'^(\s*)([A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3})\s*:\s*["“](.+?)["”]\s*$',
+    re.MULTILINE,
+)
+
+
+def _ground_performed_talk(campaign, narration: str, mirror=None) -> str:
+    """Post-check NPC quotes against each speaker's Mnestic/graph ceiling."""
+    from .graph import ground_npc_speech, ground_text
+
+    text = ground_text(campaign, narration or "", mirror=mirror)
+    if not text.strip():
+        return ""
+
+    def _npc_id(name: str) -> str | None:
+        want = (name or "").strip().lower()
+        for e in campaign.entities.values():
+            if e.kind != "npc":
+                continue
+            full = (e.name or "").strip().lower()
+            if want == full or want == full.split()[-1] or full.split()[-1] in want:
+                return e.id
+        return None
+
+    parts = []
+    last = 0
+    for match in _NPC_LINE_RE.finditer(text):
+        parts.append(text[last:match.start()])
+        indent, who, quote = match.group(1), match.group(2), match.group(3)
+        npc_id = _npc_id(who)
+        cleaned = ground_npc_speech(campaign, quote, npc_id, mirror=mirror) if npc_id else quote
+        if cleaned.strip():
+            parts.append(f'{indent}{who}: "{cleaned}"')
+        last = match.end()
+    parts.append(text[last:])
+    return "".join(parts).strip()
+
+
 def _align_narration(narration: str, results: list) -> str:
     """The engine's result is the scene. A sentence that denies it does not stay.
 
-    Talk, a crossing, an examination, and the captain leaving already have their
-    own lines. Glance keeps the model's colour unless that colour says the dock
-    is empty of what the glance just found.
+    Authoritative talk (knife/plea/stay), depart, and remain own the beat.
+    Performed talk keeps the model's reply — constrained by the Mnestic ceiling.
+    Glance keeps the model's colour unless that colour says the dock is empty
+    of what the glance just found.
     """
     kinds = {r.get("kind") for r in results}
-    # Talk and the captain leaving already have the engine's sentence. The model's
-    # version of that same moment is what put the knife in your hand on a screen
-    # where the engine had sailed you away.
-    if kinds & {"talk", "depart", "remain"}:
+    # Knife / plea / stay and cast-off already have the engine's sentence.
+    if kinds & {"depart", "remain"}:
+        return ""
+    if "talk" in kinds and not _talk_is_performed(results):
         return ""
     text = narration or ""
     sentences = re.split(r"(?<=[.!?])\s+", text)
@@ -583,6 +668,14 @@ def execute_action(spec: dict, engine: Engine) -> dict:
         out = {"ok": True, "kind": "roll_round", "actor": actor,
                "pool": pool, "shown": rolled.get("shown") or [],
                "clock": rolled.get("clock") or ""}
+        if rolled.get("combat_round"):
+            out["combat_round"] = rolled["combat_round"]
+        if rolled.get("pending_attack"):
+            out["pending_attack"] = rolled["pending_attack"]
+        if rolled.get("pending_attack_queue"):
+            out["pending_attack_queue"] = rolled["pending_attack_queue"]
+        if rolled.get("enemy_skips"):
+            out["enemy_skips"] = rolled["enemy_skips"]
         if engine._results and engine._results[-1].get("kind") == "sanity":
             toll = engine._results[-1]
             out["sanity_from"] = toll.get("from")
@@ -682,15 +775,28 @@ def execute_action(spec: dict, engine: Engine) -> dict:
         return {"ok": True, "kind": "objective", "name": spec["name"]}
     if t == "move":
         before = engine.campaign.current_location
+        actor = spec.get("actor", "pc")
+        who = engine.campaign.entity(actor)
+        known_before = {
+            str(p) for p in ((who.data.get("known_places") if who is not None else None) or [])
+            if str(p).strip()
+        }
+        # Resolve the id before walking so a revisit can skip the travel brochure.
+        dest_ent = engine._location_entity(spec["location"])
+        first_visit = bool(
+            dest_ent is not None and dest_ent.id not in known_before
+        )
         dest = engine.set_location(spec["location"])
         place = engine.campaign.entities.get(dest)
-        desc = str((place.data.get("description") if place is not None else "") or "").strip()
-        woke = engine.wake_encounter_here(spec.get("actor", "pc"))
+        desc = ""
+        if first_visit and place is not None:
+            desc = str((place.data.get("description") or "")).strip()
+        woke = engine.wake_encounter_here(actor)
         stayed = dest == before
         return {"ok": True, "kind": "move", "location": dest,
                 "name": place.name if place is not None else dest,
                 "description": "" if stayed else desc, "woke": "" if stayed else woke,
-                "stayed": stayed}
+                "stayed": stayed, "first_visit": bool(first_visit and not stayed)}
     if t == "force_exit":
         r = engine.force_exit(
             spec.get("actor", "pc"),
@@ -1011,10 +1117,10 @@ class Session:
             if approach:
                 spec["ability"] = approach
             actions.append(spec)
-        elif (not self.manual and _player_speaks_to_captain(self.engine, player_text, who)
+        elif (not self.manual and _player_asks_captain_lore(self.engine, player_text, who)
                 and not any(a.get("type") == "talk" for a in actions)):
-            # Dock talk must use his authored ask line. Free narration invents
-            # bell/abbey lore he does not know.
+            # Lore questions use his authored ask line. Free narration invents
+            # bell/abbey lore he does not know. Social address does not.
             busy = {"look", "glance", "examine", "read", "take", "depart", "remain",
                     "use_ability", "strike", "improvise"}
             if not any(a.get("type") in busy for a in actions):
@@ -1126,11 +1232,13 @@ class Session:
         # outcome-bearing ones. For a single model this stays False and the follow-up
         # fires only when there is an outcome to narrate, exactly as before.
         separate = getattr(self.provider, "needs_separate_narration", False)
+        perform_talk = _talk_is_performed(results)
         if not self.manual and (
                 separate
                 or any(r.get("kind") in (
                     "check", "look", "examine", "read", "glance", "move", "omen", "clock")
                     for r in results)
+                or perform_talk
                 or any(r.get("kind") == "roll_round" and str(r.get("clock") or "").strip()
                        for r in results)
                 or look_refused or silent or injected_move):
@@ -1145,13 +1253,17 @@ class Session:
                 # before the action, then the line that follows the real roll.
                 prefix = "" if injected_look else narration
                 narration = "\n\n".join(p for p in (prefix, follow_text) if p).strip()
-            elif injected_move:
-                # The model narrated a crossing without emitting the move; its line was
-                # a guess about a crossing the engine did not perform. Discard it and
-                # keep only the line that follows the engine's authoritative arrival.
+            elif injected_move or perform_talk:
+                # Crossing or Mnestic talk: first-pass freestyle is a guess; keep
+                # only the consequence line constrained by the engine / ceiling.
                 narration = follow_text.strip()
             elif follow_text:
                 narration = (narration + "\n\n" + follow_text).strip()
+            if perform_talk and (narration or "").strip():
+                narration = _ground_performed_talk(
+                    self.engine.campaign, narration,
+                    getattr(getattr(self.engine, "store", None), "mirror", None),
+                )
             actions = actions + list(follow.actions)
             _run(_drop_unasked_departure(
                 player_text,

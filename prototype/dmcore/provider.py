@@ -12,7 +12,7 @@ The action protocol is **model-agnostic**: the model emits narration, and *if* i
 wants the engine to do something, a fenced ```json ... ``` block with an "actions"
 list. We parse that block and route every action through the engine. This works
 with any model regardless of function-calling support — important for the thin
-slice, where a specific 27B model's formatting can't be relied on.
+slice, where a specific local model's formatting can't be relied on.
 """
 from __future__ import annotations
 
@@ -424,7 +424,7 @@ class OllamaProvider(_HttpProvider):
                  timeout: float = 120.0) -> None:
         super().__init__(
             base_url or os.environ.get("DM_OLLAMA_URL", "http://localhost:11434"),
-            model or os.environ.get("DM_MODEL", "qwen3.8:27b-mlx"),
+            model or os.environ.get("DM_MODEL", "qwen3:8b"),
             api_key=None,
             timeout=timeout,
         )
@@ -519,15 +519,22 @@ def build_provider(name: str | None = None, *, model: str | None = None,
     """Pick a provider. Defaults to local Ollama if reachable, else Scripted.
 
     ``routed`` splits a turn across two models: a fast, JSON-constrained *decider*
-    (default the 230M) and a *narrator* (default ``model``, e.g. an 8B) — the
+    (default LFM2.5-230M) and a *narrator* (default ``model`` / ``qwen3:8b``) — the
     decider decides the engine actions, the narrator narrates the resolved result.
     """
     name = (name or os.environ.get("DM_PROVIDER", "auto")).lower()
     if name in ("routed", "split"):
-        dec = OllamaProvider.if_available(model=decider_model
-                                          or os.environ.get("DM_DECIDER_MODEL"))
-        nar = OllamaProvider.if_available(model=narrator_model or model
-                                          or os.environ.get("DM_NARRATOR_MODEL"))
+        dec = OllamaProvider.if_available(
+            model=decider_model
+            or os.environ.get("DM_DECIDER_MODEL")
+            or "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M",
+        )
+        nar = OllamaProvider.if_available(
+            model=narrator_model or model
+            or os.environ.get("DM_NARRATOR_MODEL")
+            or os.environ.get("DM_MODEL")
+            or "qwen3:8b",
+        )
         if dec is None or nar is None:
             if auto_local:
                 return ScriptedProvider()  # degrade: no server, no model

@@ -99,19 +99,31 @@ class NPC:
     data: dict = field(default_factory=dict)
 
     def context(self) -> str:
-        """A short, consistent characterisation for the DM to 'perform' this NPC.
+        """Characterisation for the DM to perform this NPC.
 
-        This is the minimal 'NPCs that pay attention' support: personality +
-        knowledge + relationships the DM can use to keep the NPC consistent.
+        Knowledge ceilings live in the Mnestic/graph pack (``What X knows and may
+        say``). Authored ``lines`` are reference beats for tone — paraphrase in
+        character; do not paste as a monologue. Graph post-check enforces the ceiling.
         """
         lines = [f"{self.name} — {self.personality}".rstrip(" —")]
         if self.motivations:
             lines.append(f"  wants: {self.motivations}")
-        if self.knowledge:
-            lines.append("  knows (HARD CEILING — invent nothing beyond this): "
-                         + "; ".join(self.knowledge))
         if self.relationships:
             lines.append("  relations: " + "; ".join(self.relationships))
+        from .graph import npc_reference_beats
+        beats = npc_reference_beats(self.data or {})
+        if beats:
+            # Cap prompt size: first two long beats are enough as tone samples.
+            shown = beats[:2]
+            joined = " | ".join(shown)
+            lines.append(
+                "  reference beats (paraphrase; answer the player; do not dump): "
+                + joined
+            )
+        lines.append(
+            "  speech: answer what was said; HARD CEILING below is law; "
+            "graph will strip inventions"
+        )
         return "\n".join(lines)
 
 
@@ -742,20 +754,40 @@ class Scenario:
                 for _k, _v in (enemy.get("vuln", {}) or {}).items():
                     resist[_k] = resist.get(_k, 0) - int(_v)
                 tier = str(enemy.get("tier") or enc.tier or "").strip().lower()
+                # Prefer kit template id so codex / seen_enemies stay stable across scenarios.
+                template = str(
+                    enemy.get("template_id") or enemy.get("template") or ""
+                ).strip()
+                # Encounter note is the basic Enemies-tab blurb until intel grows.
+                journal = str(enemy.get("journal") or enc.note or "").strip()
+                data = {
+                    "hp": enemy.get("hp", 1),
+                    "max_hp": enemy.get("hp", enemy.get("max_hp", 1)),
+                    "ac": enemy.get("ac", 10),
+                    "to_hit": enemy.get("to_hit", 0),
+                    "damage": enemy.get("damage"),
+                    "resist": resist,
+                    "location": enc.location,
+                    "encounter": enc.id,
+                    "tier": tier,
+                    **({"journal": journal} if journal else {}),
+                    **({"template": template} if template else {}),
+                    **({"hidden": bool(enemy.get("hidden"))} if snapshot is not None else {}),
+                }
+                table = enemy.get("attack_table")
+                if isinstance(table, list) and table:
+                    data["attack_table"] = [dict(row) for row in table if isinstance(row, dict)]
+                points = enemy.get("weak_points")
+                if isinstance(points, list) and points:
+                    # Dicebound marks: Look/Examine unlocks; aim applies ac_mod /
+                    # vuln / damage_bonus / on_hit. Optional body_shot: glance.
+                    data["weak_points"] = [dict(row) for row in points if isinstance(row, dict)]
+                    body = str(enemy.get("body_shot") or "").strip().lower()
+                    if body:
+                        data["body_shot"] = body
                 c.entities[eid] = Entity(
                     id=eid, kind="enemy", name=enemy.get("name", "enemy"),
-                    data={
-                        "hp": enemy.get("hp", 1),
-                        "max_hp": enemy.get("hp", 1),
-                        "ac": enemy.get("ac", 10),
-                        "to_hit": enemy.get("to_hit", 0),
-                        "damage": enemy.get("damage"),
-                        "resist": resist,
-                        "location": enc.location,
-                        "encounter": enc.id,
-                        "tier": tier,
-                        **({"hidden": bool(enemy.get("hidden"))} if snapshot is not None else {}),
-                    },
+                    data=data,
                 )
 
         # Quorum protocol state: Ledger / Frame / Pulse clock on a meta entity.
@@ -876,6 +908,17 @@ class Scenario:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Scenario":
+        # Fill blanks from the ruleset Kit when instances name a template_id.
+        if isinstance(data, dict):
+            ruleset = str(data.get("ruleset") or "").strip().lower()
+            if ruleset:
+                try:
+                    from . import kit as kits
+                    from .systems import profile_for
+                    data = kits.resolve_scenario_tables(data, profile_for(ruleset).get("kit"))
+                except (OSError, ValueError, TypeError, KeyError):
+                    pass
+
         def idx(table):
             out = {}
             for row in table or []:

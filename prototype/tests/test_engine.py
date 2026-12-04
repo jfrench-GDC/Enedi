@@ -37,8 +37,14 @@ class TestPossession(BaseTest):
 
 
 class TestCombat(BaseTest):
+    def _ashward_here(self, eng):
+        foe = eng._resolve("ashward")
+        foe.data["location"] = eng.campaign.current_location
+        return foe
+
     def test_attack_applies_damage_on_hit(self):
         sc, eng, _ = make_campaign()
+        self._ashward_here(eng)
         # Force a reliable hit: ashward has ac 14; give the roll a 12 -> 12+2=14 hits.
         eng.roller = FakeRoller(faces=[12, 6])  # to-hit face, then damage face
         before = eng._resolve("ashward").hp
@@ -48,15 +54,17 @@ class TestCombat(BaseTest):
 
     def test_attack_critical_doubles_damage(self):
         _, eng, _ = make_campaign()
-        # natural 20 -> critical; damage face 4 -> 8 after doubling
+        self._ashward_here(eng)
+        # natural 20 -> critical; Ashward's 1d6+2 with face 4 → 6, doubled to 12
         eng.roller = FakeRoller(faces=[20, 4])
         o = eng.attack("pc", "ashward")
         self.assertTrue(o.critical)
-        self.assertEqual(o.damage, 8)
-        self.assertEqual(eng._resolve("ashward").hp, 10 - 8)
+        self.assertEqual(o.damage, 12)
+        self.assertEqual(eng._resolve("ashward").hp, 0)
 
     def test_attack_miss_deals_no_damage(self):
         _, eng, _ = make_campaign()
+        self._ashward_here(eng)
         eng.roller = FakeRoller(faces=[1])  # natural 1 -> fumble, always misses
         before = eng._resolve("ashward").hp
         o = eng.attack("pc", "ashward")
@@ -65,6 +73,7 @@ class TestCombat(BaseTest):
 
     def test_attacking_down_target_raises(self):
         _, eng, _ = make_campaign()
+        self._ashward_here(eng)
         eng.apply_damage("ashward", 100)
         with self.assertRaises(TargetDownError):
             eng.attack("pc", "ashward")

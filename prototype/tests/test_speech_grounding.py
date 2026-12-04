@@ -7,9 +7,12 @@ import unittest
 from dmcore.engine import Engine
 from dmcore.graph import (
     evidence,
+    ground_npc_speech,
     ground_text,
     ground_utterance,
     index_world,
+    npc_ceiling_lines,
+    npc_reference_beats,
     sync_perception,
     sync_quorum,
 )
@@ -141,6 +144,27 @@ class TestSpeechGroundingCeilings(BaseTest):
         self.assertTrue(said)
         utts = [e for e in loaded.entities.values() if e.kind == "utterance"]
         self.assertTrue(utts)
+
+    def test_skiffman_ceiling_and_reference_beats(self):
+        ceiling = npc_ceiling_lines(self.camp, "the-captain")
+        blob = " ".join(ceiling).lower()
+        self.assertIn("fog is not natural", blob)
+        captain = self.camp.entities["the-captain"]
+        beats = npc_reference_beats(captain.data or {})
+        self.assertTrue(any("fog is not natural" in b.lower() for b in beats), beats)
+        # Authored ask line informs the model; it is guidance, not the only speech.
+        self.assertTrue(any("inspector" in b.lower() for b in beats), beats)
+
+    def test_ground_npc_speech_strips_invented_lore(self):
+        raw = (
+            "The fog is not natural. "
+            "The bell is a prison for the Abomination King beneath the abbey."
+        )
+        said = ground_npc_speech(self.camp, raw, "the-captain")
+        self.assertIn("fog is not natural", said.lower())
+        self.assertNotIn("prison", said.lower())
+        self.assertNotIn("abomination", said.lower())
+        self.assertNotIn("king", said.lower())
 
 
 @unittest.skipUnless(mnestic_available(), "mnestic not installed")

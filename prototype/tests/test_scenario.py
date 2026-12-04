@@ -140,7 +140,7 @@ class TestRequiemCanon(unittest.TestCase):
 
     def test_charles_and_the_new_places_are_in_the_world(self):
         c = self.sc.build_campaign("c")
-        self.assertIn("journalist", c.entities["pc"].data["background"].lower())
+        self.assertIn("investigator", c.entities["pc"].data["background"].lower())
         self.assertEqual(c.entities["enemy-The Bell-Horror"].name, "The Sealed Abomata")
         self.assertEqual(c.entities["enemy-Red Townsman"].name, "Red Townsman")
         self.assertIn("enemy-writhing-mass", c.entities)

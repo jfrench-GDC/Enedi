@@ -70,6 +70,41 @@ class TestJournalCodex(unittest.TestCase):
         self.eng._journal_see_enemies_here(pc)
         enemies = {e["id"] for e in self.eng.journal_codex("pc")["enemies"]}
         self.assertTrue(any(i.startswith("enemy:") for i in enemies), enemies)
+        row = next(e for e in self.eng.journal_codex("pc")["enemies"]
+                   if e["id"].startswith("enemy:"))
+        self.assertIn("Corrupt townsfolk", row["text"])
+        self.assertFalse(row.get("expansions"))
+
+    def test_drawing_a_threat_adds_enemies_entry(self) -> None:
+        pc = self.eng._resolve("pc")
+        self.eng._raise_threat(self.eng._scene(pc, create=True))
+        self.eng._draw_threat()
+        enemies = {e["id"] for e in self.eng.journal_codex("pc")["enemies"]}
+        self.assertIn("enemy:enemy-Red Townsman", enemies)
+
+    def test_enemy_attack_and_defeat_expand_the_enemies_card(self) -> None:
+        from tests._util import FakeRoller
+        pc = self.eng._resolve("pc")
+        here = self.eng.campaign.current_location
+        foe = self.eng.campaign.entities["enemy-Red Townsman"]
+        foe.data["location"] = here
+        self.eng._raise_threat(self.eng._scene(pc, create=True))
+        self.eng._journal_see_enemies_here(pc)
+        self.eng.roller = FakeRoller([10])
+        pending = self.eng.begin_pending_attack(pc, foe.id)
+        self.assertIsNotNone(pending)
+        row = next(e for e in self.eng.journal_codex("pc")["enemies"]
+                   if e["id"] == "enemy:enemy-Red Townsman")
+        attacks = [x.get("text") for x in (row.get("expansions") or [])]
+        self.assertIn("Attack: 1d4", attacks)
+        self.assertFalse(any("Total health" in (t or "") for t in attacks))
+        # Put them down — max HP is learned only then.
+        self.eng.apply_damage(foe.id, 99, source="test")
+        row = next(e for e in self.eng.journal_codex("pc")["enemies"]
+                   if e["id"] == "enemy:enemy-Red Townsman")
+        lines = [x.get("text") for x in (row.get("expansions") or [])]
+        self.assertIn("Attack: 1d4", lines)
+        self.assertIn("Total health: 6", lines)
 
     def test_review_marks_entry_reviewed(self) -> None:
         codex = self.eng.journal_codex("pc")

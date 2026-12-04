@@ -559,14 +559,16 @@ class GM:
             lines.append("Scene: the captain has cast off without the player. "
                          "Do not speak as him; he is not here.")
         elif captain == "here":
-            lines.append("Scene: the captain is at the tiller. Speak only as him when addressed. "
-                         "His knows list is the whole of what he can say: fog is not weather; "
-                         "he ferried an inspector weeks ago and never heard of him since; he will "
-                         "not stay. Asked about the bell, abbey, plague, or town secrets, he hedges "
-                         "or refuses — he does not explain prisons, kings, or what hides inland. "
-                         "If he plainly agrees to take the player off, emit {\"type\": \"depart\"}; "
-                         "if the player sends him away, emit {\"type\": \"remain\"}. If a plea is "
-                         "genuinely in doubt, emit a Resolve check (DC 12) and stop.")
+            lines.append(
+                "Scene: the captain is at the tiller. Speak only as him when addressed. "
+                "His HARD CEILING below is the whole of what he may say — answer the "
+                "player's words as a person; do not dump every fact; asked beyond the "
+                "ceiling he hedges or refuses (no invented prisons, kings, or inland "
+                "secrets). If he plainly agrees to take the player off, emit "
+                "{\"type\": \"depart\"}; if the player sends him away, emit "
+                "{\"type\": \"remain\"}. If a plea to leave is genuinely in doubt, emit "
+                "{\"type\": \"talk\", \"topic\": \"plea\"} (Resolve DC 12) and stop."
+            )
             knife = self.engine._world_item("knife")
             if (knife is not None and knife.data.get("held_by") == "the-captain"
                     and pc is not None and not self.engine.has_item(pc.id, "knife")):
