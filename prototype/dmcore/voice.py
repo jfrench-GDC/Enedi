@@ -5,8 +5,8 @@ and runs the non-streaming sherpa-onnx build of Parakeet Unified English 0.6B
 on this machine. Hex is not involved. Nothing is sent to a cloud recogniser.
 
 The weights are not in the repository. The first dictation downloads the int8
-model (about 650 MB) into the user cache, unless ``DM_PARAKEET_DIR`` already
-points at a directory that contains:
+model (about 650 MB) into the user cache on Windows, macOS, and Linux, unless
+``DM_PARAKEET_DIR`` already points at a directory that contains:
 
     encoder.int8.onnx  decoder.int8.onnx  joiner.int8.onnx  tokens.txt
 """
@@ -51,11 +51,20 @@ def cache_dir() -> Path:
     override = os.environ.get("DM_PARAKEET_DIR")
     if override:
         return Path(override)
-    if os.name == "nt":
-        root = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    return default_cache(sys.platform, Path.home(), os.environ)
+
+
+def default_cache(platform: str, home: Path, env: dict[str, str]) -> Path:
+    """Platform cache for the weights. Same model on Windows and macOS."""
+    folder = Path("DungeonMaster") / "parakeet" / MODEL_DIRNAME
+    if platform == "win32":
+        root = env.get("LOCALAPPDATA") or env.get("APPDATA")
         if root:
-            return Path(root) / "DungeonMaster" / "parakeet" / MODEL_DIRNAME
-    root = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+            return Path(root) / folder
+        return home / "AppData" / "Local" / folder
+    if platform == "darwin":
+        return home / "Library" / "Caches" / folder
+    root = env.get("XDG_CACHE_HOME") or str(home / ".cache")
     return Path(root) / "dungeonmaster" / "parakeet" / MODEL_DIRNAME
 
 
@@ -126,7 +135,7 @@ class ParakeetTranscriber:
     def status(self) -> dict:
         """What the desk shows before it offers the microphone."""
         ffmpeg = shutil.which("ffmpeg") or ""
-        detail = f"{MODEL_NAME} is ready on this PC."
+        detail = f"{MODEL_NAME} is ready."
         ready = True
         if self._decode is None:
             if not ffmpeg:
@@ -139,8 +148,8 @@ class ParakeetTranscriber:
                 ready = False
                 if self.fetch:
                     detail = (
-                        f"{MODEL_NAME} is not on this PC yet. "
-                        "The first dictation downloads it (about 650 MB) and keeps it locally."
+                        f"{MODEL_NAME} is not downloaded yet. "
+                        "The first dictation downloads it (about 650 MB) and keeps it on this Mac or PC."
                     )
                 else:
                     detail = f"Parakeet files were not found in {self.directory()}."
@@ -251,7 +260,7 @@ class ParakeetTranscriber:
         wav = os.path.join(workdir, "clip-16k.wav")
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
-            raise VoiceError("ffmpeg is not installed on this PC")
+            raise VoiceError("ffmpeg is not installed")
         import subprocess
 
         proc = subprocess.run(

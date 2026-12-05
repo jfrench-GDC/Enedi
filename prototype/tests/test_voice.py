@@ -15,7 +15,9 @@ import tempfile
 import unittest
 import wave
 
-from dmcore.voice import ParakeetTranscriber, install_archive, model_ready
+from pathlib import Path
+
+from dmcore.voice import MODEL_DIRNAME, ParakeetTranscriber, default_cache, install_archive, model_ready
 
 
 class TestVoice(unittest.TestCase):
@@ -24,6 +26,23 @@ class TestVoice(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp)
+
+    def test_windows_and_mac_keep_the_weights_in_the_user_cache(self) -> None:
+        home = Path("/Users/ada")
+        mac = default_cache("darwin", home, {})
+        self.assertEqual(
+            mac,
+            home / "Library" / "Caches" / "DungeonMaster" / "parakeet" / MODEL_DIRNAME,
+        )
+        windows = default_cache(
+            "win32",
+            Path(r"C:\Users\ada"),
+            {"LOCALAPPDATA": r"C:\Users\ada\AppData\Local"},
+        )
+        self.assertEqual(
+            windows,
+            Path(r"C:\Users\ada\AppData\Local") / "DungeonMaster" / "parakeet" / MODEL_DIRNAME,
+        )
 
     def test_empty_and_oversized_clips_are_refused(self) -> None:
         voice = ParakeetTranscriber(model_dir=self.tmp, fetch=False)
