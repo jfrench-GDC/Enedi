@@ -1466,13 +1466,13 @@ class FakeTranscriber:
         self.seen: list[tuple[bytes, str]] = []
 
     def status(self) -> dict:
-        return {"ok": True, "backend": "hex", "model": "Parakeet (via Hex)",
+        return {"ok": True, "backend": "parakeet", "model": "Parakeet Unified English 0.6B",
                 "detail": "ready"}
 
     def transcribe_bytes(self, raw: bytes, content_type: str = "") -> dict:
         self.seen.append((raw, content_type))
         if raw == b"silence":
-            return {"ok": False, "error": "Hex heard nothing in that recording"}
+            return {"ok": False, "error": "Parakeet heard nothing in that recording"}
         return {"ok": True, "text": "I ease the door open.", "ms": 42}
 
 
@@ -1518,7 +1518,7 @@ class TestVoiceRoutes(unittest.TestCase):
         self._login()
         with self.opener.open(self._url("/api/voice")) as r:
             status = json.loads(r.read().decode("utf-8"))
-        self.assertEqual(status["backend"], "hex")
+        self.assertEqual(status["backend"], "parakeet")
         self.assertTrue(status["ok"])
 
     def test_audio_bytes_are_transcribed_and_never_touch_the_engine(self) -> None:

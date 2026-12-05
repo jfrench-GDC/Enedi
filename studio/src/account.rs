@@ -340,12 +340,12 @@ fn voice_detail() -> String {
         Ok(result) => {
             let err = String::from_utf8_lossy(&result.stderr).trim().to_string();
             if err.is_empty() {
-                "Could not check Hex.".into()
+                "Could not check dictation.".into()
             } else {
-                err.lines().last().unwrap_or("Could not check Hex.").to_string()
+                err.lines().last().unwrap_or("Could not check dictation.").to_string()
             }
         }
-        Err(_) => "Could not check Hex.".into(),
+        Err(_) => "Could not check dictation.".into(),
     }
 }
 
