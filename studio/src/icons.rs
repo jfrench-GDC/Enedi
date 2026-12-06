@@ -2,6 +2,18 @@
 
 use rune::Icon;
 
+/// Enedi wedge-die — three cuneiform-inspired wedges; gaps read as a d4.
+/// `view: 16` so it sits in the same icon slot as the other sidebar marks.
+pub static ENEDI: Icon = Icon {
+    name: "enedi-mark",
+    view: 16.0,
+    body: concat!(
+        r#"<path fill="currentColor" d="M6.08 2.61Q6.26 2.21 6.30 2.64L6.88 8.53Q6.91 8.85 6.72 8.64L6.42 8.29Q6.25 8.10 6.06 8.31L4.79 9.80L1.46 13.25Q1.20 13.50 1.35 13.18Z"/>"#,
+        r#"<path fill="currentColor" d="M7.29 2.64Q7.20 2.32 7.43 2.60L14.58 12.00Q14.83 12.34 14.45 12.18L8.97 9.72Q8.72 9.59 8.93 9.42L9.38 9.06Q9.55 8.92 9.42 8.72L8.31 6.84Z"/>"#,
+        r#"<path fill="currentColor" d="M2.19 13.71L7.23 10.25Q7.48 10.08 7.40 10.38L7.14 10.91Q7.02 11.17 7.36 11.21L9.22 11.36L14.10 12.79Q14.45 12.90 14.09 12.94L2.24 13.94Q1.88 13.97 2.19 13.71Z"/>"#,
+    ),
+};
+
 pub static LANTERN: Icon = Icon {
     name: "dm-lantern",
     view: 16.0,

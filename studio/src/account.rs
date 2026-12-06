@@ -61,6 +61,9 @@ pub struct Account {
     pub api_model: String,
     #[serde(default, skip_serializing)]
     pub api_key: String,
+    /// Google Drive OAuth access token for Pack Import (local prefs only).
+    #[serde(default)]
+    pub google_drive_token: String,
 }
 
 impl Default for Account {
@@ -74,6 +77,7 @@ impl Default for Account {
             api_url: String::new(),
             api_model: String::new(),
             api_key: String::new(),
+            google_drive_token: String::new(),
         }
     }
 }
@@ -614,6 +618,7 @@ impl Studio {
         self.account.api_url = self.api_url.text.trim().to_string();
         self.account.api_model = self.api_model.text.trim().to_string();
         self.account.api_key = self.api_key.text.trim().to_string();
+        self.account.google_drive_token = self.google_drive_token.text.trim().to_string();
         self.account.home = home;
     }
 }

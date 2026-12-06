@@ -587,7 +587,7 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
         {
             let start = [card.x + card.w, card.y + card.h * 0.5];
             let end = [connect.tip.0, connect.tip.1];
-            wires = wires.line(start, end, 2.0, LineCap::Round, shell::color("#ff5c00"));
+            wires = wires.line(start, end, 2.0, LineCap::Round, shell::color("#C6A15A"));
         }
     }
     let z = s.graph_zoom.max(0.05);
@@ -693,7 +693,7 @@ fn paint_draft(s: &Studio, k: &Kit, x: f32, y: f32) -> El {
         .gap(6.0)
         .radius(2.0)
         .fill(shell::cream())
-        .border(2.0, shell::color("#ff5c00"))
+        .border(2.0, shell::color("#C6A15A"))
         .child(shell::kicker(k, "New place"))
         .child(
             Field::new()
@@ -1460,7 +1460,7 @@ fn paint_card(
         Press::GhostFeature { .. } | Press::GhostReturn { .. }
     );
     let border = if card.selected {
-        "#ff5c00"
+        "#C6A15A"
     } else if ghost {
         "#8a7a60"
     } else {
@@ -1476,7 +1476,7 @@ fn paint_card(
         head = head.child(
             text(mark.to_owned())
                 .font(k.ty.small)
-                .color(shell::color("#ff5c00")),
+                .color(shell::color("#C6A15A")),
         );
     }
     let connecting = s
@@ -1521,7 +1521,7 @@ fn paint_card(
         .border(
             width,
             if connecting {
-                shell::color("#ff5c00")
+                shell::color("#C6A15A")
             } else {
                 shell::color(border)
             },
@@ -1898,7 +1898,7 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
 
 fn shell_title(k: &Kit) -> rune::TextStyle {
     rune::TextStyle {
-        family: rune::Family::Named("Georgia"),
+        family: rune::Family::Named("Fraunces"),
         size: 15.0,
         weight: 650.0,
         ..k.ty.body_medium

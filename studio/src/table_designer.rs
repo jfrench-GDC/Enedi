@@ -10,8 +10,8 @@ use crate::model::{
 };
 use crate::shell;
 
-const ACCENT: &str = "#ff5c00";
-const PANEL: &str = "#1a1816";
+const ACCENT: &str = "#C6A15A";
+const PANEL: &str = "#121A24";
 
 #[derive(Clone)]
 struct ComponentDrag {
@@ -233,7 +233,7 @@ fn preview(
         let on = current.is_some_and(|current| current.id == id);
         let hover = s.designer.hover.as_ref().is_some_and(|at| at.zone == id);
         let accent = shell::color(ACCENT);
-        let muted = shell::color("#a89b88");
+        let muted = shell::color("#C4B7A4");
         let node = col()
             .w_full()
             .size(36.0, 36.0)

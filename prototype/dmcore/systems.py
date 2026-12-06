@@ -209,6 +209,157 @@ PROFILES = {
             "create_skip": "Take the example dice",
         },
         "rail": _rail(hands="Hands"),
+        "kit": {
+            "items": {
+                "fishers-knife": {
+                    "name": "Fisher's Knife",
+                    "kind": "weapon",
+                    "notes": "On the skiffman's belt. He has not offered it.",
+                    "abilities": [
+                        {
+                            "name": "quick_slash",
+                            "cost": {"Finesse": 1},
+                            "effect": {"damage": "1d4"},
+                        },
+                        {
+                            "name": "hard_stab",
+                            "cost": {"Brawn": 1, "Finesse": 1},
+                            "check": {"ability": "Finesse", "dc": 14, "partial": 2, "tag": "cut"},
+                            "effect": {
+                                "damage": "1d6+1",
+                                "status": "Bleeding",
+                                "status_rounds": 2,
+                            },
+                            "partial_effect": {"damage": "1d4"},
+                        },
+                    ],
+                },
+                "dock-lantern": {
+                    "name": "Dock Lantern",
+                    "kind": "tool",
+                    "light": 2,
+                    "notes": "Still burning, set on the barrel.",
+                    "abilities": [
+                        {
+                            "name": "decipher",
+                            "cost": {"Vision": 1},
+                            "check": {
+                                "ability": "Vision",
+                                "dc": 12,
+                                "partial": 3,
+                                "tag": "perception",
+                            },
+                            "effect": {"sanity": 1},
+                            "fail_effect": {"sanity": -1},
+                        },
+                    ],
+                },
+            },
+            "enemies": {
+                "fog-maggot": {
+                    "name": "Fog Maggot",
+                    "hp": 6,
+                    "ac": 12,
+                    "to_hit": 3,
+                    "damage": "1d4",
+                    "tier": "minion",
+                    "resist": {"cut": 1},
+                    "vuln": {"fire": 1},
+                    "notes": "Soft body; hard to see in the fog.",
+                },
+                "sealed-abomata": {
+                    "name": "The Sealed Abomata",
+                    "hp": 22,
+                    "ac": 14,
+                    "to_hit": 2,
+                    "damage": "1d8",
+                    "tier": "boss",
+                    "body_shot": "glance",
+                    "resist": {"cut": 2, "smash": 2},
+                    "vuln": {"pierce": 1},
+                    "journal": "A sealed plate of wet iron and meat. It rolls 2d20 keep-highest.",
+                    "attack_table": [
+                        {
+                            "band": "2-12",
+                            "name": "Crushing Bulk",
+                            "damage": "1d6",
+                            "line": "The Abomata's bulk rolls through you.",
+                        },
+                        {
+                            "band": "13-22",
+                            "name": "Bell-Tongue Lash",
+                            "damage": "1d8",
+                            "line": "The tongue of the dead bell snaps out.",
+                        },
+                        {
+                            "band": "23-32",
+                            "name": "Seal-Scream",
+                            "damage": "1d10",
+                            "sanity": -1,
+                            "line": "The seal on its chest screams.",
+                        },
+                        {
+                            "band": "33-40",
+                            "name": "Red Tide",
+                            "damage": "2d6",
+                            "line": "Red fog tears open.",
+                        },
+                    ],
+                    "weak_points": [
+                        {
+                            "id": "cracked-seal",
+                            "name": "cracked seal",
+                            "hint": "A hairline fracture on the sealed plate — pierce there.",
+                            "ac_mod": -3,
+                            "vuln": {"pierce": 2},
+                        },
+                        {
+                            "id": "bell-eye",
+                            "name": "bell's eye",
+                            "hint": "Deep in the bell-cage, a wet eye watches.",
+                            "ac_mod": -2,
+                            "vuln": {"pierce": 1},
+                            "on_hit": {"status": "Confused"},
+                        },
+                    ],
+                },
+            },
+            "faces": {
+                "items": {
+                    "id": "items",
+                    "kind": "items",
+                    "label": "Item card",
+                    "w": 240,
+                    "h": 336,
+                    "slots": [
+                        {"id": "kicker", "label": "Kind", "bind": "kind", "x": 0.08, "y": 0.04, "w": 0.5, "h": 0.05},
+                        {"id": "title", "label": "Title", "bind": "name", "x": 0.08, "y": 0.10, "w": 0.84, "h": 0.08},
+                        {"id": "art", "label": "Art", "bind": "art", "x": 0.08, "y": 0.20, "w": 0.84, "h": 0.30},
+                        {"id": "cost", "label": "Cost", "bind": "abilities.0.cost", "x": 0.08, "y": 0.52, "w": 0.84, "h": 0.06},
+                        {"id": "abilities", "label": "Abilities", "bind": "abilities", "x": 0.08, "y": 0.60, "w": 0.84, "h": 0.22},
+                        {"id": "footer", "label": "Id", "bind": "id", "x": 0.08, "y": 0.90, "w": 0.4, "h": 0.05},
+                    ],
+                },
+                "enemies": {
+                    "id": "enemies",
+                    "kind": "enemies",
+                    "label": "Enemy card",
+                    "w": 260,
+                    "h": 380,
+                    "slots": [
+                        {"id": "tier", "label": "Tier", "bind": "tier", "x": 0.08, "y": 0.03, "w": 0.4, "h": 0.045},
+                        {"id": "title", "label": "Title", "bind": "name", "x": 0.08, "y": 0.08, "w": 0.84, "h": 0.07},
+                        {"id": "art", "label": "Art", "bind": "art", "x": 0.08, "y": 0.16, "w": 0.84, "h": 0.22},
+                        {"id": "stats", "label": "Stats", "bind": "stats", "x": 0.08, "y": 0.40, "w": 0.84, "h": 0.08},
+                        {"id": "resist", "label": "Resist", "bind": "resist", "x": 0.08, "y": 0.50, "w": 0.40, "h": 0.08},
+                        {"id": "vuln", "label": "Vuln", "bind": "vuln", "x": 0.52, "y": 0.50, "w": 0.40, "h": 0.08},
+                        {"id": "attacks", "label": "Attacks", "bind": "attack_table", "x": 0.08, "y": 0.60, "w": 0.84, "h": 0.16},
+                        {"id": "marks", "label": "Marks", "bind": "weak_points", "x": 0.08, "y": 0.78, "w": 0.84, "h": 0.12},
+                        {"id": "footer", "label": "Id", "bind": "id", "x": 0.08, "y": 0.92, "w": 0.4, "h": 0.045},
+                    ],
+                },
+            },
+        },
     },
     "coc7": {
         **_BASE,
@@ -244,6 +395,51 @@ PROFILES = {
         "attributes": ["STR", "DEX", "WIS", "INT", "CHA"],
         "labels": {"look": "Search"},
         "rail": _rail(),
+        # Example of ruleset-defined libraries beyond the built-in five.
+        "kit": {
+            "kinds": [
+                {"id": "items", "label": "Items", "editor": "items", "builtin": True},
+                {"id": "npcs", "label": "NPCs", "editor": "npcs", "builtin": True},
+                {"id": "enemies", "label": "Enemies", "editor": "enemies", "builtin": True},
+                {"id": "puzzles", "label": "Puzzles", "editor": "puzzles", "builtin": True},
+                {"id": "tokens", "label": "Tokens", "editor": "tokens", "builtin": True},
+                {
+                    "id": "spells",
+                    "label": "Spells",
+                    "editor": "generic",
+                    "fields": ["level", "school", "casting_time", "range", "components", "duration", "summary", "text", "notes", "art"],
+                },
+                {
+                    "id": "species",
+                    "label": "Species",
+                    "editor": "generic",
+                    "fields": ["size", "speed", "traits", "summary", "notes", "art"],
+                },
+            ],
+            "tables": {
+                "spells": {
+                    "fire-bolt": {
+                        "name": "Fire Bolt",
+                        "level": "cantrip",
+                        "school": "evocation",
+                        "casting_time": "1 action",
+                        "range": "120 feet",
+                        "components": "V, S",
+                        "duration": "instantaneous",
+                        "summary": "Hurl a mote of fire. Ranged spell attack, 1d10 fire.",
+                    },
+                },
+                "species": {
+                    "human": {
+                        "name": "Human",
+                        "size": "Medium",
+                        "speed": "30 ft.",
+                        "traits": "Versatile — +1 to two abilities of your choice.",
+                        "summary": "Adaptable and ambitious.",
+                    },
+                },
+            },
+        },
     },
     "ore": {
         **_BASE,
@@ -808,6 +1004,9 @@ def resolve_runtime(ruleset: str) -> dict:
 
 
 def rules_catalog(sheet: str) -> list[dict]:
+    # Quorum runs the same d20-shaped resolution surface; give authors named groups.
+    if sheet == "quorum":
+        sheet = "d20"
     return catalog_for(sheet)
 
 

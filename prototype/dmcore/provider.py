@@ -55,8 +55,9 @@ _MOVE_INTENT_RE = re.compile(
     r"enter(?:s|ed|ing)?|approach(?:es|ed|ing)?|climb(?:s|ed|ing)?|"
     r"descend(?:s|ed|ing)?|return(?:s|ed|ing)?|come(?:s|ing)?|"
     r"step(?:s|ped|ping)?|cross(?:es|ed|ing)?|leave|venture(?:s|d|ing)?|"
-    r"sneak(?:s|ed|ing)?|upstairs|downstairs|make my way|go back|return to|"
-    r"back to|over to)\b",
+    r"sneak(?:s|ed|ing)?|travel(?:s|ed|ing)?|journey(?:s|ed|ing)?|"
+    r"proceed(?:s|ed|ing)?|advance(?:s|d|ing)?|upstairs|downstairs|"
+    r"make my way|make for|go back|return to|back to|over to|toward|towards)\b",
     re.IGNORECASE,
 )
 

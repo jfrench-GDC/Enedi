@@ -133,16 +133,16 @@ fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
         .padding(16.0)
         .radius(2.0)
         .fill(if on {
-            shell::color("#2a1810")
+            shell::color("#243447")
         } else {
-            shell::color("#1a1816")
+            shell::color("#121A24")
         })
         .border(
             if on { 2.0 } else { 1.0 },
             if on {
-                shell::color("#ff5c00")
+                shell::color("#C6A15A")
             } else {
-                shell::color("#3a342c")
+                shell::color("#243447")
             },
         )
         .child(shell::kicker(k, &format!("{kind} · {status}")))
@@ -325,20 +325,21 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
     match entry.kind.as_str() {
         "bound" => {
             let section = if d.section.is_empty() {
-                "table settings".to_string()
+                "engine values".to_string()
             } else {
                 d.section.replace('_', " ")
             };
+            // Bound entries are profile mechanics — edited under Engine, not layout.
             content = content
                 .child(shell::kicker(k, "Bound reference"))
                 .child(shell::prose(
                     k,
-                    &format!("Linked to {section}. Change values in Table Designer."),
+                    &format!("Linked to {section}. Tune the numbers under Engine."),
                 ))
                 .child(
-                    Button::new("Open Table Designer")
+                    Button::new("Open Engine values")
                         .variant(ButtonVariant::Submit)
-                        .on_press(Studio::show_screens)
+                        .on_press(|s: &mut Studio| s.open_bound_editor("Engine"))
                         .build(k)
                         .w_full()
                         .key("bound-settings"),

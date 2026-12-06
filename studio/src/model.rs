@@ -34,6 +34,8 @@ pub enum Surface {
     News,
     Custom,
     Assets,
+    /// Drive / local pack → review queue → scenario import.
+    PackImport,
     /// Who sits at this machine, and which model the next table asks.
     Account,
     /// The live player or GM desk. The table engine stays the server.
@@ -358,9 +360,104 @@ pub struct Threat {
     pub reward: String,
 }
 
+/// One region on a kit card face — title, art, stats, ability body, etc.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CardSlot {
+    pub id: String,
+    pub label: String,
+    /// Template field to paint: `name`, `kind`, `art`, `text`, `abilities`, `hp`, …
+    pub bind: String,
+    /// Position as fractions of the card (0–1).
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Default for CardSlot {
+    fn default() -> Self {
+        Self {
+            id: "title".into(),
+            label: "Title".into(),
+            bind: "name".into(),
+            x: 0.08,
+            y: 0.06,
+            w: 0.84,
+            h: 0.08,
+        }
+    }
+}
+
+/// Layout for how a kit kind looks as a playable / reference card.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CardFace {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    /// Design size in points (preview scales to fit).
+    pub w: f32,
+    pub h: f32,
+    pub slots: Vec<CardSlot>,
+}
+
+impl Default for CardFace {
+    fn default() -> Self {
+        Self {
+            id: "items".into(),
+            kind: "items".into(),
+            label: "Item card".into(),
+            w: 240.0,
+            h: 336.0,
+            slots: Vec::new(),
+        }
+    }
+}
+
+/// Declared kit library on a ruleset (Items, Spells, Species, …).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct KitKindSpec {
+    pub id: String,
+    pub label: String,
+    /// Built-in editor surface: items | npcs | enemies | puzzles | tokens | generic.
+    #[serde(default = "kit_editor_generic")]
+    pub editor: String,
+    /// Field keys shown in the generic editor / card binds.
+    #[serde(default)]
+    pub fields: Vec<String>,
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+fn kit_editor_generic() -> String {
+    "generic".into()
+}
+
+impl Default for KitKindSpec {
+    fn default() -> Self {
+        Self {
+            id: "items".into(),
+            label: "Items".into(),
+            editor: "items".into(),
+            fields: vec![
+                "kind".into(),
+                "effect".into(),
+                "abilities".into(),
+                "light".into(),
+                "notes".into(),
+                "text".into(),
+                "art".into(),
+            ],
+            builtin: true,
+        }
+    }
+}
+
 /// Reusable content templates on a ruleset (sibling of Engine / Screens).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct RulesKit {
+    /// Ordered libraries for this ruleset. Empty → built-in five.
+    #[serde(default)]
+    pub kinds: Vec<KitKindSpec>,
     #[serde(default)]
     pub items: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
@@ -371,6 +468,12 @@ pub struct RulesKit {
     pub puzzles: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub tokens: BTreeMap<String, serde_json::Value>,
+    /// Custom libraries (spells, species, …) keyed by kind id.
+    #[serde(default)]
+    pub tables: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Card face layouts keyed by face id (usually the kit kind).
+    #[serde(default)]
+    pub faces: BTreeMap<String, CardFace>,
 }
 
 impl RulesKit {
@@ -382,24 +485,447 @@ impl RulesKit {
         ("tokens", "Tokens"),
     ];
 
+    pub fn kind_specs(&self) -> Vec<KitKindSpec> {
+        if self.kinds.is_empty() {
+            Self::KINDS
+                .iter()
+                .map(|(id, label)| KitKindSpec {
+                    id: (*id).into(),
+                    label: (*label).into(),
+                    editor: (*id).into(),
+                    fields: Vec::new(),
+                    builtin: true,
+                })
+                .collect()
+        } else {
+            self.kinds.clone()
+        }
+    }
+
+    pub fn kind_label(&self, kind: &str) -> String {
+        self.kind_specs()
+            .into_iter()
+            .find(|spec| spec.id == kind)
+            .map(|spec| spec.label)
+            .unwrap_or_else(|| kind.replace('-', " "))
+    }
+
+    pub fn kind_editor(&self, kind: &str) -> String {
+        self.kind_specs()
+            .into_iter()
+            .find(|spec| spec.id == kind)
+            .map(|spec| spec.editor)
+            .unwrap_or_else(|| {
+                if Self::KINDS.iter().any(|(id, _)| *id == kind) {
+                    kind.to_string()
+                } else {
+                    "generic".into()
+                }
+            })
+    }
+
+    pub fn kind_fields(&self, kind: &str) -> Vec<String> {
+        self.kind_specs()
+            .into_iter()
+            .find(|spec| spec.id == kind)
+            .map(|spec| spec.fields)
+            .unwrap_or_default()
+    }
+
+    pub fn has_kind(&self, kind: &str) -> bool {
+        self.kind_specs().iter().any(|spec| spec.id == kind)
+    }
+
     pub fn table(&self, kind: &str) -> &BTreeMap<String, serde_json::Value> {
         match kind {
+            "items" => &self.items,
             "npcs" => &self.npcs,
             "enemies" => &self.enemies,
             "puzzles" => &self.puzzles,
             "tokens" => &self.tokens,
-            _ => &self.items,
+            other => {
+                if let Some(table) = self.tables.get(other) {
+                    table
+                } else {
+                    empty_kit_table()
+                }
+            }
         }
     }
 
     pub fn table_mut(&mut self, kind: &str) -> &mut BTreeMap<String, serde_json::Value> {
         match kind {
+            "items" => &mut self.items,
             "npcs" => &mut self.npcs,
             "enemies" => &mut self.enemies,
             "puzzles" => &mut self.puzzles,
             "tokens" => &mut self.tokens,
-            _ => &mut self.items,
+            other => self.tables.entry(other.to_string()).or_default(),
         }
+    }
+
+    pub fn face_for(&self, kind: &str) -> Option<&CardFace> {
+        self.faces
+            .get(kind)
+            .or_else(|| self.faces.values().find(|face| face.kind == kind))
+    }
+
+    pub fn face_for_mut(&mut self, kind: &str) -> Option<&mut CardFace> {
+        if self.faces.contains_key(kind) {
+            return self.faces.get_mut(kind);
+        }
+        let id = self
+            .faces
+            .iter()
+            .find(|(_, face)| face.kind == kind)
+            .map(|(id, _)| id.clone());
+        id.and_then(|id| self.faces.get_mut(&id))
+    }
+}
+
+fn empty_kit_table() -> &'static BTreeMap<String, serde_json::Value> {
+    use std::sync::OnceLock;
+    static EMPTY: OnceLock<BTreeMap<String, serde_json::Value>> = OnceLock::new();
+    EMPTY.get_or_init(BTreeMap::new)
+}
+
+fn valid_kit_entry_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 40 {
+        return false;
+    }
+    if let Some(first) = bytes.first() {
+        if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
+            return false;
+        }
+    }
+    bytes
+        .iter()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+fn free_kit_table_id(table: &BTreeMap<String, serde_json::Value>, base: &str) -> String {
+    let mut stem = base.trim().trim_matches('-');
+    if stem.is_empty() || !valid_kit_entry_id(stem) {
+        stem = "copy";
+    }
+    if !table.contains_key(stem) {
+        return stem.into();
+    }
+    for n in 2..=999 {
+        let candidate = format!("{stem}-{n}");
+        if !table.contains_key(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{stem}-999")
+}
+
+/// Palette of slots authors can place on a kit card face.
+pub fn card_slot_catalog() -> Vec<(&'static str, &'static str, &'static str, f32, f32)> {
+    // id, label, bind, default w, default h
+    vec![
+        ("kicker", "Kicker", "kind", 0.5, 0.05),
+        ("title", "Title", "name", 0.84, 0.08),
+        ("art", "Art", "art", 0.84, 0.32),
+        ("cost", "Cost", "abilities.0.cost", 0.84, 0.06),
+        ("check", "Check", "abilities.0.check", 0.84, 0.06),
+        ("body", "Body", "text", 0.84, 0.18),
+        ("abilities", "Abilities", "abilities", 0.84, 0.22),
+        ("effect", "Effect", "effect", 0.84, 0.14),
+        ("stats", "Stats", "stats", 0.84, 0.08),
+        ("resist", "Resist", "resist", 0.84, 0.08),
+        ("vuln", "Vuln", "vuln", 0.84, 0.08),
+        ("attacks", "Attack table", "attack_table", 0.84, 0.18),
+        ("marks", "Weak points", "weak_points", 0.84, 0.14),
+        ("hp", "HP", "hp", 0.4, 0.06),
+        ("ac", "AC", "ac", 0.4, 0.06),
+        ("damage", "Damage", "damage", 0.4, 0.06),
+        ("tier", "Tier", "tier", 0.4, 0.05),
+        ("notes", "Notes", "notes", 0.84, 0.12),
+        ("tags", "Tags", "kind", 0.5, 0.05),
+        ("footer", "Footer", "id", 0.4, 0.05),
+        ("cost2", "Cost (2nd ability)", "abilities.1.cost", 0.84, 0.06),
+        ("check2", "Check (2nd ability)", "abilities.1.check", 0.84, 0.06),
+        ("cost3", "Cost (3rd ability)", "abilities.2.cost", 0.84, 0.06),
+        ("check3", "Check (3rd ability)", "abilities.2.check", 0.84, 0.06),
+    ]
+}
+
+/// Bind targets for card slot picker: catalog, ability indices, and kind fields.
+pub fn card_slot_bind_options(kind_fields: &[String]) -> Vec<(String, String)> {
+    use std::collections::BTreeSet;
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (_, label, bind, _, _) in card_slot_catalog() {
+        let bind = bind.to_string();
+        if seen.insert(bind.clone()) {
+            out.push((label.to_string(), bind));
+        }
+    }
+    for i in 0..3 {
+        for (suffix, label) in [("cost", "cost"), ("check", "check"), ("name", "name")] {
+            let bind = format!("abilities.{i}.{suffix}");
+            if seen.insert(bind.clone()) {
+                let human = format!("Ability {} {label}", i + 1);
+                out.push((human, bind));
+            }
+        }
+    }
+    for field in ["name", "id", "art", "notes", "kind", "text", "effect", "summary", "tags"] {
+        if seen.insert(field.to_string()) {
+            out.push((field.to_string(), field.to_string()));
+        }
+    }
+    for field in kind_fields {
+        let key = field.trim();
+        if key.is_empty() {
+            continue;
+        }
+        if seen.insert(key.to_string()) {
+            let label = key.replace('_', " ");
+            out.push((label, key.to_string()));
+        }
+    }
+    out
+}
+
+pub fn parse_kind_fields_list(raw: &str) -> Vec<String> {
+    raw.split([',', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn slot(id: &str, label: &str, bind: &str, x: f32, y: f32, w: f32, h: f32) -> CardSlot {
+    CardSlot {
+        id: id.into(),
+        label: label.into(),
+        bind: bind.into(),
+        x,
+        y,
+        w,
+        h,
+    }
+}
+
+fn parse_tag_map(raw: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    if raw.trim().is_empty() {
+        return out;
+    }
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) {
+        for (key, value) in map {
+            let n = value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|s| s.trim().parse().ok()));
+            if let Some(n) = n {
+                out.insert(key, n.into());
+            }
+        }
+        return out;
+    }
+    for part in raw.split(|c| c == ',' || c == '\n' || c == '·') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (key, amount) = if let Some((k, v)) = part.split_once(':') {
+            (k.trim(), v.trim())
+        } else {
+            let mut bits = part.split_whitespace();
+            match (bits.next(), bits.next()) {
+                (Some(k), Some(v)) => (k, v),
+                _ => continue,
+            }
+        };
+        if let Ok(n) = amount.parse::<i64>() {
+            out.insert(key.to_string(), n.into());
+        }
+    }
+    out
+}
+
+fn format_tag_map(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| format!("{key}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        serde_json::Value::String(text) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+fn format_id_list(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Array(rows) => rows
+            .iter()
+            .filter_map(|row| row.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        serde_json::Value::String(text) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+fn patch_effect_list_field(
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+    effect_key: &str,
+    field: &str,
+    trimmed: &str,
+) {
+    let mut effect = entry
+        .get(effect_key)
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let ids: Vec<serde_json::Value> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| serde_json::Value::String(part.into()))
+        .collect();
+    if ids.is_empty() {
+        effect.remove(field);
+    } else {
+        effect.insert(field.into(), serde_json::Value::Array(ids));
+    }
+    if effect.is_empty() {
+        entry.remove(effect_key);
+    } else {
+        entry.insert(effect_key.into(), serde_json::Value::Object(effect));
+    }
+}
+
+const KIT_EFFECT_SCALAR_KEYS: &[&str] = &[
+    "damage", "status", "status_rounds", "sanity", "heal", "journal",
+];
+const KIT_EFFECT_EXTRA_KEYS: &[&str] = &["grant", "learn"];
+
+fn patch_effect_field(
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+    effect_key: &str,
+    field: &str,
+    trimmed: &str,
+) {
+    let mut effect = entry
+        .get(effect_key)
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    if trimmed.is_empty() {
+        effect.remove(field);
+    } else if matches!(field, "sanity" | "heal" | "status_rounds") {
+        if let Ok(n) = trimmed.parse::<i64>() {
+            effect.insert(field.into(), n.into());
+        } else {
+            effect.insert(field.into(), trimmed.into());
+        }
+    } else {
+        effect.insert(field.into(), trimmed.into());
+    }
+    if effect.is_empty() {
+        entry.remove(effect_key);
+    } else {
+        entry.insert(effect_key.into(), serde_json::Value::Object(effect));
+    }
+}
+
+/// Dicebound-quality default faces for each kit kind.
+pub fn default_card_face(kind: &str) -> CardFace {
+    match kind {
+        "enemies" => CardFace {
+            id: "enemies".into(),
+            kind: "enemies".into(),
+            label: "Enemy card".into(),
+            w: 260.0,
+            h: 380.0,
+            slots: vec![
+                slot("tier", "Tier", "tier", 0.08, 0.03, 0.4, 0.045),
+                slot("title", "Title", "name", 0.08, 0.08, 0.84, 0.07),
+                slot("art", "Art", "art", 0.08, 0.16, 0.84, 0.22),
+                slot("stats", "Stats", "stats", 0.08, 0.40, 0.84, 0.08),
+                slot("resist", "Resist", "resist", 0.08, 0.50, 0.40, 0.08),
+                slot("vuln", "Vuln", "vuln", 0.52, 0.50, 0.40, 0.08),
+                slot("attacks", "Attacks", "attack_table", 0.08, 0.60, 0.84, 0.16),
+                slot("marks", "Marks", "weak_points", 0.08, 0.78, 0.84, 0.12),
+                slot("footer", "Id", "id", 0.08, 0.92, 0.4, 0.045),
+            ],
+        },
+        "npcs" => CardFace {
+            id: "npcs".into(),
+            kind: "npcs".into(),
+            label: "NPC card".into(),
+            w: 240.0,
+            h: 336.0,
+            slots: vec![
+                slot("title", "Title", "name", 0.08, 0.06, 0.84, 0.08),
+                slot("art", "Art", "art", 0.08, 0.16, 0.84, 0.36),
+                slot("body", "Personality", "personality", 0.08, 0.56, 0.84, 0.28),
+                slot("footer", "Id", "id", 0.08, 0.90, 0.4, 0.05),
+            ],
+        },
+        "tokens" => CardFace {
+            id: "tokens".into(),
+            kind: "tokens".into(),
+            label: "Token card".into(),
+            w: 240.0,
+            h: 336.0,
+            slots: vec![
+                slot("kicker", "Type", "type", 0.08, 0.05, 0.5, 0.05),
+                slot("title", "Title", "name", 0.08, 0.12, 0.84, 0.08),
+                slot("art", "Art", "art", 0.08, 0.22, 0.84, 0.28),
+                slot("body", "Effect", "effect", 0.08, 0.54, 0.84, 0.20),
+                slot("abilities", "Plays", "plays", 0.08, 0.76, 0.84, 0.12),
+            ],
+        },
+        "puzzles" => CardFace {
+            id: "puzzles".into(),
+            kind: "puzzles".into(),
+            label: "Puzzle card".into(),
+            w: 240.0,
+            h: 336.0,
+            slots: vec![
+                slot("title", "Title", "name", 0.08, 0.06, 0.84, 0.08),
+                slot("body", "Hint", "hint", 0.08, 0.18, 0.84, 0.28),
+                slot("check", "Force", "force_ability", 0.08, 0.50, 0.84, 0.08),
+                slot("notes", "Notes", "notes", 0.08, 0.62, 0.84, 0.22),
+            ],
+        },
+        "items" => CardFace {
+            id: "items".into(),
+            kind: "items".into(),
+            label: "Item card".into(),
+            w: 240.0,
+            h: 336.0,
+            slots: vec![
+                slot("kicker", "Kind", "kind", 0.08, 0.04, 0.5, 0.05),
+                slot("title", "Title", "name", 0.08, 0.10, 0.84, 0.08),
+                slot("art", "Art", "art", 0.08, 0.20, 0.84, 0.30),
+                slot("cost", "1st cost", "abilities.0.cost", 0.08, 0.52, 0.4, 0.06),
+                slot("cost2", "2nd cost", "abilities.1.cost", 0.52, 0.52, 0.4, 0.06),
+                slot("abilities", "Abilities", "abilities", 0.08, 0.60, 0.84, 0.26),
+                slot("footer", "Id", "id", 0.08, 0.90, 0.4, 0.05),
+            ],
+        },
+        other => CardFace {
+            id: other.into(),
+            kind: other.into(),
+            label: format!("{} card", other.replace('-', " ")),
+            w: 240.0,
+            h: 336.0,
+            slots: vec![
+                slot("title", "Title", "name", 0.08, 0.06, 0.84, 0.08),
+                slot("art", "Art", "art", 0.08, 0.16, 0.84, 0.32),
+                slot("body", "Summary", "summary", 0.08, 0.50, 0.84, 0.14),
+                slot("abilities", "Abilities", "abilities", 0.08, 0.66, 0.84, 0.18),
+                slot("notes", "Notes", "notes", 0.08, 0.86, 0.84, 0.06),
+                slot("footer", "Id", "id", 0.08, 0.94, 0.4, 0.04),
+            ],
+        },
     }
 }
 
@@ -1720,6 +2246,10 @@ pub struct Studio {
     pub kit: bool,
     /// Active Kit subsection: items, npcs, enemies, puzzles, tokens.
     pub kit_kind: String,
+    /// Substring filter for kit libraries and templates.
+    pub kit_filter: TextEdit,
+    /// Selected slot on the kit card face designer.
+    pub card_slot: Option<String>,
     pub kernel_catalog: KernelCatalog,
     engine_drafts: HashMap<String, EngineDraft>,
     pub rules_rail_drafts: HashMap<String, TextEdit>,
@@ -1738,6 +2268,8 @@ pub struct Studio {
     pub shop_pick: Option<String>,
     /// The Community branch of the nav is open.
     pub community_open: bool,
+    /// The Shop branch under Community is open (Scenarios / Rule Sets / Assets).
+    pub shop_open: bool,
     /// The Your Stuff branch of the nav is open.
     pub stuff_open: bool,
     /// Community Scenarios side panel is the guest-invite join form.
@@ -1751,6 +2283,13 @@ pub struct Studio {
     pub api_url: TextEdit,
     pub api_model: TextEdit,
     pub api_key: TextEdit,
+    pub google_drive_token: TextEdit,
+    /// Pack Import source (Drive URL/id or local path).
+    pub pack_source: TextEdit,
+    pub pack_ruleset: String,
+    pub pack_session: Option<crate::pack_import::PackSession>,
+    /// Review row id currently open for Remap controls.
+    pub pack_remap_row: Option<String>,
     /// Models the last lookup found on this machine. Session only.
     pub found_models: Vec<String>,
     pub model_note: String,
@@ -1967,8 +2506,14 @@ impl Studio {
         let api_url = TextEdit::new(&account.api_url);
         let api_model = TextEdit::new(&account.api_model);
         let api_key = TextEdit::new(&account.api_key);
+        let google_drive_token = TextEdit::new(&account.google_drive_token);
         let scenarios = crate::catalog::scenarios();
         let (families, books, kernel_catalog) = crate::catalog::rules();
+        let pack_ruleset = books
+            .iter()
+            .find(|book| book.runs)
+            .map(|book| book.id.clone())
+            .unwrap_or_else(|| "ember-lite".into());
         let open = scenarios
             .iter()
             .find(|scene| scene.id == "ember-hollow")
@@ -1991,6 +2536,8 @@ impl Studio {
             engine: false,
             kit: false,
             kit_kind: "items".into(),
+            kit_filter: TextEdit::new(""),
+            card_slot: None,
             kernel_catalog,
             engine_drafts: HashMap::new(),
             rules_rail_drafts: HashMap::new(),
@@ -2003,6 +2550,7 @@ impl Studio {
             shop_asset: AssetKind::Shelf,
             shop_pick: None,
             community_open: true,
+            shop_open: true,
             stuff_open: false,
             library_join: false,
             account,
@@ -2013,6 +2561,11 @@ impl Studio {
             api_url,
             api_model,
             api_key,
+            google_drive_token,
+            pack_source: TextEdit::new(""),
+            pack_ruleset,
+            pack_session: None,
+            pack_remap_row: None,
             found_models: Vec::new(),
             model_note: String::new(),
             account_save_error: String::new(),
@@ -2157,6 +2710,7 @@ impl Studio {
             Surface::News => "Activity".into(),
             Surface::Custom => "Custom Scenarios".into(),
             Surface::Assets => "Assets".into(),
+            Surface::PackImport => "Pack Import".into(),
             Surface::Account => "Account".into(),
             Surface::Desk => match self.desk_face {
                 DeskFace::Player => "Player".into(),
@@ -2227,6 +2781,7 @@ impl Studio {
 
     pub fn show_library(&mut self) {
         self.community_open = true;
+        self.shop_open = true;
         self.enter_surface(Surface::Library);
         if self.scenario.is_none() {
             self.scenario = self.scenarios.first().map(|s| s.id.clone());
@@ -2257,6 +2812,7 @@ impl Studio {
 
     pub fn show_exchange(&mut self) {
         self.community_open = true;
+        self.shop_open = true;
         self.enter_surface(Surface::Exchange);
     }
 
@@ -2288,6 +2844,7 @@ impl Studio {
             self.stuff_open = true;
         } else {
             self.community_open = true;
+            self.shop_open = true;
         }
         self.enter_surface(Surface::Assets);
         self.assets_mine = mine;
@@ -4496,6 +5053,7 @@ impl Studio {
             return;
         }
         self.community_open = true;
+        self.shop_open = true;
         self.enter_surface(Surface::Rules);
         self.rules_mine = false;
         self.book = None;
@@ -4514,6 +5072,20 @@ impl Studio {
         self.designer.dragging = None;
         self.selection = Selection::None;
         self.load_fields();
+    }
+
+    /// Open a bound entry's real editor: Engine values, or a Table settings tab.
+    pub fn open_bound_editor(&mut self, destination: &str) {
+        match destination {
+            "Dice" | "Mechanics" | "Cover" | "Tabs" | "Waiting" => {
+                self.show_screens();
+                self.drafts
+                    .entry("@screens.settings_tab".into())
+                    .or_insert_with(|| TextEdit::new(""))
+                    .text = destination.to_string();
+            }
+            _ => self.show_engine(),
+        }
     }
 
     pub fn show_engine(&mut self) {
@@ -4671,6 +5243,12 @@ impl Studio {
     }
 
     fn seed_rules_rail(&mut self) {
+        if let Some(name) = self.open_book_doc().map(|book| book.name.clone()) {
+            self.drafts
+                .entry("book-name".into())
+                .and_modify(|edit| edit.text = name.clone())
+                .or_insert_with(|| TextEdit::new(&name));
+        }
         self.rules_rail_drafts = self.open_book_doc().map(|book| book.screens.rail.iter()
             .map(|tab| (tab.id.clone(), TextEdit::new(&tab.label))).collect()).unwrap_or_default();
         self.rules_value_drafts = self.open_book_doc().map(|book| {
@@ -4678,7 +5256,9 @@ impl Studio {
                 .mechanics
                 .iter()
                 .map(|(key, value)| {
-                    let text = value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string());
+                    let text = value.as_str().map(str::to_owned).unwrap_or_else(|| {
+                        serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+                    });
                     ((false, key.clone()), TextEdit::new(&text))
                 })
                 .chain(book.wait_lines.iter().map(|(key, value)| {
@@ -4919,7 +5499,24 @@ impl Studio {
             if matches!(key, "reactions" | "improvised" | "sanity" | "conditions") {
                 if let Some(value) = book.mechanics.get_mut(key) {
                     *value = serde_json::Value::Bool(next);
+                } else {
+                    book.mechanics
+                        .insert(key.to_string(), serde_json::Value::Bool(next));
                 }
+            }
+            // Hands is rebuilt from hand_slots on reload — keep slots in sync when present.
+            if key == "hands" && book.mechanics.contains_key("hand_slots") {
+                let slots = if next {
+                    book.mechanics
+                        .get("hand_slots")
+                        .and_then(|value| value.as_i64())
+                        .filter(|n| *n > 0)
+                        .unwrap_or(2)
+                } else {
+                    0
+                };
+                book.mechanics
+                    .insert("hand_slots".into(), serde_json::Value::from(slots));
             }
             next
         };
@@ -4928,6 +5525,89 @@ impl Studio {
                 draft.text = if next { "true".into() } else { "false".into() };
             }
         }
+        if key == "hands" {
+            if let Some(slots) = self
+                .open_book_doc()
+                .and_then(|book| book.mechanics.get("hand_slots"))
+                .and_then(|value| value.as_i64())
+            {
+                if let Some(draft) = self
+                    .rules_value_drafts
+                    .get_mut(&(false, "hand_slots".to_string()))
+                {
+                    draft.text = slots.to_string();
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Seed default die_kinds chrome when a book has none (Dicebound defaults).
+    pub fn seed_die_kinds(&mut self) {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        if book
+            .mechanics
+            .get("die_kinds")
+            .and_then(|value| value.as_object())
+            .is_some_and(|map| !map.is_empty())
+        {
+            return;
+        }
+        let kinds = serde_json::json!({
+            "player": {
+                "label": "Action Die", "sides": 20, "count": 1, "keep": "all",
+                "fill": "#c4922e", "rim": "#6d4c14", "ink": "#1a1206",
+                "rim_width": 2, "pattern": "gold"
+            },
+            "enemy": {
+                "label": "Enemy Die", "sides": 20, "count": 1, "keep": "all",
+                "fill": "#121218", "rim": "#a0121c", "ink": "#f0c8c4",
+                "rim_width": 3, "pattern": "obsidian"
+            },
+            "boss": {
+                "label": "Boss Die", "sides": 20, "count": 2, "keep": "highest",
+                "fill": "#0c0c10", "rim": "#C6A15A", "ink": "#f6e2a8",
+                "rim_width": 4, "pattern": "obsidian"
+            },
+            "omen": {
+                "label": "Red Die", "sides": 20, "count": 1, "keep": "all",
+                "fill": "#c23a2e", "rim": "#5a1210", "ink": "#2a0c0a",
+                "rim_width": 2, "pattern": "blood"
+            },
+            "pool": {
+                "label": "Pool Die", "sides": 4, "count": 1, "keep": "all",
+                "fill": "#E8DCC8", "rim": "#1B2838", "ink": "#1B2838",
+                "rim_width": 2, "pattern": "bone"
+            }
+        });
+        book.mechanics.insert("die_kinds".into(), kinds);
+        self.dirty = true;
+        self.seed_rules_rail();
+        self.show_flash("Die looks added. Save to keep them.");
+    }
+
+    pub fn set_book_name(&mut self, name: String) {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() || trimmed.chars().count() > 80 {
+            return;
+        }
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        if book.name == trimmed {
+            return;
+        }
+        book.name = trimmed;
         self.dirty = true;
     }
 
@@ -4974,11 +5654,16 @@ impl Studio {
             self.kit_kind = "items".into();
         }
         self.selection = Selection::None;
+        self.card_slot = None;
         self.open_kit_kind(&self.kit_kind.clone());
     }
 
     pub fn open_kit_kind(&mut self, kind: &str) {
-        let kind = if RulesKit::KINDS.iter().any(|(id, _)| *id == kind) {
+        let allowed = self
+            .open_book_doc()
+            .map(|book| book.kit.has_kind(kind))
+            .unwrap_or_else(|| RulesKit::KINDS.iter().any(|(id, _)| *id == kind));
+        let kind = if allowed {
             kind
         } else {
             "items"
@@ -4987,6 +5672,8 @@ impl Studio {
         self.screens = false;
         self.engine = false;
         self.kit_kind = kind.into();
+        self.card_slot = None;
+        self.ensure_kit_face(kind);
         let first = self
             .open_book_doc()
             .map(|book| book.kit.table(kind).keys().next().cloned())
@@ -5002,6 +5689,149 @@ impl Studio {
             _ => Selection::None,
         };
         self.load_fields();
+    }
+
+    /// Ensure the open book has a card face for `kind` (Dicebound-quality defaults).
+    pub fn ensure_kit_face(&mut self, kind: &str) {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        if book.kit.face_for(kind).is_some() {
+            return;
+        }
+        let face = default_card_face(kind);
+        book.kit.faces.insert(face.id.clone(), face);
+        self.dirty = true;
+    }
+
+    pub fn select_card_slot(&mut self, id: &str) {
+        self.card_slot = Some(id.to_string());
+    }
+
+    pub fn nudge_card_slot(&mut self, dx: f32, dy: f32, dw: f32, dh: f32) {
+        let kind = self.kit_kind.clone();
+        let slot_id = self.card_slot.clone();
+        let Some(slot_id) = slot_id else { return };
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else {
+            return;
+        };
+        let Some(slot) = face.slots.iter_mut().find(|slot| slot.id == slot_id) else {
+            return;
+        };
+        slot.x = (slot.x + dx).clamp(0.0, 0.95);
+        slot.y = (slot.y + dy).clamp(0.0, 0.95);
+        slot.w = (slot.w + dw).clamp(0.08, 1.0 - slot.x);
+        slot.h = (slot.h + dh).clamp(0.04, 1.0 - slot.y);
+        self.dirty = true;
+    }
+
+    pub fn set_card_slot_bind(&mut self, bind: &str) {
+        let kind = self.kit_kind.clone();
+        let slot_id = self.card_slot.clone();
+        let Some(slot_id) = slot_id else { return };
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else {
+            return;
+        };
+        let Some(slot) = face.slots.iter_mut().find(|slot| slot.id == slot_id) else {
+            return;
+        };
+        slot.bind = bind.to_string();
+        self.dirty = true;
+    }
+
+    pub fn add_card_slot(&mut self, catalog_id: &str) {
+        let kind = self.kit_kind.clone();
+        self.ensure_kit_face(&kind);
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else {
+            return;
+        };
+        let Some((id, label, bind, w, h)) = card_slot_catalog()
+            .into_iter()
+            .find(|(id, _, _, _, _)| *id == catalog_id)
+        else {
+            return;
+        };
+        if face.slots.iter().any(|slot| slot.id == id) {
+            self.card_slot = Some(id.to_string());
+            return;
+        }
+        let y = face
+            .slots
+            .iter()
+            .map(|slot| slot.y + slot.h)
+            .fold(0.06_f32, f32::max)
+            .min(0.85);
+        face.slots.push(CardSlot {
+            id: id.to_string(),
+            label: label.to_string(),
+            bind: bind.to_string(),
+            x: 0.08,
+            y,
+            w,
+            h,
+        });
+        self.card_slot = Some(id.to_string());
+        self.dirty = true;
+    }
+
+    pub fn remove_card_slot(&mut self) {
+        let kind = self.kit_kind.clone();
+        let slot_id = self.card_slot.clone();
+        let Some(slot_id) = slot_id else { return };
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else {
+            return;
+        };
+        face.slots.retain(|slot| slot.id != slot_id);
+        self.card_slot = None;
+        self.dirty = true;
+    }
+
+    pub fn reset_card_face(&mut self) {
+        let kind = self.kit_kind.clone();
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let face = default_card_face(&kind);
+        book.kit.faces.insert(face.id.clone(), face);
+        self.card_slot = None;
+        self.dirty = true;
+        self.show_flash("Card layout restored.");
     }
 
     pub fn select_kit_entry(&mut self, kind: &str, id: &str) {
@@ -5031,15 +5861,36 @@ impl Studio {
             }
             n += 1;
         };
-        let label = RulesKit::KINDS
-            .iter()
-            .find(|(k, _)| *k == kind.as_str())
-            .map(|(_, title)| title.trim_end_matches('s'))
-            .unwrap_or("Entry");
-        let row = serde_json::json!({
+        let label = book.kit.kind_label(&kind);
+        let editor = book.kit.kind_editor(&kind);
+        let fields = book.kit.kind_fields(&kind);
+        let mut row = serde_json::json!({
             "id": id,
             "name": format!("New {label}"),
         });
+        match editor.as_str() {
+            "enemies" => {
+                row["hp"] = 8.into();
+                row["ac"] = 12.into();
+                row["damage"] = "1d6".into();
+            }
+            "tokens" => {
+                row["type"] = "token".into();
+            }
+            "items" => {
+                row["kind"] = "tool".into();
+            }
+            _ => {
+                for field in &fields {
+                    if matches!(field.as_str(), "art" | "notes" | "name" | "id") {
+                        continue;
+                    }
+                    if row.get(field).is_none() {
+                        row[field] = "".into();
+                    }
+                }
+            }
+        }
         book.kit.table_mut(&kind).insert(id.clone(), row);
         self.dirty = true;
         self.select_kit_entry(&kind, &id);
@@ -5054,6 +5905,132 @@ impl Studio {
         if matches!(&self.selection, Selection::KitEntry { kind: k, id: i } if k == kind && i == id) {
             self.open_kit_kind(kind);
         }
+    }
+
+    pub fn duplicate_kit_entry(&mut self) {
+        let Selection::KitEntry { kind, id } = self.selection.clone() else {
+            return;
+        };
+        let Some(book_id) = self.book.clone() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(row) = book.kit.table(&kind).get(&id).cloned() else {
+            return;
+        };
+        let new_id = free_kit_table_id(book.kit.table(&kind), &format!("{id}-copy"));
+        let mut row = row;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("id".into(), new_id.clone().into());
+            if let Some(name) = obj.get("name").and_then(|v| v.as_str()) {
+                obj.insert("name".into(), format!("{name} copy").into());
+            }
+        }
+        book.kit.table_mut(&kind).insert(new_id.clone(), row);
+        self.dirty = true;
+        self.select_kit_entry(&kind, &new_id);
+        self.show_flash("Duplicated template.");
+    }
+
+    pub fn rename_kit_entry_id(&mut self) {
+        let Selection::KitEntry { kind, id } = self.selection.clone() else {
+            return;
+        };
+        let new_id = self
+            .drafts
+            .get("kit-entry-id")
+            .map(|edit| edit.text.trim().to_string())
+            .unwrap_or_default();
+        if new_id == id {
+            return;
+        }
+        if !valid_kit_entry_id(&new_id) {
+            self.show_flash("Id must be a short slug: a-z, 0-9, hyphens.");
+            return;
+        }
+        let Some(book_id) = self.book.clone() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        if book.kit.table(&kind).contains_key(&new_id) {
+            self.show_flash("That id is already in this library.");
+            return;
+        }
+        let Some(mut row) = book.kit.table_mut(&kind).remove(&id) else {
+            return;
+        };
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("id".into(), new_id.clone().into());
+        }
+        book.kit.table_mut(&kind).insert(new_id.clone(), row);
+        self.dirty = true;
+        self.selection = Selection::KitEntry {
+            kind,
+            id: new_id,
+        };
+        self.load_fields();
+        self.show_flash("Renamed template id.");
+    }
+
+    pub fn kit_filter_matches(&self, id: &str, label: &str) -> bool {
+        let needle = self.kit_filter.text.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return true;
+        }
+        id.to_ascii_lowercase().contains(&needle)
+            || label.to_ascii_lowercase().contains(&needle)
+    }
+
+    /// Add a custom kit library (Spells, Species, …) to the open ruleset.
+    pub fn add_kit_kind(&mut self, id: &str, label: &str) {
+        let Some(book_id) = self.book.clone() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let kid = slug(id);
+        if kid.is_empty() {
+            self.show_flash("Give the library a short id.");
+            return;
+        }
+        if book.kit.has_kind(&kid) {
+            self.open_kit_kind(&kid);
+            return;
+        }
+        let mut specs = book.kit.kind_specs();
+        let title = if label.trim().is_empty() {
+            kid.replace('-', " ")
+        } else {
+            label.trim().to_string()
+        };
+        specs.push(KitKindSpec {
+            id: kid.clone(),
+            label: title,
+            editor: "generic".into(),
+            fields: vec![
+                "summary".into(),
+                "text".into(),
+                "tags".into(),
+                "notes".into(),
+                "art".into(),
+            ],
+            builtin: false,
+        });
+        book.kit.kinds = specs;
+        book.kit.tables.entry(kid.clone()).or_default();
+        self.dirty = true;
+        self.open_kit_kind(&kid);
+        self.show_flash("Library added. Save the ruleset.");
+    }
+
+    pub fn remove_kit_kind(&mut self, kind: &str) {
+        let Some(book_id) = self.book.clone() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        if RulesKit::KINDS.iter().any(|(id, _)| *id == kind) {
+            self.show_flash("Built-in libraries stay on the kit.");
+            return;
+        }
+        let mut specs = book.kit.kind_specs();
+        specs.retain(|spec| spec.id != kind);
+        book.kit.kinds = specs;
+        book.kit.tables.remove(kind);
+        book.kit.faces.retain(|_, face| face.kind != kind);
+        self.dirty = true;
+        self.open_kit_kind("items");
+        self.show_flash("Library removed.");
     }
 
     /// Append an interactive step on the open puzzle template.
@@ -5140,6 +6117,503 @@ impl Studio {
                 self.drafts
                     .insert(format!("pe.{index}.{field}"), TextEdit::new(value));
             }
+        }
+    }
+
+    /// Append a Dicebound-style card ability (cost / check / effects).
+    pub fn add_kit_ability(&mut self) {
+        let mut abilities = self.kit_abilities();
+        let n = abilities.len() + 1;
+        abilities.push(serde_json::json!({
+            "name": format!("ability_{n}"),
+            "cost": {"Brawn": 1},
+            "effect": {"damage": "1d4"},
+        }));
+        self.write_kit_abilities(abilities);
+        self.seed_kit_ability_drafts();
+        self.show_flash("Ability added.");
+    }
+
+    pub fn remove_kit_ability(&mut self, index: usize) {
+        let mut abilities = self.kit_abilities();
+        if index >= abilities.len() {
+            return;
+        }
+        abilities.remove(index);
+        self.write_kit_abilities(abilities);
+        self.seed_kit_ability_drafts();
+        self.show_flash("Ability removed.");
+    }
+
+    pub fn set_kit_ability_field(&mut self, index: usize, field: &str, value: &str) {
+        let mut abilities = self.kit_abilities();
+        let Some(entry) = abilities.get_mut(index).and_then(|row| row.as_object_mut()) else {
+            return;
+        };
+        let trimmed = value.trim();
+        match field {
+            "name" => {
+                entry.insert("name".into(), trimmed.into());
+            }
+            "cost" => {
+                let cost = parse_tag_map(trimmed);
+                if cost.is_empty() {
+                    entry.remove("cost");
+                } else {
+                    entry.insert("cost".into(), serde_json::Value::Object(cost));
+                }
+            }
+            "check_ability" | "check_dc" | "check_partial" | "check_tag" => {
+                let mut check = entry
+                    .get("check")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                let key = field.trim_start_matches("check_");
+                if trimmed.is_empty() {
+                    check.remove(key);
+                } else if key == "dc" || key == "partial" {
+                    if let Ok(n) = trimmed.parse::<i64>() {
+                        check.insert(key.into(), n.into());
+                    }
+                } else {
+                    check.insert(key.into(), trimmed.into());
+                }
+                let empty = check
+                    .get("ability")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .is_empty()
+                    && check.get("dc").is_none();
+                if empty {
+                    entry.remove("check");
+                } else {
+                    entry.insert("check".into(), serde_json::Value::Object(check));
+                }
+            }
+            "damage" | "status" | "status_rounds" | "sanity" | "heal" | "journal" => {
+                patch_effect_field(entry, "effect", field, trimmed);
+            }
+            "partial_damage" | "partial_status" | "partial_journal" => {
+                let key = field.trim_start_matches("partial_");
+                patch_effect_field(entry, "partial_effect", key, trimmed);
+            }
+            "fail_damage" | "fail_status" | "fail_journal" | "fail_sanity" => {
+                let key = field.trim_start_matches("fail_");
+                patch_effect_field(entry, "fail_effect", key, trimmed);
+            }
+            "grant" | "learn" => {
+                patch_effect_list_field(entry, "effect", field, trimmed);
+            }
+            "extra_effect" => {
+                if trimmed.is_empty() {
+                    // leave structured keys; clear only freeform extras later
+                } else if let Ok(serde_json::Value::Object(extra)) =
+                    serde_json::from_str::<serde_json::Value>(trimmed)
+                {
+                    let mut effect = entry
+                        .get("effect")
+                        .and_then(|v| v.as_object())
+                        .cloned()
+                        .unwrap_or_default();
+                    for (key, value) in extra {
+                        if KIT_EFFECT_SCALAR_KEYS.contains(&key.as_str())
+                            || KIT_EFFECT_EXTRA_KEYS.contains(&key.as_str())
+                        {
+                            continue;
+                        }
+                        effect.insert(key, value);
+                    }
+                    entry.insert("effect".into(), serde_json::Value::Object(effect));
+                }
+            }
+            _ => return,
+        }
+        self.write_kit_abilities(abilities);
+    }
+
+    fn kit_abilities(&self) -> Vec<serde_json::Value> {
+        let raw = self
+            .drafts
+            .get("abilities")
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("[]");
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn write_kit_abilities(&mut self, abilities: Vec<serde_json::Value>) {
+        let text = serde_json::to_string_pretty(&serde_json::Value::Array(abilities))
+            .unwrap_or_else(|_| "[]".into());
+        self.drafts
+            .insert("abilities".into(), TextEdit::new(&text));
+        self.commit_selection();
+    }
+
+    fn seed_kit_ability_drafts(&mut self) {
+        self.drafts.retain(|key, _| !key.starts_with("ab."));
+        for (index, row) in self.kit_abilities().into_iter().enumerate() {
+            let obj = row.as_object();
+            let name = obj
+                .and_then(|m| m.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            self.drafts
+                .insert(format!("ab.{index}.name"), TextEdit::new(name));
+            let cost = obj
+                .and_then(|m| m.get("cost"))
+                .map(format_tag_map)
+                .unwrap_or_default();
+            self.drafts
+                .insert(format!("ab.{index}.cost"), TextEdit::new(&cost));
+            let check = obj.and_then(|m| m.get("check")).and_then(|v| v.as_object());
+            self.drafts.insert(
+                format!("ab.{index}.check_ability"),
+                TextEdit::new(
+                    check
+                        .and_then(|m| m.get("ability"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                ),
+            );
+            self.drafts.insert(
+                format!("ab.{index}.check_dc"),
+                TextEdit::new(
+                    check
+                        .and_then(|m| m.get("dc"))
+                        .map(|v| v.to_string())
+                        .unwrap_or_default(),
+                ),
+            );
+            self.drafts.insert(
+                format!("ab.{index}.check_partial"),
+                TextEdit::new(
+                    check
+                        .and_then(|m| m.get("partial"))
+                        .map(|v| v.to_string())
+                        .unwrap_or_default(),
+                ),
+            );
+            self.drafts.insert(
+                format!("ab.{index}.check_tag"),
+                TextEdit::new(
+                    check
+                        .and_then(|m| m.get("tag"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                ),
+            );
+            let effect = obj.and_then(|m| m.get("effect")).and_then(|v| v.as_object());
+            for field in KIT_EFFECT_SCALAR_KEYS {
+                let value = effect
+                    .and_then(|m| m.get(*field))
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_default();
+                self.drafts
+                    .insert(format!("ab.{index}.{field}"), TextEdit::new(&value));
+            }
+            for field in KIT_EFFECT_EXTRA_KEYS {
+                let value = effect
+                    .and_then(|m| m.get(*field))
+                    .map(format_id_list)
+                    .unwrap_or_default();
+                self.drafts
+                    .insert(format!("ab.{index}.{field}"), TextEdit::new(&value));
+            }
+            let mut extras = serde_json::Map::new();
+            if let Some(effect) = effect {
+                for (key, value) in effect {
+                    if KIT_EFFECT_SCALAR_KEYS.contains(&key.as_str())
+                        || KIT_EFFECT_EXTRA_KEYS.contains(&key.as_str())
+                    {
+                        continue;
+                    }
+                    extras.insert(key.clone(), value.clone());
+                }
+            }
+            let extra_text = if extras.is_empty() {
+                String::new()
+            } else {
+                serde_json::to_string_pretty(&serde_json::Value::Object(extras))
+                    .unwrap_or_default()
+            };
+            self.drafts
+                .insert(format!("ab.{index}.extra_effect"), TextEdit::new(&extra_text));
+            let partial = obj
+                .and_then(|m| m.get("partial_effect"))
+                .and_then(|v| v.as_object());
+            for field in ["damage", "status", "journal"] {
+                let value = partial
+                    .and_then(|m| m.get(field))
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_default();
+                self.drafts.insert(
+                    format!("ab.{index}.partial_{field}"),
+                    TextEdit::new(&value),
+                );
+            }
+            let fail = obj
+                .and_then(|m| m.get("fail_effect"))
+                .and_then(|v| v.as_object());
+            for field in ["damage", "status", "journal", "sanity"] {
+                let value = fail
+                    .and_then(|m| m.get(field))
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_default();
+                self.drafts.insert(
+                    format!("ab.{index}.fail_{field}"),
+                    TextEdit::new(&value),
+                );
+            }
+        }
+    }
+
+    pub fn set_kit_tag_map_field(&mut self, field: &str, value: &str) {
+        if !matches!(field, "resist" | "vuln") {
+            return;
+        }
+        let map = parse_tag_map(value.trim());
+        let text = if map.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(&serde_json::Value::Object(map))
+                .unwrap_or_default()
+        };
+        self.drafts.insert(field.into(), TextEdit::new(&text));
+        self.commit_selection();
+    }
+
+    pub fn add_kit_attack_row(&mut self) {
+        let mut rows = self.kit_attack_table();
+        rows.push(serde_json::json!({
+            "band": "2-12",
+            "name": "Strike",
+            "damage": "1d6",
+            "line": "",
+        }));
+        self.write_kit_attack_table(rows);
+        self.seed_kit_enemy_drafts();
+        self.show_flash("Attack band added.");
+    }
+
+    pub fn remove_kit_attack_row(&mut self, index: usize) {
+        let mut rows = self.kit_attack_table();
+        if index >= rows.len() {
+            return;
+        }
+        rows.remove(index);
+        self.write_kit_attack_table(rows);
+        self.seed_kit_enemy_drafts();
+    }
+
+    pub fn set_kit_attack_field(&mut self, index: usize, field: &str, value: &str) {
+        let mut rows = self.kit_attack_table();
+        let Some(entry) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else {
+            return;
+        };
+        let trimmed = value.trim();
+        match field {
+            "band" | "name" | "damage" | "line" => {
+                entry.insert(field.into(), trimmed.into());
+            }
+            "sanity" => {
+                if trimmed.is_empty() {
+                    entry.remove("sanity");
+                } else if let Ok(n) = trimmed.parse::<i64>() {
+                    entry.insert("sanity".into(), n.into());
+                }
+            }
+            _ => return,
+        }
+        self.write_kit_attack_table(rows);
+    }
+
+    fn kit_attack_table(&self) -> Vec<serde_json::Value> {
+        let raw = self
+            .drafts
+            .get("attack_table")
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("[]");
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn write_kit_attack_table(&mut self, rows: Vec<serde_json::Value>) {
+        let text = if rows.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(&serde_json::Value::Array(rows))
+                .unwrap_or_else(|_| "[]".into())
+        };
+        self.drafts
+            .insert("attack_table".into(), TextEdit::new(&text));
+        self.commit_selection();
+    }
+
+    pub fn add_kit_weak_point(&mut self) {
+        let mut rows = self.kit_weak_points();
+        let n = rows.len() + 1;
+        rows.push(serde_json::json!({
+            "id": format!("mark-{n}"),
+            "name": format!("weak point {n}"),
+            "hint": "",
+            "ac_mod": -2,
+            "vuln": {},
+        }));
+        self.write_kit_weak_points(rows);
+        self.seed_kit_enemy_drafts();
+        self.show_flash("Weak point added.");
+    }
+
+    pub fn remove_kit_weak_point(&mut self, index: usize) {
+        let mut rows = self.kit_weak_points();
+        if index >= rows.len() {
+            return;
+        }
+        rows.remove(index);
+        self.write_kit_weak_points(rows);
+        self.seed_kit_enemy_drafts();
+    }
+
+    pub fn set_kit_weak_point_field(&mut self, index: usize, field: &str, value: &str) {
+        let mut rows = self.kit_weak_points();
+        let Some(entry) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else {
+            return;
+        };
+        let trimmed = value.trim();
+        match field {
+            "id" | "name" | "hint" => {
+                entry.insert(field.into(), trimmed.into());
+            }
+            "ac_mod" => {
+                if let Ok(n) = trimmed.parse::<i64>() {
+                    entry.insert("ac_mod".into(), n.into());
+                } else if trimmed.is_empty() {
+                    entry.insert("ac_mod".into(), 0.into());
+                }
+            }
+            "vuln" => {
+                let map = parse_tag_map(trimmed);
+                if map.is_empty() {
+                    entry.remove("vuln");
+                } else {
+                    entry.insert("vuln".into(), serde_json::Value::Object(map));
+                }
+            }
+            "on_hit_status" => {
+                if trimmed.is_empty() {
+                    entry.remove("on_hit");
+                } else {
+                    entry.insert(
+                        "on_hit".into(),
+                        serde_json::json!({ "status": trimmed }),
+                    );
+                }
+            }
+            _ => return,
+        }
+        self.write_kit_weak_points(rows);
+    }
+
+    fn kit_weak_points(&self) -> Vec<serde_json::Value> {
+        let raw = self
+            .drafts
+            .get("weak_points")
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("[]");
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn write_kit_weak_points(&mut self, rows: Vec<serde_json::Value>) {
+        let text = if rows.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(&serde_json::Value::Array(rows))
+                .unwrap_or_else(|_| "[]".into())
+        };
+        self.drafts
+            .insert("weak_points".into(), TextEdit::new(&text));
+        self.commit_selection();
+    }
+
+    fn seed_kit_enemy_drafts(&mut self) {
+        self.drafts
+            .retain(|key, _| !key.starts_with("at.") && !key.starts_with("wp."));
+        for field in ["resist", "vuln"] {
+            let text = self
+                .drafts
+                .get(field)
+                .map(|edit| edit.text.clone())
+                .unwrap_or_default();
+            let pretty = match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(serde_json::Value::Object(map)) => format_tag_map(&serde_json::Value::Object(map)),
+                _ => text,
+            };
+            self.drafts
+                .insert(format!("er.{field}"), TextEdit::new(&pretty));
+        }
+        for (index, row) in self.kit_attack_table().into_iter().enumerate() {
+            let obj = row.as_object();
+            for field in ["band", "name", "damage", "line"] {
+                let value = obj
+                    .and_then(|m| m.get(field))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                self.drafts
+                    .insert(format!("at.{index}.{field}"), TextEdit::new(value));
+            }
+            let sanity = obj
+                .and_then(|m| m.get("sanity"))
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            self.drafts
+                .insert(format!("at.{index}.sanity"), TextEdit::new(&sanity));
+        }
+        for (index, row) in self.kit_weak_points().into_iter().enumerate() {
+            let obj = row.as_object();
+            for field in ["id", "name", "hint"] {
+                let value = obj
+                    .and_then(|m| m.get(field))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                self.drafts
+                    .insert(format!("wp.{index}.{field}"), TextEdit::new(value));
+            }
+            let ac = obj
+                .and_then(|m| m.get("ac_mod"))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "0".into());
+            self.drafts
+                .insert(format!("wp.{index}.ac_mod"), TextEdit::new(&ac));
+            let vuln = obj
+                .and_then(|m| m.get("vuln"))
+                .map(format_tag_map)
+                .unwrap_or_default();
+            self.drafts
+                .insert(format!("wp.{index}.vuln"), TextEdit::new(&vuln));
+            let status = obj
+                .and_then(|m| m.get("on_hit"))
+                .and_then(|v| v.get("status"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            self.drafts
+                .insert(format!("wp.{index}.on_hit_status"), TextEdit::new(status));
         }
     }
 
@@ -5875,9 +7349,77 @@ impl Studio {
         for (key, value) in pairs {
             self.drafts.insert(key, TextEdit::new(value));
         }
-        if matches!(&self.selection, Selection::KitEntry { kind, .. } if kind == "puzzles") {
-            self.seed_kit_puzzle_element_drafts();
+        if let Selection::KitEntry { kind, .. } = &self.selection {
+            let editor = self
+                .open_book_doc()
+                .map(|book| book.kit.kind_editor(kind))
+                .unwrap_or_else(|| kind.clone());
+            match editor.as_str() {
+                "puzzles" => self.seed_kit_puzzle_element_drafts(),
+                "items" => self.seed_kit_ability_drafts(),
+                "enemies" => self.seed_kit_enemy_drafts(),
+                _ => {}
+            }
         }
+        if self.kit {
+            self.seed_kit_kind_spec_drafts();
+        }
+    }
+
+    fn seed_kit_kind_spec_drafts(&mut self) {
+        let kind = self.kit_kind.clone();
+        let Some(book) = self.open_book_doc() else {
+            return;
+        };
+        let custom = book
+            .kit
+            .kind_specs()
+            .into_iter()
+            .find(|spec| spec.id == kind && !spec.builtin);
+        let Some(spec) = custom else {
+            self.drafts.remove("_kind.label");
+            self.drafts.remove("_kind.fields");
+            return;
+        };
+        let fields = spec.fields.join(", ");
+        self.drafts
+            .insert("_kind.label".into(), TextEdit::new(&spec.label));
+        self.drafts
+            .insert("_kind.fields".into(), TextEdit::new(&fields));
+    }
+
+    pub fn commit_kit_kind_spec(&mut self) {
+        let kind = self.kit_kind.clone();
+        let label = self
+            .drafts
+            .get("_kind.label")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let fields_raw = self
+            .drafts
+            .get("_kind.fields")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let fields = parse_kind_fields_list(&fields_raw);
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
+        let mut specs = book.kit.kind_specs();
+        let Some(spec) = specs.iter_mut().find(|spec| spec.id == kind && !spec.builtin) else {
+            return;
+        };
+        let title = if label.trim().is_empty() {
+            kind.replace('-', " ")
+        } else {
+            label.trim().to_string()
+        };
+        spec.label = title;
+        spec.fields = fields;
+        book.kit.kinds = specs;
+        self.dirty = true;
     }
 
     pub fn draft_mut(&mut self, key: &str) -> &mut TextEdit {
@@ -6850,6 +8392,10 @@ impl Studio {
         self.community_open = !self.community_open;
     }
 
+    pub fn toggle_shop(&mut self) {
+        self.shop_open = !self.shop_open;
+    }
+
     pub fn toggle_stuff(&mut self) {
         self.stuff_open = !self.stuff_open;
     }
@@ -7081,34 +8627,92 @@ impl Studio {
                 }
             }
             Selection::KitEntry { kind, id } => {
-                let defaults: &[&str] = match kind.as_str() {
-                    "items" => &["name", "notes", "art", "kind", "effect", "abilities", "text"],
-                    "npcs" => &[
+                let editor = self
+                    .open_book_doc()
+                    .map(|book| book.kit.kind_editor(kind))
+                    .unwrap_or_else(|| kind.clone());
+                let custom_fields = self
+                    .open_book_doc()
+                    .map(|book| book.kit.kind_fields(kind))
+                    .unwrap_or_default();
+                let defaults: Vec<String> = match editor.as_str() {
+                    "items" => ["name", "notes", "art", "kind", "light", "effect", "abilities", "text"]
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect(),
+                    "npcs" => [
                         "name",
                         "notes",
                         "art",
                         "personality",
                         "motivations",
                         "knowledge",
-                    ],
-                    "enemies" => &["name", "notes", "art", "hp", "ac", "to_hit", "damage"],
-                    "puzzles" => &[
+                        "relationships",
+                        "reacts_to",
+                    ]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                    "enemies" => [
+                        "name",
+                        "notes",
+                        "art",
+                        "hp",
+                        "ac",
+                        "to_hit",
+                        "damage",
+                        "tier",
+                        "body_shot",
+                        "journal",
+                        "resist",
+                        "vuln",
+                        "attack_table",
+                        "weak_points",
+                    ]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                    "puzzles" => [
                         "name",
                         "notes",
                         "art",
                         "opens_with",
-                        "force",
-                        "force_ability",
-                        "force_dc",
+                        "opens_with_feature",
+                        "requires_fact",
                         "hint",
+                        "force",
+                        "force_label",
+                        "force_ability",
+                        "force_tag",
+                        "force_dc",
+                        "force_partial",
+                        "force_success",
+                        "force_fail",
+                        "force_partial_damage",
+                        "force_fail_damage",
                         "elements",
-                    ],
-                    "tokens" => &["name", "notes", "art", "type", "effect", "plays"],
-                    _ => &["name", "notes", "art"],
+                    ]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                    "tokens" => ["name", "notes", "art", "type", "effect", "plays"]
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect(),
+                    _ => {
+                        let mut keys = vec!["name".into(), "notes".into(), "art".into()];
+                        for field in custom_fields {
+                            if !keys.iter().any(|k| k == &field) {
+                                keys.push(field);
+                            }
+                        }
+                        keys
+                    }
                 };
                 for key in defaults {
-                    pairs.push(((*key).into(), String::new()));
+                    pairs.push((key, String::new()));
                 }
+                pairs.push(("kit-entry-id".into(), id.clone()));
                 if let Some(row) = self.open_book_doc().and_then(|book| book.kit.table(kind).get(id)) {
                     if let Some(obj) = row.as_object() {
                         for (key, value) in obj {
@@ -7119,9 +8723,24 @@ impl Studio {
                                 serde_json::Value::String(s) => s.clone(),
                                 serde_json::Value::Bool(b) => b.to_string(),
                                 serde_json::Value::Number(n) => n.to_string(),
-                                other if key == "elements" || key == "plays" => {
+                                other if key == "elements"
+                                    || key == "plays"
+                                    || key == "abilities"
+                                    || key == "attack_table"
+                                    || key == "weak_points"
+                                    || key == "resist"
+                                    || key == "vuln"
+                                    || key == "effect" =>
+                                {
                                     serde_json::to_string_pretty(other)
                                         .unwrap_or_else(|_| other.to_string())
+                                }
+                                _ if matches!(
+                                    key.as_str(),
+                                    "knowledge" | "relationships" | "reacts_to"
+                                ) =>
+                                {
+                                    kit_field_to_text(row, key)
                                 }
                                 other => other.to_string(),
                             };
@@ -7429,12 +9048,27 @@ impl Studio {
                 };
                 obj.insert("id".into(), id.clone().into());
                 for (key, value) in &drafts {
-                    if key == "id" || key.starts_with('_') || key.starts_with("pe.") {
+                    if key == "id"
+                        || key == "kit-entry-id"
+                        || key.starts_with('_')
+                        || key.starts_with("pe.")
+                        || key.starts_with("ab.")
+                        || key.starts_with("at.")
+                        || key.starts_with("wp.")
+                        || key.starts_with("er.")
+                    {
                         continue;
                     }
                     let trimmed = value.trim();
                     if trimmed.is_empty() {
                         obj.remove(key);
+                        continue;
+                    }
+                    if matches!(
+                        key.as_str(),
+                        "knowledge" | "relationships" | "reacts_to"
+                    ) {
+                        obj.insert(key.clone(), text_to_kit_value(value));
                         continue;
                     }
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
@@ -7451,9 +9085,9 @@ impl Studio {
                     obj.insert("name".into(), name.into());
                 }
             }
-            Selection::None | Selection::Entry { .. } | Selection::ScreenBlock { .. } => {
-                self.dirty = false;
-            }
+            // Entry / screen-block edits write through their own handlers; do not
+            // clear dirty just because commit_selection was invoked with them selected.
+            Selection::None | Selection::Entry { .. } | Selection::ScreenBlock { .. } => {}
         }
     }
 
@@ -7523,9 +9157,9 @@ impl Studio {
                     template_id: template_id.into(),
                     personality: str_field(&template, "personality"),
                     motivations: str_field(&template, "motivations"),
-                    knowledge: list_field(&template, "knowledge"),
-                    relationships: list_field(&template, "relationships"),
-                    reacts_to: list_field(&template, "reacts_to"),
+                    knowledge: kit_field_to_text(&template, "knowledge"),
+                    relationships: kit_field_to_text(&template, "relationships"),
+                    reacts_to: kit_field_to_text(&template, "reacts_to"),
                     ..Person::default()
                 });
                 self.section = Section::People;
@@ -7546,7 +9180,7 @@ impl Studio {
                         kind_name
                     },
                     effect: str_field(&template, "effect"),
-                    abilities: list_field(&template, "abilities"),
+                    abilities: kit_field_to_text(&template, "abilities"),
                     text: str_field(&template, "text"),
                     ..Item::default()
                 });
@@ -7582,10 +9216,7 @@ impl Studio {
                     template_id: template_id.into(),
                     kind: "card".into(),
                     effect: str_field(&template, "effect"),
-                    abilities: template
-                        .get("plays")
-                        .map(|v| v.to_string())
-                        .unwrap_or_default(),
+                    abilities: kit_field_to_text(&template, "plays"),
                     ..Item::default()
                 });
                 self.section = Section::Items;
@@ -7637,9 +9268,9 @@ impl Studio {
                         "name": person.name,
                         "personality": person.personality,
                         "motivations": person.motivations,
-                        "knowledge": split_lines(&person.knowledge),
-                        "relationships": split_lines(&person.relationships),
-                        "reacts_to": split_lines(&person.reacts_to),
+                        "knowledge": text_to_kit_value(&person.knowledge),
+                        "relationships": text_to_kit_value(&person.relationships),
+                        "reacts_to": text_to_kit_value(&person.reacts_to),
                     }),
                 )
             }
@@ -7658,18 +9289,36 @@ impl Studio {
                 };
                 let tid = if tid.is_empty() { item.id.clone() } else { tid };
                 let kind = if item.kind == "card" { "tokens" } else { "items" };
-                (
-                    kind,
+                let preserved_light = self
+                    .scenario_kit()
+                    .and_then(|kit| kit.table(kind).get(&tid))
+                    .and_then(|row| row.get("light").cloned())
+                    .filter(|value| !value.is_null());
+                let entry = if kind == "tokens" {
                     serde_json::json!({
                         "id": tid,
                         "name": item.name,
-                        "kind": item.kind,
                         "effect": item.effect,
-                        "abilities": split_lines(&item.abilities),
+                        "plays": text_to_kit_value(&item.abilities),
                         "text": item.text,
                         "notes": item.note,
-                    }),
-                )
+                    })
+                } else {
+                    let mut map = serde_json::Map::from_iter([
+                        ("id".into(), tid.clone().into()),
+                        ("name".into(), item.name.clone().into()),
+                        ("kind".into(), item.kind.clone().into()),
+                        ("effect".into(), item.effect.clone().into()),
+                        ("abilities".into(), text_to_kit_value(&item.abilities)),
+                        ("text".into(), item.text.clone().into()),
+                        ("notes".into(), item.note.clone().into()),
+                    ]);
+                    if let Some(light) = preserved_light {
+                        map.insert("light".into(), light);
+                    }
+                    serde_json::Value::Object(map)
+                };
+                (kind, entry)
             }
             Selection::Threat(id) => {
                 let Some(threat) = self
@@ -7755,24 +9404,47 @@ fn str_field(row: &serde_json::Value, key: &str) -> String {
         .to_string()
 }
 
-fn list_field(row: &serde_json::Value, key: &str) -> String {
-    match row.get(key) {
-        Some(serde_json::Value::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Some(serde_json::Value::String(s)) => s.clone(),
-        _ => String::new(),
-    }
-}
-
 fn split_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// Scenario text (newline list or JSON) → value stored on a kit row.
+fn text_to_kit_value(text: &str) -> serde_json::Value {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return serde_json::Value::Array(vec![]);
+    }
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        return parsed;
+    }
+    serde_json::Value::Array(
+        split_lines(text)
+            .into_iter()
+            .map(serde_json::Value::String)
+            .collect(),
+    )
+}
+
+/// Kit row field → text shown in the scenario editor.
+fn kit_field_to_text(row: &serde_json::Value, key: &str) -> String {
+    match row.get(key) {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Array(items)) if items.iter().all(|v| v.is_string()) => items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(serde_json::Value::Array(items)) => {
+            serde_json::to_string_pretty(&serde_json::Value::Array(items.clone()))
+                .unwrap_or_default()
+        }
+        Some(value) => serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string()),
+    }
 }
 
 fn bool_text(value: bool) -> String {
@@ -8480,6 +10152,47 @@ mod tests {
     }
 
     #[test]
+    fn hands_toggle_zeros_hand_slots_so_reload_stays_off() {
+        let mut studio = Studio::sample();
+        let dicebound = studio
+            .books
+            .iter_mut()
+            .find(|book| book.id == "dicebound")
+            .expect("dicebound");
+        dicebound.flags.insert("hands".into(), true);
+        dicebound.mechanics.insert("hand_slots".into(), 2.into());
+        let id = "dicebound".to_string();
+        studio.open_rules_book(&id);
+        studio.toggle_rules_flag("hands");
+        let book = studio.open_book_doc().expect("open");
+        assert_eq!(book.flags.get("hands"), Some(&false));
+        assert_eq!(book.mechanics.get("hand_slots").and_then(|v| v.as_i64()), Some(0));
+        studio.toggle_rules_flag("hands");
+        let book = studio.open_book_doc().expect("open");
+        assert_eq!(book.flags.get("hands"), Some(&true));
+        assert_eq!(book.mechanics.get("hand_slots").and_then(|v| v.as_i64()), Some(2));
+    }
+
+    #[test]
+    fn bound_editor_opens_engine_not_table_designer() {
+        let mut studio = Studio::sample();
+        let id = studio.books[0].id.clone();
+        studio.open_rules_book(&id);
+        studio.show_screens();
+        assert!(studio.screens);
+        studio.open_bound_editor("Engine");
+        assert!(studio.engine);
+        assert!(!studio.screens);
+        studio.open_bound_editor("Dice");
+        assert!(studio.screens);
+        assert!(!studio.engine);
+        assert_eq!(
+            studio.drafts.get("@screens.settings_tab").map(|e| e.text.as_str()),
+            Some("Dice")
+        );
+    }
+
+    #[test]
     fn board_reorders_rows_and_keeps_the_starting_place() {
         let mut studio = Studio::sample();
         studio.open_board();
@@ -8757,6 +10470,215 @@ mod tests {
             kit.items.get("torch").and_then(|row| row.get("name")).and_then(|v| v.as_str()),
             Some("Torch")
         );
+    }
+
+    #[test]
+    fn kit_structured_abilities_promote_and_stamp_round_trip() {
+        let mut studio = Studio::sample();
+        studio.scenario = Some(studio.scenarios[0].id.clone());
+        let ability = serde_json::json!({
+            "name": "quick_slash",
+            "cost": {"Finesse": 1},
+            "effect": {"damage": "1d4", "status": "Bleeding", "status_rounds": 2},
+        });
+        let abilities_text =
+            serde_json::to_string_pretty(&serde_json::json!([ability])).unwrap();
+        let id: String = "field-knife".into();
+        {
+            let scene = studio.open_scenario_mut().unwrap();
+            scene.items.push(Item {
+                id: id.clone(),
+                name: "Fisher's Knife".into(),
+                kind: "weapon".into(),
+                abilities: abilities_text,
+                ..Default::default()
+            });
+        }
+        studio.selection = Selection::Item(id);
+        studio.promote_selection_to_kit();
+        let template_id = studio
+            .open_scenario()
+            .unwrap()
+            .items
+            .iter()
+            .find(|item| item.id == "field-knife")
+            .unwrap()
+            .template_id
+            .clone();
+        let kit_row = studio
+            .scenario_kit()
+            .unwrap()
+            .items
+            .get(&template_id)
+            .expect("promoted kit row");
+        let kit_abilities = kit_row.get("abilities").expect("abilities array");
+        assert_eq!(
+            kit_abilities.as_array().unwrap()[0]
+                .get("name")
+                .and_then(|v| v.as_str()),
+            Some("quick_slash")
+        );
+        assert_eq!(
+            kit_abilities.as_array().unwrap()[0]
+                .get("cost")
+                .and_then(|v| v.get("Finesse"))
+                .and_then(|v| v.as_i64()),
+            Some(1)
+        );
+
+        studio.stamp_from_kit("items", &template_id);
+        let stamped = studio.open_scenario().unwrap().items.last().unwrap();
+        let round_trip: Vec<serde_json::Value> =
+            serde_json::from_str(&stamped.abilities).expect("abilities json");
+        assert_eq!(round_trip[0]["name"], "quick_slash");
+        assert_eq!(round_trip[0]["effect"]["damage"], "1d4");
+    }
+
+    #[test]
+    fn kit_entry_duplicate_and_rename_id() {
+        let mut studio = Studio::sample();
+        let mut book = card_struggle();
+        book.kit
+            .items
+            .insert("torch".into(), serde_json::json!({"id": "torch", "name": "Torch"}));
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        studio.show_kit();
+        studio.select_kit_entry("items", "torch");
+        studio.duplicate_kit_entry();
+        let kit = &studio.open_book_doc().unwrap().kit;
+        assert!(kit.items.contains_key("torch-copy"));
+        studio.select_kit_entry("items", "torch-copy");
+        studio.drafts.insert("kit-entry-id".into(), TextEdit::new("lantern"));
+        studio.rename_kit_entry_id();
+        assert!(studio.open_book_doc().unwrap().kit.items.contains_key("lantern"));
+        assert!(!studio.open_book_doc().unwrap().kit.items.contains_key("torch-copy"));
+    }
+
+    #[test]
+    fn kit_npc_relationships_json_round_trip() {
+        let mut studio = Studio::sample();
+        studio.scenario = Some(studio.scenarios[0].id.clone());
+        let relationships = serde_json::to_string_pretty(&serde_json::json!([
+            {"id": "keeper", "stance": "wary"},
+            {"id": "party", "stance": "curious"},
+        ]))
+        .unwrap();
+        let id: String = "mira".into();
+        {
+            let scene = studio.open_scenario_mut().unwrap();
+            scene.people.push(Person {
+                id: id.clone(),
+                name: "Mira".into(),
+                relationships,
+                ..Default::default()
+            });
+        }
+        studio.selection = Selection::Person(id);
+        studio.promote_selection_to_kit();
+        let template_id = studio
+            .open_scenario()
+            .unwrap()
+            .people
+            .iter()
+            .find(|person| person.id == "mira")
+            .unwrap()
+            .template_id
+            .clone();
+        let row = studio
+            .scenario_kit()
+            .unwrap()
+            .npcs
+            .get(&template_id)
+            .expect("npc kit row");
+        assert!(row.get("relationships").unwrap().is_array());
+
+        studio.stamp_from_kit("npcs", &template_id);
+        let stamped = studio.open_scenario().unwrap().people.last().unwrap();
+        let parsed: Vec<serde_json::Value> =
+            serde_json::from_str(&stamped.relationships).expect("relationships json");
+        assert_eq!(parsed[0]["stance"], "wary");
+    }
+
+    #[test]
+    fn kit_custom_kind_fields_and_ability_effect_helpers() {
+        let mut studio = Studio::sample();
+        let Some(book) = studio.books.iter_mut().find(|book| book.id == "dicebound") else {
+            return;
+        };
+        book.kit.kinds = book.kit.kind_specs();
+        book.kit.kinds.push(KitKindSpec {
+            id: "spells".into(),
+            label: "Spells".into(),
+            editor: "generic".into(),
+            fields: vec![
+                "level".into(),
+                "school".into(),
+                "summary".into(),
+                "notes".into(),
+                "art".into(),
+            ],
+            builtin: false,
+        });
+        book.kit.tables.insert(
+            "spells".into(),
+            BTreeMap::from([(
+                "fire-bolt".into(),
+                serde_json::json!({
+                    "id": "fire-bolt",
+                    "name": "Fire Bolt",
+                    "level": "cantrip",
+                    "school": "evocation",
+                    "summary": "1d10 fire",
+                }),
+            )]),
+        );
+        book.kit.items.insert(
+            "knife".into(),
+            serde_json::json!({
+                "id": "knife",
+                "name": "Knife",
+                "kind": "weapon",
+                "abilities": [{
+                    "name": "slash",
+                    "cost": {"Finesse": 1},
+                    "effect": {"damage": "1d4"},
+                }],
+            }),
+        );
+        studio.open_rules_book("dicebound");
+        studio.show_kit();
+        assert!(studio.open_book_doc().unwrap().kit.has_kind("spells"));
+        assert_eq!(
+            studio.open_book_doc().unwrap().kit.kind_fields("spells"),
+            vec!["level", "school", "summary", "notes", "art"]
+        );
+        studio.open_kit_kind("spells");
+        assert_eq!(studio.kit_kind, "spells");
+        studio.select_kit_entry("spells", "fire-bolt");
+        studio.load_fields();
+        assert_eq!(
+            studio.drafts.get("level").map(|e| e.text.as_str()),
+            Some("cantrip")
+        );
+
+        studio.open_kit_kind("items");
+        studio.select_kit_entry("items", "knife");
+        studio.load_fields();
+        studio.set_kit_ability_field(0, "grant", "coins, dock-lantern");
+        studio.set_kit_ability_field(0, "learn", "sigil-true");
+        studio.set_kit_ability_field(0, "partial_journal", "A nick.");
+        let ability = studio.kit_abilities()[0].clone();
+        assert_eq!(
+            ability["effect"]["grant"],
+            serde_json::json!(["coins", "dock-lantern"])
+        );
+        assert_eq!(ability["effect"]["learn"], serde_json::json!(["sigil-true"]));
+        assert_eq!(ability["partial_effect"]["journal"], "A nick.");
+
+        let binds = card_slot_bind_options(&["level".into(), "school".into()]);
+        assert!(binds.iter().any(|(_, bind)| bind == "abilities.1.cost"));
+        assert!(binds.iter().any(|(_, bind)| bind == "level"));
     }
 }
 

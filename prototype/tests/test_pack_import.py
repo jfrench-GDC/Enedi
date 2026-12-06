@@ -1,0 +1,647 @@
+"""Pack Import: heuristics, scripted PDF ops, create+commit smoke (no live Drive/LLM)."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from dmcore import pack_import as pi
+from dmcore.author import read_document
+from dmcore import systems
+
+
+class TestParseFolderId(unittest.TestCase):
+    def test_url_and_bare_id(self):
+        self.assertEqual(
+            pi.parse_folder_id(
+                "https://drive.google.com/drive/folders/1MyAVOpmtQsTEZbhckQKcOIjuOMUg2SzV"
+            ),
+            "1MyAVOpmtQsTEZbhckQKcOIjuOMUg2SzV",
+        )
+        self.assertEqual(
+            pi.parse_folder_id("1MyAVOpmtQsTEZbhckQKcOIjuOMUg2SzV"),
+            "1MyAVOpmtQsTEZbhckQKcOIjuOMUg2SzV",
+        )
+        with self.assertRaises(ValueError):
+            pi.parse_folder_id("")
+        with self.assertRaises(ValueError):
+            pi.parse_folder_id("https://example.com/x")
+
+
+class TestHeuristics(unittest.TestCase):
+    def test_folder_mapping(self):
+        cases = [
+            ("Artwork/hero.png", "asset", "art"),
+            ("Maps/Castle.png", "location", "locations"),
+            ("Magic Items/sword.pdf", "kit", "items"),
+            ("Magic Items/loot_cleaver.jpg", "kit", "items"),
+            ("SpeciesVariants/wolfkin.md", "kit", "species"),
+            ("Music Puzzle/theme.ogg", "puzzle", "puzzles"),
+            ("Letters/handout.txt", "fact", "facts"),
+            ("armyofthedamned.pdf", "pdf", "scenario"),
+        ]
+        for path, action, kind in cases:
+            mapped = pi.classify_path(path)
+            self.assertEqual(mapped["action"], action, path)
+            self.assertEqual(mapped["kind"], kind, path)
+
+    def test_build_queue_selects_confident_rows(self):
+        files = [
+            {"path": "Artwork/a.png", "id": "1", "name": "a.png"},
+            {"path": "notes.tmp", "id": "2", "name": "notes.tmp"},
+        ]
+        queue = pi.build_queue_from_listing(files, session="s1", ruleset="ember-lite")
+        self.assertEqual(len(queue["rows"]), 2)
+        art = queue["rows"][0]
+        self.assertTrue(art["selected"])
+        self.assertEqual(art["action"], "asset")
+
+
+class TestScriptedOps(unittest.TestCase):
+    def test_scripted_ops_validate(self):
+        ops, kit = pi.scripted_ops_from_text(
+            "Army of the Damned\nA cold wind.",
+            ruleset="ember-lite",
+            title_hint="Army of the Damned",
+        )
+        self.assertTrue(any(op.get("path") == "title" for op in ops if op.get("op") == "set"))
+        doc = pi._minimal_document("ember-lite", "army-of-the-damned", "Army of the Damned")
+        from dmcore.author import apply_scenario_ops
+
+        checked = apply_scenario_ops(ops, document=doc, commit=False)
+        self.assertTrue(checked["ok"], checked.get("issues"))
+        self.assertEqual(kit.get("kinds"), [])
+        self.assertEqual(kit.get("tables"), {})
+
+
+class TestLocalScanAndCommit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.pack = self.tmp / "pack"
+        (self.pack / "Artwork").mkdir(parents=True)
+        (self.pack / "Maps").mkdir()
+        (self.pack / "Artwork" / "banner.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (self.pack / "Maps" / "keep.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (self.pack / "brief.txt").write_text("Army of the Damned\nA cold wind over Innistrad.", encoding="utf-8")
+        self.scenarios = self.tmp / "scenarios"
+        self.scenarios.mkdir()
+        self.overlay = self.tmp / "overlays"
+        self.overlay.mkdir()
+        self.stage_root = self.tmp / "pack-import"
+        self.stage_root.mkdir()
+        self._patches = [
+            mock.patch.object(pi, "staging_root", lambda: self.stage_root),
+            mock.patch.object(systems, "OVERLAY_DIR", self.overlay),
+        ]
+        for p in self._patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_scan_local_and_commit(self):
+        result = pi.scan_pack(
+            local_path=str(self.pack),
+            ruleset="ember-lite",
+            provider_name="scripted",
+            download=False,
+        )
+        self.assertTrue(result["ok"], result)
+        queue = result["queue"]
+        self.assertTrue(any(r["action"] == "location" for r in queue["rows"]))
+        self.assertTrue(queue.get("ops"))
+        # Accept maps + art; skip noise.
+        for row in queue["rows"]:
+            row["selected"] = row["action"] in ("location", "asset", "pdf") or row["kind"] == "art"
+        committed = pi.commit_pack(
+            result["session"],
+            queue=queue,
+            scenarios_dir=self.scenarios,
+            copy_assets=True,
+        )
+        self.assertTrue(committed["ok"], committed)
+        path = Path(committed["path"])
+        self.assertTrue(path.is_file())
+        doc = read_document(str(path))
+        self.assertEqual(doc["ruleset"], "ember-lite")
+        self.assertTrue(doc["starting_location"])
+        self.assertGreaterEqual(len(doc.get("locations") or []), 1)
+        loc = next(l for l in doc["locations"] if l.get("id") == doc["starting_location"])
+        art_dir = path.with_suffix("").parent / f"{path.stem}.art"
+        loc_dir = path.with_suffix("").parent / f"{path.stem}.locations"
+        self.assertTrue(art_dir.is_dir() or loc_dir.is_dir())
+        self.assertTrue(
+            (art_dir.is_dir() and any(art_dir.iterdir()))
+            or (loc_dir.is_dir() and any(loc_dir.iterdir()))
+        )
+        # Map images should bind onto the place after commit.
+        if loc_dir.is_dir() and any(loc_dir.iterdir()):
+            self.assertTrue(str(loc.get("art") or ""))
+
+    def test_drive_list_mocked(self):
+        listing = [
+            {
+                "id": "f1",
+                "name": "castle.png",
+                "path": "Maps/castle.png",
+                "mime": "image/png",
+                "size": 12,
+            }
+        ]
+        with mock.patch.object(pi, "list_drive_folder", return_value=listing), mock.patch.object(
+            pi, "download_drive_file", side_effect=lambda fid, dest, token=None: (
+                dest.parent.mkdir(parents=True, exist_ok=True),
+                dest.write_bytes(b"png"),
+                dest,
+            )[-1],
+        ):
+            result = pi.scan_pack(
+                folder="1MyAVOpmtQsTEZbhckQKcOIjuOMUg2SzV",
+                ruleset="ember-lite",
+                token="fake-token",
+                provider_name="scripted",
+                download=True,
+            )
+        self.assertTrue(result["ok"])
+        rows = result["queue"]["rows"]
+        self.assertEqual(rows[0]["action"], "location")
+
+
+class TestCreateScenarioFile(unittest.TestCase):
+    def test_writes_unique_yaml(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            a = pi.create_scenario_file(
+                scenario_id="pack-smoke",
+                title="Pack Smoke",
+                ruleset="ember-lite",
+                scenarios_dir=tmp,
+            )
+            b = pi.create_scenario_file(
+                scenario_id="pack-smoke",
+                title="Pack Smoke",
+                ruleset="ember-lite",
+                scenarios_dir=tmp,
+            )
+            self.assertNotEqual(a.name, b.name)
+            doc = read_document(str(a))
+            self.assertEqual(doc["id"], a.stem)
+            self.assertEqual(doc["starting_location"], "start")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestRemapAndHeuristics(unittest.TestCase):
+    def test_remap_and_cycle(self):
+        row = {"action": "asset", "kind": "art", "selected": True, "slug": "x", "label": "X"}
+        remapped = pi.remap_row(row, action="location", kind="locations")
+        self.assertEqual(remapped["action"], "location")
+        self.assertEqual(remapped["kind"], "locations")
+        cycled = pi.cycle_remap(remapped)
+        self.assertNotEqual((cycled["action"], cycled["kind"]), ("location", "locations"))
+
+    def test_single_pdf_lists_as_one_file(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            pdf = tmp / "one-shot.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n")
+            files = pi.list_local_folder(pdf)
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0]["name"], "one-shot.pdf")
+            mapped = pi.classify_path(files[0]["path"])
+            self.assertEqual(mapped["action"], "pdf")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_heuristic_scaffold_before_llm(self):
+        queue = {
+            "ruleset": "ember-lite",
+            "title": "Fog Keep",
+            "rows": [
+                {
+                    "id": "r1",
+                    "action": "location",
+                    "kind": "locations",
+                    "slug": "keep",
+                    "label": "Keep",
+                    "source": "Maps/Keep.png",
+                    "selected": True,
+                },
+                {
+                    "id": "r2",
+                    "action": "fact",
+                    "kind": "facts",
+                    "slug": "letter",
+                    "label": "Letter",
+                    "source": "Letters/letter.txt",
+                    "selected": True,
+                },
+                {
+                    "id": "r3",
+                    "action": "puzzle",
+                    "kind": "puzzles",
+                    "slug": "music",
+                    "label": "Music",
+                    "source": "Music Puzzle/theme.png",
+                    "selected": True,
+                },
+            ],
+        }
+        ops, kit = pi.heuristic_ops_from_queue(queue, title_hint="Fog Keep")
+        self.assertTrue(any(op.get("path") == "starting_location" for op in ops if op.get("op") == "set"))
+        self.assertTrue(any(op.get("id") == "keep" for op in ops if op.get("collection") == "locations"))
+        self.assertTrue(any(op.get("id") == "letter" for op in ops if op.get("collection") == "facts"))
+        self.assertTrue(any(op.get("id") == "solve-music" for op in ops if op.get("collection") == "objectives"))
+        self.assertIn("puzzles", (kit.get("tables") or {}))
+
+
+class TestAppendixStatBlocks(unittest.TestCase):
+    SAMPLE = """
+Appendix 1:
+Monster/NPC
+Statistics
+Bandit
+Medium humanoid (any race), any non-lawful alignment
+
+Armor Class 12 (leather armor)
+Hit Points 11 (2d8 + 2)
+Speed 30 ft.
+
+Senses passive Perception 10
+Languages any one language (usually Common)
+Challenge 1/8 (25 XP)
+Actions
+Scimitar. Melee Weapon Attack: +3 to hit, reach 5 ft., one target.
+Hit: 4 (1d6 + 1) slashing damage.
+Light Crossbow. Ranged Weapon Attack: +3 to hit, range 80 ft./320
+ft., one target. Hit: 5 (1d8 + 1) piercing damage.
+
+Jeralla, Sorcerer
+Medium humanoid (dragonborn), chaotic evil
+
+Armor Class 13 (mage armor)
+Hit Points 21 (5d6 + 5)
+Speed 30 ft.
+
+Challenge 2 (450 XP)
+
+Actions
+Dagger. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.
+Hit: 4 (1d4 + 2) piercing damage.
+
+Player Handout 1
+
+Map 1: Grimshackle Jail
+"""
+
+    def test_parse_enemies_and_named_npc(self):
+        blocks = pi.parse_5e_stat_blocks(self.SAMPLE)
+        names = {b["name"] for b in blocks}
+        self.assertIn("Bandit", names)
+        self.assertIn("Jeralla, Sorcerer", names)
+        bandit = next(b for b in blocks if b["name"] == "Bandit")
+        self.assertEqual(bandit["hp"], 11)
+        self.assertEqual(bandit["ac"], 12)
+        self.assertEqual(bandit["to_hit"], 3)
+        self.assertIn("1d6", bandit["damage"])
+        self.assertGreaterEqual(len(bandit["attack_table"]), 2)
+        jeralla = next(b for b in blocks if b["name"].startswith("Jeralla"))
+        self.assertTrue(jeralla.get("npc"))
+        self.assertEqual(jeralla["tier"], "elite")
+
+    def test_kit_from_pdf_text(self):
+        kit = pi.kit_from_pdf_text(self.SAMPLE)
+        self.assertIn("bandit", kit["enemies"])
+        self.assertEqual(kit["enemies"]["bandit"]["ac"], 12)
+        self.assertIn("jeralla-sorcerer", kit["npcs"])
+        markers = pi.parse_pdf_handout_markers(self.SAMPLE)
+        labels = {m["name"] for m in markers}
+        self.assertIn("Player Handout 1", labels)
+        self.assertTrue(any(m["name"].startswith("Map 1") for m in markers))
+
+    def test_iron_route_pdf_if_present(self):
+        pdf = Path("/Users/justinfrench/Downloads/DDEX19_OutlawsIronRoute.pdf")
+        if not pdf.is_file():
+            self.skipTest("Iron Route PDF not on disk")
+        text = pi.extract_pdf_text(pdf)
+        kit = pi.kit_from_pdf_text(text)
+        enemies = kit.get("enemies") or {}
+        self.assertGreaterEqual(len(enemies), 10, sorted(enemies))
+        self.assertIn("bandit", enemies)
+        self.assertIn("owlbear", enemies)
+        self.assertEqual(enemies["bandit"]["hp"], 11)
+        self.assertEqual(enemies["bandit"]["ac"], 12)
+        self.assertTrue(enemies["bandit"]["attack_table"])
+        # Named villains land as both enemy cards and NPC stubs.
+        self.assertTrue(
+            any("krulek" in k for k in enemies) or any("krulek" in k for k in (kit.get("npcs") or {})),
+            sorted(enemies),
+        )
+
+
+class TestAreasOnlyHarvest(unittest.TestCase):
+    SAMPLE = """
+Death House
+
+Areas of the House
+
+1. Entrance
+A cold foyer. Wolves howl outside. Combat may erupt if the pack enters.
+
+2. Main Hall
+A grand staircase rises into darkness. Make a DC 12 Wisdom (Perception) check.
+
+3. Den of Wolves
+Three wolves lurk here waiting to attack.
+
+4. Kitchen and Pantry
+Rusty knives and spoiled meat.
+
+5. Dining Room
+A long table set for a feast that never came.
+
+Appendix 1:
+Monster/NPC
+Statistics
+Wolf
+Medium beast, unaligned
+Armor Class 13
+Hit Points 11 (2d8 + 2)
+Challenge 1/4 (50 XP)
+Actions
+Bite. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.
+Hit: 7 (2d4 + 2) piercing damage.
+"""
+
+    def test_numbered_rooms_without_parts(self):
+        kit = pi.kit_from_pdf_text(self.SAMPLE)
+        harvest = pi.harvest_adventure_body(
+            self.SAMPLE,
+            enemies=kit.get("enemies") or {},
+            title_hint="Death House",
+        )
+        areas = [loc for loc in harvest["locations"] if loc.get("kind") == "area"]
+        self.assertGreaterEqual(len(areas), 5, [a["name"] for a in areas])
+        self.assertTrue(harvest.get("starting_location"))
+        self.assertNotIn(harvest["starting_location"], (pi.STUB_START, pi.STUB_HUB))
+
+
+class TestChooseYourPathHarvest(unittest.TestCase):
+    SAMPLE = """
+About the Adventure
+The Castle of Madness is an introductory solo adventure for Dungeons & Dragons 5E.
+
+#1
+A freezing morning. Wolves howl in the distance.
+ If you head toward the castle, go to 2.
+ If you seek shelter, go to 3.
+
+#2
+You reach the icy gates. Make a DC 12 Strength check.
+ If you succeed, go to 4.
+ If you fail, go to 3.
+
+#3
+A cave offers warmth. An ice fiend waits inside!
+ Draw your weapon and attack! Go to 4.
+
+#4
+The final chamber. You have survived the Castle of Madness.
+"""
+
+    def test_cyoa_sections_become_places(self):
+        enemies = {
+            "ice-fiend": {
+                "id": "ice-fiend",
+                "name": "Ice Fiend",
+                "hp": 28,
+                "ac": 15,
+                "to_hit": 4,
+                "damage": "1d6",
+            }
+        }
+        harvest = pi.harvest_choose_your_path(self.SAMPLE, enemies=enemies)
+        ids = {loc["id"] for loc in harvest["locations"]}
+        self.assertEqual(ids, {"section-1", "section-2", "section-3", "section-4"})
+        self.assertEqual(harvest["starting_location"], "section-1")
+        one = next(loc for loc in harvest["locations"] if loc["id"] == "section-1")
+        self.assertIn("section-2", one["exits"])
+        self.assertIn("section-3", one["exits"])
+        wired = [e for e in harvest["encounters"] if e.get("enemies")]
+        self.assertTrue(wired, harvest["encounters"])
+        self.assertTrue(any(op.get("path") == "starting_location" for op in pi.body_harvest_to_ops(harvest) if op.get("op") == "set"))
+
+
+class TestBodyHarvest(unittest.TestCase):
+    SAMPLE = """
+Outlaws of the Test Route
+
+Part 1: Riot in Phlan
+Podol Plaza erupts as citizens protest.
+
+Caravan Looters
+A small group of five commoners break away from the mob.
+Players wishing to avoid a fight can attempt a DC 15 Charisma check (Persuasion).
+
+Part 2: Grimshackle Jail
+The characters travel to a private prison.
+
+The Outlaw Prisoner
+Picking the lock requires a successful DC 15 Dexterity check.
+
+Part 3: Kings Pyre
+The rest of the adventure takes place at the ruined statue.
+
+1. Dead Cleric
+A dead cleric of Helm is lashed to a tree.
+Kobolds watch from the brush.
+
+2. Kobold Camp
+Jeralla keeps an owlbear chained here. Combat is likely if the camp wakes.
+
+Poisonous Toadstools
+A patch of striped toadstools grows near the back of the cave.
+Any creature ingesting them must succeed on a DC 11 Constitution saving throw.
+
+Part 4: Orc Assault
+The cult sends an orc war band.
+
+Encounter 1. Orc Shock Troops
+A small group of orcs assaults the characters.
+
+Treasure Awards
+Item Name   GP Value
+Sahnd Krulek’s tent   125
+Kobold treasure (area 4)  50
+
+Faction Assignment (Harpers): Capturing the spy Sharrak satisfies this assignment.
+Faction Assignment (Zhentarim): Capturing Krulek alive satisfies this assignment.
+
+Appendix 1:
+Monster/NPC
+Statistics
+Bandit
+Medium humanoid (any race), any non-lawful alignment
+Armor Class 12 (leather armor)
+Hit Points 11 (2d8 + 2)
+Challenge 1/8 (25 XP)
+Actions
+Scimitar. Melee Weapon Attack: +3 to hit, reach 5 ft., one target.
+Hit: 4 (1d6 + 1) slashing damage.
+
+Commoner
+Medium humanoid (any race), any alignment
+Armor Class 10
+Hit Points 4 (1d8)
+Challenge 0 (10 XP)
+Actions
+Club. Melee Weapon Attack: +2 to hit, reach 5 ft., one target.
+Hit: 2 (1d4) bludgeoning damage.
+
+Orc
+Medium humanoid (orc), chaotic evil
+Armor Class 13 (hide armor)
+Hit Points 15 (2d8 + 6)
+Challenge 1/2 (100 XP)
+Actions
+Greataxe. Melee Weapon Attack: +5 to hit, reach 5 ft., one target.
+Hit: 9 (1d12 + 3) slashing damage.
+
+Owlbear
+Large monstrosity, unaligned
+Armor Class 13 (natural armor)
+Hit Points 59 (7d10 + 21)
+Challenge 3 (700 XP)
+Actions
+Beak. Melee Weapon Attack: +7 to hit, reach 5 ft., one creature.
+Hit: 10 (1d10 + 5) piercing damage.
+
+Jeralla, Sorcerer
+Medium humanoid (dragonborn), chaotic evil
+Armor Class 13 (mage armor)
+Hit Points 21 (5d6 + 5)
+Challenge 2 (450 XP)
+Actions
+Dagger. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.
+Hit: 4 (1d4 + 2) piercing damage.
+"""
+
+    def test_fixture_parts_areas_features_objectives(self):
+        kit = pi.kit_from_pdf_text(self.SAMPLE)
+        harvest = pi.harvest_adventure_body(self.SAMPLE, enemies=kit.get("enemies") or {})
+        parts = [loc for loc in harvest["locations"] if loc.get("kind") == "part"]
+        areas = [loc for loc in harvest["locations"] if loc.get("kind") == "area"]
+        self.assertEqual(len(parts), 4, [p["name"] for p in parts])
+        self.assertGreaterEqual(len(areas), 2, [a["name"] for a in areas])
+        self.assertTrue(harvest.get("starting_location"))
+        self.assertNotIn(harvest["starting_location"], (pi.STUB_START, pi.STUB_HUB))
+        # Features include a DC check and the poisonous toadstools hazard.
+        all_features = [f for loc in harvest["locations"] for f in (loc.get("features") or [])]
+        self.assertTrue(any("DC 15" in f.get("name", "") for f in all_features), all_features)
+        self.assertTrue(any("toadstool" in f.get("name", "").lower() for f in all_features), all_features)
+        wired = [e for e in harvest["encounters"] if e.get("enemies")]
+        self.assertGreaterEqual(len(wired), 1, harvest["encounters"])
+        self.assertTrue(any(e.get("enemies") for e in wired))
+        self.assertGreaterEqual(len(harvest["objectives"]), 2, harvest["objectives"])
+        self.assertTrue(harvest.get("items"), harvest.get("items"))
+        ops = pi.body_harvest_to_ops(harvest)
+        self.assertTrue(any(op.get("id") == pi.STUB_START and op.get("op") == "remove" for op in ops))
+        self.assertTrue(any(op.get("collection") == "locations" and op.get("op") == "upsert" for op in ops))
+        self.assertTrue(any(op.get("collection") == "encounters" for op in ops))
+        self.assertTrue(any(op.get("collection") == "objectives" for op in ops))
+
+    def test_iron_route_body_completeness(self):
+        pdf = Path("/Users/justinfrench/Downloads/DDEX19_OutlawsIronRoute.pdf")
+        if not pdf.is_file():
+            self.skipTest("Iron Route PDF not on disk")
+        text = pi.extract_pdf_text(pdf)
+        kit = pi.kit_from_pdf_text(text)
+        harvest = pi.harvest_adventure_body(text, enemies=kit.get("enemies") or {})
+        parts = [loc for loc in harvest["locations"] if loc.get("kind") == "part"]
+        areas = [loc for loc in harvest["locations"] if loc.get("kind") == "area"]
+        self.assertGreaterEqual(len(parts), 4, [p["name"] for p in parts])
+        self.assertGreaterEqual(len(areas), 10, [a["name"] for a in areas])
+        wired = [e for e in harvest["encounters"] if e.get("enemies")]
+        self.assertGreaterEqual(len(wired), 1, harvest["encounters"])
+        self.assertTrue(
+            any(
+                (foe.get("template_id") in (kit.get("enemies") or ""))
+                or (foe.get("name") or "").lower() in {
+                    str(v.get("name") or "").split(",", 1)[0].lower()
+                    for v in (kit.get("enemies") or {}).values()
+                }
+                for e in wired
+                for foe in (e.get("enemies") or [])
+            ),
+            wired[:3],
+        )
+        self.assertGreaterEqual(len(harvest["objectives"]), 1, harvest["objectives"])
+        # Full scan should validate and extract handout/map images.
+        stage_root = Path(tempfile.mkdtemp())
+        scenarios = Path(tempfile.mkdtemp())
+        try:
+            with mock.patch.object(pi, "staging_root", lambda: stage_root):
+                result = pi.scan_pack(
+                    local_path=str(pdf),
+                    ruleset="ember-lite",
+                    provider_name="scripted",
+                    download=False,
+                )
+            self.assertTrue(result["ok"], result)
+            queue = result["queue"]
+            self.assertTrue(queue.get("validation_ok"), queue.get("validation_issues"))
+            issues = " ".join(queue.get("ai_issues") or [])
+            self.assertIn("body harvest", issues)
+            self.assertIn("pdf images", issues)
+            image_rows = [
+                row for row in queue.get("rows") or []
+                if str(row.get("local") or "").endswith(".png")
+            ]
+            self.assertGreaterEqual(len(image_rows), 5, [r.get("label") for r in image_rows])
+            loc_ids = {
+                op.get("id")
+                for op in queue.get("ops") or []
+                if op.get("op") == "upsert" and op.get("collection") == "locations"
+            }
+            self.assertNotIn(pi.STUB_START, loc_ids)
+            self.assertNotIn(pi.STUB_HUB, loc_ids)
+            self.assertGreaterEqual(len(loc_ids), 14, sorted(loc_ids)[:20])
+            with mock.patch.object(pi, "staging_root", lambda: stage_root), mock.patch.object(
+                systems, "OVERLAY_DIR", scenarios / "overlays"
+            ):
+                (scenarios / "overlays").mkdir(parents=True, exist_ok=True)
+                committed = pi.commit_pack(
+                    result["session"],
+                    queue=queue,
+                    scenarios_dir=scenarios,
+                    copy_assets=True,
+                )
+            self.assertTrue(committed.get("ok"), committed)
+            doc = read_document(committed["path"])
+            self.assertGreaterEqual(len(doc.get("locations") or []), 14)
+            self.assertNotEqual(doc.get("starting_location"), pi.STUB_START)
+            self.assertTrue(doc.get("encounters") or doc.get("objectives"))
+            stem_path = Path(committed["path"]).with_suffix("")
+            parent = stem_path.parent
+            stem = Path(committed["path"]).stem
+            loc_dir = parent / f"{stem}.locations"
+            art_dir = parent / f"{stem}.art"
+            docs_dir = parent / f"{stem}.docs"
+            art_present = any(
+                folder.is_dir() and any(folder.iterdir())
+                for folder in (loc_dir, art_dir, docs_dir)
+            )
+            self.assertTrue(art_present, "expected handout/map images on shelves")
+        finally:
+            shutil.rmtree(stage_root, ignore_errors=True)
+            shutil.rmtree(scenarios, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -174,9 +174,9 @@ fn pack_contents(s: &Studio, k: &Kit, pack: &AudioPack) -> El {
                 .border(
                     1.0,
                     if selected {
-                        shell::color("#ff5c00")
+                        shell::color("#C6A15A")
                     } else {
-                        shell::color("#3a342c")
+                        shell::color("#243447")
                     },
                 )
                 .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
@@ -310,9 +310,9 @@ fn image_cards(s: &Studio, k: &Kit) -> Vec<El> {
                     .border(
                         1.0,
                         if selected {
-                            shell::color("#ff5c00")
+                            shell::color("#C6A15A")
                         } else {
-                            shell::color("#3a342c")
+                            shell::color("#243447")
                         },
                     )
                     .key(format!("shop-image-{}", cards.len())),
@@ -404,7 +404,7 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                                 .join("\n"),
                         )
                         .font(k.ty.small)
-                        .color(shell::color("#a89b88"))
+                        .color(shell::color("#C4B7A4"))
                         .wrap()
                         .w_full()
                         .min_w(0.0),

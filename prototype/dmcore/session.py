@@ -596,9 +596,20 @@ def _exit_named(engine: Engine, text: str) -> str | None:
         dest = engine.campaign.entities.get(dest_id)
         if dest is None or dest_id == current:
             continue
-        raw = re.split(r"[^a-z0-9]+", f"{dest_id} {dest.name or ''}".lower())
-        toks = {t for t in raw if t and t not in _MOVE_STOP}
+        # Prefer the authored name even when the player UI still shows "Unknown".
+        label = " ".join(
+            part for part in (dest_id, dest.name or "", str((dest.data or {}).get("label") or ""))
+            if part and str(part).lower() != "unknown"
+        )
+        raw = re.split(r"[^a-z0-9]+", label.lower())
+        toks = {t for t in raw if t and t not in _MOVE_STOP and len(t) > 2}
         if not toks:
+            continue
+        # Whole-name phrase match first (castle falkenrath), then any distinctive token.
+        phrase = " ".join(t for t in raw if t and t not in _MOVE_STOP)
+        if phrase and phrase in low:
+            if dest_id not in matched:
+                matched.append(dest_id)
             continue
         if any(re.search(rf"\b{re.escape(t)}\b", low) for t in toks):
             if dest_id not in matched:

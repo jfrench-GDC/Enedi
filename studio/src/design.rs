@@ -64,8 +64,8 @@ fn panel(s: &Studio, k: &Kit) -> El {
     let mut body = col()
         .w_full()
         .h_full()
-        .fill(shell::color("#1a1816"))
-        .border_sides([0.0, 0.0, 0.0, 1.0], shell::color("#f4ecdd").alpha(0.10))
+        .fill(shell::color("#121A24"))
+        .border_sides([0.0, 0.0, 0.0, 1.0], shell::color("#E8DCC8").alpha(0.10))
         .key("design-sheet")
         .child(header(k, &title, s.editor_open))
         .child(tabs(k, &s.editor_tab))
@@ -85,7 +85,7 @@ fn panel(s: &Studio, k: &Kit) -> El {
     let status_color = if s.editor_status.starts_with("Saved") {
         shell::color("#b8d4a8")
     } else if s.editor_status == "Unsaved changes" || s.editor_status == "Saving…" || s.editor_status.is_empty() {
-        shell::color("#a89b88")
+        shell::color("#C4B7A4")
     } else {
         shell::color("#e8a090")
     };
@@ -110,11 +110,11 @@ fn header(k: &Kit, title: &str, open: bool) -> El {
         .gap(8.0)
         .px(16.0)
         .py(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#24211e"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#243447"))
         .child(
             text(title.to_owned())
                 .font(TextStyle {
-                    family: rune::Family::Named("Georgia"),
+                    family: rune::Family::Named("Fraunces"),
                     size: 16.0,
                     weight: 700.0,
                     ..k.ty.body
@@ -155,8 +155,8 @@ fn tabs(k: &Kit, current: &str) -> El {
             .gap(if on { 6.0 } else { 0.0 })
             .px(if on { 8.0 } else { 0.0 })
             .radius(4.0)
-            .fill(if on { shell::color("#ff5c00") } else { shell::color("#24211e") })
-            .border(1.0, if on { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.10) })
+            .fill(if on { shell::color("#C6A15A") } else { shell::color("#243447") })
+            .border(1.0, if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.10) })
             .child(icon(tab_icon(id), 16.0).color(ink))
             .on_press(move |s: &mut Studio| {
                 s.editor_tab = page.clone();
@@ -692,7 +692,7 @@ fn section(k: &Kit, label: &str) -> El {
 fn card_title(k: &Kit, label: &str) -> El {
     text(label.to_owned())
         .font(TextStyle {
-            family: rune::Family::Named("Georgia"),
+            family: rune::Family::Named("Fraunces"),
             size: 14.0,
             weight: 700.0,
             ..k.ty.body

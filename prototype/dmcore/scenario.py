@@ -167,6 +167,8 @@ class Location:
     # Walking surface for transition footsteps: wood | stone | gravel | leaves | mud.
     # Plays ``footsteps-<surface>.mp3`` from the scenario audio folder on a move in.
     surface: str = ""
+    # Optional place art: ``scenario.yaml|file.png`` (scenario ``.art`` / ``.locations``).
+    art: str = ""
 
 
 def parse_sound_ref(raw) -> dict | None:
@@ -552,6 +554,7 @@ class Scenario:
                                             "music": loc.music or "",
                                             "music_gain": loc.music_gain,
                                             "surface": loc.surface or "",
+                                            "art": loc.art or "",
                                             "features": [dict(f) for f in (loc.features or [])],
                                             "exit_locks": dict(raw_loc.get("exit_locks") or {}),
                                             "target": raw_loc.get("target")})
@@ -962,7 +965,7 @@ class Scenario:
             amb, layers = ambience_fields(v)
             locations[k] = Location(
                 id=v.get("id", k), name=v.get("name", k),
-                description=v.get("description", ""),
+                description=v.get("description", "") or v.get("text", ""),
                 exits=v.get("exits", []),
                 modifies=v.get("modifies", {}) or {},
                 features=list(v.get("features") or []),
@@ -975,6 +978,7 @@ class Scenario:
                 music=str(v.get("music") or "").strip(),
                 music_gain=optional_gain(v.get("music_gain")),
                 surface=str(v.get("surface") or "").strip().lower(),
+                art=str(v.get("art") or "").strip(),
             )
         items = {k: Item(id=v.get("id", k), name=v.get("name", k),
                          kind=v.get("kind", "generic"), effect=v.get("effect"),

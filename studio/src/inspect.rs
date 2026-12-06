@@ -32,9 +32,9 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
     for &tab in tabs {
         let on = tab == current;
         let ink = if on {
-            shell::color("#ff5c00")
+            shell::color("#C6A15A")
         } else {
-            shell::color("#a89b88")
+            shell::color("#C4B7A4")
         };
         rail = rail.child(
             col()
@@ -46,12 +46,12 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
                 .fill(if on {
                     shell::cream().alpha(0.06)
                 } else {
-                    shell::color("#1a1816").alpha(0.0)
+                    shell::color("#121A24").alpha(0.0)
                 })
                 .border(
                     1.0,
                     if on {
-                        shell::color("#ff5c00")
+                        shell::color("#C6A15A")
                     } else {
                         shell::cream().alpha(0.0)
                     },
@@ -130,7 +130,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .h_full()
                 .min_h(0.0)
-                .fill(shell::color("#1a1816"))
+                .fill(shell::color("#121A24"))
                 .padding(16.0)
                 .child(shell::prose(
                     k,
@@ -339,7 +339,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#1a1816"))
+        .fill(shell::color("#121A24"))
         .child(shell::scrolling(page).grow(1.0).min_w(0.0).min_h(0.0));
     row()
         .key("board-inspector")
@@ -612,8 +612,8 @@ fn art_plate(s: &Studio) -> El {
         .w(160.0)
         .h(234.0)
         .radius(2.0)
-        .fill(shell::color("#1a1816"))
-        .border(1.0, shell::color("#3a342c"))
+        .fill(shell::color("#121A24"))
+        .border(1.0, shell::color("#243447"))
         .clip_soft(0.0);
     if let Some(pixels) = pixels.as_ref() {
         plate = plate.child(

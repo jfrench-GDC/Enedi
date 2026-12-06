@@ -5,7 +5,9 @@
     <key>CFBundleIdentifier</key>
     <string>com.dungeonmaster.studio</string>
     <key>CFBundleName</key>
-    <string>DungeonMaster Studio</string>
+    <string>Enedi Studio</string>
+    <key>CFBundleDisplayName</key>
+    <string>Enedi</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Studio records your voice when you dictate from the desk composer, so the table can transcribe it into an editable draft.</string>
 </dict>

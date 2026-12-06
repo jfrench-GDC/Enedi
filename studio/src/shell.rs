@@ -1,7 +1,7 @@
 //! Window chrome shared by the library, the scenario board, and the rules shelf.
 //!
-//! One theme: the player design system's TE-dark values. Components read a kit
-//! derived from that ground, cream, and orange.
+//! One theme: Enedi brand tokens matching `site/index.html` (ink / bone / brass,
+//! Fraunces + Outfit).
 
 use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
@@ -67,20 +67,20 @@ pub fn nudge_user_zoom(user: f32, direction: i8) -> f32 {
 pub fn theme() -> Kit {
     Kit::from_palette_focus(
         PaletteSeed {
-            bg: color("#0e0d0c"),
-            fg: color("#f4ecdd"),
-            accent: color("#ff5c00"),
+            bg: ink(),
+            fg: bone(),
+            accent: brass(),
         },
         PaletteFocus::Accent,
     )
 }
 
-/// Drawn, branded tips (not AppKit). Snappy show; cream on ink plate.
+/// Drawn, branded tips (not AppKit). Snappy show; bone on ink-deep plate.
 pub fn help_look(k: &Kit) -> rune::HelpLook {
     rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact)
-        .fill(color("#1a1816"))
-        .ink(cream())
-        .border(1.0, cream().alpha(0.14))
+        .fill(ink_deep())
+        .ink(bone())
+        .border(1.0, bone().alpha(0.14))
         .radius(4.0)
         .help_look()
         .delay(0.18)
@@ -104,7 +104,7 @@ pub fn frame(
         .child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
     let title = text(s.toolbar_title())
         .font(serif(k, 18.0))
-        .color(color("#f4ecdd"))
+        .color(bone())
         .min_w(0.0)
         .truncate_fade()
         .selection_enabled(false);
@@ -137,8 +137,70 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
     let my_rules = s.surface == Surface::Rules && s.rules_mine;
     let my_assets = s.surface == Surface::Assets && s.assets_mine;
+    let scenario_count = s
+        .scenarios
+        .iter()
+        .filter(|scene| !scene.file.is_empty() && !s.scenario_archived(&scene.file))
+        .count()
+        .to_string();
+    let rules_count = s
+        .books
+        .iter()
+        .filter(|book| book.runs && !s.book_archived(&book.id))
+        .count()
+        .to_string();
+    let mut community = SidebarSection::new("Community")
+        .collapsed(!s.community_open)
+        .on_toggle(|s: &mut Studio, _| s.toggle_community())
+        .row(nav_row(
+            k,
+            &icons::SEAL,
+            "Activity",
+            "nav-news",
+            0,
+            s.surface == Surface::News,
+            |s, _| s.show_news(),
+        ))
+        .row(shop_branch(s, k));
+    if s.shop_open {
+        community = community
+            .row(
+                SidebarRow::new("Scenarios")
+                    .icon(&icons::MAP)
+                    .depth(1)
+                    .detail(scenario_count)
+                    .selected(s.surface == Surface::Library)
+                    .on_select(|s: &mut Studio, _| s.show_library())
+                    .build(k)
+                    .key("nav-scenarios"),
+            )
+            .row(
+                SidebarRow::new("Rule Sets")
+                    .icon(&icons::TOME)
+                    .depth(1)
+                    .detail(rules_count)
+                    .selected(shop_rules)
+                    .on_select(|s: &mut Studio, _| s.show_rules())
+                    .build(k)
+                    .key("nav-rules"),
+            )
+            .row(nav_row(
+                k,
+                &icons::CHEST,
+                "Assets",
+                "shop-assets",
+                1,
+                s.surface == Surface::Assets && !s.assets_mine,
+                |s, _| {
+                    let kind = s.asset;
+                    s.show_assets(false, kind);
+                },
+            ));
+    }
     Sidebar::new()
-        .label("DungeonMaster")
+        .label("Enedi")
+        .header(sidebar_brand(k))
+        .header_padding(0.0, 8.0)
         .child(nav_row(
             k,
             &icons::LANTERN,
@@ -148,69 +210,9 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
             s.surface == Surface::Play || s.surface == Surface::Desk,
             |s, _| s.show_play(),
         ))
-        .section(
-            SidebarSection::new("Community")
-                .collapsed(!s.community_open)
-                .on_toggle(|s: &mut Studio, _| s.toggle_community())
-                .row(nav_row(k, &icons::SEAL, "Activity", "nav-news", 0, s.surface == Surface::News, |s, _| {
-                    s.show_news();
-                }))
-                .row(nav_row(
-                    k,
-                    &icons::CREST,
-                    "Shop",
-                    "open-exchange",
-                    0,
-                    s.surface == Surface::Exchange,
-                    |s, _| s.show_exchange(),
-                ))
-                .row({
-                    let count = s
-                        .scenarios
-                        .iter()
-                        .filter(|scene| {
-                            !scene.file.is_empty() && !s.scenario_archived(&scene.file)
-                        })
-                        .count()
-                        .to_string();
-                    SidebarRow::new("Scenarios")
-                        .icon(&icons::MAP)
-                        .depth(0)
-                        .detail(count)
-                        .selected(s.surface == Surface::Library)
-                        .on_select(|s: &mut Studio, _| s.show_library())
-                        .build(k)
-                        .key("nav-scenarios")
-                })
-                .row({
-                    let count = s
-                        .books
-                        .iter()
-                        .filter(|book| book.runs && !s.book_archived(&book.id))
-                        .count()
-                        .to_string();
-                    SidebarRow::new("Rule Sets")
-                        .icon(&icons::TOME)
-                        .depth(0)
-                        .detail(count)
-                        .selected(shop_rules)
-                        .on_select(|s: &mut Studio, _| s.show_rules())
-                        .build(k)
-                        .key("nav-rules")
-                })
-                .row(nav_row(
-                    k,
-                    &icons::CHEST,
-                    "Assets",
-                    "shop-assets",
-                    0,
-                    s.surface == Surface::Assets && !s.assets_mine,
-                    |s, _| {
-                        let kind = s.asset;
-                        s.show_assets(false, kind);
-                    },
-                )),
-        )
+        .child(nav_divider(k, "nav-divider-play"))
+        .section(community)
+        .child(nav_divider(k, "nav-divider-stuff"))
         .section(
             SidebarSection::new("Your Stuff")
                 .collapsed(!s.stuff_open)
@@ -241,6 +243,15 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     0,
                     my_assets,
                     |s, _| s.show_assets(true, AssetKind::Shelf),
+                ))
+                .row(nav_row(
+                    k,
+                    &icons::RAIL_PACK,
+                    "Pack Import",
+                    "nav-pack-import",
+                    0,
+                    s.surface == Surface::PackImport,
+                    |s, _| s.show_pack_import(),
                 )),
         )
         .footer({
@@ -274,6 +285,38 @@ fn nav_row(
         .on_select(on_select)
         .build(k)
         .key(key)
+}
+
+/// Hairline between Play / Community / Your Stuff — inset to the label column.
+fn nav_divider(k: &Kit, key: &str) -> El {
+    el()
+        .key(key)
+        .w_full()
+        .h(17.0)
+        .px(8.0)
+        .center_y()
+        .child(el().w_full().h(1.0).fill(k.c.border_muted).a11y_hidden())
+}
+
+/// Shop row with disclosure; children sit at depth 1 when `shop_open`.
+fn shop_branch(s: &Studio, k: &Kit) -> El {
+    let glyph = if s.shop_open {
+        k.glyph.triangle_down
+    } else {
+        k.glyph.triangle_right
+    };
+    SidebarRow::new("Shop")
+        .icon(&icons::CREST)
+        .trailing(icon(glyph, 12.0).color(k.c.icon_faint).a11y_hidden())
+        .selected(s.surface == Surface::Exchange)
+        .on_select(|s: &mut Studio, _| {
+            s.toggle_shop();
+            if s.shop_open {
+                s.show_exchange();
+            }
+        })
+        .build(k)
+        .key("open-exchange")
 }
 
 pub fn name_field(k: &Kit, s: &Studio, label: &str) -> El {
@@ -312,8 +355,8 @@ pub fn cover(k: &Kit, title: &str, foot: &str, on: bool) -> El {
 
 /// A shelf cover that shows scenario art when present, otherwise a monogram plate.
 pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option<&Pixels>) -> El {
-    let border = if on { "#ff5c00" } else { "#3a342c" };
-    let fill = if on { "#2a1810" } else { "#1a1816" };
+    let border = if on { brass() } else { ink_raise() };
+    let fill = if on { ink_raise() } else { ink_deep() };
     let label = if foot.is_empty() {
         title.to_owned()
     } else {
@@ -324,15 +367,15 @@ pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option
         .padding(10.0)
         .gap(5.0)
         .radius(2.0)
-        .fill(color(fill))
-        .border(if on { 2.0 } else { 1.0 }, color(border))
+        .fill(fill)
+        .border(if on { 2.0 } else { 1.0 }, border)
         .clip_soft(0.0)
         .label(label)
         .child(cover_plate(k, title, on, pixels))
         .child(
             text(title.to_owned())
                 .font(cover_title(k))
-                .color(cream())
+                .color(bone())
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -340,7 +383,7 @@ pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option
         .child(
             text(foot.to_owned())
                 .font(k.ty.small)
-                .color(color("#a89b88"))
+                .color(muted())
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -357,8 +400,8 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
     let mut card = col()
         .size(COVER_CARD_W, COVER_CARD_H)
         .radius(2.0)
-        .fill(color("#1a1816"))
-        .border(1.0, color("#3a342c"))
+        .fill(color("#121A24"))
+        .border(1.0, color("#243447"))
         .clip_soft(0.0)
         .label(label);
     if let Some(pixels) = pixels {
@@ -379,7 +422,7 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
             .padding(8.0)
             .gap(3.0)
             .min_w(0.0)
-            .fill(color("#0e0d0c").alpha(0.78))
+            .fill(color("#1B2838").alpha(0.78))
             .child(
                 text(title.to_owned())
                     .font(cover_title(k))
@@ -391,7 +434,7 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
             .child(
                 text(foot.to_owned())
                     .font(k.ty.small)
-                    .color(color("#a89b88"))
+                    .color(color("#C4B7A4"))
                     .wrap()
                     .w_full()
                     .min_w(0.0),
@@ -420,8 +463,8 @@ fn cover_plate(k: &Kit, title: &str, on: bool, pixels: Option<&Pixels>) -> El {
 }
 
 fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
-    let ground = if on { "#3a2218" } else { "#24201c" };
-    let band = if on { "#4a2c1c" } else { "#2c2824" };
+    let ground = if on { "#243447" } else { "#1B2838" };
+    let band = if on { "#2E4055" } else { "#243447" };
     col()
         .center()
         .gap(6.0)
@@ -442,12 +485,12 @@ fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
         .child(
             text(cover_initials(title))
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 32.0,
                     weight: 650.0,
                     ..k.ty.body_medium
                 })
-                .color(color("#ff5c00").alpha(0.88)),
+                .color(color("#C6A15A").alpha(0.88)),
         )
         .child(
             row()
@@ -455,12 +498,12 @@ fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
                 .center_y()
                 .child(
                     el().size(12.0, 12.0)
-                        .child(icon(&icons::MAP, 12.0).color(color("#a89b88"))),
+                        .child(icon(&icons::MAP, 12.0).color(color("#C4B7A4"))),
                 )
                 .child(
                     text("Cover art".to_owned())
                         .font(k.ty.small)
-                        .color(color("#a89b88")),
+                        .color(color("#C4B7A4")),
                 ),
         )
 }
@@ -671,12 +714,7 @@ pub fn cover_rows(s: &Studio, cards: Vec<El>) -> El {
 }
 
 fn cover_title(k: &Kit) -> TextStyle {
-    TextStyle {
-        family: Family::Named("Georgia"),
-        size: 14.0,
-        weight: 650.0,
-        ..k.ty.body_medium
-    }
+    serif(k, 14.0)
 }
 
 pub fn scrolling(body: El) -> El {
@@ -702,7 +740,7 @@ pub fn scrolling(body: El) -> El {
 pub fn prose(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.body)
-        .color(color("#a89b88"))
+        .color(muted())
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -711,10 +749,68 @@ pub fn prose(k: &Kit, value: &str) -> El {
 pub fn kicker(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(label_style(k))
-        .color(color("#e0a33a"))
+        .color(brass())
         .wrap()
         .w_full()
         .min_w(0.0)
+}
+
+/// Sidebar identity — balanced die-on-left lockup above Play (not a nav row).
+///
+/// Die height ≈ Enedi only; **bottom-left** of the die sits on Enedi’s baseline
+/// (the mark’s left foot is lower than its right tip — nudge up so that foot lands).
+/// ENGINE right-aligned under Enedi. Toolbar 16s stay for solitary chrome icons.
+fn sidebar_brand(k: &Kit) -> El {
+    // Site `.lockup-engine`: Outfit 0.58rem, weight 500, tracking 0.28em.
+    let engine = TextStyle {
+        family: Family::Named("Outfit"),
+        size: 9.0,
+        weight: 500.0,
+        tracking: 0.28 * 9.0,
+        ..k.ty.small
+    };
+    // Mark viewBox 132×118 → ~28×25. Icon el is square; size by height so it isn’t clipped.
+    const MARK_H: f32 = 25.0;
+    const MARK_W: f32 = MARK_H * 132.0 / 118.0;
+    row()
+        .key("enedi-sidebar-brand")
+        .w_full()
+        .h(42.0)
+        .pl(8.0)
+        .pr(8.0)
+        .gap(8.0)
+        .items_start() // die with Enedi; ENGINE hangs below
+        .child(
+            row()
+                .size(MARK_W, MARK_H)
+                .center()
+                // Left foot of the die is ~2pt below the right tip in the viewBox;
+                // raise so that left bottom meets Enedi’s baseline (not the right tip).
+                .mt(-2.0)
+                .child(icon(&icons::ENEDI, MARK_H).color(bone()).a11y_hidden()),
+        )
+        .child(
+            col()
+                .gap(0.0)
+                .items_end()
+                .shrink()
+                .min_w(0.0)
+                .child(
+                    text("Enedi".to_owned())
+                        .font(serif(k, 22.0))
+                        .color(bone())
+                        .key("enedi-name"),
+                )
+                .child(
+                    text("ENGINE".to_owned())
+                        .font(engine)
+                        .color(muted())
+                        .pt(3.0)
+                        .key("enedi-engine"),
+                ),
+        )
+        .label("Enedi Engine, home")
+        .on_press(|s: &mut Studio| s.show_home())
 }
 
 /// Kicker for toolbars and other rows. The block `kicker` is `w_full` and will
@@ -722,32 +818,77 @@ pub fn kicker(k: &Kit, value: &str) -> El {
 pub fn kicker_inline(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(label_style(k))
-        .color(color("#e0a33a"))
+        .color(brass())
 }
 
 pub fn stack_title(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(serif(k, 18.0))
-        .color(color("#f4ecdd"))
+        .color(bone())
         .wrap()
         .w_full()
         .min_w(0.0)
 }
 
+/// Site `--ink`
 pub fn ink() -> rune::Color {
-    color("#1a1410")
+    color("#1B2838")
 }
 
+/// Site `--ink-deep`
+pub fn ink_deep() -> rune::Color {
+    color("#121A24")
+}
+
+/// Site `--ink-raise`
+pub fn ink_raise() -> rune::Color {
+    color("#243447")
+}
+
+/// Site `--bone`
+pub fn bone() -> rune::Color {
+    color("#E8DCC8")
+}
+
+/// Site `--bone-2`
+pub fn bone_2() -> rune::Color {
+    color("#F4EBDD")
+}
+
+/// Site `--brass`
+pub fn brass() -> rune::Color {
+    color("#C6A15A")
+}
+
+/// Site `--muted`
+pub fn muted() -> rune::Color {
+    color("#C4B7A4")
+}
+
+/// Alias — prefer [`bone`] for new call sites.
 pub fn cream() -> rune::Color {
-    color("#f4ecdd")
+    bone()
 }
 
-fn serif(k: &Kit, size: f32) -> TextStyle {
+/// Site Fraunces display / titles.
+pub fn serif(k: &Kit, size: f32) -> TextStyle {
     TextStyle {
-        family: Family::Named("Georgia"),
+        family: Family::Named("Fraunces"),
         size,
-        weight: 650.0,
+        weight: 560.0,
+        tracking: -0.03 * size,
         ..k.ty.body_medium
+    }
+}
+
+/// Site Outfit UI / ENGINE tracking.
+#[allow(dead_code)]
+pub fn sans(k: &Kit, size: f32) -> TextStyle {
+    TextStyle {
+        family: Family::Named("Outfit"),
+        size,
+        weight: 400.0,
+        ..k.ty.body
     }
 }
 
@@ -770,7 +911,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
         band = band.child(
             text("Unsaved".to_owned())
                 .font(label_style(k))
-                .color(color("#e0a33a"))
+                .color(color("#C6A15A"))
                 .min_w(0.0)
                 .truncate_fade()
                 .key("toolbar-unsaved"),
@@ -924,7 +1065,7 @@ pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
         .py(6.0)
         .items_center()
         .radius(4.0)
-        .fill(color("#1a1816"))
+        .fill(color("#121A24"))
         .border(1.0, cream().alpha(0.16))
         .opacity(opacity)
         .role("status")
@@ -1024,7 +1165,7 @@ pub fn status_color(status: &str) -> rune::Color {
     {
         color("#c44a3a")
     } else if lower.contains("warning") {
-        color("#e0a33a")
+        color("#C6A15A")
     } else {
         color("#3d7a52")
     }
@@ -1032,7 +1173,8 @@ pub fn status_color(status: &str) -> rune::Color {
 
 fn label_style(k: &Kit) -> TextStyle {
     TextStyle {
-        weight: 650.0,
+        family: Family::Named("Outfit"),
+        weight: 500.0,
         tracking: 0.12,
         ..k.ty.small
     }
