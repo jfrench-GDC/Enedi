@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from dmcore.serve import FONT_DIR, FONT_FILES
+from dmcore.serve import FONT_DIR, FONT_FILES, assets_payload, pack_request
 
 WEB = Path(__file__).resolve().parents[1] / "dmcore" / "web"
 
@@ -23,6 +23,20 @@ class TestBrowserTheme(unittest.TestCase):
             self.assertIn('href="/tokens.css"', html, name)
             self.assertNotIn("#0e0d0c", html, name)
             self.assertNotIn("#ff5c00", html, name)
+
+    def test_app_shell_has_studio_surfaces(self) -> None:
+        html = (WEB / "app.html").read_text(encoding="utf-8")
+        for label in ("Play", "Scenarios", "Rule Sets", "Pack Import", "Account", "Host", "Join table", "Player desk"):
+            self.assertIn(label, html)
+
+    def test_pack_scan_needs_a_real_folder(self) -> None:
+        with self.assertRaises(ValueError):
+            pack_request({"action": "scan", "local_path": "/no/such/enedi-pack"})
+
+    def test_assets_use_scenario_shelves(self) -> None:
+        payload = assets_payload()
+        self.assertTrue(payload["ok"])
+        self.assertIsInstance(payload["assets"], list)
 
     def test_studio_fonts_are_served_by_name(self) -> None:
         for name in FONT_FILES:

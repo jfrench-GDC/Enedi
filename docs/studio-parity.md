@@ -1,6 +1,6 @@
 # Studio parity checklist
 
-The browser is the reference for controls, visibility, outcome order and recovery. Its paint follows Enedi Studio: ink, bone, brass, Fraunces, and Outfit. Python owns gameplay and document persistence. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
+The browser is the reference for controls, visibility, outcome order and recovery. `/app` is the Enedi Studio shell — Play, player and GM desks, scenarios, rule sets, assets, activity, shop, custom scenarios, the board, pack import, and account — so the same work can be done in the browser or the native app. The desks, rules editor, and board are the existing table pages inside that shell. Paint is Enedi: ink, bone, brass, Fraunces, and Outfit. Python owns gameplay and document persistence. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
 
 | Browser reference | Shared contract | Studio acceptance workflows |
 |---|---|---|

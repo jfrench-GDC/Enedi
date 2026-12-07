@@ -100,7 +100,7 @@ ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
 # Host-only faces: set dm_gm so multi-seat players holding the join token
 # cannot read every sheet or call scenario/reset/ruleset mutations.
-_GM_PATHS = frozenset({"/gm", "/edit", "/app", "/rules"})
+_GM_PATHS = frozenset({"/gm", "/edit", "/app", "/studio", "/rules"})
 _PLAYER_PATHS = frozenset({"/", "/play", "/console", "/join"})
 
 
@@ -2807,17 +2807,21 @@ class App:
             ]
             if hard or not scenario.locations or not scenario.starting_location:
                 continue
+            place = scenario.location(scenario.starting_location)
             entry.update({
                 "id": scenario.id,
                 "title": scenario.title,
                 "ruleset": scenario.ruleset,
                 "description": scenario.description or "",
+                "setup": scenario.setup or "",
+                "start": place.name if place is not None else scenario.starting_location,
             })
             scenarios.append(entry)
         return {
             "ok": True,
             "running_file": running.name if running else "",
             "running_title": self.scenario.title,
+            "provider": getattr(self.provider, "name", ""),
             "token": self.token,
             "bases": _join_bases(host),
             "join_url": self.join_url(host),
@@ -2887,6 +2891,75 @@ class App:
 
 def _scenarios_dir() -> Path:
     return (Path(__file__).resolve().parent.parent / "scenarios").resolve()
+
+
+_ASSET_KINDS = ("audio", "portraits", "art", "locations", "icons", "docs")
+
+
+def assets_payload() -> dict:
+    """Files beside each scenario, the same shelves Studio's asset library reads."""
+    root = _scenarios_dir()
+    rows = []
+    if root.is_dir():
+        for scenario in sorted(root.glob("*.yaml")):
+            for kind in _ASSET_KINDS:
+                folder = root / f"{scenario.stem}.{kind}"
+                if not folder.is_dir():
+                    continue
+                for path in sorted(folder.iterdir()):
+                    if path.is_file() and not path.name.startswith("."):
+                        rows.append({
+                            "scenario": scenario.stem,
+                            "kind": kind,
+                            "name": path.name,
+                        })
+    return {"ok": True, "assets": rows}
+
+
+def pack_request(body: dict) -> dict:
+    """Scan or commit a local pack. The host machine is the one Studio would browse."""
+    from . import pack_import
+
+    action = str(body.get("action") or "").strip()
+    if action == "scan":
+        local = str(body.get("local_path") or "").strip()
+        folder = Path(local).expanduser()
+        if not local or not folder.is_dir():
+            raise ValueError("Choose a folder on this computer.")
+        result = pack_import.scan_pack(
+            local_path=str(folder),
+            ruleset=str(body.get("ruleset") or "ember-lite"),
+            provider_name="scripted",
+            download=False,
+        )
+        queue = result.get("queue") if isinstance(result.get("queue"), dict) else {}
+        rows = []
+        for row in queue.get("rows") or []:
+            if not isinstance(row, dict):
+                continue
+            rows.append({
+                "id": str(row.get("id") or ""),
+                "label": str(row.get("label") or row.get("source") or row.get("path") or ""),
+                "kind": str(row.get("kind") or ""),
+                "action": str(row.get("action") or ""),
+            })
+        return {
+            "ok": True,
+            "session": result.get("session") or "",
+            "title": queue.get("title") or folder.name,
+            "ruleset": queue.get("ruleset") or "",
+            "rows": rows[:80],
+            "row_count": len(rows),
+        }
+    if action == "commit":
+        session = str(body.get("session") or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{12}", session):
+            raise ValueError("Scan a folder before committing it.")
+        result = pack_import.commit_pack(session, scenarios_dir=_scenarios_dir())
+        if not isinstance(result, dict):
+            raise ValueError("Pack import did not finish.")
+        return result
+    raise ValueError("Pack import needs a scan or a commit.")
 
 
 def _join_bases(host_header: str) -> list[str]:
@@ -3099,6 +3172,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/gm": app._load_gm(),
                 "/edit": app._load_editor(),
                 "/app": app._load_page("app.html"),
+                "/studio": app._load_page("app.html"),
                 "/rules": app._load_page("rules.html"),
                 "/ui.js": app._load_page("ui.js"),
                 "/tokens.css": app._load_page("tokens.css"),
@@ -3197,6 +3271,15 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     checked = check_document(doc)
                     self._json(200, {"document": doc, "revision": document_revision(
                         app.scenario_path, doc), **checked})
+                return
+            if parsed.path == "/api/assets":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                if app.guest_token and not self._is_gm():
+                    self._json(403, {"error": "the asset library is for the host"})
+                    return
+                self._json(200, assets_payload())
                 return
             if parsed.path == "/api/library":
                 if not self._token_ok():
@@ -3813,6 +3896,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             "state_revision": app.state_revision,
                         })
                         return
+                    if path == "/api/pack":
+                        try:
+                            self._json(200, pack_request(body))
+                        except (OSError, ValueError) as exc:
+                            self._json(400, {"error": str(exc)})
+                        return
                     if path == "/api/launch":
                         ok, err = app.launch(str(body.get("file") or ""),
                                              fresh=body.get("fresh") is not False)
@@ -4033,7 +4122,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  http://<this-PC's-LAN-IP>:{port}/join?k={token}")
     else:
         print(f"  http://127.0.0.1:{port}/join?k={token}")
-    print(f"\n  http://127.0.0.1:{port}/app?k={token}     (library — start here)")
+    print(f"\n  http://127.0.0.1:{port}/app?k={token}     (Studio — start here)")
     print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen + QR)")
     print(f"  http://127.0.0.1:{port}/?k={token}        (desk / seated play)")
     print(f"  http://127.0.0.1:{port}/edit?k={token}    (scenario editor)")

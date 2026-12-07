@@ -223,6 +223,7 @@
   @media (max-width: 900px) {
     .coc-weapons .weapon-row { grid-template-columns: 1fr 1fr; }
   }
+  html.embed .pages { display: none; }
   .die-block { margin: 0 0 12px; }
   .die-block h4 { margin: 0 0 6px; font: 650 .85rem var(--serif); }
   @media (max-width: 980px) {
@@ -231,6 +232,7 @@
   }
 </style>
 </head>
+<script>if (new URLSearchParams(location.search).get("embed")) document.documentElement.classList.add("embed");</script>
 <body>
 <header>
   <div>
@@ -238,8 +240,8 @@
     <div class="sub">The board is the locations and the doors between them. Double-click a location to edit what is inside. A new game uses a save.</div>
   </div>
   <nav class="pages">
-    <a class="navlink" href="/app">Library</a>
-    <a class="navlink" href="/rules">Rules</a>
+    <a class="navlink" href="/app#scenarios" target="_top">Library</a>
+    <a class="navlink" href="/app#rules" target="_top">Rules</a>
     <button type="button" data-page="ruleset">Scenario rules</button>
   </nav>
   <div class="spacer"></div>

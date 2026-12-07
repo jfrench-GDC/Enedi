@@ -1572,14 +1572,16 @@ class TestLibraryAndRules(unittest.TestCase):
             host._login()
             status, body, _ = host._get("/app?k=test-token")
             self.assertEqual(status, 200)
-            self.assertIn(b"Launch", body)
-            self.assertIn(b"Editor", body)
+            self.assertIn(b"Host", body)
+            self.assertIn(b"Custom Scenarios", body)
+            self.assertIn(b"Play", body)
             library = host._get_json("/api/library")
             files = [row["file"] for row in library["scenarios"]]
             self.assertIn("nightmare_dicebound.yaml", files)
             self.assertIn("the_haunting.yaml", files)
             running = next(row for row in library["scenarios"] if row["running"])
             self.assertEqual(running["ruleset"], "dicebound")
+            self.assertTrue(running.get("start"))
             self.assertTrue(library["bases"])
             original_campaign = host.app.engine.campaign.id
             host.app.transcript.append({"role": "system", "text": "Remember the Dicebound table."})

@@ -425,15 +425,17 @@
     .newbar { padding: 12px 20px; }
     .shelf, .new { padding-left: 20px; padding-right: 20px; }
   }
+  html.embed .top { display: none; }
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).get("embed")) document.documentElement.classList.add("embed");</script>
 <div class="top">
   <h1>DungeonMaster</h1>
   <nav>
-    <a href="/app">Scenarios</a>
-    <a href="/edit">Editor</a>
-    <a class="on" href="/rules">Rules</a>
+    <a href="/app#scenarios" target="_top">Scenarios</a>
+    <a href="/app#custom" target="_top">Editor</a>
+    <a class="on" href="/app#rules" target="_top">Rules</a>
   </nav>
 </div>
 <main id="view"></main>
