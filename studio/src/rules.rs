@@ -5,7 +5,8 @@
 use rune::{El, col, icon, row, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{
-    Button, ButtonVariant, Field, Kit, SegmentedControl, Select, SelectAppearance, TextInput,
+    Button, ButtonVariant, Field, Kit, SegmentedControl, Select, SelectAppearance, TextArea,
+    TextInput,
 };
 
 use crate::icons;
@@ -23,16 +24,30 @@ mod designer;
 mod book_view;
 #[path = "rules_kit.rs"]
 mod kit_view;
+#[path = "card_designer.rs"]
+mod card_designer;
 
 pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.book.is_some() && s.engine {
-        (contents(s, k), engine::workspace(s, k), engine::inspector(s, k))
+        (contents(s, k, layer), engine::workspace(s, k), engine::inspector(s, k))
     } else if s.book.is_some() && s.screens {
-        (contents(s, k), designer::workspace(s, k), screen_settings(s, k, layer))
+        (
+            contents(s, k, layer),
+            designer::workspace(s, k),
+            screen_settings(s, k, layer),
+        )
     } else if s.book.is_some() && s.kit {
-        (contents(s, k), kit_view::workspace(s, k), kit_view::inspector(s, k, layer))
+        (
+            contents(s, k, layer),
+            card_designer::workspace(s, k, layer),
+            kit_view::inspector(s, k, layer),
+        )
     } else if s.book.is_some() {
-        (contents(s, k), book_view::chapter(s, k), book_view::entry_inspector(s, k, layer))
+        (
+            contents(s, k, layer),
+            book_view::chapter(s, k),
+            book_view::entry_inspector(s, k, layer),
+        )
     } else if s.rules_mine {
         (col().w(0.0), shelf(s, k), new_ruleset(s, k))
     } else {
@@ -40,7 +55,7 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     }
 }
 
-fn contents(s: &Studio, k: &Kit) -> El {
+fn contents(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut column = col()
         .w(200.0)
         .gap(2.0)
@@ -56,7 +71,7 @@ fn contents(s: &Studio, k: &Kit) -> El {
             s.show_kit();
         }));
     if s.kit {
-        return column.child(kit_view::kinds_rail(s, k));
+        return column.child(kit_view::kinds_rail(s, k, layer));
     }
     if let Some(book) = s.open_book_doc() {
         for chapter in &book.chapters {
@@ -248,7 +263,7 @@ fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#1a1816"))
+        .fill(shell::color("#121A24"))
         .child(shell::scrolling(page).grow(1.0).min_w(0.0).min_h(0.0));
     row()
         .key("screen-settings")
@@ -277,9 +292,9 @@ fn settings_tab_rail(k: &Kit, current: &str) -> El {
     for &tab in SETTINGS_TABS {
         let on = tab == current;
         let ink = if on {
-            shell::color("#ff5c00")
+            shell::color("#C6A15A")
         } else {
-            shell::color("#a89b88")
+            shell::color("#C4B7A4")
         };
         rail = rail.child(
             col()
@@ -291,12 +306,12 @@ fn settings_tab_rail(k: &Kit, current: &str) -> El {
                 .fill(if on {
                     shell::cream().alpha(0.06)
                 } else {
-                    shell::color("#1a1816").alpha(0.0)
+                    shell::color("#121A24").alpha(0.0)
                 })
                 .border(
                     1.0,
                     if on {
-                        shell::color("#ff5c00")
+                        shell::color("#C6A15A")
                     } else {
                         shell::cream().alpha(0.0)
                     },
@@ -448,11 +463,37 @@ fn dice_looks_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             k,
             "Die types, faces, colours, and patterns. The desk and phone paint from these. Boss attacks always roll 2× d20 keep-highest — chrome here, not the pair count.",
         ));
-    if !kinds.is_object() {
-        return panel.child(shell::prose(
+    if !kinds.is_object() || kinds.as_object().is_some_and(|map| map.is_empty()) {
+        let can_seed = book.family == "dicebound"
+            || book.id == "dicebound"
+            || book
+                .ruling_sections
+                .iter()
+                .any(|section| section.id == "die_looks");
+        let mut empty = panel.child(shell::prose(
             k,
-            "This ruleset has no die_kinds yet. Add them under Engine → Die looks, or restore defaults on a built-in book.",
+            if can_seed {
+                "No die looks on this book yet. Add the Dicebound chrome set, then Save."
+            } else {
+                "This ruleset does not paint named die kinds. Only Dicebound-style sheets use this tab; numeric dice rules live under Engine."
+            },
         ));
+        if can_seed {
+            empty = empty.child(
+                Button::new("Add die looks")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|s: &mut Studio| s.seed_die_kinds())
+                    .build(k)
+                    .key("seed-die-kinds"),
+            );
+        }
+        return empty.child(
+            Button::new("Open Engine values")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.show_engine())
+                .build(k)
+                .key("dice-open-engine"),
+        );
     }
     for key in ["player", "enemy", "boss", "omen", "pool"] {
         let Some(spec) = kinds.get(key).filter(|value| value.is_object()) else {
@@ -473,12 +514,12 @@ fn dice_looks_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             let fill = shell::color(
                 spec.get("fill")
                     .and_then(|value| value.as_str())
-                    .unwrap_or("#f4ecdd"),
+                    .unwrap_or("#E8DCC8"),
             );
             let rim = shell::color(
                 spec.get("rim")
                     .and_then(|value| value.as_str())
-                    .unwrap_or("#1a1410"),
+                    .unwrap_or("#1B2838"),
             );
             rune::el()
                 .size(64.0, 64.0)
@@ -557,11 +598,22 @@ fn dice_looks_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
     panel
 }
 
-fn mechanics_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
-    let mut flags = col().w_full().gap(6.0).child(shell::prose(
-        k,
-        "Turn table capabilities on or off for this ruleset.",
-    ));
+fn mechanics_panel(_s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
+    let mut flags = col()
+        .w_full()
+        .gap(6.0)
+        .child(shell::prose(
+            k,
+            "Table capabilities only. Dice counts, DCs, attributes, and other numbers live under Engine.",
+        ))
+        .child(
+            Button::new("Open Engine values")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.show_engine())
+                .build(k)
+                .w_full()
+                .key("mechanics-open-engine"),
+        );
     for (key, label) in [
         ("hands", "Hands"),
         ("reactions", "Reactions"),
@@ -570,17 +622,29 @@ fn mechanics_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         ("conditions", "Conditions"),
     ] {
         if let Some(on) = book.flags.get(key) {
+            let detail = if key == "hands" {
+                book.mechanics
+                    .get("hand_slots")
+                    .and_then(|value| value.as_i64())
+                    .map(|slots| format!(" · {slots} slots"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             flags = flags.child(
-                Button::new(format!("{label}: {}", if *on { "On" } else { "Off" }))
-                    .variant(if *on {
-                        ButtonVariant::Submit
-                    } else {
-                        ButtonVariant::Outline
-                    })
-                    .on_press(move |s: &mut Studio| s.toggle_rules_flag(key))
-                    .build(k)
-                    .w_full()
-                    .key(format!("rules-flag-{key}")),
+                Button::new(format!(
+                    "{label}: {}{detail}",
+                    if *on { "On" } else { "Off" }
+                ))
+                .variant(if *on {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
+                .on_press(move |s: &mut Studio| s.toggle_rules_flag(key))
+                .build(k)
+                .w_full()
+                .key(format!("rules-flag-{key}")),
             );
         }
     }
@@ -633,8 +697,8 @@ fn ruleset_art(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<E
         .w(160.0)
         .h(234.0)
         .radius(2.0)
-        .fill(shell::color("#1a1816"))
-        .border(1.0, shell::color("#3a342c"))
+        .fill(shell::color("#121A24"))
+        .border(1.0, shell::color("#243447"))
         .clip_soft(0.0);
     if let Some(pixels) = pixels.as_ref() {
         plate = plate.child(
@@ -643,14 +707,40 @@ fn ruleset_art(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<E
                 .pixels_fit(pixels, rune::SurfaceFit::Fill),
         );
     }
-    col()
+    let name_edit = s.drafts.get("book-name");
+    let mut cover = col()
         .w_full()
         .gap(6.0)
         .child(shell::kicker(k, "Cover"))
         .child(shell::prose(
             k,
-            "Pick art from Assets, or Default cover to clear a custom plate.",
-        ))
+            "Name the book and pick art from Assets, or Default cover to clear a custom plate.",
+        ));
+    if let Some(edit) = name_edit {
+        cover = cover.child(
+            Field::new()
+                .label("Name")
+                .control(
+                    TextInput::new(edit)
+                        .label("Name")
+                        .width(None)
+                        .on_edit(|s: &mut Studio| {
+                            s.drafts
+                                .entry("book-name".into())
+                                .or_insert_with(|| rune::TextEdit::new(""))
+                        })
+                        .on_change(|s: &mut Studio, _| {
+                            if let Some(name) = s.drafts.get("book-name").map(|e| e.text.clone()) {
+                                s.set_book_name(name);
+                            }
+                        })
+                        .build(k)
+                        .key("book-name"),
+                )
+                .build(k),
+        );
+    }
+    cover
         .child(
             Select::new("pick-ruleset-art", &options)
                 .appearance(SelectAppearance::Field)
@@ -857,18 +947,29 @@ fn profile_value_field(s: &Studio, k: &Kit, wait: bool, key: &str, label: &str) 
         return col();
     };
     let id = key.to_string();
-    Field::new()
-        .label(label)
-        .control(
-            TextInput::new(draft)
-                .label(label)
-                .width(None)
-                .on_edit(move |s: &mut Studio| s.edit_rules_value(wait, &id))
-                .on_change(|s: &mut Studio, _| s.dirty = true)
-                .build(k)
-                .key(format!("profile-{wait}-{key}")),
-        )
-        .build(k)
+    let multiline = !wait
+        && (draft.text.contains('\n')
+            || draft.text.trim_start().starts_with('{')
+            || draft.text.trim_start().starts_with('['));
+    let control = if multiline {
+        TextArea::new(draft)
+            .label(label)
+            .width(None)
+            .rows(6)
+            .on_edit(move |s: &mut Studio| s.edit_rules_value(wait, &id))
+            .on_change(|s: &mut Studio, _| s.dirty = true)
+            .build(k)
+            .key(format!("profile-{wait}-{key}"))
+    } else {
+        TextInput::new(draft)
+            .label(label)
+            .width(None)
+            .on_edit(move |s: &mut Studio| s.edit_rules_value(wait, &id))
+            .on_change(|s: &mut Studio, _| s.dirty = true)
+            .build(k)
+            .key(format!("profile-{wait}-{key}"))
+    };
+    Field::new().label(label).control(control).build(k)
 }
 
 fn fill_ruling_sentence(

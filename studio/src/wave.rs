@@ -203,7 +203,7 @@ pub fn shape(peaks: &[f32], size: [f32; 2], head: f32, start: f32, end: f32) -> 
         let played = at <= head;
         let inside = at >= start && at <= end;
         let ink = if played {
-            crate::shell::color("#e0a33a")
+            crate::shell::color("#C6A15A")
         } else if inside {
             crate::shell::color("#a68458")
         } else {
@@ -230,7 +230,7 @@ pub fn shape(peaks: &[f32], size: [f32; 2], head: f32, start: f32, end: f32) -> 
             [x, size[1] - 2.0],
             1.5,
             LineCap::Round,
-            crate::shell::color("#f4ecdd"),
+            crate::shell::color("#E8DCC8"),
         );
     }
     drawn

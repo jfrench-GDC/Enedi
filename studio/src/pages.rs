@@ -341,8 +341,8 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                         .gap(8.0)
                         .padding(14.0)
                         .radius(2.0)
-                        .fill(shell::color("#1a1816"))
-                        .border(1.0, shell::color("#3a342c"))
+                        .fill(shell::color("#121A24"))
+                        .border(1.0, shell::color("#243447"))
                         .key(format!("filed-{}-{}", file.file, file.name))
                         .child(shell::stack_title(k, &file.name))
                         .child(shell::kicker(k, &file.scenario))
@@ -479,8 +479,8 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
         .padding(14.0)
         .gap(8.0)
         .radius(2.0)
-        .fill(shell::color("#1a1816"))
-        .border(1.0, shell::color("#3a342c"))
+        .fill(shell::color("#121A24"))
+        .border(1.0, shell::color("#243447"))
         .key(format!("filed-{}-{}", file.file, file.name))
         .child(
             row()
@@ -528,7 +528,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                 .child(
                     text(clock(at, duration))
                         .font(k.ty.small)
-                        .color(shell::color("#a89b88")),
+                        .color(shell::color("#C4B7A4")),
                 ),
         )
         .child(
@@ -609,7 +609,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                 .child(
                     text("Crossfade")
                         .font(k.ty.small)
-                        .color(shell::color("#a89b88")),
+                        .color(shell::color("#C4B7A4")),
                 )
                 .child(
                     Slider::new(
@@ -724,7 +724,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
         card = card.child(
             text(listed)
                 .font(k.ty.small)
-                .color(shell::color("#a89b88"))
+                .color(shell::color("#C4B7A4"))
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -829,7 +829,7 @@ fn filter_controls(
     let mut choices_row = row().gap(8.0).items_center().child(
         text("Filter")
             .font(k.ty.small)
-            .color(shell::color("#a89b88")),
+            .color(shell::color("#C4B7A4")),
     );
     for (tone, label, slug) in choices {
         let path = filter_path.clone();
@@ -921,7 +921,7 @@ fn span_slider(
         .child(
             text(label)
                 .font(k.ty.small)
-                .color(shell::color("#a89b88")),
+                .color(shell::color("#C4B7A4")),
         )
         .child(
             Slider::new(key, value)

@@ -41,3 +41,6 @@ target/
 
 # Local ClickUp / tooling dumps
 **/.clickup*.json
+
+# Pack Import staging sessions (local PDF/image extracts)
+**/data/pack-import/

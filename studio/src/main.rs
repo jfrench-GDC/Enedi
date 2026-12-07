@@ -1,4 +1,4 @@
-//! DungeonMaster studio. Home, play, authoring, the exchange, and the live desks.
+//! Enedi Studio. Home, play, authoring, the exchange, and the live desks.
 //!
 //! `cargo run` opens the window. `cargo test` drives it headless.
 //! `-- --snap home.png --scene home` renders one surface to a PNG.
@@ -18,6 +18,7 @@ mod icons;
 mod library;
 mod model;
 mod pages;
+mod pack_import;
 mod invite_qr;
 mod pictures;
 mod play;
@@ -64,6 +65,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::News => pages::news(s, &k),
         model::Surface::Custom => pages::custom(s, &k),
         model::Surface::Assets => pages::assets(s, &k),
+        model::Surface::PackImport => pack_import::page(s, &k),
         model::Surface::Account => account::page(s, &k),
         model::Surface::Desk => desk::panes(s, &k),
     };
@@ -247,15 +249,20 @@ fn main() {
             ("book", |s: &mut Studio| s.open_rules_book("ember-lite")),
             ("exchange", |s: &mut Studio| s.show_exchange()),
         ],
-        // Pack unread ? and rail mark-q — same blackletter as the HTML desk.
-        fonts: &[include_bytes!("../assets/fonts/UnifrakturMaguntia-Book.ttf")],
+        // Enedi brand faces (site) + Unifraktur for diegetic omen flourishes.
+        fonts: &[
+            include_bytes!("../assets/fonts/Fraunces.ttf"),
+            include_bytes!("../assets/fonts/Outfit.ttf"),
+            include_bytes!("../assets/fonts/UnifrakturMaguntia-Book.ttf"),
+        ],
+        families: ("Outfit", "ui-monospace"),
         on_key: Some(on_key),
         setup: Some(|_s, wake| {
             crate::wave::set_waker(wake.clone());
             crate::pictures::set_waker(wake);
         }),
         poll: Some(poll),
-        ..AppSpec::new("DungeonMaster", (2160.0, 1280.0), Studio::sample, view)
+        ..AppSpec::new("Enedi", (2160.0, 1280.0), Studio::sample, view)
     })
     .chrome(chrome)
     .run();

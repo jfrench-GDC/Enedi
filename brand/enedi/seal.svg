@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 64" role="img" aria-label="e-ne-di reconstructed seal">
+  <title>𒂊𒉈𒁲 reconstructed</title>
+  <!--
+    Not Unicode glyphs — redrawn as 3–5 wedge skeletons for colophon use.
+    Left → right: e · ne · di
+  -->
+  <g fill="#1E3A5F">
+    <!-- 𒂊 e — stacked horizontals + short verticals -->
+    <g transform="translate(8,8)">
+      <path d="M0 8 L6 4 H34 L38 8 L34 12 H6 Z"/>
+      <path d="M0 24 L6 20 H34 L38 24 L34 28 H6 Z"/>
+      <path d="M4 12 L10 12 V20 L7 24 L4 20 Z"/>
+      <path d="M28 12 L34 12 V20 L31 24 L28 20 Z"/>
+    </g>
+
+    <!-- 𒉈 ne — horizontals + right vertical (simplified) -->
+    <g transform="translate(62,6)">
+      <path d="M0 10 L6 6 H30 L34 10 L30 14 H6 Z"/>
+      <path d="M0 26 L6 22 H26 L30 26 L26 30 H6 Z"/>
+      <path d="M32 4 L40 8 V40 L36 46 L32 40 Z"/>
+      <path d="M8 32 L14 28 H22 L26 32 L22 36 H14 Z"/>
+    </g>
+
+    <!-- 𒁲 di — compact horizontal over vertical -->
+    <g transform="translate(120,10)">
+      <path d="M4 6 L10 2 H36 L40 6 L36 10 H10 Z"/>
+      <path d="M18 10 L26 10 V42 L22 48 L18 42 Z"/>
+      <path d="M8 28 L14 24 H30 L34 28 L30 32 H14 Z"/>
+    </g>
+  </g>
+</svg>

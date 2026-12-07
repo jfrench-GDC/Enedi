@@ -78,7 +78,7 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#0e0d0c"))
+        .fill(shell::color("#1B2838"))
         .child(create_identity(s, k, &pc, &labels))
         .child(
             col()
@@ -130,7 +130,7 @@ fn create_identity(s: &Studio, k: &Kit, pc: &Value, labels: &Value) -> El {
         .pl(shell::PAGE_INSET)
         .pr(20.0)
         .pb(10.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#f4ecdd").alpha(0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.12))
         .child(thumb)
         .child(
             col()
@@ -150,7 +150,7 @@ fn create_portrait_thumb(s: &Studio, k: &Kit, pc: &Value, name: &str) -> El {
         .key("create-portrait")
         .size(64.0, 64.0)
         .fill(shell::color("#1f1c19"))
-        .border(1.0, shell::color("#f4ecdd").alpha(0.22))
+        .border(1.0, shell::color("#E8DCC8").alpha(0.22))
         .radius(5.0)
         .clip_soft(0.0);
     if let Some(pixels) = portrait_art(s, &string(pc, "portrait")) {
@@ -161,7 +161,7 @@ fn create_portrait_thumb(s: &Studio, k: &Kit, pc: &Value, name: &str) -> El {
                 .w_full()
                 .h_full()
                 .center()
-                .child(display(k, &initials(name), 18.0).color(shell::color("#ff5c00"))),
+                .child(display(k, &initials(name), 18.0).color(shell::color("#C6A15A"))),
         )
     }
 }
@@ -209,7 +209,7 @@ fn create_case_panel(s: &Studio, k: &Kit, state: &Value) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#1a1816"))
+        .fill(shell::color("#121A24"))
         .child(
             shell::scrolling(body.padding(16.0).pt(20.0))
                 .grow(1.0)
@@ -275,7 +275,7 @@ fn create_forge(s: &Studio, k: &Kit) -> El {
         .child(
             text(shape)
                 .font(TextStyle { weight: 650.0, size: 12.0, ..k.ty.small })
-                .color(shell::color("#a89b88")),
+                .color(shell::color("#C4B7A4")),
         )
         .child(forge_grid(s, k))
 }
@@ -311,12 +311,12 @@ fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool)
         .child(
             text(value.to_string())
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 16.0,
                     weight: 700.0,
                     ..k.ty.body
                 })
-                .color(shell::color("#ff5c00"))
+                .color(shell::color("#C6A15A"))
                 .w(32.0),
         )
 }
@@ -355,8 +355,8 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
                     .gap(6.0)
                     .padding(10.0)
                     .radius(6.0)
-                    .fill(shell::color("#f4ecdd").alpha(0.04))
-                    .border(1.0, shell::color("#f4ecdd").alpha(0.12))
+                    .fill(shell::color("#E8DCC8").alpha(0.04))
+                    .border(1.0, shell::color("#E8DCC8").alpha(0.12))
                     .child(die_row_label(k, &name, sides))
                     .child(faces),
             );
@@ -376,15 +376,15 @@ fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
                 .size(16.0, 16.0)
                 .shape(die_face_shape(
                     sides,
-                    shell::color("#f4ecdd").alpha(0.12),
-                    shell::color("#ff5c00").alpha(0.9),
+                    shell::color("#E8DCC8").alpha(0.12),
+                    shell::color("#C6A15A").alpha(0.9),
                     1.0,
                 )),
         )
         .child(
             text(format!("{} · d{sides}", name.to_uppercase()))
                 .font(TextStyle { weight: 750.0, size: 10.0, ..k.ty.small })
-                .color(shell::color("#a89b88")),
+                .color(shell::color("#C4B7A4")),
         )
 }
 
@@ -424,16 +424,16 @@ fn face_chip(
         .h(36.0)
         .center()
         .fill(if set {
-            shell::color("#24211e")
+            shell::color("#243447")
         } else {
             shell::color("#1f1c19")
         })
         .border(
             1.0,
             if set {
-                shell::color("#ff5c00")
+                shell::color("#C6A15A")
             } else {
-                shell::color("#f4ecdd").alpha(0.20)
+                shell::color("#E8DCC8").alpha(0.20)
             },
         )
         .radius(4.0)
@@ -468,7 +468,7 @@ fn create_actions(
         .pl(shell::PAGE_INSET)
         .pr(24.0)
         .fill(shell::color("#12100e"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.14));
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.14));
     if !need.is_empty() {
         bar = bar.child(
             text(need)
@@ -512,7 +512,7 @@ fn create_actions(
 fn display(k: &Kit, value: &str, size: f32) -> El {
     text(value.to_owned())
         .font(TextStyle {
-            family: Family::Named("Georgia"),
+            family: Family::Named("Fraunces"),
             size,
             weight: 750.0,
             ..k.ty.body_medium
@@ -526,7 +526,7 @@ fn display(k: &Kit, value: &str, size: f32) -> El {
 fn kicker_line(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
-        .color(shell::color("#e0a33a"))
+        .color(shell::color("#C6A15A"))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -535,7 +535,7 @@ fn kicker_line(k: &Kit, value: &str) -> El {
 fn lead(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle { size: 13.0, ..k.ty.small })
-        .color(shell::color("#a89b88"))
+        .color(shell::color("#C4B7A4"))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -544,12 +544,12 @@ fn lead(k: &Kit, value: &str) -> El {
 fn quote(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle {
-            family: Family::Named("Georgia"),
+            family: Family::Named("Fraunces"),
             size: 16.0,
             weight: 450.0,
             ..k.ty.body
         })
-        .color(shell::color("#a89b88"))
+        .color(shell::color("#C4B7A4"))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -912,7 +912,7 @@ fn theater(s: &Studio, k: &Kit, result: &Value, key: String, stage: usize, kinds
         detail = detail.child(shell::prose(k, &math));
     }
     row().w_full().max_w(608.0).items_center().gap(12.0).padding(12.0)
-        .border(1.0, shell::color("#e0a33a").alpha(0.65))
+        .border(1.0, shell::color("#C6A15A").alpha(0.65))
         .radius(8.0)
         .child(face_mark)
         .child(detail)
@@ -941,8 +941,8 @@ fn story_switch(k: &Kit, log: bool) -> El {
         .gap(2.0)
         .padding(3.0)
         .radius(999.0)
-        .border(1.0, shell::color("#ff5c00").alpha(0.55))
-        .fill(shell::color("#16130f").alpha(0.92))
+        .border(1.0, shell::color("#C6A15A").alpha(0.55))
+        .fill(shell::color("#121A24").alpha(0.92))
         .child(story_mode(k, "Narrative", !log, "narrative"))
         .child(story_mode(k, "Log", log, "log"))
 }
@@ -953,7 +953,7 @@ fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
         .px(14.0)
         .center()
         .radius(999.0)
-        .fill(if on { shell::color("#ff5c00") } else { shell::color("#16130f").alpha(0.0) })
+        .fill(if on { shell::color("#C6A15A") } else { shell::color("#121A24").alpha(0.0) })
         .child(
             text(label.to_uppercase())
                 .font(TextStyle {
@@ -962,7 +962,7 @@ fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
                     tracking: 1.1,
                     ..k.ty.small
                 })
-                .color(if on { shell::color("#1a0a00") } else { shell::color("#a89b88") }),
+                .color(if on { shell::color("#1a0a00") } else { shell::color("#C4B7A4") }),
         )
         .on_press(move |s: &mut Studio| s.set_desk_story(mode))
         .key(if mode == "log" { "log-view" } else { "narrative-view" })
@@ -975,13 +975,13 @@ fn think_pill(k: &Kit, line: &str) -> El {
         .px(16.0)
         .py(8.0)
         .radius(999.0)
-        .fill(shell::color("#1a1816"))
-        .border(1.0, shell::color("#ff5c00").alpha(0.55))
+        .fill(shell::color("#121A24"))
+        .border(1.0, shell::color("#C6A15A").alpha(0.55))
         .child(
             col()
                 .size(7.0, 7.0)
                 .radius(999.0)
-                .fill(shell::color("#ff5c00")),
+                .fill(shell::color("#C6A15A")),
         )
         .child(
             text(line.to_uppercase())
@@ -1009,9 +1009,9 @@ fn composer(s: &Studio, k: &Kit) -> El {
     let busy = s.desk_transcription.is_some();
     let mic_ready = s.desk.is_some() && !busy;
     let mic_ink = if listening {
-        shell::color("#ff5c00")
+        shell::color("#C6A15A")
     } else if mic_ready {
-        shell::color("#a89b88")
+        shell::color("#C4B7A4")
     } else {
         shell::color("#5c5146")
     };
@@ -1032,9 +1032,9 @@ fn composer(s: &Studio, k: &Kit) -> El {
         .border(
             1.0,
             if listening {
-                shell::color("#ff5c00").alpha(0.55)
+                shell::color("#C6A15A").alpha(0.55)
             } else {
-                shell::color("#f4ecdd").alpha(0.14)
+                shell::color("#E8DCC8").alpha(0.14)
             },
         )
         .child(
@@ -1058,9 +1058,9 @@ fn composer(s: &Studio, k: &Kit) -> El {
                 .items_center()
                 .justify_center()
                 .fill(if listening {
-                    shell::color("#ff5c00").alpha(0.18)
+                    shell::color("#C6A15A").alpha(0.18)
                 } else {
-                    shell::color("#1a1816").alpha(0.0)
+                    shell::color("#121A24").alpha(0.0)
                 })
                 .child(icon(&icons::MIC, 20.0).color(mic_ink).a11y_hidden())
                 .on_press(|s: &mut Studio| {
@@ -1155,7 +1155,7 @@ fn rail(s: &Studio, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#1a1816"))
+        .fill(shell::color("#121A24"))
         .child(shell::scrolling(body).grow(1.0).min_w(0.0).min_h(0.0));
     if pin_dice {
         if let Some(state) = state {
@@ -2034,7 +2034,7 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
     for resource in array(authored, "resources") {
         let label = authored_label(&resource, "label");
         column = column.child(meter(
-            k, &label, int_of(&resource, "current"), int_of(&resource, "maximum"), "#e0a33a",
+            k, &label, int_of(&resource, "current"), int_of(&resource, "maximum"), "#C6A15A",
         ).key(format!("authored-resource-{}", string(&resource, "id"))));
     }
     let tracks = array(authored, "tracks");
@@ -2047,7 +2047,7 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
             let (kind, color) = if clock {
                 (if truth(&track, "filled") { "Clock · Filled" } else { "Clock" }, "#65a9c5")
             } else {
-                ("Track", "#e0a33a")
+                ("Track", "#C6A15A")
             };
             column = column.child(col().w_full().gap(4.0)
                 .key(format!("authored-track-{id}"))
@@ -2798,9 +2798,9 @@ fn play_face(k: &Kit, title: &str, hint: &str, orange: bool) -> El {
         .min_h(if hint.is_empty() { 48.0 } else { 58.0 })
         .radius(8.0)
         .fill(if orange {
-            shell::color("#ff5c00")
+            shell::color("#C6A15A")
         } else {
-            shell::color("#f4ecdd")
+            shell::color("#E8DCC8")
         })
         .center()
         .px(12.0)
@@ -2956,7 +2956,7 @@ fn portrait_tile(s: &Studio, k: &Kit, url: &str, name: &str, live: bool) -> El {
         return tile.pixels_fit(&pixels, SurfaceFit::Fill);
     }
     col().size(64.0, 64.0).radius(6.0).center().fill(shell::color("#1f1c19"))
-        .child(display(k, &initials(name), 22.0).color(shell::color("#ff5c00")))
+        .child(display(k, &initials(name), 22.0).color(shell::color("#C6A15A")))
 }
 
 fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
@@ -3133,7 +3133,7 @@ fn die_map_panel(k: &Kit, dice: &[Value], unlocked: u64) -> El {
             .padding(10.0)
             .radius(8.0)
             .fill(shell::color("#2a2622"))
-            .border(1.0, shell::color("#f4ecdd").alpha(if locked { 0.06 } else { 0.12 }))
+            .border(1.0, shell::color("#E8DCC8").alpha(if locked { 0.06 } else { 0.12 }))
             .child(shell::kicker(
                 k,
                 &if locked {
@@ -3160,7 +3160,7 @@ fn face_spend_panel(k: &Kit, dice: &[Value], points: i64, unlocked: u64) -> El {
         .padding(10.0)
         .radius(8.0)
         .fill(shell::color("#2a2622"))
-        .border(1.0, shell::color("#ff5c00").alpha(0.35))
+        .border(1.0, shell::color("#C6A15A").alpha(0.35))
         .child(shell::kicker(
             k,
             &format!(
@@ -3248,7 +3248,7 @@ fn stat_tile(k: &Kit, name: &str, score: &str, bonus: &str) -> El {
         .padding(10.0)
         .radius(8.0)
         .fill(shell::color("#2a2622"))
-        .border(1.0, shell::color("#f4ecdd").alpha(0.12))
+        .border(1.0, shell::color("#E8DCC8").alpha(0.12))
         .child(kicker_line(k, &name.to_uppercase()))
         .child(
             row()
@@ -3262,7 +3262,7 @@ fn stat_tile(k: &Kit, name: &str, score: &str, bonus: &str) -> El {
                             size: 14.0,
                             ..k.ty.body
                         })
-                        .color(shell::color("#e0a33a")),
+                        .color(shell::color("#C6A15A")),
                 ),
         )
 }
@@ -3820,7 +3820,7 @@ fn pack_block(k: &Kit, state: &Value) -> El {
             .child(
                 text(name.clone())
                     .font(TextStyle {
-                        family: Family::Named("Georgia"),
+                        family: Family::Named("Fraunces"),
                         size: 16.0,
                         weight: 650.0,
                         ..k.ty.body
@@ -3846,7 +3846,7 @@ fn pack_block(k: &Kit, state: &Value) -> El {
             .gap(8.0)
             .padding(12.0)
             .radius(8.0)
-            .fill(shell::color("#f4ecdd"))
+            .fill(shell::color("#E8DCC8"))
             .border(
                 1.0,
                 if unread {
@@ -3854,7 +3854,7 @@ fn pack_block(k: &Kit, state: &Value) -> El {
                 } else if readable {
                     shell::color("#8a5a12").alpha(0.35)
                 } else {
-                    shell::color("#f4ecdd").alpha(0.0)
+                    shell::color("#E8DCC8").alpha(0.0)
                 },
             )
             .child(body);
@@ -4066,11 +4066,11 @@ fn hands_block(k: &Kit, state: &Value) -> El {
                 .min_w(0.0)
                 .min_h(168.0)
                 .radius(8.0)
-                .border(1.5, shell::color("#e0a33a").alpha(0.75))
-                .fill(shell::color("#f4ecdd").alpha(0.04))
+                .border(1.5, shell::color("#C6A15A").alpha(0.75))
+                .fill(shell::color("#E8DCC8").alpha(0.04))
                 .center()
                 .gap(8.0)
-                .child(icon(&icons::RAIL_HANDS, 36.0).color(shell::color("#e0a33a")))
+                .child(icon(&icons::RAIL_HANDS, 36.0).color(shell::color("#C6A15A")))
                 .child(
                     text(if empty { "EMPTY".into() } else { name.to_uppercase() })
                         .font(TextStyle {
@@ -4079,7 +4079,7 @@ fn hands_block(k: &Kit, state: &Value) -> El {
                             tracking: 1.2,
                             ..k.ty.small
                         })
-                        .color(shell::color("#e0a33a")),
+                        .color(shell::color("#C6A15A")),
                 );
         if !empty {
             let ready = if truth(hand, "ready") { "In hand" } else { "Next round" };
@@ -4375,11 +4375,11 @@ fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &s
         .gap(6.0)
         .py(12.0)
         .px(6.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.10));
+        .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10));
     for (id, label, icon_ref) in tabs {
         let tab = id.clone();
         let on = id == current;
-        let ink = if on { shell::color("#ff5c00") } else { shell::color("#a89b88") };
+        let ink = if on { shell::color("#C6A15A") } else { shell::color("#C4B7A4") };
         let custom = crate::pictures::open_scenario_art(icon_ref);
         let mark = if let Some(pixels) = custom.as_ref() {
             rune::el()
@@ -4400,13 +4400,13 @@ fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &s
             .justify_center()
             .radius(8.0)
             .fill(if on {
-                shell::color("#f4ecdd").alpha(0.06)
+                shell::color("#E8DCC8").alpha(0.06)
             } else {
-                shell::color("#1a1816").alpha(0.0)
+                shell::color("#121A24").alpha(0.0)
             })
             .border(
                 1.0,
-                if on { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.0) },
+                if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.0) },
             )
             .child(mark);
         if let Some(chip) = badge {
@@ -4773,7 +4773,7 @@ fn rail_badge(id: &str, pulse: u32, pack_unread: usize) -> Option<El> {
             col()
                 .size(16.0, 16.0)
                 .radius(8.0)
-                .fill(shell::color("#ff5c00"))
+                .fill(shell::color("#C6A15A"))
                 .center()
                 .child(
                     text("?")
@@ -4796,7 +4796,7 @@ fn rail_badge(id: &str, pulse: u32, pack_unread: usize) -> Option<El> {
             el()
                 .size(8.0, 8.0)
                 .radius(4.0)
-                .fill(shell::color("#ff5c00"))
+                .fill(shell::color("#C6A15A"))
                 .label("New on this page"),
         );
     }
@@ -4807,7 +4807,7 @@ fn rail_badge(id: &str, pulse: u32, pack_unread: usize) -> Option<El> {
             .h(15.0)
             .px(4.0)
             .radius(8.0)
-            .fill(shell::color("#ff5c00"))
+            .fill(shell::color("#C6A15A"))
             .center()
             .child(
                 text(shown)
@@ -4862,8 +4862,8 @@ fn journal_tabs(k: &Kit, pages: &[(String, String)], current: &str, state: &Valu
             .gap(if on { 6.0 } else { 0.0 })
             .px(if on { 10.0 } else { 0.0 })
             .radius(4.0)
-            .fill(if on { shell::color("#ff5c00") } else { shell::color("#24211e") })
-            .border(1.0, if on { shell::color("#ff5c00") } else { shell::color("#f4ecdd").alpha(0.10) })
+            .fill(if on { shell::color("#C6A15A") } else { shell::color("#243447") })
+            .border(1.0, if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.10) })
             .child(icon(journal_mark(id), 18.0).color(ink))
             .on_press(move |s: &mut Studio| s.set_desk_journal(&page))
             .key(format!("journal-tab-{id}"))
@@ -5128,7 +5128,7 @@ fn letter_plate(k: &Kit, title: &str, body: &str) -> El {
         .padding(16.0)
         .radius(4.0)
         .fill(shell::color("#2a241c"))
-        .border_sides([1.0, 1.0, 1.0, 3.0], shell::color("#ff5c00").alpha(0.7))
+        .border_sides([1.0, 1.0, 1.0, 3.0], shell::color("#C6A15A").alpha(0.7))
         .child(
             text(title.to_uppercase())
                 .font(TextStyle {
@@ -5137,14 +5137,14 @@ fn letter_plate(k: &Kit, title: &str, body: &str) -> El {
                     tracking: 1.4,
                     ..k.ty.small
                 })
-                .color(shell::color("#e0a33a")),
+                .color(shell::color("#C6A15A")),
         )
         ;
     for para in paras(body) {
         plate = plate.child(
             text(para)
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 16.0,
                     weight: 400.0,
                     ..k.ty.body
@@ -5641,13 +5641,13 @@ fn narrative_block(k: &Kit, body: &str, intro: bool) -> El {
         block = block.child(
             text(para.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 17.0,
                     weight: 450.0,
                     ..k.ty.body
                 })
                 .color(if intro {
-                    shell::color("#a89b88")
+                    shell::color("#C4B7A4")
                 } else {
                     shell::cream()
                 })
@@ -5665,24 +5665,24 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
         .border(
             1.0,
             if mine {
-                shell::color("#f4ecdd").alpha(0.32)
+                shell::color("#E8DCC8").alpha(0.32)
             } else {
-                shell::color("#ff5c00")
+                shell::color("#C6A15A")
             },
         )
         .center()
         .child(
             text(initials(who))
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 16.0,
                     weight: 700.0,
                     ..k.ty.body
                 })
                 .color(if mine {
-                    shell::color("#a89b88")
+                    shell::color("#C4B7A4")
                 } else {
-                    shell::color("#ff5c00")
+                    shell::color("#C6A15A")
                 }),
         );
     let copy = col()
@@ -5695,21 +5695,21 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
                     ..k.ty.small
                 })
                 .color(if mine {
-                    shell::color("#a89b88")
+                    shell::color("#C4B7A4")
                 } else {
-                    shell::color("#ff5c00")
+                    shell::color("#C6A15A")
                 }),
         )
         .child(
             text(line.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 16.0,
                     weight: 450.0,
                     ..k.ty.body
                 })
                 .color(if mine {
-                    shell::color("#a89b88")
+                    shell::color("#C4B7A4")
                 } else {
                     shell::cream()
                 })
@@ -5730,7 +5730,7 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
 fn engine_line(k: &Kit, body: &str) -> El {
     text(body.to_owned())
         .font(TextStyle {
-            family: Family::Named("Georgia"),
+            family: Family::Named("Fraunces"),
             size: 16.0,
             weight: 450.0,
             ..k.ty.body
@@ -5780,14 +5780,14 @@ fn effect_card(k: &Kit, call: &Value) -> El {
         .fill(if lost {
             shell::color("#8d342c").alpha(0.18)
         } else {
-            shell::color("#e0a33a").alpha(0.12)
+            shell::color("#C6A15A").alpha(0.12)
         })
         .border(
             1.0,
             if lost {
                 shell::color("#e7a29b").alpha(0.4)
             } else {
-                shell::color("#e0a33a").alpha(0.4)
+                shell::color("#C6A15A").alpha(0.4)
             },
         )
         .child(kicker_line(k, &verb.to_uppercase()))
@@ -5825,7 +5825,7 @@ fn result_card(
         omen_type(k, 20.0)
     } else {
         TextStyle {
-            family: Family::Named("Georgia"),
+            family: Family::Named("Fraunces"),
             size: 18.0,
             weight: 650.0,
             ..k.ty.body
@@ -5866,7 +5866,7 @@ fn result_card(
                     omen_type(k, 16.0)
                 } else {
                     TextStyle {
-                        family: Family::Named("Georgia"),
+                        family: Family::Named("Fraunces"),
                         size: 16.0,
                         weight: 450.0,
                         ..k.ty.body
@@ -5956,7 +5956,7 @@ fn die_look(kinds: &Value, chrome: DieChrome) -> DieLook {
     let defaults = match chrome {
         DieChrome::Player => ("#c4922e", "#6d4c14", "#1a1206", 2.0_f32, 20usize),
         DieChrome::Enemy => ("#121218", "#a0121c", "#f0c8c4", 3.0, 20),
-        DieChrome::Boss => ("#0c0c10", "#e0a33a", "#f6e2a8", 4.0, 20),
+        DieChrome::Boss => ("#0c0c10", "#C6A15A", "#f6e2a8", 4.0, 20),
         DieChrome::Omen => ("#c23a2e", "#5a1210", "#2a0c0a", 2.0, 20),
     };
     let row = kinds.get(die_chrome_key(chrome)).unwrap_or(&Value::Null);
@@ -6191,7 +6191,7 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
         .items_center()
         .gap(10.0)
         .pt(8.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#f4ecdd").alpha(0.16))
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.16))
         .child(kicker_line(k, &label));
     if shown.is_empty() {
         well = well.child(shell::prose(
@@ -6344,14 +6344,14 @@ fn pool_die(
         (0.0, 0.0)
     };
     let fill = if spinning {
-        shell::color("#f4ecdd").alpha(0.78 + energy.min(1.0) * 0.22)
+        shell::color("#E8DCC8").alpha(0.78 + energy.min(1.0) * 0.22)
     } else {
-        shell::color("#f4ecdd")
+        shell::color("#E8DCC8")
     };
     let stroke = if spinning {
-        shell::color("#ff5c00").alpha(0.25 + energy.min(1.0) * 0.45)
+        shell::color("#C6A15A").alpha(0.25 + energy.min(1.0) * 0.45)
     } else {
-        shell::color("#1a1410").alpha(0.55)
+        shell::color("#1B2838").alpha(0.55)
     };
     el()
         .key(format!("pool-die-{id}"))
@@ -6416,14 +6416,14 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value]) -> El {
             for (index, face) in faces.into_iter().enumerate() {
                 let live = up == Some(index as i64 + 1);
                 let fill = if live {
-                    shell::color("#ff5c00").alpha(0.22)
+                    shell::color("#C6A15A").alpha(0.22)
                 } else {
-                    shell::color("#f4ecdd").alpha(0.06)
+                    shell::color("#E8DCC8").alpha(0.06)
                 };
                 let stroke = if live {
-                    shell::color("#ff5c00")
+                    shell::color("#C6A15A")
                 } else {
-                    shell::color("#f4ecdd").alpha(0.16)
+                    shell::color("#E8DCC8").alpha(0.16)
                 };
                 let pip = face_pip(&face, live);
                 face_row = face_row.child(
@@ -6444,8 +6444,8 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value]) -> El {
                     .gap(6.0)
                     .padding(10.0)
                     .radius(8.0)
-                    .fill(shell::color("#f4ecdd").alpha(0.05))
-                    .border(1.0, shell::color("#f4ecdd").alpha(0.16))
+                    .fill(shell::color("#E8DCC8").alpha(0.05))
+                    .border(1.0, shell::color("#E8DCC8").alpha(0.16))
                     .child(
                         text(format!("{} · d{sides}", id.to_uppercase()))
                             .font(TextStyle {
@@ -6453,7 +6453,7 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value]) -> El {
                                 size: 10.0,
                                 ..k.ty.small
                             })
-                            .color(shell::color("#a89b88"))
+                            .color(shell::color("#C4B7A4"))
                             .align(Align::Center),
                     )
                     .child(face_row),
@@ -6589,9 +6589,9 @@ fn d4_tetrahedron(fill: rune::Color, stroke: rune::Color, plant: f32) -> Shape {
 
 fn face_pip(face: &Value, live: bool) -> El {
     let tint = if live {
-        shell::color("#ff5c00")
+        shell::color("#C6A15A")
     } else {
-        shell::color("#a89b88")
+        shell::color("#C4B7A4")
     };
     if face.as_str() == Some("blank") {
         return icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55));
@@ -6622,7 +6622,7 @@ fn face_mark(attr: &str) -> (&'static rune::Icon, rune::Color) {
         "Finesse" => (&icons::FACE_FINESSE, shell::color("#8a9a7a")),
         "Vision" => (&icons::FACE_VISION, shell::color("#6a8aaa")),
         // Dicebound's fourth face is Insight; Resolve is the older name for the same mark.
-        "Insight" | "Resolve" => (&icons::FACE_INSIGHT, shell::color("#e0a33a")),
+        "Insight" | "Resolve" => (&icons::FACE_INSIGHT, shell::color("#C6A15A")),
         _ => (&icons::FACE_EMPTY, shell::color("#5c5146")),
     }
 }
@@ -6801,7 +6801,7 @@ fn gear_chip(k: &Kit, label: &str, kind: &str, on: bool) -> El {
         .px(10.0)
         .py(6.0)
         .radius(999.0)
-        .border(1.0, if on { shell::color("#ff5c00").alpha(0.55) } else { shell::color("#f4ecdd").alpha(0.16) })
+        .border(1.0, if on { shell::color("#C6A15A").alpha(0.55) } else { shell::color("#E8DCC8").alpha(0.16) })
         .child(
             text(label.to_uppercase())
                 .font(TextStyle { weight: 650.0, size: 10.0, tracking: 0.6, ..k.ty.small })
@@ -6845,7 +6845,7 @@ fn help_rows(k: &Kit, rows: &[Value]) -> El {
                 .gap(4.0)
                 .padding(12.0)
                 .radius(4.0)
-                .fill(shell::color("#24211e"))
+                .fill(shell::color("#243447"))
                 .child(kicker_line(k, &string(row, "title").to_uppercase()))
                 .child(shell::prose(k, &string(row, "text"))),
         );
@@ -6909,7 +6909,7 @@ fn journal_heading(k: &Kit, label: &str) -> El {
             tracking: 1.4,
             ..k.ty.small
         })
-        .color(shell::color("#ff5c00"))
+        .color(shell::color("#C6A15A"))
 }
 
 fn journal_prose(k: &Kit, body: &str) -> El {
@@ -6922,12 +6922,12 @@ fn journal_prose(k: &Kit, body: &str) -> El {
         block = block.child(
             text(para)
                 .font(TextStyle {
-                    family: Family::Named("Georgia"),
+                    family: Family::Named("Fraunces"),
                     size: 15.0,
                     weight: 400.0,
                     ..k.ty.body
                 })
-                .color(shell::color("#a89b88"))
+                .color(shell::color("#C4B7A4"))
                 .wrap(),
         );
     }
@@ -6951,7 +6951,7 @@ fn journal_row(s: &Studio, k: &Kit, id: &str, title: &str, kind: &str, body: El,
                         tracking: 0.8,
                         ..k.ty.small
                     })
-                    .color(if open { shell::cream() } else { shell::color("#a89b88") })
+                    .color(if open { shell::cream() } else { shell::color("#C4B7A4") })
                     .wrap(),
             ),
     );
@@ -6970,8 +6970,8 @@ fn journal_row(s: &Studio, k: &Kit, id: &str, title: &str, kind: &str, body: El,
     let mut card = col()
         .w_full()
         .radius(4.0)
-        .fill(shell::color("#24211e"))
-        .border(1.0, shell::color("#f4ecdd").alpha(0.10))
+        .fill(shell::color("#243447"))
+        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
         .child(head)
         .on_press(move |studio: &mut Studio| {
             let opening = !studio.journal_open(&sent);

@@ -183,6 +183,58 @@ fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     run_author(&mut command, payload.as_deref())
 }
 
+/// Create a minimal scenario YAML via pack_import and return the reloaded shelf entry.
+pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario, String> {
+    let payload = serde_json::json!({
+        "scenario_id": id,
+        "title": title,
+        "ruleset": ruleset,
+    });
+    let mut command = Command::new("python3");
+    command.args([
+        "-c",
+        r#"
+import json, sys
+from pathlib import Path
+from dmcore import pack_import
+body = json.load(sys.stdin)
+path = pack_import.create_scenario_file(
+    scenario_id=str(body.get("scenario_id") or "imported-pack"),
+    title=str(body.get("title") or "Imported Pack"),
+    ruleset=str(body.get("ruleset") or "ember-lite"),
+    scenarios_dir=Path(sys.argv[1]),
+)
+print(json.dumps({"ok": True, "path": str(path), "file": path.name, "id": path.stem}))
+"#,
+    ]);
+    command.arg(crate::hold::scenarios_dir());
+    let result: serde_json::Value = run_author(&mut command, Some(payload.to_string().as_bytes()))?;
+    let file = result
+        .get("file")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "create_scenario returned no file".to_string())?;
+    let path = crate::hold::scenarios_dir().join(file);
+    read_scenario(&path).ok_or_else(|| format!("Could not reload {file}"))
+}
+
+pub fn pack_scan(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pack_import_cmd("--scan", payload)
+}
+
+pub fn pack_commit(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pack_import_cmd("--commit", payload)
+}
+
+pub fn pack_save_queue(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pack_import_cmd("--save-queue", payload)
+}
+
+fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let mut command = Command::new("python3");
+    command.args(["-m", "dmcore.pack_import", flag]);
+    run_author(&mut command, Some(payload.to_string().as_bytes()))
+}
+
 pub fn apply_board(scene: &Scenario, dry: bool) -> Result<serde_json::Value, String> {
     apply_board_in(scene, dry, &crate::hold::scenarios_dir())
 }

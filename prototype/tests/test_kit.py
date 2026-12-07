@@ -5,8 +5,9 @@ from dmcore import kit, systems
 
 
 def test_normalize_empty_and_round_trip():
-    assert kit.normalize_kit(None) == kit.empty_kit()
-    assert kit.normalize_kit({}) == kit.empty_kit()
+    empty = kit.empty_kit()
+    assert kit.normalize_kit(None)["items"] == {}
+    assert kit.normalize_kit({})["kinds"]
     filled = kit.normalize_kit({
         "items": {
             "rusty-key": {"name": "Rusty Key", "kind": "key", "effect": "opens chapel"},
@@ -19,6 +20,105 @@ def test_normalize_empty_and_round_trip():
     assert "bad" not in filled["items"]
     assert filled["npcs"]["mira"]["personality"] == "wary"
     assert filled["enemies"] == {}
+    assert filled["faces"] == {}
+    assert empty["kinds"][0]["id"] == "items"
+
+
+def test_custom_kinds_spells_and_species():
+    filled = kit.normalize_kit({
+        "kinds": [
+            {"id": "items", "label": "Items", "editor": "items"},
+            {
+                "id": "spells",
+                "label": "Spells",
+                "editor": "generic",
+                "fields": ["level", "school", "summary", "notes", "art"],
+            },
+            {
+                "id": "species",
+                "label": "Species",
+                "fields": ["size", "traits", "notes", "art"],
+            },
+        ],
+        "tables": {
+            "spells": {
+                "mage-hand": {
+                    "name": "Mage Hand",
+                    "level": "cantrip",
+                    "school": "conjuration",
+                    "summary": "A spectral hand appears.",
+                },
+            },
+            "species": {
+                "elf": {"name": "Elf", "size": "Medium", "traits": "Darkvision"},
+            },
+        },
+    })
+    ids = [row["id"] for row in filled["kinds"]]
+    assert "spells" in ids
+    assert "species" in ids
+    assert filled["tables"]["spells"]["mage-hand"]["school"] == "conjuration"
+    assert kit.lookup(filled, "spells", "mage-hand")["name"] == "Mage Hand"
+    assert kit.lookup(filled, "species", "elf")["traits"] == "Darkvision"
+
+
+def test_normalize_preserves_dicebound_abilities():
+    filled = kit.normalize_kit({
+        "items": {
+            "knife": {
+                "name": "Fisher's Knife",
+                "kind": "weapon",
+                "abilities": [
+                    {
+                        "name": "quick_slash",
+                        "cost": {"Finesse": 1},
+                        "effect": {"damage": "1d4", "status": "Bleeding", "status_rounds": 2},
+                    },
+                ],
+            },
+        },
+        "enemies": {
+            "abomata": {
+                "name": "Abomata",
+                "hp": 22,
+                "ac": 14,
+                "tier": "boss",
+                "resist": {"cut": 2},
+                "vuln": {"pierce": 1},
+                "attack_table": [
+                    {"band": "2-12", "name": "Crush", "damage": "1d6", "line": "Bulk."},
+                ],
+                "weak_points": [
+                    {"id": "seal", "name": "seal", "ac_mod": -3, "vuln": {"pierce": 2}},
+                ],
+                "body_shot": "glance",
+            },
+        },
+        "faces": {
+            "items": {
+                "id": "items",
+                "kind": "items",
+                "label": "Item card",
+                "w": 240,
+                "h": 336,
+                "slots": [
+                    {"id": "title", "label": "Title", "bind": "name", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.1},
+                ],
+            },
+        },
+    })
+    ability = filled["items"]["knife"]["abilities"][0]
+    assert ability["name"] == "quick_slash"
+    assert ability["cost"] == {"Finesse": 1}
+    assert ability["effect"]["damage"] == "1d4"
+    assert ability["effect"]["status"] == "Bleeding"
+    foe = filled["enemies"]["abomata"]
+    assert foe["resist"] == {"cut": 2}
+    assert foe["vuln"] == {"pierce": 1}
+    assert foe["attack_table"][0]["name"] == "Crush"
+    assert foe["weak_points"][0]["ac_mod"] == -3
+    assert foe["body_shot"] == "glance"
+    assert filled["faces"]["items"]["slots"][0]["bind"] == "name"
 
 
 def test_merge_template_instance_wins():

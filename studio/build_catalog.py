@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from dmcore import guides, kernels
 from dmcore.book import CHAPTERS, LANDS_ON, SHAPES, compose, family_list, family_sheet
-from dmcore.kit import KINDS as KIT_KINDS, empty_kit
+from dmcore.kit import BUILTIN_KINDS as KIT_KINDS, empty_kit, normalize_kit
 from dmcore.systems import (
     PROFILES, component_catalog, delete_profile, layout_zones, list_profiles,
     profile_for, profile_revision as revision, rules_catalog, save_profile,
@@ -127,7 +127,7 @@ def project(profile: dict, says: dict) -> dict:
         "ruling_sections": rules_catalog(str(profile.get("sheet") or family_sheet(family) or "d20")),
         "kernels": profile.get("kernels"),
         "runtime_status": profile["runtime_status"],
-        "kit": profile.get("kit") if isinstance(profile.get("kit"), dict) else empty_kit(),
+        "kit": normalize_kit(profile.get("kit")),
     }
 
 
@@ -146,7 +146,8 @@ def sync_capability_flags(profile: dict) -> dict:
             slots = int(rules.get("hand_slots") or 0)
         except (TypeError, ValueError):
             slots = 0
-        flags["hands"] = slots > 0 or bool(profile.get("hands"))
+        # Slots are authoritative when present — Off with 0 slots must stick.
+        flags["hands"] = slots > 0
     return flags
 
 
@@ -223,6 +224,8 @@ def save_studio_book(draft: dict, says: dict) -> dict:
     profile = dict(current) if current is not None else {
         key: draft[key] for key in ("id", "name", "family")
     }
+    if isinstance(draft.get("name"), str) and draft["name"].strip():
+        profile["name"] = draft["name"].strip()[:80]
     baseline = current["book"] if current is not None else compose(
         profile["family"], family_sheet(profile["family"]), False)
     if current is None and not draft["chapters"]:
@@ -272,7 +275,14 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         values = draft[field]
         if not isinstance(values, dict):
             raise ValueError(f"{field} must be a mapping.")
-        defaults = (current or {}).get(target) or {}
+        defaults = dict((current or {}).get(target) or {})
+        # Allow die_kinds when the sheet's ruling defaults include them (Dicebound).
+        if field == "mechanics" and "die_kinds" not in defaults:
+            from dmcore.rulings import DEFAULTS
+            sheet = str(profile.get("sheet") or family_sheet(profile.get("family") or "") or "")
+            sample = (DEFAULTS.get(sheet) or {}).get("die_kinds")
+            if isinstance(sample, dict) and isinstance(values.get("die_kinds"), dict):
+                defaults["die_kinds"] = sample
         for key, value in values.items():
             if key not in defaults or type(value) is not type(defaults[key]):
                 raise ValueError(f"Unknown or incorrectly typed {field} field: {key}")
@@ -287,7 +297,13 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         for kind in KIT_KINDS:
             if kind in kit and not isinstance(kit[kind], dict):
                 raise ValueError(f"kit.{kind} must be a mapping of templates.")
-        profile["kit"] = kit
+        if "tables" in kit and not isinstance(kit.get("tables"), dict):
+            raise ValueError("kit.tables must be a mapping of custom libraries.")
+        if "kinds" in kit and not isinstance(kit.get("kinds"), list):
+            raise ValueError("kit.kinds must be a list of library specs.")
+        if "faces" in kit and not isinstance(kit.get("faces"), dict):
+            raise ValueError("kit.faces must be a mapping of card layouts.")
+        profile["kit"] = normalize_kit(kit)
     if "art" in draft:
         art = draft["art"]
         if not isinstance(art, str):

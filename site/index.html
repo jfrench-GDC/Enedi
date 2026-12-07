@@ -1,0 +1,1266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Enedi Engine — The tabletop game engine</title>
+  <meta name="description" content="Enedi is the tabletop game engine. Build worlds, write rules that run, and playtest with an AI dungeon master or a human GM. The engine is the source of truth.">
+  <meta name="theme-color" content="#1B2838">
+  <link rel="icon" href="../brand/enedi/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,620;1,9..144,500&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <script>document.documentElement.classList.add("js")</script>
+  <style>
+    :root {
+      --ink: #1B2838;
+      --ink-deep: #121A24;
+      --ink-raise: #243447;
+      --bone: #E8DCC8;
+      --bone-2: #F4EBDD;
+      --brass: #C6A15A;
+      --muted: #C4B7A4;
+      --muted-ink: #5C6B7C;
+      --line: rgba(232, 220, 200, 0.16);
+      --line-ink: rgba(27, 40, 56, 0.16);
+      --serif: "Fraunces", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+      --sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --ease: cubic-bezier(.16, 1, .3, 1);
+      --nav: 76px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      background: var(--ink);
+      color: var(--bone);
+      font-family: var(--sans);
+      font-weight: 400;
+      font-size: 1.05rem;
+      line-height: 1.55;
+      text-rendering: optimizeLegibility;
+    }
+    img, svg { display: block; max-width: 100%; }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    ::selection { background: var(--brass); color: var(--ink); }
+
+    .grain {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 40;
+      opacity: .18;
+      mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='.55'/></svg>");
+    }
+    .progress {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: var(--brass);
+      transform-origin: 0 50%;
+      transform: scaleX(0);
+      z-index: 60;
+    }
+    .skip {
+      position: absolute;
+      left: 1rem;
+      top: -3rem;
+      background: var(--bone);
+      color: var(--ink);
+      padding: .5rem .8rem;
+      z-index: 80;
+    }
+    .skip:focus { top: .6rem; }
+
+    .wrap { width: min(1180px, calc(100% - 2.5rem)); margin-inline: auto; }
+    .wrap-wide { width: min(1240px, calc(100% - 2.5rem)); margin-inline: auto; }
+
+    .mark { color: currentColor; }
+    .mark use { fill: currentColor; }
+
+    /* Nav */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      min-height: var(--nav);
+      padding: .85rem 1.25rem;
+      background: rgba(27, 40, 56, 0.72);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid transparent;
+    }
+    .nav.is-scrolled { border-bottom-color: var(--line); background: rgba(18, 26, 36, 0.9); }
+    .brand { display: flex; align-items: center; gap: .7rem; color: var(--bone); }
+    .brand .mark { width: 28px; height: 25px; }
+    .lockup { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; }
+    .lockup-name {
+      font-family: var(--serif);
+      font-weight: 560;
+      font-size: 1.35rem;
+      letter-spacing: -0.03em;
+    }
+    .lockup-engine {
+      margin-top: .22rem;
+      margin-right: -.28em;
+      font-size: .58rem;
+      font-weight: 500;
+      letter-spacing: .28em;
+      text-transform: uppercase;
+      opacity: .78;
+    }
+    .nav-links {
+      display: flex;
+      gap: 1.35rem;
+      margin-left: auto;
+      scrollbar-width: none;
+    }
+    .nav-links::-webkit-scrollbar { display: none; }
+    .nav-links a {
+      position: relative;
+      font-size: .92rem;
+      color: var(--muted);
+    }
+    .nav-links a::after {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: -.35rem;
+      height: 1px;
+      background: var(--brass);
+      transform: scaleX(0);
+      transform-origin: 0 50%;
+      transition: transform .35s var(--ease);
+    }
+    .nav-links a:hover, .nav-links a.is-on { color: var(--bone); }
+    .nav-links a.is-on::after, .nav-links a:hover::after { transform: scaleX(1); }
+    .nav .btn { margin-left: .4rem; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: .5rem;
+      padding: .85rem 1.2rem;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      font-weight: 500;
+      font-size: .95rem;
+      letter-spacing: .01em;
+      transition: background .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease), transform .2s var(--ease);
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-fill { background: var(--bone); color: var(--ink); }
+    .btn-fill:hover { background: #fff; }
+    .btn-line { border-color: rgba(232, 220, 200, .45); color: var(--bone); }
+    .btn-line:hover { border-color: var(--bone); }
+    .btn:focus-visible, a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--brass);
+      outline-offset: 3px;
+    }
+
+    .kicker {
+      margin: 0 0 .8rem;
+      font-size: .78rem;
+      font-weight: 500;
+      letter-spacing: .22em;
+      text-transform: uppercase;
+      color: var(--brass);
+    }
+    h1, h2, .serif { font-family: var(--serif); font-weight: 560; letter-spacing: -0.03em; }
+    h1 {
+      margin: 0;
+      font-size: clamp(3.1rem, 7.4vw, 6.6rem);
+      line-height: .94;
+      font-weight: 560;
+    }
+    h2 {
+      margin: 0 0 1rem;
+      font-size: clamp(2.3rem, 4.6vw, 4.1rem);
+      line-height: 1.02;
+    }
+    .deck { margin: 1.35rem 0 0; max-width: 38rem; color: var(--muted); font-weight: 300; font-size: 1.15rem; }
+    .lede { margin: 0; max-width: 38rem; color: var(--muted); font-weight: 300; font-size: 1.12rem; }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      min-height: calc(100vh - var(--nav));
+      display: flex;
+      align-items: center;
+      padding: clamp(2.5rem, 7vh, 5rem) 0 clamp(3rem, 8vh, 5.5rem);
+      background:
+        radial-gradient(900px 480px at 85% 20%, rgba(198, 161, 90, .08), transparent 60%),
+        var(--ink);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.15fr .85fr;
+      gap: clamp(2rem, 5vw, 4rem);
+      align-items: center;
+    }
+    .line { display: block; overflow: hidden; }
+    .line > span {
+      display: block;
+      transform: translateY(110%);
+      animation: rise 1.05s var(--ease) forwards;
+    }
+    .line:nth-child(2) > span { animation-delay: .12s; }
+    .line:nth-child(3) > span { animation-delay: .24s; }
+    @keyframes rise { to { transform: none; } }
+    .hero .kicker, .hero .deck, .hero .cta { animation: fade .9s var(--ease) both; }
+    .hero .kicker { animation-delay: .05s; }
+    .hero .deck { animation-delay: .5s; }
+    .hero .cta { animation-delay: .66s; }
+    @keyframes fade {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: none; }
+    }
+    .cta { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.8rem; }
+    .poster {
+      position: relative;
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(232, 220, 200, .28);
+    }
+    .poster::after {
+      content: "";
+      position: absolute;
+      inset: 10px;
+      border: 1px solid rgba(232, 220, 200, .16);
+      pointer-events: none;
+    }
+    .hero-mark { width: min(68%, 280px); height: auto; color: var(--brass); overflow: visible; }
+    .wedge {
+      fill: currentColor;
+      opacity: 0;
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: wedge 1s var(--ease) forwards;
+    }
+    .wedge:nth-child(2) { animation-delay: .14s; }
+    .wedge:nth-child(3) { animation-delay: .28s; }
+    @keyframes wedge {
+      from { opacity: 0; transform: translateY(14px) scale(.94); }
+      to { opacity: 1; transform: none; }
+    }
+
+    /* Ticker */
+    .ticker {
+      border-block: 1px solid var(--line);
+      background: var(--ink-deep);
+      padding: .95rem 0 .85rem;
+      overflow: hidden;
+    }
+    .ticker-track {
+      display: flex;
+      width: max-content;
+      animation: ticker 42s linear infinite;
+    }
+    .ticker:hover .ticker-track { animation-play-state: paused; }
+    @keyframes ticker { to { transform: translateX(-50%); } }
+    .ticker ul { display: flex; list-style: none; margin: 0; padding: 0; }
+    .ticker li {
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      padding-right: 1.5rem;
+      font-size: .78rem;
+      font-weight: 500;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      color: var(--bone);
+    }
+    .ticker li::after {
+      content: "";
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--brass);
+    }
+    .ticker-note {
+      width: min(1180px, calc(100% - 2.5rem));
+      margin: .7rem auto 0;
+      color: var(--muted);
+      font-size: .82rem;
+    }
+
+    /* Statement */
+    .bone { background: var(--bone); color: var(--ink); }
+    .statement { padding: clamp(4.5rem, 12vh, 8rem) 0; }
+    .statement h2 { max-width: 11em; }
+    .statement .lede { color: var(--muted-ink); margin-top: 1.25rem; }
+    .jobs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-top: 2.8rem;
+    }
+    .job {
+      background: var(--bone-2);
+      border: 1px solid var(--line-ink);
+      padding: 1.4rem 1.4rem 1.2rem;
+    }
+    .job h3 {
+      margin: 0 0 1rem;
+      font-family: var(--serif);
+      font-size: 1.7rem;
+      font-weight: 560;
+      letter-spacing: -0.03em;
+    }
+    .job ul { margin: 0; padding: 0; list-style: none; }
+    .job li {
+      padding: .7rem 0;
+      border-top: 1px solid var(--line-ink);
+      display: grid;
+      grid-template-columns: 2.2rem 1fr;
+      gap: .4rem;
+      align-items: baseline;
+    }
+    .job li span { font-variant-numeric: tabular-nums; color: #8A6A32; font-size: .82rem; letter-spacing: .08em; }
+
+    /* Chapters */
+    section[id] { scroll-margin-top: calc(var(--nav) + 12px); }
+    .chapter { padding: clamp(4.5rem, 10vh, 7rem) 0; }
+    .split {
+      display: grid;
+      grid-template-columns: .9fr 1.1fr;
+      gap: clamp(2rem, 5vw, 5rem);
+      align-items: center;
+    }
+    .split.shot { grid-template-columns: 1.12fr .88fr; }
+    .chapter.deep { background: var(--ink-deep); }
+    .idx {
+      margin: 0 0 .35rem;
+      font-family: var(--serif);
+      font-size: 1rem;
+      letter-spacing: .14em;
+      color: var(--brass);
+    }
+    .bone .idx { color: #8A6A32; }
+    .bone .lede, .bone .deck { color: var(--muted-ink); }
+    .steps-mini { margin: 1.6rem 0 0; padding: 0; list-style: none; }
+    .steps-mini li {
+      display: grid;
+      grid-template-columns: 2.4rem 1fr;
+      gap: .6rem;
+      padding: .55rem 0;
+      border-top: 1px solid var(--line);
+    }
+    .steps-mini strong { font-weight: 500; }
+    .steps-mini span { color: var(--muted); font-weight: 300; }
+
+    html.js .reveal {
+      opacity: 0;
+      transform: translateY(22px);
+      transition: opacity .8s var(--ease), transform .8s var(--ease);
+      transition-delay: var(--d, 0ms);
+    }
+    html.js .reveal.in { opacity: 1; transform: none; }
+
+    /* Theater */
+    .panel {
+      border: 1px solid var(--line);
+      background: #1A2736;
+      padding: 1.15rem 1.2rem 1.25rem;
+    }
+    .steps { list-style: none; margin: 0; padding: 0; }
+    .step {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 1rem;
+      padding: .95rem .2rem;
+      border-top: 1px solid var(--line);
+      opacity: .38;
+      transition: opacity .45s var(--ease);
+    }
+    .step:first-child { border-top: 0; }
+    .step.is-on { opacity: 1; }
+    .step .n {
+      font-family: var(--serif);
+      font-variant-numeric: tabular-nums;
+      color: var(--brass);
+      font-size: 1.05rem;
+    }
+    .step strong { display: block; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; font-size: .78rem; }
+    .step p { margin: .3rem 0 0; }
+    .step em { font-family: var(--serif); font-style: italic; font-weight: 500; font-size: 1.2rem; color: var(--bone); }
+    .step .sub { color: var(--muted); font-size: .95rem; }
+    .meter { height: 2px; margin-top: .7rem; background: rgba(232, 220, 200, .12); transform-origin: 0 50%; }
+    .step.is-on .meter span {
+      display: block;
+      height: 100%;
+      background: var(--brass);
+      transform-origin: 0 50%;
+      animation: fill 2.8s linear;
+    }
+    @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .pips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .8rem; }
+    .pips button {
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      border-radius: 999px;
+      padding: .35rem .7rem;
+      font-size: .78rem;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .pips button.is-on { color: var(--ink); background: var(--bone); border-color: var(--bone); }
+
+    /* Studio */
+    .studio { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #162230; }
+    .studio-top {
+      display: flex;
+      align-items: center;
+      gap: .75rem;
+      background: var(--bone-2);
+      color: var(--ink);
+      padding: .75rem .9rem;
+    }
+    .studio-top .mark { width: 22px; height: 20px; }
+    .studio-top .lockup-name { font-size: 1.05rem; }
+    .studio-top .lockup-engine { font-size: .48rem; }
+    .tabs { margin-left: auto; display: flex; align-items: center; gap: .35rem; font-size: .92rem; }
+    .tabs span { padding: .28rem .7rem; }
+    .tabs .on { border: 1px solid rgba(27, 40, 56, .28); border-radius: 999px; }
+    .board {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: .7rem;
+      padding: 1rem;
+      min-height: 230px;
+    }
+    .room {
+      border: 1px solid var(--line);
+      padding: .85rem .9rem;
+      min-height: 92px;
+      background: rgba(232, 220, 200, .03);
+    }
+    .room b { display: block; font-family: var(--serif); font-size: 1.35rem; font-weight: 560; }
+    .room small { color: var(--muted); letter-spacing: .08em; text-transform: uppercase; font-size: .72rem; }
+    .room.hot { border-color: rgba(198, 161, 90, .7); }
+    .room.ghost { opacity: .55; }
+    .token {
+      position: absolute;
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--brass);
+      offset-path: path("M 36 48 H 240 V 150 H 430");
+      animation: travel 8s linear infinite;
+    }
+    @keyframes travel { to { offset-distance: 100%; } }
+    .toast {
+      margin: 0 1rem 1rem;
+      border: 1px solid rgba(198, 161, 90, .45);
+      padding: .75rem .85rem;
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      align-items: center;
+      font-size: .95rem;
+      animation: toast 9s var(--ease) infinite;
+    }
+    .toast em {
+      font-style: normal;
+      font-size: .75rem;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--ink);
+      background: var(--brass);
+      padding: .35rem .55rem;
+    }
+    @keyframes toast {
+      0%, 10% { opacity: 0; transform: translateY(8px); }
+      20%, 72% { opacity: 1; transform: none; }
+      84%, 100% { opacity: 0; transform: translateY(6px); }
+    }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      list-style: none;
+      margin: 0;
+      padding: .8rem 1rem 1rem;
+      border-top: 1px solid var(--line);
+      font-size: .78rem;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .pipeline li { color: rgba(232, 220, 200, .38); }
+    .pipeline li.is-on { color: var(--brass); }
+
+    /* Kernels */
+    .composer { display: grid; gap: 1rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .chip {
+      border: 1px solid rgba(27, 40, 56, .28);
+      background: transparent;
+      color: var(--ink);
+      border-radius: 999px;
+      padding: .55rem .9rem;
+    }
+    .chip[aria-pressed="true"] { background: var(--ink); color: var(--bone); border-color: var(--ink); }
+    .doc-card {
+      background: var(--bone-2);
+      border: 1px solid var(--line-ink);
+      padding: 1.1rem 1.15rem 1.15rem;
+    }
+    .doc-card h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 2rem;
+      font-weight: 560;
+      letter-spacing: -0.03em;
+    }
+    .doc {
+      margin: .9rem 0;
+      padding: .9rem 1rem;
+      background: var(--ink);
+      color: var(--bone);
+      font-family: var(--mono);
+      font-size: .86rem;
+      line-height: 1.55;
+      overflow: auto;
+    }
+    .proof {
+      margin: 0;
+      padding-left: .8rem;
+      border-left: 2px solid #8A6A32;
+      color: var(--muted-ink);
+    }
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .45rem .7rem;
+      margin-top: .9rem;
+      font-size: .75rem;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--muted-ink);
+    }
+    .flow b { color: var(--ink); font-weight: 500; }
+
+    /* Table */
+    .seat-stage {
+      display: grid;
+      grid-template-columns: 1.2fr .9fr .9fr;
+      gap: .7rem;
+      align-items: stretch;
+    }
+    .device {
+      border: 1px solid var(--line);
+      background: #182432;
+      padding: 1rem;
+      min-height: 250px;
+    }
+    .device header {
+      display: flex;
+      justify-content: space-between;
+      gap: .5rem;
+      font-size: .72rem;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: .8rem;
+    }
+    .device .who {
+      font-family: var(--serif);
+      font-size: 1.55rem;
+      letter-spacing: -0.03em;
+      text-transform: none;
+      color: var(--bone);
+      margin: 0 0 .7rem;
+    }
+    .device ul { margin: 0; padding: 0; list-style: none; }
+    .device li { padding: .45rem 0; border-top: 1px solid var(--line); font-size: .95rem; }
+    .device .secret { color: var(--brass); }
+    .picker { margin-top: 1rem; display: grid; gap: .8rem; }
+    .seg { display: flex; border: 1px solid var(--line); width: fit-content; }
+    .seg button { background: transparent; border: 0; padding: .55rem 1rem; color: var(--muted); }
+    .seg button[aria-pressed="true"] { background: var(--bone); color: var(--ink); }
+    .seg-label { display: block; margin-bottom: .35rem; font-size: .72rem; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+    .seat-line { margin: .2rem 0 0; min-height: 3.2em; color: var(--bone); max-width: 36rem; }
+
+    /* Memory */
+    .graph-card { border: 1px solid var(--line); background: #182432; padding: 1rem 1rem .9rem; }
+    .graph { position: relative; aspect-ratio: 520 / 340; }
+    .graph svg { position: absolute; inset: 0; width: 100%; height: 100%; color: rgba(232, 220, 200, .55); }
+    .edges .soft { stroke-dasharray: 3 5; animation: dash 14s linear infinite; }
+    @keyframes dash { to { stroke-dashoffset: -180; } }
+    .gnode {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      width: 8.5rem;
+    }
+    .gnode i {
+      display: block;
+      width: 9px; height: 9px;
+      margin: 0 auto .35rem;
+      border-radius: 50%;
+      background: var(--bone);
+    }
+    .gnode.desk i { background: transparent; border: 1.5px solid var(--brass); }
+    .gnode b { display: block; font-family: var(--serif); font-weight: 560; font-size: 1.15rem; }
+    .gnode small { color: var(--muted); font-size: .75rem; letter-spacing: .06em; }
+    .resume {
+      margin-top: .4rem;
+      padding-top: .8rem;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      color: var(--muted);
+      font-size: .92rem;
+    }
+    .resume strong { color: var(--bone); font-weight: 500; }
+    .legend { display: flex; gap: 1.2rem; margin-top: .7rem; color: var(--muted); font-size: .82rem; }
+    .legend i { display: inline-block; width: 1.1rem; height: 0; border-top: 1px solid var(--bone); vertical-align: middle; margin-right: .4rem; }
+    .legend .soft { border-top-style: dashed; border-top-color: var(--brass); }
+
+    /* Close + footer */
+    .close { padding: clamp(5rem, 14vh, 9rem) 0; text-align: left; }
+    .close h2 { max-width: 12em; }
+    .close .cta { justify-content: flex-start; }
+    .bone .btn-fill { background: var(--ink); color: var(--bone); }
+    .bone .btn-fill:hover { background: #0e1620; }
+    .bone .btn-line { border-color: rgba(27, 40, 56, .35); color: var(--ink); }
+    .specs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: .6rem 1.5rem;
+      margin: 2.5rem 0 0;
+      padding: 0;
+      list-style: none;
+      max-width: 46rem;
+    }
+    .specs li { border-top: 1px solid var(--line-ink); padding-top: .55rem; font-size: .95rem; }
+    footer {
+      background: var(--ink-deep);
+      color: var(--muted);
+      padding: 2.5rem 0 2rem;
+      border-top: 1px solid var(--line);
+    }
+    .foot {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr;
+      gap: 2rem;
+    }
+    footer .brand { color: var(--bone); margin-bottom: .8rem; }
+    footer a:hover { color: var(--bone); }
+    .foot ul { list-style: none; margin: 0; padding: 0; }
+    .foot li { margin: .35rem 0; }
+    .provenance { margin: 1.6rem 0 0; font-size: .85rem; }
+    .provenance span { margin-left: .6rem; letter-spacing: .04em; }
+    .colophon { margin: 1.4rem 0 0; font-size: .8rem; max-width: 40rem; }
+
+    @media (max-width: 900px) {
+      .nav { flex-wrap: wrap; height: auto; }
+      .nav-links { order: 3; width: 100%; margin-left: 0; gap: .9rem; overflow-x: auto; padding-bottom: .2rem; }
+      .nav .btn { margin-left: auto; }
+      .hero-grid, .split, .split.shot, .jobs, .foot, .specs { grid-template-columns: 1fr; }
+      .split .copy { order: -1; }
+      .poster { width: min(220px, 58vw); }
+      .seat-stage { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: .4rem; }
+      .device { min-width: 78%; scroll-snap-align: start; }
+      .pipeline { font-size: .68rem; letter-spacing: .08em; }
+      .token { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+      .line > span, .hero .kicker, .hero .deck, .hero .cta, .wedge, .reveal, .toast, .step {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .ticker-track ul[aria-hidden="true"] { display: none; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#engine">Skip to the engine</a>
+  <div class="progress" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0" aria-hidden="true">
+    <symbol id="enedi-mark" viewBox="0 0 132 118">
+      <path fill="currentColor" d="M 47.9,8.2 Q 49.6,4.4 50.0,8.5 L 55.4,64.0 Q 55.7,67.0 53.9,65.0 L 51.1,61.7 Q 49.5,59.9 47.7,61.9 L 35.7,76.0 L 4.3,108.5 Q 1.9,110.9 3.3,107.8 Z"/>
+      <path fill="currentColor" d="M 59.3,8.5 Q 58.5,5.4 60.6,8.1 L 128.0,96.7 Q 130.4,99.9 126.8,98.4 L 75.1,75.2 Q 72.8,74.0 74.8,72.4 L 79.0,69.0 Q 80.6,67.7 79.4,65.8 L 68.9,48.1 Z"/>
+      <path fill="currentColor" d="M 11.2,112.8 L 58.7,80.2 Q 61.1,78.6 60.3,81.4 L 57.9,86.4 Q 56.8,88.9 60.0,89.3 L 77.5,90.7 L 123.5,104.2 Q 126.8,105.2 123.4,105.6 L 11.7,115.0 Q 8.3,115.3 11.2,112.8 Z"/>
+    </symbol>
+  </svg>
+
+  <header class="nav">
+    <a class="brand" href="#top" aria-label="Enedi Engine, home">
+      <svg class="mark" viewBox="0 0 132 118" aria-hidden="true"><use href="#enedi-mark"/></svg>
+      <span class="lockup">
+        <span class="lockup-name">Enedi</span>
+        <span class="lockup-engine">Engine</span>
+      </span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#engine">Engine</a>
+      <a href="#studio">Studio</a>
+      <a href="#rules">Rules</a>
+      <a href="#table">Table</a>
+      <a href="#memory">Memory</a>
+    </nav>
+    <a class="btn btn-fill" href="#engine">See a turn</a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap-wide hero-grid">
+        <div>
+          <p class="kicker">The tabletop game engine</p>
+          <h1>
+            <span class="line"><span>Build worlds.</span></span>
+            <span class="line"><span>Write rules.</span></span>
+            <span class="line"><span>Playtest.</span></span>
+          </h1>
+          <p class="deck">Enedi runs on a machine at the table. Compose the world and the rules, then sit down — solo or together, with an AI dungeon master or a human GM. The check resolves first. The voice performs what was decided.</p>
+          <div class="cta">
+            <a class="btn btn-fill" href="#engine">Watch a turn resolve</a>
+            <a class="btn btn-line" href="#rules">Compose the rules</a>
+          </div>
+        </div>
+        <div class="poster" aria-hidden="true">
+          <svg class="hero-mark" viewBox="0 0 132 118">
+            <path class="wedge" d="M 47.9,8.2 Q 49.6,4.4 50.0,8.5 L 55.4,64.0 Q 55.7,67.0 53.9,65.0 L 51.1,61.7 Q 49.5,59.9 47.7,61.9 L 35.7,76.0 L 4.3,108.5 Q 1.9,110.9 3.3,107.8 Z"/>
+            <path class="wedge" d="M 59.3,8.5 Q 58.5,5.4 60.6,8.1 L 128.0,96.7 Q 130.4,99.9 126.8,98.4 L 75.1,75.2 Q 72.8,74.0 74.8,72.4 L 79.0,69.0 Q 80.6,67.7 79.4,65.8 L 68.9,48.1 Z"/>
+            <path class="wedge" d="M 11.2,112.8 L 58.7,80.2 Q 61.1,78.6 60.3,81.4 L 57.9,86.4 Q 56.8,88.9 60.0,89.3 L 77.5,90.7 L 123.5,104.2 Q 126.8,105.2 123.4,105.6 L 11.7,115.0 Q 8.3,115.3 11.2,112.8 Z"/>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <div class="ticker">
+      <div class="ticker-track">
+        <ul>
+          <li>d20 gates</li>
+          <li>Fate</li>
+          <li>Forged in the Dark</li>
+          <li>GURPS</li>
+          <li>Storyteller</li>
+          <li>BRP percentile</li>
+          <li>OSR</li>
+          <li>Gumshoe</li>
+          <li>Tiny d6</li>
+          <li>Amber</li>
+          <li>ICRPG</li>
+          <li>ORE</li>
+          <li>Dicebound</li>
+          <li>Quorum</li>
+        </ul>
+        <ul aria-hidden="true">
+          <li>d20 gates</li>
+          <li>Fate</li>
+          <li>Forged in the Dark</li>
+          <li>GURPS</li>
+          <li>Storyteller</li>
+          <li>BRP percentile</li>
+          <li>OSR</li>
+          <li>Gumshoe</li>
+          <li>Tiny d6</li>
+          <li>Amber</li>
+          <li>ICRPG</li>
+          <li>ORE</li>
+          <li>Dicebound</li>
+          <li>Quorum</li>
+        </ul>
+      </div>
+      <p class="ticker-note">Runnable procedures already in the engine, plus original tables — Dicebound and Quorum. Coverage is procedural, and independent of the publishers.</p>
+    </div>
+
+    <section class="statement bone">
+      <div class="wrap">
+        <p class="kicker reveal">The promise</p>
+        <h2 class="reveal" style="--d:80ms">The engine is the source of truth.</h2>
+        <p class="lede reveal" style="--d:140ms">The voice performs what the engine already decided. Come back next week and the table still knows what you rolled, what you carry, and who you have crossed.</p>
+        <div class="jobs">
+          <article class="job reveal" style="--d:180ms">
+            <h3>Engine</h3>
+            <ul>
+              <li><span>01</span> The roll, and what it changes</li>
+              <li><span>02</span> Health, inventory, objectives</li>
+              <li><span>03</span> Which seat knows which secret</li>
+              <li><span>04</span> A scenario, once you accept the patch</li>
+            </ul>
+          </article>
+          <article class="job reveal" style="--d:240ms">
+            <h3>Voice</h3>
+            <ul>
+              <li><span>01</span> Narration of the result</li>
+              <li><span>02</span> A consistent person for each character</li>
+              <li><span>03</span> The ask for the next check</li>
+              <li><span>04</span> Pacing, so the table can breathe</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="engine">
+      <div class="wrap split">
+        <div class="copy">
+          <p class="idx reveal">01 — A turn</p>
+          <h2 class="reveal" style="--d:70ms">The roll lands before the sentence.</h2>
+          <p class="lede reveal" style="--d:120ms">Someone speaks. The action is committed. The engine resolves the check, and only then does the voice perform the result. Health, inventory, and secrets change when that resolution says they do.</p>
+        </div>
+        <div class="panel reveal" style="--d:160ms" id="theater">
+          <ol class="steps">
+            <li class="step is-on" data-frame="0">
+              <span class="n">01</span>
+              <div>
+                <strong>Spoken</strong>
+                <p><em>“I check the vestry door for a draft.”</em></p>
+                <div class="meter" aria-hidden="true"><span></span></div>
+              </div>
+            </li>
+            <li class="step" data-frame="1">
+              <span class="n">02</span>
+              <div>
+                <strong>Resolved</strong>
+                <p>Spot Hidden · 24 against 45 · success</p>
+                <p class="sub">The door can open. The voice has not spoken yet.</p>
+                <div class="meter" aria-hidden="true"><span></span></div>
+              </div>
+            </li>
+            <li class="step" data-frame="2">
+              <span class="n">03</span>
+              <div>
+                <strong>Performed</strong>
+                <p><em>“The latch gives. Cold air, and the edge of a folded letter.”</em></p>
+                <p class="sub">Narration follows the number.</p>
+                <div class="meter" aria-hidden="true"><span></span></div>
+              </div>
+            </li>
+            <li class="step" data-frame="3">
+              <span class="n">04</span>
+              <div>
+                <strong>Recorded</strong>
+                <p>Vestry door: open. Letter: still unseen by the seat.</p>
+                <p class="sub">The graph keeps the consequence.</p>
+                <div class="meter" aria-hidden="true"><span></span></div>
+              </div>
+            </li>
+          </ol>
+          <div class="pips" role="group" aria-label="Steps in a turn">
+            <button type="button" data-go="0">Spoken</button>
+            <button type="button" data-go="1">Resolved</button>
+            <button type="button" data-go="2">Performed</button>
+            <button type="button" data-go="3">Recorded</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter deep" id="studio">
+      <div class="wrap split shot">
+        <div class="visual reveal">
+          <article class="studio">
+            <header class="studio-top">
+              <svg class="mark" viewBox="0 0 132 118" aria-hidden="true"><use href="#enedi-mark"/></svg>
+              <span class="lockup">
+                <span class="lockup-name">Enedi</span>
+                <span class="lockup-engine">Engine</span>
+              </span>
+              <div class="tabs" aria-hidden="true">
+                <span>World</span>
+                <span class="on">Rules</span>
+                <span>Playtest</span>
+              </div>
+            </header>
+            <div class="board">
+              <div class="room"><b>Nave</b><small>Seen</small></div>
+              <div class="room ghost"><b>Cloister</b><small>Unopened</small></div>
+              <div class="room hot"><b>Vestry</b><small>Now</small></div>
+              <div class="room"><b>Crypt</b><small>Named</small></div>
+              <span class="token" aria-hidden="true"></span>
+            </div>
+            <div class="toast">
+              <span>Proposal · a folded letter under the vestry door</span>
+              <em>Accept</em>
+            </div>
+            <ol class="pipeline" id="pipeline">
+              <li>Check</li>
+              <li>Save</li>
+              <li>Launch</li>
+              <li>Play</li>
+              <li>Resume</li>
+            </ol>
+          </article>
+        </div>
+        <div class="copy">
+          <p class="idx reveal">02 — Studio</p>
+          <h2 class="reveal" style="--d:70ms">The world is a document you can check.</h2>
+          <p class="lede reveal" style="--d:120ms">Places, doors, people, and secrets live on the board. Rules live in the book. Ask for help and the model proposes a patch — a change you accept, or leave. The file that remains is the one the validator wrote.</p>
+          <p class="lede reveal" style="--d:180ms">Check, save, launch, play, resume. That is the author’s loop, on the same machine that will host the table.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter bone" id="rules">
+      <div class="wrap split">
+        <div class="copy">
+          <p class="idx reveal">03 — Kernels</p>
+          <h2 class="reveal" style="--d:70ms">Rules that run, without a scripting language.</h2>
+          <p class="lede reveal" style="--d:120ms">A table is composed from kernels the engine already knows how to enforce. Declare what may happen. Unpublished verbs never fire.</p>
+        </div>
+        <div class="composer reveal" style="--d:140ms">
+          <div class="chips" role="group" aria-label="Kernels">
+            <button type="button" class="chip" data-kernel="roll" aria-pressed="true">Roll</button>
+            <button type="button" class="chip" data-kernel="pool" aria-pressed="true">Pool</button>
+            <button type="button" class="chip" data-kernel="spend" aria-pressed="true">Spend</button>
+            <button type="button" class="chip" data-kernel="protocol" aria-pressed="false">Protocol</button>
+            <button type="button" class="chip" data-kernel="struggle" aria-pressed="false">Card struggle</button>
+          </div>
+          <article class="doc-card">
+            <h3 id="kernel-title">Dice pool</h3>
+            <pre class="doc" id="kernel-doc"></pre>
+            <p class="proof" id="kernel-proof" aria-live="polite"></p>
+            <p class="flow"><b>Declare</b> → <b>Validate</b> → <b>Interpret</b></p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="table">
+      <div class="wrap split">
+        <div class="copy">
+          <p class="idx reveal">04 — The room</p>
+          <h2 class="reveal" style="--d:70ms">Phones are seats. Talk is the interface.</h2>
+          <p class="lede reveal" style="--d:120ms">Sit alone, or with the people around the table. An AI dungeon master, or a human GM. Each phone holds a private game — the sheet, the hand, the pack, the journal — and only what that seat has earned.</p>
+          <ol class="steps-mini reveal" style="--d:180ms">
+            <li><strong>01</strong><span><strong>Host.</strong> The engine runs on a computer in the room.</span></li>
+            <li><strong>02</strong><span><strong>Join.</strong> Each player takes a seat.</span></li>
+            <li><strong>03</strong><span><strong>Play.</strong> Speak, commit, resolve.</span></li>
+            <li><strong>04</strong><span><strong>Resume.</strong> Leave, and come back to the same world.</span></li>
+          </ol>
+        </div>
+        <div class="reveal" style="--d:160ms">
+          <div class="seat-stage">
+            <article class="device">
+              <header><span>Desk</span><span class="secret">GM only</span></header>
+              <h3 class="who">Vestry</h3>
+              <ul>
+                <li class="secret">Sealed letter · Mabel’s hand</li>
+                <li>Avery has not seen it</li>
+                <li>Door is open</li>
+              </ul>
+            </article>
+            <article class="device">
+              <header><span>Seat</span><span>You</span></header>
+              <h3 class="who">Avery</h3>
+              <ul>
+                <li>Spot Hidden 45</li>
+                <li>Nave — seen</li>
+                <li>A dry lantern</li>
+              </ul>
+            </article>
+            <article class="device">
+              <header><span>Seat</span><span>Hands</span></header>
+              <h3 class="who">Jules</h3>
+              <ul>
+                <li>Hand empty</li>
+                <li>Journal — rain in the nave</li>
+                <li>No letter on this seat</li>
+              </ul>
+            </article>
+          </div>
+          <div class="picker">
+            <div>
+              <span class="seg-label" id="company-label">Company</span>
+              <div class="seg" role="group" aria-labelledby="company-label">
+                <button type="button" data-set="company" data-value="solo" aria-pressed="true">Solo</button>
+                <button type="button" data-set="company" data-value="group" aria-pressed="false">Group</button>
+              </div>
+            </div>
+            <div>
+              <span class="seg-label" id="guide-label">Guide</span>
+              <div class="seg" role="group" aria-labelledby="guide-label">
+                <button type="button" data-set="guide" data-value="ai" aria-pressed="true">AI GM</button>
+                <button type="button" data-set="guide" data-value="human" aria-pressed="false">Human GM</button>
+              </div>
+            </div>
+            <p class="seat-line" id="seat-line" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter deep" id="memory">
+      <div class="wrap split shot">
+        <div class="graph-card reveal">
+          <div class="graph" aria-hidden="true">
+            <svg viewBox="0 0 520 340">
+              <g class="edges" fill="none" stroke="currentColor" stroke-width="1.25">
+                <path d="M260 78 L120 160"/>
+                <path class="soft" d="M260 78 L400 142"/>
+                <path d="M120 160 L260 268"/>
+                <path class="soft" d="M400 142 L260 268"/>
+              </g>
+            </svg>
+            <div class="gnode" style="left:50%;top:22%"><i></i><b>Avery</b><small>Seat</small></div>
+            <div class="gnode" style="left:23%;top:47%"><i></i><b>Vestry door</b><small>Open</small></div>
+            <div class="gnode desk" style="left:77%;top:42%"><i></i><b>Letter</b><small>Desk only</small></div>
+            <div class="gnode" style="left:50%;top:79%"><i></i><b>Mabel</b><small>Named, not met</small></div>
+          </div>
+          <div class="legend">
+            <span><i></i>On the seat</span>
+            <span><i class="soft"></i>Desk only, until play earns it</span>
+          </div>
+          <p class="resume"><strong>Closed Tuesday.</strong><span>Wednesday, the vestry door is still open.</span></p>
+        </div>
+        <div class="copy">
+          <p class="idx reveal">05 — Memory</p>
+          <h2 class="reveal" style="--d:70ms">Tomorrow, the campaign is still true.</h2>
+          <p class="lede reveal" style="--d:120ms">People, places, objects, and the lines between them stay in a graph the table can query. World truth and seat knowledge are separate records. Close the session. Resume it. The last consequence is still the last consequence.</p>
+          <ol class="steps-mini reveal" style="--d:180ms">
+            <li><strong>01</strong><span>What was rolled</span></li>
+            <li><strong>02</strong><span>Who holds the item</span></li>
+            <li><strong>03</strong><span>Which names a seat has actually heard</span></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="close bone" id="begin">
+      <div class="wrap">
+        <p class="kicker">Build worlds. Write rules. Playtest.</p>
+        <h2>Bring a world to the table.</h2>
+        <p class="lede">Studio for the author. An engine for the rolls. A seat for everyone in the room — and a voice that performs only what the book already holds.</p>
+        <div class="cta">
+          <a class="btn btn-fill" href="#engine">See a turn resolve</a>
+          <a class="btn btn-line" href="#studio">Look at Studio</a>
+        </div>
+        <ul class="specs">
+          <li>Local host</li>
+          <li>Authoritative state</li>
+          <li>Campaign graph</li>
+          <li>Private seats</li>
+          <li>Composable kernels</li>
+          <li>Check, launch, resume</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot">
+      <div>
+        <a class="brand" href="#top" aria-label="Enedi Engine">
+          <svg class="mark" viewBox="0 0 132 118" width="28" height="25" aria-hidden="true"><use href="#enedi-mark"/></svg>
+          <span class="lockup">
+            <span class="lockup-name">Enedi</span>
+            <span class="lockup-engine">Engine</span>
+          </span>
+        </a>
+        <p>The tabletop game engine. The book of record sits under the performance.</p>
+      </div>
+      <div>
+        <ul>
+          <li><a href="#engine">Engine</a></li>
+          <li><a href="#studio">Studio</a></li>
+          <li><a href="#rules">Rules</a></li>
+          <li><a href="#table">Table</a></li>
+          <li><a href="#memory">Memory</a></li>
+        </ul>
+      </div>
+      <div>
+        <p class="provenance">𒂊𒉈𒁲<span>e-ne-di · Sumerian for game, or play</span></p>
+      </div>
+    </div>
+    <div class="wrap">
+      <p class="colophon">Marketing mock, 2026. The feature set is the one in this repo: Studio, runnable procedure families, rules kernels, private seats, and campaign memory. Enedi is the name on the mark.</p>
+    </div>
+  </footer>
+
+  <script>
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const nav = document.querySelector(".nav");
+    const progress = document.querySelector(".progress");
+    const onScroll = () => {
+      nav.classList.toggle("is-scrolled", window.scrollY > 8);
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      progress.style.transform = "scaleX(" + (h > 0 ? window.scrollY / h : 0) + ")";
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    const links = [...document.querySelectorAll(".nav-links a")];
+    const spy = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const id = "#" + entry.target.id;
+        links.forEach((a) => a.classList.toggle("is-on", a.getAttribute("href") === id));
+      });
+    }, { rootMargin: "-45% 0px -45% 0px" });
+    links.forEach((a) => {
+      const section = document.querySelector(a.getAttribute("href"));
+      if (section) spy.observe(section);
+    });
+
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("in");
+        io.unobserve(entry.target);
+      });
+    }, { threshold: 0.18 });
+    document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+
+    const steps = [...document.querySelectorAll("#theater .step")];
+    const pips = [...document.querySelectorAll("#theater .pips button")];
+    let frame = 0;
+    let timer = 0;
+    function setFrame(i) {
+      frame = i;
+      steps.forEach((step, n) => {
+        const on = n === i;
+        step.classList.toggle("is-on", on);
+        if (on) step.setAttribute("aria-current", "step");
+        else step.removeAttribute("aria-current");
+        const bar = step.querySelector(".meter span");
+        if (bar) {
+          bar.style.animation = "none";
+          if (on && !reduce) {
+            void bar.offsetWidth;
+            bar.style.animation = "";
+          }
+        }
+      });
+      pips.forEach((pip, n) => {
+        pip.classList.toggle("is-on", n === i);
+        pip.setAttribute("aria-pressed", n === i ? "true" : "false");
+      });
+    }
+    function play() {
+      stop();
+      if (reduce) return;
+      timer = window.setInterval(() => setFrame((frame + 1) % steps.length), 2800);
+    }
+    function stop() { window.clearInterval(timer); }
+    const theater = document.getElementById("theater");
+    theater.addEventListener("mouseenter", stop);
+    theater.addEventListener("mouseleave", play);
+    theater.addEventListener("focusin", stop);
+    theater.addEventListener("focusout", (event) => {
+      if (!theater.contains(event.relatedTarget)) play();
+    });
+    pips.forEach((pip) => {
+      pip.addEventListener("click", () => {
+        setFrame(Number(pip.dataset.go));
+        play();
+      });
+    });
+    if (reduce) steps.forEach((step) => step.classList.add("is-on"));
+    else { setFrame(0); play(); }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stop();
+      else play();
+    });
+
+    const pipes = [...document.querySelectorAll("#pipeline li")];
+    let pipe = 0;
+    function setPipe(i) {
+      pipe = i;
+      pipes.forEach((el, n) => el.classList.toggle("is-on", n === i));
+    }
+    setPipe(0);
+    if (!reduce) {
+      window.setInterval(() => setPipe((pipe + 1) % pipes.length), 1600);
+    }
+
+    const BLURB = {
+      roll: "  roll: d20_gate",
+      pool: "  pool: refresh_on_round",
+      spend: "  spend: reject_underpay",
+      protocol: "  protocol: frame_ledger_seal",
+      struggle: "  struggle: icons_in_hand"
+    };
+    const ORDER = ["roll", "pool", "spend", "protocol", "struggle"];
+    const TITLES = {
+      "roll+pool+spend": "Dice pool",
+      "protocol": "Protocol",
+      "struggle": "Card struggle",
+      "roll": "Straight check",
+      "pool+spend": "A pool and its prices",
+      "protocol+roll": "Protocol, with a check",
+      "roll+struggle": "A struggle, plus a check"
+    };
+    const PROOF = {
+      spend: "A spend the pool cannot pay is refused before dice exist.",
+      protocol: "A seal with nothing cited does not close.",
+      struggle: "A card that is not in hand cannot be played.",
+      roll: "The check returns a result. It does not change the world by itself.",
+      pool: "The pool exists only after the refresh you declared."
+    };
+    const titleEl = document.getElementById("kernel-title");
+    const docEl = document.getElementById("kernel-doc");
+    const proofEl = document.getElementById("kernel-proof");
+    function renderKernels() {
+      const on = new Set(
+        [...document.querySelectorAll(".chip")]
+          .filter((chip) => chip.getAttribute("aria-pressed") === "true")
+          .map((chip) => chip.dataset.kernel)
+      );
+      const keys = ORDER.filter((key) => on.has(key));
+      const id = keys.join("+");
+      titleEl.textContent = TITLES[id] || (keys.length === 0 ? "Undeclared" : keys.length >= 4 ? "A composed table" : "Composed");
+      const lines = ["kernels:"];
+      keys.forEach((key) => lines.push(BLURB[key]));
+      if (!keys.length) lines.push("  # nothing declared — nothing runs");
+      docEl.textContent = lines.join("\n");
+      const proofKey = ["spend", "protocol", "struggle", "roll", "pool"].find((key) => on.has(key));
+      proofEl.textContent = proofKey ? PROOF[proofKey] : "Unpublished verbs never run.";
+    }
+    document.querySelectorAll(".chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const pressed = chip.getAttribute("aria-pressed") === "true";
+        chip.setAttribute("aria-pressed", pressed ? "false" : "true");
+        renderKernels();
+      });
+    });
+    renderKernels();
+
+    const seatLine = document.getElementById("seat-line");
+    const seatCopy = {
+      "solo+ai": "A solo table. The AI runs the adventure on your machine, and the engine keeps the book.",
+      "group+ai": "A group in the room. Phones join as seats. The AI hosts. Each player sees only their own hand.",
+      "solo+human": "You run a scenario for yourself — a GM desk, a ruleset, and a world that will resume.",
+      "group+human": "You are the GM. Players take seats on their phones. Your desk keeps the secrets."
+    };
+    const seat = { company: "solo", guide: "ai" };
+    function renderSeat() {
+      seatLine.textContent = seatCopy[seat.company + "+" + seat.guide];
+    }
+    document.querySelectorAll(".seg button").forEach((button) => {
+      button.addEventListener("click", () => {
+        const group = button.dataset.set;
+        seat[group] = button.dataset.value;
+        document.querySelectorAll('.seg button[data-set="' + group + '"]').forEach((peer) => {
+          peer.setAttribute("aria-pressed", peer === button ? "true" : "false");
+        });
+        renderSeat();
+      });
+    });
+    renderSeat();
+  </script>
+</body>
+</html>

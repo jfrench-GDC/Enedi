@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120" role="img" aria-label="Enedi">
+  <title>Enedi</title>
+  <g fill="#E8DCC8">
+    <text x="8" y="72"
+          font-family="Iowan Old Style, Palatino Linotype, Palatino, Georgia, serif"
+          font-size="64"
+          font-weight="700"
+          letter-spacing="-0.02em">Enedi</text>
+    <text x="12" y="102"
+          font-family="ui-sans-serif, system-ui, sans-serif"
+          font-size="15"
+          font-weight="500"
+          letter-spacing="0.46em">ENGINE</text>
+  </g>
+</svg>

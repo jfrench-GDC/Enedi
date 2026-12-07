@@ -25,7 +25,6 @@ fn main(s: &Studio, k: &Kit) -> El {
         .padding(24.0)
         .pl(shell::PAGE_INSET)
         .gap(14.0)
-        .child(shell::kicker(k, "DungeonMaster"))
         .child(shell::stack_title(k, "Your table"))
         .child(shell::kicker(k, "Play"))
         .child(
