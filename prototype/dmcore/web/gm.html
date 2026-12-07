@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0e0d0c">
+<meta name="theme-color" content="#121A24">
 <title>DungeonMaster — GM (master)</title>
 <script>
   (function () {
@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/ui.css">
 <style>
-  /* Local aliases onto shared TE-dark roles (tokens.css). */
+  /* Local aliases onto shared Enedi roles (tokens.css). */
   :root {
     --panel: var(--layer-01);
     --panel-2: var(--field-01);
@@ -141,7 +141,7 @@
   .entry .bubble {
     margin-top: var(--space-02); padding: var(--space-03) var(--space-04);
     border-left: var(--border-width-strong) solid var(--interactive);
-    background: rgba(255, 92, 0, .08);
+    background: rgba(var(--brass-rgb), .10);
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
     font: .92rem var(--font-serif);
   }
@@ -176,7 +176,7 @@
     font: 700 .58rem var(--font-sans); letter-spacing: .07em; text-transform: uppercase;
   }
   .pill.success { background: rgba(61, 122, 82, .25); color: #8fd39a; }
-  .pill.partial { background: rgba(224, 163, 58, .2); color: var(--label-accent); }
+  .pill.partial { background: rgba(var(--brass-rgb), .2); color: var(--label-accent); }
   .pill.fail { background: rgba(196, 74, 58, .22); color: #e08b80; }
   .enemy {
     border: var(--border-width) solid var(--border-strong);
@@ -329,7 +329,7 @@
       color: var(--text-primary);
     }
     button.primary:not(:disabled):hover {
-      background: #ff7033;
+      background: #D4B56E;
       color: var(--interactive-ink);
     }
   }

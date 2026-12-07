@@ -1,6 +1,6 @@
 # Studio parity checklist
 
-The browser is the reference for controls, visibility, outcome order and recovery. Python owns gameplay and document persistence. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
+The browser is the reference for controls, visibility, outcome order and recovery. Its paint follows Enedi Studio: ink, bone, brass, Fraunces, and Outfit. Python owns gameplay and document persistence. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
 
 | Browser reference | Shared contract | Studio acceptance workflows |
 |---|---|---|

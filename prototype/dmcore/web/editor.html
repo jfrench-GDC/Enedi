@@ -4,18 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scenario editor — DungeonMaster</title>
+<link rel="stylesheet" href="/tokens.css">
 <style>
   :root {
-    --bg: #1a140f; --bg-2: #241b14; --line: rgba(232, 214, 184, .16);
-    --cream: #f3eadc; --ink: #24180f; --ink-soft: #5c4a38;
-    --gold: #e2b657; --muted: #b5a38e; --danger: #e07a68; --ok: #b7c7a3;
-    --sans: "Avenir Next", "Segoe UI", sans-serif;
-    --serif: Georgia, "Iowan Old Style", serif;
+    --bg: #121A24; --bg-2: #1B2838; --line: rgba(232, 220, 200, .16);
+    --cream: #E8DCC8; --ink: #121A24; --ink-soft: #5C6B7C;
+    --gold: #C6A15A; --muted: #C4B7A4; --danger: #D4786A; --ok: #8FB39A;
+    --sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+    --serif: "Fraunces", "Iowan Old Style", Palatino, serif;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    background: radial-gradient(80% 40% at 0% -10%, #3a2c1c 0%, transparent 46%), var(--bg);
+    background: radial-gradient(80% 40% at 0% -10%, #243447 0%, transparent 46%), var(--bg);
     color: var(--cream); font: 15px/1.4 var(--sans);
     height: 100dvh; display: grid; grid-template-rows: auto auto 1fr;
   }
@@ -740,7 +741,7 @@ function drawWires() {
   const lines = [];
   const line = (a, b) => {
     if (!a || !b) return;
-    lines.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#e2b657" stroke-width="2" opacity="0.7"/>`);
+    lines.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#C6A15A" stroke-width="2" opacity="0.7"/>`);
   };
   if (focus) {
     const loc = locBy(focus);

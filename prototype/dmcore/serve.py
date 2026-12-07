@@ -91,6 +91,9 @@ from .theater import as_gate_alias, from_incoming, theater_from_result
 from .voice import MAX_AUDIO_BYTES, get_transcriber
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+# Same faces Studio embeds. Served so a phone can paint Enedi without a CDN.
+FONT_DIR = Path(__file__).resolve().parents[2] / "studio" / "assets" / "fonts"
+FONT_FILES = {"Fraunces.ttf": "font/ttf", "Outfit.ttf": "font/ttf"}
 COOKIE = "dm_token"
 GM_COOKIE = "dm_gm"
 ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
@@ -3072,6 +3075,14 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            font_name = parsed.path.removeprefix("/fonts/")
+            if parsed.path.startswith("/fonts/") and font_name in FONT_FILES:
+                font = FONT_DIR / font_name
+                if not font.is_file():
+                    self._send(404, b"missing font", "text/plain; charset=utf-8")
+                    return
+                self._send(200, font.read_bytes(), FONT_FILES[font_name])
+                return
             if parsed.path == "/api/turn-status":
                 if not self._token_ok():
                     self._json(403, {"error": "join the table first"})

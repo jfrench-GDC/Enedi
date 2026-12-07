@@ -1,32 +1,48 @@
 /* Player design tokens + layout primitives.
-   Roles follow Carbon; values are Teenage Engineering brutalist (te-dark).
-   See DESIGN.md. */
+   Roles follow Carbon; values match Enedi Studio and site/index.html
+   (ink / bone / brass, Fraunces + Outfit). See DESIGN.md. */
+
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/Fraunces.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Outfit";
+  src: url("/fonts/Outfit.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root,
-html[data-theme="te-dark"] {
+html[data-theme="enedi"] {
   /* —— Color (roles) —— */
-  --background: #0e0d0c;
-  --layer-01: #1a1816;
-  --layer-02: #24211e;
-  --field-01: #1f1c19;
-  --text-primary: #f4ecdd;
-  --text-secondary: #a89b88;
-  --text-helper: #7a6f62;
-  --text-on-layer: #1a1410;
-  --text-secondary-on-layer: #5c5146;
-  --border-subtle: rgba(244, 236, 221, .10);
-  --border-strong: rgba(244, 236, 221, .28);
-  --border-interactive: rgba(255, 92, 0, .55);
-  --icon-primary: #f4ecdd;
-  /* TE orange for CTAs / active only — labels keep a warmer gold. */
-  --interactive: #ff5c00;
-  --interactive-ink: #1a0a00;
-  --label-accent: #e0a33a;
+  --background: #121A24;
+  --layer-01: #1B2838;
+  --layer-02: #243447;
+  --field-01: #1B2838;
+  --text-primary: #E8DCC8;
+  --text-secondary: #C4B7A4;
+  --text-helper: #8A9AAB;
+  --text-on-layer: #121A24;
+  --text-secondary-on-layer: #5C6B7C;
+  --border-subtle: rgba(232, 220, 200, .16);
+  --border-strong: rgba(232, 220, 200, .32);
+  --border-interactive: rgba(198, 161, 90, .70);
+  --icon-primary: #E8DCC8;
+  /* Brass for CTAs and active marks. Bone stays the type color. */
+  --interactive: #C6A15A;
+  --interactive-ink: #121A24;
+  --label-accent: #C6A15A;
+  --brass-rgb: 198, 161, 90;
   --support-error: #c44a3a;
   --support-info: #3d6f9a;
   --support-success: #3d7a52;
-  --layer-inverse: #f4ecdd;
-  --layer-inverse-soft: #e7dcc8;
+  --layer-inverse: #E8DCC8;
+  --layer-inverse-soft: #F4EBDD;
 
   /* —— Spacing (4px base) —— */
   --space-01: 2px;
@@ -50,8 +66,8 @@ html[data-theme="te-dark"] {
   --border-width-strong: 2px;
 
   /* —— Type —— */
-  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: ui-serif, Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --font-sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+  --font-serif: "Fraunces", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
   --font-gothic: "UnifrakturMaguntia", "UnifrakturCook", "Old English Text MT", var(--font-serif);
   --type-label-size: .66rem;
   --type-label-track: .12em;
@@ -76,7 +92,7 @@ html[data-theme="te-dark"] {
   --ink: var(--text-on-layer);
   --ink-soft: var(--text-secondary-on-layer);
   --gold: var(--label-accent);
-  --gold-ink: #2a1c08;
+  --gold-ink: #121A24;
   --muted: var(--text-secondary);
   --line: var(--border-subtle);
   --danger: var(--support-error);
@@ -89,11 +105,11 @@ html[data-theme="te-dark"] {
   /* —— Scrollbar —— */
   --scrollbar-size: 10px;
   --scrollbar-track: var(--background);
-  --scrollbar-thumb: #3a342e;
-  --scrollbar-thumb-hover: #52483f;
+  --scrollbar-thumb: #3C4E63;
+  --scrollbar-thumb-hover: #516278;
 }
 
-/* Thin TE-dark scrollbars (Firefox + WebKit). */
+/* Thin Enedi scrollbars (Firefox + WebKit). */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -158,7 +174,7 @@ html[data-theme="te-dark"] {
 
   button.primary:not(:disabled):hover,
   .composer-actions .primary:not(:disabled):hover {
-    background: #ff7033;
+    background: #D4B56E;
     color: var(--interactive-ink);
   }
 
@@ -173,7 +189,7 @@ html[data-theme="te-dark"] {
   .journal-tab:not(.journal-tab-on):hover,
   .story-switch button:not([aria-pressed="true"]):hover {
     color: var(--text-primary);
-    background: #2e2a26;
+    background: #243447;
     border-color: var(--border-strong);
   }
 

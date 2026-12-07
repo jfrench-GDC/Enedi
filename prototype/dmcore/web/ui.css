@@ -289,7 +289,7 @@ button.way:focus-visible {
   margin: 0 0 var(--space-05);
   padding: var(--space-04) var(--space-05);
   border-radius: var(--radius-md);
-  background: rgba(255, 92, 0, .12);
+  background: rgba(var(--brass-rgb), .12);
   border: var(--border-width) solid var(--border-interactive);
   color: var(--text-primary);
 }
@@ -440,7 +440,7 @@ button.way:focus-visible {
   border-radius: 50%; flex: 0 0 auto;
   background: var(--interactive);
 }
-.journal-mark.updated { background: #c46820; }
+.journal-mark.updated { background: #C6A15A; }
 .journal-title { flex: 1 1 auto; min-width: 0; }
 .journal-kind {
   font: 650 .58rem var(--font-sans);
