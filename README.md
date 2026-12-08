@@ -1,6 +1,6 @@
-# DungeonMaster
+# Enedi Engine
 
-**Status:** Personal / side / new-company project — owned and driven outside GameDataCore’s product roadmap.
+**Status:**
 Working Studio + engine prototype; architecture and commercial bets are still being proven in the build.
 
 > **Where we are now:** `prototype/` is a **runnable vertical slice** (engine, authoritative state, scenarios,
