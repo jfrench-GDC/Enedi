@@ -188,9 +188,34 @@ def proficiency_from_points(totals: dict, *, cap: int | None = None, divisor: in
     return out
 
 
-def proficiency_from_dice(dice, *, cap: int | None = None, divisor: int | None = None) -> dict:
-    """The proficiency table implied by a character's faces."""
-    return proficiency_from_points(attribute_points(dice), cap=cap, divisor=divisor)
+def proficiency_from_dice(dice, *, cap: int | None = None, divisor: int | None = None,
+                          unlocked=None) -> dict:
+    """Proficiency is how many unlocked faces show each attribute.
+
+    One face counts once, even when its pip is 2. A blank face adds nothing.
+    A locked die (index at or past ``unlocked``) does not count. ``cap`` and
+    ``divisor`` are ignored; they remain so older call sites still load.
+    """
+    del cap, divisor
+    rows = list(dice or [])
+    if unlocked is None:
+        limit = len(rows)
+    else:
+        try:
+            limit = max(0, int(unlocked))
+        except (TypeError, ValueError):
+            limit = len(rows)
+    totals: dict[str, int] = {}
+    for die in rows[:limit]:
+        faces = die.faces if hasattr(die, "faces") else ((die or {}).get("faces") or [])
+        for face in faces:
+            shown = {
+                str(attr) for attr, pts in normalise_face(face).items()
+                if int(pts or 0) > 0
+            }
+            for attr in shown:
+                totals[attr] = totals.get(attr, 0) + 1
+    return {attr: n for attr, n in totals.items() if n}
 
 
 def _rule_int(rules: dict | None, key: str, default: int) -> int:

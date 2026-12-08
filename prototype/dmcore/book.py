@@ -54,7 +54,7 @@ KINDS = ("rule", "resolution", "stats", "track", "clock", "card", "table", "boun
 
 # The chapter each tunable section sits in when a template does not place it.
 _HOME = {
-    "dice": "sheet", "bonus": "sheet",
+    "dice": "sheet", "bonus": "sheet", "pool": "resolution",
     "fist": "resolution", "attack": "resolution", "percentile": "resolution", "d20": "resolution",
     "vitals": "price",
     "hands": "scene", "world": "scene",
@@ -390,8 +390,10 @@ FAMILIES = [
                      "Looking harder and playing a card spend the pool without opening a new round.", runs=True),
                 rule("swing-back", "The swing back",
                      "A play that hurts a living enemy stages one blow in return. Its d20 is shown at once. "
-                     "Before it lands, leftover pool can be spent on Block, Dodge, or cover, "
-                     "each raising armour class against that one blow. A killing blow provokes nothing.", runs=True),
+                     "Before it lands, leftover pool can be spent on Block, Dodge, or cover. "
+                     "You roll your action die against that blow; the cost is spent either way. "
+                     "A success raises armour class against it. A miss leaves the blow as it was rolled. "
+                     "A killing blow provokes nothing.", runs=True),
             ],
             "clocks": [
                 rule("room-round", "The room each round",
@@ -1178,6 +1180,40 @@ FAMILIES = [
         },
     },
     {
+        "id": "pool", "name": "Dice pool", "games": "Year Zero, custom success pools",
+        "says": "Roll a pool of dice from the sheet. Count faces that hit.",
+        "shape": "hits", "sheet": "pool",
+        "book": {
+            "sheet": [
+                stats("attributes", "Attributes", "1–5",
+                      ["Strength", "Agility", "Wits", "Empathy"],
+                      "Each skill sits under one attribute. The pool is attribute + skill."),
+                stats("skills", "Skills", "0–5", [],
+                      "List the skills this table uses. A check names Attribute+Skill."),
+                bound("pool"),
+            ],
+            "resolution": [
+                resolution(
+                    "test", "Skill test", "hits",
+                    "Attribute + skill in d6s", "Whether the attempt succeeds, and how many hits",
+                    "Roll the pool. Each face at or over the hit number is a success. "
+                    "Need the hits the engine values ask for. A push, spend, or second "
+                    "chance only applies when this book's Price chapter names the cost.",
+                    runs=True,
+                ),
+            ],
+            "reading": [
+                rule("hits", "Hits",
+                     "Count faces that meet the hit number. Meet the hits needed to succeed.",
+                     runs=True),
+            ],
+            "price": [
+                track("damage", "Attribute damage", 0,
+                      "When a push or blow costs the body, mark the attribute that was rolled."),
+            ],
+        },
+    },
+    {
         "id": "blank", "name": "Blank book", "games": "Your own",
         "says": "No chapters yet. Write each one.",
         "shape": "none", "sheet": "written",
@@ -1190,7 +1226,7 @@ _BY_SHEET = {
     "set": "ore", "highest": "fitd", "spend": "gumshoe", "hits": "tiny",
     "osr": "osr", "icrpg": "icrpg", "under3d6": "gurps", "fourth": "fourth",
     "fifth": "fifth", "fudge": "fate", "storyteller": "storyteller", "rank": "amber",
-    "quorum": "quorum",
+    "quorum": "quorum", "pool": "pool",
 }
 _SECTION = {section["id"]: section for section in CATALOG}
 

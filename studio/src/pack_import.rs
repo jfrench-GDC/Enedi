@@ -1,7 +1,7 @@
 //! Pack Import: local folder / PDF → review queue → scenario + kit + assets.
 
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, TextInput};
+use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
 use serde_json::Value;
 
 use crate::model::{Studio, Surface};
@@ -60,25 +60,15 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .books
         .iter()
         .filter(|book| book.runs && !s.book_archived(&book.id))
-        .map(|book| (book.id.clone(), book.name.clone()))
-        .collect();
-    let ruleset_ids: Vec<String> = books.iter().map(|(id, _)| id.clone()).collect();
-    let labels: Vec<String> = books
-        .iter()
-        .map(|(id, name)| {
-            if name.trim().is_empty() {
-                id.clone()
+        .map(|book| {
+            let label = if book.name.trim().is_empty() {
+                book.id.clone()
             } else {
-                name.clone()
-            }
+                book.name.clone()
+            };
+            (book.id.clone(), label)
         })
         .collect();
-    let selected = ruleset_ids
-        .iter()
-        .position(|id| id == &s.pack_ruleset)
-        .or(Some(0));
-    let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-    let pick_ids = ruleset_ids.clone();
 
     let mut body = col()
         .w_full()
@@ -86,19 +76,17 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .padding(24.0)
         .pl(shell::PAGE_INSET)
         .gap(14.0)
-        .child(shell::kicker(k, "Pack Import"))
         .child(shell::prose(
             k,
-            "Point at a local pack folder or a single PDF. Scan builds a review queue from folder heuristics; Commit writes the scenario, assets, and kit.",
+            "Paste a folder or PDF path, then Scan. Review what turns up, skip anything you don't want, and Commit to create the scenario.",
         ));
 
     body = body.child(
         Field::new()
-            .label("Pack folder or PDF")
+            .label("Folder or PDF")
             .control(
                 TextInput::new(&s.pack_source)
-                    .label("Pack folder or PDF")
-                    .placeholder("/path/to/pack   or   /path/to/adventure.pdf")
+                    .placeholder("/Users/you/adventures/outlaws.pdf")
                     .spellcheck(false)
                     .width(None)
                     .on_edit(|s: &mut Studio| &mut s.pack_source)
@@ -108,19 +96,27 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             .key("pack-source"),
     );
 
-    if !label_refs.is_empty() {
-        body = body.child(
-            SegmentedControl::new(&label_refs, selected)
-                .label("Ruleset")
-                .width(None)
-                .on_pick(move |s: &mut Studio, i, _| {
-                    if let Some(id) = pick_ids.get(i) {
-                        s.pack_ruleset = id.clone();
-                    }
-                })
-                .build(k)
-                .key("pack-ruleset"),
-        );
+    if !books.is_empty() {
+        body = body.child(shell::kicker(k, "Ruleset"));
+        let mut picks = row().gap(8.0).w_full().min_w(0.0);
+        for (index, (id, label)) in books.iter().enumerate() {
+            let on = s.pack_ruleset == *id;
+            let pick = id.clone();
+            picks = picks.child(
+                Button::new(label.clone())
+                    .variant(if on {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .on_press(move |s: &mut Studio| {
+                        s.pack_ruleset = pick.clone();
+                    })
+                    .build(k)
+                    .key(format!("pack-ruleset-{index}")),
+            );
+        }
+        body = body.child(picks.key("pack-ruleset-picks"));
     }
 
     body = body.child(
@@ -143,33 +139,29 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
     );
 
     if let Some(session) = s.pack_session.as_ref() {
+        let accepted = session.rows.iter().filter(|row| row.selected).count();
         body = body.child(shell::kicker(
             k,
             &format!(
-                "Queue · {} · {} rows · {} ops{}",
-                session.session,
+                "Review · {} of {} kept{}",
+                accepted,
                 session.rows.len(),
-                session.ops_count,
                 if session.validation_ok {
                     ""
                 } else {
-                    " · needs fix"
+                    " · fix before commit"
                 }
             ),
         ));
         if !session.title.is_empty() {
-            body = body.child(shell::prose(k, &format!("Proposed title: {}", session.title)));
+            body = body.child(shell::prose(k, &format!("Title: {}", session.title)));
         }
-        for issue in session
-            .validation_issues
-            .iter()
-            .chain(session.ai_issues.iter())
-            .take(6)
-        {
+        // Keep technical harvest notes quiet — only show validation problems.
+        for issue in session.validation_issues.iter().take(4) {
             body = body.child(shell::prose(k, issue));
         }
 
-        let mut table = col().w_full().gap(8.0).min_w(0.0);
+        let mut table = col().w_full().gap(10.0).min_w(0.0);
         for (index, row_data) in session.rows.iter().enumerate() {
             let row_id = row_data.id.clone();
             let accept_id = row_id.clone();
@@ -177,10 +169,11 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             let remap_id = row_id.clone();
             let selected = row_data.selected;
             let remapping = s.pack_remap_row.as_deref() == Some(row_data.id.as_str());
+            let kind_label = human_kind(&row_data.action, &row_data.kind);
             let mut actions = row()
                 .gap(8.0)
                 .child(
-                    Button::new(if selected { "Accept" } else { "Accept?" })
+                    Button::new("Keep")
                         .variant(if selected {
                             ButtonVariant::Submit
                         } else {
@@ -202,7 +195,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
                         .key(format!("pack-skip-{index}")),
                 )
                 .child(
-                    Button::new(if remapping { "Done" } else { "Remap" })
+                    Button::new(if remapping { "Done" } else { "Change" })
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut Studio| s.toggle_pack_row_remap(&remap_id))
                         .build(k)
@@ -210,44 +203,60 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
                 );
 
             if remapping {
-                let action_idx = REMAP_ACTIONS
-                    .iter()
-                    .position(|a| *a == row_data.action)
-                    .unwrap_or(0);
-                let kind_idx = REMAP_KINDS
-                    .iter()
-                    .position(|a| *a == row_data.kind)
-                    .unwrap_or(0);
                 let action_row = row_id.clone();
                 let kind_row = row_id.clone();
+                let mut action_picks = row().gap(6.0).w_full().min_w(0.0);
+                for (ai, action) in REMAP_ACTIONS.iter().enumerate() {
+                    let on = row_data.action == *action;
+                    let pick = (*action).to_string();
+                    let target = action_row.clone();
+                    action_picks = action_picks.child(
+                        Button::new(human_action(action))
+                            .variant(if on {
+                                ButtonVariant::Submit
+                            } else {
+                                ButtonVariant::Outline
+                            })
+                            .on_press(move |s: &mut Studio| {
+                                s.remap_pack_row(&target, &pick, None);
+                            })
+                            .build(k)
+                            .key(format!("pack-remap-action-{index}-{ai}")),
+                    );
+                }
+                let mut kind_picks = row().gap(6.0).w_full().min_w(0.0);
+                for (ki, kind) in REMAP_KINDS.iter().enumerate() {
+                    let on = row_data.kind == *kind;
+                    let pick = (*kind).to_string();
+                    let target = kind_row.clone();
+                    kind_picks = kind_picks.child(
+                        Button::new(human_kind_only(kind))
+                            .variant(if on {
+                                ButtonVariant::Submit
+                            } else {
+                                ButtonVariant::Outline
+                            })
+                            .on_press(move |s: &mut Studio| {
+                                s.remap_pack_row(&target, "", Some(&pick));
+                            })
+                            .build(k)
+                            .key(format!("pack-remap-kind-{index}-{ki}")),
+                    );
+                }
                 actions = col()
                     .gap(8.0)
                     .child(actions)
-                    .child(
-                        SegmentedControl::new(REMAP_ACTIONS, Some(action_idx))
-                            .label("Action")
-                            .width(None)
-                            .on_pick(move |s: &mut Studio, i, _| {
-                                if let Some(action) = REMAP_ACTIONS.get(i) {
-                                    s.remap_pack_row(&action_row, action, None);
-                                }
-                            })
-                            .build(k)
-                            .key(format!("pack-remap-action-{index}")),
-                    )
-                    .child(
-                        SegmentedControl::new(REMAP_KINDS, Some(kind_idx))
-                            .label("Kind")
-                            .width(None)
-                            .on_pick(move |s: &mut Studio, i, _| {
-                                if let Some(kind) = REMAP_KINDS.get(i) {
-                                    s.remap_pack_row(&kind_row, "", Some(kind));
-                                }
-                            })
-                            .build(k)
-                            .key(format!("pack-remap-kind-{index}")),
-                    );
+                    .child(shell::kicker(k, "Type"))
+                    .child(action_picks)
+                    .child(shell::kicker(k, "Shelf"))
+                    .child(kind_picks);
             }
+
+            let detail = if row_data.issues.is_empty() {
+                kind_label
+            } else {
+                format!("{kind_label} · {}", row_data.issues.join("; "))
+            };
 
             table = table.child(
                 row()
@@ -262,21 +271,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
                             .min_w(0.0)
                             .gap(2.0)
                             .child(shell::stack_title(k, &row_data.label))
-                            .child(shell::kicker(
-                                k,
-                                &format!(
-                                    "{} · {} · {:.0}% · {}",
-                                    row_data.action,
-                                    row_data.kind,
-                                    row_data.confidence * 100.0,
-                                    row_data.source
-                                ),
-                            ))
-                            .child(if row_data.issues.is_empty() {
-                                shell::prose(k, &row_data.status)
-                            } else {
-                                shell::prose(k, &row_data.issues.join("; "))
-                            }),
+                            .child(shell::prose(k, &detail)),
                     )
                     .child(actions),
             );
@@ -304,6 +299,54 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
     )
 }
 
+fn human_action(action: &str) -> String {
+    match action {
+        "asset" => "Art".into(),
+        "location" => "Place".into(),
+        "kit" => "Kit".into(),
+        "puzzle" => "Puzzle".into(),
+        "fact" => "Handout".into(),
+        "pdf" => "PDF".into(),
+        "doc" => "Doc".into(),
+        other => other.to_string(),
+    }
+}
+
+fn human_kind_only(kind: &str) -> String {
+    match kind {
+        "art" => "Art".into(),
+        "portraits" => "Portrait".into(),
+        "locations" => "Map".into(),
+        "items" => "Item".into(),
+        "enemies" => "Enemy".into(),
+        "npcs" => "NPC".into(),
+        "spells" => "Spell".into(),
+        "species" => "Species".into(),
+        "puzzles" => "Puzzle".into(),
+        "facts" => "Fact".into(),
+        "scenario" => "Scenario".into(),
+        "docs" => "Doc".into(),
+        "audio" => "Audio".into(),
+        other => other.to_string(),
+    }
+}
+
+fn human_kind(action: &str, kind: &str) -> String {
+    match (action, kind) {
+        ("location", _) => "Place".into(),
+        ("pdf", _) => "Adventure PDF".into(),
+        ("fact", _) => "Handout".into(),
+        ("asset", "portraits") => "Portrait".into(),
+        ("asset", _) => "Art".into(),
+        ("kit", "enemies") => "Enemy".into(),
+        ("kit", "items") => "Item".into(),
+        ("kit", "npcs") => "NPC".into(),
+        ("puzzle", _) => "Puzzle".into(),
+        ("doc", _) => "Document".into(),
+        _ => format!("{} · {}", human_action(action), human_kind_only(kind)),
+    }
+}
+
 impl Studio {
     pub fn show_pack_import(&mut self) {
         self.stuff_open = true;
@@ -313,7 +356,7 @@ impl Studio {
     pub fn scan_pack(&mut self) {
         let source = self.pack_source.text.trim().to_string();
         if source.is_empty() {
-            self.status = "Paste a local pack folder or PDF path.".into();
+            self.status = "Paste a folder or PDF path first.".into();
             return;
         }
         let ruleset = if self.pack_ruleset.trim().is_empty() {
@@ -368,7 +411,7 @@ impl Studio {
             Ok(result) => match PackSession::from_scan(&result) {
                 Ok(session) => {
                     let count = session.rows.len();
-                    self.status = format!("Scanned {count} files into the review queue.");
+                    self.status = format!("Found {count} items to review.");
                     self.pack_remap_row = None;
                     self.pack_session = Some(session);
                 }
@@ -481,7 +524,7 @@ impl Studio {
 
     pub fn commit_pack(&mut self) {
         let Some(session) = self.pack_session.clone() else {
-            self.status = "Scan a pack before committing.".into();
+            self.status = "Scan first, then Commit.".into();
             return;
         };
         let payload = serde_json::json!({
@@ -534,7 +577,7 @@ impl Studio {
                 if !id.is_empty() {
                     self.open_scenario_board(&id);
                 } else {
-                    self.status = "Pack committed.".into();
+                    self.status = "Scenario created.".into();
                 }
             }
             Err(err) => self.status = err,

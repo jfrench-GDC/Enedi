@@ -30,6 +30,7 @@ except Exception:  # pragma: no cover
 EDITABLE = (
     "title", "description", "setup", "voice", "starting_location",
     "ending_location",
+    "designer", "author", "publisher", "developer", "built_in",
     "npcs", "locations", "items", "facts", "objectives", "encounters",
     "journal",
 )
@@ -43,6 +44,7 @@ ASSIST_COLLECTIONS = frozenset({
 ASSIST_SET_PATHS = frozenset({
     "title", "description", "setup", "voice", "starting_location",
     "ending_location", "journal", "ruleset",
+    "designer", "author", "publisher", "developer", "built_in",
 })
 
 

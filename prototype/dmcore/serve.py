@@ -218,8 +218,15 @@ def describe_result(r: dict) -> str:
                 + (f", {res.get('damage')} damage" if res.get("damage") else "") + ".")
     if kind == "react":
         p = r.get("pending_attack") or {}
-        return (f"You {r.get('reaction')}: effective AC {p.get('effective_ac')} "
-                f"({'would hit' if p.get('would_hit') else 'dodged'}).")
+        c = r.get("counter") or p.get("last_counter") or {}
+        face = c.get("d20")
+        rolled = f" d20 {face}" if face is not None else ""
+        if c.get("success"):
+            landed = "you slip it" if not p.get("would_hit") else "it still hits"
+            return (f"You {r.get('reaction')}{rolled}: {landed}. "
+                    f"Effective AC {p.get('effective_ac')}.")
+        return (f"You {r.get('reaction')}{rolled}: it fails. "
+                f"The blow stands ({'would hit' if p.get('would_hit') else 'would miss'}).")
     if kind == "omen":
         return r.get("line") or r.get("effect") or "An omen takes hold."
     if kind == "death":
@@ -262,6 +269,10 @@ def describe_result(r: dict) -> str:
         return r.get("note") or "You look around."
     if kind == "look":
         return r.get("note") or "You look into the fog."
+    if kind == "study":
+        return r.get("note") or "You study the mark."
+    if kind == "recall":
+        return r.get("note") or "You remember the mark."
     if kind == "examine":
         return r.get("note") or "You look closer."
     if kind == "read":
@@ -818,11 +829,44 @@ class App:
         loc = self.scenario.location(c.current_location) if c.current_location else None
         return loc.name if loc else (c.current_location or "somewhere")
 
+    def _close_stuck_plea(self) -> None:
+        """Finish a plea that already took the boat and left you on the dock.
+
+        A later roll clears last_gate, so the transcript is the record.
+        """
+        eng = self.engine
+        if eng.campaign.status != "active":
+            return
+        pc = self._pc()
+        scene = eng._scene(pc, create=False)
+        if scene.get("captain") != "escaped":
+            return
+        line = ""
+        gate = self.last_gate if isinstance(self.last_gate, dict) else None
+        if (gate and str(gate.get("action") or "") == "Pleading to leave"
+                and gate.get("outcome") in ("success", "crit")):
+            line = str((gate.get("bands") or {}).get("success") or "").strip()
+        if not line:
+            for entry in reversed(self.transcript):
+                meta = entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
+                if meta.get("topic") != "plea" or meta.get("captain") != "escaped":
+                    continue
+                spoken = str(entry.get("text") or "").strip()
+                nested = meta.get("gate") if isinstance(meta.get("gate"), dict) else {}
+                line = spoken or str((nested.get("bands") or {}).get("success") or "").strip()
+                break
+        if not line:
+            return
+        eng._left_with_the_skiff(pc, line)
+        eng._save()
+
     def state_payload(self) -> dict:
         c = self.engine.campaign
         pc = self._pc()
         loc = self.scenario.location(c.current_location) if c.current_location else None
         profile = profile_for(c.ruleset, runtime_spec=self.engine.runtime_spec)
+        # A plea that already succeeded used to leave you standing on the dock.
+        self._close_stuck_plea()
         # Saved die_count / die_sides reshape existing characters before the UI
         # paints the pool, so a rules change is visible without waiting for Roll.
         if (profile.get("sheet") == "dice"
@@ -831,6 +875,8 @@ class App:
             self.engine._aligned_dice(pc)
         pool = pc.data.get("pool") or {}
         light_tier = self.engine._actor_light_tier(pc)
+        # A dead fight must not keep combat chrome or the doors up for this snapshot.
+        self.engine._settle_threat()
         in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
         authored = self._kernel_panel(pc)
 
@@ -935,6 +981,7 @@ class App:
                     "text": f.get("text") or "",
                     "closer": fid not in examined,
                 }
+                row.update(self._place_open_cost(f, pc))
                 places.append(row)
             elif not open_item:
                 # Scenery stays on the table after you have looked at it. Examining
@@ -1041,6 +1088,10 @@ class App:
             })
 
         seat_id = getattr(_request_ctx, "seat", None)
+        # The omen card is the blow that just landed. A won or lost case has
+        # no next blow, so the card must not ride along on the ending.
+        if c.status in ("won", "lost"):
+            self.last_omen = None
         payload = {
             "ok": True,
             "campaign_id": c.id,
@@ -1227,7 +1278,23 @@ class App:
                 "captain": self.engine.captain_state(pc.id),
                 "threat": threat,
                 "needs_glance": self.engine.needs_glance(pc.id),
+                "exit_locked": self.engine._foes_block_exit(pc),
                 "ask_knife": self._knife_is_on_his_belt(pc),
+                "ask_wait": (
+                    self.engine.campaign.current_location == "the-dock"
+                    and self.engine.captain_state(pc.id) == "here"
+                    and not bool((self.engine.scene(pc.id) or {}).get("captain_waited"))
+                ),
+                "study_mark": (
+                    self.engine.campaign.current_location == "the-dock"
+                    and "barrel" in seen_places
+                    and "barrel" not in {str(i) for i in (scene.get("marks_seen") or [])}
+                    and not self.engine.needs_glance(pc.id)
+                ),
+                "recall_mark": (
+                    "barrel" in {str(i) for i in (scene.get("marks_seen") or [])}
+                    and "barrel" not in {str(i) for i in (scene.get("marks_recalled") or [])}
+                ),
                 "revealed": sorted(revealed),
                 "sight": scene.get("sight") or ("all" if revealed else "none"),
             },
@@ -1631,20 +1698,16 @@ class App:
         if not text:
             return
         who = str(result.get("who") or "").strip()
-        prose, bubbles = self._split_dialogue(
-            text, player_text=player_text, speaker_hint=who)
-        bubbles = [b for b in bubbles
-                   if not self._is_player_line(b.get("text") or "", player_text)]
-        prose = (prose or "").strip()
-        if prose:
-            self.transcript.append({"role": "system", "text": prose, "meta": result})
-        elif not bubbles:
-            self.transcript.append({"role": "system", "text": text, "meta": result})
-        for bubble in bubbles:
-            self.transcript.append({
-                "role": "npc", "who": bubble["who"], "text": bubble["text"],
-                "meta": result,
-            })
+        # A resolved check is narration for the result card. A quote is still
+        # something they said. Splitting one quote into a system sentence, an
+        # NPC bubble, and the engine text printed the same success four times.
+        quoted = '"' in text or "“" in text
+        if isinstance(result.get("gate"), dict) and not quoted:
+            who = ""
+        entry = {"role": "npc" if who else "gm", "text": text, "meta": result}
+        if who:
+            entry["who"] = who
+        self.transcript.append(entry)
 
     def _narrate_engine_results(self, results: list, player_cue: str = "") -> str:
         """Ask the DM to speak a consequence the engine already resolved."""
@@ -1799,6 +1862,21 @@ class App:
         entry = self._with_page(entry, results)
         if not (entry.get("text") or "").strip() and not entry.get("page"):
             return
+        # Same place-teaching as /api/turn: if theater prose names a way out,
+        # grow known_places + perception edges (glance/look/move used to skip this).
+        spoken_bits = " ".join(
+            part for part in (
+                entry.get("text") or "",
+                entry.get("page") or "",
+                *(str(b.get("text") or "") for b in (entry.get("bubbles") or [])
+                  if isinstance(b, dict)),
+            ) if part
+        )
+        if spoken_bits.strip():
+            try:
+                self.engine.learn_places_mentioned(self._pc().id, spoken_bits)
+            except EngineError:
+                pass
         self.transcript.append(entry)
 
     def _speak_clock_beat(self, result: dict, *, spoken: str = "") -> None:
@@ -1817,6 +1895,47 @@ class App:
             return ""
         text = re.sub(r"\bpc's\b", "your", text, flags=re.IGNORECASE)
         return re.sub(r"\bpc\b", "you", text, flags=re.IGNORECASE)
+
+    def _place_open_cost(self, feature: dict, pc) -> dict:
+        """UI fields for an examine gate: tool, pool spend, and affordability."""
+        if not isinstance(feature, dict):
+            return {}
+        if str(feature.get("id") or "") in {
+            str(i) for i in ((self.engine.scene(pc.id) or {}).get("examined") or [])
+        }:
+            return {}
+        cost = {str(k): int(v) for k, v in (feature.get("cost") or {}).items()} \
+            if isinstance(feature.get("cost"), dict) else {}
+        need_item = str(feature.get("requires_item") or "").strip()
+        check = feature.get("check") if isinstance(feature.get("check"), dict) else None
+        if not cost and not need_item and not check:
+            return {}
+        info: dict = {}
+        if cost:
+            info["cost"] = cost
+            pool = dict(pc.data.get("pool") or {})
+            info["affordable"] = not affordability_gaps(pool, cost)
+        else:
+            info["affordable"] = True
+        if need_item:
+            info["requires_item"] = need_item
+            tool = self.engine.campaign.entities.get(need_item)
+            info["requires_name"] = tool.name if tool is not None else need_item
+            if not self.engine.has_item(pc.id, need_item):
+                info["affordable"] = False
+        if check:
+            ability = str(check.get("ability") or "").strip()
+            if ability:
+                info["ability"] = ability
+        # Hint the phone/Studio can print under the button.
+        bits = []
+        if info.get("requires_name"):
+            bits.append(str(info["requires_name"]))
+        for attr, n in cost.items():
+            bits.append(f"{attr} {n}")
+        if bits:
+            info["hint"] = " · ".join(bits)
+        return info
 
     def _tracked(self, scene: dict, places: list, ground: list,
                  improvised: list, known_places: set) -> list:
@@ -1889,7 +2008,10 @@ class App:
         if not pending:
             self.last_incoming = None
             return
-        env = from_incoming(pending, family=self._campaign_family() or "dicebound")
+        pool = dict((self._pc().data.get("pool") or {}))
+        env = from_incoming(
+            pending, family=self._campaign_family() or "dicebound", pool=pool,
+        )
         if env:
             env["event_id"] = secrets.token_hex(8)
         self.last_incoming = env
@@ -2249,6 +2371,40 @@ class App:
         self._notice([r])
         return True, None
 
+    def study(self, feature: str = "barrel") -> tuple[bool, str | None]:
+        """Spend Vision to read a mark the glance does not show."""
+        try:
+            r = execute_action(
+                {"type": "study", "actor": self._actor(), "feature": feature}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self._remember_gate(r)
+        self.last_callout = None
+        self._speak_theater([r], "I examine the mark.")
+        self._notice([r])
+        self._append_omens()
+        return True, None
+
+    def recall(self, feature: str = "barrel") -> tuple[bool, str | None]:
+        """Spend Insight, once the mark is seen, and write the journal clue."""
+        try:
+            r = execute_action(
+                {"type": "recall", "actor": self._actor(), "feature": feature}, self.engine)
+        except EngineError as e:
+            self.transcript.append({
+                "role": "system", "text": f"Rejected — {e}",
+                "meta": {"kind": "rejection", "reason": str(e)},
+            })
+            return False, str(e)
+        self.last_callout = None
+        self._speak_theater([r], "I remember where I have seen that mark.")
+        self._notice([r])
+        return True, None
+
     def look(self) -> tuple[bool, str | None]:
         try:
             r = execute_action({"type": "look", "actor": self._actor()}, self.engine)
@@ -2402,6 +2558,16 @@ class App:
             })
             return False, str(e)
         self._remember_gate(r)
+        gate = r.get("gate") if isinstance(r.get("gate"), dict) else None
+        action = str((gate or {}).get("action") or "").strip()
+        if action:
+            pc = self._pc()
+            self.transcript.append({
+                "role": "player",
+                "text": action,
+                "who": pc.name,
+                "seat": pc.id,
+            })
         if r.get("granted"):
             self.last_callout = {"kind": "received", "item": r.get("item") or r["granted"],
                                  "by": r.get("who")}
@@ -2493,11 +2659,15 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
-        # Keep the incoming theater envelope in sync with the new AC preview.
-        pending = r.get("pending_attack") if isinstance(r, dict) else None
-        if not isinstance(pending, dict):
-            pending = self._pc().data.get("pending_attack")
-        self._remember_incoming(pending if isinstance(pending, dict) else None)
+        # The enemy d20 stays where it was staged. The counter is a player die,
+        # not a second tumble of the same strike.
+        counter = r.get("counter") if isinstance(r, dict) else None
+        if isinstance(counter, dict):
+            self._remember_theater({
+                "kind": "react",
+                "reaction": r.get("reaction"),
+                "counter": counter,
+            })
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         return True, None
 
@@ -2634,6 +2804,13 @@ class App:
             self.transcript.append(player_entry)
             self._remember_utterance(player_entry)
         spoken = tr.narration if self.session.manual else self._address_by_name(tr.narration)
+        # A refused step does not happen. The model's arrival prose would
+        # otherwise tell the player they left while the engine kept them here.
+        move_rejected = any(
+            (rej.get("action") or {}).get("type") == "move" for rej in tr.rejections)
+        move_ok = any(r.get("kind") == "move" for r in tr.results)
+        if move_rejected and not move_ok:
+            spoken = ""
         if spoken:
             # Only letter / place-clock ink skips bubbles. A move or look that
             # carries Skiffman speech must still lift into dialogue cards —
@@ -3641,6 +3818,22 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         return
                     if path == "/api/look":
                         ok, err = app.commit_action(App.look)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/study":
+                        feature = str(body.get("feature") or "barrel").strip() or "barrel"
+                        ok, err = app.commit_action(App.study, feature)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/recall":
+                        feature = str(body.get("feature") or "barrel").strip() or "barrel"
+                        ok, err = app.commit_action(App.recall, feature)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:

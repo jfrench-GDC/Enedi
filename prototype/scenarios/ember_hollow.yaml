@@ -1,6 +1,8 @@
 id: ember-hollow
+built_in: true
 title: Ember Hollow
 ruleset: ember-lite
+developer: Enedi
 art: ember_hollow.yaml|cover.png
 
 description: >

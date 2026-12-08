@@ -657,6 +657,26 @@ GUIDES: dict[str, dict[str, list[dict[str, Any]]]] = {
             ),
         ],
     ),
+    "pool": _family(
+        [
+            _rule(
+                "play-authored-pool",
+                "Dice pools",
+                "A check names Attribute+Skill (or one rating). The table builds a "
+                "pool of dice from those sheet numbers, rolls, and counts faces that "
+                "hit. Tune hit face, die size, and hits needed on the Engine page.",
+            ),
+        ],
+        [
+            _rule(
+                "run-authored-pool",
+                "Calling for pool checks",
+                "Ask for Attribute+Skill when both matter. Set hits needed for hard "
+                "asks. Second chances (push, spend) stay fiction until Price names a "
+                "cost the engine can apply.",
+            ),
+        ],
+    ),
     "blank": _family(
         [
             _rule(

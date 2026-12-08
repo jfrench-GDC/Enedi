@@ -1,0 +1,90 @@
+# Year Zero Engine smoke — one outpost, one skill test.
+id: year-zero-smoke
+built_in: true
+title: Year Zero Smoke
+ruleset: year-zero
+designer: Tomas Härenstam
+publisher: Free League Publishing
+developer: Enedi
+description: >
+  A short proving scene for authored Year Zero pools. Force the bunker hatch
+  or scout the ridge before the Zone Stalker closes in.
+art: ""
+voice: |
+  Post-apocalyptic Zone. Spare, grounded. Second person as you. Name the
+  attribute and skill when the table asks for a pool.
+starting_location: bunker-ridge
+setup: >
+  Wind over rusted plating. The bunker hatch is jammed. Something moves in the
+  scrub below the ridge. What do you do?
+
+locations:
+  - id: bunker-ridge
+    name: Bunker Ridge
+    description: >
+      A concrete lip above the dead plain. The hatch wheel is seized. Tracks in
+      the ash lead down toward the scrub.
+    exits:
+      - scrub-line
+  - id: scrub-line
+    name: Scrub Line
+    description: Low brush and scrap. A Zone Stalker watches from cover.
+    exits:
+      - bunker-ridge
+
+objectives:
+  - name: Open the hatch
+    description: Force or finesse the bunker hatch before the stalker strikes.
+  - name: Spot the stalker
+    description: Scout the scrub and learn what hunts you.
+
+npcs: []
+
+encounters:
+  - id: zone-stalker
+    name: Zone Stalker
+    location: scrub-line
+    note: Hunts noise. Claws and a pounce.
+    enemies:
+      - id: zone-stalker
+        name: Zone Stalker
+        hp: 8
+        max_hp: 8
+        ac: 12
+        damage: 1d6
+
+items:
+  - id: scrap-knife
+    name: Scrap Knife
+    at: bunker-ridge
+    kind: weapon
+    note: Filed scrap blade.
+
+facts:
+  - id: hatch-seized
+    text: The hatch wheel is seized with rust; Force can break it free.
+    gm_only: true
+
+party:
+  - id: danna
+    name: Danna
+    hp: 4
+    max_hp: 4
+    attributes:
+      Strength: 3
+      Agility: 2
+      Wits: 3
+      Empathy: 2
+    skills:
+      Endure: 1
+      Force: 2
+      Fight: 2
+      Sneak: 1
+      Move: 1
+      Shoot: 1
+      Scout: 2
+      Comprehend: 1
+      Survive: 2
+      Manipulate: 1
+      Heal: 1
+      Insight: 1

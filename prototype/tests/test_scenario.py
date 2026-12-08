@@ -109,7 +109,7 @@ class TestRequiemCanon(unittest.TestCase):
         dock = self.sc.location("the-dock")
         self.assertEqual(
             [(b.get("after_round"), b.get("do")) for b in dock.clock],
-            [(1, "note"), (2, "cast_off"), (3, "close_in"), (4, "note")],
+            [(1, "note"), (2, "note"), (3, "cast_off"), (4, "close_in"), (5, "note")],
         )
         causeway = self.sc.location("the-causeway")
         self.assertEqual(

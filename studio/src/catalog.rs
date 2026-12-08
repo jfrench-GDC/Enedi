@@ -304,6 +304,11 @@ fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
     if places.is_empty() {
         return None;
     }
+    let mut credit = credits_of(map);
+    if credit.is_empty() {
+        credit = scenario_credit_fallback(&id);
+    }
+    let built_in = bool_field(map, "built_in") || scenario_builtin_fallback(&id);
     Some(Scenario {
         id,
         title: field(map, "title"),
@@ -317,6 +322,8 @@ fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
         description: field(map, "description"),
         setup: field(map, "setup"),
         voice: field(map, "voice"),
+        credit,
+        built_in,
         art: field(map, "art"),
         starting,
         ending: field(map, "ending_location"),
@@ -328,6 +335,83 @@ fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
         threats: threats_of(map.get(Value::String("encounters".into()))),
         sheets: sheets_of(map.get(Value::String("party".into()))),
     })
+}
+
+fn bool_field(map: &serde_yaml::Mapping, key: &str) -> bool {
+    match map.get(Value::String(key.into())) {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(text)) => {
+            let text = text.trim().to_ascii_lowercase();
+            text == "true" || text == "yes" || text == "1"
+        }
+        Some(Value::Number(number)) => number.as_i64() == Some(1),
+        _ => false,
+    }
+}
+
+fn scenario_builtin_fallback(id: &str) -> bool {
+    matches!(
+        id,
+        "ember-hollow"
+            | "minster-requiem"
+            | "the-haunting"
+            | "lattice-handshake"
+            | "signal-accord"
+            | "army-of-the-damned"
+            | "year-zero-smoke"
+            | "vampire-smoke"
+    )
+}
+
+fn credits_of(map: &serde_yaml::Mapping) -> crate::model::Credits {
+    if let Some(nested) = map.get(Value::String("credit".into())).and_then(Value::as_mapping) {
+        return crate::model::Credits {
+            designer: field(nested, "designer"),
+            author: field(nested, "author"),
+            publisher: field(nested, "publisher"),
+            developer: field(nested, "developer"),
+        };
+    }
+    // Flat keys, or a legacy single credit string.
+    let mut credit = crate::model::Credits {
+        designer: field(map, "designer"),
+        author: field(map, "author"),
+        publisher: field(map, "publisher"),
+        developer: field(map, "developer"),
+    };
+    if credit.is_empty() {
+        let legacy = field(map, "credit");
+        if !legacy.is_empty() {
+            if let Some((left, right)) = legacy.split_once(" · ") {
+                credit.designer = left.trim().into();
+                credit.publisher = right.trim().into();
+            } else {
+                credit.designer = legacy;
+            }
+        }
+    }
+    credit
+}
+
+fn scenario_credit_fallback(id: &str) -> crate::model::Credits {
+    match id {
+        "the-haunting" => crate::model::Credits {
+            designer: "Sandy Petersen".into(),
+            author: "Chaosium".into(),
+            publisher: "Chaosium".into(),
+            developer: "Enedi".into(),
+        },
+        "minster-requiem" => crate::model::Credits::dicebound(),
+        "lattice-handshake" | "signal-accord" => crate::model::Credits::enedi(),
+        // Sample / mapped scenarios: Enedi packaged them, did not design or author them.
+        "ember-hollow" => crate::model::Credits::developed_by_enedi(),
+        "army-of-the-damned" => crate::model::Credits {
+            author: "Community".into(),
+            developer: "Enedi".into(),
+            ..Default::default()
+        },
+        _ => crate::model::Credits::default(),
+    }
 }
 
 fn places_of(value: Option<&Value>) -> Vec<Place> {

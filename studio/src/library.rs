@@ -132,9 +132,17 @@ fn panel(s: &Studio, k: &Kit) -> El {
     }
     let Some(scene) = s.open_scenario() else {
         return col()
+            .key("shop-scenario-inspector")
             .padding(16.0)
-            .child(shell::prose(k, "Pick a scenario."));
+            .child(shell::prose(
+                k,
+                "Pick a scenario to see what it is, whether it is in your library, and add it to your cart.",
+            ));
     };
+    let owned = !scene.file.is_empty();
+    let cart_id = format!("scenario:{}", scene.id);
+    let in_cart = s.shop_cart_has(&cart_id);
+    let buy_id = scene.id.clone();
     let on_table = s
         .desk
         .as_ref()
@@ -144,8 +152,8 @@ fn panel(s: &Studio, k: &Kit) -> El {
     } else {
         scene.ruleset.clone()
     };
-    col()
-        .key("table-panel")
+    let mut column = col()
+        .key("shop-scenario-inspector")
         .w_full()
         .h_full()
         .min_h(0.0)
@@ -158,14 +166,25 @@ fn panel(s: &Studio, k: &Kit) -> El {
                 .grow(1.0)
                 .min_h(0.0),
         )
-        .child(status_line(k, shell::visible_status(s.surface, &s.status)))
-        .child(
+        .child(shell::shop_credit_pills(k, &scene.credit))
+        .child(shell::shop_library_line(k, owned))
+        .child(shell::shop_purchase_actions(
+            k,
+            owned,
+            in_cart,
+            &scene.id,
+            &scene.title,
+            &cart_id,
+            move |s| s.buy_shop_scenario(&buy_id),
+        ));
+    if owned {
+        column = column.child(
             row()
                 .w_full()
                 .gap(8.0)
                 .child(
                     Button::new("Play")
-                        .variant(ButtonVariant::Submit)
+                        .variant(ButtonVariant::Outline)
                         .help("Sit as a player")
                         .on_press(|s: &mut Studio| {
                             s.stage_picked();
@@ -190,5 +209,7 @@ fn panel(s: &Studio, k: &Kit) -> El {
                         .grow(1.0)
                         .key("play-gm"),
                 ),
-        )
+        );
+    }
+    column.child(status_line(k, shell::visible_status(s.surface, &s.status)))
 }

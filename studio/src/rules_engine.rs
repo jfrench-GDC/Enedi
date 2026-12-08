@@ -15,6 +15,7 @@ pub(super) fn runtime_label(book: &Book) -> &'static str {
     match (book.built_in, book.runs, book.runtime_status.as_str()) {
         (true, _, _) => "Built-in engine",
         (_, _, "invalid") => "Invalid engine settings",
+        (_, _, "authored") => "Authored engine · runs on this table",
         (_, true, _) => "Runs on this table",
         (_, _, "validated") => "Validated · not live",
         _ if book.kernels.is_some() => "Engine settings · not live",
@@ -41,26 +42,43 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         let pool = s.can_start_engine();
         let cards = s.can_start_engine_named(KernelSpec::CARD_TEMPLATE);
         let quorum = s.can_start_engine_named(EngineSpec::QUORUM);
+        let authored = s.can_enable_authored_pool();
         let explanation = if book.built_in {
             "Built-in runtime. Tune the values below; open Table Designer for layout."
         } else if book.runtime_status == "invalid" {
             "Saved engine is invalid."
+        } else if book.runtime_status == "authored" {
+            if book.family == "storyteller" {
+                "Authored Storyteller. Tune difficulty and sheet lists below; Act rolls Attribute+Ability."
+            } else {
+                "Authored dice pool. Tune hit faces and sheet lists below; Act rolls Attribute+Skill."
+            }
         } else if book.kernels.is_some() {
             "This engine can't be edited here."
         } else if !s.families.iter().any(|family| family.id == book.family) {
             "Reference book. Make a ruleset from a supported family."
-        } else if pool || cards || quorum {
-            "No engine yet. Pick a starter, or edit the shared values below."
+        } else if authored || pool || cards || quorum {
+            "No engine yet. Pick a starter: Dice pool for attribute+skill hits, or a declarative host."
         } else {
             "No compatible starter."
         };
         let mut starters = buttons();
+        if authored {
+            starters = starters.child(button(
+                k,
+                "Dice pool",
+                "engine-start-authored-pool",
+                true,
+                false,
+                |s| s.enable_authored_pool(),
+            ));
+        }
         if pool {
             starters = starters.child(button(
                 k,
                 "Pool & roll",
                 "engine-start",
-                true,
+                !authored,
                 false,
                 |s| s.start_engine(),
             ));

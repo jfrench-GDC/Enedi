@@ -11,6 +11,7 @@ import copy
 import unittest
 
 from dmcore.dice import (Die, face_points, normalise_face, FACE_CAP,
+                         proficiency_from_dice,
                          FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
                          QUILP_SEED_POINTS, attribute_points, POINT_BUDGET,
                          conform_dice, validate_character_dice, dice_shape)
@@ -344,7 +345,7 @@ class TestSituationalGate(BaseTest):
         eng.equip("pc", "lantern")
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         # The hand-held lantern dims the fog: DC 12, band [9, 12).
-        eng.roller = FakeRoller(faces=[10])   # d20 10 + prof 1 = 11
+        eng.roller = FakeRoller(faces=[9])    # d20 9 + Vision proficiency 2 = 11
         r = eng.use_ability("pc", "lantern", "decipher")
         self.assertEqual(r["result"], "partial")
         # the near-miss effect (a glimpse) fires, not the full success or the fail swing
@@ -356,7 +357,8 @@ class TestSituationalGate(BaseTest):
         # old 1d20-vs-DC. A fresh campaign with an empty location has no modifiers.
         _, eng, _ = dock(armed=True)
         eng.campaign.current_location = None  # no fog, no environment
-        eng._resolve("pc").data["proficiency"] = {}  # strip the investigator's bonuses
+        for die in eng._resolve("pc").data["dice"]:
+            die["faces"] = [{} for _ in (die.get("faces") or [])]
         eng._resolve("pc").data["pool"] = {"Vision": 1}
         eng.roller = FakeRoller(faces=[12])
         r = eng.use_ability("pc", "lantern", "decipher")
@@ -416,6 +418,42 @@ class TestCombatLoop(BaseTest):
         eng.roller = FakeRoller(faces=[foe_d20])
         return eng.begin_pending_attack(eng._resolve("pc"), "red townsman")
 
+    def test_townsman_intro_holds_the_swing_until_the_next_round(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        go(eng, "the-causeway", "the-town-square")
+        # Standing there without a move does not notice him.
+        self.assertFalse(eng._scene(eng._resolve("pc")).get("threat"))
+        line = eng.wake_encounter_here("pc")
+        self.assertIn("fog parts like a curtain", line.lower())
+        self.assertIn("Red Townsman is here", line)
+        self.assertIn("muttering scripture", line.lower())
+        pc = eng._resolve("pc")
+        self.assertTrue(eng._scene(pc).get("threat"))
+        self.assertIsNone(pc.data.get("pending_attack"))
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1, 10])
+        eng.roll_round("pc")
+        pending = pc.data.get("pending_attack")
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.get("attacker_name"), "Red Townsman")
+
+    def test_close_in_introduces_him_without_a_swing(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        eng.roller = FakeRoller(faces=[1] * 40)
+        for _ in range(4):
+            eng.roll_round("pc")
+        pc = eng._resolve("pc")
+        self.assertTrue(eng._scene(pc).get("threat"))
+        self.assertIsNone(pc.data.get("pending_attack"))
+        clock = next(
+            r for r in reversed(eng._results) if r.get("kind") == "roll_round"
+        ).get("clock") or ""
+        self.assertIn("fog parts like a curtain", clock.lower())
+        self.assertIn("Red Townsman is here", clock)
+        eng.roll_round("pc")
+        self.assertIsNotNone(pc.data.get("pending_attack"))
+
     def test_roll_round_opens_enemy_attack_while_fighting(self):
         _, eng, _ = dock()
         self._wake_fight(eng)
@@ -441,13 +479,21 @@ class TestCombatLoop(BaseTest):
 
     def test_cannot_leave_once_a_foe_has_seen_you(self):
         _, eng, _ = dock()
+        # The square's Red Townsman is stationed and unnoticed. Slipping past is legal.
+        go(eng, "the-causeway", "the-town-square", "the-causeway", "the-dock")
+        self.assertFalse(eng._scene(eng._resolve("pc")).get("threat"))
         townsman_here(eng)
-        # Staged but not yet noticed — the way out is still open.
+        # Staged on the dock but not yet noticed — the way out is still open.
         go(eng, "the-causeway", "the-dock")
         townsman_here(eng)
+        self.assertFalse(eng._foes_block_exit("pc"))
         self._wake_fight(eng)
         with self.assertRaises(EngineError) as ctx:
             eng.set_location("the-causeway")
+        self.assertIn("seen you", str(ctx.exception).lower())
+        self.assertEqual(eng.campaign.current_location, "the-dock")
+        with self.assertRaises(EngineError) as ctx:
+            eng.depart("pc")
         self.assertIn("seen you", str(ctx.exception).lower())
         self.assertEqual(eng.campaign.current_location, "the-dock")
         with self.assertRaises(EngineError) as ctx:
@@ -457,9 +503,34 @@ class TestCombatLoop(BaseTest):
         foe = eng._resolve("enemy-Red Townsman")
         eng.apply_damage(foe.id, 999, source="test")
         self.assertFalse(eng.in_combat("pc"))
+        self.assertFalse(eng._foes_block_exit("pc"))
         eng._resolve("pc").data.pop("moved_round", None)
         eng.set_location("the-causeway")
         self.assertEqual(eng.campaign.current_location, "the-causeway")
+
+    def test_a_missed_swing_starts_the_fight_and_shuts_the_door(self):
+        _, eng, _ = dock(armed=True)
+        townsman_here(eng)
+        self.assertFalse(eng._foes_block_exit("pc"))
+        eng._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
+        eng.roller = FakeRoller(faces=[1])  # gate fail — the blow does not land
+        eng.use_ability("pc", "knife", "hard_stab", target="red townsman")
+        self.assertTrue(eng.in_combat("pc"))
+        with self.assertRaises(EngineError) as ctx:
+            eng.set_location("the-causeway")
+        self.assertIn("seen you", str(ctx.exception).lower())
+        self.assertEqual(eng.campaign.current_location, "the-dock")
+
+    def test_escape_phase_may_still_depart_while_a_foe_stands(self):
+        _, eng, _ = dock()
+        townsman_here(eng)
+        self._wake_fight(eng)
+        pc = eng._resolve("pc")
+        self.assertTrue(eng._impart_fact_id(pc, "abomata-fallen"))
+        eng._scene(pc, create=True)["captain"] = "overboard"
+        out = eng.depart("pc")
+        self.assertEqual(out.get("escaped"), "boat")
+        self.assertEqual(eng.campaign.status, "won")
 
     def test_only_one_move_per_round(self):
         _, eng, _ = dock(armed=True)
@@ -485,10 +556,97 @@ class TestCombatLoop(BaseTest):
     def test_reaction_raises_ac_and_can_dodge_a_would_be_hit(self):
         _, eng, _ = dock()
         self._stage(eng, foe_d20=10, pool={"Brawn": 1})  # would hit AC 10
-        p = eng.react("pc", "block")            # Brawn 1 -> +2 AC
+        before = len(eng.campaign.roll_log)
+        p = eng.react("pc", "block")            # player die vs the standing 10
+        self.assertEqual(p["d20"], 10)          # the enemy face stayed
+        self.assertEqual(p["die"], "enemy")
         self.assertEqual(p["effective_ac"], 12)
         self.assertFalse(p["would_hit"])        # 10 < 12 now
         self.assertEqual(eng._resolve("pc").data["pool"], {})  # the Brawn was spent
+        counter = p["last_counter"]
+        self.assertTrue(counter["success"])
+        self.assertEqual(counter["die"], "player")
+        self.assertTrue(counter["slipped"])
+        fresh = eng.campaign.roll_log[before:]
+        self.assertTrue(fresh)
+        self.assertTrue(all(rec.actor == "pc" for rec in fresh))
+        self.assertFalse(any("attacks" in (rec.purpose or "") for rec in fresh))
+
+    def test_failed_counter_spends_and_leaves_the_blow(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=14, pool={"Brawn": 1, "Finesse": 1})
+        eng.roller = FakeRoller(faces=[4])  # 4 + Brawn proficiency still under 14
+        before = len(eng.campaign.roll_log)
+        p = eng.react("pc", "block")
+        self.assertEqual(p["d20"], 14)
+        self.assertEqual(p["dice"], [14])
+        self.assertEqual(p["defence"], 0)
+        self.assertEqual(p["effective_ac"], 10)
+        self.assertTrue(p["would_hit"])
+        self.assertFalse(p["last_counter"]["success"])
+        self.assertEqual(p["last_counter"]["die"], "player")
+        self.assertEqual(p["last_counter"]["d20"], 4)
+        self.assertNotIn("Brawn", eng._resolve("pc").data["pool"])
+        fresh = eng.campaign.roll_log[before:]
+        self.assertEqual(len(fresh), 1)
+        self.assertEqual(fresh[0].actor, "pc")
+        self.assertEqual(p["last_counter"]["ability"], "Brawn")
+        self.assertEqual(p["last_counter"]["proficiency"], 4)
+        # A second reaction can still be tried; the miss did not reroll the foe.
+        eng.roller = FakeRoller(faces=[19])
+        p2 = eng.react("pc", "dodge")
+        self.assertEqual(p2["d20"], 14)
+        self.assertTrue(p2["last_counter"]["success"])
+        self.assertEqual(p2["defence"], 2)
+
+    def test_attribute_bonus_is_proficiency_not_defence(self):
+        _, eng, _ = dock()
+        # Dodge is Finesse (two unlocked faces), defence 2. 9 + 2 loses to an enemy 12.
+        self._stage(eng, foe_d20=12, pool={"Finesse": 1})
+        eng.roller = FakeRoller(faces=[9])
+        failed = eng.react("pc", "dodge")
+        self.assertEqual(failed["d20"], 12)
+        self.assertFalse(failed["last_counter"]["success"])
+        self.assertEqual(failed["last_counter"]["total"], 11)
+        self.assertEqual(failed["last_counter"]["proficiency"], 2)
+        self.assertEqual(failed["last_counter"]["excess"], 0)
+        self.assertEqual(failed["defence"], 0)
+        self.assertTrue(failed["would_hit"])
+        self.assertEqual(eng._resolve("pc").data["pool"], {})
+
+    def test_authored_check_sets_the_counter_dc(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=10, pool={"Vision": 1})
+        pending = eng._resolve("pc").data["pending_attack"]
+        for reaction in pending["reactions"]:
+            if reaction["id"] == "cover":
+                reaction["check"] = {"ability": "Vision", "dc": 18}
+        eng.roller = FakeRoller(faces=[10])  # 10 + Vision 1 = 11, under the authored 18
+        failed = eng.react("pc", "cover")
+        self.assertEqual(failed["d20"], 10)
+        self.assertFalse(failed["last_counter"]["success"])
+        self.assertEqual(failed["last_counter"]["ability"], "Vision")
+        self.assertEqual(failed["last_counter"]["dc"], 18)
+        self.assertTrue(failed["would_hit"])
+        self.assertNotIn("Vision", eng._resolve("pc").data["pool"])
+
+    def test_defence_is_the_bonus_when_a_counter_names_no_attribute(self):
+        _, eng, _ = dock()
+        self._stage(eng, foe_d20=10, pool={})
+        pending = eng._resolve("pc").data["pending_attack"]
+        pending["reactions"].append({
+            "id": "parry", "name": "Parry", "defence": 2, "cost": {},
+        })
+        eng.roller = FakeRoller(faces=[8])  # 8 + defence 2 meets the enemy 10
+        held = eng.react("pc", "parry")
+        self.assertEqual(held["d20"], 10)
+        self.assertEqual(held["die"], "enemy")
+        self.assertTrue(held["last_counter"]["success"])
+        self.assertEqual(held["last_counter"]["die"], "player")
+        self.assertEqual(held["last_counter"]["total"], 10)
+        self.assertEqual(held["last_counter"]["excess"], 2)
+        self.assertEqual(held["effective_ac"], 12)
+        self.assertFalse(held["would_hit"])
 
     def test_unaffordable_reaction_is_rejected(self):
         _, eng, _ = dock()
@@ -604,14 +762,40 @@ class TestCombatLoop(BaseTest):
         studied = eng.examine("pc", "The Sealed Abomata")
         self.assertIn("cracked-seal", studied.get("weak_points") or [])
         self.assertIn("cracked-seal", (pc.data.get("known_weak_points") or {}).get(boss.id) or [])
-        # Weak point: full damage
+        # Weak point: full weapon damage, plus the seal's authored wound.
+        # The wound is larger than the HP left after the glance, so the
+        # reported damage is what remained and the horror drops.
         pc.data["pool"] = {"Finesse": 2, "Brawn": 2}
         eng.roller = FakeRoller(faces=[20, 4])
         aimed = eng.use_ability("pc", "knife", "hard_stab", target="cracked seal")
         self.assertFalse(aimed.get("glancing"))
-        self.assertEqual(aimed.get("damage"), 6)
+        self.assertEqual(aimed.get("damage"), 17)
         self.assertEqual(aimed.get("weak_point"), "cracked-seal")
-        self.assertEqual(boss.hp, 11)
+        self.assertEqual(boss.hp, 0)
+
+    def test_aimed_fist_into_the_known_seal_is_the_wound(self):
+        """Bare fists stay at 1 on the body. The cracked seal is the wound."""
+        _, eng, _ = dock()
+        boss = eng._resolve("enemy-The Bell-Horror")
+        boss.data["location"] = "the-dock"
+        boss.data["hp"] = 22
+        pc = eng._resolve("pc")
+        eng._ensure_fight(pc)
+        pc.data["known_weak_points"] = {boss.id: ["cracked-seal"]}
+        pc.data["pool"] = {"Brawn": 2}
+        eng.roller = FakeRoller(faces=[18])
+        body = eng.strike("pc", boss.id, attribute="Brawn")
+        self.assertTrue(body["hit"])
+        self.assertNotIn("weak_point", body)
+        self.assertEqual(body["damage"], 1)
+        self.assertEqual(boss.hp, 21)
+        eng.roller = FakeRoller(faces=[12])
+        aimed = eng.strike("pc", "cracked-seal", attribute="Brawn")
+        self.assertTrue(aimed["hit"])
+        self.assertEqual(aimed.get("weak_point"), "cracked-seal")
+        self.assertEqual(aimed["ac"], 1)
+        self.assertEqual(aimed["damage"], 22)
+        self.assertEqual(boss.hp, 0)
 
     def test_look_finds_abomata_weak_points(self):
         _, eng, _ = dock(armed=True)
@@ -743,11 +927,21 @@ class TestD016(BaseTest):
     proficiency derived from those points, crits add force, excess spend is a
     capped d20 bonus, and a short spend changes nothing."""
 
+    def test_proficiency_counts_unlocked_faces_once_each(self):
+        dice = [
+            {"id": "open", "faces": [{"Finesse": 1}, {"Finesse": 2}, {"Brawn": 1}, {}]},
+            {"id": "locked", "faces": [{"Finesse": 1}, {}, {}, {}]},
+        ]
+        table = proficiency_from_dice(dice, unlocked=1)
+        self.assertEqual(table.get("Finesse"), 2)
+        self.assertEqual(table.get("Brawn"), 1)
+        self.assertEqual(proficiency_from_dice(dice, unlocked=2).get("Finesse"), 3)
+
     def test_proficiency_comes_from_the_faces(self):
         _, eng, _ = dock()
         pc = eng._resolve("pc")
         self.assertEqual(pc.data["proficiency"], {
-            "Brawn": 2, "Finesse": 1, "Vision": 1, "Insight": 1,
+            "Brawn": 4, "Finesse": 2, "Vision": 2, "Insight": 2,
         })
         self.assertNotIn("Sanity", attribute_points(pc.data["dice"]))
         self.assertEqual(attribute_points(pc.data["dice"])["Insight"], 2)
@@ -783,13 +977,13 @@ class TestD016(BaseTest):
         _, eng, _ = dock(armed=True)
         townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 1, "Finesse": 6}
-        # 11 + Finesse proficiency 1 + capped excess 3 = 15, which just clears DC 15.
+        # 11 + Finesse proficiency 2 + capped excess 3 = 16, which clears DC 15.
         # An uncapped +5 would have made 17. The extra Finesse is still spent.
         eng.roller = FakeRoller(faces=[11])
         r = eng.use_ability("pc", "knife", "hard_stab", target="red townsman",
                             spend={"Finesse": 6, "Brawn": 1})
         self.assertEqual(r["gate"]["excess"], 3)
-        self.assertEqual(r["gate"]["total"], 15)
+        self.assertEqual(r["gate"]["total"], 16)
         self.assertEqual(r["result"], "success")
         self.assertEqual(r["cost"], {"Finesse": 6, "Brawn": 1})
         self.assertEqual(eng._resolve("pc").data["pool"], {})
@@ -823,6 +1017,127 @@ class TestD016(BaseTest):
         self.assertTrue(eng.has_item("pc", "crowbar"))
         with self.assertRaises(NotHereError):
             eng.take("pc", "crowbar")
+
+
+class TestDockFeatureGates(BaseTest):
+    """Slipway seals: crate needs knife + Finesse 1; barrel needs pry + Brawn 1;
+    look harder always spends Vision 1."""
+
+    def test_crate_refuses_without_the_knife(self):
+        _, eng, _ = dock()
+        scene = eng._scene(eng._resolve("pc"), create=True)
+        scene["features"] = ["crate"]
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
+        with self.assertRaises(EngineError) as caught:
+            eng.examine("pc", "crate")
+        self.assertIn("Fisher", str(caught.exception))
+
+    def test_crate_opens_with_knife_and_brawn_one(self):
+        _, eng, _ = dock()
+        scene = eng._scene(eng._resolve("pc"), create=True)
+        scene["features"] = ["crate"]
+        eng.add_item("pc", "knife")
+        blade = eng._world_item("knife")
+        if blade is not None:
+            blade.data["at"] = None
+            blade.data["held_by"] = "pc"
+        eng._resolve("pc").data["pool"] = {"Finesse": 1}
+        eng.roller = FakeRoller(faces=[20])
+        out = eng.examine("pc", "crate")
+        self.assertTrue(out.get("opened"))
+        self.assertIn("crowbar", out.get("found") or [])
+        self.assertEqual(out.get("cost"), {"Finesse": 1})
+        self.assertEqual(eng._resolve("pc").data.get("pool"), {})
+
+    def test_barrel_refuses_without_the_pry(self):
+        _, eng, _ = dock()
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
+        with self.assertRaises(EngineError) as caught:
+            eng.examine("pc", "barrel")
+        self.assertIn("Iron Wedge", str(caught.exception))
+
+    def test_barrel_opens_with_pry_and_brawn_two(self):
+        _, eng, _ = dock()
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng.take("pc", "crowbar")
+        eng._resolve("pc").data["pool"] = {"Brawn": 1}
+        eng.roller = FakeRoller(faces=[20])
+        out = eng.examine("pc", "barrel")
+        self.assertTrue(out.get("opened"))
+        self.assertIn("harbour-chart", out.get("found") or [])
+        self.assertEqual(out.get("cost"), {"Brawn": 1})
+        self.assertEqual(eng._resolve("pc").data.get("pool"), {})
+
+    def test_look_harder_refuses_without_vision(self):
+        _, eng, _ = dock()
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
+        with self.assertRaises(UnaffordableError):
+            eng.look("pc")
+
+    def test_barrel_mark_is_vision_then_an_insight_journal(self):
+        """Glance hides the sigil. Vision reveals it. Insight writes the journal.
+
+        A failed examine still spends Vision and leaves the mark hidden. Pry is
+        a separate action and does not write the memory.
+        """
+        _, eng, _ = dock()
+        glanced = eng.glance("pc")
+        low = glanced["note"].lower()
+        self.assertNotIn("sigil", low)
+        self.assertNotIn("seen before", low)
+        self.assertNotIn("crimson", low)
+        pc = eng._resolve("pc")
+        pc.data["pool"] = {"Vision": 1, "Insight": 1, "Brawn": 1}
+        eng.roller = FakeRoller(faces=[1])
+        missed = eng.study_mark("pc", "barrel")
+        self.assertFalse(missed.get("revealed"))
+        self.assertNotIn("sigil", missed["note"].lower())
+        self.assertEqual(pc.data.get("pool"), {"Insight": 1, "Brawn": 1})
+        scene = eng._scene(pc)
+        self.assertNotIn("barrel", scene.get("marks_seen") or [])
+        with self.assertRaises(EngineError):
+            eng.recall_mark("pc", "barrel")
+        self.assertEqual(pc.data.get("pool"), {"Insight": 1, "Brawn": 1})
+        pc.data["pool"] = {"Vision": 1, "Insight": 1}
+        eng.roller = FakeRoller(faces=[20])
+        seen = eng.study_mark("pc", "barrel")
+        self.assertTrue(seen.get("revealed"))
+        self.assertIn("sigil", seen["note"].lower())
+        self.assertNotIn("seen before", seen["note"].lower())
+        self.assertEqual(pc.data.get("pool"), {"Insight": 1})
+        self.assertIn("barrel", eng._scene(pc).get("marks_seen") or [])
+        self.assertNotIn("dock-barrel", {e["id"] for e in eng.journal_for("pc")})
+        pc.data["pool"] = {"Vision": 1, "Insight": 1}
+        again = eng.study_mark("pc", "barrel")
+        self.assertTrue(again.get("already"))
+        self.assertEqual(pc.data.get("pool"), {"Vision": 1, "Insight": 1})
+        memory = eng.recall_mark("pc", "barrel")
+        self.assertIn("seen that mark before", memory["note"].lower())
+        self.assertIn("margins of cases", memory["note"].lower())
+        self.assertEqual(pc.data.get("pool"), {"Vision": 1})
+        self.assertIn("dock-barrel", {e["id"] for e in eng.journal_for("pc")})
+        pc.data["pool"] = {"Insight": 1}
+        second = eng.recall_mark("pc", "barrel")
+        self.assertTrue(second.get("already"))
+        self.assertEqual(pc.data.get("pool"), {"Insight": 1})
+        # Opening the barrel is still the pry, and it does not write the clue.
+        _, other, _ = dock()
+        other._scene(other._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        other.take("pc", "crowbar")
+        other._resolve("pc").data["pool"] = {"Brawn": 1}
+        other.roller = FakeRoller(faces=[20])
+        opened = other.examine("pc", "barrel")
+        self.assertTrue(opened.get("opened"))
+        self.assertNotIn("dock-barrel", {e["id"] for e in other.journal_for("pc")})
+        self.assertNotIn("barrel", other._scene(other._resolve("pc")).get("marks_seen") or [])
+
+    def test_look_harder_spends_vision_one(self):
+        _, eng, _ = dock()
+        eng._resolve("pc").data["pool"] = {"Vision": 2, "Brawn": 1}
+        eng.roller = FakeRoller(faces=[20])
+        out = eng.look("pc")
+        self.assertIn(out.get("result"), ("success", "crit"))
+        self.assertEqual(eng._resolve("pc").data.get("pool"), {"Vision": 1, "Brawn": 1})
 
 
 # --------------------------------------------------------------------------- #
@@ -859,7 +1174,7 @@ def warp(eng, location):
 class TestLingerClocks(BaseTest):
     """Staying in a place counts rounds; leaving pauses that place's clock."""
 
-    def test_dock_still_casts_off_on_the_second_counted_roll(self):
+    def test_dock_warns_then_casts_off_on_the_third_counted_roll(self):
         _, eng, _ = dock(armed=True)
         eng.equip("pc", "lantern")  # keep fog from rolling omens into the clock test
         eng.roller = FakeRoller(faces=[1, 1, 1, 1])
@@ -867,11 +1182,17 @@ class TestLingerClocks(BaseTest):
         self.assertEqual(eng.captain_state("pc"), "here")
         scene = eng._scene(eng._resolve("pc"))
         self.assertEqual(int(scene.get("clock_round", 0) or 0), 1)
-        # Round 1 is atmospheric note (ClickUp whisper/gull); cast_off stays on 2.
+        # Round 1 is the atmospheric note. Round 2 warns. Cast-off is round 3.
         whisper = next(
             r for r in reversed(eng._results) if r.get("kind") == "roll_round"
         ).get("clock")
         self.assertIn("whisper", (whisper or "").lower())
+        eng.roll_round("pc")
+        self.assertEqual(eng.captain_state("pc"), "here")
+        warning = next(
+            r for r in reversed(eng._results) if r.get("kind") == "roll_round"
+        ).get("clock")
+        self.assertIn("will not stay", (warning or "").lower())
         eng.roll_round("pc")
         self.assertEqual(eng.captain_state("pc"), "left")
         clock = next(
@@ -926,17 +1247,67 @@ class TestLingerClocks(BaseTest):
         eng.equip("pc", "lantern")
         eng.roller = FakeRoller(faces=[1, 1, 1, 1, 1, 1, 1, 1])
         eng.roll_round("pc")
+        eng.roll_round("pc")  # warning — he is still at the tiller
         eng.roll_round("pc")  # cast_off
         self.assertEqual(eng.captain_state("pc"), "left")
         go(eng, "the-causeway")
         eng.roll_round("pc")
         go(eng, "the-dock")
-        eng.roll_round("pc")  # dock round 3 → close_in, not another cast_off
+        eng.roll_round("pc")  # dock round 4 → close_in, not another cast_off
         self.assertEqual(eng.captain_state("pc"), "left")
         dock_scene = eng._resolve("pc").data["scenes"]["the-dock"]
         self.assertIn("1:note", dock_scene.get("clock_fired") or [])
-        self.assertIn("2:cast_off", dock_scene.get("clock_fired") or [])
-        self.assertIn("3:close_in", dock_scene.get("clock_fired") or [])
+        self.assertIn("2:note", dock_scene.get("clock_fired") or [])
+        self.assertIn("3:cast_off", dock_scene.get("clock_fired") or [])
+        self.assertIn("4:close_in", dock_scene.get("clock_fired") or [])
+
+    def test_insight_delays_cast_off_once(self):
+        _, eng, _ = dock(armed=True)
+        eng.equip("pc", "lantern")
+        pc = eng._resolve("pc")
+        # A miss spends Insight and leaves the round-3 departure.
+        pc.data["pool"] = {"Insight": 1}
+        eng.roller = FakeRoller(faces=[1])
+        missed = eng.talk("pc", "wait")
+        self.assertEqual(pc.data.get("pool") or {}, {})
+        self.assertEqual(int(eng._scene(pc).get("captain_delay") or 0), 0)
+        self.assertFalse(eng._scene(pc).get("captain_waited"))
+        self.assertIn("will not stay", (missed.get("text") or "").lower())
+        self.assertEqual(eng.captain_state("pc"), "here")
+        # A hit pushes cast-off (and the beats after it) by three counted rounds.
+        pc.data["pool"] = {"Insight": 1}
+        eng.roller = FakeRoller(faces=[20])
+        held = eng.talk("pc", "wait")
+        self.assertEqual(pc.data.get("pool") or {}, {})
+        self.assertTrue(eng._scene(pc).get("captain_waited"))
+        self.assertEqual(int(eng._scene(pc).get("captain_delay") or 0), 3)
+        self.assertIn("a while longer", (held.get("text") or "").lower())
+        # A second success does not buy another three rounds, or spend again.
+        pc.data["pool"] = {"Insight": 1}
+        eng.roller = FakeRoller(faces=[20])
+        again = eng.talk("pc", "wait")
+        self.assertEqual(pc.data.get("pool"), {"Insight": 1})
+        self.assertEqual(int(eng._scene(pc).get("captain_delay") or 0), 3)
+        self.assertIn("already", (again.get("text") or "").lower())
+        eng.roller = FakeRoller(faces=[1, 1, 1, 1] * 8)
+        eng.roll_round("pc")
+        eng.roll_round("pc")
+        warning = next(
+            r for r in reversed(eng._results) if r.get("kind") == "roll_round"
+        ).get("clock")
+        self.assertIn("will not stay", (warning or "").lower())
+        self.assertEqual(eng.captain_state("pc"), "here")
+        eng.roll_round("pc")  # authored round 3, now still waiting
+        eng.roll_round("pc")
+        eng.roll_round("pc")
+        self.assertEqual(eng.captain_state("pc"), "here")
+        self.assertFalse(eng._scene(pc).get("threat"))
+        eng.roll_round("pc")  # round 6 — he casts off
+        self.assertEqual(eng.captain_state("pc"), "left")
+        dock_scene = pc.data["scenes"]["the-dock"]
+        self.assertIn("2:note", dock_scene.get("clock_fired") or [])
+        self.assertIn("3:cast_off", dock_scene.get("clock_fired") or [])
+        self.assertNotIn("4:close_in", dock_scene.get("clock_fired") or [])
 
     def test_atmospheric_crypt_note_does_not_change_environment(self):
         """ClickUp atmospheric linger is narrative; darkness toll stays on env."""
@@ -1024,6 +1395,21 @@ class TestHands(BaseTest):
         self.assertTrue(eng._hand_ready(eng._resolve("pc"), "lantern"))
         self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 2)
 
+    def test_clue_take_stays_in_the_pack_not_hands(self):
+        _, eng, _ = dock()
+        go(eng, "the-causeway")
+        eng.learn_places("pc", ["the-causeway"])
+        eng.examine("pc", "rubbish-bin")
+        eng.take("pc", "lodging-receipt")
+        self.assertEqual(eng._hands(eng._resolve("pc")), [])
+        self.assertTrue(eng.has_item("pc", "lodging-receipt"))
+
+    def test_clue_cannot_be_equipped(self):
+        _, eng, _ = dock()
+        eng.add_item("pc", "lodging-receipt")
+        with self.assertRaises(EngineError):
+            eng.equip("pc", "lodging-receipt")
+
     def test_take_fills_a_free_hand_then_the_pack(self):
         _, eng, _ = dock()
         eng.glance("pc")
@@ -1087,7 +1473,7 @@ class TestImprovised(BaseTest):
         self._at_inn(eng)
         townsman_here(eng)
         eng._resolve("pc").data["pool"] = {"Finesse": 2}
-        eng.roller = FakeRoller(faces=[10])  # 10 + Finesse 1 = 11 vs DC 12 -> partial
+        eng.roller = FakeRoller(faces=[9])  # 9 + Finesse 2 = 11 vs DC 12 -> partial
         r = eng.improvise("pc", "bottle", "hurl_bottle", target="red townsman")
         self.assertEqual(r["result"], "partial")
         self.assertTrue(r["improvised"])
@@ -1110,6 +1496,41 @@ class TestImprovised(BaseTest):
         _, eng, _ = dock()
         with self.assertRaises(NotHereError):
             eng.improvise("pc", "bottle", "hurl_bottle", target="red townsman")
+
+    def test_the_nail_board_is_a_one_swing_weapon_and_the_receipt_is_in_the_bin(self):
+        _, eng, _ = dock()
+        board = eng._resolve("nail-board")
+        self.assertTrue(board.data.get("improvised"))
+        self.assertEqual(board.data.get("at"), "the-dock")
+        self.assertEqual(int(board.data.get("uses") or 0), 1)
+        receipt = eng._resolve("lodging-receipt")
+        self.assertEqual(receipt.data.get("at"), "the-causeway")
+        self.assertEqual(receipt.data.get("feature"), "rubbish-bin")
+        self.assertTrue(receipt.data.get("tucked"))
+        dock_places = [
+            str(f.get("id") or "")
+            for f in (eng.campaign.entities["the-dock"].data.get("features") or [])
+        ]
+        self.assertNotIn("receipt-nail", dock_places)
+        self.assertNotIn("nail-board", dock_places)
+
+        go(eng, "the-causeway")
+        opened = eng.examine("pc", "rubbish-bin")
+        self.assertIn("lodging-receipt", opened.get("found") or [])
+        go(eng, "the-dock")
+
+        eng.glance("pc")
+        townsman_here(eng)
+        eng._scene(eng._resolve("pc"), create=True)["threat"] = True
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
+        eng.roller = FakeRoller(faces=[15])
+        swung = eng.improvise("pc", "nail-board", "Swing", target="red townsman")
+        self.assertEqual(swung["result"], "success")
+        self.assertTrue(swung["broken"])
+        self.assertEqual(eng._resolve("enemy-Red Townsman").hp, 4)
+        self.assertIsNone(board.data.get("at"))
+        self.assertEqual(board.data.get("uses"), 0)
+        self.assertFalse(eng.has_item("pc", "nail-board"))
 
 
 # --------------------------------------------------------------------------- #
@@ -1358,6 +1779,19 @@ class TestOmen(BaseTest):
         self.assertEqual(pc.data["proficiency"].get("Brawn"), before.get("Brawn"))
         self.assertEqual(pc.data.get("ailments") or [], [])
 
+    def test_a_resolve_cost_is_paid_from_insight(self):
+        _, eng, _ = dock()
+        pc = eng._resolve("pc")
+        eng.roller = FakeRoller(faces=[6])
+        eng._apply_sanity(pc, -1, "test")
+        card = pc.data["ailments"][0]
+        self.assertEqual(card["name"], "Tunnel Vision")
+        self.assertEqual(card["cost"], {"Resolve": 2})
+        pc.data["pool"] = {"Insight": 2, "Brawn": 1}
+        eng.cure_ailment("pc", card["id"])
+        self.assertEqual(pc.data.get("ailments") or [], [])
+        self.assertEqual(pc.data.get("pool"), {"Brawn": 1})
+
     def test_the_worse_roll_does_not_stack(self):
         _, eng, _ = dock()
         pc = eng._resolve("pc")
@@ -1437,8 +1871,8 @@ class TestProgression(BaseTest):
         _, eng, _ = dock()
         pc = eng._resolve("pc")
         pc.data["face_points"] = 2
-        # Example Insight is proficiency 1; Resolve aliases onto Insight when spent.
-        self.assertEqual(pc.data["proficiency"].get("Insight"), 1)
+        # Example Insight is two faces; a new face counts once more.
+        self.assertEqual(pc.data["proficiency"].get("Insight"), 2)
         ash = next(i for i, d in enumerate(pc.data["dice"]) if d.get("id") == "ash")
         blank = next(i for i, f in enumerate(pc.data["dice"][ash]["faces"])
                      if not normalise_face(f))
@@ -1447,7 +1881,7 @@ class TestProgression(BaseTest):
         self.assertEqual(normalise_face(pc.data["dice"][ash]["faces"][blank]),
                          {"Insight": 1})
         self.assertEqual(attribute_points(pc.data["dice"])["Insight"], 3)
-        self.assertEqual(pc.data["proficiency"].get("Insight"), 1)
+        self.assertEqual(pc.data["proficiency"].get("Insight"), 3)
         # Over the face cap is rejected and leaves points unspent.
         iron = next(i for i, d in enumerate(pc.data["dice"]) if d.get("id") == "iron")
         with self.assertRaises(EngineError):
@@ -1682,8 +2116,8 @@ class TestCaseEnding(BaseTest):
         pc = eng._resolve("pc")
         before = pc.hp
         pc.data["pool"] = {"Brawn": 2}
-        # Brawn proficiency is 2; natural 8 → total 10 vs DC 12 (partial band 10–11).
-        eng.roller = FakeRoller(faces=[8])
+        # Brawn proficiency is 4; natural 6 → total 10 vs DC 12 (partial band 10–11).
+        eng.roller = FakeRoller(faces=[6])
         r = eng.force_exit("pc", "the-kiosk")
         self.assertTrue(r.get("opened"))
         self.assertEqual(r.get("result"), "partial")

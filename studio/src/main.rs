@@ -653,7 +653,7 @@ mod tests {
         }));
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("block-scene").is_none());
+        assert!(rt.find("block-scene").is_some());
         assert!(rt.find("block-seen").is_none());
         // The Ember browser panel mounts its ability, attack, and Search chips
         // in the play strip even when there are no pool or reaction controls.
@@ -662,11 +662,61 @@ mod tests {
         assert!(rt.find("check-str").is_some());
         assert!(rt.find("desk-search").is_some());
         assert!(rt.find("desk-look").is_none());
-        assert!(rt.find("exit-crypt").is_none());
+        assert!(rt.find("exit-crypt").is_some());
         assert!(rt.find("exit-lane").is_some());
         assert!(rt.find("examine-letter").is_none());
         assert!(rt.find("take-lamp").is_some());
         assert!(rt.find("desk-say").is_some());
+    }
+
+    #[test]
+    fn other_ruleset_sheets_mount_in_the_same_rail() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        let layout = serde_json::json!({"player": {"hero": ["sheet"], "play": ["scene"]}});
+        for (sheet, pc) in [
+            (
+                "percentile",
+                serde_json::json!({
+                    "name": "Detective",
+                    "hp": 11, "max_hp": 12,
+                    "characteristics": {"STR": 60, "CON": 55, "SIZ": 65, "DEX": 50, "APP": 45, "INT": 70, "POW": 60, "EDU": 80},
+                    "skills": {"Spot Hidden": 50, "Library Use": 40, "Listen": 35, "Dodge": 25, "Fighting": 30, "Firearms": 20, "Psychology": 15, "Stealth": 20, "First Aid": 30},
+                    "backstory": {"Description": "A tired private detective."},
+                    "mov": 8, "luck": 45
+                }),
+            ),
+            (
+                "fudge",
+                serde_json::json!({
+                    "name": "Ada",
+                    "skills": {"Athletics": 2, "Notice": 3},
+                    "aspects": ["A careful archivist"],
+                    "fate_points": 3, "refresh": 3
+                }),
+            ),
+            (
+                "d20",
+                serde_json::json!({
+                    "name": "Vessa",
+                    "hp": 12, "max_hp": 12,
+                    "abilities": {"STR": 2, "DEX": 1, "WIS": 3, "INT": 2, "CHA": 1},
+                    "ac": 12
+                }),
+            ),
+        ] {
+            rt.state.table_state = Some(serde_json::json!({
+                "scenario": "Sheet check",
+                "system": {"id": sheet, "family": sheet, "sheet": sheet, "sanity": true, "layout": layout},
+                "pc": pc
+            }));
+            rt.state.desk_tab.clear();
+            rt.invalidate();
+            rt.frame(0.0);
+            click(&mut rt, "rail-you");
+            assert!(rt.find("block-sheet").is_some(), "{sheet} sheet did not mount");
+        }
     }
 
     #[test]
@@ -834,6 +884,60 @@ mod tests {
     }
 
     #[test]
+    fn look_closer_waits_until_the_player_has_looked_around() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.table_state = Some(serde_json::json!({
+            "system": {"id": "dicebound-test", "sheet": "dice", "pool": true,
+                "layout": {"player": {"play": ["actions"]}}},
+            "pc": {"pool": {"Brawn": 0, "Vision": 1}},
+            "scene": {"needs_glance": true},
+            "places": [
+                {"id": "barrel", "name": "Red-marked Barrel", "closer": true,
+                    "hint": "Iron Wedge · Brawn 2", "affordable": false,
+                    "requires_item": "wedge", "cost": {"Brawn": 2}},
+                {"id": "receipt-nail", "name": "The Nail Board", "closer": true}
+            ]
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("desk-look").is_some());
+        assert!(rt.find("examine-barrel").is_none());
+        assert!(rt.find("examine-receipt-nail").is_none());
+
+        rt.state.table_state.as_mut().unwrap()["scene"]["needs_glance"] = serde_json::json!(false);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("desk-look").is_none());
+        assert!(rt.find("examine-barrel").is_some());
+        assert!(rt.find("examine-receipt-nail").is_some());
+    }
+
+    #[test]
+    fn hands_slots_wrap_long_item_names() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.table_state = Some(serde_json::json!({
+            "system": {"id": "dicebound-test", "sheet": "dice", "pool": true, "hands": true,
+                "rules": {"hand_slots": 2},
+                "layout": {"player": {"hands": ["hands"]}},
+                "rail": {"play": "Play", "hands": "Hands", "you": "You"}},
+            "pc": {"hands": [
+                {"id": "lantern", "name": "Dock Lantern", "ready": true},
+                {"id": "receipt", "name": "Lodging Receipt", "ready": true}
+            ]},
+            "hand": []
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "rail-hands");
+        assert!(rt.find("stow-lantern").is_some());
+        assert!(rt.find("stow-receipt").is_some());
+    }
+
+    #[test]
     fn dicebound_exposes_ready_stow_and_affordable_strikes() {
         let mut rt = studio();
         rt.state.surface = model::Surface::Desk;
@@ -904,8 +1008,9 @@ mod tests {
         click(&mut rt, "theater-continue");
         assert!(rt.find("theater-continue").is_none());
         assert!(rt.find("block-reactions").is_some());
-        click(&mut rt, "react-cover");
-        click(&mut rt, "react-block");
+        // Cover was already used. Block wants Brawn and the pool is Finesse.
+        assert!(rt.find("react-cover").is_none());
+        assert!(rt.find("react-block").is_none());
         assert!(rt.state.desk_reaction.is_none());
         click(&mut rt, "react-dodge");
         assert_eq!(rt.state.desk_reaction.as_deref(), Some("dodge"));

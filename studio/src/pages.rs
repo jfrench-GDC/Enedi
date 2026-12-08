@@ -131,43 +131,54 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let list_id = format!("scenario:{}", scene.id);
         let list_title = scene.title.clone();
         let listed = s.is_listed(&list_id);
+        let owned = !scene.built_in;
         let art = crate::pictures::open_scenario_art(&scene.art);
-        covers.push(
-            col()
-                .w(shell::COVER_CARD_W)
-                .gap(8.0)
-                .child(
-                    shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
-                        .on_press(move |s: &mut Studio| s.open_scenario_board(&id))
-                        .key(format!("custom-{}", scene.id)),
-                )
-                .child(
-                    row()
-                        .gap(6.0)
-                        .child(shell::icon_action(
-                            k,
-                            &crate::icons::CREST,
-                            if listed {
-                                "Listed in the shop"
-                            } else {
-                                "List in the shop"
-                            },
-                            format!("list-{}", scene.id),
-                            move |s: &mut Studio| s.toggle_list(&list_id, &list_title),
-                        ))
-                        .child(shell::file_actions(
-                            k,
-                            s,
-                            &scene.title,
-                            archived,
-                            format!("archive-scenario-{}", scene.id),
-                            format!("delete-scenario-{}", scene.id),
-                            &pending,
-                            move |s| s.archive_scenario(&restore_file),
-                            move |s| s.delete_scenario(&delete_file),
-                        )),
-                ),
-        );
+        let mut card = col()
+            .w(shell::COVER_CARD_W)
+            .gap(8.0)
+            .child(
+                shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
+                    .on_press(move |s: &mut Studio| s.open_scenario_board(&id))
+                    .key(format!("custom-{}", scene.id)),
+            );
+        if owned {
+            card = card.child(
+                row()
+                    .gap(6.0)
+                    .child(shell::icon_action(
+                        k,
+                        &crate::icons::CREST,
+                        if listed {
+                            "Listed in the shop"
+                        } else {
+                            "List in the shop"
+                        },
+                        format!("list-{}", scene.id),
+                        move |s: &mut Studio| s.toggle_list(&list_id, &list_title),
+                    ))
+                    .child(shell::file_actions(
+                        k,
+                        s,
+                        &scene.title,
+                        archived,
+                        format!("archive-scenario-{}", scene.id),
+                        format!("delete-scenario-{}", scene.id),
+                        &pending,
+                        move |s| s.archive_scenario(&restore_file),
+                        move |s| s.delete_scenario(&delete_file),
+                    )),
+            );
+        } else {
+            let copy_id = scene.id.clone();
+            card = card.child(
+                Button::new("Make a copy")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Studio| s.duplicate_scenario(&copy_id))
+                    .build(k)
+                    .key(format!("custom-copy-{}", scene.id)),
+            );
+        }
+        covers.push(card);
     }
     let empty = covers.is_empty();
     let list = if empty {
@@ -377,15 +388,21 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             }
         }
     } else {
-        page = page.child(
-            Button::new("Open Shop")
-                .variant(ButtonVariant::Submit)
-                .on_press(|s: &mut Studio| {
-                    s.show_shop(crate::model::ShopSection::Assets);
-                })
-                .build(k)
-                .key("assets-open-shop"),
-        );
+        // Shop → Assets lands on Exchange; keep a way back if this surface is opened.
+        page = page
+            .child(shell::prose(
+                k,
+                "Browse shop assets from Shop → Assets. Clicks open the storefront panel.",
+            ))
+            .child(
+                Button::new("Open Shop Assets")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|s: &mut Studio| {
+                        s.show_shop(crate::model::ShopSection::Assets);
+                    })
+                    .build(k)
+                    .key("assets-open-shop"),
+            );
     }
     (
         col().w(0.0),

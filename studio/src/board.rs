@@ -237,6 +237,15 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .padding(12.0)
         .child(section_bar(s, k));
+    if scene.built_in {
+        let copy_id = scene.id.clone();
+        head = head.child(shell::ownership_lock_banner(
+            k,
+            "scenario",
+            &scene.id,
+            move |s: &mut Studio| s.duplicate_scenario(&copy_id),
+        ));
+    }
     if !s.focus.is_empty() {
         let name = scene
             .places
@@ -1957,6 +1966,8 @@ mod tests {
             description: String::new(),
             setup: String::new(),
             voice: String::new(),
+            credit: Default::default(),
+            built_in: false,
             art: String::new(),
             starting: "a".into(),
             ending: "d".into(),

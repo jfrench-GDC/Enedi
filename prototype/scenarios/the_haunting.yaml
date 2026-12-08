@@ -12,8 +12,13 @@
 # model their own horror.
 
 id: the-haunting
+built_in: true
 title: The Haunting
 ruleset: coc7
+designer: Sandy Petersen
+author: Chaosium
+publisher: Chaosium
+developer: Enedi
 art: the_haunting.yaml|cover.jpg
 
 description: >

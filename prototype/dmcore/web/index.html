@@ -619,10 +619,19 @@
   }
   .die.spent .face { color: #7a7166; }
   .die.spent::after {
-    content: "Spent";
+    content: "Used";
     position: absolute; bottom: 8px; left: 0; right: 0;
     font: 700 .52rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase;
     color: var(--text-secondary-on-layer); text-align: center;
+  }
+  .die.partial {
+    filter: saturate(.72) brightness(.96);
+  }
+  .die.partial::after {
+    content: "Part used";
+    position: absolute; bottom: 8px; left: 0; right: 0;
+    font: 700 .52rem var(--font-sans); letter-spacing: .1em; text-transform: uppercase;
+    color: var(--interactive); text-align: center;
   }
   .round-meter {
     width: 100%;
@@ -671,6 +680,17 @@
   .face-cell.up {
     outline: 1px solid rgba(224, 163, 58, .7);
     box-shadow: 0 0 0 1px rgba(224, 163, 58, .2);
+  }
+  .face-cell.up.used {
+    color: #7a7166;
+    text-decoration: line-through;
+    background: rgba(120, 112, 100, .22);
+    outline-color: rgba(120, 112, 100, .85);
+    box-shadow: none;
+  }
+  .face-cell.up.partial {
+    background: rgba(224, 163, 58, .16);
+    outline-color: rgba(224, 163, 58, .95);
   }
   .face-cell.cracked {
     color: var(--text-secondary-on-layer); text-decoration: line-through;
@@ -1071,7 +1091,51 @@
   }
   .theater-dice {
     display: flex; gap: var(--space-03); justify-content: center; align-items: center;
+    flex-wrap: wrap;
   }
+  .theater-dice .hits-die,
+  .hits-well .hits-die {
+    width: 72px; height: 84px; border-radius: var(--radius-md);
+    background:
+      radial-gradient(circle at 30% 20%, rgba(255,255,255,.45), transparent 42%),
+      linear-gradient(160deg, #f7f1e6, #d9c7a8);
+    color: var(--text-on-layer);
+    box-shadow: 0 10px 16px rgba(0,0,0,.32);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    position: relative;
+  }
+  .theater-dice .hits-die .die-id,
+  .hits-well .hits-die .die-id {
+    position: absolute; top: 6px; left: 0; right: 0; text-align: center;
+    font: 700 .52rem var(--font-sans); letter-spacing: .1em; text-transform: uppercase;
+    color: var(--text-secondary-on-layer);
+  }
+  .theater-dice .hits-die .face,
+  .hits-well .hits-die .face {
+    font: 700 1.35rem var(--font-sans); margin-top: 10px;
+  }
+  .theater-dice .hits-die.hit,
+  .hits-well .hits-die.hit {
+    box-shadow: 0 0 0 2px rgba(198, 161, 90, .85), 0 10px 16px rgba(0,0,0,.32);
+  }
+  .theater-dice .hits-die.hit .face,
+  .hits-well .hits-die.hit .face { color: #5a4010; }
+  .theater-dice.hits-pool .d20 { display: none; }
+  .hits-well {
+    display: flex; flex-direction: column; align-items: center; gap: var(--space-03);
+    width: 100%; padding-top: var(--space-03);
+    border-top: 1px solid color-mix(in srgb, var(--text-secondary) 22%, transparent);
+  }
+  .hits-well .hits-dice {
+    display: flex; flex-wrap: wrap; gap: var(--space-03); justify-content: center;
+  }
+  .hits-well .hits-math {
+    color: var(--text-secondary); font-size: .92rem; text-align: center;
+  }
+  .hits-well .hits-outcome {
+    font: 700 1rem var(--font-sans); text-align: center;
+  }
+  #rail-play .hits-well #hits-well-ok { width: 100%; max-width: none; }
   .theater-die-label {
     align-self: center;
     font: 800 .62rem var(--font-sans);
@@ -2355,7 +2419,49 @@
     return bits.length ? `<div class="omen-badges">${bits.join("")}</div>` : "";
   }
 
-  function omenDieChart(pc, shown) {
+  function facePoints(face) {
+    if (!face || typeof face !== "object") return [];
+    return Object.entries(face)
+      .filter(([k, v]) => k !== "raw" && Number(v) > 0)
+      .map(([k, v]) => [k, Number(v)]);
+  }
+
+  // The pool is a sum. The first rolled die that still holds an attribute pays it,
+  // so a used face can be marked on that die instead of the whole well.
+  function dieUses(shown, pool, poolAtRoll) {
+    const budget = {};
+    const left = pool || {};
+    const opened = {};
+    for (const [attr, pts] of Object.entries(poolAtRoll || {})) {
+      if (Number(pts) > 0) opened[attr] = Number(pts);
+    }
+    if (!Object.keys(opened).length) {
+      for (const die of shown || []) {
+        for (const [attr, pts] of facePoints(die.face)) {
+          opened[attr] = (opened[attr] || 0) + pts;
+        }
+      }
+    }
+    const attrs = new Set([...Object.keys(opened), ...Object.keys(left)]);
+    for (const attr of attrs) {
+      budget[attr] = Math.max(0, Number(opened[attr] || 0) - Number(left[attr] || 0));
+    }
+    return (shown || []).map((die) => {
+      const parts = facePoints(die.face);
+      const total = parts.reduce((sum, [, pts]) => sum + pts, 0);
+      let consumed = 0;
+      for (const [attr, pts] of parts) {
+        const take = Math.min(pts, budget[attr] || 0);
+        budget[attr] = (budget[attr] || 0) - take;
+        consumed += take;
+      }
+      if (total <= 0 || consumed <= 0) return "open";
+      if (consumed >= total) return "spent";
+      return "partial";
+    });
+  }
+
+  function omenDieChart(pc, shown, uses) {
     const dice = (pc && pc.dice) || [];
     if (!dice.length) return "";
     const marks = omenMarks(pc);
@@ -2370,12 +2476,15 @@
           const live = faceLabel(face);
           const label = mark && mark.restored ? faceLabel(mark.restored) : live;
           const kind = mark ? mark.kind : (live !== "—" ? "live" : "");
+          const shownIndex = (shown || []).findIndex((d) => String(d.die) === String(id));
+          const use = shownIndex >= 0 && up.get(id) === index ? ((uses || [])[shownIndex] || "open") : "open";
           const upFace = up.has(id) && up.get(id) === index ? " up" : "";
+          const useCls = use === "spent" ? " used" : (use === "partial" ? " partial" : "");
           const tip = mark ? mark.name : (label === "—" ? "Blank" : label);
           const markLine = mark
             ? `<span class="mark">${esc(mark.kind === "cursed" ? "Dark" : mark.kind)}</span>`
             : "";
-          return `<span class="face-cell ${kind}${upFace}" title="${esc(tip)}">${esc(label)}${markLine}</span>`;
+          return `<span class="face-cell ${kind}${upFace}${useCls}" title="${esc(tip)}">${esc(label)}${markLine}</span>`;
         }).join("")}</div>
       </div>`;
     }).join("")}</div>`;
@@ -3873,8 +3982,9 @@
     const spentOut = opened && !any;
     const marks = omenMarks(pc);
     const shown = s.last_shown || [];
+    const uses = dieUses(shown, pool, poolAtRoll);
     const spin = rollDice ? " rolling" : "";
-    const dice = shown.length ? `<div class="dice">${shown.map((d) => {
+    const dice = shown.length ? `<div class="dice">${shown.map((d, i) => {
       const faceMark = marks.faces.get(`${d.die}:${Number(d.value) - 1}`);
       const live = faceLabel(d.face);
       // Cracked/dulled faces are emptied in state; show the lost face so the mark reads.
@@ -3883,13 +3993,16 @@
       const blank = live === "—" && !faceMark;
       const shownFace = spin ? "·" : face;
       const markCls = faceMark ? ` ${faceMark.kind}` : (blank ? " blank" : "");
-      const spentCls = (!spin && spentOut) ? " spent" : "";
-      const title = faceMark ? faceMark.name : (spentOut ? "Spent this round" : "");
+      const use = uses[i] || "open";
+      const spentCls = spin ? "" : (use === "spent" ? " spent" : (use === "partial" ? " partial" : ""));
+      const title = faceMark
+        ? faceMark.name
+        : (use === "spent" ? "Used this round" : (use === "partial" ? "Part used" : ""));
       return `<div class="die${markCls}${spentCls}${spin}"${title ? ` title="${esc(title)}"` : ""}>
         <div class="die-id">${esc(d.die || "die")}</div>
         <div class="face" data-final="${esc(face)}">${esc(shownFace)}</div></div>`;
     }).join("")}</div>` : "";
-    const dieChart = poolRules ? omenDieChart(pc, shown) : "";
+    const dieChart = poolRules ? omenDieChart(pc, shown, uses) : "";
     const d20Badges = omenD20Badges(marks);
     const enemies = s.enemies || [];
     if (enemies.length === 1) selectedTarget = enemies[0].name;
@@ -4008,7 +4121,9 @@
       else parts.seen = `${parts.seen || ""}${block}`;
     }
     // Freeform / CoC / Ember: ways out on the play rail.
-    if (!poolRules) {
+    // An active fight (scene.exit_locked) hides them so a button cannot walk you out.
+    // A staged foe who has not noticed you leaves the ways up — that is the sneak.
+    if (!poolRules && !(s.scene && s.scene.exit_locked)) {
       const knownWays = ((s.location || {}).exits || []).filter((e) => e && e.known && e.id);
       if (knownWays.length) {
         parts.improvised = `${parts.improvised || ""}${DMUI.ways(knownWays, { disabled: fastBusy })}`;
@@ -4031,6 +4146,8 @@
         parts.actions = DMPanels.playsBlock(deskGlance
           + authoredBlock(panel.authored_resources) + authoredBlock(panel.authored_actions));
       }
+      const hits = pendingHitsEnvelope(s);
+      if (hits) parts.actions = `${parts.actions || ""}${hitsWellHtml(hits)}`;
       return parts;
     }
     if (!canPlay && !canFist) {
@@ -4108,6 +4225,8 @@
       parts.actions = `${plays ? `<div class="plays">${plays}</div>` : ""}`
         + `<div class="dice-well">${d20Badges}${dice}${dieChart}${roundMeter}${note}${roll}</div>`;
     }
+    const hits = pendingHitsEnvelope(s);
+    if (hits) parts.actions = `${parts.actions || ""}${hitsWellHtml(hits)}`;
     if (window.DMPanels && typeof DMPanels.play === "function") {
       parts = DMPanels.play(s, parts) || parts;
     }
@@ -4117,24 +4236,32 @@
   function reactionHtml(s, pending) {
     const newAc = pending.effective_ac;
     const hitNow = pending.would_hit;
-    const reactions = pending.reactions || (s.pc.reactions || []);
-    const btns = reactions.map((r) => {
-      const cost = Object.entries(r.cost || {}).map(([k, v]) => `${k} ${v}`).join(", ");
-      const newEff = Number(newAc) + Number(r.defence || 0);
-      const newHit = willHit(pending.d20, pending.to_hit, newEff);
+    const reactions = (pending.reactions || (s.pc.reactions || [])).filter((r) => {
       const short = gaps(s.pc.pool, r.cost);
       const used = (pending.used || []).includes(r.id);
-      const ok = !short.length && !used;
-      const preview = newHit ? "still hits" : "you slip it";
-      return `<button class="skill react" data-reaction="${esc(r.id)}" ${ok ? "" : "disabled"}>
-        <div class="skill-name">${esc(r.name)}</div>
+      return !short.length && !used;
+    });
+    const btns = reactions.map((r) => {
+      const cost = Object.entries(r.cost || {}).map(([k, v]) => `${k} ${v}`).join(", ");
+      const preview = "you roll to hold";
+      const priced = cost || "Free";
+      return `<button class="skill react" data-reaction="${esc(r.id)}">
+        <div class="skill-name">${esc(r.name)} · ${esc(priced)}</div>
         <div class="skill-body">${esc(r.text || "")}</div>
-        <div class="skill-row"><span class="cost">${esc(cost || "free")}</span></div>
-        <div class="hint">${esc(preview)}${short.length ? ` · need ${esc(short.join(", "))}` : ""}</div>
+        <div class="skill-row"><span class="cost">${esc(priced)}</span></div>
+        <div class="hint">${esc(preview)}</div>
       </button>`;
     }).join("");
+    const offer = reactions.map((r) => {
+      const cost = Object.entries(r.cost || {}).map(([k, v]) => `${k} ${v}`).join(", ") || "Free";
+      return `${r.name} · ${cost}`;
+    });
     const verdict = hitNow
-      ? (pending.defence ? "Still hits — spend more or take it" : "Would hit — Block / Dodge / Cover or take it")
+      ? (pending.defence
+        ? "Still hits — spend more or take it"
+        : (offer.length
+          ? `Would hit — ${offer.join(", ")}, or take the blow`
+          : "Would hit — take the blow"))
       : (pending.defence ? "You slip it" : "Would miss");
     const boss = String(pending.die || "") === "boss"
       || String(pending.tier || "").toLowerCase() === "boss";
@@ -4190,12 +4317,56 @@
     return String((g && g.mode) || "d20").toLowerCase();
   }
 
+  function isHitsTheater(g) {
+    return theaterMode(g) === "hits";
+  }
+
+  /** Unread hits pool for the Play rail well (not story theater). */
+  function pendingHitsEnvelope(s) {
+    const g = pickTheater(s);
+    if (!g || !isHitsTheater(g)) return null;
+    const key = JSON.stringify(g);
+    if (key === sessionStorage.getItem("dm-gate")) return null;
+    return g;
+  }
+
+  function hitsWellHtml(g) {
+    if (!g) return "";
+    const faces = (g.dice || []).filter((n) => n != null && n !== "");
+    const sides = Number(g.sides || 10);
+    const threshold = Number(
+      g.success_on || g.difficulty || g.target || (sides === 10 ? 6 : sides)
+    );
+    const successes = Number(g.successes != null ? g.successes : g.total || 0);
+    const n = faces.length || Number(g.pool || 0);
+    const label = successes === 1 ? "success" : "successes";
+    const action = g.action || g.ability || "Pool";
+    const outcome = g.outcome || "";
+    const dice = faces.map((face) => {
+      const hit = Number(face) >= threshold;
+      return `<div class="hits-die die${hit ? " hit" : ""}">`
+        + `<div class="die-id">d${esc(sides)}</div>`
+        + `<div class="face" data-final="${esc(String(face))}">${esc(String(face))}</div>`
+        + `</div>`;
+    }).join("");
+    return `<div class="hits-well" data-hits-well="1">`
+      + `<div class="who">${esc(action)}</div>`
+      + (outcome ? `<div class="hits-outcome">${esc(outcome)}</div>` : "")
+      + `<div class="hits-dice">${dice}</div>`
+      + `<div class="hits-math"><b>${esc(successes)}</b> ${label} · difficulty ${esc(threshold)} · ${esc(n)}d${esc(sides)}</div>`
+      + `<button id="hits-well-ok" class="primary" type="button">Continue</button>`
+      + `</div>`;
+  }
+
   function gateBandKey(outcome) {
     const o = String(outcome || "").toLowerCase();
     if (o === "success" || o === "crit" || o === "style" || o === "regular"
         || o === "hard" || o === "extreme" || o === "critical" || o === "tie") {
       return o === "tie" ? "tie" : (o === "style" ? "style"
         : (["regular", "hard", "extreme", "critical"].includes(o) ? o : "success"));
+    }
+    if (o === "marginal" || o === "complete" || o === "exceptional" || o === "botch") {
+      return o;
     }
     if (o === "partial") return "partial";
     if (o === "fail" || o === "failure" || o === "fumble") {
@@ -4238,6 +4409,23 @@
         ["style", "Style", bands.style || "Clean retrieve."],
         ["success", "Success", bands.success || "Retrieve succeeds."],
         ["fail", "Fail", bands.fail || "Retrieve fails."],
+      ];
+    }
+    if (mode === "hits") {
+      const fam = String(g.family || "").toLowerCase();
+      if (fam === "storyteller") {
+        return [
+          ["exceptional", "Exceptional", bands.exceptional || "Five or more successes."],
+          ["complete", "Complete", bands.complete || "Three or more successes."],
+          ["marginal", "Marginal", bands.marginal || "One or two successes."],
+          ["fail", "Fail", bands.fail || "No successes."],
+          ["botch", "Botch", bands.botch || "No successes left and a 1."],
+        ];
+      }
+      return [
+        ["exceptional", "Exceptional", bands.exceptional || "Well above the hits needed."],
+        ["success", "Success", bands.success || "Enough hits."],
+        ["fail", "Fail", bands.fail || "Not enough hits."],
       ];
     }
     // d20 / Dicebound default
@@ -4309,6 +4497,16 @@
       return `<div class="gate"><span class="pill">${outcome}</span>
         d6 ${esc(g.natural != null ? g.natural : g.d20)}${g.modifier ? " " + signed(g.modifier) : ""}
         = <b>${esc(g.total)}</b> vs opacity ${esc(g.target != null ? g.target : g.effective_dc)}</div>`;
+    }
+    if (mode === "hits") {
+      const faces = (g.dice || []).filter((n) => n != null && n !== "");
+      const sides = Number(g.sides || 10);
+      const threshold = Number(g.success_on || g.difficulty || g.target || (sides === 10 ? 6 : sides));
+      const successes = Number(g.successes != null ? g.successes : g.total || 0);
+      const n = faces.length || Number(g.pool || 0);
+      const label = successes === 1 ? "success" : "successes";
+      return `<div class="gate"><span class="pill">${outcome}</span>
+        <b>${esc(successes)}</b> ${label} · difficulty ${esc(threshold)} · ${esc(n)}d${esc(sides)}</div>`;
     }
     if (mode === "protocol") {
       const bits = [];
@@ -4515,6 +4713,8 @@
       const live = $("roll");
       if (live && !live.disabled) rollRound();
     };
+    const hitsOk = $("hits-well-ok");
+    if (hitsOk) hitsOk.onclick = dismissHitsWell;
     const say = $("say");
     if (say) say.onclick = openSpeak;
     const look = $("look");
@@ -4637,7 +4837,7 @@
     seenStory = storyKey;
     if (scenePlace.rebuilt && scenePlace.el) runTypewriter(scenePlace.el);
     if (rollDice) tumblePoolDice();
-    if (freshAttack && !flags.freshGate && !flags.freshIncoming) {
+    if (freshAttack && !flags.freshGate && !flags.freshIncoming && !flags.freshHits) {
       // Fallback tumble in the reactions strip when no theater is queued.
       const blow = document.querySelector(".oncoming .d20");
       if (blow) {
@@ -4646,7 +4846,9 @@
         tumbleFace(blow, blow.textContent, { ms: 1300, frames: D20_FRAMES });
       }
     }
-    if (flags.freshGate) {
+    if (flags.freshHits) {
+      tumbleHitsWell(pendingHitsEnvelope(state) || state.last_theater || state.last_gate);
+    } else if (flags.freshGate) {
       if (flags.freshOmen) pendingOmen = state.last_omen;
       if (flags.freshIncoming) pendingIncoming = state.last_incoming;
       const theater = state.last_theater || state.last_gate;
@@ -5048,7 +5250,9 @@
     const remembered = sessionStorage.getItem("dm-gate");
     const rememberedOmen = sessionStorage.getItem("dm-omen");
     const rememberedIncoming = sessionStorage.getItem("dm-incoming");
-    const freshGate = !!theater && gateKey !== seenGate && gateKey !== remembered;
+    const unread = !!theater && gateKey !== seenGate && gateKey !== remembered;
+    const freshHits = unread && isHitsTheater(theater);
+    const freshGate = unread && !isHitsTheater(theater);
     const freshOmen = !!state.last_omen && omenKey !== seenOmen && omenKey !== rememberedOmen;
     const freshIncoming = !!incoming && incomingKey !== seenIncoming
       && incomingKey !== rememberedIncoming;
@@ -5056,7 +5260,7 @@
     seenGate = gateKey;
     seenOmen = omenKey;
     seenIncoming = incomingKey;
-    return { freshShown, freshGate, freshOmen, freshIncoming };
+    return { freshShown, freshGate, freshHits, freshOmen, freshIncoming };
   }
 
   function pickTheater(s) {
@@ -5658,6 +5862,7 @@
 
   const D100_FRAMES = ["·", "17", "44", "03", "88", "62", "25", "71", "09", "55", "96", "33"];
   const D6_FRAMES = ["·", "2", "5", "1", "6", "3", "4"];
+  const D10_FRAMES = ["·", "3", "8", "1", "10", "5", "2", "9", "4", "7", "6"];
   const FUDGE_FRAMES = ["····", "+···", "·−··", "++··", "−−··", "+·−·", "·+·−"];
 
   function theaterFrames(g) {
@@ -5665,7 +5870,70 @@
     if (mode === "percentile") return D100_FRAMES;
     if (mode === "d6") return D6_FRAMES;
     if (mode === "fudge") return FUDGE_FRAMES;
+    if (mode === "hits") {
+      const sides = Number(g && g.sides || 10);
+      if (sides <= 6) return D6_FRAMES;
+      if (sides <= 10) return D10_FRAMES;
+      return D20_FRAMES;
+    }
     return D20_FRAMES;
+  }
+
+  function clearHitsTheaterDice() {
+    const host = document.querySelector("#theater .theater-dice");
+    if (!host) return;
+    host.classList.remove("hits-pool");
+    host.querySelectorAll(".hits-die").forEach((el) => el.remove());
+    const die = $("theater-die");
+    const dieB = $("theater-die-b");
+    if (die) die.classList.remove("hidden");
+    if (dieB && !dieB.classList.contains("boss-die")) {
+      // boss path manages visibility; default single-die theaters keep B hidden
+    }
+  }
+
+  function tumbleHitsWell(g) {
+    g = theaterPayload(g);
+    if (!g || !isHitsTheater(g)) return;
+    const well = document.querySelector("#rail-play .hits-well");
+    if (!well) return;
+    const plates = [...well.querySelectorAll(".hits-die")];
+    const frames = theaterFrames(g);
+    const ok = $("hits-well-ok");
+    if (ok) ok.disabled = true;
+    if (typeof diceSfx.pool === "function") diceSfx.pool();
+    else diceSfx.d20();
+    if (!motionOk() || !plates.length) {
+      if (ok) ok.disabled = false;
+      return;
+    }
+    plates.forEach((plate, i) => {
+      const faceEl = plate.querySelector(".face");
+      const finalFace = faceEl && faceEl.dataset.final;
+      if (!faceEl || finalFace == null) return;
+      plate.classList.add("rolling");
+      plate.classList.remove("settled");
+      faceEl.textContent = "·";
+      tumbleFace(faceEl, String(finalFace), {
+        delay: i * 180,
+        ms: 1450 + i * 120,
+        frames,
+        onDone: () => {
+          plate.classList.remove("rolling");
+          plate.classList.add("settled");
+          if (i === plates.length - 1 && ok) ok.disabled = false;
+        },
+      });
+    });
+  }
+
+  function dismissHitsWell() {
+    const hits = pendingHitsEnvelope(state) || (state && isHitsTheater(state.last_theater) && state.last_theater)
+      || (state && isHitsTheater(state.last_gate) && state.last_gate);
+    if (hits) sessionStorage.setItem("dm-gate", JSON.stringify(hits));
+    const well = document.querySelector("#rail-play .hits-well");
+    if (well) well.remove();
+    fitPlaybar();
   }
 
   function theaterFace(g) {
@@ -5683,16 +5951,18 @@
   function openTheater(g) {
     g = theaterPayload(g);
     if (!g) return;
+    // Hits pools tumble in #rail-play — never story theater.
+    if (isHitsTheater(g)) return;
+    clearHitsTheaterDice();
     const die = $("theater-die");
     const dieB = $("theater-die-b");
     const panel = $("theater");
     const marks = omenMarks(state && state.pc);
-    const mode = theaterMode(g);
     const enemy = isEnemyTheater(g);
     const boss = isBossTheater(g);
     setTheaterDieMode(theaterDieKind(g));
     die.textContent = "·";
-    die.classList.remove("settled", "omen-short", "omen-worse");
+    die.classList.remove("settled", "omen-short", "omen-worse", "hidden");
     // Enemy / boss chrome stays visually distinct — don't muddle with omen marks.
     die.classList.toggle("omen-short", !enemy && !!marks.shortThrow);
     die.classList.toggle("omen-worse", !enemy && !!marks.worseRoll);
@@ -5721,9 +5991,6 @@
       $("theater-read").innerHTML = gateHtml(g, marks);
       return;
     }
-    die.classList.add("rolling");
-    if (dieB && faceB) dieB.classList.add("rolling");
-    diceSfx.d20();
     const reveal = () => {
       die.classList.remove("rolling");
       die.classList.add("settled");
@@ -5735,7 +6002,11 @@
       }
       $("theater-read").innerHTML = gateHtml(g, marks);
     };
-    if (!motionOk()) { reveal(); return; }
+    // The enemy face was already rolled. Resolving the blow does not tumble it again.
+    if (g.tumble === false || !motionOk()) { reveal(); return; }
+    die.classList.add("rolling");
+    if (dieB && faceB) dieB.classList.add("rolling");
+    diceSfx.d20();
     tumbleFace(die, boss && faces && faces.length ? String(faces[0]) : face, {
       ms: 1600, frames: theaterFrames(g),
       onDone: () => { $("theater-read").innerHTML = gateHtml(g, marks); },
@@ -5794,9 +6065,11 @@
   }
 
   $("theater-ok").onclick = () => {
+    clearHitsTheaterDice();
     $("theater").classList.add("hidden");
     const remembered = state && pickTheater(state);
-    if (remembered)
+    // Do not remember hits here — those dismiss via the Play rail Continue.
+    if (remembered && !isHitsTheater(remembered))
       sessionStorage.setItem("dm-gate", JSON.stringify(remembered));
     if (state && state.last_omen)
       sessionStorage.setItem("dm-omen", JSON.stringify(state.last_omen));

@@ -41,10 +41,29 @@
     hands() { return null; },
     play(state, parts) {
       const labels = ((state || {}).system || {}).labels || {};
+      const vision = Number((((state || {}).pc || {}).pool || {}).Vision) || 0;
+      const look = labels.look || "Look harder";
+      // Look harder is an engine spend + Vision check — not a free prompt.
       const chips = [
-        P.chip(labels.look || "Look harder", "I look harder at …"),
-        P.chip(labels.strike || "Bare fist", "I strike with a bare fist."),
+        vision < 1
+          ? P.chip(`${look} · needs Vision 1`, "", { disabled: true, hint: "Spend Vision from the pool" })
+          : P.chip(look, "", { act: { type: "look" }, hint: "Vision 1" }),
       ];
+      ((state || {}).places || []).forEach((place) => {
+        if (!place || !place.closer || !place.id) return;
+        const name = place.name || place.id;
+        const hint = place.hint || "";
+        const ok = place.affordable !== false;
+        const label = hint ? `${name} · ${hint}` : name;
+        chips.push(P.chip(
+          ok ? label : `Needs ${hint || name}`,
+          "",
+          ok
+            ? { act: { type: "examine", feature: place.id }, hint: hint || "Open" }
+            : { disabled: true, hint: hint || "Missing tool or pool" },
+        ));
+      });
+      chips.push(P.chip(labels.strike || "Bare fist", "I strike with a bare fist."));
       return P.appendPlays(parts, P.playsBlock(chips));
     },
   });

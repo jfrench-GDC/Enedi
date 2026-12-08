@@ -28,7 +28,7 @@ class TestFamilies(unittest.TestCase):
     def test_every_family_has_a_book_the_page_can_draw(self) -> None:
         shapes = {shape["id"] for shape in book.SHAPES}
         self.assertEqual(len(book.CHAPTERS), 10)
-        self.assertEqual(len(book.FAMILIES), 18)  # fourteen studied, Dicebound, d20, Quorum, blank
+        self.assertEqual(len(book.FAMILIES), 19)  # studied lines + Dicebound, pool, Quorum, blank
         for family in book.FAMILIES:
             composed = book.compose(family["id"], family["sheet"], False)
             self.assertEqual(set(composed), set(book.CHAPTER_IDS), family["id"])

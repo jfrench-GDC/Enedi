@@ -1,7 +1,11 @@
 # Written by the scenario editor.
 id: minster-requiem
+built_in: true
 title: The Bell's Red Requiem
 ruleset: dicebound
+designer: Justin French & James Buckle
+author: Justin French & James Buckle
+developer: Enedi
 art: nightmare_dicebound.yaml|cover.png
 voice: |
   Victorian gothic horror. Charles Mayhew on the Isle of Sheppey: fog, salt, crimson
@@ -65,6 +69,11 @@ npcs:
       You never see what was waiting in it.
     stay: You tell him to go. He does not argue. When the skiff is gone the dock is quieter
       — and then it is not.
+    wait_again: He has already agreed to wait a while. "Not longer than that."
+    wait_dc: 12
+    wait_fail: He will not meet your eye. "I will not stay past what I said. Get back
+      in the skiff, or I leave without you."
+    wait_success: He keeps a hand on the tiller. "A while longer. Not the night."
   location: the-dock
   motivations: keep what he saw in the red water to himself; get off Minster-on-Sea
   name: The Skiffman
@@ -160,10 +169,14 @@ locations:
     text: A whisper rides the waves against the piles — not the sea's voice, and not yours.
       Gulls cry as if answering it.
   - after_round: 2
-    do: cast_off
+    do: note
+    text: The skiffman will not meet your eye. "I will not stay to see what this place
+      is hiding. Get back in the skiff, or I leave without you."
   - after_round: 3
-    do: close_in
+    do: cast_off
   - after_round: 4
+    do: close_in
+  - after_round: 5
     do: note
     text: On the planks a grotesque fish lies bloated and slick. It shudders once and bursts,
       spraying rot into the fog — the smell clings like a hand on the throat.
@@ -179,26 +192,50 @@ locations:
       dc: 12
       partial: 3
       tag: force
+    cost:
+      Brawn: 1
     id: barrel
-    name: Red-marked Barrel
+    name: Wax-sealed Barrel
     prose:
       fail: You set both hands on the waxed lid and pull. The seal holds.
-      open: The wax splits under your hands. The lid comes up.
+      open: The wax splits under the wedge. The lid comes up.
       partial: The lid shifts a finger's width. The wax cracks, then seats again.
+    requires_item: crowbar
     sounds:
       fail: sfx-barrel-fail.mp3
       open: sfx-barrel-open.mp3
       partial: sfx-barrel-partial.mp3
-    text: A barrel set on the planks, marked with a symbol you have seen before. A sigil is
-      cut into the wood, and the lid is sealed with wax.
+    text: A barrel set on the planks. The lid is sealed with wax. Bare hands will not lift it.
+    mark:
+      check:
+        ability: Vision
+        dc: 12
+        partial: 3
+        tag: perception
+      cost:
+        Vision: 1
+      prose:
+        miss: You lean over the wax. Whatever is scored there will not resolve. The lid stays sealed.
+        seen: Cut into the wax is a crimson sigil — a brand, not a maker's stamp. The lid stays sealed.
     words:
     - barrel
-    - sigil
-    - mark
-  - hidden: true
+  - check:
+      ability: Finesse
+      dc: 12
+      partial: 3
+      tag: force
+    cost:
+      Finesse: 1
+    hidden: true
     id: crate
     name: Salt-crust Crate
-    text: A crate shoved against the pilings, salted stiff.
+    prose:
+      fail: The salt-crust lid holds. Without a blade to work the seam, the wood will not give.
+      open: The knife works the seam. Salt crust cracks; the lid comes free.
+      partial: The blade finds a seam, then bites salt and sticks. The lid will not lift yet.
+    requires_item: knife
+    text: A crate shoved against the pilings, salted stiff. The lid is wedged shut — a knife
+      and a hard pull might free it.
     words:
     - crate
     - box
@@ -217,14 +254,6 @@ locations:
     - boat
     - skiff
     - hull
-  - id: receipt-nail
-    name: The Nail Board
-    text: A nail board by the lamp post holds a crumpled lodging receipt pinned under salt
-      spray.
-    words:
-    - receipt
-    - nail
-    - board
   id: the-dock
   music: dock-drone.mp3
   music_gain: 0.74
@@ -1037,7 +1066,7 @@ items:
   light: 2
   name: Dock Lantern
   tucked: false
-- at: the-dock
+- at: the-causeway
   discovers:
   - the-side-street
   - the-inn
@@ -1045,8 +1074,8 @@ items:
   effect:
     learn:
     - lodging-trail
-  feature: receipt-nail
-  found: Crumpled, initialed J. "Room 3, upper floor — Harbour Inn."
+  feature: rubbish-bin
+  found: Crumpled in the refuse, initialed J. "Room 3, upper floor — Harbour Inn."
   id: lodging-receipt
   journal: Jamerson rented Room 3 at the Harbour Inn.
   kind: clue
@@ -1056,15 +1085,15 @@ items:
   variant:
   - A
   - B
-- at: the-dock
+- at: the-causeway
   discovers:
   - the-kiosk
   - the-causeway
   effect:
     learn:
     - lodging-trail
-  feature: receipt-nail
-  found: 'A rusted kiosk key-tag: "Leave it at the counter — won''t need it after tonight."'
+  feature: rubbish-bin
+  found: 'A rusted kiosk key-tag in the refuse: "Leave it at the counter — won''t need it after tonight."'
   id: lodging-receipt-kiosk
   journal: Jamerson used the causeway kiosk as a hideout.
   kind: clue
@@ -1391,6 +1420,26 @@ items:
   tucked: false
 - abilities:
   - check:
+      ability: Brawn
+      dc: 12
+      partial: 2
+      tag: smash
+    cost:
+      Brawn: 1
+    effect:
+      damage: 2
+    name: Swing
+    partial_effect:
+      damage: 1
+  at: the-dock
+  found: A board studded with nails, leaning by the lamp post. One swing and it comes apart.
+  id: nail-board
+  improvised: true
+  kind: improvised
+  name: The Nail Board
+  uses: 1
+- abilities:
+  - check:
       ability: Finesse
       dc: 12
       partial: 2
@@ -1616,7 +1665,11 @@ encounters:
     vuln:
       pierce: 1
     weak_points:
-    - ac_mod: -3
+    # The plate shrugs a fist down to 1. The crack is the wound: once it is
+    # known, a blow there is AC 1 and adds enough to finish the 22 HP horror
+    # in a single connecting hit. Bare-fist damage itself stays 1.
+    - ac_mod: -13
+      damage_bonus: 21
       hint: A hairline fracture runs the sealed plate on its chest — pierce there.
       id: cracked-seal
       name: cracked seal

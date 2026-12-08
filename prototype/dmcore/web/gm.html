@@ -521,7 +521,10 @@
 
   function renderRoom(s) {
     const loc = s.location || {};
-    const exits = (loc.exits || []).map((e) => esc(e.name)).join(", ") || "None";
+    const exitLocked = !!(s.scene && s.scene.exit_locked);
+    const exits = exitLocked
+      ? "Shut — a foe has seen you"
+      : ((loc.exits || []).map((e) => esc(e.name)).join(", ") || "None");
     const here = []
       .concat((s.places || []).map((p) => p.name))
       .concat((s.ground || []).map((g) => g.name))

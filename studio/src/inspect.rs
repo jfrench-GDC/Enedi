@@ -322,11 +322,42 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(place_choice(k, s, layer, "Starting location", "starting"))
             .child(area(k, s, "Opening, read aloud", "setup"))
             .child(area(k, s, "Narration voice", "voice")),
-        _ => body
-            .child(line(k, s, "Title", "name"))
-            .child(scenario_art(s, k, layer))
-            .child(area(k, s, "Description", "description"))
-            .child(scenario_ruleset(s, k, layer)),
+        _ => {
+            let mut basics = body;
+            if let Some(scene) = s.open_scenario() {
+                if scene.built_in {
+                    let copy_id = scene.id.clone();
+                    basics = basics.child(shell::ownership_lock_banner(
+                        k,
+                        "scenario",
+                        &scene.id,
+                        move |s: &mut Studio| s.duplicate_scenario(&copy_id),
+                    ));
+                    basics = basics
+                        .child(shell::prose(k, &scene.title).key("scenario-title-locked"))
+                        .child(shell::shop_credit_pills(k, &scene.credit))
+                        .child(scenario_art(s, k, layer))
+                        .child(area(k, s, "Description", "description"))
+                        .child(scenario_ruleset(s, k, layer));
+                } else {
+                    basics = basics
+                        .child(line(k, s, "Title", "name"))
+                        .child(shell::credit_editor(k, s, "scenario", |s, role, value| {
+                            s.set_scenario_credit_field(role, value);
+                        }))
+                        .child(scenario_art(s, k, layer))
+                        .child(area(k, s, "Description", "description"))
+                        .child(scenario_ruleset(s, k, layer));
+                }
+            } else {
+                basics = basics
+                    .child(line(k, s, "Title", "name"))
+                    .child(scenario_art(s, k, layer))
+                    .child(area(k, s, "Description", "description"))
+                    .child(scenario_ruleset(s, k, layer));
+            }
+            basics
+        }
     };
     page = page.child(body);
     page = page.child(draft_actions(s, k));
@@ -1780,6 +1811,8 @@ mod tests {
             description: String::new(),
             setup: String::new(),
             voice: String::new(),
+            credit: Default::default(),
+            built_in: false,
             art: String::new(),
             starting: "here".into(),
             ending: String::new(),

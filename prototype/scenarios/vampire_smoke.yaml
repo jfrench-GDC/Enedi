@@ -1,0 +1,96 @@
+# Vampire: The Masquerade smoke — one alley, one Kindred, one pool check.
+id: vampire-smoke
+built_in: true
+title: Vampire Smoke
+ruleset: vampire-masquerade
+designer: Mark Rein·Hagen
+publisher: White Wolf
+developer: Enedi
+description: >
+  A short proving scene for authored Storyteller / Masquerade pools.
+  Force the service door or Dominate the mortal watching you.
+art: ""
+voice: |
+  Gothic personal horror. Rain, brick, the Masquerade. Second person as you.
+  Name Attribute+Ability when the table asks for a pool.
+starting_location: alley
+setup: >
+  Rain on brick. A locked service door. A mortal watches from the fire escape.
+  Your Beast is quiet — for now. What do you do?
+
+locations:
+  - id: alley
+    name: Service Alley
+    description: Wet asphalt, a steel door, one flickering light.
+    exits:
+      - fire-escape
+  - id: fire-escape
+    name: Fire Escape
+    description: Iron stairs and a mortal with a phone. Bad witness.
+    exits:
+      - alley
+
+objectives:
+  - name: Open the door
+    description: Force or finesse the service door without a scene.
+  - name: Handle the witness
+    description: Dominate, frighten, or otherwise clear the mortal on the fire escape.
+
+npcs:
+  - id: witness
+    name: Night Witness
+    location: fire-escape
+    personality: Curious, scared, filming
+    knowledge: Saw someone too pale near the door.
+
+encounters:
+  - id: hunter-cell
+    name: Hunter Cell
+    location: alley
+    note: Optional escalation if the Masquerade breaks.
+    enemies:
+      - id: hunter-cell
+        name: Hunter Cell
+        hp: 10
+        max_hp: 10
+        ac: 12
+        damage: 2d6
+
+items:
+  - id: stake
+    name: Wooden Stake
+    at: alley
+    kind: weapon
+    note: Ash wood. Masquerade risk.
+
+facts:
+  - id: door-barred
+    text: The service door is barred from inside; Strength+Athletics can force it.
+    gm_only: true
+
+party:
+  - id: alex
+    name: Alex
+    hp: 7
+    max_hp: 7
+    attributes:
+      Strength: 3
+      Dexterity: 2
+      Stamina: 2
+      Charisma: 2
+      Manipulation: 3
+      Appearance: 2
+      Perception: 2
+      Intelligence: 2
+      Wits: 2
+    skills:
+      Athletics: 2
+      Brawl: 1
+      Melee: 1
+      Intimidation: 2
+      Awareness: 2
+      Stealth: 1
+    pools:
+      willpower: 5
+      blood: 10
+      humanity: 7

@@ -41,8 +41,9 @@ RULES OF PLAY
   Wrong: "its sigil carved deep, the wax seal unbroken." Right: "A sigil is carved
   deep. The wax seal is unbroken." Do not stack verbless absolute clauses.
 - When a place or feature already has text in GAME STATE, stay close to that wording.
-  Do not dress a barrel, seal, or nail board in invented defiance, veils, or secrets
-  the state does not give you.
+  Do not dress a barrel or seal in invented defiance, veils, or secrets the state
+  does not give you. The nail board is a weapon within reach; it breaks when swung
+  and it does not hold a note.
 - NPCs are people, not menus. Play each one from the personality, wants, knowledge,
   and relationships in the game state, and answer what was actually said. An NPC's
   "knows" list is a hard ceiling: they may only speak those facts and their listed
@@ -392,7 +393,12 @@ class GM:
                 # The location graph. The engine only accepts a move through one of
                 # these doors, so the model must choose from this list, not invent a
                 # destination from prose.
-                if l.exits:
+                if pc is not None and self.engine._foes_block_exit(pc):
+                    lines.append(
+                        "The way out is shut: a foe still stands here. "
+                        "Do not emit move, force_exit, or depart until they fall."
+                    )
+                elif l.exits:
                     known = set()
                     if pc is not None:
                         known = {str(i) for i in (pc.data.get("known_places") or [])}

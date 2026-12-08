@@ -1,0 +1,785 @@
+{
+  "id": "world-of-darkness",
+  "name": "World of Darkness",
+  "family": "storyteller",
+  "sheet": "storyteller",
+  "notes": "",
+  "voice": "",
+  "art": "",
+  "credit": {
+    "designer": "Mark Rein·Hagen",
+    "author": "Mark Rein·Hagen",
+    "publisher": "White Wolf",
+    "developer": "Enedi"
+  },
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": false,
+  "conditions": true,
+  "attributes": [
+    "Strength",
+    "Dexterity",
+    "Stamina",
+    "Charisma",
+    "Manipulation",
+    "Appearance",
+    "Perception",
+    "Intelligence",
+    "Wits"
+  ],
+  "labels": {
+    "look": "Search"
+  },
+  "wait": {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening."
+  },
+  "kit": {
+    "items": {
+      "wooden-stake": {
+        "id": "wooden-stake",
+        "name": "Wooden Stake",
+        "abilities": [
+          {
+            "name": "Impale",
+            "cost": {
+              "Brawn": 1
+            },
+            "effect": {
+              "damage": "1d4"
+            }
+          }
+        ],
+        "book-credit-author": "Mark Rein·Hagen",
+        "book-credit-designer": "Mark Rein·Hagen",
+        "book-credit-developer": "Enedi",
+        "book-credit-publisher": "White Wolf",
+        "kind": "weapon",
+        "notes": "Masquerade risk if seen.",
+        "scenario-credit-developer": "Enedi",
+        "text": "Ash wood. Melee. Heart-stake can immobilize."
+      }
+    },
+    "npcs": {},
+    "enemies": {
+      "hunter-cell": {
+        "id": "hunter-cell",
+        "name": "Hunter Cell",
+        "ac": 6,
+        "book-credit-author": "Mark Rein·Hagen",
+        "book-credit-designer": "Mark Rein·Hagen",
+        "book-credit-developer": "Enedi",
+        "book-credit-publisher": "White Wolf",
+        "damage": "2d6",
+        "hp": 10,
+        "notes": "Two mortals; stakes + shotgun. Threat.",
+        "scenario-credit-developer": "Enedi",
+        "tier": "elite"
+      }
+    },
+    "puzzles": {},
+    "tokens": {
+      "auspex": {
+        "id": "auspex",
+        "name": "Auspex",
+        "book-credit-author": "Mark Rein·Hagen",
+        "book-credit-designer": "Mark Rein·Hagen",
+        "book-credit-developer": "Enedi",
+        "book-credit-publisher": "White Wolf",
+        "effect": "Heighten senses; pierce Obfuscate at higher levels.",
+        "notes": "Sensory discipline.",
+        "scenario-credit-developer": "Enedi",
+        "type": "discipline"
+      },
+      "dominate": {
+        "id": "dominate",
+        "name": "Dominate",
+        "book-credit-author": "Mark Rein·Hagen",
+        "book-credit-designer": "Mark Rein·Hagen",
+        "book-credit-developer": "Enedi",
+        "book-credit-publisher": "White Wolf",
+        "effect": "Command the weak-willed with eye contact and a clear order.",
+        "notes": "Eye contact. Masquerade risk.",
+        "scenario-credit-developer": "Enedi",
+        "type": "discipline"
+      },
+      "potence": {
+        "id": "potence",
+        "name": "Potence",
+        "book-credit-author": "Mark Rein·Hagen",
+        "book-credit-designer": "Mark Rein·Hagen",
+        "book-credit-developer": "Enedi",
+        "book-credit-publisher": "White Wolf",
+        "effect": "Add Potence dots as auto successes to Strength feats, or as damage.",
+        "notes": "Physical discipline.",
+        "scenario-credit-developer": "Enedi",
+        "type": "discipline"
+      }
+    },
+    "kinds": [
+      {
+        "id": "items",
+        "label": "Items",
+        "editor": "items",
+        "fields": [
+          "kind",
+          "effect",
+          "abilities",
+          "light",
+          "notes",
+          "text",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "npcs",
+        "label": "Npcs",
+        "editor": "npcs",
+        "fields": [
+          "personality",
+          "motivations",
+          "knowledge",
+          "relationships",
+          "reacts_to",
+          "notes",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "enemies",
+        "label": "Enemies",
+        "editor": "enemies",
+        "fields": [
+          "hp",
+          "max_hp",
+          "ac",
+          "to_hit",
+          "damage",
+          "resist",
+          "vuln",
+          "notes",
+          "attack",
+          "attack_table",
+          "weak_points",
+          "body_shot",
+          "tier",
+          "journal",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "puzzles",
+        "label": "Puzzles",
+        "editor": "puzzles",
+        "fields": [
+          "opens_with",
+          "opens_with_feature",
+          "requires_fact",
+          "hint",
+          "force",
+          "force_label",
+          "force_ability",
+          "force_tag",
+          "force_dc",
+          "force_partial",
+          "force_cost_ability",
+          "force_cost",
+          "force_fail",
+          "force_partial_line",
+          "force_success",
+          "force_partial_damage",
+          "force_fail_damage",
+          "notes",
+          "art",
+          "elements"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "tokens",
+        "label": "Tokens",
+        "editor": "tokens",
+        "fields": [
+          "plays",
+          "effect",
+          "notes",
+          "type",
+          "art"
+        ],
+        "builtin": true
+      }
+    ],
+    "faces": {
+      "enemies": {
+        "id": "enemies",
+        "kind": "enemies",
+        "label": "Enemy card",
+        "w": 260.0,
+        "h": 380.0,
+        "slots": [
+          {
+            "id": "tier",
+            "label": "Tier",
+            "bind": "tier",
+            "x": 0.08,
+            "y": 0.03,
+            "w": 0.4,
+            "h": 0.045
+          },
+          {
+            "id": "title",
+            "label": "Title",
+            "bind": "name",
+            "x": 0.08,
+            "y": 0.08,
+            "w": 0.84,
+            "h": 0.07
+          },
+          {
+            "id": "art",
+            "label": "Art",
+            "bind": "art",
+            "x": 0.08,
+            "y": 0.16,
+            "w": 0.84,
+            "h": 0.22
+          },
+          {
+            "id": "stats",
+            "label": "Stats",
+            "bind": "stats",
+            "x": 0.08,
+            "y": 0.4,
+            "w": 0.84,
+            "h": 0.08
+          },
+          {
+            "id": "resist",
+            "label": "Resist",
+            "bind": "resist",
+            "x": 0.08,
+            "y": 0.5,
+            "w": 0.4,
+            "h": 0.08
+          },
+          {
+            "id": "vuln",
+            "label": "Vuln",
+            "bind": "vuln",
+            "x": 0.52,
+            "y": 0.5,
+            "w": 0.4,
+            "h": 0.08
+          },
+          {
+            "id": "attacks",
+            "label": "Attacks",
+            "bind": "attack_table",
+            "x": 0.08,
+            "y": 0.6,
+            "w": 0.84,
+            "h": 0.16
+          },
+          {
+            "id": "marks",
+            "label": "Marks",
+            "bind": "weak_points",
+            "x": 0.08,
+            "y": 0.78,
+            "w": 0.84,
+            "h": 0.12
+          },
+          {
+            "id": "footer",
+            "label": "Id",
+            "bind": "id",
+            "x": 0.08,
+            "y": 0.92,
+            "w": 0.4,
+            "h": 0.045
+          }
+        ]
+      },
+      "items": {
+        "id": "items",
+        "kind": "items",
+        "label": "Item card",
+        "w": 240.0,
+        "h": 336.0,
+        "slots": [
+          {
+            "id": "kicker",
+            "label": "Kind",
+            "bind": "kind",
+            "x": 0.08,
+            "y": 0.04,
+            "w": 0.5,
+            "h": 0.05
+          },
+          {
+            "id": "title",
+            "label": "Title",
+            "bind": "name",
+            "x": 0.08,
+            "y": 0.1,
+            "w": 0.84,
+            "h": 0.08
+          },
+          {
+            "id": "art",
+            "label": "Art",
+            "bind": "art",
+            "x": 0.08,
+            "y": 0.2,
+            "w": 0.84,
+            "h": 0.3
+          },
+          {
+            "id": "cost",
+            "label": "1st cost",
+            "bind": "abilities.0.cost",
+            "x": 0.08,
+            "y": 0.52,
+            "w": 0.4,
+            "h": 0.06
+          },
+          {
+            "id": "cost2",
+            "label": "2nd cost",
+            "bind": "abilities.1.cost",
+            "x": 0.52,
+            "y": 0.52,
+            "w": 0.4,
+            "h": 0.06
+          },
+          {
+            "id": "abilities",
+            "label": "Abilities",
+            "bind": "abilities",
+            "x": 0.08,
+            "y": 0.6,
+            "w": 0.84,
+            "h": 0.26
+          },
+          {
+            "id": "footer",
+            "label": "Id",
+            "bind": "id",
+            "x": 0.08,
+            "y": 0.9,
+            "w": 0.4,
+            "h": 0.05
+          }
+        ]
+      },
+      "tokens": {
+        "id": "tokens",
+        "kind": "tokens",
+        "label": "Token card",
+        "w": 240.0,
+        "h": 336.0,
+        "slots": [
+          {
+            "id": "kicker",
+            "label": "Type",
+            "bind": "type",
+            "x": 0.08,
+            "y": 0.05,
+            "w": 0.5,
+            "h": 0.05
+          },
+          {
+            "id": "title",
+            "label": "Title",
+            "bind": "name",
+            "x": 0.08,
+            "y": 0.12,
+            "w": 0.84,
+            "h": 0.08
+          },
+          {
+            "id": "art",
+            "label": "Art",
+            "bind": "art",
+            "x": 0.08,
+            "y": 0.22,
+            "w": 0.84,
+            "h": 0.28
+          },
+          {
+            "id": "body",
+            "label": "Effect",
+            "bind": "effect",
+            "x": 0.08,
+            "y": 0.54,
+            "w": 0.84,
+            "h": 0.2
+          },
+          {
+            "id": "abilities",
+            "label": "Plays",
+            "bind": "plays",
+            "x": 0.08,
+            "y": 0.76,
+            "w": 0.84,
+            "h": 0.12
+          }
+        ]
+      }
+    },
+    "tables": {}
+  },
+  "rules": {
+    "difficulty": 6,
+    "again": null,
+    "attributes": [
+      "Strength",
+      "Dexterity",
+      "Stamina",
+      "Charisma",
+      "Manipulation",
+      "Appearance",
+      "Perception",
+      "Intelligence",
+      "Wits"
+    ],
+    "sanity": false,
+    "conditions": true,
+    "labels": {
+      "look": "Search"
+    }
+  },
+  "rail": {
+    "play": "Scene",
+    "you": "Sheet",
+    "pack": "Gear",
+    "journal": "Chronicle",
+    "hands": null
+  },
+  "rail_icons": {},
+  "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+  ],
+  "book": {
+    "sheet": [
+      {
+        "id": "attributes",
+        "kind": "stats",
+        "title": "Attributes",
+        "text": "",
+        "rating": "1–5 dots",
+        "names": [
+          "Strength",
+          "Dexterity",
+          "Stamina",
+          "Charisma",
+          "Manipulation",
+          "Appearance",
+          "Perception",
+          "Intelligence",
+          "Wits"
+        ]
+      },
+      {
+        "id": "abilities",
+        "kind": "stats",
+        "title": "Abilities",
+        "text": "Talents, skills, and knowledges.",
+        "rating": "0–5 dots",
+        "names": []
+      },
+      {
+        "id": "advantages",
+        "kind": "stats",
+        "title": "Advantages",
+        "text": "",
+        "rating": "dots",
+        "names": [
+          "Disciplines",
+          "Backgrounds",
+          "Virtues"
+        ]
+      }
+    ],
+    "resolution": [
+      {
+        "id": "pool",
+        "kind": "resolution",
+        "title": "The pool",
+        "text": "Each die at or over the difficulty is a success. The difficulty is 6 unless said.",
+        "shape": "hits",
+        "dice": "Attribute + Ability in d10s",
+        "job": "Everything"
+      }
+    ],
+    "reading": [
+      {
+        "id": "successes",
+        "kind": "rule",
+        "title": "Successes",
+        "text": "One is marginal, three is complete, five is exceptional."
+      },
+      {
+        "id": "botch",
+        "kind": "rule",
+        "title": "Botch",
+        "text": "A 1 cancels a success. No successes and any 1 is a botch."
+      },
+      {
+        "id": "editions",
+        "kind": "rule",
+        "title": "Editions",
+        "text": "Chronicles of Darkness fixes the target at 8 and rolls 10s again. Vampire fifth edition fixes it at 6 and swaps dice for hunger dice."
+      }
+    ],
+    "price": [
+      {
+        "id": "health",
+        "kind": "table",
+        "title": "Health levels",
+        "text": "",
+        "die": "Level",
+        "when": "Damage is marked",
+        "ailments": false,
+        "rows": [
+          {
+            "band": "1",
+            "name": "Bruised",
+            "to": "",
+            "effect": "No penalty.",
+            "cure": ""
+          },
+          {
+            "band": "2",
+            "name": "Hurt",
+            "to": "",
+            "effect": "−1 die.",
+            "cure": ""
+          },
+          {
+            "band": "3",
+            "name": "Injured",
+            "to": "",
+            "effect": "−1 die.",
+            "cure": ""
+          },
+          {
+            "band": "4",
+            "name": "Wounded",
+            "to": "",
+            "effect": "−2 dice.",
+            "cure": ""
+          },
+          {
+            "band": "5",
+            "name": "Mauled",
+            "to": "",
+            "effect": "−2 dice.",
+            "cure": ""
+          },
+          {
+            "band": "6",
+            "name": "Crippled",
+            "to": "",
+            "effect": "−5 dice.",
+            "cure": ""
+          },
+          {
+            "band": "7",
+            "name": "Incapacitated",
+            "to": "",
+            "effect": "Cannot act.",
+            "cure": ""
+          }
+        ]
+      },
+      {
+        "id": "willpower",
+        "kind": "track",
+        "title": "Willpower",
+        "text": "Spend one for an automatic success.",
+        "size": 10
+      },
+      {
+        "id": "blood",
+        "kind": "track",
+        "title": "Blood pool",
+        "text": "Spent to rise each night, to heal, and to fuel disciplines.",
+        "size": 10
+      },
+      {
+        "id": "humanity",
+        "kind": "track",
+        "title": "Humanity",
+        "text": "Falls when the character acts below it and fails the roll.",
+        "size": 10
+      }
+    ],
+    "turn": [
+      {
+        "id": "turn",
+        "kind": "rule",
+        "title": "Turn",
+        "text": "Initiative is d10 + Dexterity + Wits. Declare lowest first, act highest first. Splitting the pool buys more actions."
+      },
+      {
+        "id": "soak",
+        "kind": "rule",
+        "title": "Soak",
+        "text": "The target rolls Stamina to cancel damage successes."
+      }
+    ],
+    "growth": [
+      {
+        "id": "xp",
+        "kind": "rule",
+        "title": "Experience",
+        "text": "Spent by the dot: the new rating times a multiplier."
+      }
+    ],
+    "play": [
+      {
+        "id": "play-desk",
+        "kind": "rule",
+        "title": "Act with Attribute + Ability",
+        "text": "You name what you attempt. When the outcome is uncertain, Act with Attribute+Ability in d10s. The Storyteller sets the difficulty (usually 6). Each die that meets or beats that number is a success. Speak the pool before you roll."
+      },
+      {
+        "id": "play-rail",
+        "kind": "rule",
+        "title": "Difficulty and successes",
+        "text": "Difficulty is 6 unless the Storyteller says otherwise. One success is marginal, three is complete, five is exceptional. Extra successes make the result cleaner, faster, or more impressive — they do not invent new facts on their own."
+      },
+      {
+        "id": "play-sheet",
+        "kind": "rule",
+        "title": "Ones and botches",
+        "text": "Every 1 cancels one success. If you have no successes left and any 1 remains, you botch: the attempt fails badly and the Storyteller names the cost. A clean failure (no successes, no 1s) just fails."
+      },
+      {
+        "id": "play-when",
+        "kind": "rule",
+        "title": "Willpower",
+        "text": "Willpower is your grit. Spend one point for an automatic success on a roll, or to steel yourself against frenzy, fear, or social pressure when the rules call for it. Mark the spend before the outcome sticks."
+      },
+      {
+        "id": "play-pool",
+        "kind": "rule",
+        "title": "Blood",
+        "text": "Blood is your vitae. Spend it to rise each night, to heal damage, and to fuel disciplines or other Kindred gifts your sheet allows. Track it on the sheet; do not invent free spends."
+      },
+      {
+        "id": "play-tracks",
+        "kind": "rule",
+        "title": "The Masquerade",
+        "text": "Do not be seen as a monster. A breach is a chronicle consequence — hunters, princes, and mortal panic — not a face on the die. Feed carefully. Keep Humanity in mind when you kill or lose control."
+      },
+      {
+        "id": "entry-27",
+        "kind": "rule",
+        "title": "Health penalties",
+        "text": "As you mark damage down the health track, die penalties apply before you roll (Bruised 0, Hurt −1, Injured −1, Wounded −2, Mauled −2, Crippled −5, Incapacitated). Hurt Kindred roll fewer effective successes; heal with Blood when you can."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-prep",
+        "kind": "rule",
+        "title": "Call the pool",
+        "text": "When a check matters, name Attribute+Ability and the difficulty if it is not 6. One success is marginal; three is complete; five is exceptional. Apply health penalties before the roll when the character is hurt."
+      },
+      {
+        "id": "run-session",
+        "kind": "rule",
+        "title": "Spends and pools",
+        "text": "When a player spends Willpower for a success, mark the pool and grant that automatic success — do not add extra dice. Blood spends fuel rise, healing, and disciplines only as the sheet and scene allow."
+      },
+      {
+        "id": "run-checks",
+        "kind": "rule",
+        "title": "Masquerade and pressure",
+        "text": "Frame scenes so witnesses, cameras, and domain politics matter. A botch or a loud supernatural act can breach the Masquerade; answer with consequence, not a new die mechanic. Keep Humanity and frenzy stakes visible."
+      },
+      {
+        "id": "run-outcomes",
+        "kind": "rule",
+        "title": "Chronicle prep",
+        "text": "Author places, Kindred, and kine whose traits match this sheet. Every PC needs readable Willpower and Blood. Set difficulties by stake, not by habit — save 8–9 for truly hard nights."
+      }
+    ]
+  },
+  "chapter_order": [
+    "sheet",
+    "resolution",
+    "reading",
+    "price",
+    "turn",
+    "growth",
+    "play",
+    "run"
+  ],
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    }
+  }
+}

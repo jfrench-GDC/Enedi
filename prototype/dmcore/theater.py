@@ -75,6 +75,14 @@ def from_check(result: dict, *, family: str | None = None) -> dict | None:
             and all(isinstance(d, (int, float)) and -1 <= int(d) <= 1 for d in faces)):
         return _fudge(res, ability=ability, note=note, family=fam or "fate")
 
+    if fam in ("storyteller", "pool") or _looks_like_hits(res):
+        return _hits(
+            res,
+            ability=ability,
+            note=note,
+            family=fam or ("storyteller" if res.get("successes") is not None else "pool"),
+        )
+
     return _d20(res, ability=ability, note=note, family=fam or "ember",
                 dc=result.get("dc") or res.get("dc"))
 
@@ -259,7 +267,60 @@ def from_use_ability(result: dict, *, family: str | None = None) -> dict | None:
     }
 
 
-def from_incoming(pending: dict, *, family: str | None = None) -> dict | None:
+def _affordable_reactions(pending: dict, pool: dict | None) -> list[dict]:
+    """Reactions this pool can still pay for. A used reaction is gone."""
+    used = {str(item) for item in (pending.get("used") or [])}
+    bank = pool or {}
+    offered = []
+    for reaction in pending.get("reactions") or []:
+        if not isinstance(reaction, dict):
+            continue
+        ident = str(reaction.get("id") or "")
+        if ident and ident in used:
+            continue
+        cost = reaction.get("cost") or {}
+        if not isinstance(cost, dict):
+            cost = {}
+        if any(int(bank.get(attr, 0) or 0) < int(amount or 0) for attr, amount in cost.items()):
+            continue
+        offered.append(reaction)
+    return offered
+
+
+def _reaction_cost(reaction: dict) -> str:
+    cost = reaction.get("cost") or {}
+    if not isinstance(cost, dict) or not cost:
+        return "Free"
+    return ", ".join(
+        f"{attr} {int(amount)}"
+        for attr, amount in cost.items()
+        if int(amount or 0) > 0
+    ) or "Free"
+
+
+def _incoming_band(pending: dict, pool: dict | None, *, hit: bool) -> str:
+    """Name only the reactions the dice can pay, with their costs."""
+    if not hit:
+        if pending.get("defence"):
+            return "You slip it."
+        return "Would miss — you can still take it, or let it go."
+    if pending.get("defence"):
+        return "Still hits — spend more or take it."
+    offered = _affordable_reactions(pending, pool)
+    if not offered:
+        return "Would hit — take the blow."
+    named = [
+        f"{reaction.get('name') or reaction.get('id') or 'React'} · {_reaction_cost(reaction)}"
+        for reaction in offered
+    ]
+    if len(named) == 1:
+        listed = named[0]
+    else:
+        listed = ", ".join(named[:-1]) + ", or " + named[-1]
+    return f"Would hit — {listed}, or take the blow."
+
+
+def from_incoming(pending: dict, *, family: str | None = None, pool: dict | None = None) -> dict | None:
     """Enemy counter d20 staged in the reaction window."""
     if not isinstance(pending, dict) or pending.get("d20") is None:
         return None
@@ -274,8 +335,8 @@ def from_incoming(pending: dict, *, family: str | None = None) -> dict | None:
     boss = tier == "boss" or str(pending.get("die") or "").lower() == "boss"
     die = "boss" if boss else "enemy"
     bands = {
-        "success": "Would hit — Block, Dodge, Cover, or take the blow.",
-        "fail": "Would miss — you can still take it, or let it go.",
+        "success": _incoming_band(pending, pool, hit=True),
+        "fail": _incoming_band(pending, pool, hit=False),
     }
     note_faces = " · ".join(str(d) for d in faces) if len(faces) > 1 else str(natural)
     attack_name = str(pending.get("attack_name") or "").strip()
@@ -357,6 +418,51 @@ def from_enemy_attack(result: dict, *, family: str | None = None) -> dict | None
         "die_label": result.get("die_label") or ("Boss Die" if boss else "Enemy Die"),
         "attack_name": attack_name or None,
         "attack_line": attack_line or None,
+        # The attack die was rolled when the blow was staged. Resolving it
+        # shows that face; it does not tumble a second enemy d20.
+        "tumble": False,
+    }
+
+
+def from_reaction(result: dict, *, family: str | None = None) -> dict | None:
+    """Player action die for Block / Dodge / Cover. Not an enemy strike."""
+    if not isinstance(result, dict):
+        return None
+    roll = result.get("counter") if isinstance(result.get("counter"), dict) else result
+    natural = roll.get("d20")
+    if natural is None:
+        return None
+    success = bool(roll.get("success"))
+    name = str(roll.get("name") or result.get("reaction") or "React")
+    note = str(roll.get("note") or "")
+    if success and roll.get("slipped"):
+        ok = note or f"{name} holds. You slip the blow."
+        bad = f"{name} fails. The blow stands."
+    elif success:
+        ok = note or f"{name} holds."
+        bad = f"{name} fails. The blow stands."
+    else:
+        ok = f"{name} holds. You slip the blow."
+        bad = note or f"{name} fails. The blow stands."
+    prof = int(roll.get("proficiency") or 0)
+    return {
+        "family": family or "dicebound",
+        "mode": "d20",
+        "action": name,
+        "outcome": "success" if success else "fail",
+        "natural": natural,
+        "total": roll.get("total"),
+        "target": roll.get("dc"),
+        "dice": list(roll.get("dice") or [natural]),
+        "d20": natural,
+        "proficiency": prof,
+        "excess": int(roll.get("excess") or 0),
+        "effective_dc": roll.get("dc"),
+        "bands": {"success": ok, "fail": bad},
+        "note": note,
+        "die": "player",
+        "die_label": roll.get("die_label") or "Action Die",
+        "kind": "react",
     }
 
 
@@ -367,6 +473,8 @@ def theater_from_result(result: dict, *, family: str | None = None) -> dict | No
     kind = result.get("kind")
     if result.get("gate"):
         return from_gate(result["gate"], family=family or "dicebound")
+    if kind == "react":
+        return from_reaction(result, family=family)
     if kind == "quorum_move":
         return from_quorum_move(result)
     if kind == "attack":
@@ -398,6 +506,104 @@ def as_gate_alias(theater: dict | None) -> dict | None:
     if g.get("outcome") and not g.get("bands"):
         g.setdefault("bands", {})
     return g
+
+
+def _looks_like_hits(res: dict) -> bool:
+    """True when the check payload is a success-count pool, not d20 / 4dF."""
+    faces = res.get("dice")
+    if not isinstance(faces, list) or len(faces) < 1:
+        return False
+    if res.get("successes") is None and res.get("hits") is None and "sides" not in res:
+        return False
+    # Fudge faces are -1/0/1; hits pools are positive faces on a die.
+    if all(isinstance(d, (int, float)) and -1 <= int(d) <= 1 for d in faces):
+        return False
+    return all(isinstance(d, (int, float)) and int(d) >= 1 for d in faces)
+
+
+def _hits(res: dict, *, ability: str, note: str, family: str) -> dict:
+    """Storyteller / authored pool: N dice, count faces ≥ threshold as successes."""
+    faces = [int(d) for d in (res.get("dice") or []) if isinstance(d, (int, float))]
+    fam = str(family or "").strip().lower() or "pool"
+    if fam == "storyteller":
+        sides = 10
+        threshold = res.get("difficulty")
+        if threshold is None:
+            threshold = res.get("dc")
+        threshold = int(threshold) if threshold not in (None, "") else 6
+        successes = res.get("successes")
+        if successes is None:
+            successes = res.get("total")
+        successes = int(successes) if successes is not None else 0
+        success_on = threshold
+    else:
+        sides = int(res.get("sides") or 6)
+        sides = max(2, min(100, sides))
+        threshold = res.get("difficulty")
+        if threshold is None:
+            threshold = res.get("dc")
+        threshold = int(threshold) if threshold not in (None, "") else int(
+            res.get("success_on") or sides
+        )
+        success_on = int(res.get("success_on") or threshold)
+        hits = res.get("hits")
+        if isinstance(hits, list):
+            successes = len(hits)
+        else:
+            successes = res.get("successes")
+            if successes is None:
+                successes = res.get("total")
+            successes = int(successes) if successes is not None else sum(
+                1 for face in faces if face >= success_on
+            )
+
+    outcome = _outcome_label(res.get("level"), res.get("success"))
+    if outcome in ("", "tie") and res.get("success") is not None:
+        outcome = "success" if res.get("success") else "fail"
+
+    bands = {
+        "exceptional": "Five or more successes — exceptional.",
+        "complete": "Three or more successes.",
+        "marginal": "One or two successes.",
+        "success": f"At least one face ≥ {success_on}.",
+        "fail": f"No faces reached {success_on}.",
+        "botch": "No successes left and a 1 — botch.",
+    }
+    if fam == "pool":
+        need = int(res.get("need") or 1)
+        bands = {
+            "exceptional": f"Well above the {need} hit{'s' if need != 1 else ''} needed.",
+            "success": f"At least {need} face{'s' if need != 1 else ''} ≥ {success_on}.",
+            "fail": f"Fewer than {need} hit{'s' if need != 1 else ''} on {success_on}+.",
+        }
+
+    env = {
+        "family": fam,
+        "mode": "hits",
+        "action": ability,
+        "ability": ability,
+        "outcome": outcome,
+        "total": successes,
+        "successes": successes,
+        "target": threshold,
+        "difficulty": threshold,
+        "success_on": success_on,
+        "dice": faces,
+        "sides": sides,
+        "pool": len(faces),
+        "effective_dc": threshold,
+        "bands": bands,
+        "note": note,
+        "margin": res.get("margin"),
+        "raw_successes": res.get("raw_successes"),
+        "ones": res.get("ones"),
+        "again": res.get("again"),
+        "hits": res.get("hits"),
+        "need": res.get("need"),
+        "read": res.get("read"),
+    }
+    # Do not set d20 / natural to a single face — clients must tumble the full pool.
+    return env
 
 
 def _d20(res: dict, *, ability: str, note: str, family: str, dc: Any = None) -> dict:

@@ -180,15 +180,20 @@ class Campaign:
 
     def runtime_spec(self) -> "dict | None":
         """Verify and detach the pinned spec without consulting an authored profile."""
-        from .systems import PROFILES
+        from .systems import PROFILES, profile_for
 
         builtin = self.ruleset in PROFILES
+        authored = (
+            not builtin
+            and profile_for(self.ruleset).get("runtime_status") == "authored"
+        )
         if self.runtime is None:
-            if builtin:
+            # Built-ins and authored success-pool overlays need no kernels pin.
+            if builtin or authored:
                 return None
             raise ValueError(f"Ruleset {self.ruleset!r} has no pinned runtime")
         runtime = self.runtime
-        if builtin or not isinstance(runtime, dict) or runtime.get("kind") != "declarative":
+        if builtin or authored or not isinstance(runtime, dict) or runtime.get("kind") != "declarative":
             raise ValueError(f"Invalid pinned runtime for {self.ruleset!r}")
         pinned = pin_declarative_runtime(runtime.get("spec"), runtime.get("revision"))
         if runtime.get("digest") != pinned["digest"]:

@@ -1,0 +1,619 @@
+{
+  "id": "vampire-masquerade",
+  "name": "Vampire: The Masquerade",
+  "family": "storyteller",
+  "sheet": "storyteller",
+  "notes": "Classic Storyteller / V20-style Masquerade mapping. Hunger dice are out of scope.",
+  "voice": "Gothic personal horror. Kindred politics, the Masquerade, hunger, and Humanity. Second person as you. Name Attribute+Ability when the table asks for a pool.",
+  "art": "",
+  "credit": {
+    "designer": "Mark Rein·Hagen",
+    "author": "",
+    "publisher": "White Wolf",
+    "developer": "Enedi"
+  },
+  "pool": false,
+  "hands": true,
+  "improvised": false,
+  "reactions": false,
+  "sanity": false,
+  "conditions": true,
+  "attributes": [
+    "Strength",
+    "Dexterity",
+    "Stamina",
+    "Charisma",
+    "Manipulation",
+    "Appearance",
+    "Perception",
+    "Intelligence",
+    "Wits"
+  ],
+  "labels": {
+    "hands": "Willpower",
+    "look": "Perception",
+    "pool": "Dice pool",
+    "round": "Roll"
+  },
+  "wait": {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening."
+  },
+  "kit": {
+    "items": {
+      "blood-bag": {
+        "id": "blood-bag",
+        "name": "Blood Bag",
+        "abilities": [
+          {
+            "name": "Feed",
+            "cost": "1 use"
+          }
+        ],
+        "art": "",
+        "effect": "Restore one Blood point when you feed from it.",
+        "kind": "tool",
+        "notes": "Cold. Hospital mark.",
+        "text": "Medical bag, still sealed."
+      },
+      "stake": {
+        "id": "stake",
+        "name": "Wooden Stake",
+        "abilities": [
+          {
+            "name": "Impale"
+          }
+        ],
+        "art": "",
+        "effect": "Melee. A stake through the heart can immobilize.",
+        "kind": "weapon",
+        "notes": "Masquerade risk if seen.",
+        "text": "Ash wood, iron tip."
+      }
+    },
+    "npcs": {},
+    "enemies": {
+      "hunter-cell": {
+        "id": "hunter-cell",
+        "name": "Hunter Cell",
+        "art": "",
+        "attack_table": [
+          {
+            "band": "",
+            "name": "Shotgun",
+            "damage": "2d6",
+            "line": ""
+          },
+          {
+            "band": "",
+            "name": "Stake",
+            "damage": "1d4",
+            "line": ""
+          }
+        ],
+        "hp": 10,
+        "max_hp": 10,
+        "notes": "Two mortals with stakes and a shotgun.",
+        "tier": "threat"
+      }
+    },
+    "puzzles": {},
+    "tokens": {
+      "auspex": {
+        "id": "auspex",
+        "name": "Auspex",
+        "art": "",
+        "effect": "Heighten senses; pierce Obfuscate at higher levels.",
+        "notes": "Sensory discipline.",
+        "plays": [],
+        "type": "discipline"
+      },
+      "dominate": {
+        "id": "dominate",
+        "name": "Dominate",
+        "art": "",
+        "effect": "Command the weak-willed with eye contact and a clear order.",
+        "notes": "Eye contact. Masquerade risk.",
+        "plays": [],
+        "type": "discipline"
+      },
+      "potence": {
+        "id": "potence",
+        "name": "Potence",
+        "art": "",
+        "effect": "Add Potence dots as automatic successes to Strength feats, or as damage.",
+        "notes": "Physical discipline.",
+        "plays": [],
+        "type": "discipline"
+      }
+    },
+    "kinds": [
+      {
+        "id": "items",
+        "label": "Items",
+        "editor": "items",
+        "fields": [
+          "kind",
+          "effect",
+          "abilities",
+          "notes",
+          "text",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "npcs",
+        "label": "Npcs",
+        "editor": "npcs",
+        "fields": [
+          "personality",
+          "motivations",
+          "knowledge",
+          "notes",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "enemies",
+        "label": "Enemies",
+        "editor": "enemies",
+        "fields": [
+          "hp",
+          "max_hp",
+          "notes",
+          "attack_table",
+          "tier",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "tokens",
+        "label": "Disciplines",
+        "editor": "tokens",
+        "fields": [
+          "plays",
+          "effect",
+          "notes",
+          "type",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "puzzles",
+        "label": "Puzzles",
+        "editor": "puzzles",
+        "fields": [
+          "opens_with",
+          "opens_with_feature",
+          "requires_fact",
+          "hint",
+          "force",
+          "force_label",
+          "force_ability",
+          "force_tag",
+          "force_dc",
+          "force_partial",
+          "force_cost_ability",
+          "force_cost",
+          "force_fail",
+          "force_partial_line",
+          "force_success",
+          "force_partial_damage",
+          "force_fail_damage",
+          "notes",
+          "art",
+          "elements"
+        ],
+        "builtin": true
+      }
+    ],
+    "faces": {
+      "items": {
+        "id": "items",
+        "kind": "items",
+        "label": "Item card",
+        "w": 240.0,
+        "h": 336.0,
+        "slots": [
+          {
+            "id": "kicker",
+            "label": "Kind",
+            "bind": "kind",
+            "x": 0.08,
+            "y": 0.04,
+            "w": 0.5,
+            "h": 0.05
+          },
+          {
+            "id": "title",
+            "label": "Title",
+            "bind": "name",
+            "x": 0.08,
+            "y": 0.1,
+            "w": 0.84,
+            "h": 0.08
+          },
+          {
+            "id": "art",
+            "label": "Art",
+            "bind": "art",
+            "x": 0.08,
+            "y": 0.2,
+            "w": 0.84,
+            "h": 0.3
+          },
+          {
+            "id": "abilities",
+            "label": "Abilities",
+            "bind": "abilities",
+            "x": 0.08,
+            "y": 0.55,
+            "w": 0.84,
+            "h": 0.28
+          },
+          {
+            "id": "footer",
+            "label": "Id",
+            "bind": "id",
+            "x": 0.08,
+            "y": 0.9,
+            "w": 0.4,
+            "h": 0.05
+          }
+        ]
+      },
+      "tokens": {
+        "id": "tokens",
+        "kind": "tokens",
+        "label": "Discipline card",
+        "w": 240.0,
+        "h": 336.0,
+        "slots": [
+          {
+            "id": "kicker",
+            "label": "Type",
+            "bind": "type",
+            "x": 0.08,
+            "y": 0.04,
+            "w": 0.5,
+            "h": 0.05
+          },
+          {
+            "id": "title",
+            "label": "Title",
+            "bind": "name",
+            "x": 0.08,
+            "y": 0.1,
+            "w": 0.84,
+            "h": 0.08
+          },
+          {
+            "id": "effect",
+            "label": "Effect",
+            "bind": "effect",
+            "x": 0.08,
+            "y": 0.22,
+            "w": 0.84,
+            "h": 0.35
+          },
+          {
+            "id": "plays",
+            "label": "Plays",
+            "bind": "plays",
+            "x": 0.08,
+            "y": 0.6,
+            "w": 0.84,
+            "h": 0.22
+          },
+          {
+            "id": "footer",
+            "label": "Id",
+            "bind": "id",
+            "x": 0.08,
+            "y": 0.9,
+            "w": 0.4,
+            "h": 0.05
+          }
+        ]
+      }
+    },
+    "tables": {}
+  },
+  "rules": {
+    "difficulty": 6,
+    "again": null,
+    "attributes": [
+      "Strength",
+      "Dexterity",
+      "Stamina",
+      "Charisma",
+      "Manipulation",
+      "Appearance",
+      "Perception",
+      "Intelligence",
+      "Wits"
+    ],
+    "sanity": false,
+    "conditions": true,
+    "labels": {
+      "hands": "Willpower",
+      "look": "Perception",
+      "pool": "Dice pool",
+      "round": "Roll"
+    }
+  },
+  "rail": {
+    "play": "Scene",
+    "you": "Sheet",
+    "pack": "Gear",
+    "journal": "Chronicle",
+    "hands": "Willpower"
+  },
+  "rail_icons": {},
+  "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+  ],
+  "book": {
+    "play": [
+      {
+        "id": "play-kindred",
+        "kind": "rule",
+        "title": "At this table",
+        "text": "You are Kindred. Speak what you attempt. When the outcome is uncertain, Act with Attribute+Ability in d10s. Each die at or over the difficulty (usually 6) is a success. Ones cancel successes; no successes and a 1 is a botch."
+      },
+      {
+        "id": "play-rail",
+        "kind": "rule",
+        "title": "The panels",
+        "text": "Scene holds the night and who is present. Sheet is your dots. Gear is what you carry. Chronicle tracks aims, places, and secrets. Willpower sits in Hands — spend one for an automatic success."
+      },
+      {
+        "id": "play-blood",
+        "kind": "rule",
+        "title": "Blood and Willpower",
+        "text": "Blood fuels rising, healing, and disciplines — track it on the sheet. Willpower buys a success or steels you against frenzy and social pressure. Health levels apply die penalties as you mark damage."
+      },
+      {
+        "id": "play-masquerade",
+        "kind": "rule",
+        "title": "The Masquerade",
+        "text": "Do not be seen as a monster. Breach is a chronicle consequence, not a die face. Keep Humanity in mind when you feed or kill."
+      },
+      {
+        "id": "attributes",
+        "kind": "stats",
+        "title": "Attributes",
+        "text": "",
+        "rating": "1–5 dots",
+        "names": [
+          "Strength",
+          "Dexterity",
+          "Stamina",
+          "Charisma",
+          "Manipulation",
+          "Appearance",
+          "Perception",
+          "Intelligence",
+          "Wits"
+        ]
+      },
+      {
+        "id": "abilities",
+        "kind": "stats",
+        "title": "Abilities",
+        "text": "Talents, skills, and knowledges.",
+        "rating": "0–5 dots",
+        "names": []
+      },
+      {
+        "id": "advantages",
+        "kind": "stats",
+        "title": "Advantages",
+        "text": "",
+        "rating": "dots",
+        "names": [
+          "Disciplines",
+          "Backgrounds",
+          "Virtues"
+        ]
+      },
+      {
+        "id": "pool",
+        "kind": "resolution",
+        "title": "The pool",
+        "text": "Each die at or over the difficulty is a success. The difficulty is 6 unless said.",
+        "shape": "hits",
+        "dice": "Attribute + Ability in d10s",
+        "job": "Everything"
+      },
+      {
+        "id": "successes",
+        "kind": "rule",
+        "title": "Successes",
+        "text": "One is marginal, three is complete, five is exceptional."
+      },
+      {
+        "id": "botch",
+        "kind": "rule",
+        "title": "Botch",
+        "text": "A 1 cancels a success. No successes and any 1 is a botch."
+      },
+      {
+        "id": "editions",
+        "kind": "rule",
+        "title": "Editions",
+        "text": "Chronicles of Darkness fixes the target at 8 and rolls 10s again. Vampire fifth edition fixes it at 6 and swaps dice for hunger dice."
+      },
+      {
+        "id": "health",
+        "kind": "table",
+        "title": "Health levels",
+        "text": "",
+        "die": "Level",
+        "when": "Damage is marked",
+        "ailments": false,
+        "rows": [
+          {
+            "band": "1",
+            "name": "Bruised",
+            "to": "",
+            "effect": "No penalty.",
+            "cure": ""
+          },
+          {
+            "band": "2",
+            "name": "Hurt",
+            "to": "",
+            "effect": "−1 die.",
+            "cure": ""
+          },
+          {
+            "band": "3",
+            "name": "Injured",
+            "to": "",
+            "effect": "−1 die.",
+            "cure": ""
+          },
+          {
+            "band": "4",
+            "name": "Wounded",
+            "to": "",
+            "effect": "−2 dice.",
+            "cure": ""
+          },
+          {
+            "band": "5",
+            "name": "Mauled",
+            "to": "",
+            "effect": "−2 dice.",
+            "cure": ""
+          },
+          {
+            "band": "6",
+            "name": "Crippled",
+            "to": "",
+            "effect": "−5 dice.",
+            "cure": ""
+          },
+          {
+            "band": "7",
+            "name": "Incapacitated",
+            "to": "",
+            "effect": "Cannot act.",
+            "cure": ""
+          }
+        ]
+      },
+      {
+        "id": "willpower",
+        "kind": "track",
+        "title": "Willpower",
+        "text": "Spend one for an automatic success.",
+        "size": 10
+      },
+      {
+        "id": "blood",
+        "kind": "track",
+        "title": "Blood pool",
+        "text": "Spent to rise each night, to heal, and to fuel disciplines.",
+        "size": 10
+      },
+      {
+        "id": "humanity",
+        "kind": "track",
+        "title": "Humanity",
+        "text": "Falls when the character acts below it and fails the roll.",
+        "size": 10
+      }
+    ],
+    "run": [
+      {
+        "id": "run-prep",
+        "kind": "rule",
+        "title": "Preparing a chronicle beat",
+        "text": "Author locations, Kindred and kine, and a party whose attributes and abilities match this sheet. Every PC needs Willpower and Blood pools the engine can read."
+      },
+      {
+        "id": "run-checks",
+        "kind": "rule",
+        "title": "Calling for checks",
+        "text": "Name Attribute+Ability and the difficulty if it is not 6. One success is marginal; three is complete; five is exceptional. Apply health penalties before the roll when the vampire is hurt."
+      },
+      {
+        "id": "run-willpower",
+        "kind": "rule",
+        "title": "Willpower spends",
+        "text": "When a player spends Willpower for a success, mark the pool and let the engine apply the automatic success. Do not invent extra dice."
+      }
+    ]
+  },
+  "chapter_order": [
+    "play",
+    "run"
+  ],
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [
+        "hands"
+      ],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    }
+  }
+}

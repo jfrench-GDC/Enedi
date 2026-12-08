@@ -17,6 +17,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../prototype/dmcore/kit.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/guides.py");
     println!("cargo:rerun-if-changed=../prototype/dmcore/rulings.py");
+    println!("cargo:rerun-if-changed=../prototype/rulesets");
 
     let output = Command::new("python3")
         .arg(&script)

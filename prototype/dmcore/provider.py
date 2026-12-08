@@ -66,7 +66,7 @@ _MOVE_INTENT_RE = re.compile(
 # contains braces is never mistaken for an engine action.
 KNOWN_ACTION_TYPES = frozenset({
     "roll", "check", "attack", "damage", "heal", "roll_round", "use_ability",
-    "depart", "remain", "look", "glance", "examine", "read", "talk", "take", "set_dice",
+    "depart", "remain", "look", "glance", "study", "recall", "examine", "read", "talk", "take", "set_dice",
     "accept_dice", "react", "resolve", "transfer", "objective", "move", "force_exit",
     "condition", "fact", "spend_face", "quilp_bargain",
     # Quorum protocol moves
@@ -79,6 +79,7 @@ class ProviderResponse:
     narration: str
     actions: list = field(default_factory=list)
     raw: str = ""
+    error: str | None = None
 
 
 class Provider(ABC):
@@ -391,29 +392,39 @@ class _HttpProvider(Provider):
             payload["format"] = fmt
         _dbg = bool(os.environ.get("DM_PROVIDER_DEBUG"))
         _t0 = time.perf_counter()
+        err: str | None = None
         try:
             data = self._post(payload)
-            msg = data.get("message") or {}
-            content = msg.get("content", "") or ""
-            thinking = msg.get("thinking", "") or ""
-            # Fallback: if content is empty but thinking holds the answer, use it.
-            if not str(content).strip() and str(thinking).strip():
-                content = thinking
-            if _dbg:
-                print(f"[provider] OK  {time.perf_counter()-_t0:.1f}s "
-                      f"reason={data.get('done_reason')} "
-                      f"content={len(content)}c thinking={len(thinking)}c",
-                      file=sys.stderr, flush=True)
+            # Ollama sometimes returns HTTP 200 with an error body.
+            if isinstance(data, dict) and data.get("error"):
+                err = str(data.get("error"))
+                content = ""
+                print(f"[provider] ERR {time.perf_counter()-_t0:.1f}s "
+                      f"{self.model}: {err}", file=sys.stderr, flush=True)
+            else:
+                msg = data.get("message") or {}
+                content = msg.get("content", "") or ""
+                thinking = msg.get("thinking", "") or ""
+                # Fallback: if content is empty but thinking holds the answer, use it.
+                if not str(content).strip() and str(thinking).strip():
+                    content = thinking
+                if _dbg:
+                    print(f"[provider] OK  {time.perf_counter()-_t0:.1f}s "
+                          f"reason={data.get('done_reason')} "
+                          f"content={len(content)}c thinking={len(thinking)}c",
+                          file=sys.stderr, flush=True)
         except Exception as _e:
             content = ""
+            err = f"{type(_e).__name__}: {_e}"
             if _dbg:
                 import traceback
                 print(f"[provider] ERR {time.perf_counter()-_t0:.1f}s "
-                      f"{type(_e).__name__}: {_e}", file=sys.stderr, flush=True)
+                      f"{err}", file=sys.stderr, flush=True)
                 traceback.print_exc(file=sys.stderr)
             else:
-                print(f"[provider] {type(_e).__name__}: {_e}", file=sys.stderr, flush=True)
-        return ProviderResponse(*self.parse_actions(content), raw=content)
+                print(f"[provider] {err}", file=sys.stderr, flush=True)
+        narration, actions = self.parse_actions(content)
+        return ProviderResponse(narration=narration, actions=actions, raw=content, error=err)
 
 
 class OllamaProvider(_HttpProvider):
@@ -504,13 +515,26 @@ class RoutedProvider(Provider):
              phase: str = "decide", **kwargs) -> ProviderResponse:
         if phase == "narrate":
             r = self.narrator.chat(messages, system=system, **kwargs)
-            return ProviderResponse(narration=r.narration, actions=r.actions, raw=r.raw)
+            return ProviderResponse(
+                narration=r.narration, actions=r.actions, raw=r.raw, error=r.error)
         # decide: the small model picks the engine actions, JSON-constrained, and
         # writes nothing for the player to read — the narrator does that after the
         # engine resolves the actions.
-        r = self.decider.chat(messages, system=system,
-                              format=self.decision_format, **kwargs)
-        return ProviderResponse(narration="", actions=r.actions, raw=r.raw)
+        decide_kwargs = dict(kwargs)
+        if self.decision_format is not None:
+            decide_kwargs["format"] = self.decision_format
+        r = self.decider.chat(messages, system=system, **decide_kwargs)
+        if r.error or (not r.actions and not (r.raw or "").strip()):
+            # Dead / overloaded tiny decider must not blank the whole turn.
+            print(
+                f"[provider] decider failed"
+                f"{f' ({r.error})' if r.error else ''}; falling back to narrator",
+                file=sys.stderr,
+                flush=True,
+            )
+            r = self.narrator.chat(messages, system=system, **decide_kwargs)
+        return ProviderResponse(
+            narration="", actions=r.actions, raw=r.raw, error=r.error)
 
 
 def build_provider(name: str | None = None, *, model: str | None = None,

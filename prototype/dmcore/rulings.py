@@ -233,6 +233,18 @@ _RANK = {
     "sanity": False, "conditions": False,
     "labels": {"look": "Psyche", "round": "Compare"},
 }
+# Authored pool: any custom ruleset can turn this on and roll without a builtin family fork.
+_POOL = {
+    "die_sides": 6,
+    "success_on": 6,
+    "need": 1,
+    "read": "count",
+    "attributes": ["Strength", "Agility", "Wits", "Empathy"],
+    "skills": [],
+    "sanity": False,
+    "conditions": True,
+    "labels": {"look": "Scout", "pool": "Dice pool", "round": "Push"},
+}
 
 # ``written`` remains for blank custom books with no numbers yet.
 DEFAULTS = {
@@ -240,13 +252,13 @@ DEFAULTS = {
     "set": _SET, "highest": _HIGHEST, "spend": _SPEND, "hits": _HITS,
     "osr": _OSR, "icrpg": _ICRPG, "under3d6": _UNDER3D6,
     "fourth": _FOURTH, "fifth": _FIFTH, "fudge": _FUDGE,
-    "storyteller": _STORYTELLER, "rank": _RANK,
+    "storyteller": _STORYTELLER, "rank": _RANK, "pool": _POOL,
 }
 
 _ALL_SHEETS = [
     "dice", "percentile", "d20", "set", "highest", "spend", "hits",
     "osr", "icrpg", "under3d6", "fourth", "fifth", "fudge",
-    "storyteller", "rank",
+    "storyteller", "rank", "pool",
 ]
 
 # What the rules page shows. ``sentence`` is the rule, with field values filled in.
@@ -255,7 +267,7 @@ CATALOG = [
         "id": "dice",
         "title": "Dice mechanics",
         "sheets": ["dice"],
-        "sentence": "A character carries {die_count} dice with {die_sides} faces. A face holds at most {face_cap} points. The dice total {point_budget} points. Proficiency is the points divided by {prof_divisor}, capped at {prof_cap}.",
+        "sentence": "A character carries {die_count} dice with {die_sides} faces. A face holds at most {face_cap} points. The dice total {point_budget} points. Proficiency is the count of unlocked faces that show that attribute. One face counts once.",
         "fields": [
             {"key": "die_count", "label": "Dice", "kind": "int"},
             {"key": "die_sides", "label": "Faces", "kind": "int"},
@@ -525,6 +537,22 @@ CATALOG = [
         ],
     },
     {
+        "id": "pool",
+        "title": "Authored pool",
+        "sheets": ["pool"],
+        "sentence": "Roll attribute + skill in d{die_sides}. Faces of {success_on}+ count. Need {need} hit(s). Read as {read}.",
+        "fields": [
+            {"key": "die_sides", "label": "Die sides", "kind": "int"},
+            {"key": "success_on", "label": "Hit on", "kind": "int"},
+            {"key": "need", "label": "Hits needed", "kind": "int"},
+            {"key": "read", "label": "Read (count / any / highest)", "kind": "text"},
+            {"key": "attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "skills", "label": "Skills", "kind": "lines"},
+            {"key": "sanity", "label": "Sanity", "kind": "bool"},
+            {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
         "id": "rank",
         "title": "Ranked compare",
         "sheets": ["rank"],
@@ -569,6 +597,7 @@ _SHEET_SENTENCE = {
     "fudge": "The sheet shows aspects, a skill pyramid, stunts, and fate points.",
     "storyteller": "The sheet shows attributes, abilities, and advantages as dots.",
     "rank": "The sheet shows ranked attributes and powers — no dice.",
+    "pool": "The sheet shows attributes and skills; checks roll a pool and count hits.",
 }
 
 

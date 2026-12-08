@@ -47,6 +47,13 @@ _BASE = {
     "art": "",
     "wait": {},
     "notes": "",
+    # Shop attribution. Separate roles become filter pills later.
+    "credit": {
+        "designer": "",
+        "author": "",
+        "publisher": "",
+        "developer": "",
+    },
     # Full investigative Trace by default; Quorum-like families narrow this.
     "journal": list(_JOURNAL_SECTIONS),
     # Reusable content templates (items, NPCs, enemies, puzzles, tokens).
@@ -175,6 +182,35 @@ def _cover_art(value):
     return f"{owner}|{name}"
 
 
+def _credit(*, designer="", author="", publisher="", developer=""):
+    """Shop roles kept separate so the UI can render filterable pills."""
+    return {
+        "designer": str(designer or "").strip()[:80],
+        "author": str(author or "").strip()[:80],
+        "publisher": str(publisher or "").strip()[:80],
+        "developer": str(developer or "").strip()[:80],
+    }
+
+
+def _normalize_credit(value, *, default_developer=""):
+    """Accept a role dict, a legacy string, or nothing."""
+    if isinstance(value, dict):
+        return _credit(
+            designer=value.get("designer") or "",
+            author=value.get("author") or "",
+            publisher=value.get("publisher") or "",
+            developer=value.get("developer") or default_developer,
+        )
+    text = str(value or "").strip()
+    if not text:
+        return _credit(developer=default_developer) if default_developer else _credit()
+    # Legacy "Designer · Publisher" strings → designer + publisher.
+    if " · " in text:
+        left, right = text.split(" · ", 1)
+        return _credit(designer=left, publisher=right, developer=default_developer)
+    return _credit(designer=text, developer=default_developer)
+
+
 PROFILES = {
     "dicebound": {
         **_BASE,
@@ -182,6 +218,11 @@ PROFILES = {
         "name": "Dicebound",
         "family": "dicebound",
         "sheet": "dice",
+        "credit": _credit(
+            designer="Justin French & James Buckle",
+            author="Justin French & James Buckle",
+            developer="Enedi",
+        ),
         "pool": True,
         "hands": True,
         "improvised": True,
@@ -310,7 +351,8 @@ PROFILES = {
                             "id": "cracked-seal",
                             "name": "cracked seal",
                             "hint": "A hairline fracture on the sealed plate — pierce there.",
-                            "ac_mod": -3,
+                            "ac_mod": -13,
+                            "damage_bonus": 21,
                             "vuln": {"pierce": 2},
                         },
                         {
@@ -367,6 +409,7 @@ PROFILES = {
         "name": "Call of Cthulhu",
         "family": "brp",
         "sheet": "percentile",
+        "credit": _credit(designer="Sandy Petersen", publisher="Chaosium", developer="Enedi"),
         "attributes": ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"],
         "labels": {
             "sanity": "Sanity",
@@ -381,6 +424,7 @@ PROFILES = {
         "name": "Basic Roleplaying",
         "family": "brp",
         "sheet": "percentile",
+        "credit": _credit(designer="Greg Stafford & Lynn Willis", publisher="Chaosium", developer="Enedi"),
         "attributes": ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU"],
         "labels": {"sanity": "Sanity", "luck": "Luck", "look": "Search"},
         "rail": _rail(you="Adventurer", pack="Gear", journal="Journal"),
@@ -391,6 +435,8 @@ PROFILES = {
         "name": "Ember-Lite",
         "family": "ember",
         "sheet": "d20",
+        # Engine mapping only — not an Enedi original design (Dicebound is).
+        "credit": _credit(developer="Enedi"),
         "sanity": False,
         "attributes": ["STR", "DEX", "WIS", "INT", "CHA"],
         "labels": {"look": "Search"},
@@ -447,6 +493,7 @@ PROFILES = {
         "name": "One-Roll Engine",
         "family": "ore",
         "sheet": "set",
+        "credit": _credit(designer="Greg Stolze & Dennis Detwiller", developer="Enedi"),
         "sanity": False,
         "attributes": ["Body", "Coordination", "Sense", "Knowledge", "Command", "Charm"],
         "labels": {
@@ -463,6 +510,7 @@ PROFILES = {
         "name": "Forged in the Dark",
         "family": "fitd",
         "sheet": "highest",
+        "credit": _credit(designer="John Harper", publisher="Evil Hat Productions", developer="Enedi"),
         "sanity": True,
         "conditions": True,
         "attributes": [
@@ -481,6 +529,7 @@ PROFILES = {
         "name": "Gumshoe",
         "family": "gumshoe",
         "sheet": "spend",
+        "credit": _credit(designer="Robin D. Laws", publisher="Pelgrane Press", developer="Enedi"),
         "hands": True,
         "sanity": True,
         "attributes": [
@@ -500,6 +549,7 @@ PROFILES = {
         "name": "Old school",
         "family": "osr",
         "sheet": "osr",
+        "credit": _credit(designer="Classic D&D / OSR tradition", developer="Enedi"),
         "sanity": False,
         "attributes": ["STR", "INT", "WIS", "DEX", "CON", "CHA"],
         "labels": {
@@ -514,6 +564,7 @@ PROFILES = {
         "name": "TinyD6",
         "family": "tiny",
         "sheet": "hits",
+        "credit": _credit(designer="Alan Bahr", publisher="Gallant Knight Games", developer="Enedi"),
         "sanity": False,
         "attributes": [],
         "labels": {"look": "Test", "round": "Test", "strike": "Attack"},
@@ -525,6 +576,7 @@ PROFILES = {
         "name": "Index Card RPG",
         "family": "icrpg",
         "sheet": "icrpg",
+        "credit": _credit(designer="Brandish Gilhelm", publisher="Runehammer Games", developer="Enedi"),
         "sanity": False,
         "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
         "labels": {"look": "Attempt", "round": "Attempt"},
@@ -536,6 +588,7 @@ PROFILES = {
         "name": "GURPS",
         "family": "gurps",
         "sheet": "under3d6",
+        "credit": _credit(designer="Steve Jackson", publisher="Steve Jackson Games", developer="Enedi"),
         "sanity": False,
         "attributes": ["ST", "DX", "IQ", "HT"],
         "labels": {
@@ -551,6 +604,7 @@ PROFILES = {
         "name": "d20 System",
         "family": "d20",
         "sheet": "d20",
+        "credit": _credit(designer="Jonathan Tweet, Monte Cook & Skip Williams", publisher="Wizards of the Coast", developer="Enedi"),
         "sanity": False,
         "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
         "labels": {"look": "Spot", "round": "Initiative"},
@@ -562,6 +616,7 @@ PROFILES = {
         "name": "4th edition line",
         "family": "fourth",
         "sheet": "fourth",
+        "credit": _credit(designer="Wizards of the Coast", publisher="Wizards of the Coast", developer="Enedi"),
         "hands": True,
         "sanity": False,
         "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
@@ -578,6 +633,7 @@ PROFILES = {
         "name": "5th edition",
         "family": "fifth",
         "sheet": "fifth",
+        "credit": _credit(designer="Wizards of the Coast", publisher="Wizards of the Coast", developer="Enedi"),
         "sanity": False,
         "attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA"],
         "labels": {"look": "Perception", "round": "Check", "strike": "Attack"},
@@ -589,6 +645,7 @@ PROFILES = {
         "name": "Fate",
         "family": "fate",
         "sheet": "fudge",
+        "credit": _credit(designer="Leonard Balsera, Rob Donoghue & Fred Hicks", publisher="Evil Hat Productions", developer="Enedi"),
         "hands": True,
         "sanity": False,
         "conditions": True,
@@ -607,6 +664,11 @@ PROFILES = {
         "name": "Contextbound",
         "family": "fate",
         "sheet": "fudge",
+        "credit": _credit(
+            designer="Leonard Balsera, Rob Donoghue & Fred Hicks",
+            publisher="Evil Hat Productions",
+            developer="Enedi",
+        ),
         "hands": True,
         "sanity": False,
         "conditions": True,
@@ -636,6 +698,7 @@ PROFILES = {
         "family": "quorum",
         "quorum": True,
         "sheet": "quorum",
+        "credit": _credit(designer="Enedi", author="Enedi", developer="Enedi"),
         "hands": True,
         "sanity": False,
         "conditions": False,
@@ -668,6 +731,7 @@ PROFILES = {
         "name": "Storyteller",
         "family": "storyteller",
         "sheet": "storyteller",
+        "credit": _credit(designer="Mark Rein·Hagen", publisher="White Wolf", developer="Enedi"),
         "sanity": False,
         "attributes": [
             "Strength", "Dexterity", "Stamina", "Charisma", "Manipulation",
@@ -687,6 +751,7 @@ PROFILES = {
         "name": "Amber Diceless",
         "family": "amber",
         "sheet": "rank",
+        "credit": _credit(designer="Erick Wujcik", publisher="Phage Press", developer="Enedi"),
         "sanity": False,
         "conditions": False,
         "attributes": ["Psyche", "Strength", "Endurance", "Warfare"],
@@ -702,11 +767,16 @@ PROFILES = {
 # or defines a profile the engine does not implement yet.
 OVERLAY_DIR = Path(__file__).resolve().parent.parent / "rulesets"
 # ``written`` is a ruleset the engine has no resolution model for.
+# ``pool`` / ``storyteller`` are authored sheets — custom overlays can run them.
 _SHEETS = {
     "dice", "percentile", "d20", "written",
     "set", "highest", "spend", "hits", "osr", "icrpg",
     "under3d6", "fourth", "fifth", "fudge", "storyteller", "rank", "quorum",
+    "pool",
 }
+# Overlays with these sheets get a live Act/check path without a PROFILES entry
+# when ``family`` matches the sheet (e.g. Year Zero pool, Vampire storyteller).
+_AUTHORED_SHEETS = {"pool", "storyteller"}
 _BOOL_KEYS = ("pool", "hands", "improvised", "reactions", "sanity", "conditions")
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
@@ -853,6 +923,44 @@ def _chapter_order(book: dict, order=None) -> list[str]:
     return present + [chapter for chapter in books.CHAPTER_IDS if book.get(chapter) and chapter not in present]
 
 
+def overlay_family(ruleset: str) -> str | None:
+    """Family id stored on a custom overlay, if any."""
+    key = str(ruleset or "").strip().lower()
+    if not key:
+        return None
+    overlay = _read_overlay(key)
+    if not overlay:
+        return None
+    family = overlay.get("family")
+    return family if isinstance(family, str) and family in books.family_ids() else None
+
+
+def _stats_names_from_book(book: dict | None) -> list[str]:
+    """Attribute names authored as Stats entries (first named block wins)."""
+    if not isinstance(book, dict):
+        return []
+    for chapter in books.CHAPTER_IDS:
+        for entry in book.get(chapter) or []:
+            if not isinstance(entry, dict) or entry.get("kind") != "stats":
+                continue
+            names = entry.get("names") or []
+            cleaned = [str(n).strip()[:24] for n in names if str(n).strip()]
+            if cleaned:
+                return cleaned[:12]
+    return []
+
+
+def _sync_authored_rules(sheet: str, rules: dict, book: dict | None) -> dict:
+    """Pull Stats names into pool rules when the author has not tuned them yet."""
+    out = dict(rules or {})
+    if sheet != "pool":
+        return out
+    names = _stats_names_from_book(book)
+    if names and not out.get("attributes"):
+        out["attributes"] = names
+    return out
+
+
 def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None = None) -> dict:
     """The capability profile for ``ruleset``.
 
@@ -911,6 +1019,11 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["voice"] = overlay["voice"][:2000]
         if isinstance(overlay.get("art"), str):
             base["art"] = _cover_art(overlay["art"])
+        if "credit" in overlay:
+            base["credit"] = _normalize_credit(
+                overlay.get("credit"),
+                default_developer="Enedi",
+            )
         if isinstance(overlay.get("wait"), dict):
             base["wait"] = _wait({**(base.get("wait") or {}), **overlay["wait"]})
         if "kit" in overlay:
@@ -918,6 +1031,7 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     base["notes"] = str(base.get("notes") or "")
     base["voice"] = str(base.get("voice") or "")
     base["art"] = _cover_art(base.get("art"))
+    base["credit"] = _normalize_credit(base.get("credit"))
     base["wait"] = _wait(base.get("wait"))
     base["kit"] = kits.normalize_kit(base.get("kit"))
     base["engine"] = key in PROFILES
@@ -933,6 +1047,16 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     elif key not in PROFILES:
         family = (overlay or {}).get("family")
         base["family"] = family if family in books.family_ids() else books.family_for_sheet(base["sheet"])
+    # Authored overlays (pool, storyteller, …) run Act/check without PROFILES/kernels.
+    if (
+        not base.get("engine")
+        and spec is None
+        and not runtime_error
+        and base.get("sheet") in _AUTHORED_SHEETS
+        and base.get("family") == base.get("sheet")
+    ):
+        base["engine"] = True
+        base["runtime_status"] = "authored"
     saved_layout = (overlay or {}).get("layout") if isinstance((overlay or {}).get("layout"), dict) else None
     # Copy the mutable bits so a caller cannot edit the module's tables.
     merged = {
@@ -942,7 +1066,11 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
         "wait": dict(base.get("wait") or {}),
         "kit": kits.normalize_kit(base.get("kit")),
     }
-    merged["rules"] = merge_rules(merged.get("sheet"), (overlay or {}).get("rules"))
+    merged["rules"] = _sync_authored_rules(
+        merged.get("sheet"),
+        merge_rules(merged.get("sheet"), (overlay or {}).get("rules")),
+        (overlay or {}).get("book"),
+    )
     tuned = merged["rules"].get("attributes") or merged["rules"].get("abilities")
     if tuned and not (overlay and isinstance(overlay.get("attributes"), list)):
         merged["attributes"] = list(tuned)
@@ -998,6 +1126,13 @@ def resolve_runtime(ruleset: str) -> dict:
     if profile["runtime_status"] == "declarative":
         return {"kind": "declarative", "spec": profile["kernels"],
                 "revision": profile["revision"]}
+    if profile["runtime_status"] == "authored":
+        return {
+            "kind": "authored",
+            "family": profile.get("family"),
+            "sheet": profile.get("sheet"),
+            "revision": profile.get("revision"),
+        }
     if profile["runtime_status"] == "invalid":
         raise ValueError(profile["runtime_error"])
     raise ValueError("This profile does not have a runnable engine")
@@ -1149,6 +1284,14 @@ def _save_profile(posted: dict) -> dict:
         sheet = posted["sheet"]
     elif fresh and family is not None:
         sheet = books.family_sheet(family)
+    elif (
+        not engine
+        and family is not None
+        and family != current.get("family")
+        and "sheet" not in posted
+    ):
+        # Switching family on a custom book takes that family's sheet (blank → pool).
+        sheet = books.family_sheet(family)
     else:
         sheet = current.get("sheet")
     if protocol:
@@ -1167,6 +1310,9 @@ def _save_profile(posted: dict) -> dict:
         "notes": str(posted.get("notes", current.get("notes")) or "")[:500],
         "voice": str((posted["voice"] if "voice" in posted else current.get("voice")) or "")[:2000],
         "art": _cover_art(posted["art"] if "art" in posted else current.get("art")),
+        "credit": _normalize_credit(
+            posted["credit"] if "credit" in posted else current.get("credit")
+        ),
     }
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))

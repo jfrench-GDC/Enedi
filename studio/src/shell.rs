@@ -3,7 +3,7 @@
 //! One theme: Enedi brand tokens matching `site/index.html` (ink / bone / brass,
 //! Fraunces + Outfit).
 
-use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextEdit, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
 
 use crate::icons;
@@ -190,10 +190,9 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                 "Assets",
                 "shop-assets",
                 1,
-                s.surface == Surface::Assets && !s.assets_mine,
+                s.surface == Surface::Exchange && s.shop == crate::model::ShopSection::Assets,
                 |s, _| {
-                    let kind = s.asset;
-                    s.show_assets(false, kind);
+                    s.show_shop(crate::model::ShopSection::Assets);
                 },
             ));
     }
@@ -830,6 +829,198 @@ pub fn stack_title(k: &Kit, value: &str) -> El {
         .min_w(0.0)
 }
 
+/// Shop inspector row: owned → disabled In library; else Add to Cart + Buy.
+pub fn shop_purchase_actions(
+    k: &Kit,
+    owned: bool,
+    in_cart: bool,
+    item_id: &str,
+    title: &str,
+    cart_id: &str,
+    on_buy: impl Fn(&mut Studio) + 'static,
+) -> El {
+    let cart_key = cart_id.to_string();
+    let cart_title = title.to_string();
+    let mut row = row().gap(8.0).w_full().min_w(0.0);
+    if owned {
+        row = row.child(
+            Button::new("In library")
+                .variant(ButtonVariant::Outline)
+                .disabled(true)
+                .help("Already in Your Stuff")
+                .on_press(|_: &mut Studio| {})
+                .build(k)
+                .key(format!("shop-owned-{item_id}")),
+        );
+    } else {
+        row = row
+            .child(
+                Button::new(if in_cart { "In cart" } else { "Add to Cart" })
+                    .variant(if in_cart {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .on_press(move |s: &mut Studio| {
+                        s.toggle_shop_cart(&cart_key, &cart_title);
+                    })
+                    .build(k)
+                    .key(format!("shop-cart-{item_id}")),
+            )
+            .child(
+                Button::new("Buy")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(on_buy)
+                    .build(k)
+                    .key(format!("shop-buy-{item_id}")),
+            );
+    }
+    row
+}
+
+/// Ownership blurb for items not yet owned. Owned state is the In library button.
+pub fn shop_library_line(k: &Kit, owned: bool) -> El {
+    if owned {
+        return col().key("shop-library-line");
+    }
+    prose(k, "Not in your library yet.").key("shop-library-line")
+}
+
+/// Catalog lock banner with Make a copy.
+pub fn ownership_lock_banner(
+    k: &Kit,
+    kind: &str,
+    copy_id: &str,
+    on_copy: impl Fn(&mut Studio) + 'static,
+) -> El {
+    col()
+        .gap(8.0)
+        .w_full()
+        .min_w(0.0)
+        .key(format!("ownership-lock-{copy_id}"))
+        .child(prose(
+            k,
+            &format!("Catalog {kind} — make a copy to edit."),
+        ))
+        .child(
+            Button::new("Make a copy")
+                .variant(ButtonVariant::Submit)
+                .help("Create an editable copy that keeps the original designer")
+                .on_press(on_copy)
+                .build(k)
+                .key(format!("ownership-copy-{copy_id}")),
+        )
+}
+
+/// Editable credit roles for authoring. Role label + separate value field.
+/// Draft keys must be seeded as `{prefix}-credit-{role}` before build.
+pub fn credit_editor(
+    k: &Kit,
+    s: &Studio,
+    key_prefix: &str,
+    on_change: impl Fn(&mut Studio, &str, String) + Clone + 'static,
+) -> El {
+    let mut column = col()
+        .gap(8.0)
+        .w_full()
+        .min_w(0.0)
+        .key(format!("{key_prefix}-credit-editor"));
+    for (role, label) in [
+        ("designer", "Designer"),
+        ("author", "Author"),
+        ("publisher", "Publisher"),
+        ("developer", "Developer"),
+    ] {
+        let draft_key = format!("{key_prefix}-credit-{role}");
+        let Some(edit) = s.drafts.get(&draft_key) else {
+            continue;
+        };
+        let change = on_change.clone();
+        let role_key = role.to_string();
+        let prefix = key_prefix.to_string();
+        column = column.child(
+            Field::new()
+                .label(label)
+                .control(
+                    TextInput::new(edit)
+                        .label(label)
+                        .width(None)
+                        .on_edit({
+                            let draft_key = draft_key.clone();
+                            move |s: &mut Studio| {
+                                s.drafts
+                                    .entry(draft_key.clone())
+                                    .or_insert_with(|| TextEdit::new(""))
+                            }
+                        })
+                        .on_change({
+                            let role = role_key.clone();
+                            let draft_key = draft_key.clone();
+                            let change = change.clone();
+                            move |s: &mut Studio, _| {
+                                let text = s
+                                    .drafts
+                                    .get(&draft_key)
+                                    .map(|e| e.text.clone())
+                                    .unwrap_or_default();
+                                change(s, &role, text);
+                            }
+                        })
+                        .build(k)
+                        .key(format!("{prefix}-credit-{role}")),
+                )
+                .build(k),
+        );
+    }
+    column
+}
+
+/// Attribution for shop inspectors: role label + separate value chip per field.
+///
+/// Do not jam role and name into one chip. The value chip is the future filter target.
+pub fn shop_credit_pills(k: &Kit, credit: &crate::model::Credits) -> El {
+    let roles = credit.roles();
+    if roles.is_empty() {
+        return col().key("shop-credit");
+    }
+    let mut column = col()
+        .gap(8.0)
+        .w_full()
+        .min_w(0.0)
+        .items_start()
+        .key("shop-credit");
+    for (index, (role, name)) in roles.into_iter().enumerate() {
+        column = column.child(
+            col()
+                .gap(4.0)
+                .items_start()
+                .shrink()
+                .key(format!("shop-credit-row-{index}"))
+                .child(kicker(k, role))
+                .child(shop_credit_value(k, role, name, index)),
+        );
+    }
+    column
+}
+
+fn shop_credit_value(k: &Kit, role: &str, name: &str, index: usize) -> El {
+    // Value only — hug the text; do not stretch to the inspector width.
+    row()
+        .padding(6.0)
+        .pl(8.0)
+        .pr(8.0)
+        .radius(2.0)
+        .border(1.0, ink_raise())
+        .fill(ink_deep())
+        .shrink()
+        .key(format!("shop-credit-value-{index}-{role}"))
+        .child(
+            text(name.to_owned())
+                .font(k.ty.small)
+                .color(bone()),
+        )
+}
+
 /// Site `--ink`
 pub fn ink() -> rune::Color {
     color("#1B2838")
@@ -955,15 +1146,42 @@ fn actions(s: &Studio, k: &Kit) -> El {
     if !document {
         return band;
     }
-    band.child(
+    let locked = match s.surface {
+        Surface::Rules => s.open_book_doc().is_some_and(|book| book.built_in),
+        Surface::Board => s.open_scenario().is_some_and(|scene| scene.built_in),
+        _ => false,
+    };
+    let band = band.child(
         Button::new("Check")
             .variant(ButtonVariant::Outline)
             .help("Validate this draft")
             .on_press(|s: &mut Studio| s.check())
             .build(k)
             .key("check"),
-    )
-    .child(
+    );
+    if locked {
+        let copy_id = match s.surface {
+            Surface::Rules => s.book.clone().unwrap_or_default(),
+            Surface::Board => s.scenario.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        let rules = s.surface == Surface::Rules;
+        return band.child(
+            Button::new("Make a copy")
+                .variant(ButtonVariant::Submit)
+                .help("Create an editable copy that keeps the original designer")
+                .on_press(move |s: &mut Studio| {
+                    if rules {
+                        s.duplicate_ruleset(&copy_id);
+                    } else {
+                        s.duplicate_scenario(&copy_id);
+                    }
+                })
+                .build(k)
+                .key("ownership-copy-toolbar"),
+        );
+    }
+    band.child(
         Button::new("Save")
             .variant(ButtonVariant::Submit)
             .help("Write the draft to disk")

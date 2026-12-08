@@ -282,7 +282,7 @@ class TestServer(unittest.TestCase):
         self.assertIn("anxious, superstitious", context)
         self.assertIn("No threat is apparent yet", context)
         self.assertNotIn("Red Townsman resists", context)
-        self.assertIn("proficiency: Brawn +2, Finesse +1, Vision +1", context)
+        self.assertIn("proficiency: Brawn +4, Finesse +2, Vision +2, Insight +2", context)
         self.assertIn("second person, as you", context)
         self.assertNotIn("Address them as", context)
         self._wake()
@@ -488,15 +488,28 @@ class TestServer(unittest.TestCase):
         self._login()
         self._armed_fight([1, 1, 1, 1])
         self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10])
-        self._post("/api/round", {})
+        _code, state = self._post("/api/round", {})
         # Block costs Brawn 1 -> +2 AC. The d20 is already in the air (10); +2 AC
         # (10 -> 12) turns the 10-vs-10 hit into a dodge.
+        incoming = state.get("last_incoming") or {}
+        incoming_id = incoming.get("event_id")
         code, state = self._post("/api/react", {"reaction": "block"})
         self.assertEqual(code, 200)
         pend = state["pc"]["pending_attack"]
+        self.assertEqual(pend["d20"], 10)
         self.assertEqual(pend["effective_ac"], 12)
         self.assertFalse(pend["would_hit"])            # 10 + 0 < 12 now
         self.assertEqual(state["pc"]["pool"]["Brawn"], 1)   # spent one of the two from face-1 pool
+        # The enemy card keeps its id. The new tumble is the player's action die.
+        self.assertEqual((state.get("last_incoming") or {}).get("event_id"), incoming_id)
+        self.assertEqual((state.get("last_incoming") or {}).get("d20"), 10)
+        self.assertTrue((state.get("last_incoming") or {}).get("incoming"))
+        theater = state.get("last_theater") or {}
+        self.assertEqual(theater.get("die"), "player")
+        self.assertEqual(theater.get("kind"), "react")
+        self.assertNotEqual(theater.get("event_id"), incoming_id)
+        self.assertFalse(theater.get("enemy"))
+        self.assertFalse(theater.get("incoming"))
 
     def test_resolving_a_dodged_blow_deals_no_damage_and_clears_the_window(self) -> None:
         self._login()
@@ -515,6 +528,7 @@ class TestServer(unittest.TestCase):
         self.assertIsNotNone(resolve_theater)
         self.assertEqual(resolve_theater.get("d20"), 10)
         self.assertEqual(resolve_theater.get("outcome"), "fail")
+        self.assertIs(resolve_theater.get("tumble"), False)
         told = next(t["text"] for t in reversed(state["transcript"]) if t["role"] == "system")
         self.assertIn("strikes:", told)
         self.assertNotIn("{", told)
@@ -555,7 +569,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual(state["ground"], [])
         self.assertTrue(state["scene"]["needs_glance"])
         self.assertEqual([p["id"] for p in state["places"]],
-                         ["barrel", "boat", "receipt-nail"])
+                         ["barrel", "boat"])
         self.assertFalse(any("check" in p for p in state["places"]))
         self.assertEqual(state["tracked"], [])
         self.assertEqual(state["scene"]["sight"], "partial")
@@ -579,13 +593,18 @@ class TestServer(unittest.TestCase):
         self.assertFalse(state["scene"]["needs_glance"])
         names = [t["name"] for t in state["tracked"]]
         self.assertIn("Dock Lantern", names)
-        self.assertIn("Red-marked Barrel", names)
+        self.assertIn("Wax-sealed Barrel", names)
+        told = " ".join(e.get("text", "") for e in state["transcript"])
+        self.assertNotIn("seen before", told.lower())
+        self.assertNotIn("red-marked", told.lower())
         self.assertIn("The Skiff", names)
         self.assertNotIn("way", [t["kind"] for t in state["tracked"]])
         self.assertIsNone(state["last_gate"])
 
     def test_the_barrel_opens_on_a_brawn_check_and_it_is_not_the_letter(self) -> None:
         self._login()
+        self.app.engine._resolve("pc").data["pool"] = {"Brawn": 4}
+        self._take("crowbar")
         self.app.engine.roller = FakeRoller([1])
         code, shut = self._post("/api/examine", {"feature": "barrel"})
         self.assertEqual(code, 200)
@@ -761,6 +780,8 @@ class TestServer(unittest.TestCase):
         self.assertEqual(shut["scene"]["captain"], "here")
         self.assertFalse(any(f.id == "clue-harbour-chart"
                              for f in self.app.engine.campaign.facts))
+        self.app.engine._resolve("pc").data["pool"] = {"Brawn": 2}
+        self._take("crowbar")
         self.app.engine.roller = FakeRoller([15])
         code, open_ = self._post("/api/examine", {"feature": "barrel"})
         self.assertEqual(code, 200)
@@ -804,6 +825,8 @@ class TestServer(unittest.TestCase):
     def test_the_barrel_stays_after_its_lantern_is_taken(self) -> None:
         self._login()
         self.app.engine.glance("pc")
+        self.app.engine._resolve("pc").data["pool"] = {"Brawn": 2}
+        self._take("crowbar")
         self.app.engine.roller = FakeRoller([15])
         self._post("/api/examine", {"feature": "barrel"})
         code, state = self._post("/api/take", {"item": "lantern"})
@@ -815,6 +838,8 @@ class TestServer(unittest.TestCase):
     def test_taking_the_chart_does_not_repeat_where_it_was_found(self) -> None:
         self._login()
         self.app.engine.glance("pc")
+        self.app.engine._resolve("pc").data["pool"] = {"Brawn": 2}
+        self._take("crowbar")
         self.app.engine.roller = FakeRoller([15])
         self._post("/api/examine", {"feature": "barrel"})
         code, state = self._post("/api/take", {"item": "harbour-chart"})
@@ -826,7 +851,7 @@ class TestServer(unittest.TestCase):
         self.assertNotIn("Folded", taken[-1])
         self.assertNotIn("seal-wax", taken[-1])
 
-    def test_the_second_roll_sends_the_skiff_away(self) -> None:
+    def test_the_third_roll_sends_the_skiff_away(self) -> None:
         self._login()
         # Round 1: first player roll — boat stays.
         self.app.engine.roller = FakeRoller([1, 1])
@@ -836,7 +861,15 @@ class TestServer(unittest.TestCase):
         self.assertEqual([p["name"] for p in first["present"]], ["The Skiffman"])
         self.assertFalse(first["scene"]["threat"])
         self.assertFalse(any("casts off" in e["text"] for e in first["transcript"]))
-        # Round 2: cast_off.
+        # Round 2: he warns he will not stay. The skiff is still here.
+        self.app.engine.roller = FakeRoller([1, 1])
+        code, warned = self._post("/api/round", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(warned["scene"]["captain"], "here")
+        self.assertEqual([p["name"] for p in warned["present"]], ["The Skiffman"])
+        self.assertTrue(any("will not stay" in e["text"].lower() for e in warned["transcript"]))
+        self.assertFalse(any("casts off" in e["text"] for e in warned["transcript"]))
+        # Round 3: cast_off.
         self.app.engine.roller = FakeRoller([1, 1])
         code, state = self._post("/api/round", {})
         self.assertEqual(code, 200)
@@ -848,7 +881,7 @@ class TestServer(unittest.TestCase):
         self.assertFalse(state["scene"]["threat"])
         self.assertEqual(state["enemies"], [])
         self.assertTrue(any("casts off" in e["text"] for e in state["transcript"]))
-        # Round 3: close_in — fog comes up the slipway. The abbey does not.
+        # Round 4: close_in — fog comes up the slipway. The abbey does not.
         self.app.engine.roller = FakeRoller([1, 1])
         code, again = self._post("/api/round", {})
         self.assertEqual(again["scene"]["captain"], "left")
@@ -934,6 +967,34 @@ class TestServer(unittest.TestCase):
         self.assertNotRegex(arrival[-1]["text"], r"(?i)you come to\b")
         self.assertIsNone(moved["callout"])
 
+    def test_a_second_step_the_same_round_stays_and_says_so(self) -> None:
+        self._login()
+        code, _ = self._post("/api/move", {"location": "the-causeway"})
+        self.assertEqual(code, 200)
+        script = ScriptedProvider([
+            "You are back on the slipway, the skiff at your feet."
+        ])
+        self.app.session.gm.provider = script
+        code, state = self._post("/api/turn", {"text": "I go back to the slipway."})
+        self.assertEqual(code, 200)
+        self.assertEqual(state["location"]["id"], "the-causeway")
+        told = " ".join(e.get("text", "") for e in state["transcript"][-8:])
+        self.assertIn("already moved this round", told)
+        self.assertNotIn("back on the slipway", told)
+
+    def test_asking_him_to_wait_is_spoken_once(self) -> None:
+        self._login()
+        pc = self.app.engine._resolve("pc")
+        pc.data["pool"] = {"Insight": 1}
+        self.app.engine.roller = FakeRoller([20])
+        code, state = self._post("/api/talk", {"topic": "wait"})
+        self.assertEqual(code, 200)
+        texts = [e.get("text") or "" for e in state["transcript"]]
+        hits = [t for t in texts if "tiller" in t.lower() or "while longer" in t.lower()]
+        self.assertEqual(hits, [
+            'He keeps a hand on the tiller. "A while longer. Not the night."',
+        ])
+
     def test_the_town_square_wakes_the_procession(self) -> None:
         self._login()
         code, _ = self._post("/api/move", {"location": "the-causeway"})
@@ -960,8 +1021,15 @@ class TestServer(unittest.TestCase):
         self.assertEqual(state["last_gate"]["outcome"], "success")
         self.assertEqual([g["id"] for g in state["ground"]], ["lantern"])
         self.assertEqual([p["id"] for p in state["places"]],
-                         ["barrel", "crate", "tide-stairs", "boat", "receipt-nail"])
+                         ["barrel", "crate", "tide-stairs", "boat"])
         self.assertEqual(state["scene"]["sight"], "all")
+        by_id = {p["id"]: p for p in state["places"]}
+        self.assertEqual(by_id["crate"]["hint"], "Fisher's Knife · Finesse 1")
+        self.assertEqual(by_id["crate"]["cost"], {"Finesse": 1})
+        self.assertFalse(by_id["crate"]["affordable"])  # no knife yet
+        self.assertEqual(by_id["barrel"]["hint"], "Iron Wedge · Brawn 1")
+        self.assertEqual(by_id["barrel"]["cost"], {"Brawn": 1})
+        self.assertFalse(by_id["barrel"]["affordable"])  # no pry yet
         note = state["transcript"][-1]["text"]
         self.assertIn("You can see", note)
         self.assertNotIn("Fisher's Knife", note)
@@ -1008,8 +1076,48 @@ class TestServer(unittest.TestCase):
         code, state = self._post("/api/talk", {"topic": "plea"})
         self.assertEqual(code, 200)
         self.assertEqual(state["scene"]["captain"], "escaped")
+        self.assertEqual(state["status"], "won")
         self.assertEqual(state["enemies"], [])
-        self.assertTrue(any("casting off" in e["text"] for e in state["transcript"]))
+        line = next(e for e in state["transcript"] if "casting off" in e["text"])
+        self.assertEqual(line["role"], "gm")
+        self.assertNotIn("who", line)
+        self.assertTrue(any(
+            e["role"] == "player" and e["text"] == "Pleading to leave"
+            for e in state["transcript"]
+        ))
+
+    def test_a_saved_plea_that_left_you_standing_closes(self) -> None:
+        self._login()
+        pc = self.app._pc()
+        scene = self.app.engine._scene(pc, create=True)
+        scene["captain"] = "escaped"
+        self.app.last_gate = None
+        self.app.transcript.append({
+            "role": "npc",
+            "who": "The Skiffman",
+            "text": "He nods once, already casting off.",
+            "meta": {"kind": "talk", "topic": "plea", "captain": "escaped"},
+        })
+        state = self.app.state_payload()
+        self.assertEqual(state["status"], "won")
+
+    def test_casting_off_without_a_plea_does_not_close_the_case(self) -> None:
+        self._login()
+        pc = self.app._pc()
+        scene = self.app.engine._scene(pc, create=True)
+        scene["captain"] = "escaped"
+        self.app.last_gate = None
+        state = self.app.state_payload()
+        self.assertEqual(state["status"], "active")
+
+    def test_a_failed_plea_leaves_you_on_the_dock(self) -> None:
+        self._login()
+        self.app.engine.roller = FakeRoller([1])
+        code, state = self._post("/api/talk", {"topic": "plea"})
+        self.assertEqual(code, 200)
+        self.assertEqual(state["scene"]["captain"], "left")
+        self.assertEqual(state["status"], "active")
+        self.assertTrue(state["scene"]["threat"])
 
     def test_refusing_the_boat_wakes_the_threat(self) -> None:
         self._login()
@@ -1209,6 +1317,7 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         ]))
         app.engine.roller = FakeRoller([1, 1, 1, 1])
         app.engine.roll_round("pc")
+        app.engine.roll_round("pc")  # warning
         app.engine.roll_round("pc")  # cast_off
         self.assertEqual(app.engine.captain_state("pc"), "left")
         self.assertEqual(app.state_payload()["present"], [])
@@ -1316,6 +1425,20 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         self.assertEqual(state["pc"]["sanity"], 8)
         self.assertEqual(state["last_omen"]["die"], "red")
         self.assertEqual(state["last_omen"]["d20"], 3)
+
+    def test_a_closed_case_drops_the_omen_card(self) -> None:
+        app = self._app(ScriptedProvider(["The fog holds."]))
+        app.last_omen = {
+            "kind": "omen",
+            "d20": 9,
+            "name": "Tunnel Vision",
+            "line": "The edges close in.",
+        }
+        app.engine.campaign.status = "won"
+        state = app.state_payload()
+        self.assertIsNone(state["last_omen"])
+        self.assertIsNone(app.last_omen)
+        self.assertEqual(state["status"], "won")
 
     def test_two_quotes_in_one_paragraph_both_become_his(self) -> None:
         paragraph = (

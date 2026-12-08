@@ -12,6 +12,7 @@ from dmcore.systems import (
     PROFILES, component_catalog, delete_profile, layout_zones, list_profiles,
     profile_for, profile_revision as revision, rules_catalog, save_profile,
 )
+from dmcore.systems import _normalize_credit
 
 
 ENTRY_FIELDS = {
@@ -115,6 +116,7 @@ def project(profile: dict, says: dict) -> dict:
         "family": family,
         "says": says.get(family) or str(profile.get("voice") or ""),
         "art": str(profile.get("art") or ""),
+        "credit": _normalize_credit(profile.get("credit")),
         "runs": bool(profile.get("engine")),
         "built_in": profile["id"] in PROFILES,
         "chapters": project_chapters(profile.get("book") or {}, family, profile.get("chapter_order")),
@@ -217,6 +219,9 @@ def written_book(chapters: list, current: dict, *, fresh: bool = False) -> dict:
 
 def save_studio_book(draft: dict, says: dict) -> dict:
     """Apply exposed fields to the shared profile; the core rechecks under its write lock."""
+    from dmcore.book import family_ids
+    from dmcore.systems import PROFILES
+
     current = next((p for p in list_profiles() if p["id"] == draft["id"]), None)
     expected = draft["revision"]
     if not isinstance(expected, str) or (revision(current) if current is not None else "") != expected:
@@ -226,6 +231,18 @@ def save_studio_book(draft: dict, says: dict) -> dict:
     }
     if isinstance(draft.get("name"), str) and draft["name"].strip():
         profile["name"] = draft["name"].strip()[:80]
+    # Custom books can switch onto an authored resolution family (e.g. blank → pool).
+    if (
+        isinstance(draft.get("family"), str)
+        and draft["family"] in family_ids()
+        and (current is None or current.get("id") not in PROFILES)
+    ):
+        next_family = draft["family"]
+        if next_family != profile.get("family"):
+            profile["family"] = next_family
+            profile["sheet"] = family_sheet(next_family)
+            if next_family == "pool":
+                profile.pop("kernels", None)
     baseline = current["book"] if current is not None else compose(
         profile["family"], family_sheet(profile["family"]), False)
     if current is None and not draft["chapters"]:
@@ -309,6 +326,10 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         if not isinstance(art, str):
             raise ValueError("art must be a string.")
         profile["art"] = art
+    if "credit" in draft:
+        profile["credit"] = _normalize_credit(draft.get("credit"))
+    if draft.get("built_in"):
+        raise ValueError("Catalog rulesets are read-only. Make a copy to edit.")
     profile["revision"] = expected
     return project(save_profile(profile), says)
 

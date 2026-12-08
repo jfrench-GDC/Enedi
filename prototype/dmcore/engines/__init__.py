@@ -22,6 +22,7 @@ from . import (
     icrpg,
     ore,
     osr,
+    pool,
     quorum,
     storyteller,
     tiny,
@@ -45,6 +46,7 @@ BY_FAMILY = {
     "storyteller": storyteller,
     "amber": amber,
     "quorum": quorum,
+    "pool": pool,
 }
 
 # scenario / profile id → family id
@@ -68,12 +70,27 @@ PROFILE_FAMILY = {
     "storyteller": "storyteller",
     "amber": "amber",
     "quorum": "quorum",
+    "pool": "pool",
 }
 
 
 def family_for(ruleset: str) -> str:
+    """Map a scenario/profile id to a resolution family.
+
+    Built-ins use ``PROFILE_FAMILY``. Custom overlays (authored pool books, etc.)
+    store ``family`` on disk — read that when the id is unknown here.
+    """
     key = str(ruleset or "").strip().lower()
-    return PROFILE_FAMILY.get(key, key)
+    if key in PROFILE_FAMILY:
+        return PROFILE_FAMILY[key]
+    try:
+        from ..systems import overlay_family
+        fam = overlay_family(key)
+    except Exception:
+        fam = None
+    if fam and (fam in BY_FAMILY or fam == "pool"):
+        return fam
+    return key
 
 
 def module_for(ruleset: str):
@@ -83,5 +100,6 @@ def module_for(ruleset: str):
 __all__ = [
     "BY_FAMILY", "PROFILE_FAMILY", "Outcome", "family_for", "module_for",
     "amber", "brp", "d20sys", "fate", "fifth", "fitd", "fourth",
-    "gumshoe", "gurps", "icrpg", "ore", "osr", "quorum", "storyteller", "tiny",
+    "gumshoe", "gurps", "icrpg", "ore", "osr", "pool", "quorum", "storyteller",
+    "tiny",
 ]

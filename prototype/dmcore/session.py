@@ -726,6 +726,12 @@ def execute_action(spec: dict, engine: Engine) -> dict:
     if t == "look":  # spend Vision to notice what the fog is hiding
         r = engine.look(spec.get("actor", "pc"))
         return {"ok": True, **r}
+    if t == "study":  # spend Vision to read a mark the glance does not show
+        r = engine.study_mark(spec.get("actor", "pc"), spec.get("feature", "barrel"))
+        return {"ok": True, **r}
+    if t == "recall":  # spend Insight, once the mark is seen, to write the journal clue
+        r = engine.recall_mark(spec.get("actor", "pc"), spec.get("feature", "barrel"))
+        return {"ok": True, **r}
     if t == "examine":  # one place the player can already see; no second Vision roll
         r = engine.examine(spec.get("actor", "pc"), spec.get("feature", ""))
         return {"ok": True, **r}
@@ -772,8 +778,9 @@ def execute_action(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **dealt}
     if t == "react":  # dicebound: spend a reaction die against the pending attack
         pending = engine.react(spec.get("actor", "pc"), spec.get("reaction", ""))
+        counter = pending.get("last_counter") if isinstance(pending, dict) else None
         return {"ok": True, "kind": "react", "reaction": spec.get("reaction"),
-                "pending_attack": pending}
+                "pending_attack": pending, "counter": counter}
     if t == "resolve":  # dicebound: commit the pending enemy attack
         r = engine.resolve_pending(spec.get("actor", "pc"))
         return {"ok": True, "kind": "enemy_attack", **r}
@@ -1168,7 +1175,7 @@ class Session:
                 injected_move = True
 
         # Reading a page is speech, not a search of the fog and not a round roll.
-        # The skiff leaves on the second counted roll; opening a letter must not.
+        # The skiff leaves on the third counted roll; opening a letter must not.
         if not self.manual:
             docs = _documents_named(self.engine, player_text)
             if docs:
@@ -1199,8 +1206,8 @@ class Session:
         # a bookkeeping failure.
         if not self.manual and not any(a.get("type") == "roll_round" for a in actions):
             spending = {a.get("actor", who) for a in actions
-                        if a.get("type") in ("look", "use_ability", "react",
-                                             "strike", "improvise")}
+                        if a.get("type") in ("look", "study", "recall", "use_ability",
+                                             "react", "strike", "improvise")}
             # tick_clock=False: opening a pool for look/spend is not a player Round
             # on the dock clock. Only /api/round (and combat) count those beats.
             rolls = [{"type": "roll_round", "actor": actor_id,

@@ -52,7 +52,7 @@ journal:
   title: The Red-Marked Barrel
   unlock:
     feature: barrel
-    'on': examine
+    'on': recall
 - id: dock-sigil
   text: |
     By lantern light the mark clarifies into something worse than ornament. It is the same seal that binds faith to flesh in this town—the brand of the thing that hung in the bell. The wood remembers. So, I suspect, does the abbey.
@@ -69,14 +69,14 @@ journal:
     'on': learn
 - id: dock-receipt
   text: |
-    Pinned under salt spray on the nail board: a lodging note, crumpled, still legible. Someone paid ahead. The trail of Jamerson's week begins in a room number and a street that has already begun to forget him.
+    In the causeway bin, under the refuse: a lodging note, crumpled, still legible. Someone paid ahead. The trail of Jamerson's week begins in a room number and a street that has already begun to forget him.
   title: A Receipt in the Salt
   unlock:
     item: lodging-receipt
     'on': read
 - id: dock-receipt-kiosk
   text: |
-    Pinned under salt spray: a note pointing not to the inn, but to the ruined kiosk on the causeway. Jamerson hid where the tickets used to be sold. Even his lodgings refused to sit still.
+    In the causeway bin, under the refuse: a note pointing not to the inn, but to the ruined kiosk. Jamerson hid where the tickets used to be sold. Even his lodgings refused to sit still.
   title: A Receipt in the Salt
   unlock:
     item: lodging-receipt-kiosk

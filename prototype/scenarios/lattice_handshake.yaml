@@ -1,7 +1,11 @@
 # Written by the scenario editor.
 id: lattice-handshake
+built_in: true
 title: The Lattice Handshake
 ruleset: contextbound
+designer: Enedi
+author: Enedi
+developer: Enedi
 art: lattice_handshake.yaml|cover.png
 voice: |
   Cyberpunk systems sci-fi inside The Lattice. Tone: cool, precise, slightly uncanny —

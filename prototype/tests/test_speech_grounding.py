@@ -97,9 +97,9 @@ class TestSpeechGroundingCeilings(BaseTest):
     def test_grounds_edge_for_clearly_named_reached_object(self):
         text = ground_utterance(
             self.camp,
-            "The Red-marked Barrel sits by the slipway.",
+            "The Wax-sealed Barrel sits by the slipway.",
         )
-        self.assertIn("Red-marked Barrel", text)
+        self.assertIn("Wax-sealed Barrel", text)
         row = {
             "id": "utt-barrel",
             "role": "player",

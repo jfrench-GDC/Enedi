@@ -5,8 +5,7 @@
 use rune::{El, col, icon, row, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{
-    Button, ButtonVariant, Field, Kit, SegmentedControl, Select, SelectAppearance, TextArea,
-    TextInput,
+    Button, ButtonVariant, Field, Kit, Select, SelectAppearance, TextArea, TextInput,
 };
 
 use crate::icons;
@@ -51,7 +50,7 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     } else if s.rules_mine {
         (col().w(0.0), shelf(s, k), new_ruleset(s, k))
     } else {
-        (col().w(0.0), shelf(s, k), shop_note(k))
+        (col().w(0.0), shelf(s, k), shop_detail(s, k))
     }
 }
 
@@ -103,15 +102,100 @@ fn chapter_row(
         .key(key)
 }
 
-fn shop_note(k: &Kit) -> El {
-    col()
+fn shop_detail(s: &Studio, k: &Kit) -> El {
+    let mut column = col()
+        .key("shop-rules-inspector")
         .w(280.0)
         .padding(16.0)
-        .gap(12.0)
+        .gap(12.0);
+    let Some(pick) = s.shop_pick.as_deref() else {
+        return column.child(shell::prose(
+            k,
+            "Pick a ruleset to see what it runs, whether it is in your library, and add it to your cart.",
+        ));
+    };
+    let Some(book_id) = pick.strip_prefix("ruleset:") else {
+        return column.child(shell::prose(k, "Pick a ruleset from the shelf."));
+    };
+    let Some(book) = s.books.iter().find(|book| book.id == book_id) else {
+        // Shelf demos that are not acquired yet (Exchange-style listings).
+        if book_id == "card-struggle" {
+            let cart_id = pick.to_string();
+            let in_cart = s.shop_cart_has(&cart_id);
+            let buy_id = book_id.to_string();
+            return column
+                .child(shell::stack_title(k, "Card struggle"))
+                .child(shell::kicker(k, "Ruleset"))
+                .child(shell::prose(k, "Icons on cards, spent in a struggle."))
+                .child(shell::shop_credit_pills(k, &crate::model::Credits::enedi()))
+                .child(shell::shop_library_line(k, false))
+                .child(shell::shop_purchase_actions(
+                    k,
+                    false,
+                    in_cart,
+                    "card-struggle",
+                    "Card struggle",
+                    &cart_id,
+                    move |s| s.buy_shop_ruleset(&buy_id),
+                ));
+        }
+        return column.child(shell::prose(k, "That ruleset is not available."));
+    };
+    let family = s.family_name(&book.family);
+    let owned = true; // Catalog entries already live in this window's books.
+    let cart_id = pick.to_string();
+    let in_cart = s.shop_cart_has(&cart_id);
+    let open_id = book.id.clone();
+    let buy_id = book.id.clone();
+    column = column
+        .child(shell::stack_title(k, &book.name))
+        .child(shell::kicker(k, &family))
         .child(shell::prose(
             k,
-            "Open a ruleset to see its chapters, screens, and engine status.",
+            if book.says.trim().is_empty() {
+                engine::runtime_label(book)
+            } else {
+                book.says.trim()
+            },
         ))
+        .child(shell::prose(k, engine::runtime_label(book)))
+        .child(shell::shop_credit_pills(k, &book.credit))
+        .child(shell::shop_library_line(k, owned))
+        .child(shell::shop_purchase_actions(
+            k,
+            owned,
+            in_cart,
+            &book.id,
+            &book.name,
+            &cart_id,
+            move |s| s.buy_shop_ruleset(&buy_id),
+        ));
+    if owned {
+        let key_id = open_id.clone();
+        column = column.child(
+            Button::new("Open in Your Stuff")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| {
+                    s.show_my_rules();
+                    s.open_rules_book(&open_id);
+                })
+                .build(k)
+                .key(format!("shop-open-{key_id}")),
+        );
+    }
+    let status = shell::visible_status(s.surface, &s.status);
+    if !status.is_empty() {
+        column = column.child(
+            text(status.to_string())
+                .font(k.ty.small)
+                .color(shell::status_color(status))
+                .wrap()
+                .w_full()
+                .min_w(0.0)
+                .key("shop-rules-status"),
+        );
+    }
+    column
 }
 
 fn shelf(s: &Studio, k: &Kit) -> El {
@@ -125,18 +209,30 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         let state = engine::runtime_label(book);
         let foot = format!("{family} · {state}");
         let id = book.id.clone();
-        let on = s.book.as_deref() == Some(book.id.as_str());
+        let pick = format!("ruleset:{id}");
+        let on = if s.rules_mine {
+            s.book.as_deref() == Some(book.id.as_str())
+        } else {
+            s.shop_pick.as_deref() == Some(pick.as_str())
+        };
         let archived = s.book_archived(&book.id);
         let restore_id = id.clone();
         let delete_id = id.clone();
         let pending = format!("book:{id}");
         let art = crate::pictures::open_book_cover(&book.art, &book.id);
+        let mine = s.rules_mine;
         let mut card = col()
             .w(shell::COVER_CARD_W)
             .gap(8.0)
             .child(
                 shell::cover_with_art(k, &book.name, &foot, on, art.as_ref())
-                    .on_press(move |s: &mut Studio| s.open_rules_book(&id))
+                    .on_press(move |s: &mut Studio| {
+                        if mine {
+                            s.open_rules_book(&id);
+                        } else {
+                            s.pick_shop_ruleset(&id);
+                        }
+                    })
                     .key(format!("book-{}", book.id)),
             );
         // Archive / delete belong on Your Stuff, not Community Rule Sets.
@@ -171,12 +267,37 @@ fn shelf(s: &Studio, k: &Kit) -> El {
 }
 
 fn new_ruleset(s: &Studio, k: &Kit) -> El {
-    let labels: Vec<String> = s.families.iter().map(|family| family.name.clone()).collect();
-    let selected = s
-        .families
-        .iter()
-        .position(|family| family.id == s.draft_family);
-    let ids: Vec<String> = s.families.iter().map(|family| family.id.clone()).collect();
+    let mut family_picks = col().gap(6.0).w_full().min_w(0.0).key("family-pick");
+    if s.families.is_empty() {
+        family_picks = family_picks.child(shell::prose(k, "No families loaded."));
+    } else {
+        for (index, family) in s.families.iter().enumerate() {
+            let on = s.draft_family == family.id;
+            let pick = family.id.clone();
+            let label = if family.name.trim().is_empty() {
+                family.id.clone()
+            } else {
+                family.name.clone()
+            };
+            family_picks = family_picks.child(
+                Button::new(label)
+                    .variant(if on {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .on_press(move |s: &mut Studio| {
+                        s.draft_family = pick.clone();
+                    })
+                    .build(k)
+                    .w_full()
+                    .key(format!("family-pick-{index}")),
+            );
+            if on && !family.says.trim().is_empty() {
+                family_picks = family_picks.child(shell::prose(k, family.says.trim()));
+            }
+        }
+    }
     shell::scrolling(
         col()
             .key("new-ruleset")
@@ -191,7 +312,7 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
                     .control(
                         TextInput::new(&s.draft_name)
                             .label("Name")
-                            .placeholder("Name the book")
+                            .placeholder("e.g. Ember Lite")
                             .width(None)
                             .on_edit(|s: &mut Studio| &mut s.draft_name)
                             .build(k),
@@ -199,20 +320,9 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
                     .build(k),
             )
             .child(shell::kicker(k, "Family"))
+            .child(family_picks)
             .child(
-                SegmentedControl::new(&labels, selected)
-                    .label("Family")
-                    .width(None)
-                    .on_pick(move |s: &mut Studio, i, _| {
-                        if let Some(id) = ids.get(i) {
-                            s.draft_family = id.clone();
-                        }
-                    })
-                    .build(k)
-                    .key("family-pick"),
-            )
-            .child(
-                Button::new("Write it down")
+                Button::new("Create")
                     .variant(ButtonVariant::Submit)
                     .on_press(|s: &mut Studio| s.write_ruleset())
                     .build(k)
@@ -707,6 +817,7 @@ fn ruleset_art(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<E
                 .pixels_fit(pixels, rune::SurfaceFit::Fill),
         );
     }
+    let editable = !book.built_in;
     let name_edit = s.drafts.get("book-name");
     let mut cover = col()
         .w_full()
@@ -714,75 +825,99 @@ fn ruleset_art(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<E
         .child(shell::kicker(k, "Cover"))
         .child(shell::prose(
             k,
-            "Name the book and pick art from Assets, or Default cover to clear a custom plate.",
+            if editable {
+                "Name the book, set credits, and pick art from Assets, or Default cover to clear a custom plate."
+            } else {
+                "Catalog ruleset. Credits and cover are read-only — make a copy to edit."
+            },
         ));
-    if let Some(edit) = name_edit {
-        cover = cover.child(
-            Field::new()
-                .label("Name")
-                .control(
-                    TextInput::new(edit)
-                        .label("Name")
-                        .width(None)
-                        .on_edit(|s: &mut Studio| {
-                            s.drafts
-                                .entry("book-name".into())
-                                .or_insert_with(|| rune::TextEdit::new(""))
-                        })
-                        .on_change(|s: &mut Studio, _| {
-                            if let Some(name) = s.drafts.get("book-name").map(|e| e.text.clone()) {
-                                s.set_book_name(name);
+    if !editable {
+        let copy_id = book.id.clone();
+        cover = cover.child(shell::ownership_lock_banner(
+            k,
+            "ruleset",
+            &book.id,
+            move |s: &mut Studio| s.duplicate_ruleset(&copy_id),
+        ));
+    }
+    if editable {
+        if let Some(edit) = name_edit {
+            cover = cover.child(
+                Field::new()
+                    .label("Name")
+                    .control(
+                        TextInput::new(edit)
+                            .label("Name")
+                            .width(None)
+                            .on_edit(|s: &mut Studio| {
+                                s.drafts
+                                    .entry("book-name".into())
+                                    .or_insert_with(|| rune::TextEdit::new(""))
+                            })
+                            .on_change(|s: &mut Studio, _| {
+                                if let Some(name) = s.drafts.get("book-name").map(|e| e.text.clone()) {
+                                    s.set_book_name(name);
+                                }
+                            })
+                            .build(k)
+                            .key("book-name"),
+                    )
+                    .build(k),
+            );
+        }
+        cover = cover.child(shell::credit_editor(k, s, "book", |s, role, value| {
+            s.set_book_credit_field(role, value);
+        }));
+        cover = cover
+            .child(
+                Select::new("pick-ruleset-art", &options)
+                    .appearance(SelectAppearance::Field)
+                    .fill()
+                    .label("Cover")
+                    .placeholder("Default cover")
+                    .current(Some(shown.as_str()))
+                    .open(open)
+                    .on_toggle(|s: &mut Studio| {
+                        if s.audio_menu == "pick-ruleset-art" {
+                            s.audio_menu.clear();
+                        } else {
+                            s.audio_menu = "pick-ruleset-art".into();
+                        }
+                    })
+                    .on_close(|s: &mut Studio| {
+                        if s.audio_menu == "pick-ruleset-art" {
+                            s.audio_menu.clear();
+                        }
+                    })
+                    .on_choose(move |s: &mut Studio, value: &str, _| {
+                        let next = pick
+                            .iter()
+                            .find(|(label, _)| label == value)
+                            .map(|(_, stored)| stored.clone())
+                            .unwrap_or_default();
+                        s.audio_menu.clear();
+                        if next.is_empty() {
+                            s.set_book_art("");
+                            return;
+                        }
+                        if let Some((owner, name)) = next.split_once('|') {
+                            if let Some(stored) = s.adopt_ruleset_art(owner, name) {
+                                s.set_book_art(&stored);
                             }
-                        })
-                        .build(k)
-                        .key("book-name"),
-                )
-                .build(k),
-        );
+                        } else {
+                            s.set_book_art(&next);
+                        }
+                    })
+                    .build(k, layer),
+            )
+            .child(plate);
+    } else {
+        cover = cover
+            .child(shell::prose(k, &book.name).key("book-name-locked"))
+            .child(shell::shop_credit_pills(k, &book.credit))
+            .child(plate);
     }
     cover
-        .child(
-            Select::new("pick-ruleset-art", &options)
-                .appearance(SelectAppearance::Field)
-                .fill()
-                .label("Cover")
-                .placeholder("Default cover")
-                .current(Some(shown.as_str()))
-                .open(open)
-                .on_toggle(|s: &mut Studio| {
-                    if s.audio_menu == "pick-ruleset-art" {
-                        s.audio_menu.clear();
-                    } else {
-                        s.audio_menu = "pick-ruleset-art".into();
-                    }
-                })
-                .on_close(|s: &mut Studio| {
-                    if s.audio_menu == "pick-ruleset-art" {
-                        s.audio_menu.clear();
-                    }
-                })
-                .on_choose(move |s: &mut Studio, value: &str, _| {
-                    let next = pick
-                        .iter()
-                        .find(|(label, _)| label == value)
-                        .map(|(_, stored)| stored.clone())
-                        .unwrap_or_default();
-                    s.audio_menu.clear();
-                    if next.is_empty() {
-                        s.set_book_art("");
-                        return;
-                    }
-                    if let Some((owner, name)) = next.split_once('|') {
-                        if let Some(stored) = s.adopt_ruleset_art(owner, name) {
-                            s.set_book_art(&stored);
-                        }
-                    } else {
-                        s.set_book_art(&next);
-                    }
-                })
-                .build(k, layer),
-        )
-        .child(plate)
 }
 
 fn library_art_choices(s: &Studio, current: &str) -> Vec<(String, String)> {

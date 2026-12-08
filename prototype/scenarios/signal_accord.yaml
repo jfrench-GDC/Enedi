@@ -1,7 +1,11 @@
 # Showcase for Quorum — not Lattice. Three relays lock a Beacon Frame before blackout.
 id: signal-accord
+built_in: true
 title: Signal Accord
 ruleset: quorum
+designer: Enedi
+author: Enedi
+developer: Enedi
 art: signal_accord.yaml|cover.jpg
 voice: |
   Protocol / signal-ops sci-fi. Cool precise diction — Pulses, Frames, Ledgers,

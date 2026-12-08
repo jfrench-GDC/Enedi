@@ -150,6 +150,20 @@ pub static RAIL_HANDS: Icon = Icon {
     body: r#"<path d="M9.1 11.4V5.8a1.4 1.4 0 0 1 2.8 0v5.6" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/><path d="M11.9 11.4V4.6a1.4 1.4 0 0 1 2.8 0v6.8" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/><path d="M14.7 11.5V6.4a1.4 1.4 0 0 1 2.8 0v6.4" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/><path d="M8 12.2V9a1.4 1.4 0 0 0-2.8 0v5.4c0 4.2 3.2 7.2 7.3 7.2h1c3.7 0 6.3-2.7 6.3-6.3v-3.2" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.2 12.6c1.2.3 2.7.9 3.2 2.2" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/>"#,
 };
 
+/// Table sound, on.
+pub static SPEAKER: Icon = Icon {
+    name: "speaker",
+    view: 24.0,
+    body: r#"<path d="M5 9.5h3.2L12.5 6.2v11.6L8.2 14.5H5z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M15.6 9.4a3.4 3.4 0 0 0 0 5.2M18.4 7.2a5.6 5.6 0 0 0 0 9.6" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/>"#,
+};
+
+/// Table sound, muted.
+pub static SPEAKER_OFF: Icon = Icon {
+    name: "speaker-off",
+    view: 24.0,
+    body: r#"<path d="M5 9.5h3.2L12.5 6.2v11.6L8.2 14.5H5z" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round"/><path d="M16 8.8 20.4 14.2M20.4 8.8 16 14.2" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linecap="round"/>"#,
+};
+
 /// Composer dictate control.
 pub static MIC: Icon = Icon {
     name: "mic",

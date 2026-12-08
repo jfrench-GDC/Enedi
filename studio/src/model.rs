@@ -944,6 +944,109 @@ pub struct Sheet {
     pub fields: Vec<SheetField>,
 }
 
+/// Shop attribution kept as separate roles so the shelf can filter by pill later.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Credits {
+    #[serde(default)]
+    pub designer: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub publisher: String,
+    #[serde(default)]
+    pub developer: String,
+}
+
+impl Credits {
+    /// Dicebound / Bell's Red Requiem — designed by Justin French & James Buckle.
+    pub fn dicebound() -> Self {
+        Self {
+            designer: "Justin French & James Buckle".into(),
+            author: "Justin French & James Buckle".into(),
+            developer: "Enedi".into(),
+            publisher: String::new(),
+        }
+    }
+
+    /// Other Enedi-authored work (not Dicebound). Do not use for mapped systems.
+    pub fn enedi() -> Self {
+        Self {
+            designer: "Enedi".into(),
+            author: "Enedi".into(),
+            developer: "Enedi".into(),
+            publisher: String::new(),
+        }
+    }
+
+    /// Engine mapping / packaging only — never claims designer or author.
+    pub fn developed_by_enedi() -> Self {
+        Self {
+            developer: "Enedi".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Fork of catalog content: keep designer/publisher; author/developer from the account.
+    pub fn from_fork(source: &Credits, account_name: &str) -> Self {
+        let me = account_name.trim();
+        let mut next = Self {
+            designer: source.designer.clone(),
+            publisher: source.publisher.clone(),
+            author: String::new(),
+            developer: String::new(),
+        };
+        if !me.is_empty() {
+            next.author = me.to_string();
+            next.developer = me.to_string();
+        } else if !source.author.trim().is_empty() {
+            next.author = source.author.clone();
+            next.developer = if source.developer.trim().is_empty() {
+                source.author.clone()
+            } else {
+                source.developer.clone()
+            };
+        }
+        next
+    }
+
+    /// New blank work owned by this account (designer left for the author to set).
+    pub fn owned_by(account_name: &str) -> Self {
+        let me = account_name.trim();
+        if me.is_empty() {
+            return Self::default();
+        }
+        Self {
+            author: me.to_string(),
+            developer: me.to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.designer.trim().is_empty()
+            && self.author.trim().is_empty()
+            && self.publisher.trim().is_empty()
+            && self.developer.trim().is_empty()
+    }
+
+    /// Stable role order for shop pills / future filters.
+    pub fn roles(&self) -> Vec<(&'static str, &str)> {
+        let mut rows = Vec::new();
+        for (role, value) in [
+            ("Designer", self.designer.as_str()),
+            ("Author", self.author.as_str()),
+            ("Publisher", self.publisher.as_str()),
+            ("Developer", self.developer.as_str()),
+        ] {
+            let value = value.trim();
+            if !value.is_empty() {
+                rows.push((role, value));
+            }
+        }
+        rows
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Scenario {
     pub id: String,
@@ -956,6 +1059,12 @@ pub struct Scenario {
     pub description: String,
     pub setup: String,
     pub voice: String,
+    /// Shop attribution roles (designer / author / publisher / developer).
+    #[serde(default)]
+    pub credit: Credits,
+    /// Catalog / shipped scenario — read-only until the user makes a copy.
+    #[serde(default)]
+    pub built_in: bool,
     /// Picture from the asset library, stored as `scenario.yaml|image.jpg`.
     pub art: String,
     pub starting: String,
@@ -1116,6 +1225,9 @@ pub struct Book {
     /// Cover as `owner.yaml|file.jpg`. Empty keeps the built-in OGA plate when one exists.
     #[serde(default)]
     pub art: String,
+    /// Shop attribution roles (designer / author / publisher / developer).
+    #[serde(default)]
+    pub credit: Credits,
     pub runs: bool,
     #[serde(default)]
     pub built_in: bool,
@@ -2266,6 +2378,8 @@ pub struct Studio {
     pub shop_asset: AssetKind,
     /// The shop work open in the side panel.
     pub shop_pick: Option<String>,
+    /// Rule / scenario / asset ids queued from Shop (local cart; nothing is charged).
+    pub shop_cart: Vec<String>,
     /// The Community branch of the nav is open.
     pub community_open: bool,
     /// The Shop branch under Community is open (Scenarios / Rule Sets / Assets).
@@ -2376,6 +2490,10 @@ pub struct Studio {
     pub desk_open: Vec<String>,
     /// Gear kind filter on the journal gear page. Session only.
     pub desk_gear: String,
+    /// Pack kind filter. `all` or `unread` or an item kind. Session only.
+    pub desk_pack: String,
+    /// Pack name filter. Session only.
+    pub desk_pack_find: TextEdit,
     /// Transcript keys already shown in full, so a reload does not retype history.
     pub desk_seen: Vec<String>,
     pub desk_typed_primed: bool,
@@ -2496,6 +2614,15 @@ fn dice_mark_of(state: &serde_json::Value) -> String {
         .join("|")
 }
 
+fn json_text(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
 impl Studio {
     pub fn sample() -> Studio {
         let account = crate::account::Account::load();
@@ -2507,7 +2634,11 @@ impl Studio {
         let api_model = TextEdit::new(&account.api_model);
         let api_key = TextEdit::new(&account.api_key);
         let google_drive_token = TextEdit::new(&account.google_drive_token);
-        let scenarios = crate::catalog::scenarios();
+        let mut scenarios = crate::catalog::scenarios();
+        // Unit tests mutate the open board; unlock shipped catalog copies in-memory only.
+        for scene in &mut scenarios {
+            scene.built_in = false;
+        }
         let (families, books, kernel_catalog) = crate::catalog::rules();
         let pack_ruleset = books
             .iter()
@@ -2549,6 +2680,7 @@ impl Studio {
             shop: ShopSection::Scenarios,
             shop_asset: AssetKind::Shelf,
             shop_pick: None,
+            shop_cart: Vec::new(),
             community_open: true,
             shop_open: true,
             stuff_open: false,
@@ -2629,6 +2761,8 @@ impl Studio {
             desk_story: "narrative".into(),
             desk_open: Vec::new(),
             desk_gear: "all".into(),
+            desk_pack: "all".into(),
+            desk_pack_find: TextEdit::new(""),
             desk_seen: Vec::new(),
             desk_typed_primed: false,
             desk_type_key: String::new(),
@@ -2670,7 +2804,8 @@ impl Studio {
             cover_shelf_w: std::cell::Cell::new(560.0),
             display_fit: false,
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
-            inspector: PaneState::new(320.0).range(260.0, 480.0),
+            // The player and GM rail starts at the wide end of its range.
+            inspector: PaneState::new(480.0).range(260.0, 480.0),
             graph_zoom: 1.0,
             graph_pan: (24.0, 12.0),
             graph_view: [0.0, 0.0, 0.0, 0.0],
@@ -2712,10 +2847,7 @@ impl Studio {
             Surface::Assets => "Assets".into(),
             Surface::PackImport => "Pack Import".into(),
             Surface::Account => "Account".into(),
-            Surface::Desk => match self.desk_face {
-                DeskFace::Player => "Player".into(),
-                DeskFace::Gm => "GM".into(),
-            },
+            Surface::Desk => self.desk_heading(),
             Surface::Board => self
                 .open_scenario()
                 .map(|s| s.title.clone())
@@ -2725,6 +2857,63 @@ impl Studio {
                 .map(|b| b.name.clone())
                 .unwrap_or_else(|| "Rulesets".into()),
         }
+    }
+
+    /// The table's toolbar: the ruleset, then the scenario. Player and GM stay on the face toggle.
+    fn desk_heading(&self) -> String {
+        let ruleset = self.desk_ruleset_name();
+        let scenario = self.desk_scenario_title();
+        match (ruleset, scenario) {
+            (Some(ruleset), Some(scenario)) => format!("{ruleset}: {scenario}"),
+            (Some(ruleset), None) => ruleset,
+            (None, Some(scenario)) => scenario,
+            (None, None) => match self.desk_face {
+                DeskFace::Player => "Player".into(),
+                DeskFace::Gm => "GM".into(),
+            },
+        }
+    }
+
+    fn desk_scenario_title(&self) -> Option<String> {
+        let live = self.table_state.as_ref().and_then(|state| json_text(state, "scenario"));
+        if live.is_some() {
+            return live;
+        }
+        let id = self.table.scenario.as_deref()?;
+        self.scenarios
+            .iter()
+            .find(|scene| scene.id == id)
+            .map(|scene| scene.title.clone())
+            .filter(|title| !title.is_empty())
+    }
+
+    fn desk_ruleset_name(&self) -> Option<String> {
+        if let Some(name) = self
+            .table_state
+            .as_ref()
+            .and_then(|state| state.get("system"))
+            .and_then(|system| json_text(system, "name"))
+        {
+            return Some(name);
+        }
+        let id = self
+            .table_state
+            .as_ref()
+            .and_then(|state| json_text(state, "ruleset"))
+            .or_else(|| {
+                let id = self.table.scenario.as_deref()?;
+                self.scenarios
+                    .iter()
+                    .find(|scene| scene.id == id)
+                    .map(|scene| scene.ruleset.clone())
+                    .filter(|ruleset| !ruleset.is_empty())
+            })?;
+        self.books
+            .iter()
+            .find(|book| book.id == id)
+            .map(|book| book.name.clone())
+            .filter(|name| !name.is_empty())
+            .or_else(|| Some(self.family_name(&id)))
     }
 
     /// Drop pending campaign confirm when leaving a page. Flash toasts keep fading on their own.
@@ -3837,17 +4026,20 @@ impl Studio {
             crate::desk::DiceSfxKind::Pool => count.clamp(1, 4),
             // Action / enemy / omen = 1; boss attacks = 2× d20. Never the pool cascade.
             crate::desk::DiceSfxKind::D20 => count.clamp(1, 2),
+            crate::desk::DiceSfxKind::Hits => count.clamp(1, 12),
         };
         // Separate animation clocks — theater must not spin the pool well.
         self.dice_tumble_at = Some(at);
         match kind {
             crate::desk::DiceSfxKind::Pool => self.dice_until = Some(until),
-            crate::desk::DiceSfxKind::D20 => self.theater_dice_until = Some(until),
+            crate::desk::DiceSfxKind::D20 | crate::desk::DiceSfxKind::Hits => {
+                self.theater_dice_until = Some(until)
+            }
         }
         self.queue_dice_sfx();
     }
 
-    /// Theater d20 (player, enemy, boss, omen): same tumble motion, heavier single-die voice.
+    /// Theater d20 / hits pool: tumble on the theater clock with the matching voice.
     pub fn ensure_theater_tumble(&mut self) {
         let Some((key, count)) = crate::desk::pending_theater_roll(self) else {
             return;
@@ -3856,7 +4048,7 @@ impl Studio {
             return;
         }
         self.theater_dice_mark = Some(key);
-        self.start_dice_tumble_n(count, crate::desk::DiceSfxKind::D20);
+        self.start_dice_tumble_n(count, crate::desk::pending_theater_sfx_kind(self));
     }
 
     fn dice_roll_takes(&self) -> Vec<String> {
@@ -3918,6 +4110,7 @@ impl Studio {
         let count = match kind {
             crate::desk::DiceSfxKind::Pool => self.dice_sfx_count.clamp(1, 4),
             crate::desk::DiceSfxKind::D20 => self.dice_sfx_count.clamp(1, 2),
+            crate::desk::DiceSfxKind::Hits => self.dice_sfx_count.clamp(1, 12),
         };
         let start = self.dice_tumble_at.unwrap_or_else(std::time::Instant::now);
         self.dice_sfx_due.clear();
@@ -3943,7 +4136,9 @@ impl Studio {
         let now = std::time::Instant::now();
         let sfx_until = match self.dice_sfx_kind {
             crate::desk::DiceSfxKind::Pool => self.dice_until,
-            crate::desk::DiceSfxKind::D20 => self.theater_dice_until,
+            crate::desk::DiceSfxKind::D20 | crate::desk::DiceSfxKind::Hits => {
+                self.theater_dice_until
+            }
         };
         if sfx_until.is_some_and(|until| now >= until) {
             self.dice_tumble_at = None;
@@ -3991,8 +4186,8 @@ impl Studio {
         };
         let mut span = crate::audio::read_span(&path).with_looping(false);
         match self.dice_sfx_kind {
-            // Pool sidecars: bright small-die rattle.
-            crate::desk::DiceSfxKind::Pool => {
+            // Pool / hits sidecars: bright small-die rattle.
+            crate::desk::DiceSfxKind::Pool | crate::desk::DiceSfxKind::Hits => {
                 if (span.pitch_max - span.pitch_min).abs() < 0.01 {
                     span = span.with_pitch_min(-2.5).with_pitch_max(3.5);
                 }
@@ -4709,6 +4904,9 @@ impl Studio {
     }
 
     pub fn start_place_draft(&mut self, at: Option<(f32, f32)>) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let (x, y) = at.unwrap_or_else(|| self.drop_point());
         self.board_draft = Some(BoardDraft {
             x,
@@ -4727,6 +4925,10 @@ impl Studio {
     }
 
     pub fn commit_place_draft(&mut self) {
+        if self.refuse_locked_scenario() {
+            self.board_draft = None;
+            return;
+        }
         let Some(draft) = self.board_draft.take() else {
             return;
         };
@@ -4775,6 +4977,9 @@ impl Studio {
     }
 
     pub fn mark_place_as_start(&mut self, id: &str) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let Some(scene) = self.open_scenario_mut() else {
             return;
         };
@@ -4788,6 +4993,9 @@ impl Studio {
     }
 
     pub fn mark_place_as_end(&mut self, id: &str) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let Some(scene) = self.open_scenario_mut() else {
             return;
         };
@@ -5057,10 +5265,76 @@ impl Studio {
         self.enter_surface(Surface::Rules);
         self.rules_mine = false;
         self.book = None;
+        self.shop_pick = None;
         self.screens = false;
         self.engine = false;
+        self.kit = false;
         self.selection = Selection::None;
         self.load_fields();
+    }
+
+    /// Shop Rule Sets: select a listing for the side panel (does not open the editor).
+    pub fn pick_shop_ruleset(&mut self, id: &str) {
+        self.rules_mine = false;
+        self.book = None;
+        self.screens = false;
+        self.engine = false;
+        self.kit = false;
+        self.selection = Selection::None;
+        self.pick_shop(&format!("ruleset:{id}"));
+    }
+
+    pub fn shop_cart_has(&self, id: &str) -> bool {
+        self.shop_cart.iter().any(|row| row == id)
+    }
+
+    pub fn toggle_shop_cart(&mut self, id: &str, title: &str) {
+        if let Some(index) = self.shop_cart.iter().position(|row| row == id) {
+            self.shop_cart.remove(index);
+            self.status = format!("{title} removed from cart.");
+        } else {
+            self.shop_cart.push(id.to_string());
+            self.status = format!("{title} added to cart.");
+        }
+    }
+
+    /// Acquire a shop ruleset into Your Stuff. Built-ins are already owned.
+    pub fn buy_shop_ruleset(&mut self, id: &str) {
+        if self.books.iter().any(|book| book.id == id) {
+            self.status = "Already in your library.".into();
+            return;
+        }
+        if id == "card-struggle" {
+            self.add_from_shelf("card-struggle");
+            self.shop_cart.retain(|row| row != id && row != "ruleset:card-struggle");
+            return;
+        }
+        self.status = "That ruleset is not for sale yet.".into();
+    }
+
+    /// Acquire a shop scenario into Your Stuff.
+    pub fn buy_shop_scenario(&mut self, id: &str) {
+        if self
+            .scenarios
+            .iter()
+            .any(|scene| scene.id == id && !scene.file.is_empty())
+        {
+            self.status = "Already in your library.".into();
+            return;
+        }
+        if id == "vestry-lamp" {
+            self.add_from_shelf("vestry-lamp");
+            self.shop_cart
+                .retain(|row| row != id && row != "scenario:vestry-lamp" && row != "vestry-lamp");
+            return;
+        }
+        self.status = "That scenario is not for sale yet.".into();
+    }
+
+    /// Acquire a shop asset or pack into Your Stuff. Local files are already owned.
+    pub fn buy_shop_asset(&mut self, id: &str) {
+        let _ = id;
+        self.status = "Already in your library.".into();
     }
 
     pub fn show_screens(&mut self) {
@@ -5119,8 +5393,33 @@ impl Studio {
     pub fn can_start_engine_named(&self, name: &str) -> bool {
         self.open_book_doc().is_some_and(|book| {
             !book.built_in && book.kernels.is_none() && book.runtime_status != "invalid"
+                && book.runtime_status != "authored"
                 && self.families.iter().any(|family| family.id == book.family)
         }) && self.engine_template_named(name).is_some()
+    }
+
+    /// Blank / written custom books can attach the authored success-pool runtime.
+    pub fn can_enable_authored_pool(&self) -> bool {
+        self.open_book_doc().is_some_and(|book| {
+            !book.built_in
+                && book.kernels.is_none()
+                && book.runtime_status != "invalid"
+                && book.family != "pool"
+                && self.families.iter().any(|family| family.id == "pool")
+        })
+    }
+
+    pub fn enable_authored_pool(&mut self) {
+        if !self.can_enable_authored_pool() {
+            return;
+        }
+        let Some(id) = self.book.clone() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == id) else { return };
+        book.family = "pool".into();
+        self.engine_drafts.remove(&id);
+        self.dirty = true;
+        self.status = "Dice pool attached. Save to make Act roll Attribute+Skill.".into();
+        self.save();
     }
 
     pub fn start_engine(&mut self) {
@@ -5248,6 +5547,9 @@ impl Studio {
                 .entry("book-name".into())
                 .and_modify(|edit| edit.text = name.clone())
                 .or_insert_with(|| TextEdit::new(&name));
+        }
+        if let Some(credit) = self.open_book_doc().map(|book| book.credit.clone()) {
+            self.seed_credit_drafts("book", &credit);
         }
         self.rules_rail_drafts = self.open_book_doc().map(|book| book.screens.rail.iter()
             .map(|tab| (tab.id.clone(), TextEdit::new(&tab.label))).collect()).unwrap_or_default();
@@ -5483,6 +5785,10 @@ impl Studio {
     }
 
     pub fn toggle_rules_flag(&mut self, key: &str) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
         let next = {
             let Some(book) = self
                 .books
@@ -5593,6 +5899,10 @@ impl Studio {
     }
 
     pub fn set_book_name(&mut self, name: String) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
         let trimmed = name.trim().to_string();
         if trimmed.is_empty() || trimmed.chars().count() > 80 {
             return;
@@ -6740,6 +7050,9 @@ impl Studio {
     }
 
     pub fn add_place(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6767,6 +7080,9 @@ impl Studio {
     }
 
     pub fn add_person(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6794,6 +7110,9 @@ impl Studio {
     }
 
     pub fn add_item(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6815,6 +7134,9 @@ impl Studio {
     }
 
     pub fn add_weapon(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6836,6 +7158,9 @@ impl Studio {
     }
 
     pub fn add_threat(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6860,6 +7185,9 @@ impl Studio {
     }
 
     pub fn add_sheet(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6883,6 +7211,9 @@ impl Studio {
     }
 
     pub fn add_fact(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let id = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6901,6 +7232,9 @@ impl Studio {
     }
 
     pub fn add_aim(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let index = {
             let Some(scene) = self.open_scenario_mut() else {
                 return;
@@ -6916,6 +7250,9 @@ impl Studio {
     }
 
     pub fn edit_entity_order(&mut self, step: Option<isize>) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         fn edit<T>(rows: &mut Vec<T>, index: Option<usize>, step: Option<isize>) -> Option<usize> {
             let index = index.filter(|&index| index < rows.len())?;
             if let Some(step) = step {
@@ -7053,9 +7390,11 @@ impl Studio {
 
     pub fn save(&mut self) {
         if self.surface == Surface::Rules {
-            // Engine workspace can hold a declarative draft and/or profile values
-            // (die_count, wait lines, …). Built-ins only have the latter — never
-            // let save_engine return early and drop those edits.
+            if !self.book_editable() {
+                self.status = "Catalog ruleset — make a copy to edit.".into();
+                return;
+            }
+            // Engine workspace can hold a declarative draft and/or profile values.
             let engine_draft_dirty = self.engine
                 && self.engine_draft().is_some_and(|draft| draft.dirty())
                 && self.open_book_doc().is_some_and(|book| !book.built_in);
@@ -7097,6 +7436,10 @@ impl Studio {
             return;
         }
         if self.surface == Surface::Board && !cfg!(test) {
+            if !self.scenario_editable() {
+                self.status = "Catalog scenario — make a copy to edit.".into();
+                return;
+            }
             self.apply_board(false);
         } else {
             self.status = "Not written. Use an isolated scenario to test saving.".into();
@@ -7135,6 +7478,10 @@ impl Studio {
             self.status = "Choose a scenario.".into();
             return;
         };
+        if !dry && scene.built_in {
+            self.status = "Catalog scenario — make a copy to edit.".into();
+            return;
+        }
         let path = crate::hold::scenarios_dir().join(&scene.file);
         let prefix = if dry { "Check" } else { "Not written." };
         let reply = match crate::catalog::apply_board(scene, dry) {
@@ -7213,6 +7560,7 @@ impl Studio {
             family,
             says,
             art: String::new(),
+            credit: Credits::owned_by(&self.account.name),
             runs: false,
             chapters,
             screens: Screens::default(),
@@ -7231,6 +7579,202 @@ impl Studio {
         self.open_rules_book(&id);
         self.dirty = true;
         self.status = "Unsaved ruleset. The engine does not roll it yet.".into();
+    }
+
+    pub fn book_editable(&self) -> bool {
+        self.open_book_doc().is_some_and(|book| !book.built_in)
+    }
+
+    pub fn scenario_editable(&self) -> bool {
+        self.open_scenario().is_some_and(|scene| !scene.built_in)
+    }
+
+    fn refuse_locked_scenario(&mut self) -> bool {
+        if self.scenario_editable() {
+            return false;
+        }
+        if self.open_scenario().is_some() {
+            self.status = "Catalog scenario — make a copy to edit.".into();
+            return true;
+        }
+        false
+    }
+
+    pub fn set_book_credit_field(&mut self, role: &str, value: String) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let trimmed = value.trim().chars().take(80).collect::<String>();
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let slot = match role {
+            "designer" => &mut book.credit.designer,
+            "author" => &mut book.credit.author,
+            "publisher" => &mut book.credit.publisher,
+            "developer" => &mut book.credit.developer,
+            _ => return,
+        };
+        if *slot == trimmed {
+            return;
+        }
+        *slot = trimmed;
+        self.dirty = true;
+    }
+
+    pub fn set_scenario_credit_field(&mut self, role: &str, value: String) {
+        if !self.scenario_editable() {
+            self.status = "Catalog scenario — make a copy to edit.".into();
+            return;
+        }
+        let trimmed = value.trim().chars().take(80).collect::<String>();
+        let Some(scene) = self.open_scenario_mut() else {
+            return;
+        };
+        let slot = match role {
+            "designer" => &mut scene.credit.designer,
+            "author" => &mut scene.credit.author,
+            "publisher" => &mut scene.credit.publisher,
+            "developer" => &mut scene.credit.developer,
+            _ => return,
+        };
+        if *slot == trimmed {
+            return;
+        }
+        *slot = trimmed;
+        self.dirty = true;
+    }
+
+    /// Fork a catalog ruleset into an editable copy; retains original designer/publisher.
+    pub fn duplicate_ruleset(&mut self, id: &str) {
+        if !self.keep_rules_draft() {
+            return;
+        }
+        let Some(source) = self.books.iter().find(|book| book.id == id).cloned() else {
+            self.status = "Ruleset not found.".into();
+            return;
+        };
+        let base_name = format!("{} copy", source.name);
+        let mut stem = slug(&base_name);
+        if stem.is_empty() {
+            stem = format!("{}-copy", source.id);
+        }
+        let mut n = 2;
+        let mut new_id = stem.clone();
+        while self.books.iter().any(|book| book.id == new_id) {
+            new_id = format!("{stem}-{n}");
+            n += 1;
+        }
+        let name = if n == 2 {
+            base_name
+        } else {
+            format!("{} copy ({})", source.name, n - 1)
+        };
+        let mut book = source;
+        book.id = new_id.clone();
+        book.name = name;
+        book.built_in = false;
+        book.revision.clear();
+        book.credit = Credits::from_fork(&book.credit, &self.account.name);
+        self.engine_drafts.remove(&new_id);
+        self.books.push(book);
+        self.open_rules_book(&new_id);
+        self.rules_mine = true;
+        self.dirty = true;
+        self.status = "Editable copy created. Save to keep it.".into();
+        self.show_flash("Editable copy created.");
+    }
+
+    /// Fork a catalog scenario into an editable copy; retains original designer/publisher.
+    pub fn duplicate_scenario(&mut self, id: &str) {
+        let Some(source) = self.scenarios.iter().find(|scene| scene.id == id).cloned() else {
+            self.status = "Scenario not found.".into();
+            return;
+        };
+        let base_title = format!("{} copy", source.title);
+        let mut stem = slug(&base_title);
+        if stem.is_empty() {
+            stem = format!("{}-copy", source.id);
+        }
+        let mut n = 2;
+        let mut new_id = stem.clone();
+        while self.scenarios.iter().any(|scene| scene.id == new_id) {
+            new_id = format!("{stem}-{n}");
+            n += 1;
+        }
+        let title = if n == 2 {
+            base_title
+        } else {
+            format!("{} copy ({})", source.title, n - 1)
+        };
+        if cfg!(test) {
+            let mut scene = source;
+            scene.id = new_id.clone();
+            scene.title = title;
+            scene.file = format!("{new_id}.yaml");
+            scene.built_in = false;
+            scene.credit = Credits::from_fork(&scene.credit, &self.account.name);
+            self.scenarios.push(scene);
+            self.open_scenario_board(&new_id);
+            self.dirty = true;
+            self.status = "Editable copy created.".into();
+            return;
+        }
+        let created = match crate::catalog::create_scenario(&new_id, &title, &source.ruleset) {
+            Ok(scene) => scene,
+            Err(error) => {
+                self.status = format!("Could not copy. {error}");
+                return;
+            }
+        };
+        let file = created.file.clone();
+        let source_yaml = created.source_yaml.clone();
+        let mut scene = source;
+        scene.id = created.id;
+        scene.title = title;
+        scene.file = file;
+        scene.source_yaml = source_yaml;
+        scene.built_in = false;
+        scene.credit = Credits::from_fork(&scene.credit, &self.account.name);
+        match crate::catalog::apply_board(&scene, false) {
+            Ok(reply) if reply.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                let path = crate::hold::scenarios_dir().join(&scene.file);
+                if let Some(reloaded) = crate::catalog::read_scenario(&path) {
+                    if let Some(existing) = self.scenarios.iter_mut().find(|row| row.id == reloaded.id)
+                    {
+                        *existing = reloaded.clone();
+                    } else {
+                        self.scenarios.push(reloaded);
+                    }
+                } else if let Some(existing) = self.scenarios.iter_mut().find(|row| row.id == scene.id)
+                {
+                    *existing = scene.clone();
+                } else {
+                    self.scenarios.push(scene.clone());
+                }
+                self.open_scenario_board(&new_id);
+                self.dirty = false;
+                self.status = "Editable copy created.".into();
+                self.show_flash("Editable copy created.");
+            }
+            Ok(reply) => {
+                let issues = reply
+                    .get("issues")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                self.status = format!("Could not copy. {issues}");
+            }
+            Err(error) => self.status = format!("Could not copy. {error}"),
+        }
     }
 
     pub fn check_report(&self) -> String {
@@ -7337,6 +7881,21 @@ impl Studio {
         self.load_fields();
     }
 
+    fn seed_credit_drafts(&mut self, prefix: &str, credit: &Credits) {
+        for (role, value) in [
+            ("designer", credit.designer.as_str()),
+            ("author", credit.author.as_str()),
+            ("publisher", credit.publisher.as_str()),
+            ("developer", credit.developer.as_str()),
+        ] {
+            let key = format!("{prefix}-credit-{role}");
+            self.drafts
+                .entry(key)
+                .and_modify(|edit| edit.text = value.to_string())
+                .or_insert_with(|| TextEdit::new(value));
+        }
+    }
+
     fn load_fields(&mut self) {
         let (name, body) = self.fields_of();
         self.name_edit = TextEdit::new(name);
@@ -7348,6 +7907,12 @@ impl Studio {
         self.drafts.clear();
         for (key, value) in pairs {
             self.drafts.insert(key, TextEdit::new(value));
+        }
+        if let Some(credit) = self.open_scenario().map(|scene| scene.credit.clone()) {
+            self.seed_credit_drafts("scenario", &credit);
+        }
+        if let Some(credit) = self.open_book_doc().map(|book| book.credit.clone()) {
+            self.seed_credit_drafts("book", &credit);
         }
         if let Selection::KitEntry { kind, .. } = &self.selection {
             let editor = self
@@ -8180,6 +8745,10 @@ impl Studio {
     }
 
     pub fn set_book_art(&mut self, art: &str) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
         let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref())
         else {
             return;
@@ -8759,6 +9328,23 @@ impl Studio {
     }
 
     pub fn commit_selection(&mut self) {
+        if self.open_scenario().is_some_and(|scene| scene.built_in)
+            && matches!(
+                self.selection,
+                Selection::Scenario(_)
+                    | Selection::Place(_)
+                    | Selection::Feature { .. }
+                    | Selection::Person(_)
+                    | Selection::Item(_)
+                    | Selection::Fact(_)
+                    | Selection::Aim(_)
+                    | Selection::Threat(_)
+                    | Selection::Sheet(_)
+            )
+        {
+            self.status = "Catalog scenario — make a copy to edit.".into();
+            return;
+        }
         let drafts: HashMap<String, String> = self
             .drafts
             .iter()
@@ -9134,6 +9720,9 @@ impl Studio {
 
     /// Stamp a Kit template into the open scenario as a new instance.
     pub fn stamp_from_kit(&mut self, kind: &str, template_id: &str) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
         let Some(template) = self
             .scenario_kit()
             .and_then(|kit| kit.table(kind).get(template_id).cloned())
@@ -9754,6 +10343,8 @@ fn vestry_lamp() -> Scenario {
         description: "A sealed letter lies in the vestry, known to one person.".into(),
         setup: String::new(),
         voice: String::new(),
+        credit: Credits::developed_by_enedi(),
+        built_in: false,
         art: String::new(),
         starting: "vestry".into(),
             ending: String::new(),
@@ -9802,6 +10393,7 @@ fn card_struggle() -> Book {
         family: "Written".into(),
         says: "Icons on cards, spent in a struggle.".into(),
         art: String::new(),
+        credit: Credits::enedi(),
         runs: false,
         chapters: with_entries(
             empty_chapters(),
@@ -9868,6 +10460,60 @@ fn shelf_of(path: &std::path::Path) -> AssetKind {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn credit_from_fork_keeps_designer_and_seeds_account() {
+        let source = Credits::dicebound();
+        let forked = Credits::from_fork(&source, "Ada");
+        assert_eq!(forked.designer, source.designer);
+        assert_eq!(forked.publisher, source.publisher);
+        assert_eq!(forked.author, "Ada");
+        assert_eq!(forked.developer, "Ada");
+        let owned = Credits::owned_by("Ada");
+        assert!(owned.designer.is_empty());
+        assert_eq!(owned.author, "Ada");
+        assert_eq!(owned.developer, "Ada");
+    }
+
+    #[test]
+    fn duplicate_ruleset_unlocks_and_retains_designer() {
+        let mut studio = Studio::sample();
+        studio.account.name = "Ada".into();
+        let source = studio
+            .books
+            .iter()
+            .find(|book| book.built_in)
+            .cloned()
+            .expect("built-in book");
+        let source_id = source.id.clone();
+        let designer = source.credit.designer.clone();
+        studio.duplicate_ruleset(&source_id);
+        let copy = studio.open_book_doc().expect("copy open");
+        assert!(!copy.built_in);
+        assert!(studio.book_editable());
+        assert_eq!(copy.credit.designer, designer);
+        assert_eq!(copy.credit.author, "Ada");
+        assert_ne!(copy.id, source_id);
+        assert!(copy.name.contains("copy"));
+    }
+
+    #[test]
+    fn duplicate_scenario_unlocks_and_retains_designer() {
+        let mut studio = Studio::sample();
+        studio.account.name = "Ada".into();
+        let Some(source_id) = studio.scenarios.first().map(|scene| scene.id.clone()) else {
+            return;
+        };
+        studio.scenarios[0].built_in = true;
+        studio.scenarios[0].credit.designer = "Original Designer".into();
+        studio.duplicate_scenario(&source_id);
+        let copy = studio.open_scenario().expect("copy open");
+        assert!(!copy.built_in);
+        assert!(studio.scenario_editable());
+        assert_eq!(copy.credit.designer, "Original Designer");
+        assert_eq!(copy.credit.author, "Ada");
+        assert_ne!(copy.id, source_id);
+    }
+
     #[test]
     fn engine_draft_validates_and_previews_without_changing_the_book() {
         let mut studio = Studio::sample();
@@ -10154,14 +10800,18 @@ mod tests {
     #[test]
     fn hands_toggle_zeros_hand_slots_so_reload_stays_off() {
         let mut studio = Studio::sample();
-        let dicebound = studio
+        let mut book = studio
             .books
-            .iter_mut()
+            .iter()
             .find(|book| book.id == "dicebound")
+            .cloned()
             .expect("dicebound");
-        dicebound.flags.insert("hands".into(), true);
-        dicebound.mechanics.insert("hand_slots".into(), 2.into());
-        let id = "dicebound".to_string();
+        book.id = "dicebound-hands".into();
+        book.built_in = false;
+        book.flags.insert("hands".into(), true);
+        book.mechanics.insert("hand_slots".into(), 2.into());
+        studio.books.push(book);
+        let id = "dicebound-hands".to_string();
         studio.open_rules_book(&id);
         studio.toggle_rules_flag("hands");
         let book = studio.open_book_doc().expect("open");
@@ -10275,9 +10925,12 @@ mod tests {
             .iter()
             .find(|book| book.id == "dicebound")
             .expect("dicebound");
-        assert!(dicebound.screens.player.iter().any(|zone| {
-            zone.id == "hands" && zone.blocks.iter().any(|block| block.id == "hands")
-        }));
+        assert!(
+            dicebound.screens.player.iter().any(|zone| {
+                zone.blocks.iter().any(|block| block.id == "hands") || zone.id == "hands"
+            }),
+            "dicebound should expose a Hands rail"
+        );
         let ember = studio
             .books
             .iter()

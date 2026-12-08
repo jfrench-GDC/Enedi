@@ -188,11 +188,13 @@ class TestDiceboundRoundPreamble(BaseTest):
         sess = Session(sc, eng, provider=provider, manual=False)
         sess.turn("I search the fog for what it hides.")
         self.assertEqual(eng.captain_state("pc"), "here")
-        # First real player roll is Round 1 — boat still here (cast_off is after_round 2).
+        # First real player roll is Round 1 — boat still here (cast_off is after_round 3).
         eng.roll_round("pc")
         self.assertEqual(eng.captain_state("pc"), "here")
         self.assertEqual(int(eng._resolve("pc").data.get("clock_round", 0) or 0), 1)
-        # Second real roll casts him off.
+        # Second real roll is the warning. The third casts him off.
+        eng.roll_round("pc")
+        self.assertEqual(eng.captain_state("pc"), "here")
         eng.roll_round("pc")
         self.assertEqual(eng.captain_state("pc"), "left")
 
@@ -410,6 +412,9 @@ class TestDiceboundRoundPreamble(BaseTest):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([18])
         eng.glance("pc")
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng.take("pc", "crowbar")
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
         provider = ScriptedProvider([
             "The lid comes up. You slip the chart into your coat.\n"
             "```json\n{\"actions\": []}\n```"
@@ -425,6 +430,9 @@ class TestDiceboundRoundPreamble(BaseTest):
     def test_opening_the_barrel_examines_it_when_the_model_only_talks(self):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([1])
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng.take("pc", "crowbar")
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
         provider = ScriptedProvider([
             "You set your hands on the lid.\n```json\n"
             '{"actions": [{"type": "depart"}]}\n```'
@@ -513,6 +521,9 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_opening_the_barrel_shows_the_chart_and_reading_it_again_does_not_duplicate(self):
         sc, eng, _ = make_campaign(DOCK)
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng.take("pc", "crowbar")
+        eng._resolve("pc").data["pool"] = {"Brawn": 2}
         eng.roller = FakeRoller([18])
         opened = eng.examine("pc", "barrel")
         self.assertIn("Harbour Chart", opened["note"])

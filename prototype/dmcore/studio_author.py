@@ -390,12 +390,13 @@ def board_changes(current, before, after):
                                               enemies=("enemies", json.loads), reward=("reward", json.loads)))),
         "sheets": ("party", _sheet),
     }
-    session = {"file", "id"}
+    session = {"file", "id", "source_yaml", "credit"}
     skip = sections.keys() | session | {"aims"}
     _fields(posted, {k: v for k, v in before.items() if k not in skip},
             {k: v for k, v in after.items() if k not in skip},
             _spec("title", "description", "setup", "voice", "art", "ruleset",
-                  starting=("starting_location", None), ending=("ending_location", None)))
+                  starting=("starting_location", None), ending=("ending_location", None),
+                  built_in=None))
     for field, label in (("title", "a title"), ("starting", "a starting location"), ("ruleset", "a ruleset")):
         if before[field] != after[field] and not after[field].strip():
             raise ValueError(f"Choose {label} before saving.")
@@ -403,6 +404,14 @@ def board_changes(current, before, after):
     for field in ("description", "setup", "voice", "art"):
         if before.get(field, "") != after.get(field, ""):
             posted[field] = after.get(field, "")
+    before_credit = before.get("credit") if isinstance(before.get("credit"), dict) else {}
+    after_credit = after.get("credit") if isinstance(after.get("credit"), dict) else {}
+    if before_credit != after_credit:
+        for key in ("designer", "author", "publisher", "developer"):
+            value = str(after_credit.get(key) or "").strip()
+            posted[key] = value
+    if before.get("built_in") != after.get("built_in"):
+        posted["built_in"] = bool(after.get("built_in"))
     for field, (dest, apply) in sections.items():
         if before[field] != after[field]:
             posted[dest] = _rows(current.get(dest), before[field], after[field], apply)
@@ -419,6 +428,8 @@ def apply_board(path, request):
     current = read_document(str(path))
     if path.read_bytes().decode("utf-8") != request["source"]:
         raise ValueError("This scenario changed on disk. Reload it before applying this draft.")
+    if current.get("built_in") and not request.get("dry"):
+        raise ValueError("Catalog scenario — make a copy to edit.")
     posted = board_changes(current, request["before"], request["after"])
     if request["dry"] or not posted:
         return check_document(_merge(current, posted))

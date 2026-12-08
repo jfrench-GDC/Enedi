@@ -676,10 +676,17 @@ class Scenario:
                     "dice": dice,
                     "pool": {},
                     "inventory": [],
-                    # Derived from the face totals (D-016): min(3, points // 2).
-                    # Stored so a test can overwrite it after load. Not authored.
+                    # Count of unlocked faces that show each attribute. Stored so the
+                    # sheet matches a check; a locked die is excluded.
                     "proficiency": proficiency_from_dice(
-                        dice, cap=tuned.get("prof_cap"), divisor=tuned.get("prof_divisor")),
+                        dice,
+                        unlocked=int(
+                            member.get(
+                                "dice_unlocked",
+                                dice_shape(tuned)[0] if tuned else 2,
+                            ) or (dice_shape(tuned)[0] if tuned else 2)
+                        ),
+                    ),
                     # The phone starts at character creation until the player forges
                     # dice or keeps this example. Characters with no dice skip it.
                     "dice_chosen": not bool(dice),
@@ -763,6 +770,7 @@ class Scenario:
                 ).strip()
                 # Encounter note is the basic Enemies-tab blurb until intel grows.
                 journal = str(enemy.get("journal") or enc.note or "").strip()
+                trigger = str(enemy.get("trigger") or enc.trigger or "").strip()
                 data = {
                     "hp": enemy.get("hp", 1),
                     "max_hp": enemy.get("hp", enemy.get("max_hp", 1)),
@@ -774,6 +782,7 @@ class Scenario:
                     "encounter": enc.id,
                     "tier": tier,
                     **({"journal": journal} if journal else {}),
+                    **({"trigger": trigger} if trigger else {}),
                     **({"template": template} if template else {}),
                     **({"hidden": bool(enemy.get("hidden"))} if snapshot is not None else {}),
                 }

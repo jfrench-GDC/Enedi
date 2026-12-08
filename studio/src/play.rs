@@ -187,8 +187,9 @@ fn start_button(s: &Studio, k: &Kit) -> El {
 
 fn table_options(s: &Studio, k: &Kit) -> El {
     let company = match s.table.company {
-        Some(Company::Group) => 1,
-        _ => 0,
+        Some(Company::Group) => Some(1),
+        Some(Company::Solo) => Some(0),
+        None => None,
     };
     let guide = match s.table.guide {
         Guide::Human => 1,
@@ -200,7 +201,7 @@ fn table_options(s: &Studio, k: &Kit) -> El {
         .key("table-options")
         .child(shell::kicker(k, "Company"))
         .child(
-            SegmentedControl::new(&["Solo", "Group"], Some(company))
+            SegmentedControl::new(&["Solo", "Group"], company)
                 .label("Company")
                 .width(None)
                 .on_pick(|s: &mut Studio, i, _| {

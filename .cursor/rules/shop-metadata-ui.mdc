@@ -1,0 +1,35 @@
+---
+description: Shop inspector attribution and status UI — keep roles and values separate
+alwaysApply: true
+---
+
+# Shop metadata UI
+
+When rendering Shop side-panel attribution or status:
+
+- **Never concatenate role + value into one chip** (wrong: a single bordered pill reading `Designer Sandy Petersen`).
+- **Role is a label; value is its own chip.** Example:
+  - kicker / label: `Designer`
+  - separate chip containing only: `Sandy Petersen`
+- Same pattern for Author, Publisher, Developer — each role gets its own labeled row, not a horizontal mash of combined pills.
+- **Do not duplicate status.** If there is an `In library` button, do not also print `In your library.` prose.
+- Prefer a vertical stack in the narrow inspector so names are fully readable.
+- **Value chips hug their text** — never stretch full inspector width (`w_full` / grow). Use `shrink` + `items_start`.
+- Value chips are the future search/filter targets; keep them independently addressable.
+
+Attribution data lives in structured `Credits { designer, author, publisher, developer }` — keep those fields separate end-to-end (profiles, YAML, catalog, UI).
+
+## Ownership lock
+
+- Catalog content is **read-only**: rulesets with `book.built_in` and scenarios with `scenario.built_in`.
+- Locked items show credit pills (not editors). Save/mutate paths refuse edits and offer **Make a copy**.
+- Forks (`duplicate_ruleset` / `duplicate_scenario`) keep the source designer and publisher; Author/Developer come from `Account.name` via `Credits::from_fork`.
+- Editable copies and new blank work use credit fields (Designer / Author / Publisher / Developer), not jammed pills.
+
+## Who to credit
+
+- **Dicebound** and **Bell's Red Requiem**: Designer/Author = `Justin French & James Buckle`; Developer = Enedi. Use `Credits::dicebound()`.
+- **Other Enedi-authored work**: use `Credits::enedi()` only when appropriate.
+- **Mapped systems and sample scenarios** (Ember-Lite, Ember Hollow, CoC, Fate, etc.): credit the real designer/publisher when known; **Developer: Enedi** for the engine mapping. Never invent Enedi as designer/author for those.
+- Prefer `Credits::developed_by_enedi()` over inventing designer/author when unsure.
+- Forks of Dicebound catalog retain Justin French & James Buckle as designer.

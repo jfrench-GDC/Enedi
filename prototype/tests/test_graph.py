@@ -43,7 +43,8 @@ class TestEvidenceWalk(BaseTest):
         self.assertNotIn("No word has followed", block)
         self.assertNotIn("You unfold", block)
         self.assertIn("Jamerson's Letter", block)
-        self.assertIn("Red-marked Barrel", block)
+        self.assertIn("Wax-sealed Barrel", block)
+        self.assertNotIn("red-marked", block.lower())
         self.assertIn("barrel", block)
         # Unread letter body is banned even while the page is in hand.
         said = ground_text(
@@ -75,10 +76,13 @@ class TestEvidenceWalk(BaseTest):
         self.assertNotIn("stairs", said.lower())
 
     def test_opening_the_barrel_reaches_the_chart_and_nothing_else(self):
+        self.eng._scene(self.eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        self.eng.take("pc", "crowbar")
+        self.eng._resolve("pc").data["pool"] = {"Brawn": 2}
         self.eng.roller.queue = [20]
         out = self.eng.examine("pc", "barrel")
         self.assertTrue(out["note"].startswith(
-            "The wax splits under your hands. The lid comes up. "
+            "The wax splits under the wedge. The lid comes up. "
             "Inside is a Harbour Chart."))
         self.assertNotIn("way off the slipway", out["note"])
         self.assertNotIn("Harbour Inn", out["note"])
@@ -122,7 +126,8 @@ class TestEvidenceWalk(BaseTest):
     def test_cast_off_removes_the_skiffman_from_evidence(self):
         self.eng.roller = FakeRoller([1, 1, 1, 1])
         self.eng.roll_round("pc")
-        self.eng.roll_round("pc")
+        self.eng.roll_round("pc")  # he warns he will not stay
+        self.eng.roll_round("pc")  # counted round 3 — he casts off
         self.assertEqual(self.eng.captain_state("pc"), "left")
         self.assertEqual(
             self.eng.campaign.entity("the-captain").data.get("location"), "gone")
@@ -156,6 +161,9 @@ class TestNpcSurroundings(BaseTest):
         self.assertIn("live — updates as the place changes", block)
 
     def test_opening_and_taking_chart_updates_captain_sight(self):
+        self.eng._scene(self.eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        self.eng.take("pc", "crowbar")
+        self.eng._resolve("pc").data["pool"] = {"Brawn": 2}
         self.eng.roller.queue = [20]
         out = self.eng.examine("pc", "barrel")
         self.assertIn("harbour-chart", out["found"])
@@ -179,6 +187,42 @@ class TestNpcSurroundings(BaseTest):
         block = self.gm.context_block().lower()
         self.assertIn("perceives here", block)
         self.assertIn("harbour chart", block)
+
+
+class TestNarrativePlaceEdges(BaseTest):
+    def setUp(self):
+        self.sc, self.eng, self.store = make_campaign(DOCK)
+        index_world(self.eng.campaign)
+
+    def test_mentioned_exit_persists_and_grows_knows_edge(self):
+        pc = self.eng._resolve("pc")
+        before = set(pc.data.get("known_places") or [])
+        added = self.eng.learn_places_mentioned(
+            "pc", "Fog thins toward the causeway ahead.")
+        self.assertEqual(added, ["the-causeway"])
+        self.assertIn("the-causeway", pc.data.get("known_places") or [])
+        self.assertTrue(any(
+            e.src == pc.id and e.dst == "the-causeway" and e.relation == "knows"
+            for e in self.eng.campaign.edges
+        ), "narration must sync a knows edge via _save")
+        # Survive a store round-trip — the old path only mutated memory.
+        reloaded = self.store.load_campaign(self.eng.campaign.id)
+        known = next(e for e in reloaded.entities.values() if e.kind == "pc")
+        self.assertIn("the-causeway", known.data.get("known_places") or [])
+        self.assertTrue(before.isdisjoint(added) or "the-causeway" not in before)
+
+    def test_cast_off_stops_narrating_the_skiff_at_the_dock(self):
+        pc = self.eng._resolve("pc")
+        self.eng.glance("pc")
+        scene = self.eng._scene(pc)
+        self.assertIn("boat", scene.get("features") or [])
+        self.assertIn("skiff", self.eng._seen_place_prose(scene).lower())
+        self.eng._captain_leaves(scene, "left")
+        self.eng._reveal_adjacent(pc, "the-dock")
+        scene = self.eng._scene(pc)
+        self.assertNotIn("boat", scene.get("features") or [])
+        self.assertNotIn("skiff", self.eng._seen_place_prose(scene).lower())
+        self.assertFalse(any(f.get("id") == "boat" for f in self.eng._here_features()))
 
 
 if __name__ == "__main__":
