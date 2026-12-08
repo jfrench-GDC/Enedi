@@ -1,7 +1,7 @@
 # Player design system
 
-Carbon-style **role tokens** with a Teenage Engineering **brutalist** theme.
-Applies to the player controller (`index.html`, `tokens.css`, `ui.css`), Library (`app.html`), Join (`join.html`), and GM (`gm.html`).
+Carbon-style **role tokens** with the **Enedi** theme used by Studio and `site/index.html`: ink, bone, brass, Fraunces, and Outfit.
+Applies to the player controller (`index.html`, `tokens.css`, `ui.css`), Library (`app.html`), Join (`join.html`), and GM (`gm.html`). Rules (`rules.html`) and the scenario editor (`editor.html`) use the same palette in their own sheets.
 
 Character portraits: PC/NPC `portrait` (filename under `scenario.portraits` or an `http(s)` URL), served at `/portrait/…`, editable in the scenario editor Characters page and NPC inspector. Create and You sheet reserve a portrait frame (image or monogram).
 
@@ -14,15 +14,15 @@ Rules editor chrome and `shell.css` are out of scope until a later pass.
 | **Theme** | A set of values assigned to tokens (today: one TE-dark theme). |
 | **Token** | A stable, role-based CSS custom property (e.g. `--text-secondary`). Names never change between themes. |
 | **Role** | How a token is used (label color, page background, interactive accent). Roles stay fixed. |
-| **Value** | The concrete style for this theme (`#ff5c00`, `8px`, …). |
+| **Value** | The concrete style for this theme (`#C6A15A`, `8px`, …). |
 
 Change appearance by swapping values under `:root` or `html[data-theme="…"]` — do not rename tokens or restyle components one-off.
 
 Reference model: [Carbon themes overview](https://www.carbondesignsystem.com/building-blocks/foundations/themes/overview).
 
-## Aesthetic (Teenage Engineering)
+## Aesthetic (Enedi)
 
-- Near-black ground, cream type, **electric orange** for CTAs/active only; warm gold for labels/kickers — not IBM blue, not glow stacks.
+- Ink ground (`#121A24` / `#1B2838`), bone type, **brass** for CTAs and active marks. Same values as Studio `shell.rs` and the marketing site.
 - **Hard modules**: small radii (`0`–`8px`). Soft `18px` cards and multi-layer shadows are out.
 - Technical **uppercase labels** (kickers) with tracking; body stays serif for prose.
 - Tight density; spacing from the scale only.
@@ -32,21 +32,21 @@ Reference model: [Carbon themes overview](https://www.carbondesignsystem.com/bui
 
 | Token | Role | TE-dark value |
 |-------|------|---------------|
-| `--background` | Page ground | `#0e0d0c` |
-| `--layer-01` | Raised surface / rail | `#1a1816` |
-| `--layer-02` | Nested surface | `#24211e` |
-| `--field-01` | Input / field fill | `#1f1c19` |
-| `--text-primary` | Primary type | `#f4ecdd` |
-| `--text-secondary` | Secondary / muted | `#a89b88` |
-| `--text-helper` | Quiet meta | `#7a6f62` |
-| `--text-on-layer` | Type on cream modules | `#1a1410` |
-| `--text-secondary-on-layer` | Muted on cream | `#5c5146` |
-| `--border-subtle` | Hairline dividers | `rgba(244,236,221,.10)` |
-| `--border-strong` | Strong edges / frames | `rgba(244,236,221,.28)` |
-| `--border-interactive` | Focus / active edge | `rgba(255,92,0,.55)` |
-| `--icon-primary` | Icons | `#f4ecdd` |
-| `--interactive` | Accent / CTA / mine | `#ff5c00` |
-| `--interactive-ink` | Type on interactive | `#1a0a00` |
+| `--background` | Page ground | `#121A24` |
+| `--layer-01` | Raised surface / rail | `#1B2838` |
+| `--layer-02` | Nested surface | `#243447` |
+| `--field-01` | Input / field fill | `#1B2838` |
+| `--text-primary` | Primary type | `#E8DCC8` |
+| `--text-secondary` | Secondary / muted | `#C4B7A4` |
+| `--text-helper` | Quiet meta | `#8A9AAB` |
+| `--text-on-layer` | Type on bone modules | `#121A24` |
+| `--text-secondary-on-layer` | Muted on bone | `#5C6B7C` |
+| `--border-subtle` | Hairline dividers | `rgba(232,220,200,.16)` |
+| `--border-strong` | Strong edges / frames | `rgba(232,220,200,.32)` |
+| `--border-interactive` | Focus / active edge | `rgba(198,161,90,.70)` |
+| `--icon-primary` | Icons | `#E8DCC8` |
+| `--interactive` | Accent / CTA / mine | `#C6A15A` |
+| `--interactive-ink` | Type on interactive | `#121A24` |
 | `--support-error` | Danger / omen | `#c44a3a` |
 | `--support-info` | Cool meter (mind) | `#3d6f9a` |
 | `--support-success` | Positive | `#3d7a52` |
@@ -85,8 +85,8 @@ Map old literals: `10→08/05`, `14→05/06`, `18→06/07`.
 
 | Token | Role | Spec |
 |-------|------|------|
-| `--font-sans` | UI / labels | system sans |
-| `--font-serif` | Story / prose | Georgia stack |
+| `--font-sans` | UI / labels | Outfit |
+| `--font-serif` | Story / prose | Fraunces |
 | `--font-gothic` | Rare ornament | Unifraktur… |
 | `--type-label-size` | Kicker | `.66rem` |
 | `--type-label-track` | Kicker tracking | `.12em` |
@@ -156,10 +156,10 @@ Hard module: `--layer-01` (or inverse), `--border-strong`, `--radius-md`. Option
 
 ## Theming later
 
-Ship one TE-dark theme now. A second theme is a value block only:
+Ship the Enedi theme now. A second theme is a value block only:
 
 ```css
-html[data-theme="te-dark"] { /* current :root values */ }
+html[data-theme="enedi"] { /* current :root values */ }
 html[data-theme="ink"] { /* alternate values, same token names */ }
 ```
 

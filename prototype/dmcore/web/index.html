@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0e0d0c">
+<meta name="theme-color" content="#121A24">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>DungeonMaster — controller</title>
@@ -370,7 +370,7 @@
     background:
       linear-gradient(165deg, #3a3024 0%, var(--text-on-layer) 55%, #1a1510 100%);
     border: var(--border-width) solid var(--border-interactive);
-    border-left: 3px solid rgba(224, 163, 58, .7);
+    border-left: 3px solid rgba(var(--brass-rgb), .7);
     border-radius: 2px 8px 8px 2px;
     box-shadow:
       inset 0 1px 0 rgba(255, 236, 200, .07),
@@ -437,7 +437,7 @@
 
   /* Typewriter: a soft gold caret while narrative text is still arriving. */
   .typing-caret {
-    border-right: var(--border-width-strong) solid rgba(224, 163, 58, .75);
+    border-right: var(--border-width-strong) solid rgba(var(--brass-rgb), .75);
     padding-right: 1px;
     animation: caret-blink .9s step-end infinite;
   }
@@ -452,8 +452,8 @@
   .callout {
     display: flex; flex-direction: column; align-items: center; gap: var(--space-01);
     text-align: center;
-    background: rgba(224, 163, 58, .10);
-    border: var(--border-width) solid rgba(224, 163, 58, .32);
+    background: rgba(var(--brass-rgb), .10);
+    border: var(--border-width) solid rgba(var(--brass-rgb), .32);
     border-radius: var(--radius-lg); padding: var(--space-04) var(--space-05);
     animation: rise .35s ease-out;
   }
@@ -649,7 +649,7 @@
   .round-meter .round-hint b { color: var(--text-primary); font-weight: 700; }
   .round-meter .pips { margin-top: 2px; }
   .pip.spent { background: rgba(120, 112, 100, .22); color: #8a8278; text-decoration: line-through; }
-  .pip.partial { background: rgba(224, 163, 58, .16); color: var(--interactive); }
+  .pip.partial { background: rgba(var(--brass-rgb), .16); color: var(--interactive); }
 
   /* Persistent die-face map in the dice well: cracked / dulled / cursed blanks. */
   .omen-dice {
@@ -678,8 +678,8 @@
   }
   .face-cell.live { color: var(--text-primary); border-color: var(--border-interactive); }
   .face-cell.up {
-    outline: 1px solid rgba(224, 163, 58, .7);
-    box-shadow: 0 0 0 1px rgba(224, 163, 58, .2);
+    outline: 1px solid rgba(var(--brass-rgb), .7);
+    box-shadow: 0 0 0 1px rgba(var(--brass-rgb), .2);
   }
   .face-cell.up.used {
     color: #7a7166;
@@ -723,7 +723,7 @@
     border-radius: var(--radius-lg); padding: var(--space-02) 9px;
     font: 700 .62rem var(--font-sans); letter-spacing: .1em; text-transform: uppercase;
     border: var(--border-width) solid var(--border-interactive); color: var(--interactive);
-    background: rgba(224, 163, 58, .08);
+    background: rgba(var(--brass-rgb), .08);
   }
   .omen-badge.short, .omen-badge.worse {
     border-color: rgba(141, 52, 44, .45); color: #e7a29b;
@@ -925,7 +925,7 @@
   .slot.empty {
     background: linear-gradient(180deg, rgba(244, 236, 221, .05), rgba(244, 236, 221, .02));
     border: 1.5px dashed var(--border-interactive);
-    color: rgba(224, 163, 58, .9);
+    color: rgba(var(--brass-rgb), .9);
   }
   .slot.filled {
     justify-content: flex-start;
@@ -1075,12 +1075,12 @@
   /* Boss counter — black die, gold rim; always shown as a pair. */
   .d20.boss-die {
     background:
-      radial-gradient(circle at 72% 78%, rgba(224, 163, 58, .35) 0%, transparent 40%),
+      radial-gradient(circle at 72% 78%, rgba(var(--brass-rgb), .35) 0%, transparent 40%),
       radial-gradient(circle at 28% 22%, #3a3a42, #121218 52%, #050508);
     color: #f6e2a8;
-    text-shadow: 0 0 8px rgba(224, 163, 58, .45);
+    text-shadow: 0 0 8px rgba(var(--brass-rgb), .45);
     filter: drop-shadow(0 12px 16px rgba(0, 0, 0, .65));
-    box-shadow: inset 0 0 0 2px rgba(224, 163, 58, .7);
+    box-shadow: inset 0 0 0 2px rgba(var(--brass-rgb), .7);
   }
   .oncoming .d20.enemy-die,
   .oncoming .d20.boss-die {
@@ -1150,7 +1150,7 @@
     color: #d07070;
   }
   .theater-die-label.boss-die {
-    color: #e0a33a;
+    color: var(--label-accent);
   }
   .theater-omen {
     display: flex; flex-wrap: wrap; gap: var(--space-03); justify-content: center;
@@ -1660,7 +1660,7 @@
     margin: 0; flex: 1; font: 700 1rem var(--font-serif); color: var(--text-primary);
   }
   #design-panel header button {
-    background: transparent; color: var(--interactive); border: var(--border-width) solid rgba(224,163,58,.4);
+    background: transparent; color: var(--interactive); border: var(--border-width) solid rgba(var(--brass-rgb),.4);
     border-radius: var(--radius-pill); padding: var(--space-03) 12px; min-height: 34px;
     font: 650 .68rem var(--font-sans); letter-spacing: .06em; text-transform: uppercase;
   }
@@ -1714,7 +1714,7 @@
   #design-body .actions { display: flex; gap: var(--space-04); flex-wrap: wrap; margin-top: var(--space-04); }
   #design-body .actions button {
     background: transparent; color: var(--interactive);
-    border: var(--border-width) solid rgba(224,163,58,.35); border-radius: var(--radius-pill);
+    border: var(--border-width) solid rgba(var(--brass-rgb),.35); border-radius: var(--radius-pill);
     padding: var(--space-03) 10px; font: 650 .62rem var(--font-sans); letter-spacing: .06em; text-transform: uppercase;
   }
   #design-status {
@@ -1981,7 +1981,7 @@
       <span class="header-menu-bars" aria-hidden="true"><i></i><i></i><i></i></span>
     </button>
     <div class="header-actions" id="header-actions">
-      <a class="lib" href="/app">Library</a>
+      <a class="lib" href="/app#scenarios" target="_top">Library</a>
       <button type="button" id="sound" class="sound" aria-pressed="true" aria-label="Sound">
         <svg class="act-icon act-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5h3.2L12 6v12l-4.3-3.5H4.5z"/><path d="M15.2 9.2a3.2 3.2 0 0 1 0 5.6"/><path d="M17.4 7a5.6 5.6 0 0 1 0 10"/></svg>
         <svg class="act-icon act-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5h3.2L12 6v12l-4.3-3.5H4.5z"/><path d="M16 9.5 20 14.5M20 9.5 16 14.5"/></svg>
@@ -2187,7 +2187,7 @@
         <span class="create-mode" data-mode="ai-gm">Full AI GM</span>
       </div>
     </div>
-    <a class="lib" href="/app">Library</a>
+    <a class="lib" href="/app#scenarios" target="_top">Library</a>
   </header>
   <div class="create-scroll">
     <div class="create-layout">

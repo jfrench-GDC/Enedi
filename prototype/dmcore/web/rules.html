@@ -4,20 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rules — DungeonMaster</title>
+<link rel="stylesheet" href="/tokens.css">
 <style>
   :root {
-    --bg: #1a140f; --line: rgba(232, 214, 184, .14); --line-2: rgba(232, 214, 184, .3);
-    --wash: rgba(243, 234, 220, .05); --wash-2: rgba(243, 234, 220, .09);
-    --cream: #f3eadc; --soft: #d9cab4; --ink: #24180f; --ink-soft: #5c4a38;
-    --gold: #e2b657; --muted: #a8967f; --ok: #b7c7a3; --danger: #e9907f;
-    --sans: "Avenir Next", "Segoe UI", sans-serif;
-    --serif: Georgia, "Iowan Old Style", serif;
+    --bg: #121A24; --line: rgba(232, 220, 200, .16); --line-2: rgba(232, 220, 200, .32);
+    --wash: rgba(232, 220, 200, .05); --wash-2: rgba(232, 220, 200, .09);
+    --cream: #E8DCC8; --soft: #C4B7A4; --ink: #121A24; --ink-soft: #5C6B7C;
+    --gold: #C6A15A; --muted: #C4B7A4; --ok: #8FB39A; --danger: #D4786A;
+    --sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+    --serif: "Fraunces", "Iowan Old Style", Palatino, serif;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
     color: var(--cream); font: 15px/1.5 var(--sans);
-    background: radial-gradient(80% 40% at 0% -10%, #3a2c1c 0%, transparent 46%) no-repeat, var(--bg);
+    background: radial-gradient(80% 40% at 0% -10%, #243447 0%, transparent 46%) no-repeat, var(--bg);
   }
   #view { flex: 1; min-height: 0; overflow: auto; }
   a { color: inherit; text-decoration: none; }
@@ -424,15 +425,17 @@
     .newbar { padding: 12px 20px; }
     .shelf, .new { padding-left: 20px; padding-right: 20px; }
   }
+  html.embed .top { display: none; }
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).get("embed")) document.documentElement.classList.add("embed");</script>
 <div class="top">
   <h1>DungeonMaster</h1>
   <nav>
-    <a href="/app">Scenarios</a>
-    <a href="/edit">Editor</a>
-    <a class="on" href="/rules">Rules</a>
+    <a href="/app#scenarios" target="_top">Scenarios</a>
+    <a href="/app#custom" target="_top">Editor</a>
+    <a class="on" href="/app#rules" target="_top">Rules</a>
   </nav>
 </div>
 <main id="view"></main>

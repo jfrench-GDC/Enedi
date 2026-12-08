@@ -3,196 +3,180 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0e0d0c">
-<title>Library — DungeonMaster</title>
+<meta name="theme-color" content="#121A24">
+<title>Enedi Studio</title>
 <link rel="stylesheet" href="/tokens.css">
 <style>
   * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
   body {
-    margin: 0; min-height: 100dvh;
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    height: 100dvh;
+    background: var(--background);
     color: var(--text-primary);
     font: var(--type-ui-size) / 1.45 var(--font-sans);
-    background: var(--background);
   }
-  header {
-    display: flex; align-items: center; gap: var(--space-05);
-    flex-wrap: wrap;
-    padding: var(--space-05) var(--space-06);
-    border-bottom: var(--border-width) solid var(--border-subtle);
-    position: sticky; top: 0; z-index: 10;
-    background: var(--background);
+  body > aside {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--layer-01);
+    border-right: var(--border-width) solid var(--border-subtle);
+    padding: var(--space-04) var(--space-03);
+    overflow: auto;
   }
-  header h1 {
-    margin: 0;
-    font: var(--type-title);
-    color: var(--text-primary);
+  .brand {
+    display: flex; flex-direction: column; gap: 0;
+    padding: var(--space-04) var(--space-04) var(--space-05);
+    color: var(--text-primary); text-decoration: none;
+    font: 560 1.35rem var(--font-serif);
   }
-  nav { display: flex; flex-wrap: wrap; gap: var(--space-03); }
-  nav a,
-  button.primary,
-  button.secondary {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-height: 40px;
-    font: 650 .72rem var(--font-sans);
-    letter-spacing: .08em; text-transform: uppercase;
-    text-decoration: none; color: var(--text-primary);
-    border: var(--border-width) solid var(--border-strong);
+  .brand span {
+    font: 500 .58rem var(--font-sans);
+    letter-spacing: .28em; color: var(--text-secondary);
+  }
+  nav button, .account {
+    display: flex; align-items: center; width: 100%;
+    text-align: left; border: 0; background: transparent;
+    color: var(--text-primary); cursor: pointer;
     border-radius: var(--radius-md);
-    padding: var(--space-03) var(--space-05);
-    background: transparent; cursor: pointer;
+    padding: 8px 10px; min-height: 36px;
+    font: 450 .92rem var(--font-sans);
   }
-  nav a.on {
-    background: var(--interactive);
-    color: var(--interactive-ink);
-    border-color: var(--interactive);
+  nav button.section { color: var(--text-secondary); font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; }
+  nav button.on, .account.on { background: var(--layer-02); }
+  nav button.child { padding-left: 22px; }
+  nav hr { border: 0; border-top: var(--border-width) solid var(--border-subtle); margin: 8px 10px; }
+  .account { margin-top: auto; flex-direction: column; align-items: flex-start; }
+  .account span { font-size: .75rem; color: var(--text-secondary); font-weight: 450; }
+  #stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .menu {
+    display: none; margin: var(--space-03); align-self: flex-start;
+    background: var(--layer-01); color: var(--text-primary);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: 8px 12px; cursor: pointer;
   }
-  button.primary {
-    background: var(--interactive);
-    color: var(--interactive-ink);
-    border-color: var(--interactive);
-    font-weight: 750;
-  }
-  button.secondary {
-    background: transparent;
-    color: var(--text-primary);
-    border-color: var(--border-strong);
-  }
-  button:disabled { opacity: .4; cursor: default; }
-  main {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(280px, .7fr);
-    gap: var(--space-06);
-    padding: var(--space-06);
-  }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .view { flex: 1; min-height: 0; overflow: auto; padding: var(--space-06); }
+  .view.frame { padding: 0; display: flex; flex-direction: column; }
+  iframe { flex: 1; width: 100%; border: 0; background: var(--background); }
+  .split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, .7fr); gap: var(--space-06); }
+  h1 { margin: 0 0 var(--space-04); font: 560 1.6rem var(--font-serif); }
   h2 {
-    margin: 0 0 var(--space-04);
+    margin: 0 0 var(--space-03);
     font: 650 .68rem var(--font-sans);
-    letter-spacing: .14em; text-transform: uppercase;
-    color: var(--label-accent);
+    letter-spacing: .14em; text-transform: uppercase; color: var(--label-accent);
   }
-  .cards { display: flex; flex-direction: column; gap: var(--space-04); }
-  .card {
-    display: block;
-    text-align: left; width: 100%;
-    border-radius: var(--radius-lg);
-    padding: var(--space-05) var(--space-06);
-    background: var(--layer-01);
-    border: var(--border-width) solid var(--border-strong);
-    text-transform: none; letter-spacing: 0;
-    font: 16px/1.4 var(--font-sans);
-    color: var(--text-primary);
-    cursor: pointer;
+  .card, .rowbtn, button.primary, button.secondary, .seg button {
+    font: 450 .92rem var(--font-sans); color: var(--text-primary);
+    background: var(--layer-01); border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); cursor: pointer;
   }
-  .card.on {
-    border-color: var(--border-interactive);
-    background: rgba(255, 92, 0, .10);
-  }
-  .card b {
-    display: block;
-    font: 650 1.15rem var(--font-serif);
-    letter-spacing: 0; text-transform: none;
-  }
-  .card .meta, .panel .meta {
-    color: var(--label-accent);
-    font: 700 .68rem var(--font-sans);
-    letter-spacing: .12em; text-transform: uppercase;
-    margin-top: var(--space-02);
-  }
-  .card p { margin: var(--space-04) 0 0; color: var(--text-secondary); }
+  .card { display: block; width: 100%; text-align: left; padding: var(--space-05) var(--space-06); margin-bottom: var(--space-04); }
+  .card.on { border-color: var(--border-interactive); background: rgba(var(--brass-rgb), .12); }
+  .card b { display: block; font: 560 1.15rem var(--font-serif); }
+  .meta { color: var(--label-accent); font: 650 .68rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase; margin-top: var(--space-02); }
+  .card p, .prose { color: var(--text-secondary); margin: var(--space-03) 0 0; }
   .panel {
+    display: flex; flex-direction: column; gap: var(--space-04);
     background: var(--layer-01);
-    border: var(--border-width) solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    padding: var(--space-06);
-    display: flex; flex-direction: column; gap: var(--space-05);
-  }
-  .panel > p { margin: 0; color: var(--text-secondary); font: var(--type-body); }
-  .warn { color: var(--text-secondary); font-size: .88rem; margin: 0; }
-  .views { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-03); }
-  .views a {
-    display: block; text-align: center; text-decoration: none;
-    color: var(--text-on-layer);
-    background: var(--layer-inverse);
-    border: var(--border-width) solid transparent;
+    border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius-md);
-    padding: var(--space-05) var(--space-04);
-    font-weight: 750;
-    min-height: 40px;
+    padding: var(--space-05);
+    min-width: 0;
   }
-  .views a span {
-    display: block; font-weight: 650;
-    font-size: .68rem; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--text-secondary-on-layer);
+  .form { display: flex; flex-direction: column; gap: var(--space-04); max-width: 640px; }
+  label {
+    display: grid; gap: 6px;
+    font: 650 .68rem var(--font-sans);
+    letter-spacing: .12em; text-transform: uppercase; color: var(--text-secondary);
   }
-  .join { display: flex; flex-direction: column; gap: var(--space-03); }
-  .join code {
-    display: block;
-    padding: var(--space-04) var(--space-05);
-    border-radius: var(--radius-md);
-    background: var(--field-01);
-    border: var(--border-width) solid var(--border-strong);
-    color: var(--text-primary);
-    font: .78rem/1.4 var(--font-sans);
-    word-break: break-all;
+  select {
+    width: 100%; font: 450 .95rem var(--font-sans); color: var(--text-primary);
+    background: var(--field-01); border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: 8px 10px;
   }
-  .status { color: var(--support-success); min-height: 1.2em; font: .85rem var(--font-sans); }
-  .running {
-    color: var(--interactive);
-    font: 700 .68rem var(--font-sans);
-    letter-spacing: .12em; text-transform: uppercase;
-    margin-bottom: var(--space-02);
+  label input, label select, label textarea { text-transform: none; letter-spacing: 0; }
+  .actions { display: flex; gap: var(--space-03); flex-wrap: wrap; }
+  button.primary, button.secondary, .rowbtn { min-height: 40px; padding: 8px 14px; }
+  button.primary { background: var(--interactive); color: var(--interactive-ink); border-color: var(--interactive); font-weight: 650; }
+  button.secondary, .rowbtn { background: transparent; }
+  button:disabled { opacity: .4; cursor: default; }
+  .seg { display: flex; gap: var(--space-02); }
+  .seg button.on { background: var(--interactive); color: var(--interactive-ink); border-color: var(--interactive); }
+  .deskbar { display: flex; gap: var(--space-03); align-items: center; padding: var(--space-03) var(--space-05); border-bottom: var(--border-width) solid var(--border-subtle); }
+  input, textarea {
+    width: 100%; font: inherit; color: inherit;
+    background: var(--field-01); border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-md); padding: 8px 10px;
   }
-  @media (hover: hover) and (pointer: fine) {
-    nav a:not(.on):hover,
-    button.secondary:not(:disabled):hover,
-    .join button:not(:disabled):hover {
-      border-color: var(--interactive);
-      background: var(--layer-02);
-      color: var(--text-primary);
+  .status { color: var(--support-success); min-height: 1.2em; }
+  .list { display: flex; flex-direction: column; gap: var(--space-03); }
+  .list .rowbtn { text-align: left; }
+  @media (max-width: 860px) {
+    body { grid-template-columns: 1fr; }
+    body > aside {
+      position: fixed; z-index: 20; inset: 0 auto 0 0; width: min(280px, 88vw);
+      transform: translateX(-105%); transition: transform .16s ease;
     }
-    button.primary:not(:disabled):hover {
-      background: #ff7033;
-      color: var(--interactive-ink);
-    }
-    .card:hover:not(.on) {
-      border-color: var(--border-interactive);
-      background: var(--layer-02);
-    }
-    .views a:hover {
-      filter: brightness(0.96);
-    }
+    body.nav-open > aside { transform: none; }
+    .menu { display: inline-flex; }
+    .split { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-<header>
-  <h1>DungeonMaster</h1>
-  <nav>
-    <a class="on" href="/app">Scenarios</a>
-    <a href="/edit">Editor</a>
-    <a href="/rules">Rules</a>
+<aside>
+  <a class="brand" href="#scenarios">Enedi<span>ENGINE</span></a>
+  <nav id="nav">
+    <button type="button" data-go="play" id="nav-play">Play</button>
+    <hr>
+    <button type="button" class="section" data-toggle="community">Community</button>
+    <div id="community">
+      <button type="button" data-go="activity">Activity</button>
+      <button type="button" class="section" data-toggle="shop">Shop</button>
+      <div id="shop">
+        <button type="button" class="child" data-go="scenarios">Scenarios</button>
+        <button type="button" class="child" data-go="rules">Rule Sets</button>
+        <button type="button" class="child" data-go="assets" data-mine="0">Assets</button>
+      </div>
+    </div>
+    <hr>
+    <button type="button" class="section" data-toggle="stuff">Your Stuff</button>
+    <div id="stuff">
+      <button type="button" data-go="custom">Custom Scenarios</button>
+      <button type="button" data-go="my-rules">Rules</button>
+      <button type="button" data-go="assets" data-mine="1">Asset Library</button>
+      <button type="button" data-go="pack">Pack Import</button>
+    </div>
   </nav>
-</header>
-<main>
-  <section>
-    <h2>Scenarios</h2>
-    <div class="cards" id="cards">Loading the library…</div>
-  </section>
-  <aside class="panel" id="detail">
-    <h2>Table</h2>
-    <p class="warn">Pick a scenario. Launch starts a new game and replaces whatever is on the table.</p>
-  </aside>
-</main>
+  <button type="button" class="account" data-go="account">Account</button>
+</aside>
+<div id="stage">
+  <button type="button" class="menu" id="menu">Menu</button>
+  <div id="main" class="view"></div>
+</div>
 <script>
-const $ = (id) => document.getElementById(id);
+const main = document.getElementById("main");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
   { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
 ));
-let library = null;
-let selected = "";
-let note = "";
+const state = {
+  library: null, rules: null, assets: null,
+  selected: "", company: "solo", guide: "ai",
+  face: "player", note: "", packSession: "", packRows: [],
+  assetKind: "audio", assetsMine: false, shop: "scenarios",
+};
 
+function token() {
+  return new URLSearchParams(location.search).get("k")
+    || (state.library && state.library.token) || "";
+}
+function keyed(path) {
+  const url = new URL(path, location.origin);
+  const key = token();
+  if (key) url.searchParams.set("k", key);
+  url.searchParams.set("embed", "1");
+  return url.pathname + url.search;
+}
 async function api(path, body) {
   const opts = body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -202,96 +186,359 @@ async function api(path, body) {
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
-
-function phoneBase() {
-  const bases = (library && library.bases) || [];
-  return bases.find((b) => !b.includes("127.0.0.1") && !b.includes("localhost")) || bases[0] || location.origin;
+function route() {
+  const hash = (location.hash || "#scenarios").slice(1);
+  const [name, extra] = hash.split("/");
+  return { name: name || "scenarios", extra: extra || "" };
+}
+function go(name) {
+  location.hash = name;
+  document.body.classList.remove("nav-open");
+}
+function markNav() {
+  const { name } = route();
+  document.querySelectorAll("[data-go]").forEach((btn) => {
+    const goName = btn.dataset.go;
+    const mine = btn.dataset.mine;
+    let on = goName === name || (name === "desk" && goName === "play") || (name === "board" && goName === "custom");
+    if (goName === "assets" && mine != null) {
+      on = name === "assets" && String(state.assetsMine ? "1" : "0") === mine;
+    }
+    btn.classList.toggle("on", on);
+  });
+  const account = document.querySelector(".account");
+  account.classList.toggle("on", name === "account");
+  const saved = localStorage.getItem("dm-account-name") || "";
+  account.innerHTML = saved ? `Account<span>${esc(saved)}</span>` : "Account";
 }
 
-function joinUrl(view) {
-  const key = library ? library.token : "";
-  return `${phoneBase()}/play?view=${view}&k=${encodeURIComponent(key)}`;
-}
-
-function render() {
-  const rows = (library.scenarios || []).map((s) => {
-    const on = s.file === selected ? "on" : "";
-    const run = s.running ? `<div class="running">On the table</div>` : "";
-    return `<button type="button" class="card ${on}" data-file="${esc(s.file)}">
-      ${run}<b>${esc(s.title || s.file)}</b>
-      <div class="meta">${esc(s.ruleset || s.error || "")}</div>
-      <p>${esc(s.description || "")}</p>
+function sceneCards(pick) {
+  return (state.library.scenarios || []).map((scene) => {
+    const on = (pick === "file" ? scene.file : scene.id) === state.selected ? "on" : "";
+    const run = scene.running ? `<div class="meta">On the table</div>` : "";
+    return `<button type="button" class="card ${on}" data-file="${esc(scene.file)}" data-id="${esc(scene.id || "")}">
+      ${run}<b>${esc(scene.title || scene.file)}</b>
+      <div class="meta">${esc(scene.ruleset || scene.error || "")}</div>
+      <p>${esc(scene.description || "")}</p>
     </button>`;
-  }).join("");
-  $("cards").innerHTML = rows || "<p>No scenarios in the library.</p>";
-  const scene = (library.scenarios || []).find((s) => s.file === selected);
-  if (!scene) {
-    $("detail").innerHTML = `<h2>Table</h2><p class="warn">Pick a scenario.</p>`;
+  }).join("") || "<p class='prose'>No scenarios yet.</p>";
+}
+
+function playView() {
+  const scenes = state.library.scenarios || [];
+  const scene = scenes.find((s) => s.file === state.selected);
+  const running = scene && scene.running;
+  const playLabel = running ? "Continue" : "Play";
+  const invite = state.library.join_url || "";
+  main.className = "view";
+  main.innerHTML = `<div class="split">
+    <section>
+      <h2>Personal</h2>
+      <div id="cards">${sceneCards("file")}</div>
+      <h2>Purchased</h2>
+      <p class="prose">Nothing from the shop yet.</p>
+    </section>
+    <div class="panel" id="setup">
+      <h2>Setup</h2>
+      ${scene ? `<h1>${esc(scene.title || scene.file)}</h1>
+        <div class="meta">${esc(scene.ruleset || "")}${running ? " · On the table" : ""}</div>
+        ${scene.start ? `<p class="prose">Starts at ${esc(scene.start)}.</p>` : ""}
+        ${scene.description ? `<h2>Premise</h2><p class="prose">${esc(scene.description)}</p>` : ""}
+        <h2>How it begins</h2>
+        <p class="prose">${esc(scene.setup || "No setup written.")}</p>` : `<p class="prose">Choose a scenario.</p>`}
+      <button type="button" class="primary" id="play" ${scene ? "" : "disabled"}>${playLabel}</button>
+      <h2>Company</h2>
+      <div class="seg" data-seg="company">
+        <button type="button" data-value="solo" class="${state.company === "solo" ? "on" : ""}">Solo</button>
+        <button type="button" data-value="group" class="${state.company === "group" ? "on" : ""}">Group</button>
+      </div>
+      <h2>Guide</h2>
+      <div class="seg" data-seg="guide">
+        <button type="button" data-value="ai" class="${state.guide === "ai" ? "on" : ""}">AI GM</button>
+        <button type="button" data-value="human" class="${state.guide === "human" ? "on" : ""}">Human GM</button>
+      </div>
+      <button type="button" class="secondary" id="fresh" ${scene ? "" : "disabled"}>New campaign</button>
+      <h2>Join</h2>
+      <label>Guest invite<input id="invite" placeholder="http://…/join?k=…"></label>
+      <button type="button" class="secondary" id="join-table" disabled>Join table</button>
+      ${invite ? `<h2>This table</h2><label>Guest invite<input readonly value="${esc(invite)}"></label>` : ""}
+      <p class="prose">Solo opens the player desk. A human GM opens the GM desk. This table keeps the model it started with.</p>
+      <div class="status">${esc(state.note)}</div>
+      <h2>Open the desk</h2>
+      <div class="actions">
+        <button type="button" class="secondary" data-desk="player">Player desk</button>
+        <button type="button" class="secondary" data-desk="gm">GM desk</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function deskView(face) {
+  state.face = face === "gm" ? "gm" : "player";
+  const src = state.face === "gm" ? keyed("/gm") : keyed("/play?view=desk");
+  main.className = "view frame";
+  main.innerHTML = `<div class="deskbar">
+      <div class="seg">
+        <button type="button" data-face="player" class="${state.face === "player" ? "on" : ""}">Player</button>
+        <button type="button" data-face="gm" class="${state.face === "gm" ? "on" : ""}">GM</button>
+      </div>
+      <button type="button" class="secondary" id="back-play">Setup</button>
+    </div>
+    <iframe title="${state.face === "gm" ? "GM desk" : "Player desk"}" src="${esc(src)}"></iframe>`;
+}
+
+function scenariosView() {
+  const scene = (state.library.scenarios || []).find((s) => s.file === state.selected);
+  main.className = "view";
+  main.innerHTML = `<div class="split">
+    <section><h2>Scenarios</h2>${sceneCards("file")}</section>
+    <div class="panel">
+      ${scene ? `<h1>${esc(scene.title)}</h1><div class="meta">${esc(scene.ruleset || "")}</div><p class="prose">${esc(scene.description || "")}</p>` : `<p class="prose">Pick a scenario.</p>`}
+      <div class="actions">
+        <button type="button" class="primary" id="play-solo" ${scene && !scene.error ? "" : "disabled"}>Play</button>
+        <button type="button" class="secondary" id="host" ${scene && !scene.error ? "" : "disabled"}>Host</button>
+      </div>
+      <p class="prose">Play sits you as a player. Host opens the GM desk.</p>
+      <div class="status">${esc(state.note)}</div>
+    </div>
+  </div>`;
+}
+
+function frameView(title, path) {
+  main.className = "view frame";
+  main.innerHTML = `<iframe title="${esc(title)}" src="${esc(keyed(path))}"></iframe>`;
+}
+
+function activityView() {
+  const running = (state.library.scenarios || []).find((s) => s.running);
+  main.className = "view";
+  main.innerHTML = `<h1>Activity</h1>` + (running
+    ? `<h2>Table</h2><p class="prose">${esc(running.title)} is on the table.</p><button type="button" class="primary" id="open-table">Open</button>`
+    : `<p class="prose">No table. No shop listings.</p>
+       <button type="button" class="primary" data-go="play">Play</button>
+       <button type="button" class="secondary" data-go="shop">Shop</button>`);
+}
+
+function shopView() {
+  const scenes = state.library.scenarios || [];
+  const books = ((state.rules && state.rules.profiles) || []).filter((book) => book && book.id);
+  const section = state.shop;
+  main.className = "view";
+  const body = section === "rules"
+    ? books.map((book) => `<button type="button" class="rowbtn" data-go="rules">${esc(book.name || book.id)}</button>`).join("")
+    : section === "assets"
+      ? `<button type="button" class="rowbtn" data-go="assets" data-mine="0">Open the asset shelves</button>`
+      : scenes.map((scene) => `<button type="button" class="rowbtn" data-file="${esc(scene.file)}">${esc(scene.title || scene.file)}</button>`).join("");
+  main.innerHTML = `<h1>Shop</h1>
+    <div class="seg">
+      <button type="button" data-shop="scenarios" class="${section === "scenarios" ? "on" : ""}">Scenarios</button>
+      <button type="button" data-shop="rules" class="${section === "rules" ? "on" : ""}">Rule Sets</button>
+      <button type="button" data-shop="assets" class="${section === "assets" ? "on" : ""}">Assets</button>
+    </div>
+    <div class="list">${body || "<p class='prose'>Nothing on this shelf.</p>"}</div>`;
+}
+
+function customView() {
+  main.className = "view";
+  main.innerHTML = `<h1>Custom Scenarios</h1>
+    <p class="prose">Open a scenario to edit its board. The same document the native editor saves.</p>
+    ${sceneCards("file")}
+    <button type="button" class="primary" id="open-board">Open board</button>`;
+}
+
+function assetsView() {
+  const rows = (state.assets && state.assets.assets || []).filter((row) => row.kind === state.assetKind);
+  const kinds = ["audio", "portraits", "art", "locations", "icons", "docs"];
+  main.className = "view";
+  main.innerHTML = `<h2>${state.assetsMine ? "Your library" : "Shop"}</h2>
+    <h1>Assets</h1>
+    <div class="seg">${kinds.map((kind) => `<button type="button" data-kind="${kind}" class="${kind === state.assetKind ? "on" : ""}">${esc(kind)}</button>`).join("")}</div>
+    <div class="list">${rows.map((row) => `<div class="rowbtn">${esc(row.scenario)} · ${esc(row.name)}</div>`).join("") || "<p class='prose'>Nothing on this shelf yet.</p>"}</div>`;
+}
+
+function packView() {
+  const books = ((state.rules && state.rules.profiles) || []).filter((book) => book && book.id);
+  const options = books.length ? books : [{ id: "ember-lite", name: "Ember Lite" }];
+  main.className = "view";
+  main.innerHTML = `<h1>Pack Import</h1>
+    <p class="prose">A folder on this computer becomes a scenario you can edit. PDF and notes are read here, on the machine running the table.</p>
+    <div class="form">
+      <label>Folder<input id="pack-path" placeholder="/path/to/pack"></label>
+      <label>Ruleset<select id="pack-rules">${options.map((book) => `<option value="${esc(book.id)}">${esc(book.name || book.id)}</option>`).join("")}</select></label>
+      <div class="actions">
+        <button type="button" class="primary" id="pack-scan">Scan</button>
+        <button type="button" class="secondary" id="pack-commit" ${state.packSession ? "" : "disabled"}>Commit</button>
+      </div>
+      <div class="status">${esc(state.note)}</div>
+      <div class="list">${state.packRows.map((row) => `<div class="rowbtn">${esc(row.label || row.id)} <span class="meta">${esc(row.kind || row.action)}</span></div>`).join("")}</div>
+    </div>`;
+}
+
+function accountView() {
+  const name = localStorage.getItem("dm-account-name") || "";
+  const provider = (state.library && state.library.provider) || "the server";
+  main.className = "view";
+  main.innerHTML = `<h1>Account</h1>
+    <h2>You</h2>
+    <label>Name<input id="account-name" value="${esc(name)}" placeholder="How the table knows you"></label>
+    <h2>The GM</h2>
+    <p class="prose">This table is using ${esc(provider)}. It keeps the GM it started with. The next table you launch from this server uses that same model.</p>
+    <h2>Voice</h2>
+    <p class="prose">Dictation uses Parakeet on this computer. The first recording downloads the weights and keeps them here.</p>
+    <div class="status">${esc(state.note)}</div>`;
+}
+
+async function ensure() {
+  if (!state.library) state.library = await api("/api/library");
+  if (!state.selected) {
+    const running = (state.library.scenarios || []).find((s) => s.running);
+    state.selected = (running && running.file) || ((state.library.scenarios || [])[0] || {}).file || "";
+  }
+}
+
+async function render() {
+  markNav();
+  const { name, extra } = route();
+  try {
+    await ensure();
+    if ((name === "shop" || name === "pack" || name === "rules" || name === "my-rules") && !state.rules) {
+      state.rules = await api("/api/rulesets");
+    }
+    if (name === "assets" && !state.assets) state.assets = await api("/api/assets");
+  } catch (err) {
+    main.className = "view";
+    main.innerHTML = `<p class="prose">${esc(err.message)}</p>`;
     return;
   }
-  const phone = joinUrl("phone");
-  const desk = `${location.origin}/play?view=desk`;
-  const gmDesk = `${location.origin}/gm?view=desk`;
-  const gmPhone = `${location.origin}/gm?view=phone`;
-  $("detail").innerHTML = `
-    <h2>${esc(scene.title || scene.file)}</h2>
-    <div class="meta">${esc(scene.ruleset || "")}${scene.running ? " · on the table" : ""}</div>
-    <p>${esc(scene.description || "No description.")}</p>
-    <p class="warn">Launch starts a new game of this scenario and replaces the one currently on the table.</p>
-    <button type="button" class="primary" id="launch" ${scene.error ? "disabled" : ""}>Launch</button>
-    <div class="status" id="status">${esc(note)}</div>
-    <h2>Open the table</h2>
-    <div class="views">
-      <a href="${esc(gmDesk)}"><span>GM</span>Desktop</a>
-      <a href="${esc(gmPhone)}"><span>GM</span>Phone</a>
-      <a href="${esc(desk)}"><span>Player</span>Desktop</a>
-      <a href="${esc(phone)}"><span>Player</span>Phone</a>
-    </div>
-    <h2>Phone on this Wi-Fi</h2>
-    <div class="join">
-      <code id="join">${esc(phone)}</code>
-      <button type="button" class="secondary" id="copy">Copy phone link</button>
-    </div>`;
-  $("launch").onclick = launch;
-  $("copy").onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(phone);
-      note = "Phone link copied.";
-    } catch (err) {
-      note = phone;
-    }
-    render();
-  };
+  if (name === "play") playView();
+  else if (name === "desk") deskView(extra || state.face);
+  else if (name === "scenarios") scenariosView();
+  else if (name === "rules" || name === "my-rules") frameView("Rules", "/rules");
+  else if (name === "custom") customView();
+  else if (name === "board") frameView("Scenario editor", "/edit");
+  else if (name === "activity") activityView();
+  else if (name === "shop") shopView();
+  else if (name === "assets") assetsView();
+  else if (name === "pack") packView();
+  else if (name === "account") accountView();
+  else { location.hash = "scenarios"; }
 }
 
-async function launch() {
-  $("status").textContent = "Launching…";
-  $("launch").disabled = true;
-  try {
-    library = await api("/api/launch", { file: selected });
-    note = "On the table. Open a GM or player view.";
+async function launch(file, fresh, face) {
+  state.library = await api("/api/launch", { file, fresh });
+  state.selected = file;
+  state.note = "On the table.";
+  go(face || (state.guide === "human" ? "desk/gm" : "desk/player"));
+}
+
+document.getElementById("menu").onclick = () => document.body.classList.toggle("nav-open");
+document.body.addEventListener("click", async (event) => {
+  const goBtn = event.target.closest("[data-go]");
+  if (goBtn && event.target.id !== "to-play") {
+    if (goBtn.dataset.mine != null) state.assetsMine = goBtn.dataset.mine === "1";
+    go(goBtn.dataset.go);
+    return;
+  }
+  const toggle = event.target.closest("[data-toggle]");
+  if (toggle) {
+    const box = document.getElementById(toggle.dataset.toggle);
+    if (box) box.hidden = !box.hidden;
+    return;
+  }
+  const card = event.target.closest("[data-file]");
+  if (card && !card.dataset.go) {
+    state.selected = card.dataset.file;
+    if (route().name === "shop") go("scenarios");
+    else render();
+    return;
+  }
+  const seg = event.target.closest("[data-seg] button");
+  if (seg) {
+    const key = seg.parentElement.dataset.seg;
+    const value = seg.dataset.value;
+    if (key === "guide" && value === "human" && state.company === "solo") {
+      state.note = "Solo play is with the AI GM.";
+      render();
+      return;
+    }
+    state[key] = value;
+    if (key === "company" && value === "solo") state.guide = "ai";
     render();
-  } catch (err) {
-    note = err.message;
+    return;
+  }
+  if (event.target.dataset.desk) go("desk/" + event.target.dataset.desk);
+  if (event.target.dataset.face) go("desk/" + event.target.dataset.face);
+  if (event.target.dataset.shop) { state.shop = event.target.dataset.shop; render(); }
+  if (event.target.dataset.kind) { state.assetKind = event.target.dataset.kind; render(); }
+  if (event.target.id === "play" || event.target.id === "play-solo") {
+    if (event.target.id === "play-solo") { state.company = "solo"; state.guide = "ai"; }
+    launch(state.selected, false, event.target.id === "play-solo" ? "desk/player" : "").catch((err) => { state.note = err.message; render(); });
+  }
+  if (event.target.id === "host") {
+    state.company = "group";
+    state.guide = "human";
+    launch(state.selected, false, "desk/gm").catch((err) => { state.note = err.message; render(); });
+  }
+  if (event.target.id === "fresh") {
+    launch(state.selected, true).catch((err) => { state.note = err.message; render(); });
+  }
+  if (event.target.id === "join-table") {
+    const raw = (document.getElementById("invite").value || "").trim();
+    let url;
+    try { url = new URL(raw); } catch { url = null; }
+    const key = url && url.searchParams.get("k");
+    if (!url || !/^https?:$/.test(url.protocol) || !url.pathname.endsWith("/join") || !key) {
+      state.note = "Paste a guest invite (http://…/join?k=…).";
+      render();
+      return;
+    }
+    location.assign(url.href);
+  }
+  if (event.target.id === "to-play" || event.target.id === "back-play") go("play");
+  if (event.target.id === "open-table") go("desk/" + state.face);
+  if (event.target.id === "open-board") go("board");
+  if (event.target.id === "pack-scan") {
+    const folder = document.getElementById("pack-path").value;
+    const ruleset = document.getElementById("pack-rules").value;
+    state.note = "Reading the folder…";
+    try {
+      const result = await api("/api/pack", {
+        action: "scan",
+        local_path: folder,
+        ruleset,
+      });
+      state.packSession = result.session || "";
+      state.packRows = result.rows || [];
+      state.note = `${result.row_count || 0} files in ${result.title || "the pack"}.`;
+    } catch (err) { state.note = err.message; }
     render();
   }
-}
-
-document.addEventListener("click", (e) => {
-  const card = e.target.closest("[data-file]");
-  if (!card) return;
-  selected = card.dataset.file;
-  render();
+  if (event.target.id === "pack-commit" && state.packSession) {
+    try {
+      const result = await api("/api/pack", { action: "commit", session: state.packSession });
+      state.note = result.ok === false ? (result.error || "Could not commit.") : "Imported. It is in Scenarios.";
+      state.library = null;
+    } catch (err) { state.note = err.message; }
+    render();
+  }
+  if (event.target.id === "account-name") return;
 });
-
-api("/api/library").then((data) => {
-  library = data;
-  const running = (data.scenarios || []).find((s) => s.running);
-  selected = (running && running.file) || ((data.scenarios || [])[0] || {}).file || "";
-  render();
-}).catch((err) => {
-  $("cards").textContent = err.message;
+document.body.addEventListener("input", (event) => {
+  if (event.target.id === "invite") {
+    const join = document.getElementById("join-table");
+    if (join) join.disabled = !event.target.value.trim();
+  }
 });
+document.body.addEventListener("change", (event) => {
+  if (event.target.id === "account-name") {
+    localStorage.setItem("dm-account-name", event.target.value.trim());
+    state.note = "Saved on this browser.";
+    render();
+  }
+});
+window.addEventListener("hashchange", render);
+if (!location.hash) location.hash = "scenarios";
+render();
 </script>
 </body>
 </html>
