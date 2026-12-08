@@ -26,6 +26,7 @@ from . import book as books
 from . import kit as kits
 from . import kernels
 from . import verbs
+from . import world as worlds
 from .filelock import exclusive
 from .rulings import catalog_for, merge_rules
 
@@ -58,6 +59,8 @@ _BASE = {
     "journal": list(_JOURNAL_SECTIONS),
     # Reusable content templates (items, NPCs, enemies, puzzles, tokens).
     "kit": kits.empty_kit(),
+    # Climates, surfaces, clock types / triggers / ops (entity-attached clocks).
+    "world": worlds.empty_world(),
 }
 
 # Player wait-pill lines while the table resolves. Keys match client kinds /
@@ -250,6 +253,7 @@ PROFILES = {
             "create_skip": "Take the example dice",
         },
         "rail": _rail(hands="Hands"),
+        "world": worlds.dicebound_world(),
         "kit": {
             "items": {
                 "fishers-knife": {
@@ -1028,12 +1032,15 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["wait"] = _wait({**(base.get("wait") or {}), **overlay["wait"]})
         if "kit" in overlay:
             base["kit"] = kits.normalize_kit(overlay.get("kit"))
+        if "world" in overlay:
+            base["world"] = worlds.normalize_world(overlay.get("world"))
     base["notes"] = str(base.get("notes") or "")
     base["voice"] = str(base.get("voice") or "")
     base["art"] = _cover_art(base.get("art"))
     base["credit"] = _normalize_credit(base.get("credit"))
     base["wait"] = _wait(base.get("wait"))
     base["kit"] = kits.normalize_kit(base.get("kit"))
+    base["world"] = worlds.normalize_world(base.get("world") or (overlay or {}).get("world"))
     base["engine"] = key in PROFILES
     base["runtime_status"] = "builtin" if base["engine"] else "book_only"
     if spec is not None:
@@ -1065,6 +1072,7 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
         "labels": dict(base.get("labels") or {}),
         "wait": dict(base.get("wait") or {}),
         "kit": kits.normalize_kit(base.get("kit")),
+        "world": worlds.normalize_world(base.get("world")),
     }
     merged["rules"] = _sync_authored_rules(
         merged.get("sheet"),
@@ -1338,6 +1346,10 @@ def _save_profile(posted: dict) -> dict:
         out["kit"] = kits.normalize_kit(posted.get("kit"))
     else:
         out["kit"] = kits.normalize_kit(current.get("kit"))
+    if "world" in posted:
+        out["world"] = worlds.normalize_world(posted.get("world"))
+    else:
+        out["world"] = worlds.normalize_world(current.get("world"))
     out["rules"] = merge_rules(out["sheet"], posted.get("rules") if isinstance(posted.get("rules"), dict) else current.get("rules"))
     tuned = out["rules"].get("attributes") or out["rules"].get("abilities")
     if tuned:

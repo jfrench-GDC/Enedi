@@ -1158,9 +1158,17 @@ class App:
                 "surface": loc.surface or "",
                 "footsteps": self._footsteps_url(loc.surface),
                 "modifies": dict(loc.modifies or {}),
-                "environment": loc.environment or "",
+                # Live climate comes from the place entity (clocks mutate it);
+                # fall back to the authored scenario Location when unset.
+                "environment": (
+                    str((here.data.get("environment") if here is not None else None)
+                        or loc.environment or "").strip().lower()
+                ),
                 "effective_environment": environment.effective_status(
-                    loc.environment or "", light_tier),
+                    str((here.data.get("environment") if here is not None else None)
+                        or loc.environment or "").strip().lower(),
+                    light_tier,
+                ),
                 "light": light_tier,
                 "exits": [
                     {**{

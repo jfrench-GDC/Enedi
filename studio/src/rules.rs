@@ -23,6 +23,8 @@ mod designer;
 mod book_view;
 #[path = "rules_kit.rs"]
 mod kit_view;
+#[path = "rules_world.rs"]
+mod world_view;
 #[path = "card_designer.rs"]
 mod card_designer;
 
@@ -35,6 +37,8 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
             designer::workspace(s, k),
             screen_settings(s, k, layer),
         )
+    } else if s.book.is_some() && s.world {
+        (contents(s, k, layer), world_view::workspace(s, k), world_view::inspector(s, k))
     } else if s.book.is_some() && s.kit {
         (
             contents(s, k, layer),
@@ -66,6 +70,9 @@ fn contents(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(chapter_row(k, "Engine", "engine", s.engine, |s, _| {
             s.show_engine();
         }))
+        .child(chapter_row(k, "World", "world", s.world, |s, _| {
+            s.show_world();
+        }))
         .child(chapter_row(k, "Kit", "kit", s.kit, |s, _| {
             s.show_kit();
         }));
@@ -75,7 +82,7 @@ fn contents(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(book) = s.open_book_doc() {
         for chapter in &book.chapters {
             let id = chapter.id.clone();
-            let on = !s.screens && !s.engine && !s.kit && s.chapter == chapter.id;
+            let on = !s.screens && !s.engine && !s.world && !s.kit && s.chapter == chapter.id;
             column = column.child(chapter_row(
                 k,
                 &chapter.title,

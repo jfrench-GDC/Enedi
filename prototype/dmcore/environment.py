@@ -38,9 +38,18 @@ SANITY_PER_ROUND = {"darkness": -2, "fog": -1, "dim": 0, "lit": 0}
 LIT_ENTRY_HEAL = 1
 
 
-def known_status(value) -> bool:
+def known_status(value, world: dict | None = None) -> bool:
     """Whether ``value`` names a recognised environment status."""
+    if world is not None:
+        from . import world as worlds
+        return worlds.known_climate(world, value)
     return str(value or "").strip().lower() in ("darkness", "fog", "dim", "lit")
+
+
+def tables_from_world(world: dict | None = None):
+    """Severity / vision / sanity tables derived from a ruleset ``world`` block."""
+    from . import world as worlds
+    return worlds.climate_tables(world)
 
 
 def effective_status(status, light_tier: int, severity: dict | None = None) -> str:

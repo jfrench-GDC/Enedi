@@ -5,7 +5,7 @@ use rune::{El, TextEdit, col, row};
 use rune_kit::{Button, ButtonVariant, Field, Kit, TextArea, TextInput};
 use serde_json::{Value, json};
 
-use super::{Studio, pair, reference, select, shell};
+use super::{Studio, clocks, pair, reference, select, shell};
 
 const TYPED: &str = "@inspector.typed.";
 const ABILITY: &str = "@inspector.selected-ability";
@@ -839,12 +839,12 @@ pub(super) fn item(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 
-pub(super) fn enemies(s: &Studio, k: &Kit, _layer: &mut Vec<El>) -> El {
+pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let root = "enemies";
     let parsed = parse(draft(s, root));
     let mut panel = col().w_full().gap(8.0).child(shell::prose(
         k,
-        "Each enemy needs a name. Hit points, armor, to-hit, and damage are optional.",
+        "Each enemy needs a name. Hit points, armor, to-hit, and damage are optional. Clocks use the World catalog.",
     ));
     match parsed {
         Ok(Value::Array(rows)) => {
@@ -867,6 +867,7 @@ pub(super) fn enemies(s: &Studio, k: &Kit, _layer: &mut Vec<El>) -> El {
                     let path = format!("{target}/{key}");
                     card = card.child(value_input(s, k, root, path, label, &value, kind));
                 }
+                card = card.child(clocks::enemy_clock_editor(s, k, layer, root, i));
                 card = card.child(button(k, "Remove enemy", format!("remove-enemy-{i}"), move |s| {
                     update(s, root, true, |doc| {
                         if let Some(rows) = doc.as_array_mut() {
@@ -887,14 +888,14 @@ pub(super) fn enemies(s: &Studio, k: &Kit, _layer: &mut Vec<El>) -> El {
                             doc.as_array_mut().unwrap()
                         }
                     };
-                    rows.push(json!({"name": "Enemy", "hp": 6, "ac": 10, "to_hit": 0, "damage": "1d4"}));
+                    rows.push(json!({"name": "Enemy", "hp": 3, "ac": 10, "to_hit": 0, "damage": "1d4"}));
                 });
             }));
             panel.child(raw(s, k, root, false))
         }
         Ok(Value::Null) => panel
             .child(button(k, "Add enemy", "add-enemy".into(), |s| {
-                s.set_draft(root, "[{\"name\":\"Enemy\",\"hp\":6,\"ac\":10,\"to_hit\":0,\"damage\":\"1d4\"}]");
+                s.set_draft(root, "[{\"name\":\"Enemy\",\"hp\":3,\"ac\":10,\"to_hit\":0,\"damage\":\"1d4\"}]");
             }))
             .child(raw(s, k, root, false)),
         _ => panel

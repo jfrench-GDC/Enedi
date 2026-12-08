@@ -24,9 +24,11 @@ from .dice import (
     dice_shape, allowed_attributes, canonical_attribute,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
+from . import clocks as clocklib
 from . import environment
 from . import kernels
 from . import rules
+from . import world as worlds
 from .rulings import die_kind
 from .scenario import sound_from_map
 from .state import (
@@ -1594,6 +1596,22 @@ class Engine:
                                      "from": old, "to": new, "source": source})
         self._results.append({"kind": "damage", "target": target, "amount": amount,
                               "new_hp": new, "source": source})
+        if new < old:
+            # Edge-trigger stat_below / attack_count listeners.
+            self.emit_clock_event(
+                "stat_below", actor=tgt if tgt.kind == "pc" else None,
+                stat="hp", value=new, who="self", entity=tgt.id,
+            )
+            if tgt.kind == "enemy":
+                counts = tgt.data.setdefault("clock_counters", {})
+                taken = int(counts.get("attacks_taken") or 0) + 1
+                counts["attacks_taken"] = taken
+                self.emit_clock_event(
+                    "attack", actor=None, role="taken", entity=tgt.id, n=taken,
+                )
+                self.emit_clock_event(
+                    "attack_count", actor=None, role="taken", entity=tgt.id, n=taken,
+                )
         if new < old and tgt.kind == "pc" and self.campaign.ruleset == "dicebound":
             self._roll_omen(tgt, "omen-physical")
             if new <= 0:
@@ -1681,6 +1699,7 @@ class Engine:
         if was_fighting and scene.get("threat"):
             scene["combat_round"] = max(1, prior_round) + 1
             rolled["combat_round"] = scene["combat_round"]
+            self.emit_clock_event("combat_round", actor=ent, place=self.campaign.current_location)
         # Dicebound (D-015): enemies open at the start of a new player round.
         if scene.get("threat"):
             opened = self._open_round_enemy_attacks(ent)
@@ -1937,6 +1956,9 @@ class Engine:
             self._results.append({"kind": "use_ability", "actor": actor, "item": item,
                                   "rejected": True, "reason": "that hand will not answer"})
             raise EngineError("that hand will not answer")
+        world_card = self.campaign.entities.get(item_id) or self._world_item(item_id)
+        if world_card is not None and world_card.data.get("broken"):
+            raise EngineError(f"{world_card.name} is broken")
         return self._play_card(ent, actor, card, item, ability, target, purpose, spend,
                                kind="use_ability")
 
@@ -2077,6 +2099,15 @@ class Engine:
                **({"weak_point": payload.get("weak_point")} if aim_point else {}),
                **applied}
         self._results.append(out)
+        # Item-use clocks (durability / unlock) on the source item entity.
+        item_ent = self.campaign.entities.get(str(card.get("id") if isinstance(card, dict) else card))
+        if item_ent is None:
+            item_ent = self._world_item(str(card.get("id") if isinstance(card, dict) else "") or item_label)
+        if item_ent is not None:
+            self.emit_clock_event(
+                "item_use", actor=ent, item=item_ent.id,
+                ability=str(ability or ""), owner=item_ent.id,
+            )
         self._save()
         return out
 
@@ -2713,10 +2744,25 @@ class Engine:
     def _environment_vision_mod(self, actor_ent: Entity) -> int:
         """The place's Vision DC shift after the actor's light is folded in."""
         tuned = self._rules()
+        severity = tuned.get("env_severity")
+        vision = tuned.get("env_vision")
+        if severity is None or vision is None:
+            sev, vis, _san, _heal = environment.tables_from_world(self._world_catalog())
+            severity = severity if severity is not None else sev
+            vision = vision if vision is not None else vis
         return environment.vision_modifier(
             self._environment_status(), self._actor_light_tier(actor_ent),
-            severity=tuned.get("env_severity"), vision=tuned.get("env_vision"),
+            severity=severity, vision=vision,
         )
+
+    def _world_catalog(self) -> dict:
+        """Merged ruleset world catalog (climates, clock types, triggers, ops)."""
+        try:
+            from . import systems
+            profile = systems.profile_for(self.campaign.ruleset)
+            return worlds.normalize_world(profile.get("world"))
+        except Exception:
+            return worlds.empty_world()
 
     def _apply_sanity(self, ent: Entity, delta: int, reason: str) -> int:
         """Change an actor's Sanity (floored at 0, capped at max) and record it."""
@@ -2731,6 +2777,11 @@ class Engine:
             return old
         ent.data["sanity"] = new
         self.record_event("sanity", {"entity": ent.id, "from": old, "to": new, "reason": reason})
+        if new < old:
+            self.emit_clock_event(
+                "stat_below", actor=ent if ent.kind == "pc" else None,
+                stat="sanity", value=new, who="self", entity=ent.id,
+            )
         self._results.append({"kind": "sanity", "actor": ent.id, "from": old, "to": new,
                               "reason": reason})
         if new < old and ent.kind == "pc" and self.campaign.ruleset == "dicebound":
@@ -3074,65 +3125,219 @@ class Engine:
             return ""
         return self._tick_clock(ent)
 
+    def _ensure_world_entity(self) -> Entity:
+        """Synthetic ``world`` entity for global narrative clocks."""
+        existing = self.campaign.entities.get("world")
+        if existing is not None:
+            return existing
+        world = Entity(id="world", kind="world", name="World", data={"clocks": []})
+        self.campaign.entities["world"] = world
+        return world
+
+    def emit_clock_event(self, kind: str, *, actor: Entity | None = None, **ctx) -> list[dict]:
+        """Advance matching entity clocks for this event; return result rows.
+
+        Scoped events (``item``, ``entity``, ``place`` in ctx) only tick that
+        owner plus ``world``. Broad cadence events (``place_round``, ``move``,
+        ``event``, …) scan every entity with clocks.
+        """
+        payload = {"kind": str(kind or "").strip().lower(), **ctx}
+        if actor is not None:
+            payload.setdefault("actor", actor.id)
+            scene = self._scene(actor)
+            payload.setdefault("threat", bool(scene.get("threat")))
+        catalog = self._world_catalog()
+        types = catalog.get("clock_types") or {}
+        results: list[dict] = []
+        focus = {
+            str(ctx[k]) for k in ("entity", "item", "place", "owner")
+            if ctx.get(k)
+        }
+        # Cadence that must not wake every room's schedule: place_round only
+        # the current place (+ world). combat_round stays scoped to focus when
+        # the caller passes place/entity; move/event/manual may listen globally.
+        broad = payload["kind"] in {
+            "move", "event", "manual", "status_tick", "world_round", "combat_round",
+        }
+        if payload["kind"] == "place_round":
+            # Always pin to the linger place; never tick every location.
+            here = str(ctx.get("place") or self.campaign.current_location or "")
+            ent_ids = sorted({here, "world"} - {""})
+        else:
+            ent_ids = sorted(self.campaign.entities.keys()) if broad or not focus else sorted(
+                focus | {"world"}
+            )
+        for ent_id in ent_ids:
+            owner = self.campaign.entities.get(ent_id)
+            if owner is None:
+                continue
+            if not broad and focus and ent_id not in focus and ent_id != "world":
+                continue
+            for clock in clocklib.entity_clocks(owner.data):
+                clock_id = str(clock.get("id") or "")
+                if not clock_id:
+                    continue
+                when = clocklib.clock_when(clock, types)
+                if not clocklib.match_trigger(when, payload):
+                    continue
+                if clocklib.gated_out(clock, payload):
+                    continue
+                clear = clock.get("clear_when") or clock.get("until")
+                if clear is not None and clocklib.match_trigger(clear, payload):
+                    runtime = clocklib.runtime_bucket(owner.data, clock_id)
+                    runtime["cleared"] = True
+                    continue
+                runtime = clocklib.runtime_bucket(owner.data, clock_id)
+                if runtime.get("cleared"):
+                    continue
+                # Edge latch for threshold kinds.
+                if payload["kind"] in ("stat_below", "stat_above", "stat_equals"):
+                    latch_key = f"latch:{payload['kind']}:{payload.get('stat')}"
+                    if runtime.get(latch_key) and not clock.get("rearm"):
+                        continue
+                    runtime[latch_key] = True
+                rows = self._advance_entity_clock(actor or owner, owner, clock, runtime, payload)
+                results.extend(rows)
+        return results
+
+    def _advance_entity_clock(self, actor: Entity, owner: Entity, clock: dict,
+                              runtime: dict, ctx: dict) -> list[dict]:
+        """Bump one clock and run due beats / fill ops."""
+        shape = str(clock.get("shape") or "schedule").strip().lower()
+        clock_id = str(clock.get("id") or "clock")
+        out: list[dict] = []
+        scene = self._scene(actor, create=True) if actor is not None else {}
+        if shape == "progress":
+            amount = int(ctx.get("amount") or 1)
+            progress = clocklib.advance_progress(clock, runtime, amount=amount)
+            for key, beat in progress.get("milestones") or []:
+                row = self._fire_clock_beat(actor, owner, clock, beat, scene, ctx)
+                if row:
+                    out.append(row)
+                clocklib.mark_fired(runtime, [key])
+            if progress.get("on_fill"):
+                row = self._fire_clock_beat(
+                    actor, owner, clock, progress["on_fill"], scene, ctx, fill=True
+                )
+                if row:
+                    out.append(row)
+                fill_beat = progress["on_fill"]
+                if row and row.get("chance_miss") and isinstance(fill_beat, dict) and fill_beat.get("chance_refund"):
+                    runtime["current"] = max(0, int(runtime.get("current") or 0) - amount)
+            return out
+        # Schedule — captain_delay still shifts dock cast_off for legacy feel.
+        delay = int(scene.get("captain_delay") or 0) if isinstance(scene, dict) else 0
+        due_raw = clocklib.advance_schedule(clock, runtime)
+        # Re-map due beats when delay pushes cast_off and later beats.
+        if delay:
+            token = int(runtime.get("token") or 0)
+            cast_at = 0
+            for beat in clock.get("beats") or []:
+                if isinstance(beat, dict) and str(beat.get("op") or beat.get("do") or "") == "cast_off":
+                    cast_at = int(beat.get("after") or beat.get("after_round") or 0)
+                    break
+            due_raw = []
+            fired = {str(x) for x in (runtime.get("fired") or [])}
+            for index, beat in enumerate(clock.get("beats") or []):
+                if not isinstance(beat, dict):
+                    continue
+                when = int(beat.get("after") or beat.get("after_round") or 0)
+                due = when + delay if delay and cast_at and when >= cast_at else when
+                key = f"{when}:{beat.get('op') or beat.get('do') or 'note'}"
+                if due == token and key not in fired:
+                    due_raw.append((key, dict(beat)))
+        keys = []
+        for key, beat in due_raw:
+            row = self._fire_clock_beat(actor, owner, clock, beat, scene, ctx)
+            if row:
+                out.append(row)
+            if not (row and row.get("chance_miss") and beat.get("chance_refund")):
+                keys.append(key)
+        clocklib.mark_fired(runtime, keys)
+        # Legacy scene mirror for place schedules.
+        if owner.kind == "location" and isinstance(scene, dict):
+            scene["clock_round"] = int(runtime.get("token") or 0)
+            scene["clock_fired"] = list(runtime.get("fired") or [])
+            actor.data["clock_round"] = int(runtime.get("token") or 0)
+        return out
+
+    def _fire_clock_beat(self, actor: Entity, owner: Entity, clock: dict, beat: dict,
+                         scene: dict, ctx: dict, *, fill: bool = False) -> dict | None:
+        """Chance-gate then run one beat op; append a clock result."""
+        if not isinstance(beat, dict) or not beat:
+            return None
+        chance = clocklib.resolve_chance(beat, self.roller)
+        stinger = str(beat.get("stinger") or beat.get("sfx") or "").strip() or None
+        if not chance.get("ok"):
+            miss = str(beat.get("miss_text") or "").strip()
+            row = {
+                "kind": "clock",
+                "clock": miss,
+                "line": miss,
+                "note": miss,
+                "owner": owner.id,
+                "clock_id": clock.get("id"),
+                "chance_miss": True,
+                "chance_roll": chance.get("roll"),
+                "chance_detail": chance.get("detail"),
+                "sfx": stinger,
+                "fill": fill,
+            }
+            if miss:
+                self.record_fact("character", miss, [actor.id] if actor else [])
+            self._results.append(row)
+            return row
+        op = str(beat.get("op") or beat.get("do") or "note").strip() or "note"
+        # Normalize for legacy runner.
+        legacy = dict(beat)
+        legacy["do"] = op
+        line = self._run_clock_beat(actor, scene if isinstance(scene, dict) else {}, legacy, owner=owner)
+        row = {
+            "kind": "clock",
+            "clock": line or str(beat.get("text") or ""),
+            "line": line or str(beat.get("text") or ""),
+            "note": line or str(beat.get("text") or ""),
+            "owner": owner.id,
+            "clock_id": clock.get("id"),
+            "op": op,
+            "chance_roll": chance.get("roll"),
+            "chance_detail": chance.get("detail"),
+            "sfx": stinger,
+            "fill": fill,
+            "event_id": f"clock:{owner.id}:{clock.get('id')}:{op}",
+        }
+        self._results.append(row)
+        return row
+
     def _tick_clock(self, ent: Entity) -> str:
-        """Fire the place's authored beat for this counted round, once.
+        """Fire place (and world) clocks for this counted linger round.
 
-        Clock rounds are counted per location in the actor's scene for that place:
-        leaving pauses the count; returning continues it and never re-fires a beat
-        already marked in ``clock_fired``. Preamble rolls that only open a pool do
-        not count. Later rounds on a quiet clock say nothing new.
-
-        Verbs: ``cast_off`` / ``close_in`` (dock), ``draw`` (pull ``draws`` here),
-        ``wake`` (threat from enemies already staged here), ``note`` (narrative
-        fact / line). An optional ``text`` overrides or supplies the spoken line.
+        Migrates legacy place ``clock`` lists through :mod:`dmcore.clocks`.
+        Captain delay still applies to schedule docks via runtime token mapping.
         """
         here = self.campaign.entities.get(self.campaign.current_location or "")
         if here is None:
             return ""
-        clock = here.data.get("clock") or []
-        if not clock:
-            return ""
-        scene = self._scene(ent, create=True)
-        fired = {str(i) for i in (scene.get("clock_fired") or [])}
-        # Per-location count: only rounds that asked to move this place's clock —
-        # not a look's preamble roll_round (which still bumps round_token).
-        token = int(scene.get("clock_round", 0) or 0) + 1
-        scene["clock_round"] = token
-        # Legacy mirror for older tests / callers that still read the entity field.
-        ent.data["clock_round"] = token
-        # One successful "wait" pushes cast-off and every later beat on this
-        # place by three counted rounds. The warning before cast-off stays put.
-        delay = int(scene.get("captain_delay") or 0)
-        cast_at = 0
-        for beat in clock:
-            if isinstance(beat, dict) and str(beat.get("do") or "") == "cast_off":
-                cast_at = int(beat.get("after_round") or 0)
-                break
+        # Ensure legacy lists are visible as entity clocks.
+        if here.data.get("clock") and not here.data.get("clocks"):
+            here.data["clocks"] = clocklib.legacy_place_clocks(here.data.get("clock"))
+        self._ensure_world_entity()
+        before = len(self._results)
+        self.emit_clock_event("place_round", actor=ent, place=here.id)
+        self.emit_clock_event("world_round", actor=ent, place=here.id)
         said = ""
-        for beat in clock:
-            if not isinstance(beat, dict):
-                continue
-            when = int(beat.get("after_round") or 0)
-            verb = str(beat.get("do") or "")
-            key = f"{when}:{verb}"
-            due = when + delay if delay and cast_at and when >= cast_at else when
-            if due != token or key in fired:
-                continue
-            fired.add(key)
-            line = self._run_clock_beat(ent, scene, beat)
-            if line:
-                said = line
-        scene["clock_fired"] = sorted(fired)
+        for row in self._results[before:]:
+            if row.get("kind") == "clock" and row.get("line"):
+                said = str(row.get("line") or "")
         return said
 
-    def _run_clock_beat(self, ent: Entity, scene: dict, beat: dict) -> str:
+    def _run_clock_beat(self, ent: Entity, scene: dict, beat: dict,
+                        owner: Entity | None = None) -> str:
         """Apply one authored clock verb; return the line the player should hear."""
-        verb = str(beat.get("do") or "")
+        verb = str(beat.get("do") or beat.get("op") or "")
         authored = str(beat.get("text") or "").strip()
+        target_owner = owner
         if verb == "cast_off" and self.captain_state(ent.id) == "here":
-            # He leaves. The fight does not start in the same breath: the player
-            # still has the pack, and one more round on the planks before the
-            # fog comes up after them.
             self._captain_leaves(scene, "left")
             said = authored or (
                 "The skiffman casts off without you. The fog closes over "
@@ -3162,13 +3367,93 @@ class Engine:
                 self.record_event("remain", {"actor": ent.id, "threat": bool(scene.get("threat")),
                                              "clock": True, "wake": True})
             return said
+        if verb == "climate":
+            climate = str(beat.get("climate") or "").strip().lower()
+            place = target_owner if target_owner is not None and target_owner.kind == "location" else None
+            if place is None:
+                place = self.campaign.entities.get(self.campaign.current_location or "")
+            if place is not None and climate:
+                place.data["environment"] = climate
+                said = authored or f"The air shifts — {climate}."
+                self.record_event("climate", {"place": place.id, "climate": climate, "clock": True})
+                return said
+            return authored
+        if verb == "status":
+            status = beat.get("status")
+            rounds = beat.get("rounds")
+            who = ent
+            if status:
+                self._add_enemy_status(who, status, rounds=rounds) if who.kind == "enemy" else None
+                if who.kind != "enemy":
+                    ailments = list(self._ailments(who))
+                    card = {"name": str(status), "does": ""}
+                    if rounds is not None:
+                        try:
+                            card["rounds"] = int(rounds)
+                        except (TypeError, ValueError):
+                            pass
+                    ailments.append(card)
+                    who.data["ailments"] = ailments
+            said = authored or (f"{status} takes hold." if status else "")
+            return said
+        if verb == "break_item":
+            item = target_owner if target_owner is not None and target_owner.kind == "item" else None
+            if item is None:
+                item_id = str(beat.get("item") or "").strip()
+                item = self.campaign.entities.get(item_id) if item_id else None
+            if item is not None:
+                item.data["broken"] = True
+                # Strip from hands if held.
+                for pc in self.campaign.entities.values():
+                    if pc.kind != "pc":
+                        continue
+                    hands = [h for h in self._hands(pc) if h != item.id]
+                    if len(hands) != len(self._hands(pc)):
+                        pc.data["hands"] = hands
+                said = authored or f"{item.name} breaks."
+                self.record_event("break_item", {"item": item.id, "clock": True})
+                return said
+            return authored
+        if verb == "unlock_ability":
+            item = target_owner if target_owner is not None and target_owner.kind == "item" else None
+            ability = beat.get("ability")
+            if item is not None and isinstance(ability, dict):
+                abs_list = list(item.data.get("abilities") or [])
+                abs_list.append(dict(ability))
+                item.data["abilities"] = abs_list
+                said = authored or f"{item.name} reveals a new play."
+                return said
+            if item is not None and ability:
+                name = str(ability).strip()
+                unlocked = list(item.data.get("unlocked_abilities") or [])
+                if name and name not in unlocked:
+                    unlocked.append(name)
+                    item.data["unlocked_abilities"] = unlocked
+                # Enable abilities marked locked matching the name.
+                for ab in item.data.get("abilities") or []:
+                    if isinstance(ab, dict) and str(ab.get("name") or "") == name:
+                        ab.pop("locked", None)
+                        ab["unlocked"] = True
+                said = authored or f"{item.name} unlocks {name}."
+                return said
+            return authored
+        if verb == "emit_event":
+            event = str(beat.get("event") or "").strip()
+            if event:
+                self.emit_clock_event("event", actor=ent, event=event)
+            return authored
+        if verb == "effect":
+            effect = beat.get("effect") if isinstance(beat.get("effect"), dict) else {}
+            if effect:
+                self._apply_effect(ent, ent.id, dict(effect))
+            return authored or str(effect.get("line") or "")
         if verb == "note":
             if not authored:
                 return ""
             self.record_fact("character", authored, [ent.id])
             self.record_event("remain", {"actor": ent.id, "clock": True, "note": True})
             return authored
-        return ""
+        return authored
 
     def _draw_threat(self, encounter: str | None = None) -> None:
         """Move a waiting encounter onto the spot the player stands.
@@ -4121,9 +4406,40 @@ class Engine:
         opened = match.get("id") in examined
         check = match.get("check") if isinstance(match.get("check"), dict) else None
         need_item = str(match.get("requires_item") or "").strip()
+        blocked_by = str(match.get("blocked_by") or "").strip()
         cost = {str(k): int(v) for k, v in (match.get("cost") or {}).items()} \
             if isinstance(match.get("cost"), dict) else {}
         name = match.get("name") or "it"
+        if not opened and blocked_by:
+            # Item still sitting on this feature blocks the open (e.g. lantern on barrel).
+            blocker = self.campaign.entities.get(blocked_by) or self._world_item(blocked_by)
+            still_here = False
+            if blocker is not None:
+                feat_id = str(match.get("id") or "")
+                still_here = (
+                    str(blocker.data.get("feature") or "") == feat_id
+                    and str(blocker.data.get("at") or blocker.data.get("location") or "")
+                    in ("", self.campaign.current_location, feat_id)
+                    and blocker.id not in self._hands(ent)
+                    and blocker.id not in [str(i) for i in (ent.data.get("inventory") or [])]
+                )
+                # Also block while the object is still on the ground at this place/feature.
+                if not still_here:
+                    for obj in self._here_objects():
+                        if obj.id == blocker.id and str(obj.data.get("feature") or "") in ("", feat_id):
+                            still_here = blocker.id not in self._hands(ent)
+                            break
+            if still_here:
+                block_name = blocker.name if blocker is not None else blocked_by
+                reason = f"you need to take the {block_name} first"
+                self.record_event("blocked", {
+                    "kind": "examine_blocked_by",
+                    "place": self.campaign.current_location,
+                    "feature": match.get("id"),
+                    "reason": reason,
+                    "actor": ent.id,
+                })
+                raise EngineError(reason)
         if not opened and need_item and not self.has_item(ent.id, need_item):
             tool = self.campaign.entities.get(need_item)
             tool_name = tool.name if tool is not None else need_item
@@ -5613,6 +5929,10 @@ class Engine:
                 raise EngineError(blocked)
         self.campaign.current_location = dest.id
         self.record_event("move", {"from": current, "to": dest.id})
+        if pc is not None:
+            self.emit_clock_event(
+                "move", actor=pc, **{"from": current, "to": dest.id},
+            )
         # Walking there is how you learn the name. An unknown way stays unknown
         # on the way out; the place you arrive in is no longer unknown.
         if pc is not None:

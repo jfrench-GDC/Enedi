@@ -327,10 +327,24 @@ class Scenario:
                 if not verb:
                     issues.append(f"location {loc.name!r} has a clock beat with no do")
                     continue
-                if verb not in self.CLOCK_VERBS:
+                known = set(self.CLOCK_VERBS)
+                try:
+                    from . import world as worlds
+                    from .systems import profile_for
+                    catalog = worlds.normalize_world(
+                        (profile_for(self.ruleset) or {}).get("world")
+                    )
+                    known |= set((catalog.get("clock_ops") or {}).keys())
+                except Exception:
+                    pass
+                if verb not in known:
                     issues.append(
                         f"location {loc.name!r} clock do {verb!r} is not supported "
-                        f"(known: {', '.join(sorted(self.CLOCK_VERBS))})"
+                        f"(known: {', '.join(sorted(known))})"
+                    )
+                if verb == "climate" and not str(beat.get("climate") or "").strip():
+                    issues.append(
+                        f"location {loc.name!r} clock climate needs a climate id"
                     )
                 when = beat.get("after_round")
                 try:
@@ -797,6 +811,9 @@ class Scenario:
                     body = str(enemy.get("body_shot") or "").strip().lower()
                     if body:
                         data["body_shot"] = body
+                clocks = enemy.get("clocks")
+                if isinstance(clocks, list) and clocks:
+                    data["clocks"] = [dict(row) for row in clocks if isinstance(row, dict)]
                 c.entities[eid] = Entity(
                     id=eid, kind="enemy", name=enemy.get("name", "enemy"),
                     data=data,

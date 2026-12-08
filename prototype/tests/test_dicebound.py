@@ -44,10 +44,16 @@ def dock(armed=False):
     return sc, eng, store
 
 
-def townsman_here(eng):
-    """Stage a test target without changing the authored encounter schedule."""
+def townsman_here(eng, hp=6):
+    """Stage a test target without changing the authored encounter schedule.
+
+    Default HP is raised above the authored dock pacing (3) so combat math
+    fixtures stay durable unless a test opts into the live value.
+    """
     foe = eng._resolve("enemy-Red Townsman")
     foe.data["location"] = eng.campaign.current_location
+    foe.data["hp"] = hp
+    foe.data["max_hp"] = max(int(foe.data.get("max_hp") or 0), hp)
     return foe
 
 
@@ -441,7 +447,8 @@ class TestCombatLoop(BaseTest):
         _, eng, _ = dock(armed=True)
         eng.equip("pc", "lantern")
         eng.roller = FakeRoller(faces=[1] * 40)
-        for _ in range(4):
+        # Dock schedule: cast_off@3, fog@4, close_in@5.
+        for _ in range(5):
             eng.roll_round("pc")
         pc = eng._resolve("pc")
         self.assertTrue(eng._scene(pc).get("threat"))
@@ -1054,11 +1061,18 @@ class TestDockFeatureGates(BaseTest):
         eng._resolve("pc").data["pool"] = {"Brawn": 2}
         with self.assertRaises(EngineError) as caught:
             eng.examine("pc", "barrel")
+        # Lantern still sits on the lid — clear it before the pry check matters.
+        self.assertIn("lantern", str(caught.exception).lower())
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["lantern"]
+        eng.take("pc", "lantern")
+        with self.assertRaises(EngineError) as caught:
+            eng.examine("pc", "barrel")
         self.assertIn("Iron Wedge", str(caught.exception))
 
     def test_barrel_opens_with_pry_and_brawn_two(self):
         _, eng, _ = dock()
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        eng.take("pc", "lantern")
         eng.take("pc", "crowbar")
         eng._resolve("pc").data["pool"] = {"Brawn": 1}
         eng.roller = FakeRoller(faces=[20])
@@ -1122,7 +1136,8 @@ class TestDockFeatureGates(BaseTest):
         self.assertEqual(pc.data.get("pool"), {"Insight": 1})
         # Opening the barrel is still the pry, and it does not write the clue.
         _, other, _ = dock()
-        other._scene(other._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        other._scene(other._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        other.take("pc", "lantern")
         other.take("pc", "crowbar")
         other._resolve("pc").data["pool"] = {"Brawn": 1}
         other.roller = FakeRoller(faces=[20])
@@ -1253,13 +1268,18 @@ class TestLingerClocks(BaseTest):
         go(eng, "the-causeway")
         eng.roll_round("pc")
         go(eng, "the-dock")
-        eng.roll_round("pc")  # dock round 4 → close_in, not another cast_off
+        eng.roll_round("pc")  # dock round 4 → climate fog
+        self.assertEqual(
+            eng.campaign.entities["the-dock"].data.get("environment"), "fog"
+        )
+        eng.roll_round("pc")  # dock round 5 → close_in, not another cast_off
         self.assertEqual(eng.captain_state("pc"), "left")
         dock_scene = eng._resolve("pc").data["scenes"]["the-dock"]
         self.assertIn("1:note", dock_scene.get("clock_fired") or [])
         self.assertIn("2:note", dock_scene.get("clock_fired") or [])
         self.assertIn("3:cast_off", dock_scene.get("clock_fired") or [])
-        self.assertIn("4:close_in", dock_scene.get("clock_fired") or [])
+        self.assertIn("4:climate", dock_scene.get("clock_fired") or [])
+        self.assertIn("5:close_in", dock_scene.get("clock_fired") or [])
 
     def test_insight_delays_cast_off_once(self):
         _, eng, _ = dock(armed=True)
@@ -1307,7 +1327,7 @@ class TestLingerClocks(BaseTest):
         dock_scene = pc.data["scenes"]["the-dock"]
         self.assertIn("2:note", dock_scene.get("clock_fired") or [])
         self.assertIn("3:cast_off", dock_scene.get("clock_fired") or [])
-        self.assertNotIn("4:close_in", dock_scene.get("clock_fired") or [])
+        self.assertNotIn("5:close_in", dock_scene.get("clock_fired") or [])
 
     def test_atmospheric_crypt_note_does_not_change_environment(self):
         """ClickUp atmospheric linger is narrative; darkness toll stays on env."""
@@ -1616,7 +1636,8 @@ class TestEnvironment(BaseTest):
         self.assertEqual(eng._actor_light_tier(eng._resolve("pc")), 0)
         eng.roller = FakeRoller(faces=[1, 1])
         eng.roll_round("pc")
-        self.assertEqual(eng._resolve("pc").data["sanity"], 9)  # fog toll again
+        # Dock still authored lit until the round-4 fog beat; no sanity toll yet.
+        self.assertEqual(eng._resolve("pc").data["sanity"], 10)
 
     def test_leaving_a_ground_lantern_behind_loses_its_light(self):
         _, eng, _ = dock()

@@ -190,6 +190,15 @@ pub struct Feature {
     pub fail_sound: Sound,
     pub partial_sound: Sound,
     pub open_sound: Sound,
+    /// Item that must be carried to attempt the check.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub requires_item: String,
+    /// Item that must be taken / cleared before the feature can open.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub blocked_by: String,
+    /// Encounter id to wake on a successful open.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wake_encounter: String,
 }
 
 /// Draft cue that turns one ambience bed on or off.
@@ -218,7 +227,25 @@ pub struct ClockBeat {
     pub verb: String,
     pub encounter: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub climate: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stinger: String,
+    /// Probability 0–1 or percent >1, or empty for always.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chance: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub miss_text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rounds: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub event: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ability: String,
 }
+
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Door {
@@ -266,6 +293,9 @@ pub struct Place {
     pub music_gain: String,
     pub surface: String,
     pub clock: Vec<ClockBeat>,
+    /// New-shaped entity clocks (schedule/progress). Empty when using legacy `clock`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clocks: Vec<serde_json::Value>,
     pub climate: String,
     /// `modifies` from the scenario, kept as JSON text.
     pub environment: String,
@@ -303,6 +333,8 @@ pub struct Person {
     pub lines: Vec<(String, String)>,
     /// A sound for each line key. Empty file means silence.
     pub sounds: Vec<(String, Sound)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clocks: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -326,6 +358,8 @@ pub struct Item {
     pub abilities: String,
     pub read_sound: Sound,
     pub take_sound: Sound,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clocks: Vec<serde_json::Value>,
 }
 
 impl Item {
@@ -1261,6 +1295,9 @@ pub struct Book {
     /// Reusable Items / NPCs / Enemies / Puzzles / Tokens for this ruleset.
     #[serde(default)]
     pub kit: RulesKit,
+    /// World catalog: climates, surfaces, trigger kinds, clock types, ops.
+    #[serde(default)]
+    pub world: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -2373,6 +2410,8 @@ pub struct Studio {
     pub screens: bool,
     pub designer: ScreenDesigner,
     pub engine: bool,
+    /// The open book is showing the World catalog (climates, clocks, triggers).
+    pub world: bool,
     /// The open book is showing the Kit (reusable content templates).
     pub kit: bool,
     /// Active Kit subsection: items, npcs, enemies, puzzles, tokens.
@@ -2694,6 +2733,7 @@ impl Studio {
             screens: false,
             designer: ScreenDesigner::default(),
             engine: false,
+            world: false,
             kit: false,
             kit_kind: "items".into(),
             kit_filter: TextEdit::new(""),
@@ -5358,6 +5398,7 @@ impl Studio {
         self.shop_pick = None;
         self.screens = false;
         self.engine = false;
+        self.world = false;
         self.kit = false;
         self.selection = Selection::None;
         self.load_fields();
@@ -5369,6 +5410,7 @@ impl Studio {
         self.book = None;
         self.screens = false;
         self.engine = false;
+        self.world = false;
         self.kit = false;
         self.selection = Selection::None;
         self.pick_shop(&format!("ruleset:{id}"));
@@ -5431,6 +5473,7 @@ impl Studio {
         self.enter_surface(Surface::Rules);
         self.screens = true;
         self.engine = false;
+        self.world = false;
         self.kit = false;
         self.designer.hover = None;
         self.designer.dragging = None;
@@ -5456,6 +5499,7 @@ impl Studio {
         self.enter_surface(Surface::Rules);
         self.screens = false;
         self.engine = true;
+        self.world = false;
         self.kit = false;
         self.selection = Selection::None;
         self.load_fields();
@@ -5468,6 +5512,375 @@ impl Studio {
             .filter(|spec| spec.supported(&self.kernel_catalog))
         else { return };
         self.engine_drafts.insert(book.id.clone(), EngineDraft::new(spec, true));
+    }
+
+    pub fn show_world(&mut self) {
+        self.enter_surface(Surface::Rules);
+        self.screens = false;
+        self.engine = false;
+        self.world = true;
+        self.kit = false;
+        self.selection = Selection::None;
+        self.seed_world_drafts();
+        self.load_fields();
+    }
+
+    /// Pretty-JSON drafts for each top-level world catalog table.
+    pub fn seed_world_drafts(&mut self) {
+        let Some(book) = self.open_book_doc().cloned() else { return };
+        let world = if book.world.is_null() || book.world.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            serde_json::json!({})
+        } else {
+            book.world.clone()
+        };
+        for key in [
+            "climates",
+            "surfaces",
+            "unlock_triggers",
+            "npc_line_keys",
+            "trigger_kinds",
+            "clock_types",
+            "clock_ops",
+        ] {
+            let value = world.get(key).cloned().unwrap_or(serde_json::Value::Null);
+            let text = match value {
+                serde_json::Value::Null => match key {
+                    "surfaces" | "unlock_triggers" | "npc_line_keys" => "[]".into(),
+                    _ => "{}".into(),
+                },
+                other => serde_json::to_string_pretty(&other).unwrap_or_else(|_| other.to_string()),
+            };
+            self.drafts
+                .entry(format!("@world.{key}"))
+                .or_insert_with(|| TextEdit::new(""))
+                .text = text;
+        }
+    }
+
+    pub fn commit_world_drafts(&mut self) -> Result<(), String> {
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return Ok(());
+        };
+        if book.built_in {
+            return Err("Catalog ruleset — make a copy to edit.".into());
+        }
+        let mut world = serde_json::Map::new();
+        for key in [
+            "climates",
+            "surfaces",
+            "unlock_triggers",
+            "npc_line_keys",
+            "trigger_kinds",
+            "clock_types",
+            "clock_ops",
+        ] {
+            let draft = self
+                .drafts
+                .get(&format!("@world.{key}"))
+                .map(|d| d.text.clone())
+                .unwrap_or_default();
+            let trimmed = draft.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let value: serde_json::Value = serde_json::from_str(trimmed)
+                .map_err(|_| format!("World.{key} needs valid JSON."))?;
+            world.insert(key.into(), value);
+        }
+        book.world = serde_json::Value::Object(world);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// World catalog for the open ruleset, or the scenario's bound ruleset.
+    pub fn bound_world(&self) -> serde_json::Value {
+        if let Some(book) = self.open_book_doc() {
+            if book.world.is_object() {
+                return book.world.clone();
+            }
+        }
+        let ruleset = self
+            .open_scenario()
+            .map(|scene| scene.ruleset.as_str())
+            .unwrap_or("");
+        self.books
+            .iter()
+            .find(|book| book.id == ruleset)
+            .map(|book| book.world.clone())
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    pub fn world_climate_choices(&self) -> Vec<(String, String)> {
+        let mut rows = vec![("".into(), "None".into())];
+        let world = self.bound_world();
+        let climates = world.get("climates").and_then(|v| v.as_object());
+        if let Some(map) = climates {
+            for (id, row) in map {
+                let label = row
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(id.as_str());
+                rows.push((id.clone(), label.to_string()));
+            }
+        } else {
+            for (id, label) in [
+                ("lit", "Lit"),
+                ("dim", "Dim"),
+                ("fog", "Fog"),
+                ("darkness", "Darkness"),
+            ] {
+                rows.push((id.into(), label.into()));
+            }
+        }
+        rows
+    }
+
+    pub fn world_surface_choices(&self) -> Vec<(String, String)> {
+        let mut rows = vec![("".into(), "None".into())];
+        let world = self.bound_world();
+        let surfaces = world
+            .get("surfaces")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_else(|| {
+                ["wood", "stone", "gravel", "leaves", "mud"]
+                    .into_iter()
+                    .map(|s| serde_json::Value::String(s.into()))
+                    .collect()
+            });
+        for value in surfaces {
+            if let Some(id) = value.as_str() {
+                let label = {
+                    let mut chars = id.chars();
+                    match chars.next() {
+                        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+                        None => id.to_string(),
+                    }
+                };
+                rows.push((id.to_string(), label));
+            }
+        }
+        rows
+    }
+
+    pub fn world_clock_ops(&self) -> Vec<(String, String)> {
+        let mut rows = Vec::new();
+        let world = self.bound_world();
+        if let Some(map) = world.get("clock_ops").and_then(|v| v.as_object()) {
+            for (id, row) in map {
+                let label = row
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(id.as_str());
+                rows.push((id.clone(), label.to_string()));
+            }
+        }
+        if rows.is_empty() {
+            for (id, label) in [
+                ("note", "Note"),
+                ("cast_off", "Cast off"),
+                ("close_in", "Close in"),
+                ("draw", "Draw"),
+                ("climate", "Set climate"),
+                ("break_item", "Break item"),
+                ("unlock_ability", "Unlock ability"),
+                ("status", "Apply status"),
+                ("emit_event", "Emit event"),
+                ("effect", "Run effects"),
+            ] {
+                rows.push((id.into(), label.into()));
+            }
+        }
+        rows
+    }
+
+    pub fn world_trigger_kinds(&self) -> Vec<(String, String)> {
+        let mut rows = Vec::new();
+        let world = self.bound_world();
+        if let Some(map) = world.get("trigger_kinds").and_then(|v| v.as_object()) {
+            for (id, row) in map {
+                let label = row
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(id.as_str());
+                rows.push((id.clone(), label.to_string()));
+            }
+        }
+        if rows.is_empty() {
+            for (id, label) in [
+                ("place_round", "Place round"),
+                ("combat_round", "Combat round"),
+                ("item_use", "Item used"),
+                ("move", "Moved"),
+                ("status_tick", "Status tick"),
+                ("stat_below", "Stat below"),
+                ("event", "Named event"),
+                ("manual", "Manual"),
+            ] {
+                rows.push((id.into(), label.into()));
+            }
+        }
+        rows
+    }
+
+    pub fn world_clock_op_params(&self, op: &str) -> Vec<String> {
+        let world = self.bound_world();
+        world
+            .get("clock_ops")
+            .and_then(|v| v.get(op))
+            .and_then(|v| v.get("params"))
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn world_trigger_params(&self, kind: &str) -> Vec<String> {
+        let world = self.bound_world();
+        world
+            .get("trigger_kinds")
+            .and_then(|v| v.get(kind))
+            .and_then(|v| v.get("params"))
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn world_clock_types_for(&self, attach: &str) -> Vec<(String, String)> {
+        let mut rows = Vec::new();
+        let world = self.bound_world();
+        if let Some(map) = world.get("clock_types").and_then(|v| v.as_object()) {
+            for (id, row) in map {
+                let ok = row
+                    .get("attach")
+                    .and_then(|v| v.as_array())
+                    .map(|list| {
+                        list.iter()
+                            .any(|v| v.as_str() == Some(attach) || v.as_str() == Some("world"))
+                    })
+                    .unwrap_or(true);
+                if !ok {
+                    continue;
+                }
+                let label = row
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(id.as_str());
+                rows.push((id.clone(), label.to_string()));
+            }
+        }
+        if rows.is_empty() {
+            rows.push((attach.into(), attach.to_string()));
+        }
+        rows
+    }
+
+    pub fn encounter_choices(&self) -> Vec<(String, String)> {
+        let mut rows = vec![("".into(), "None".into())];
+        if let Some(scene) = self.open_scenario() {
+            for threat in &scene.threats {
+                let label = if threat.name.trim().is_empty() {
+                    threat.id.clone()
+                } else {
+                    format!("{} · {}", threat.name, threat.id)
+                };
+                rows.push((threat.id.clone(), label));
+            }
+        }
+        rows
+    }
+
+    pub fn place_id_choices(&self) -> Vec<(String, String)> {
+        let mut rows = vec![("".into(), "Any".into())];
+        if let Some(scene) = self.open_scenario() {
+            for place in &scene.places {
+                let label = if place.name.trim().is_empty() {
+                    place.id.clone()
+                } else {
+                    format!("{} · {}", place.name, place.id)
+                };
+                rows.push((place.id.clone(), label));
+            }
+        }
+        rows
+    }
+
+    pub fn status_choices(&self) -> Vec<(String, String)> {
+        vec![
+            ("".into(), "None".into()),
+            ("Bleeding".into(), "Bleeding".into()),
+            ("Confused".into(), "Confused".into()),
+            ("Frenzied".into(), "Frenzied".into()),
+            ("Knocked Down".into(), "Knocked Down".into()),
+            ("Exposed".into(), "Exposed".into()),
+            ("Hunted".into(), "Hunted".into()),
+        ]
+    }
+
+    pub fn chance_choices() -> Vec<(String, String)> {
+        vec![
+            ("".into(), "Always".into()),
+            ("0.25".into(), "25%".into()),
+            ("0.5".into(), "50% · coin flip".into()),
+            ("0.75".into(), "75%".into()),
+            ("0.1".into(), "10% · rare".into()),
+        ]
+    }
+
+    pub fn shape_choices() -> Vec<(String, String)> {
+        vec![
+            ("schedule".into(), "Schedule (after N ticks)".into()),
+            ("progress".into(), "Progress (fill meter)".into()),
+        ]
+    }
+
+    pub fn visibility_choices() -> Vec<(String, String)> {
+        vec![
+            ("gm".into(), "GM only".into()),
+            ("player".into(), "Player".into()),
+            ("hidden".into(), "Hidden".into()),
+        ]
+    }
+
+    pub fn stat_choices() -> Vec<(String, String)> {
+        vec![
+            ("hp".into(), "HP".into()),
+            ("max_hp".into(), "Max HP".into()),
+            ("sanity".into(), "Sanity".into()),
+            ("stress".into(), "Stress".into()),
+        ]
+    }
+
+    pub fn who_choices() -> Vec<(String, String)> {
+        vec![
+            ("self".into(), "Self".into()),
+            ("owner".into(), "Owner".into()),
+            ("actor".into(), "Actor".into()),
+            ("target".into(), "Target".into()),
+        ]
+    }
+
+    pub fn role_choices() -> Vec<(String, String)> {
+        vec![
+            ("".into(), "Any".into()),
+            ("taken".into(), "Hits taken".into()),
+            ("dealt".into(), "Hits dealt".into()),
+        ]
+    }
+
+    pub fn compare_choices() -> Vec<(String, String)> {
+        vec![
+            ("gte".into(), "At least (≥)".into()),
+            ("gt".into(), "More than (>)".into()),
+            ("eq".into(), "Exactly (=)".into()),
+        ]
     }
 
     fn engine_template_named(&self, name: &str) -> Option<EngineSpec> {
@@ -6049,6 +6462,7 @@ impl Studio {
         self.enter_surface(Surface::Rules);
         self.screens = false;
         self.engine = false;
+        self.world = false;
         self.kit = true;
         if self.kit_kind.is_empty() {
             self.kit_kind = "items".into();
@@ -6071,6 +6485,7 @@ impl Studio {
         self.kit = true;
         self.screens = false;
         self.engine = false;
+        self.world = false;
         self.kit_kind = kind.into();
         self.card_slot = None;
         self.ensure_kit_face(kind);
@@ -7024,6 +7439,7 @@ impl Studio {
         self.editor_menu.clear();
         self.screens = false;
         self.engine = false;
+        self.world = false;
         self.kit = false;
         self.chapter = id.to_string();
         let entry = self
@@ -7494,14 +7910,24 @@ impl Studio {
                     return;
                 }
             }
-            let Some(book) = self.open_book_doc() else {
+            if self.open_book_doc().is_none() {
                 self.status = "Choose a ruleset to save.".into();
                 return;
-            };
+            }
             if cfg!(test) {
                 self.status = "Not written. Use an isolated rules profile to test saving.".into();
                 return;
             }
+            if self.world {
+                if let Err(error) = self.commit_world_drafts() {
+                    self.status = error;
+                    return;
+                }
+            }
+            let Some(book) = self.open_book_doc() else {
+                self.status = "Choose a ruleset to save.".into();
+                return;
+            };
             let book = match self.rules_with_drafts(book) {
                 Ok(book) => book,
                 Err(error) => { self.status = error; return; }
@@ -7664,6 +8090,7 @@ impl Studio {
             kernels: None,
             runtime_status: "book_only".into(),
             kit: RulesKit::default(),
+            world: serde_json::json!({}),
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
@@ -8023,6 +8450,199 @@ impl Studio {
         if self.kit {
             self.seed_kit_kind_spec_drafts();
         }
+        if matches!(self.selection, Selection::Threat(_)) {
+            self.seed_all_enemy_clock_drafts();
+        }
+    }
+
+    fn seed_all_enemy_clock_drafts(&mut self) {
+        let raw = self
+            .drafts
+            .get("enemies")
+            .map(|d| d.text.clone())
+            .unwrap_or_else(|| "[]".into());
+        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        let Some(rows) = doc.as_array() else {
+            return;
+        };
+        for (ei, enemy) in rows.iter().enumerate() {
+            let Some(clocks) = enemy.get("clocks").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for (ci, clock) in clocks.iter().enumerate() {
+                self.seed_enemy_clock_draft(ei, ci, clock);
+            }
+        }
+    }
+
+    pub fn seed_enemy_clock_draft(
+        &mut self,
+        enemy_index: usize,
+        clock_index: usize,
+        clock: &serde_json::Value,
+    ) {
+        let prefix = format!("@enemy.{enemy_index}.clock.{clock_index}");
+        let when = clock.get("when").cloned().unwrap_or(serde_json::json!({}));
+        self.set_draft(
+            &format!("{prefix}.when_kind"),
+            when.get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("stat_below"),
+        );
+        for key in [
+            "stat", "value", "who", "status", "from", "to", "role", "n", "compare", "event",
+            "ability",
+        ] {
+            if let Some(v) = when.get(key) {
+                let text = match v {
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(t) => t.clone(),
+                    _ => String::new(),
+                };
+                self.set_draft(&format!("{prefix}.when_{key}"), &text);
+            }
+        }
+        self.set_draft(
+            &format!("{prefix}.shape"),
+            clock
+                .get("shape")
+                .and_then(|v| v.as_str())
+                .unwrap_or("schedule"),
+        );
+        let beat = clock
+            .get("on_fill")
+            .cloned()
+            .or_else(|| {
+                clock
+                    .get("beats")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first().cloned())
+            })
+            .unwrap_or(serde_json::json!({}));
+        self.set_draft(
+            &format!("{prefix}.op"),
+            beat.get("op")
+                .or_else(|| beat.get("do"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("climate"),
+        );
+        for key in [
+            "climate", "encounter", "status", "event", "ability", "text", "stinger", "rounds",
+        ] {
+            let text = match beat.get(key) {
+                Some(serde_json::Value::Number(n)) => n.to_string(),
+                Some(serde_json::Value::String(t)) => t.clone(),
+                _ => String::new(),
+            };
+            self.set_draft(&format!("{prefix}.{key}"), &text);
+        }
+    }
+
+    /// Fold `@enemy.*.clock.*` inspector drafts into the enemies JSON draft before save.
+    fn apply_enemy_clock_drafts_to_enemies(&mut self) {
+        let raw = self
+            .drafts
+            .get("enemies")
+            .map(|d| d.text.clone())
+            .unwrap_or_else(|| "[]".into());
+        let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        let enemy_count = doc.as_array().map(|rows| rows.len()).unwrap_or(0);
+        let mut jobs: Vec<(usize, usize, String, Vec<String>)> = Vec::new();
+        for ei in 0..enemy_count {
+            let clocks_len = doc
+                .get(ei)
+                .and_then(|enemy| enemy.get("clocks"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            for ci in 0..clocks_len {
+                let prefix = format!("@enemy.{ei}.clock.{ci}");
+                let when_kind = self
+                    .drafts
+                    .get(&format!("{prefix}.when_kind"))
+                    .map(|d| d.text.clone())
+                    .unwrap_or_default();
+                if when_kind.is_empty() {
+                    continue;
+                }
+                let params = self.world_trigger_params(&when_kind);
+                jobs.push((ei, ci, when_kind, params));
+            }
+        }
+        for (ei, ci, when_kind, params) in jobs {
+            let prefix = format!("@enemy.{ei}.clock.{ci}");
+            let mut values = std::collections::HashMap::<String, String>::new();
+            for key in [
+                "shape", "op", "climate", "encounter", "status", "event", "ability", "text",
+                "stinger", "rounds",
+            ] {
+                if let Some(edit) = self.drafts.get(&format!("{prefix}.{key}")) {
+                    values.insert(key.into(), edit.text.clone());
+                }
+            }
+            for param in &params {
+                if let Some(edit) = self.drafts.get(&format!("{prefix}.when_{param}")) {
+                    values.insert(format!("when_{param}"), edit.text.clone());
+                }
+            }
+            let Some(clock) = doc
+                .pointer_mut(&format!("/{ei}/clocks/{ci}"))
+                .and_then(|v| v.as_object_mut())
+            else {
+                continue;
+            };
+            let mut when = serde_json::Map::new();
+            when.insert("kind".into(), serde_json::Value::String(when_kind));
+            for param in params {
+                let value = values.get(&format!("when_{param}")).cloned().unwrap_or_default();
+                if value.is_empty() {
+                    continue;
+                }
+                if matches!(param.as_str(), "value" | "n") {
+                    if let Ok(n) = value.parse::<i64>() {
+                        when.insert(param, serde_json::json!(n));
+                        continue;
+                    }
+                }
+                when.insert(param, serde_json::Value::String(value));
+            }
+            clock.insert("when".into(), serde_json::Value::Object(when));
+            let shape = values.get("shape").cloned().unwrap_or_default();
+            if !shape.is_empty() {
+                clock.insert("shape".into(), serde_json::Value::String(shape.clone()));
+            }
+            let op = values.get("op").cloned().unwrap_or_default();
+            let mut beat = serde_json::Map::new();
+            beat.insert("after".into(), serde_json::json!(1));
+            if !op.is_empty() {
+                beat.insert("op".into(), serde_json::Value::String(op));
+            }
+            for key in ["climate", "encounter", "status", "event", "ability", "text", "stinger"] {
+                if let Some(value) = values.get(key).filter(|v| !v.is_empty()) {
+                    beat.insert(key.into(), serde_json::Value::String(value.clone()));
+                }
+            }
+            if let Some(rounds) = values.get("rounds") {
+                if let Ok(n) = rounds.parse::<i64>() {
+                    beat.insert("rounds".into(), serde_json::json!(n));
+                }
+            }
+            if shape == "progress" {
+                clock.insert("on_fill".into(), serde_json::Value::Object(beat));
+                clock.remove("beats");
+            } else {
+                clock.insert(
+                    "beats".into(),
+                    serde_json::json!([serde_json::Value::Object(beat)]),
+                );
+                clock.remove("on_fill");
+            }
+        }
+        self.set_draft("enemies", &doc.to_string());
     }
 
     fn seed_kit_kind_spec_drafts(&mut self) {
@@ -8923,6 +9543,46 @@ impl Studio {
         self.load_fields();
     }
 
+    pub fn add_item_clock(&mut self) {
+        self.commit_selection();
+        let Selection::Item(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(item) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.items.iter_mut().find(|item| item.id == id))
+        {
+            let n = item.clocks.len() + 1;
+            item.clocks.push(serde_json::json!({
+                "id": format!("clock-{n}"),
+                "type": "item",
+                "shape": "progress",
+                "label": "Edge",
+                "when": { "kind": "item_use" },
+                "maximum": 6,
+                "current": 0,
+                "on_fill": { "op": "break_item", "text": "" },
+            }));
+        }
+        self.load_fields();
+    }
+
+    pub fn remove_item_clock(&mut self, index: usize) {
+        self.commit_selection();
+        let Selection::Item(id) = self.selection.clone() else {
+            return;
+        };
+        if let Some(item) = self
+            .open_scenario_mut()
+            .and_then(|scene| scene.items.iter_mut().find(|item| item.id == id))
+        {
+            if index < item.clocks.len() {
+                item.clocks.remove(index);
+            }
+        }
+        self.load_fields();
+    }
+
     /// Add an on/off cue to the primary ambience bed (`"ambience"`) or one layer (`"layer.{index}"`).
     pub fn add_bed_trigger(&mut self, bed: &str) {
         self.commit_selection();
@@ -9501,6 +10161,14 @@ impl Studio {
                         beat.verb = get(&format!("clock.{index}.verb"));
                         beat.encounter = get(&format!("clock.{index}.encounter"));
                         beat.text = get(&format!("clock.{index}.text"));
+                        beat.climate = get(&format!("clock.{index}.climate"));
+                        beat.stinger = get(&format!("clock.{index}.stinger"));
+                        beat.chance = get(&format!("clock.{index}.chance"));
+                        beat.miss_text = get(&format!("clock.{index}.miss_text"));
+                        beat.status = get(&format!("clock.{index}.status"));
+                        beat.rounds = get(&format!("clock.{index}.rounds"));
+                        beat.event = get(&format!("clock.{index}.event"));
+                        beat.ability = get(&format!("clock.{index}.ability"));
                     }
                     // Unlocked exits stay as plain map edges; only locked doors keep metadata.
                     place.doors.retain(|door| place.exits.contains(&door.to));
@@ -9572,6 +10240,9 @@ impl Studio {
                     feature.fail_sound = sound_from(&get, "fail");
                     feature.partial_sound = sound_from(&get, "partial");
                     feature.open_sound = sound_from(&get, "open");
+                    feature.requires_item = get("requires_item");
+                    feature.blocked_by = get("blocked_by");
+                    feature.wake_encounter = get("wake_encounter");
                 }
             }
             Selection::Person(id) => {
@@ -9617,6 +10288,36 @@ impl Studio {
                 }
             }
             Selection::Item(id) => {
+                let clock_count = self
+                    .open_scenario()
+                    .and_then(|scene| scene.items.iter().find(|item| item.id == id))
+                    .map(|item| item.clocks.len())
+                    .unwrap_or(0);
+                let mut when_docs: Vec<Option<serde_json::Value>> = Vec::with_capacity(clock_count);
+                for index in 0..clock_count {
+                    let when_kind = get(&format!("eclock.{index}.when_kind"));
+                    if when_kind.is_empty() {
+                        when_docs.push(None);
+                        continue;
+                    }
+                    let params = self.world_trigger_params(&when_kind);
+                    let mut when = serde_json::Map::new();
+                    when.insert("kind".into(), serde_json::Value::String(when_kind));
+                    for param in params {
+                        let value = get(&format!("eclock.{index}.when_{param}"));
+                        if value.is_empty() {
+                            continue;
+                        }
+                        if matches!(param.as_str(), "value" | "n") {
+                            if let Ok(n) = value.parse::<i64>() {
+                                when.insert(param, serde_json::json!(n));
+                                continue;
+                            }
+                        }
+                        when.insert(param, serde_json::Value::String(value));
+                    }
+                    when_docs.push(Some(serde_json::Value::Object(when)));
+                }
                 if let Some(item) = self
                     .open_scenario_mut()
                     .and_then(|scene| scene.items.iter_mut().find(|item| item.id == id))
@@ -9638,6 +10339,95 @@ impl Studio {
                     item.abilities = get("abilities");
                     item.read_sound = sound_from(&get, "read");
                     item.take_sound = sound_from(&get, "take");
+                    let count = item.clocks.len();
+                    for index in 0..count {
+                        let Some(clock) = item.clocks.get_mut(index) else { continue };
+                        let obj = clock.as_object_mut();
+                        let Some(obj) = obj else { continue };
+                        let id = get(&format!("eclock.{index}.id"));
+                        if !id.is_empty() {
+                            obj.insert("id".into(), serde_json::Value::String(id));
+                        }
+                        let ctype = get(&format!("eclock.{index}.type"));
+                        if !ctype.is_empty() {
+                            obj.insert("type".into(), serde_json::Value::String(ctype));
+                        }
+                        let shape = get(&format!("eclock.{index}.shape"));
+                        if !shape.is_empty() {
+                            obj.insert("shape".into(), serde_json::Value::String(shape));
+                        }
+                        let visibility = get(&format!("eclock.{index}.visibility"));
+                        if visibility.is_empty() {
+                            obj.remove("visibility");
+                        } else {
+                            obj.insert("visibility".into(), serde_json::Value::String(visibility));
+                        }
+                        obj.insert(
+                            "label".into(),
+                            serde_json::Value::String(get(&format!("eclock.{index}.label"))),
+                        );
+                        if let Some(Some(when)) = when_docs.get(index) {
+                            obj.insert("when".into(), when.clone());
+                        }
+                        let maximum = get(&format!("eclock.{index}.maximum"));
+                        if !maximum.is_empty() {
+                            if let Ok(n) = maximum.parse::<i64>() {
+                                obj.insert("maximum".into(), serde_json::json!(n));
+                            } else {
+                                obj.insert("maximum".into(), serde_json::Value::String(maximum));
+                            }
+                        }
+                        let mut on_fill = obj
+                            .get("on_fill")
+                            .and_then(|v| v.as_object())
+                            .cloned()
+                            .unwrap_or_default();
+                        let op = get(&format!("eclock.{index}.on_fill_op"));
+                        if !op.is_empty() {
+                            on_fill.insert("op".into(), serde_json::Value::String(op));
+                        }
+                        on_fill.insert(
+                            "text".into(),
+                            serde_json::Value::String(get(&format!("eclock.{index}.on_fill_text"))),
+                        );
+                        let stinger = get(&format!("eclock.{index}.on_fill_stinger"));
+                        if stinger.is_empty() {
+                            on_fill.remove("stinger");
+                        } else {
+                            on_fill.insert("stinger".into(), serde_json::Value::String(stinger));
+                        }
+                        for key in ["climate", "encounter", "status", "event", "ability"] {
+                            let value = get(&format!("eclock.{index}.on_fill_{key}"));
+                            if value.is_empty() {
+                                on_fill.remove(key);
+                            } else {
+                                on_fill.insert(key.into(), serde_json::Value::String(value));
+                            }
+                        }
+                        let rounds = get(&format!("eclock.{index}.on_fill_rounds"));
+                        if rounds.is_empty() {
+                            on_fill.remove("rounds");
+                        } else if let Ok(n) = rounds.parse::<i64>() {
+                            on_fill.insert("rounds".into(), serde_json::json!(n));
+                        } else {
+                            on_fill.insert("rounds".into(), serde_json::Value::String(rounds));
+                        }
+                        let chance = get(&format!("eclock.{index}.chance"));
+                        if chance.is_empty() {
+                            on_fill.remove("chance");
+                        } else if let Ok(n) = chance.parse::<f64>() {
+                            on_fill.insert("chance".into(), serde_json::json!(n));
+                        } else {
+                            on_fill.insert("chance".into(), serde_json::Value::String(chance));
+                        }
+                        let miss = get(&format!("eclock.{index}.miss_text"));
+                        if miss.is_empty() {
+                            on_fill.remove("miss_text");
+                        } else {
+                            on_fill.insert("miss_text".into(), serde_json::Value::String(miss));
+                        }
+                        obj.insert("on_fill".into(), serde_json::Value::Object(on_fill));
+                    }
                 }
                 self.note_json("Effect", &get("effect"));
                 self.note_json("Abilities", &get("abilities"));
@@ -9663,6 +10453,12 @@ impl Studio {
                 }
             }
             Selection::Threat(id) => {
+                self.apply_enemy_clock_drafts_to_enemies();
+                let enemies = self
+                    .drafts
+                    .get("enemies")
+                    .map(|d| d.text.clone())
+                    .unwrap_or_default();
                 if let Some(threat) = self
                     .open_scenario_mut()
                     .and_then(|scene| scene.threats.iter_mut().find(|threat| threat.id == id))
@@ -9671,10 +10467,10 @@ impl Studio {
                     threat.place = get("place");
                     threat.trigger = get("trigger");
                     threat.note = get("note");
-                    threat.enemies = get("enemies");
+                    threat.enemies = enemies.clone();
                     threat.reward = get("reward");
                 }
-                self.note_json("Enemies", &get("enemies"));
+                self.note_json("Enemies", &enemies);
                 self.note_json("Reward", &get("reward"));
             }
             Selection::Sheet(id) => {
@@ -10269,6 +11065,14 @@ fn place_pairs(pairs: &mut Vec<(String, String)>, place: &Place) {
         pairs.push((format!("clock.{index}.verb"), beat.verb.clone()));
         pairs.push((format!("clock.{index}.encounter"), beat.encounter.clone()));
         pairs.push((format!("clock.{index}.text"), beat.text.clone()));
+        pairs.push((format!("clock.{index}.climate"), beat.climate.clone()));
+        pairs.push((format!("clock.{index}.stinger"), beat.stinger.clone()));
+        pairs.push((format!("clock.{index}.chance"), beat.chance.clone()));
+        pairs.push((format!("clock.{index}.miss_text"), beat.miss_text.clone()));
+        pairs.push((format!("clock.{index}.status"), beat.status.clone()));
+        pairs.push((format!("clock.{index}.rounds"), beat.rounds.clone()));
+        pairs.push((format!("clock.{index}.event"), beat.event.clone()));
+        pairs.push((format!("clock.{index}.ability"), beat.ability.clone()));
     }
     for exit in &place.exits {
         let door = place.doors.iter().find(|door| door.to == *exit);
@@ -10320,6 +11124,9 @@ fn feature_pairs(pairs: &mut Vec<(String, String)>, feature: &Feature) {
     pairs.push(("prose.fail".into(), feature.prose.fail.clone()));
     pairs.push(("prose.partial".into(), feature.prose.partial.clone()));
     pairs.push(("prose.open".into(), feature.prose.open.clone()));
+    pairs.push(("requires_item".into(), feature.requires_item.clone()));
+    pairs.push(("blocked_by".into(), feature.blocked_by.clone()));
+    pairs.push(("wake_encounter".into(), feature.wake_encounter.clone()));
     sound_pairs(pairs, "fail", &feature.fail_sound);
     sound_pairs(pairs, "partial", &feature.partial_sound);
     sound_pairs(pairs, "open", &feature.open_sound);
@@ -10378,6 +11185,138 @@ fn item_pairs(pairs: &mut Vec<(String, String)>, item: &Item) {
     pairs.push(("abilities".into(), item.abilities.clone()));
     sound_pairs(pairs, "read", &item.read_sound);
     sound_pairs(pairs, "take", &item.take_sound);
+    for (index, clock) in item.clocks.iter().enumerate() {
+        pairs.push((
+            format!("eclock.{index}.id"),
+            clock
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.type"),
+            clock
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("item")
+                .to_string(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.shape"),
+            clock
+                .get("shape")
+                .and_then(|v| v.as_str())
+                .unwrap_or("progress")
+                .to_string(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.visibility"),
+            clock
+                .get("visibility")
+                .and_then(|v| v.as_str())
+                .unwrap_or("hidden")
+                .to_string(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.label"),
+            clock
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ));
+        let when = clock.get("when");
+        pairs.push((
+            format!("eclock.{index}.when_kind"),
+            when.and_then(|v| v.get("kind"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("item_use")
+                .to_string(),
+        ));
+        if let Some(obj) = when.and_then(|v| v.as_object()) {
+            for (key, value) in obj {
+                if key == "kind" {
+                    continue;
+                }
+                let text = match value {
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(t) => t.clone(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    _ => String::new(),
+                };
+                pairs.push((format!("eclock.{index}.when_{key}"), text));
+            }
+        }
+        pairs.push((
+            format!("eclock.{index}.maximum"),
+            clock
+                .get("maximum")
+                .map(|v| match v {
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(text) => text.clone(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default(),
+        ));
+        let on_fill = clock.get("on_fill");
+        pairs.push((
+            format!("eclock.{index}.on_fill_op"),
+            on_fill
+                .and_then(|v| v.get("op"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("break_item")
+                .to_string(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.on_fill_text"),
+            on_fill
+                .and_then(|v| v.get("text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.on_fill_stinger"),
+            on_fill
+                .and_then(|v| v.get("stinger").or_else(|| v.get("sfx")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ));
+        for key in ["climate", "encounter", "status", "rounds", "event", "ability"] {
+            pairs.push((
+                format!("eclock.{index}.on_fill_{key}"),
+                on_fill
+                    .and_then(|v| v.get(key))
+                    .map(|v| match v {
+                        serde_json::Value::Number(n) => n.to_string(),
+                        serde_json::Value::String(text) => text.clone(),
+                        _ => String::new(),
+                    })
+                    .unwrap_or_default(),
+            ));
+        }
+        pairs.push((
+            format!("eclock.{index}.chance"),
+            on_fill
+                .and_then(|v| v.get("chance"))
+                .map(|v| match v {
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(text) => text.clone(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default(),
+        ));
+        pairs.push((
+            format!("eclock.{index}.miss_text"),
+            on_fill
+                .and_then(|v| v.get("miss_text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ));
+    }
 }
 
 fn sound_pairs(pairs: &mut Vec<(String, String)>, key: &str, sound: &Sound) {
@@ -10524,6 +11463,7 @@ fn card_struggle() -> Book {
         kernels: None,
         runtime_status: "book_only".into(),
         kit: RulesKit::default(),
+        world: serde_json::json!({}),
     }
 }
 

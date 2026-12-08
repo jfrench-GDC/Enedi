@@ -9,7 +9,10 @@ from __future__ import annotations
 from .kernels import EFFECTS, ICONS
 
 # Scenario place-clock beats the engine can run (see Scenario._validate_clocks).
-CLOCK_VERBS = frozenset({"cast_off", "close_in", "draw", "wake", "note"})
+CLOCK_VERBS = frozenset({
+    "cast_off", "close_in", "draw", "wake", "note",
+    "climate", "status", "emit_event", "unlock_ability", "break_item", "effect",
+})
 
 # Overlay card plays may declare these effect.kind values (kernel host set).
 CARD_EFFECT_KINDS = frozenset(EFFECTS)

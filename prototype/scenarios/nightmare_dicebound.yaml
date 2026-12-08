@@ -174,16 +174,23 @@ locations:
       is hiding. Get back in the skiff, or I leave without you."
   - after_round: 3
     do: cast_off
+    text: The skiffman casts off without you. The gap where the hull was goes dark.
   - after_round: 4
-    do: close_in
+    do: climate
+    climate: fog
+    text: Red fog rolls in over the gap he left. The lamp on the barrel is a small island of light.
+    stinger: fog-roll.mp3
   - after_round: 5
+    do: close_in
+    stinger: something-approaches.mp3
+  - after_round: 6
     do: note
     text: On the planks a grotesque fish lies bloated and slick. It shudders once and bursts,
       spraying rot into the fog — the smell clings like a hand on the throat.
-  description: Weathered planks under red fog, the hull knocking the pilings. The air is brine
-    and rotting fish. Vision checks are hindered.
+  description: Weathered planks under a dock lamp, the hull knocking the pilings. The air is brine
+    and rotting fish. The lamp keeps the slipway lit — for now.
   draws: red-procession
-  environment: fog
+  environment: lit
   exits:
   - the-causeway
   features:
@@ -201,11 +208,13 @@ locations:
       open: The wax splits under the wedge. The lid comes up.
       partial: The lid shifts a finger's width. The wax cracks, then seats again.
     requires_item: crowbar
+    blocked_by: lantern
     sounds:
       fail: sfx-barrel-fail.mp3
       open: sfx-barrel-open.mp3
       partial: sfx-barrel-partial.mp3
-    text: A barrel set on the planks. The lid is sealed with wax. Bare hands will not lift it.
+    text: A barrel set on the planks. The lid is sealed with wax. The dock lantern sits on top —
+      bare hands will not lift the lid while it burns there.
     mark:
       check:
         ability: Vision
@@ -1616,8 +1625,23 @@ reactions:
 encounters:
 - enemies:
   - ac: 8
+    clocks:
+    - beats:
+      - after: 1
+        climate: lit
+        op: climate
+        text: The red fog thins. The lamp finds the planks again.
+      id: fog-lifts
+      label: Fog lifts
+      shape: schedule
+      type: battle
+      when:
+        kind: stat_below
+        stat: hp
+        value: 1
+        who: self
     damage: 1d4
-    hp: 6
+    hp: 3
     name: Red Townsman
     resist:
       cut: 1
@@ -1625,7 +1649,7 @@ encounters:
   id: red-procession
   location: the-town-square
   name: The Red Procession
-  note: Corrupt townsfolk. Bloodshot, muttering scripture.
+  note: Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog.
   reward:
   - the procession is put down
   trigger: the fog parts like a curtain

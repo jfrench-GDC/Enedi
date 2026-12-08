@@ -1,0 +1,282 @@
+"""Ruleset world catalog: climates, surfaces, clock types, trigger kinds, ops.
+
+Pure data + normalisation. The engine and Studio read a merged ``world`` block
+from the ruleset profile; overlays may replace or extend the defaults.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Defaults (Dicebound / gothic horror seed — other rulesets overlay)
+# ---------------------------------------------------------------------------
+
+_DEFAULT_CLIMATES = {
+    "lit": {
+        "label": "Lit",
+        "severity": -1,
+        "vision": 0,
+        "sanity": 0,
+        "entry_heal": 1,
+    },
+    "dim": {"label": "Dim", "severity": 0, "vision": 0, "sanity": 0, "entry_heal": 0},
+    "fog": {"label": "Fog", "severity": 1, "vision": 1, "sanity": -1, "entry_heal": 0},
+    "darkness": {
+        "label": "Darkness",
+        "severity": 2,
+        "vision": 2,
+        "sanity": -2,
+        "entry_heal": 0,
+    },
+}
+
+_DEFAULT_SURFACES = ["wood", "stone", "gravel", "leaves", "mud"]
+
+_DEFAULT_UNLOCK = ["start", "read", "talk", "learn", "examine", "take", "arrive"]
+
+_DEFAULT_NPC_LINES = [
+    "ask",
+    "stay",
+    "plea_success",
+    "plea_fail",
+    "knife_resolve",
+    "knife_finesse",
+    "knife_hold",
+    "knife_fail",
+]
+
+_DEFAULT_TRIGGER_KINDS = {
+    "place_round": {"label": "Place round", "params": []},
+    "combat_round": {"label": "Combat round", "params": []},
+    "world_round": {"label": "World round", "params": []},
+    "status_tick": {"label": "Status tick", "params": ["status"]},
+    "item_use": {"label": "Item used", "params": ["ability"]},
+    "move": {"label": "Moved", "params": ["from", "to", "arrive", "leave"]},
+    "attack": {"label": "Attack", "params": ["role"]},
+    "attack_count": {"label": "Attack count", "params": ["role", "n", "compare"]},
+    "stat_below": {"label": "Stat below", "params": ["stat", "value", "who"]},
+    "stat_above": {"label": "Stat above", "params": ["stat", "value", "who"]},
+    "stat_equals": {"label": "Stat equals", "params": ["stat", "value", "who"]},
+    "event": {"label": "Named event", "params": ["event"]},
+    "manual": {"label": "Manual", "params": []},
+    "threat": {"label": "Threat live", "params": []},
+}
+
+_DEFAULT_CLOCK_TYPES = {
+    "place": {
+        "label": "Place",
+        "attach": ["place"],
+        "default_when": {"kind": "place_round"},
+    },
+    "battle": {
+        "label": "Battle",
+        "attach": ["enemy"],
+        "default_when": {"kind": "combat_round"},
+    },
+    "narrative": {
+        "label": "Narrative",
+        "attach": ["world", "place", "npc", "pc"],
+        "default_when": {"kind": "event"},
+    },
+    "status": {
+        "label": "Status",
+        "attach": ["pc", "enemy", "npc"],
+        "default_when": {"kind": "status_tick"},
+    },
+    "item": {
+        "label": "Item",
+        "attach": ["item"],
+        "default_when": {"kind": "item_use"},
+    },
+}
+
+_DEFAULT_CLOCK_OPS = {
+    "note": {"label": "Note", "params": ["text"]},
+    "cast_off": {"label": "Cast off", "params": []},
+    "close_in": {"label": "Close in", "params": []},
+    "draw": {"label": "Draw encounter", "params": ["encounter"]},
+    "wake": {"label": "Wake encounter", "params": []},
+    "climate": {"label": "Set climate", "params": ["climate"]},
+    "status": {"label": "Apply status", "params": ["status", "rounds"]},
+    "break_item": {"label": "Break item", "params": ["text"]},
+    "unlock_ability": {"label": "Unlock ability", "params": ["ability"]},
+    "emit_event": {"label": "Emit event", "params": ["event"]},
+    "effect": {"label": "Run effects", "params": ["effect"]},
+}
+
+
+def empty_world() -> dict[str, Any]:
+    """A full default world catalog (deep copy)."""
+    return {
+        "climates": copy.deepcopy(_DEFAULT_CLIMATES),
+        "surfaces": list(_DEFAULT_SURFACES),
+        "unlock_triggers": list(_DEFAULT_UNLOCK),
+        "npc_line_keys": list(_DEFAULT_NPC_LINES),
+        "trigger_kinds": copy.deepcopy(_DEFAULT_TRIGGER_KINDS),
+        "clock_types": copy.deepcopy(_DEFAULT_CLOCK_TYPES),
+        "clock_ops": copy.deepcopy(_DEFAULT_CLOCK_OPS),
+    }
+
+
+def _slug(value: Any, *, fallback: str = "") -> str:
+    text = str(value or "").strip().lower().replace(" ", "-")
+    cleaned = "".join(ch for ch in text if ch.isalnum() or ch in "-_")
+    return cleaned[:40] or fallback
+
+
+def _normalize_params(raw) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        name = str(item or "").strip()
+        if name and name not in out:
+            out.append(name[:32])
+    return out[:16]
+
+
+def _normalize_climate_row(key: str, raw: Any) -> dict[str, Any]:
+    row = raw if isinstance(raw, dict) else {}
+    try:
+        severity = int(row.get("severity", 0) or 0)
+    except (TypeError, ValueError):
+        severity = 0
+    try:
+        vision = int(row.get("vision", 0) or 0)
+    except (TypeError, ValueError):
+        vision = 0
+    try:
+        sanity = int(row.get("sanity", 0) or 0)
+    except (TypeError, ValueError):
+        sanity = 0
+    try:
+        entry_heal = int(row.get("entry_heal", 0) or 0)
+    except (TypeError, ValueError):
+        entry_heal = 0
+    label = str(row.get("label") or key).strip()[:40] or key
+    return {
+        "label": label,
+        "severity": severity,
+        "vision": vision,
+        "sanity": sanity,
+        "entry_heal": max(0, entry_heal),
+    }
+
+
+def _normalize_labeled_map(raw: Any, *, default: dict, param_key: str = "params") -> dict:
+    base = copy.deepcopy(default)
+    if not isinstance(raw, dict):
+        return base
+    for key, value in raw.items():
+        kid = _slug(key, fallback="")
+        if not kid:
+            continue
+        row = value if isinstance(value, dict) else {}
+        prior = base.get(kid) or {}
+        label = str(row.get("label") or prior.get("label") or kid).strip()[:40] or kid
+        entry = {"label": label, param_key: _normalize_params(row.get(param_key, prior.get(param_key)))}
+        if "attach" in row or "attach" in prior:
+            attach = row.get("attach", prior.get("attach") or [])
+            entry["attach"] = [
+                str(a).strip()[:24]
+                for a in (attach if isinstance(attach, list) else [])
+                if str(a).strip()
+            ][:12]
+        if "default_when" in row or "default_when" in prior:
+            when = row.get("default_when", prior.get("default_when"))
+            if isinstance(when, dict) and when.get("kind"):
+                entry["default_when"] = dict(when)
+        base[kid] = entry
+    return base
+
+
+def normalize_world(raw: Any = None) -> dict[str, Any]:
+    """Merge ``raw`` onto defaults and return a clean world catalog."""
+    out = empty_world()
+    if not isinstance(raw, dict):
+        return out
+
+    if isinstance(raw.get("climates"), dict) and raw["climates"]:
+        climates = {}
+        for key, value in raw["climates"].items():
+            kid = _slug(key, fallback="")
+            if not kid:
+                continue
+            climates[kid] = _normalize_climate_row(kid, value)
+        if climates:
+            out["climates"] = climates
+
+    if isinstance(raw.get("surfaces"), list):
+        surfaces = []
+        for item in raw["surfaces"]:
+            name = str(item or "").strip().lower()[:24]
+            if name and name not in surfaces:
+                surfaces.append(name)
+        if surfaces:
+            out["surfaces"] = surfaces
+
+    if isinstance(raw.get("unlock_triggers"), list):
+        unlocks = []
+        for item in raw["unlock_triggers"]:
+            name = str(item or "").strip().lower()[:24]
+            if name and name not in unlocks:
+                unlocks.append(name)
+        if unlocks:
+            out["unlock_triggers"] = unlocks
+
+    if isinstance(raw.get("npc_line_keys"), list):
+        lines = []
+        for item in raw["npc_line_keys"]:
+            name = str(item or "").strip()[:40]
+            if name and name not in lines:
+                lines.append(name)
+        if lines:
+            out["npc_line_keys"] = lines
+
+    out["trigger_kinds"] = _normalize_labeled_map(
+        raw.get("trigger_kinds"), default=_DEFAULT_TRIGGER_KINDS
+    )
+    out["clock_types"] = _normalize_labeled_map(
+        raw.get("clock_types"), default=_DEFAULT_CLOCK_TYPES
+    )
+    out["clock_ops"] = _normalize_labeled_map(
+        raw.get("clock_ops"), default=_DEFAULT_CLOCK_OPS
+    )
+    return out
+
+
+def climate_tables(world: dict | None = None) -> tuple[dict, dict, dict, dict]:
+    """Severity / vision / sanity / entry-heal tables from a world catalog.
+
+    Returns ``(severity, vision, sanity_per_round, entry_heal)``. Severity omits
+    ``lit`` (handled as its own case by :mod:`dmcore.environment`).
+    """
+    catalog = normalize_world(world)
+    severity: dict[str, int] = {}
+    vision: dict[str, int] = {}
+    sanity: dict[str, int] = {}
+    entry: dict[str, int] = {}
+    for key, row in (catalog.get("climates") or {}).items():
+        kid = str(key)
+        sev = int(row.get("severity", 0) or 0)
+        if kid != "lit" and sev >= 0:
+            severity[kid] = sev
+        vision[kid] = int(row.get("vision", 0) or 0)
+        sanity[kid] = int(row.get("sanity", 0) or 0)
+        entry[kid] = int(row.get("entry_heal", 0) or 0)
+    if not severity:
+        severity = {"darkness": 2, "fog": 1, "dim": 0}
+    if "lit" not in vision:
+        vision["lit"] = 0
+    return severity, vision, sanity, entry
+
+
+def known_climate(world: dict | None, value: Any) -> bool:
+    catalog = normalize_world(world)
+    return str(value or "").strip().lower() in (catalog.get("climates") or {})
+
+
+def dicebound_world() -> dict[str, Any]:
+    """Explicit Dicebound seed (same as defaults today)."""
+    return empty_world()

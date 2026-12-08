@@ -435,6 +435,7 @@ fn places_of(value: Option<&Value>) -> Vec<Place> {
                 music_gain: field(map, "music_gain"),
                 surface: field(map, "surface"),
                 clock: clock_of(map.get(Value::String("clock".into()))),
+                clocks: json_list(map.get(Value::String("clocks".into()))),
                 climate: match map.get(Value::String("environment".into())) {
                     Some(Value::String(text)) => text.trim().to_string(),
                     _ => String::new(),
@@ -476,6 +477,9 @@ fn features_of(value: Option<&Value>) -> Vec<Feature> {
                 fail_sound: sound_at(sounds, "fail"),
                 partial_sound: sound_at(sounds, "partial"),
                 open_sound: sound_at(sounds, "open"),
+                requires_item: field(map, "requires_item"),
+                blocked_by: field(map, "blocked_by"),
+                wake_encounter: field(map, "wake_encounter"),
             })
         })
         .collect()
@@ -539,6 +543,7 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
                         .map(|key| ((*key).to_string(), sound_at(sounds, key)))
                         .collect()
                 },
+                clocks: json_list(map.get(Value::String("clocks".into()))),
             })
         })
         .collect()
@@ -575,6 +580,7 @@ fn items_of(value: Option<&Value>) -> Vec<Item> {
                 abilities: json_text(map.get(Value::String("abilities".into()))),
                 read_sound: sound_at(sounds, "read"),
                 take_sound: sound_at(sounds, "take"),
+                clocks: json_list(map.get(Value::String("clocks".into()))),
             })
         })
         .collect()
@@ -801,8 +807,71 @@ fn clock_of(value: Option<&Value>) -> Vec<ClockBeat> {
             },
             encounter: field(map, "encounter"),
             text: field(map, "text"),
+            climate: field(map, "climate"),
+            stinger: {
+                let stinger = field(map, "stinger");
+                if stinger.is_empty() { field(map, "sfx") } else { stinger }
+            },
+            chance: match map.get(Value::String("chance".into())) {
+                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::String(text)) => text.clone(),
+                _ => String::new(),
+            },
+            miss_text: field(map, "miss_text"),
+            status: field(map, "status"),
+            rounds: match map.get(Value::String("rounds".into())) {
+                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::String(text)) => text.clone(),
+                _ => String::new(),
+            },
+            event: field(map, "event"),
+            ability: field(map, "ability"),
         })
         .collect()
+}
+
+fn json_list(value: Option<&Value>) -> Vec<serde_json::Value> {
+    match value {
+        Some(Value::Sequence(rows)) => rows
+            .iter()
+            .filter_map(|row| serde_json::to_value(yaml_to_json(row)).ok())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn yaml_to_json(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Null => serde_json::Value::Null,
+        Value::Bool(flag) => serde_json::Value::Bool(*flag),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                serde_json::json!(i)
+            } else if let Some(u) = n.as_u64() {
+                serde_json::json!(u)
+            } else {
+                serde_json::json!(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        Value::String(text) => serde_json::Value::String(text.clone()),
+        Value::Sequence(rows) => {
+            serde_json::Value::Array(rows.iter().map(yaml_to_json).collect())
+        }
+        Value::Mapping(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                let name = match key {
+                    Value::String(text) => text.clone(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(flag) => flag.to_string(),
+                    _ => continue,
+                };
+                out.insert(name, yaml_to_json(value));
+            }
+            serde_json::Value::Object(out)
+        }
+        _ => serde_json::Value::Null,
+    }
 }
 
 fn doors_of(value: Option<&Value>) -> Vec<Door> {

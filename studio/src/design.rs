@@ -22,7 +22,19 @@ const TABS: &[(&str, &str)] = &[
 ];
 
 const SURFACES: &[&str] = &["", "wood", "stone", "gravel", "leaves", "mud"];
-const CLOCK_DO: &[&str] = &["note", "cast_off", "close_in", "draw"];
+const CLOCK_DO: &[&str] = &[
+    "note",
+    "cast_off",
+    "close_in",
+    "draw",
+    "wake",
+    "climate",
+    "status",
+    "break_item",
+    "unlock_ability",
+    "emit_event",
+    "effect",
+];
 const UNLOCK_ON: &[&str] = &["start", "read", "talk", "learn", "examine", "take", "arrive"];
 const LINE_KEYS: &[&str] = &[
     "ask",

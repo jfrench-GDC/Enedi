@@ -13,6 +13,7 @@ from dmcore.systems import (
     profile_for, profile_revision as revision, rules_catalog, save_profile,
 )
 from dmcore.systems import _normalize_credit
+from dmcore.world import empty_world, normalize_world
 
 
 ENTRY_FIELDS = {
@@ -130,6 +131,7 @@ def project(profile: dict, says: dict) -> dict:
         "kernels": profile.get("kernels"),
         "runtime_status": profile["runtime_status"],
         "kit": normalize_kit(profile.get("kit")),
+        "world": normalize_world(profile.get("world")),
     }
 
 
@@ -321,6 +323,14 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         if "faces" in kit and not isinstance(kit.get("faces"), dict):
             raise ValueError("kit.faces must be a mapping of card layouts.")
         profile["kit"] = normalize_kit(kit)
+    if "world" in draft:
+        world = draft["world"]
+        if world is None:
+            profile["world"] = empty_world()
+        elif not isinstance(world, dict):
+            raise ValueError("world must be a mapping.")
+        else:
+            profile["world"] = normalize_world(world)
     if "art" in draft:
         art = draft["art"]
         if not isinstance(art, str):

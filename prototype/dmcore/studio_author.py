@@ -92,10 +92,11 @@ def _rows(raw, before, after, apply, key="id"):
 
 
 def _feature(row, before, after):
-    special = {"check", "prose", "fail_sound", "partial_sound", "open_sound"}
+    special = {"check", "prose", "fail_sound", "partial_sound", "open_sound", "cost"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
-            _spec("id", "name", "text", "hidden", words=("words", _csv)))
+            _spec("id", "name", "text", "hidden", "requires_item", "blocked_by",
+                  "wake_encounter", words=("words", _csv)))
     for key, spec in [("check", _spec("ability", "tag", dc=("dc", _integer), partial=("partial", _integer))),
                       ("prose", _spec("fail", "partial", "open"))]:
         if before.get(key) != after.get(key):
@@ -105,6 +106,12 @@ def _feature(row, before, after):
                 row[key] = nested
             else:
                 row.pop(key, None)
+    if before.get("cost") != after.get("cost"):
+        cost = after.get("cost")
+        if isinstance(cost, dict) and cost:
+            row["cost"] = {str(k): int(v) for k, v in cost.items()}
+        elif not cost:
+            row.pop("cost", None)
     _sounds(row, before, after, {"fail_sound": "fail", "partial_sound": "partial", "open_sound": "open"})
     return row
 
@@ -210,7 +217,7 @@ def _sync_exit_locks(row, doors, exits):
 
 
 def _place(row, before, after):
-    special = {"features", "clock", "layers", "doors", "ambience_triggers", "exits"}
+    special = {"features", "clock", "clocks", "layers", "doors", "ambience_triggers", "exits"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
             _spec("id", "name", "description", "ambience", "music", "surface",
@@ -263,8 +270,20 @@ def _place(row, before, after):
         _sync_exit_locks(row, after["doors"], after.get("exits") or [])
     if before.get("clock", []) != after["clock"]:
         row["clock"] = _sequence(row.get("clock"), before.get("clock", []), after["clock"],
-                                 _plain(_spec("text", "encounter", verb=("do", None),
-                                              after_round=("after_round", _integer))))
+                                 _plain(_spec(
+                                     "text", "encounter", "climate", "stinger", "sfx",
+                                     "miss_text", "ability", "status", "event",
+                                     verb=("do", None),
+                                     after_round=("after_round", _integer),
+                                     chance=("chance", None),
+                                     chance_die=("chance_die", None),
+                                     chance_refund=("chance_refund", None),
+                                 )))
+    if before.get("clocks") != after.get("clocks") and "clocks" in after:
+        # New entity-attached clocks list (schedule/progress). Pass through when present.
+        row["clocks"] = after.get("clocks") or []
+        if not row["clocks"]:
+            row.pop("clocks", None)
     if before.get("layers", []) != after["layers"]:
         def layer(existing, old, edit):
             if old.get("triggers", []) != edit["triggers"]:
@@ -347,23 +366,31 @@ def _sheet(row, before, after):
 
 
 def _item(row, before, after):
-    special = {"read_sound": "read", "take_sound": "take"}
+    special = {"read_sound", "take_sound", "clocks"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
             _spec("id", "name", "template_id", "at", "feature", "kind", "tucked", "text", "journal",
                   note=("found", None), discovers=("discovers", _csv), effect=("effect", json.loads),
                   abilities=("abilities", json.loads)))
-    _sounds(row, before, after, special)
+    if before.get("clocks") != after.get("clocks") and "clocks" in after:
+        row["clocks"] = after.get("clocks") or []
+        if not row["clocks"]:
+            row.pop("clocks", None)
+    _sounds(row, before, after, {"read_sound": "read", "take_sound": "take"})
     return row
 
 
 def _person(row, before, after):
-    special = {"lines", "sounds", "plea_dc", "knife_dc"}
+    special = {"lines", "sounds", "plea_dc", "knife_dc", "clocks"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
             _spec("id", "name", "template_id", "personality", "motivations", "portrait", place=("location", None),
                   knowledge=("knowledge", _lines), relationships=("relationships", _lines),
                   reacts_to=("reacts_to", _csv)))
+    if before.get("clocks") != after.get("clocks") and "clocks" in after:
+        row["clocks"] = after.get("clocks") or []
+        if not row["clocks"]:
+            row.pop("clocks", None)
     for source in ("lines", "sounds"):
         raw = dict(row.get(source) or {})
         old = dict(before.get(source, []))
@@ -437,7 +464,37 @@ def apply_board(path, request):
                            expected_source=request["source"])
     if result["ok"]:
         result["revision"] = document_revision(str(path), result["document"])
+        _pin_saved_version(result["document"])
     return result
+
+
+def _pin_saved_version(document: dict) -> None:
+    """Best-effort pin into Studio's campaign DB so Stats keeps authoring history."""
+    try:
+        from .state import StateStore
+        import os
+        roots = [
+            os.environ.get("DM_DATA"),
+            os.path.join(os.path.expanduser("~"), "Library", "Application Support", "DungeonMaster"),
+            os.path.join(os.path.dirname(__file__), "..", "data"),
+        ]
+        scenario_id = str((document or {}).get("id") or "").strip()
+        if not scenario_id:
+            return
+        for root in roots:
+            if not root:
+                continue
+            db = os.path.join(os.path.abspath(root), "studio.sqlite")
+            if not os.path.isfile(db):
+                continue
+            store = StateStore(db)
+            try:
+                store.upsert_scenario_version(scenario_id, document, source="save")
+            finally:
+                store.close()
+            return
+    except Exception:
+        return
 
 
 def main():

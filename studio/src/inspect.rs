@@ -11,6 +11,8 @@ use crate::shell;
 
 #[path = "inspect_fields.rs"]
 mod fields;
+#[path = "inspect_clocks.rs"]
+mod clocks;
 
 const TAB: &str = "@inspector.tab";
 
@@ -117,7 +119,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             &["Basics", "Check", "Outcomes", "Audio"],
         ),
         Selection::Person(id) => ("Person", id.clone(), &["Basics", "Story", "Lines", "Audio"]),
-        Selection::Item(id) => ("Item", id.clone(), &["Basics", "Text", "Effects", "Audio"]),
+        Selection::Item(id) => ("Item", id.clone(), &["Basics", "Text", "Effects", "Clocks", "Audio"]),
         Selection::Threat(id) => ("Threat", id.clone(), &["Basics", "Enemies", "Reward"]),
         Selection::Fact(id) => ("Fact", id.clone(), &["Basics", "Visibility"]),
         Selection::Aim(_) => ("Aim", String::new(), &["Basics", "Visibility"]),
@@ -168,13 +170,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 layer,
                 "Environment",
                 "climate",
-                vec![
-                    pair("", "None"),
-                    pair("lit", "Lit"),
-                    pair("dim", "Dim"),
-                    pair("fog", "Fog"),
-                    pair("darkness", "Darkness"),
-                ],
+                s.world_climate_choices(),
             ))
             .child(fields::environment(s, k, layer)),
         (Selection::Place(_), "Audio") => body
@@ -204,26 +200,21 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 layer,
                 "Walking surface",
                 "surface",
-                vec![
-                    pair("", "None"),
-                    pair("wood", "Wood"),
-                    pair("stone", "Stone"),
-                    pair("gravel", "Gravel"),
-                    pair("leaves", "Leaves"),
-                    pair("mud", "Mud"),
-                ],
+                s.world_surface_choices(),
             ))
             .child(shell::prose(
                 k,
                 "Ambience and music crossfade on a move. The walking surface sets the footsteps.",
             )),
-        (Selection::Place(_), "Clocks") => body.child(clock(s, k)),
+        (Selection::Place(_), "Clocks") => body.child(clocks::place_clocks(s, k, layer)),
         (Selection::Place(id), "Doors") => doors(body, s, k, layer, id),
         (Selection::Feature { .. }, "Basics") => body
             .child(line(k, s, "Name", "name"))
             .child(area(k, s, "What a look shows", "text"))
             .child(line(k, s, "Words", "words"))
-            .child(flag(k, s, "Hidden until they look", "hidden")),
+            .child(flag(k, s, "Hidden until they look", "hidden"))
+            .child(line(k, s, "Blocked by item", "blocked_by"))
+            .child(line(k, s, "Wake encounter", "wake_encounter")),
         (Selection::Feature { .. }, "Check") => {
             let mut abilities = vec![pair("", "None")];
             abilities.extend(fields::ability_choices(s, false));
@@ -233,6 +224,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(draft_select(k, s, layer, "Tag", "tag", tags))
                 .child(line(k, s, "DC", "dc"))
                 .child(line(k, s, "Partial width", "partial"))
+                .child(line(k, s, "Requires item", "requires_item"))
         }
         (Selection::Feature { .. }, "Outcomes") => body
             .child(area(k, s, "Fail", "prose.fail"))
@@ -287,6 +279,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(area(k, s, "Journal line", "journal"))
             .child(line(k, s, "Ways it teaches", "discovers")),
         (Selection::Item(_), "Effects") => body.child(fields::item(s, k, layer)),
+        (Selection::Item(_), "Clocks") => body.child(clocks::item_clocks(s, k, layer)),
         (Selection::Item(_), _) => {
             body.child(sounds(k, s, layer, &[("read", "Read"), ("take", "Take")]))
         }
@@ -872,77 +865,6 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                         "Remove layer",
                         format!("remove-layer-{index}"),
                         move |s: &mut Studio| keep_tab(s, |s| s.remove_layer(index)),
-                    )),
-                ),
-        );
-    }
-    column
-}
-
-fn clock(s: &Studio, k: &Kit) -> El {
-    let count = s
-        .open_scenario()
-        .and_then(|scene| match &s.selection {
-            Selection::Place(id) => scene.places.iter().find(|place| place.id == *id),
-            _ => None,
-        })
-        .map(|place| place.clock.len())
-        .unwrap_or(0);
-    let mut column = col()
-        .w_full()
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .items_center()
-                .child(shell::kicker_inline(k, "Place clock").grow(1.0).min_w(0.0))
-                .child(shell::icon_action(
-                    k,
-                    shell::plus_mark(),
-                    "Add beat",
-                    "add-clock",
-                    |s: &mut Studio| keep_tab(s, |s| s.add_clock()),
-                )),
-        )
-        .child(shell::prose(k, "After N rounds here."));
-    for index in 0..count {
-        column = column.child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(line_owned(
-                    k,
-                    s,
-                    "After round",
-                    format!("clock.{index}.after"),
-                ))
-                .child(choices_owned(
-                    k,
-                    s,
-                    "Do",
-                    format!("clock.{index}.verb"),
-                    &[
-                        ("note", "Note"),
-                        ("cast_off", "Cast off"),
-                        ("close_in", "Close in"),
-                        ("draw", "Draw"),
-                    ],
-                ))
-                .child(line_owned(
-                    k,
-                    s,
-                    "Encounter",
-                    format!("clock.{index}.encounter"),
-                ))
-                .child(area_owned(k, s, "Text", format!("clock.{index}.text")))
-                .child(
-                    row().w_full().justify_end().child(shell::icon_action_ghost(
-                        k,
-                        &icons::TRASH,
-                        "Remove beat",
-                        format!("remove-clock-{index}"),
-                        move |s: &mut Studio| keep_tab(s, |s| s.remove_clock(index)),
                     )),
                 ),
         );
