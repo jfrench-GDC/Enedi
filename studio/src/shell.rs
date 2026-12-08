@@ -118,7 +118,7 @@ pub fn frame(
         .frame_inset(0.0)
         .hide_sidebar_toggle()
         .reduced_motion(cx.is_reduced_motion());
-    if matches!(
+    let attach_inspector = matches!(
         s.surface,
         Surface::Board
             | Surface::Rules
@@ -127,7 +127,8 @@ pub fn frame(
             | Surface::Home
             | Surface::Library
             | Surface::Desk
-    ) {
+    ) && s.shows_board_inspector();
+    if attach_inspector {
         split = split.inspector(&s.inspector, |s: &mut Studio| &mut s.inspector, inspector);
     }
     split.build(k)

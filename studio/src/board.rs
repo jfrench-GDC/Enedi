@@ -36,6 +36,7 @@ fn sidebar(s: &Studio, k: &Kit) -> El {
             .section(fact_section(s, k, scene))
             .section(aim_section(s, k, scene)),
         Section::Sheets => side.section(sheet_section(s, k, scene)),
+        Section::Stats => return crate::stats::sidebar(s, k),
     };
     side.build(k).w(240.0)
 }
@@ -267,18 +268,29 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::kicker(k, &name)),
         );
     }
-    let body = col()
-        .key("board")
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(head)
-        .child(camera_bar(s, k, layer))
-        .child({
-            let (world, bounds) = graph(s, k, scene);
-            camera(s, world, bounds).grow(1.0).min_h(0.0).min_w(0.0)
-        });
+    let body = if s.section == Section::Stats {
+        col()
+            .key("board")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(head)
+            .child(crate::stats::canvas(s, k).grow(1.0).min_h(0.0).min_w(0.0))
+    } else {
+        col()
+            .key("board")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(head)
+            .child(camera_bar(s, k, layer))
+            .child({
+                let (world, bounds) = graph(s, k, scene);
+                camera(s, world, bounds).grow(1.0).min_h(0.0).min_w(0.0)
+            })
+    };
     mount_board_context_menu(s, k, layer, body)
 }
 
@@ -546,7 +558,7 @@ fn board_grid(s: &Studio) -> Shape {
 
 fn section_bar(s: &Studio, k: &Kit) -> El {
     let mut bar = row().key("sections").gap(6.0);
-    for (index, label) in ["Places", "NPCs", "Items", "Gear", "Flow", "Sheets"]
+    for (index, label) in ["Places", "NPCs", "Items", "Gear", "Flow", "Sheets", "Stats"]
         .iter()
         .enumerate()
     {
@@ -567,11 +579,19 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
 }
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    if s.section == Section::Stats {
+        // Stats owns the full main pane; RHSP is omitted via shows_board_inspector.
+        return col().key("stats-no-inspector").w(0.0).h_full();
+    }
     // The inspector owns its rail + scrolling page, like the desk RHSP.
     crate::inspect::column(s, k, layer)
 }
 
 fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) {
+    if s.section == Section::Stats {
+        let page = crate::stats::canvas(s, k);
+        return (page, [0.0, 0.0, 960.0, 640.0]);
+    }
     let laid = match s.section {
         Section::Locations => {
             if s.focus.is_empty() || scene.places.iter().all(|place| place.id != s.focus) {
@@ -585,6 +605,7 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
         Section::Weapons => lay_notes(s, item_nodes(s, scene, true)),
         Section::Flow => lay_notes(s, flow_nodes(s, scene)),
         Section::Sheets => lay_notes(s, sheet_nodes(s, scene)),
+        Section::Stats => lay_notes(s, Vec::new()),
     };
     let bounds = card_bounds(&laid.cards);
     let mut wires = paint_wires(&laid);
@@ -2390,5 +2411,25 @@ mod tests {
         s.graph_pan = (40.0, 20.0);
         s.graph_zoom = 2.0;
         assert_eq!(s.board_world_from_view((140.0, 120.0)), (50.0, 50.0));
+    }
+
+    #[test]
+    fn stats_section_opens_aggregate_selection() {
+        let mut s = Studio::sample();
+        assert_eq!(Section::Stats.index(), 6);
+        assert_eq!(Section::from_index(6), Section::Stats);
+        s.surface = crate::model::Surface::Board;
+        s.set_section(6);
+        assert_eq!(s.section, Section::Stats);
+        assert_eq!(s.selection, Selection::StatsOverview);
+        assert!(!s.shows_board_inspector());
+        // Empty dashboard shell is acceptable when sqlite/python are unavailable.
+        assert!(matches!(
+            s.selection,
+            Selection::StatsOverview | Selection::Playthrough(_)
+        ));
+        let k = crate::shell::theme();
+        let _ = crate::stats::sidebar(&s, &k);
+        let _ = crate::stats::canvas(&s, &k);
     }
 }

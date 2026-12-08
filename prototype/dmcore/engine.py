@@ -4127,7 +4127,15 @@ class Engine:
         if not opened and need_item and not self.has_item(ent.id, need_item):
             tool = self.campaign.entities.get(need_item)
             tool_name = tool.name if tool is not None else need_item
-            raise EngineError(f"you need {tool_name} to open the {name}")
+            reason = f"you need {tool_name} to open the {name}"
+            self.record_event("blocked", {
+                "kind": "examine_requires_item",
+                "place": self.campaign.current_location,
+                "feature": match.get("id"),
+                "reason": reason,
+                "actor": ent.id,
+            })
+            raise EngineError(reason)
         commit: dict = {}
         if not opened and (check or cost):
             commit = dict(cost)
@@ -5568,9 +5576,15 @@ class Engine:
         if pc is not None and pc.data.get("pending_attack"):
             raise EngineError("a blow is still coming; resolve it before you move")
         if pc is not None and self._foes_block_exit(pc):
-            raise EngineError(
-                "a foe has seen you; you cannot leave while they still stand here"
-            )
+            reason = "a foe has seen you; you cannot leave while they still stand here"
+            self.record_event("blocked", {
+                "kind": "foes_block_exit",
+                "place": current,
+                "dest": dest.id,
+                "reason": reason,
+                "actor": pc.id if pc is not None else "pc",
+            })
+            raise EngineError(reason)
         if (pc is not None and self.campaign.ruleset == "dicebound"
                 and pc.data.get("moved_round") == int(pc.data.get("round_token", 0) or 0)):
             raise EngineError("you already moved this round")
@@ -5589,6 +5603,13 @@ class Engine:
                 )
             blocked = self._exit_lock_blocks(here, dest.id, pc)
             if blocked:
+                self.record_event("blocked", {
+                    "kind": "locked_exit",
+                    "place": current,
+                    "dest": dest.id,
+                    "reason": blocked,
+                    "actor": pc.id if pc is not None else "pc",
+                })
                 raise EngineError(blocked)
         self.campaign.current_location = dest.id
         self.record_event("move", {"from": current, "to": dest.id})

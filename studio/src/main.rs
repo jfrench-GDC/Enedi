@@ -24,6 +24,8 @@ mod pictures;
 mod play;
 mod rules;
 mod shell;
+mod stats;
+mod stats_jobs;
 mod table;
 mod voice;
 mod recording;
@@ -223,9 +225,11 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     if s.desk_transcription.is_some() || s.desk_recording.is_some() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
+    let stats = crate::stats::poll(s);
     playing
         || desk
         || models
+        || stats
         || voice
         || recording
         || flashed
@@ -257,7 +261,8 @@ fn main() {
         ],
         families: ("Outfit", "ui-monospace"),
         on_key: Some(on_key),
-        setup: Some(|_s, wake| {
+        setup: Some(|s, wake| {
+            s.stats_jobs.wake = Some(wake.clone());
             crate::wave::set_waker(wake.clone());
             crate::pictures::set_waker(wake);
         }),

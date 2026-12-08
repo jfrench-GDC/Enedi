@@ -446,11 +446,38 @@ def _cookie_flags(*, secure: bool = False) -> str:
     return flags
 
 
+def _stamp_campaign_provenance(
+    campaign, store: StateStore, scenario, *, seed: int | None,
+    play_source: str = "human", deterministic: bool = True,
+    scenario_path: str | None = None,
+) -> None:
+    """Pin scenario version and write playtest provenance onto a new campaign."""
+    document = dict(getattr(scenario, "raw", None) or {})
+    revision = store.upsert_scenario_version(scenario.id, document, source="play")
+    campaign.scenario_revision = revision
+    campaign.play_source = play_source or "human"
+    if deterministic:
+        if seed is None:
+            seed = secrets.randbelow(2**31 - 1) + 1
+        campaign.seed = int(seed)
+        campaign.deterministic = True
+    else:
+        campaign.seed = None
+        campaign.deterministic = False
+    # Keep document_revision (path-bound) available for /api/state when path known.
+    if scenario_path:
+        try:
+            campaign._document_revision = document_revision(scenario_path, document)  # noqa: SLF001
+        except Exception:
+            pass
+
+
 class App:
     def __init__(self, scenario, engine: Engine, store: StateStore, provider: Provider,
                  token: str, base_campaign: str, seed: int | None = None,
                  transcriber=None, public_url: str | None = None, manual: bool = False,
-                 guest_token: str | None = None) -> None:
+                 guest_token: str | None = None, play_source: str = "human",
+                 deterministic: bool = True) -> None:
         self.scenario = scenario
         self.engine = engine
         self.store = store
@@ -461,6 +488,8 @@ class App:
             raise ValueError("Host and guest credentials must be distinct.")
         self.base_campaign = base_campaign
         self.seed = seed
+        self.play_source = play_source or "human"
+        self.deterministic = bool(deterministic)
         self.public_url = (public_url or "").rstrip("/") or None
         self.session = Session(scenario, engine, provider=provider, manual=manual)
         self.transcript: list[dict] = []
@@ -2932,9 +2961,22 @@ class App:
                 # Keep the in-memory book if the file is briefly unreadable.
                 pass
         cid = f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
-        campaign = self.scenario.build_campaign(cid, seed=self.seed)
+        seed = self.seed
+        if self.deterministic and seed is None:
+            seed = secrets.randbelow(2**31 - 1) + 1
+            self.seed = seed
+        campaign = self.scenario.build_campaign(cid, seed=seed if self.deterministic else None)
+        _stamp_campaign_provenance(
+            campaign, self.store, self.scenario, seed=seed,
+            play_source=getattr(self, "play_source", "human"),
+            deterministic=getattr(self, "deterministic", True),
+            scenario_path=getattr(self, "scenario_path", None),
+        )
         self.store.create_campaign(campaign, head_slot=self.base_campaign)
-        self.engine = Engine(campaign, store=self.store, roller=Roller(seed=self.seed))
+        self.engine = Engine(
+            campaign, store=self.store,
+            roller=Roller(seed=seed) if self.deterministic else Roller(),
+        )
         self.session = Session(self.scenario, self.engine, provider=self.provider, manual=self.session.manual)
         self.transcript = [{
             "role": "system",
@@ -3033,8 +3075,23 @@ class App:
             campaign_id = (
                 f"{self.base_campaign}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
             )
-            campaign = scenario.build_campaign(campaign_id, seed=self.seed)
-        engine = Engine(campaign, store=self.store, roller=Roller(seed=self.seed))
+            seed = self.seed
+            if getattr(self, "deterministic", True) and seed is None:
+                seed = secrets.randbelow(2**31 - 1) + 1
+                self.seed = seed
+            campaign = scenario.build_campaign(
+                campaign_id, seed=seed if getattr(self, "deterministic", True) else None,
+            )
+            _stamp_campaign_provenance(
+                campaign, self.store, scenario, seed=seed,
+                play_source=getattr(self, "play_source", "human"),
+                deterministic=getattr(self, "deterministic", True),
+                scenario_path=str(path),
+            )
+        engine = Engine(
+            campaign, store=self.store,
+            roller=Roller(seed=self.seed) if getattr(self, "deterministic", True) else Roller(),
+        )
         session = Session(scenario, engine, provider=self.provider, manual=self.session.manual)
         seats = SeatRegistry.for_store(self.store.path, campaign.id)
         seats.prune_unknown({e.id for e in seats.party_entities(campaign)})
@@ -3762,6 +3819,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         app.scenario = load_scenario(app.scenario_path)
                         saved["revision"] = document_revision(app.scenario_path, app.scenario.raw)
                         app.scenario_revision = saved["revision"]
+                        try:
+                            app.store.upsert_scenario_version(
+                                app.scenario.id, app.scenario.raw, source="save",
+                            )
+                        except Exception:
+                            pass
                         app.session.scenario = app.scenario
                         if app.session.gm is not None:
                             from .gm import system_for
@@ -4202,7 +4265,8 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
               reset: bool = False, token: str | None = None,
               transcriber=None, public_url: str | None = None, manual: bool = False,
               guest_token: str | None = None, validate: bool = False,
-              force: bool = False) -> App:
+              force: bool = False, play_source: str = "human",
+              deterministic: bool = True) -> App:
     scenario = load_scenario(scenario_path)
     store = StateStore(db)
     base_campaign = campaign_id
@@ -4225,17 +4289,28 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
                              "\n  - ".join(issues))
         if issues:
             print(f"[warning] running with {len(issues)} unresolved issue(s)")
+    abs_path = os.path.abspath(scenario_path)
     if campaign is None:
-        campaign = scenario.build_campaign(campaign_id, seed=seed)
+        if deterministic and seed is None:
+            seed = secrets.randbelow(2**31 - 1) + 1
+        campaign = scenario.build_campaign(campaign_id, seed=seed if deterministic else None)
+        _stamp_campaign_provenance(
+            campaign, store, scenario, seed=seed, play_source=play_source,
+            deterministic=deterministic, scenario_path=abs_path,
+        )
+        seed = campaign.seed
         store.create_campaign(campaign, head_slot=base_campaign)
     else:
         store.set_campaign_head(base_campaign, scenario.id, campaign.id)
-    engine = Engine(campaign, store=store, roller=Roller(seed=seed))
+    engine = Engine(
+        campaign, store=store,
+        roller=Roller(seed=seed) if deterministic else Roller(),
+    )
     prov = provider or build_provider(None)
     app = App(scenario, engine, store, prov, token or secrets.token_urlsafe(6),
               base_campaign, seed, transcriber=transcriber, public_url=public_url, manual=manual,
-              guest_token=guest_token)
-    app.scenario_path = os.path.abspath(scenario_path)
+              guest_token=guest_token, play_source=play_source, deterministic=deterministic)
+    app.scenario_path = abs_path
     app.scenario_revision = document_revision(app.scenario_path, scenario.raw)
     if reset:
         app.seats.clear()
@@ -4259,6 +4334,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="model for the structured decision, in --provider routed "
                         "(default: a small JSON model such as LFM2.5-230M)")
     p.add_argument("--seed", type=int, default=None, help="seed dice for reproducible play")
+    p.add_argument("--play-source", default="human",
+                   choices=["human", "cursor", "scripted", "unknown"],
+                   help="provenance tag for Stats playthroughs")
+    p.add_argument("--non-deterministic", action="store_true",
+                   help="live dice (no seed); Stats Replay disabled")
     p.add_argument("--reset", action="store_true", help="start a fresh campaign")
     p.add_argument("--manual", action="store_true", help="human GM mode on a private host")
     p.add_argument("--role-scoped", action="store_true", help="separate host and guest credentials")
@@ -4286,7 +4366,9 @@ def main(argv: list[str] | None = None) -> int:
                         provider=provider, seed=args.seed, reset=args.reset,
                         token=args.token, public_url=args.public_url, manual=args.manual,
                         guest_token=secrets.token_urlsafe(24) if scoped else None,
-                        validate=True, force=args.force)
+                        validate=True, force=args.force,
+                        play_source=args.play_source,
+                        deterministic=not args.non_deterministic)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1

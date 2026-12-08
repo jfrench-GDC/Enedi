@@ -102,6 +102,7 @@ pub enum Section {
     Weapons,
     Flow,
     Sheets,
+    Stats,
 }
 
 impl Section {
@@ -113,6 +114,7 @@ impl Section {
             Section::Weapons => 3,
             Section::Flow => 4,
             Section::Sheets => 5,
+            Section::Stats => 6,
         }
     }
 
@@ -123,7 +125,8 @@ impl Section {
             2 => Section::Items,
             3 => Section::Weapons,
             4 => Section::Flow,
-            _ => Section::Sheets,
+            5 => Section::Sheets,
+            _ => Section::Stats,
         }
     }
 }
@@ -133,6 +136,8 @@ impl Section {
 pub enum Selection {
     None,
     Scenario(String),
+    StatsOverview,
+    Playthrough(String),
     Place(String),
     Feature { place: String, id: String },
     Person(String),
@@ -2347,6 +2352,20 @@ pub struct Studio {
     pub scenario: Option<String>,
     pub section: Section,
     pub selection: Selection,
+    /// Stats dashboard: source filter (`all` / `human` / `cursor` / `scripted` / `unknown`).
+    pub stats_filter: String,
+    /// Stats dashboard: dice filter (`all` / `det` / `live`).
+    pub stats_dice_filter: String,
+    /// Selected playthrough id that filters aggregate panels (table stays full cohort).
+    pub stats_focus_campaign: Option<String>,
+    pub stats_dashboard: Option<serde_json::Value>,
+    pub stats_dossier: Option<serde_json::Value>,
+    pub(crate) stats_jobs: crate::stats::Jobs,
+    pub stats_n_det: i32,
+    pub stats_n_live: i32,
+    pub stats_use_llm: bool,
+    /// Whether the board inspector was open before entering Stats (restored on leave).
+    pub stats_inspector_was_open: bool,
     pub books: Vec<Book>,
     pub book: Option<String>,
     pub chapter: String,
@@ -2659,6 +2678,16 @@ impl Studio {
                 .clone()
                 .map(Selection::Scenario)
                 .unwrap_or(Selection::None),
+            stats_filter: "all".into(),
+            stats_dice_filter: "all".into(),
+            stats_focus_campaign: None,
+            stats_dashboard: None,
+            stats_dossier: None,
+            stats_jobs: crate::stats::Jobs::default(),
+            stats_n_det: 5,
+            stats_n_live: 5,
+            stats_use_llm: false,
+            stats_inspector_was_open: true,
             books,
             book: None,
             chapter: "resolution".into(),
@@ -2919,6 +2948,10 @@ impl Studio {
     /// Drop pending campaign confirm when leaving a page. Flash toasts keep fading on their own.
     pub(crate) fn enter_surface(&mut self, next: Surface) {
         if self.surface != next {
+            if self.surface == Surface::Board && self.section == Section::Stats {
+                self.apply_stats_inspector_chrome(Section::Locations);
+                self.section = Section::Locations;
+            }
             if self.confirm_new_for.is_some() {
                 self.confirm_new_for = None;
                 if crate::shell::is_campaign_confirm(&self.status) {
@@ -4444,6 +4477,7 @@ impl Studio {
             .map(|s| s.starting.clone())
             .unwrap_or_default();
         self.enter_surface(Surface::Board);
+        self.apply_stats_inspector_chrome(Section::Locations);
         self.section = Section::Locations;
         self.selection = if starting.is_empty() {
             Selection::None
@@ -4454,8 +4488,64 @@ impl Studio {
     }
 
     pub fn set_section(&mut self, index: usize) {
-        self.section = Section::from_index(index);
+        let next = Section::from_index(index);
+        self.apply_stats_inspector_chrome(next);
+        self.section = next;
         self.select_first_in_section();
+    }
+
+    fn apply_stats_inspector_chrome(&mut self, next: Section) {
+        let was_stats = self.section == Section::Stats;
+        let now_stats = next == Section::Stats;
+        if !was_stats && now_stats {
+            self.stats_inspector_was_open = self.inspector.is_open();
+            self.inspector.set_open(false);
+        } else if was_stats && !now_stats {
+            self.stats_jobs.cancel_read();
+            self.inspector.set_open(self.stats_inspector_was_open);
+        }
+    }
+
+    /// Board RHSP is hidden for the entire Stats section (dashboard + detail).
+    pub fn shows_board_inspector(&self) -> bool {
+        !(self.surface == Surface::Board && self.section == Section::Stats)
+    }
+
+    pub fn select_stats_overview(&mut self) {
+        self.apply_stats_inspector_chrome(Section::Stats);
+        self.section = Section::Stats;
+        self.selection = Selection::StatsOverview;
+        crate::stats::refresh_focus(self);
+        self.load_fields();
+    }
+
+    pub fn focus_stats_campaign(&mut self, id: &str) {
+        self.apply_stats_inspector_chrome(Section::Stats);
+        self.section = Section::Stats;
+        self.selection = Selection::StatsOverview;
+        if self.stats_focus_campaign.as_deref() == Some(id) {
+            self.stats_focus_campaign = None;
+        } else {
+            self.stats_focus_campaign = Some(id.to_string());
+        }
+        crate::stats::refresh_focus(self);
+        self.load_fields();
+    }
+
+    pub fn clear_stats_focus(&mut self) {
+        self.stats_focus_campaign = None;
+        self.selection = Selection::StatsOverview;
+        crate::stats::refresh_focus(self);
+        self.load_fields();
+    }
+
+    pub fn select_playthrough(&mut self, id: &str) {
+        self.apply_stats_inspector_chrome(Section::Stats);
+        self.section = Section::Stats;
+        self.selection = Selection::Playthrough(id.to_string());
+        self.stats_focus_campaign = Some(id.to_string());
+        crate::stats::refresh_dossier(self, id);
+        self.load_fields();
     }
 
     pub fn edit_scenario(&mut self) {
@@ -7876,8 +7966,12 @@ impl Studio {
                 .sheets
                 .first()
                 .map(|sheet| Selection::Sheet(sheet.id.clone())),
+            Section::Stats => Some(Selection::StatsOverview),
         });
         self.selection = choice.flatten().unwrap_or(Selection::None);
+        if self.section == Section::Stats {
+            crate::stats::refresh_dashboard(self);
+        }
         self.load_fields();
     }
 
@@ -8881,7 +8975,8 @@ impl Studio {
 
     fn fields_of(&self) -> (String, String) {
         match &self.selection {
-            Selection::None | Selection::ScreenBlock { .. } => (String::new(), String::new()),
+            Selection::None | Selection::ScreenBlock { .. }
+            | Selection::StatsOverview | Selection::Playthrough(_) => (String::new(), String::new()),
             Selection::Scenario(id) => self
                 .scenarios
                 .iter()
@@ -9092,7 +9187,11 @@ impl Studio {
                     }
                 }
             }
-            Selection::None | Selection::ScreenBlock { .. } | Selection::KitEntry { .. } => {}
+            Selection::None
+            | Selection::ScreenBlock { .. }
+            | Selection::KitEntry { .. }
+            | Selection::StatsOverview
+            | Selection::Playthrough(_) => {}
         }
     }
 
@@ -9189,6 +9288,7 @@ impl Studio {
                     scene_pairs(&mut pairs, scene);
                 }
             }
+            Selection::StatsOverview | Selection::Playthrough(_) | Selection::ScreenBlock { .. } => {}
             Selection::Entry { .. } => {
                 if let Some(entry) = self.selected_rule_entry().filter(|entry| !entry.locked) {
                     pairs.extend(entry.editable_fields().into_iter()
@@ -9322,7 +9422,6 @@ impl Studio {
                     }
                 }
             }
-            Selection::ScreenBlock { .. } => {}
         }
         pairs
     }
@@ -9673,7 +9772,11 @@ impl Studio {
             }
             // Entry / screen-block edits write through their own handlers; do not
             // clear dirty just because commit_selection was invoked with them selected.
-            Selection::None | Selection::Entry { .. } | Selection::ScreenBlock { .. } => {}
+            Selection::None
+            | Selection::Entry { .. }
+            | Selection::ScreenBlock { .. }
+            | Selection::StatsOverview
+            | Selection::Playthrough(_) => {}
         }
     }
 
@@ -10460,6 +10563,8 @@ fn shelf_of(path: &std::path::Path) -> AssetKind {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn credit_from_fork_keeps_designer_and_seeds_account() {
         let source = Credits::dicebound();
@@ -10472,6 +10577,43 @@ mod tests {
         assert!(owned.designer.is_empty());
         assert_eq!(owned.author, "Ada");
         assert_eq!(owned.developer, "Ada");
+    }
+
+    #[test]
+    fn stats_section_index_and_replay_flag_gate() {
+        assert_eq!(Section::from_index(6), Section::Stats);
+        assert_eq!(Section::Stats.index(), 6);
+        let mut studio = Studio::sample();
+        studio.stats_n_det = 2;
+        studio.stats_n_live = 2;
+        studio.stats_use_llm = false;
+        studio.select_stats_overview();
+        assert_eq!(studio.section, Section::Stats);
+        assert!(matches!(studio.selection, Selection::StatsOverview));
+    }
+
+    #[test]
+    fn stats_focus_and_board_inspector_chrome() {
+        let mut studio = Studio::sample();
+        studio.surface = Surface::Board;
+        studio.inspector.set_open(true);
+        studio.select_stats_overview();
+        assert!(!studio.shows_board_inspector());
+        assert!(!studio.inspector.is_open());
+        studio.focus_stats_campaign("camp-1");
+        assert_eq!(studio.stats_focus_campaign.as_deref(), Some("camp-1"));
+        assert!(matches!(studio.selection, Selection::StatsOverview));
+        studio.focus_stats_campaign("camp-1");
+        assert!(studio.stats_focus_campaign.is_none());
+        studio.select_playthrough("camp-2");
+        assert!(matches!(
+            studio.selection,
+            Selection::Playthrough(ref id) if id == "camp-2"
+        ));
+        assert!(!studio.shows_board_inspector());
+        studio.set_section(Section::Locations.index());
+        assert!(studio.shows_board_inspector());
+        assert!(studio.inspector.is_open());
     }
 
     #[test]

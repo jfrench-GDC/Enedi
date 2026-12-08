@@ -617,12 +617,41 @@ def _exit_named(engine: Engine, text: str) -> str | None:
     return matched[0] if len(matched) == 1 else None
 
 
-def execute_action(spec: dict, engine: Engine) -> dict:
+def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
     """Run one action spec through the engine. Returns a result dict.
 
     A spec that breaks the rules raises an :class:`EngineError` (caught by the
     caller), which is how a rejected action is surfaced *without* changing state.
+    When ``engine.store`` is set, every attempt is appended to ``action_log``.
     """
+    try:
+        result = _execute_action_body(spec, engine)
+    except EngineError as exc:
+        _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
+        raise
+    except Exception as exc:
+        _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
+        raise
+    _log_action(engine, spec, ok=True, chooser=chooser)
+    return result
+
+
+def _log_action(
+    engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
+    chooser: str | None = None,
+) -> None:
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None:
+        return
+    try:
+        store.append_action(campaign.id, spec, ok=ok, error=error, chooser=chooser)
+    except Exception:
+        pass
+
+
+def _execute_action_body(spec: dict, engine: Engine) -> dict:
+    """Dispatch one action spec. Raises EngineError on rejection."""
     t = spec.get("type")
     if t == "kernel_action":
         return {"ok": True, **engine.kernel_action(spec.get("actor", "pc"), spec.get("action"),

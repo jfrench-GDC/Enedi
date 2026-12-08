@@ -36,7 +36,7 @@ KERNEL_ACTOR_KINDS = frozenset({"pc", "npc", "enemy"})
 
 # Bump when applying structural migrations in ``StateStore._migrate``.
 # Open stamps older (incl. pre-version) DBs forward; newer DBs refuse to open.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _BACKUP_SQLITE_NAME = "campaign.sqlite"
 _BACKUP_META_NAME = "backup_meta.json"
@@ -177,6 +177,11 @@ class Campaign:
     # Authored hosts (pool/card or protocol) pin their executable spec.
     # Legacy built-ins, including Signal Accord, have no snapshot.
     runtime: "dict | None" = None
+    # Playtest Stats provenance (optional on legacy rows).
+    play_source: str = "unknown"  # human | cursor | scripted | unknown
+    scenario_revision: "str | None" = None
+    seed: "int | None" = None
+    deterministic: bool = True
 
     def runtime_spec(self) -> "dict | None":
         """Verify and detach the pinned spec without consulting an authored profile."""
@@ -373,24 +378,31 @@ class StateStore:
 
     ``PRAGMA user_version`` is checked on open (see ``SCHEMA_VERSION``). Use
     ``backup`` / ``restore_from_backup`` for file-level campaign recovery drills.
+    Query-only callers can pass ``enable_mirror=False`` to skip opening Mnestic.
     """
 
     def __init__(self, path: str = ":memory:", *, mirror=None,
-                 mirror_path: "str | None" = None) -> None:
+                 mirror_path: "str | None" = None, enable_mirror: bool = True) -> None:
         self.path = path
         # The phone server handles one request at a time (single-threaded), so writes
         # are serialised. The flag lets a test harness drive the server from another
         # thread without tripping sqlite3's creator-thread check.
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
-        if path != ":memory:":
-            self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self._create()
-        self._migrate()
+        try:
+            if path != ":memory:":
+                self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self._create()
+            self._migrate()
+        except Exception:
+            self.conn.close()
+            raise
         # Dual-write: Mnestic mirrors the graph for Datalog evidence / knowledge.
         # SQLite remains the engine source of truth. Missing mnestic → no-op mirror.
-        if mirror is not None:
+        if not enable_mirror:
+            self.mirror = None
+        elif mirror is not None:
             self.mirror = mirror
         else:
             from .mnestic_store import open_mirror
@@ -407,7 +419,7 @@ class StateStore:
         return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
 
     def _migrate(self) -> None:
-        """Stamp / refuse based on ``SCHEMA_VERSION``. No structural steps yet."""
+        """Stamp / refuse based on ``SCHEMA_VERSION``; apply structural steps when bumping."""
         ver = self.schema_version()
         if ver > SCHEMA_VERSION:
             raise RuntimeError(
@@ -415,10 +427,62 @@ class StateStore:
                 f"{SCHEMA_VERSION} ({self.path})"
             )
         if ver < SCHEMA_VERSION:
-            # Pre-version DBs (user_version 0) and future bumps land here.
-            # Structural ALTER/CREATE steps go above the stamp when added.
+            if ver < 2:
+                self._migrate_to_v2()
+            if ver < 3:
+                self._migrate_to_v3()
             self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self.conn.commit()
+
+    def _migrate_to_v2(self) -> None:
+        """Playtest Stats: campaign provenance, scenario_versions, action_log."""
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(campaigns)")}
+        if "play_source" not in cols:
+            self.conn.execute(
+                "ALTER TABLE campaigns ADD COLUMN play_source TEXT NOT NULL DEFAULT 'unknown'"
+            )
+        if "scenario_revision" not in cols:
+            self.conn.execute("ALTER TABLE campaigns ADD COLUMN scenario_revision TEXT")
+        if "seed" not in cols:
+            self.conn.execute("ALTER TABLE campaigns ADD COLUMN seed INTEGER")
+        if "deterministic" not in cols:
+            self.conn.execute(
+                "ALTER TABLE campaigns ADD COLUMN deterministic INTEGER NOT NULL DEFAULT 1"
+            )
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS scenario_versions (
+                revision    TEXT PRIMARY KEY,
+                scenario_id TEXT NOT NULL,
+                captured_at TEXT NOT NULL,
+                source      TEXT NOT NULL DEFAULT 'play',
+                document    TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS action_log (
+                campaign_id TEXT NOT NULL,
+                seq         INTEGER NOT NULL,
+                ts          TEXT NOT NULL,
+                spec        TEXT NOT NULL,
+                ok          INTEGER NOT NULL DEFAULT 1,
+                error       TEXT,
+                chooser     TEXT,
+                PRIMARY KEY (campaign_id, seq)
+            );
+            """
+        )
+
+    def _migrate_to_v3(self) -> None:
+        """Pay index build/write-maintenance costs for indexed Stats reads."""
+        self.conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS campaigns_stats
+                ON campaigns(scenario_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS scenario_versions_stats
+                ON scenario_versions(scenario_id, captured_at DESC);
+            CREATE INDEX IF NOT EXISTS event_log_stats ON event_log(campaign_id, type);
+            CREATE INDEX IF NOT EXISTS roll_log_stats ON roll_log(campaign_id, outcome);
+            """
+        )
 
     def backup(self, dest_dir: str) -> dict:
         """Snapshot this store's sqlite file (+ Mnestic sidecar) into ``dest_dir``."""
@@ -508,10 +572,40 @@ class StateStore:
                 who         TEXT NOT NULL DEFAULT '',
                 text        TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS scenario_versions (
+                revision    TEXT PRIMARY KEY,
+                scenario_id TEXT NOT NULL,
+                captured_at TEXT NOT NULL,
+                source      TEXT NOT NULL DEFAULT 'play',
+                document    TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS action_log (
+                campaign_id TEXT NOT NULL,
+                seq         INTEGER NOT NULL,
+                ts          TEXT NOT NULL,
+                spec        TEXT NOT NULL,
+                ok          INTEGER NOT NULL DEFAULT 1,
+                error       TEXT,
+                chooser     TEXT,
+                PRIMARY KEY (campaign_id, seq)
+            );
             """
         )
-        if "runtime" not in {row["name"] for row in c.execute("PRAGMA table_info(campaigns)")}:
+        cols = {row["name"] for row in c.execute("PRAGMA table_info(campaigns)")}
+        if "runtime" not in cols:
             c.execute("ALTER TABLE campaigns ADD COLUMN runtime TEXT")
+        if "play_source" not in cols:
+            c.execute(
+                "ALTER TABLE campaigns ADD COLUMN play_source TEXT NOT NULL DEFAULT 'unknown'"
+            )
+        if "scenario_revision" not in cols:
+            c.execute("ALTER TABLE campaigns ADD COLUMN scenario_revision TEXT")
+        if "seed" not in cols:
+            c.execute("ALTER TABLE campaigns ADD COLUMN seed INTEGER")
+        if "deterministic" not in cols:
+            c.execute(
+                "ALTER TABLE campaigns ADD COLUMN deterministic INTEGER NOT NULL DEFAULT 1"
+            )
         c.commit()
 
     # -- campaign metadata --
@@ -556,18 +650,27 @@ class StateStore:
         with self.conn:
             runtime = json.dumps(c.runtime, sort_keys=True) if c.runtime is not None else None
             updated_at = now()
+            play_source = str(getattr(c, "play_source", None) or "unknown")
+            scenario_revision = getattr(c, "scenario_revision", None)
+            seed = getattr(c, "seed", None)
+            deterministic = 1 if getattr(c, "deterministic", True) else 0
             write = self.conn.execute(
                 """INSERT INTO campaigns
                    (id, scenario_id, ruleset, status, created_at, updated_at, current_location,
-                    objectives, runtime)
-                   VALUES (?,?,?,?,?,?,?,?,?)
+                    objectives, runtime, play_source, scenario_revision, seed, deterministic)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
                      status=excluded.status, updated_at=excluded.updated_at,
-                     current_location=excluded.current_location, objectives=excluded.objectives
+                     current_location=excluded.current_location, objectives=excluded.objectives,
+                     play_source=COALESCE(excluded.play_source, campaigns.play_source),
+                     scenario_revision=COALESCE(excluded.scenario_revision, campaigns.scenario_revision),
+                     seed=COALESCE(excluded.seed, campaigns.seed),
+                     deterministic=excluded.deterministic
                    WHERE campaigns.ruleset = excluded.ruleset
                      AND campaigns.runtime IS excluded.runtime""",
                 (c.id, c.scenario_id, c.ruleset, c.status, c.created_at, updated_at,
-                 c.current_location, json.dumps(c.objectives), runtime),
+                 c.current_location, json.dumps(c.objectives), runtime,
+                 play_source, scenario_revision, seed, deterministic),
             )
             if not write.rowcount:
                 raise ValueError("An existing campaign's ruleset and pinned runtime cannot change")
@@ -697,12 +800,13 @@ class StateStore:
         """Persist a campaign (idempotent). This is 'save' in save/resume."""
         self.create_campaign(c)
 
-    def load_campaign(self, campaign_id: str) -> Campaign:
-        """Reconstruct a campaign from its rows. This is 'resume'."""
+    def load_campaign_metadata(self, campaign_id: str) -> Campaign:
+        """Read campaign metadata without hydrating graph, rolls, or events."""
         row = self.conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
         if not row:
             raise KeyError(f"No campaign {campaign_id!r} in {self.path}")
-        c = Campaign(
+        keys = row.keys()
+        return Campaign(
             id=row["id"],
             scenario_id=row["scenario_id"],
             ruleset=row["ruleset"],
@@ -712,7 +816,15 @@ class StateStore:
             current_location=row["current_location"],
             objectives=json.loads(row["objectives"] or "{}"),
             runtime=json.loads(row["runtime"]) if row["runtime"] is not None else None,
+            play_source=str(row["play_source"] if "play_source" in keys and row["play_source"] else "unknown"),
+            scenario_revision=row["scenario_revision"] if "scenario_revision" in keys else None,
+            seed=row["seed"] if "seed" in keys else None,
+            deterministic=bool(row["deterministic"]) if "deterministic" in keys and row["deterministic"] is not None else True,
         )
+
+    def load_campaign(self, campaign_id: str) -> Campaign:
+        """Reconstruct a campaign from its rows. This is 'resume'."""
+        c = self.load_campaign_metadata(campaign_id)
         for e in self.conn.execute(
             "SELECT * FROM entities WHERE campaign_id=? ORDER BY id", (campaign_id,)
         ):
@@ -764,9 +876,140 @@ class StateStore:
 
     def list_campaigns(self) -> list[dict]:
         rows = self.conn.execute(
-            "SELECT id, scenario_id, ruleset, status, updated_at FROM campaigns ORDER BY updated_at DESC"
+            """SELECT id, scenario_id, ruleset, status, created_at, updated_at,
+                      current_location, play_source, scenario_revision, seed, deterministic
+               FROM campaigns ORDER BY updated_at DESC"""
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["deterministic"] = bool(d.get("deterministic", 1))
+            out.append(d)
+        return out
+
+    def campaigns_for_scenario(self, scenario_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT id, scenario_id, ruleset, status, created_at, updated_at,
+                      current_location, play_source, scenario_revision, seed, deterministic,
+                      objectives
+               FROM campaigns WHERE scenario_id=? ORDER BY updated_at DESC""",
+            (scenario_id,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["deterministic"] = bool(d.get("deterministic", 1))
+            d["objectives"] = json.loads(d.get("objectives") or "{}")
+            out.append(d)
+        return out
+
+    @staticmethod
+    def content_revision(document: dict) -> str:
+        """Path-independent digest of a scenario document for scenario_versions."""
+        canonical = json.dumps(document, sort_keys=True, default=str, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def upsert_scenario_version(
+        self, scenario_id: str, document: dict, *, source: str = "play",
+        revision: str | None = None,
+    ) -> str:
+        rev = revision or self.content_revision(document)
+        payload = json.dumps(document, sort_keys=True, default=str)
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO scenario_versions (revision, scenario_id, captured_at, source, document)
+                   VALUES (?,?,?,?,?)
+                   ON CONFLICT(revision) DO UPDATE SET
+                     scenario_id=excluded.scenario_id,
+                     source=CASE WHEN scenario_versions.source='save' THEN 'save' ELSE excluded.source END""",
+                (rev, scenario_id, now(), source, payload),
+            )
+        return rev
+
+    def load_scenario_version(self, revision: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT revision, scenario_id, captured_at, source, document FROM scenario_versions WHERE revision=?",
+            (revision,),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "revision": row["revision"],
+            "scenario_id": row["scenario_id"],
+            "captured_at": row["captured_at"],
+            "source": row["source"],
+            "document": json.loads(row["document"]),
+        }
+
+    def list_scenario_versions(self, scenario_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT revision, scenario_id, captured_at, source
+               FROM scenario_versions WHERE scenario_id=? ORDER BY captured_at DESC""",
+            (scenario_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def append_action(
+        self, campaign_id: str, spec: dict, *, ok: bool = True,
+        error: str | None = None, chooser: str | None = None,
+    ) -> int:
+        with self.conn:
+            row = self.conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) AS m FROM action_log WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchone()
+            seq = int(row["m"] or 0) + 1
+            self.conn.execute(
+                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (campaign_id, seq, now(), json.dumps(spec, sort_keys=True, default=str),
+                 1 if ok else 0, error, chooser),
+            )
+        return seq
+
+    def load_action_log(self, campaign_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT seq, ts, spec, ok, error, chooser FROM action_log
+               WHERE campaign_id=? ORDER BY seq""",
+            (campaign_id,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            out.append({
+                "seq": r["seq"],
+                "ts": r["ts"],
+                "spec": json.loads(r["spec"]),
+                "ok": bool(r["ok"]),
+                "error": r["error"],
+                "chooser": r["chooser"],
+            })
+        return out
+
+    def event_rows(self, campaign_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT id, ts, type, payload FROM event_log WHERE campaign_id=? ORDER BY rowid",
+            (campaign_id,),
+        ).fetchall()
+        return [
+            {"id": r["id"], "ts": r["ts"], "type": r["type"],
+             "payload": json.loads(r["payload"] or "{}")}
+            for r in rows
+        ]
+
+    def roll_rows(self, campaign_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT id, ts, actor, formula, total, dice, modifier, purpose, outcome
+               FROM roll_log WHERE campaign_id=? ORDER BY rowid""",
+            (campaign_id,),
+        ).fetchall()
+        return [
+            {
+                "id": r["id"], "ts": r["ts"], "actor": r["actor"], "formula": r["formula"],
+                "total": r["total"], "dice": json.loads(r["dice"] or "[]"),
+                "modifier": r["modifier"], "purpose": r["purpose"], "outcome": r["outcome"],
+            }
+            for r in rows
+        ]
 
     def close(self) -> None:
         mirror = getattr(self, "mirror", None)
