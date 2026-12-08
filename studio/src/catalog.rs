@@ -80,7 +80,7 @@ pub fn preview_quorum(spec: &QuorumKernel, action: &str, role: &str) -> Result<Q
     let payload = serde_json::json!({
         "kernels": spec, "action": action, "role": role,
     });
-    let mut command = Command::new("python3");
+    let mut command = crate::hold::python_command();
     // The catalog's pool preview has no campaign. Give the real Quorum engine
     // an isolated sample Pulse with the draft pinned directly onto it.
     command.args(["-c", r#"
@@ -161,7 +161,7 @@ fn save_kernel_with(
 
 fn studio_command() -> Command {
     let studio = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut command = Command::new("python3");
+    let mut command = crate::hold::python_command();
     command.arg(studio.join("build_catalog.py"));
     command
 }
@@ -190,7 +190,7 @@ pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario,
         "title": title,
         "ruleset": ruleset,
     });
-    let mut command = Command::new("python3");
+    let mut command = crate::hold::python_command();
     command.args([
         "-c",
         r#"
@@ -230,7 +230,7 @@ pub fn pack_save_queue(payload: &serde_json::Value) -> Result<serde_json::Value,
 }
 
 fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut command = Command::new("python3");
+    let mut command = crate::hold::python_command();
     command.args(["-m", "dmcore.pack_import", flag]);
     run_author(&mut command, Some(payload.to_string().as_bytes()))
 }
@@ -252,7 +252,7 @@ pub(crate) fn apply_board_in(
         "file": scene.file, "source": scene.source_yaml, "before": base,
         "after": scene, "dry": dry,
     });
-    let mut command = Command::new("python3");
+    let mut command = crate::hold::python_command();
     command.args(["-m", "dmcore.studio_author", "--root"]).arg(root);
     run_author(&mut command, Some(body.to_string().as_bytes()))
 }
@@ -1039,7 +1039,7 @@ mod tests {
         }
 
         fn command(&self) -> Command {
-            let mut command = Command::new("python3");
+            let mut command = crate::hold::python_command();
             command.args(["-c", r#"
 import runpy, sys
 from pathlib import Path

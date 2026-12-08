@@ -1,161 +1,320 @@
-"""Speech to text through the local Hex app (Parakeet).
+"""Local speech to text with NVIDIA Parakeet Unified English.
 
-The phone records a clip and posts the bytes here. This module converts the clip
-to the 16 kHz mono WAV that Hex expects, then runs Hex's own file-transcription
-command against the *running* app:
+The desk or a phone records a clip. This module turns it into 16 kHz mono WAV
+and runs the non-streaming sherpa-onnx build of Parakeet Unified English 0.6B
+on this machine. Hex is not involved. Nothing is sent to a cloud recogniser.
 
-    /Applications/Hex.app/Contents/MacOS/hex transcribe <wav> --json
+The weights are not in the repository. The first dictation downloads the int8
+model (about 650 MB) into the user cache on Windows, macOS, and Linux, unless
+``DM_PARAKEET_DIR`` already points at a directory that contains:
 
-Nothing leaves the machine and no speech model is loaded into this process — Hex
-already owns Parakeet, so we borrow it. That keeps the server thin and makes the
-phone's mic an input method, not a second brain.
-
-The command requires Hex's ``transcribe-files`` lab. Enable it once with::
-
-    hex labs on transcribe-files
+    encoder.int8.onnx  decoder.int8.onnx  joiner.int8.onnx  tokens.txt
 """
+
 from __future__ import annotations
 
-import json
+import array
 import os
 import shutil
-import subprocess
+import sys
+import tarfile
 import tempfile
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
-DEFAULT_HEX = "/Applications/Hex.app/Contents/MacOS/hex"
+MODEL_NAME = "Parakeet Unified English 0.6B"
+MODEL_DIRNAME = "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming"
+MODEL_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+    f"{MODEL_DIRNAME}.tar.bz2"
+)
+MODEL_FILES = (
+    "encoder.int8.onnx",
+    "decoder.int8.onnx",
+    "joiner.int8.onnx",
+    "tokens.txt",
+)
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # ~5 minutes of phone audio
 MAX_SECONDS = 300
 
-
-def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd, capture_output=True, text=True, timeout=timeout, check=False,
-    )
+_singleton: ParakeetTranscriber | None = None
 
 
 class VoiceError(Exception):
     """A transcribe request that cannot be honoured."""
 
 
-class HexTranscriber:
-    """Transcribe phone audio with the local Hex/Parakeet installation."""
+def cache_dir() -> Path:
+    """Where the ONNX files live. ``DM_PARAKEET_DIR`` wins."""
+    override = os.environ.get("DM_PARAKEET_DIR")
+    if override:
+        return Path(override)
+    return default_cache(sys.platform, Path.home(), os.environ)
 
-    def __init__(self, hex_cli: str | None = None, timeout: float = 120.0):
-        self.hex_cli = hex_cli or os.environ.get("DM_HEX_CLI") or DEFAULT_HEX
+
+def default_cache(platform: str, home: Path, env: dict[str, str]) -> Path:
+    """Platform cache for the weights. Same model on Windows and macOS."""
+    folder = Path("DungeonMaster") / "parakeet" / MODEL_DIRNAME
+    if platform == "win32":
+        root = env.get("LOCALAPPDATA") or env.get("APPDATA")
+        if root:
+            return Path(root) / folder
+        return home / "AppData" / "Local" / folder
+    if platform == "darwin":
+        return home / "Library" / "Caches" / folder
+    root = env.get("XDG_CACHE_HOME") or str(home / ".cache")
+    return Path(root) / "dungeonmaster" / "parakeet" / MODEL_DIRNAME
+
+
+def model_ready(directory: str | Path) -> bool:
+    directory = Path(directory)
+    return all((directory / name).is_file() and (directory / name).stat().st_size > 0 for name in MODEL_FILES)
+
+
+def install_archive(archive: str | Path, dest: str | Path) -> None:
+    """Copy the four model files out of a sherpa-onnx tar.bz2."""
+    archive = Path(archive)
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    found: set[str] = set()
+    with tarfile.open(archive, "r:bz2") as bundle:
+        for member in bundle.getmembers():
+            if not member.isfile():
+                continue
+            name = Path(member.name).name
+            if name not in MODEL_FILES or name in found:
+                continue
+            source = bundle.extractfile(member)
+            if source is None:
+                continue
+            target = dest / name
+            temporary = target.with_suffix(target.suffix + ".partial")
+            with temporary.open("wb") as out:
+                shutil.copyfileobj(source, out)
+            temporary.replace(target)
+            found.add(name)
+    missing = [name for name in MODEL_FILES if name not in found]
+    if missing:
+        raise VoiceError(
+            "The Parakeet download did not contain " + ", ".join(missing) + "."
+        )
+
+
+def _sherpa():
+    try:
+        import sherpa_onnx
+    except ImportError:
+        return None
+    return sherpa_onnx
+
+
+class ParakeetTranscriber:
+    """Transcribe a clip with Parakeet on this computer."""
+
+    def __init__(
+        self,
+        model_dir: str | Path | None = None,
+        decode=None,
+        fetch: bool | None = None,
+        timeout: float = 180.0,
+    ):
+        self.model_dir = Path(model_dir) if model_dir else None
+        self._decode = decode
         self.timeout = timeout
+        if fetch is None:
+            fetch = self.model_dir is None and not os.environ.get("DM_PARAKEET_DIR")
+        self.fetch = fetch
+        self._recognizer = None
+        self._lock = threading.RLock()
 
-    # -- discovery -------------------------------------------------------- #
-    def _available(self) -> bool:
-        return bool(self.hex_cli) and Path(self.hex_cli).exists()
+    def directory(self) -> Path:
+        return self.model_dir if self.model_dir is not None else cache_dir()
 
     def status(self) -> dict:
-        """What the phone needs to know before it offers the mic."""
-        ffmpeg = shutil.which("ffmpeg")
-        available = self._available()
-        detail = "Hex and ffmpeg are ready."
-        if not available:
-            detail = f"Hex was not found at {self.hex_cli}."
+        """What the desk shows before it offers the microphone."""
+        ffmpeg = shutil.which("ffmpeg") or ""
+        detail = f"{MODEL_NAME} is ready."
+        ready = True
+        if self._decode is None:
+            if not ffmpeg:
+                ready = False
+                detail = "ffmpeg is required to prepare audio for Parakeet."
+            elif _sherpa() is None:
+                ready = False
+                detail = "Install sherpa-onnx to run Parakeet (pip install sherpa-onnx)."
+            elif not model_ready(self.directory()):
+                ready = False
+                if self.fetch:
+                    detail = (
+                        f"{MODEL_NAME} is not downloaded yet. "
+                        "The first dictation downloads it (about 650 MB) and keeps it on this Mac or PC."
+                    )
+                else:
+                    detail = f"Parakeet files were not found in {self.directory()}."
         elif not ffmpeg:
-            detail = "ffmpeg is required to prepare audio for Hex."
+            ready = False
+            detail = "ffmpeg is required to prepare audio for Parakeet."
         return {
-            "ok": available and bool(ffmpeg),
-            "backend": "hex",
-            "model": "Parakeet (via Hex)",
-            "hex": self.hex_cli,
-            "ffmpeg": ffmpeg or "",
+            "ok": ready,
+            "backend": "parakeet",
+            "model": MODEL_NAME,
+            "model_dir": str(self.directory()),
+            "ffmpeg": ffmpeg,
             "detail": detail,
         }
 
-    # -- transcription ---------------------------------------------------- #
+    def transcribe_bytes(self, raw: bytes, content_type: str = "") -> dict:
+        """Return ``{"ok": True, "text": ...}`` or ``{"ok": False, "error": ...}``."""
+        if not raw:
+            return {"ok": False, "error": "the recording was empty"}
+        if len(raw) > MAX_AUDIO_BYTES:
+            return {"ok": False, "error": "that recording is too long (5 minutes max)"}
+        suffix = _suffix(content_type)
+        started = time.monotonic()
+        try:
+            if self._decode is None:
+                with self._lock:
+                    self._recognizer_locked()
+            with tempfile.TemporaryDirectory(prefix="dm-voice-") as workdir:
+                wav = self._to_wav(raw, workdir, suffix)
+                samples, rate = _read_wav(wav)
+                if not samples:
+                    return {"ok": False, "error": "Parakeet heard nothing in that recording"}
+                text = self._transcribe(samples, rate)
+        except VoiceError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return {"ok": False, "error": f"Parakeet could not transcribe that: {exc}"}
+
+        elapsed = round((time.monotonic() - started) * 1000)
+        text = (text or "").strip()
+        if not text:
+            return {"ok": False, "error": "Parakeet heard nothing in that recording"}
+        return {"ok": True, "text": text, "ms": elapsed}
+
+    def _transcribe(self, samples: list[float], rate: int) -> str:
+        with self._lock:
+            if self._decode is not None:
+                return str(self._decode(samples, rate) or "")
+            recognizer = self._recognizer_locked()
+            stream = recognizer.create_stream()
+            stream.accept_waveform(rate, samples)
+            recognizer.decode_stream(stream)
+            return str(getattr(stream.result, "text", "") or "")
+
+    def _recognizer_locked(self):
+        if self._recognizer is not None:
+            return self._recognizer
+        directory = self.directory()
+        if not model_ready(directory):
+            if not self.fetch:
+                raise VoiceError(f"Parakeet files were not found in {directory}.")
+            self._download(directory)
+        sherpa = _sherpa()
+        if sherpa is None:
+            raise VoiceError("Install sherpa-onnx to run Parakeet (pip install sherpa-onnx).")
+        threads = max(1, min(4, os.cpu_count() or 1))
+        self._recognizer = sherpa.OfflineRecognizer.from_transducer(
+            encoder=str(directory / "encoder.int8.onnx"),
+            decoder=str(directory / "decoder.int8.onnx"),
+            joiner=str(directory / "joiner.int8.onnx"),
+            tokens=str(directory / "tokens.txt"),
+            num_threads=threads,
+            sample_rate=16000,
+            feature_dim=80,
+            decoding_method="greedy_search",
+            model_type="nemo_transducer",
+            provider="cpu",
+        )
+        return self._recognizer
+
+    def _download(self, directory: Path) -> None:
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        handle = tempfile.NamedTemporaryFile(prefix="parakeet-", suffix=".tar.bz2", delete=False)
+        archive = Path(handle.name)
+        handle.close()
+        staging = directory.with_name(directory.name + ".partial")
+        try:
+            urllib.request.urlretrieve(MODEL_URL, archive)
+            if staging.exists():
+                shutil.rmtree(staging)
+            install_archive(archive, staging)
+            if directory.exists():
+                shutil.rmtree(directory)
+            staging.rename(directory)
+        except VoiceError:
+            raise
+        except Exception as exc:
+            raise VoiceError(f"Could not download Parakeet: {exc}") from exc
+        finally:
+            archive.unlink(missing_ok=True)
+            if staging.exists() and not model_ready(directory):
+                shutil.rmtree(staging, ignore_errors=True)
+
     def _to_wav(self, raw: bytes, workdir: str, suffix: str) -> str:
         source = os.path.join(workdir, "clip-src" + suffix)
-        with open(source, "wb") as fh:
-            fh.write(raw)
+        with open(source, "wb") as handle:
+            handle.write(raw)
         wav = os.path.join(workdir, "clip-16k.wav")
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
-            raise VoiceError("ffmpeg is not installed on the host")
-        proc = _run(
+            raise VoiceError("ffmpeg is not installed")
+        import subprocess
+
+        proc = subprocess.run(
             [
                 ffmpeg, "-nostdin", "-y", "-i", source,
                 "-t", str(MAX_SECONDS),
                 "-ar", "16000", "-ac", "1", "-f", "wav", wav,
             ],
+            capture_output=True,
+            text=True,
             timeout=60,
+            check=False,
         )
         if proc.returncode != 0 or not os.path.exists(wav):
             tail = (proc.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
             raise VoiceError(f"could not read that recording ({tail[0]})")
         return wav
 
-    def transcribe_bytes(self, raw: bytes, content_type: str = "") -> dict:
-        """Return ``{"ok": True, "text": ...}`` or ``{"ok": False, "error": ...}``.
 
-        This never raises for bad input; the caller turns the result into a JSON
-        reply. A genuinely unexpected failure is still reported as a failed
-        result rather than a 500.
-        """
-        if not raw:
-            return {"ok": False, "error": "the recording was empty"}
-        if len(raw) > MAX_AUDIO_BYTES:
-            return {"ok": False, "error": "that recording is too long (5 minutes max)"}
-        if not self._available():
-            return {
-                "ok": False,
-                "error": "Hex is not available on the host. Open Hex, then try again.",
-            }
-        suffix = ".webm"
-        ctype = (content_type or "").lower()
-        if "wav" in ctype:
-            suffix = ".wav"
-        elif "mp4" in ctype or "m4a" in ctype or "aac" in ctype:
-            suffix = ".m4a"
-        elif "ogg" in ctype:
-            suffix = ".ogg"
-
-        started = time.monotonic()
-        try:
-            with tempfile.TemporaryDirectory(prefix="dm-voice-") as workdir:
-                wav = self._to_wav(raw, workdir, suffix)
-                proc = _run(
-                    [self.hex_cli, "transcribe", wav, "--json"],
-                    timeout=self.timeout,
-                )
-        except VoiceError as e:
-            return {"ok": False, "error": str(e)}
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "Hex took too long to transcribe that"}
-        except OSError as e:
-            return {"ok": False, "error": f"could not run Hex: {e}"}
-
-        elapsed = round((time.monotonic() - started) * 1000)
-        if proc.returncode != 0:
-            message = (proc.stderr or proc.stdout or "").strip().splitlines()
-            hint = message[-1] if message else "Hex could not transcribe that"
-            if "transcribe-files" in hint:
-                hint = ("Hex file transcription is off. Run "
-                        "`hex labs on transcribe-files` on the host.")
-            return {"ok": False, "error": hint}
-
-        text = ""
-        try:
-            reply = json.loads(proc.stdout or "{}")
-            text = str(reply.get("text") or "").strip()
-        except json.JSONDecodeError:
-            # Older Hex builds print plain text rather than JSON.
-            text = (proc.stdout or "").strip()
-        if not text:
-            return {"ok": False, "error": "Hex heard nothing in that recording"}
-        return {"ok": True, "text": text, "ms": elapsed}
+def _suffix(content_type: str) -> str:
+    ctype = (content_type or "").lower()
+    if "wav" in ctype:
+        return ".wav"
+    if "mp4" in ctype or "m4a" in ctype or "aac" in ctype:
+        return ".m4a"
+    if "ogg" in ctype:
+        return ".ogg"
+    return ".webm"
 
 
-_singleton: HexTranscriber | None = None
+def _read_wav(path: str) -> tuple[list[float], int]:
+    import wave
+
+    with wave.open(path, "rb") as handle:
+        channels = handle.getnchannels()
+        width = handle.getsampwidth()
+        rate = handle.getframerate()
+        frames = handle.readframes(handle.getnframes())
+    if width != 2 or channels < 1 or rate <= 0:
+        raise VoiceError("could not read that recording (unexpected WAV layout)")
+    pcm = array.array("h")
+    pcm.frombytes(frames)
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    if channels > 1:
+        mixed = array.array("h")
+        for index in range(0, len(pcm) - channels + 1, channels):
+            mixed.append(sum(pcm[index:index + channels]) // channels)
+        pcm = mixed
+    return [sample / 32768.0 for sample in pcm], rate
 
 
-def get_transcriber() -> HexTranscriber:
+def get_transcriber() -> ParakeetTranscriber:
     global _singleton
     if _singleton is None:
-        _singleton = HexTranscriber()
+        _singleton = ParakeetTranscriber()
     return _singleton

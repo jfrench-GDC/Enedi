@@ -17,6 +17,7 @@ import shutil
 from contextlib import contextmanager
 from typing import Any
 
+from .filelock import exclusive
 from .scenario import Scenario, _as_list, load_scenario
 
 try:
@@ -465,13 +466,7 @@ class RevisionConflict(ValueError):
 @contextmanager
 def _document_lock(path: str):
     """Serialize writes from a browser host and the standalone native editor."""
-    try:
-        import fcntl
-    except ImportError:  # standalone Studio currently targets macOS
-        yield
-        return
-    with open(os.path.realpath(path) + ".write.lock", "a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive(os.path.realpath(path) + ".write.lock"):
         yield
 
 

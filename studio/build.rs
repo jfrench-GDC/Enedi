@@ -1,6 +1,6 @@
 use std::env;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -19,11 +19,14 @@ fn main() {
     println!("cargo:rerun-if-changed=../prototype/dmcore/rulings.py");
     println!("cargo:rerun-if-changed=../prototype/rulesets");
 
-    let output = Command::new("python3")
+    let python = python_program();
+    let output = Command::new(&python)
         .arg(&script)
         .env("PYTHONPATH", &prototype)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
         .output()
-        .unwrap_or_else(|err| panic!("python3 failed to start: {err}"));
+        .unwrap_or_else(|err| panic!("{python} failed to start: {err}"));
     if !output.status.success() {
         panic!(
             "rules catalog failed:\n{}",
@@ -31,4 +34,25 @@ fn main() {
         );
     }
     std::fs::write(&out, &output.stdout).unwrap_or_else(|err| panic!("write {out:?}: {err}"));
+}
+
+fn python_program() -> String {
+    let candidates: &[&str] = if cfg!(windows) {
+        &["py", "python", "python3"]
+    } else {
+        &["python3", "python"]
+    };
+    for candidate in candidates {
+        let ok = Command::new(candidate)
+            .args(["-c", "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if ok {
+            return (*candidate).to_string();
+        }
+    }
+    candidates[0].to_string()
 }

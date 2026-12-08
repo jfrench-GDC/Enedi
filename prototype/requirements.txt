@@ -6,3 +6,5 @@
 
 PyYAML>=6.0
 mnestic>=0.19.4
+# Local dictation. The Parakeet weights download on first use, not via pip.
+sherpa-onnx>=1.12.1
