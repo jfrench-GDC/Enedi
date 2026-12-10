@@ -87,6 +87,9 @@ pub fn help_look(k: &Kit) -> rune::HelpLook {
         .skip_delay(0.08)
 }
 
+/// Narrower than this, Studio shows one pane at a time.
+pub const PHONE_W: f32 = 720.0;
+
 pub fn frame(
     s: &Studio,
     cx: &mut Cx<Studio>,
@@ -95,29 +98,8 @@ pub fn frame(
     main: El,
     inspector: El,
 ) -> El {
-    let page = row()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .child(sidebar)
-        .child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
-    let title = text(s.toolbar_title())
-        .font(serif(k, 18.0))
-        .color(bone())
-        .min_w(0.0)
-        .truncate_fade()
-        .selection_enabled(false);
-    let toolbar = Toolbar::new().leading(title).trailing(actions(s, k));
-    let mut split = SplitView::new(page)
-        .sidebar(&s.sidebar, |s: &mut Studio| &mut s.sidebar, system_nav(s, k))
-        .toolbar(toolbar)
-        .titlebar_inset(cx.titlebar_inset())
-        .toolbar_in_panel()
-        .flat_main(true)
-        .frame_inset(0.0)
-        .hide_sidebar_toggle()
-        .reduced_motion(cx.is_reduced_motion());
+    let phone = cx.window_size().0 < PHONE_W;
+    s.phone.set(phone);
     let attach_inspector = matches!(
         s.surface,
         Surface::Board
@@ -127,8 +109,60 @@ pub fn frame(
             | Surface::Home
             | Surface::Library
             | Surface::Desk
+            | Surface::Review
     ) && s.shows_board_inspector();
-    if attach_inspector {
+    let (main, inspector) = if phone && attach_inspector && s.phone_side {
+        (inspector, None)
+    } else if phone {
+        (main, None)
+    } else {
+        (main, attach_inspector.then_some(inspector))
+    };
+    let mut page = row().w_full().h_full().min_h(0.0).min_w(0.0);
+    if !phone {
+        page = page.child(sidebar);
+    }
+    let page = page.child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
+    let title = text(s.toolbar_title())
+        .font(serif(k, 18.0))
+        .color(bone())
+        .min_w(0.0)
+        .truncate_fade()
+        .selection_enabled(false);
+    let mut trailing = actions(s, k);
+    if phone && attach_inspector {
+        let (label, help) = if s.phone_side {
+            ("Story", "Back to the main pane")
+        } else {
+            ("Details", "Show the side panel")
+        };
+        trailing = row().gap(8.0).center_y().shrink().child(trailing).child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .help(help)
+                .on_press(|s: &mut Studio| s.phone_side = !s.phone_side)
+                .build(k)
+                .key("phone-side"),
+        );
+    }
+    let toolbar = Toolbar::new().leading(title).trailing(trailing);
+    let mut split = SplitView::new(page);
+    // The browser build is one table's page: no app navigation to open.
+    if !crate::net::IN_BROWSER {
+        split = split.sidebar(&s.sidebar, |s: &mut Studio| &mut s.sidebar, system_nav(s, k));
+    }
+    let mut split = split
+        .toolbar(toolbar)
+        .titlebar_inset(cx.titlebar_inset())
+        .toolbar_in_panel()
+        .flat_main(true)
+        .frame_inset(0.0)
+        .reduced_motion(cx.is_reduced_motion());
+    // At the table the navigation starts folded, so its toggle stays in reach.
+    if s.surface != Surface::Desk {
+        split = split.hide_sidebar_toggle();
+    }
+    if let Some(inspector) = inspector {
         split = split.inspector(&s.inspector, |s: &mut Studio| &mut s.inspector, inspector);
     }
     split.build(k)
@@ -138,25 +172,28 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
     let my_rules = s.surface == Surface::Rules && s.rules_mine;
     let my_assets = s.surface == Surface::Assets && s.assets_mine;
-    let scenario_count = s
-        .scenarios
-        .iter()
-        .filter(|scene| !scene.file.is_empty() && !s.scenario_archived(&scene.file))
-        .count()
-        .to_string();
-    let rules_count = s
+    let community_count = |kind: &str| s.platform.store.listings.iter().filter(|row| row.kind == kind).count();
+    let scenario_count = (crate::model::shop_offer_scenarios().len()
+        + s.scenarios
+            .iter()
+            .filter(|scene| s.in_shop_scenario(scene) && !s.scenario_archived(&scene.file))
+            .count()
+        + community_count("scenario"))
+    .to_string();
+    let rules_count = (1 + s
         .books
         .iter()
-        .filter(|book| book.runs && !s.book_archived(&book.id))
+        .filter(|book| s.in_shop_ruleset(book) && !s.book_archived(&book.id))
         .count()
-        .to_string();
+        + community_count("ruleset"))
+    .to_string();
     let mut community = SidebarSection::new("Community")
         .collapsed(!s.community_open)
         .on_toggle(|s: &mut Studio, _| s.toggle_community())
         .row(nav_row(
             k,
             &icons::SEAL,
-            "Activity",
+            "News",
             "nav-news",
             0,
             s.surface == Surface::News,
@@ -197,19 +234,20 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                 },
             ));
     }
-    Sidebar::new()
+    let mut sidebar = Sidebar::new()
         .label("Enedi")
         .header(sidebar_brand(k))
         .header_padding(0.0, 8.0)
-        .child(nav_row(
-            k,
-            &icons::LANTERN,
-            "Play",
-            "nav-play",
-            0,
-            s.surface == Surface::Play || s.surface == Surface::Desk,
-            |s, _| s.show_play(),
-        ))
+        .child({
+            let mut row = SidebarRow::new("Play")
+                .icon(&icons::LANTERN)
+                .selected(s.surface == Surface::Play || s.surface == Surface::Desk)
+                .on_select(|s: &mut Studio, _| s.show_play());
+            if s.desk.is_some() {
+                row = row.detail("Live".to_string());
+            }
+            row.build(k).key("nav-play")
+        })
         .child(nav_divider(k, "nav-divider-play"))
         .section(community)
         .child(nav_divider(k, "nav-divider-stuff"))
@@ -253,7 +291,25 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     s.surface == Surface::PackImport,
                     |s, _| s.show_pack_import(),
                 )),
-        )
+        );
+    if s.platform.admin {
+        let pending = s.platform.store.pending_count() + s.platform.store.open_reports();
+        let mut review = SidebarRow::new("Store review")
+            .icon(&icons::QUILL_SEAL)
+            .selected(s.surface == Surface::Review)
+            .on_select(|s: &mut Studio, _| s.show_review());
+        if pending > 0 {
+            review = review.detail(pending.to_string());
+        }
+        sidebar = sidebar.child(nav_divider(k, "nav-divider-admin")).section(
+            SidebarSection::new("Admin")
+                .row(nav_row(k, &icons::RAIL_YOU, "Users", "nav-users", 0, s.surface == Surface::Users, |s, _| {
+                    s.show_users()
+                }))
+                .row(review.build(k).key("nav-review")),
+        );
+    }
+    sidebar
         .footer({
             let mut row = SidebarRow::new("Account")
                 .icon(&icons::GEAR)
@@ -310,10 +366,11 @@ fn shop_branch(s: &Studio, k: &Kit) -> El {
         .trailing(icon(glyph, 12.0).color(k.c.icon_faint).a11y_hidden())
         .selected(s.surface == Surface::Exchange)
         .on_select(|s: &mut Studio, _| {
-            s.toggle_shop();
-            if s.shop_open {
+            if s.surface != Surface::Exchange {
                 s.show_exchange();
+                return;
             }
+            s.toggle_shop();
         })
         .build(k)
         .key("open-exchange")
@@ -686,8 +743,14 @@ pub fn cover_columns(width: f32) -> usize {
 /// Explicit rows (not flex-wrap) keep every card visible; wrapping used to clip
 /// the shelf height to the first row.
 pub fn cover_rows(s: &Studio, cards: Vec<El>) -> El {
-    let cols = cover_columns(s.cover_shelf_w.get()).max(1);
-    let mut column = col().w_full().gap(COVER_GAP).items_start().key("cover-shelf");
+    card_rows(s, cards, COVER_CARD_W).key("cover-shelf")
+}
+
+/// [`cover_rows`] for cards of another width, such as audio cards. Not measured.
+pub fn card_rows(s: &Studio, cards: Vec<El>, card_w: f32) -> El {
+    let width = s.cover_shelf_w.get().max(card_w);
+    let cols = (((width + COVER_GAP) / (card_w + COVER_GAP)).floor() as usize).max(1);
+    let mut column = col().w_full().gap(COVER_GAP).items_start();
     let mut row_cards = Vec::new();
     for card in cards {
         row_cards.push(card);
@@ -735,6 +798,29 @@ pub fn scrolling(body: El) -> El {
                 })
                 .child(body),
         )
+}
+
+/// Joins hard-wrapped lines (YAML block text) into flowing sentences. Blank lines
+/// and list items keep their breaks. Same char count as the input, so typed
+/// prefixes measured on the raw text still line up.
+pub fn reflow(value: &str) -> String {
+    let lines: Vec<&str> = value.split('\n').collect();
+    let listed = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("- ")
+            || line.starts_with("* ")
+            || line.starts_with("• ")
+            || line.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    let mut out = String::with_capacity(value.len());
+    for (index, line) in lines.iter().enumerate() {
+        out.push_str(line);
+        if let Some(next) = lines.get(index + 1) {
+            let joins = !line.trim().is_empty() && !next.trim().is_empty() && !listed(next);
+            out.push(if joins { ' ' } else { '\n' });
+        }
+    }
+    out
 }
 
 pub fn prose(k: &Kit, value: &str) -> El {
@@ -1127,6 +1213,9 @@ fn actions(s: &Studio, k: &Kit) -> El {
         }
     }
     if s.surface == Surface::Desk {
+        if crate::net::IN_BROWSER {
+            return band;
+        }
         let open = s.editor_open;
         return band.child(
             Button::new("Edit")
@@ -1139,6 +1228,16 @@ fn actions(s: &Studio, k: &Kit) -> El {
                 .on_press(|s: &mut Studio| s.open_editor())
                 .build(k)
                 .key("edit-mode"),
+        );
+    }
+    if s.surface == Surface::Custom && !s.archived_view {
+        band = band.child(
+            Button::new("New scenario")
+                .variant(ButtonVariant::Submit)
+                .help("Start a blank scenario on the Dicebound rules")
+                .on_press(|s: &mut Studio| s.new_scenario())
+                .build(k)
+                .key("new-scenario"),
         );
     }
     if archive {
@@ -1239,7 +1338,7 @@ pub const FLASH_FADE_IN: f32 = 0.18;
 pub const FLASH_HOLD: f32 = 1.85;
 pub const FLASH_FADE_OUT: f32 = 0.45;
 
-pub fn flash_opacity(at: std::time::Instant) -> f32 {
+pub fn flash_opacity(at: web_time::Instant) -> f32 {
     let t = at.elapsed().as_secs_f32();
     if t < FLASH_FADE_IN {
         (t / FLASH_FADE_IN).clamp(0.0, 1.0)
@@ -1373,20 +1472,38 @@ pub fn status_color(status: &str) -> rune::Color {
     let lower = status.to_ascii_lowercase();
     if lower.contains("not written")
         || lower.contains("could not")
+        || lower.contains("cannot")
+        || lower.contains("can't")
+        || lower.contains("error")
         || lower.contains("failed")
+        || lower.contains("did not")
+        || lower.contains("table stopped")
+        || lower.contains("not reachable")
         || lower.contains("press delete")
         || lower.contains("press again")
         || lower.contains("invalid")
         || lower.contains("wait for")
+        || lower.contains("make a copy")
         || lower.starts_with("pick ")
+        || lower.starts_with("choose ")
+        || lower.contains("not found")
         || lower.contains("no scenario file")
         || lower.contains("has no scenario file")
     {
         color("#c44a3a")
-    } else if lower.contains("warning") {
+    } else if lower.contains("warning") || lower.contains("unsaved") || lower.contains("hides") {
         color("#C6A15A")
-    } else {
+    } else if lower.contains("saved")
+        || lower.contains("complete")
+        || lower.contains("created")
+        || lower.contains("valid")
+        || lower.contains("ready")
+        || lower.contains("up to date")
+        || lower.starts_with("check ok")
+    {
         color("#3d7a52")
+    } else {
+        color("#B8B0A0")
     }
 }
 
@@ -1454,7 +1571,7 @@ mod tests {
             visible_status(crate::model::Surface::Assets, "Added Card struggle."),
             ""
         );
-        assert!((flash_opacity(std::time::Instant::now()) - 0.0).abs() < 0.05);
+        assert!((flash_opacity(web_time::Instant::now()) - 0.0).abs() < 0.05);
         assert_eq!(
             toolbar_status(
                 "Ember Hollow: 4 places. Starting place is The Square. Names and doors line up."

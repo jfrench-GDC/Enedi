@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#131313">
+<title>Enedi</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#131313;color:#e8e4dc}
+#status{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;font:15px/1.5 system-ui,sans-serif;text-align:center;white-space:pre-wrap;z-index:1}
+#status.failed{align-items:flex-start;justify-content:flex-start;text-align:left;background:#131313;user-select:text}
+</style>
+<div id="status">Loading Enedi…</div>
+<script>
+// A crash in the app otherwise leaves a blank canvas; say so on screen and keep the last errors.
+window.enediErrors = [];
+(() => {
+    const report = console.error.bind(console);
+    const show = (text) => {
+        const status = document.querySelector('#status') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'status' }));
+        status.className = 'failed';
+        status.textContent = 'Enedi stopped.\n\n' + text + '\n\nReload the page to rejoin the table.';
+    };
+    console.error = (...parts) => {
+        const text = parts.map((part) => (part && part.stack) || String(part)).join(' ');
+        window.enediErrors.push(text);
+        if (window.enediErrors.length > 20) window.enediErrors.shift();
+        if (text.includes('panicked at')) show(text);
+        report(...parts);
+    };
+    window.enediFailed = show;
+})();
+</script>
+<script type="module">
+import init from './app.js';
+try {
+    await init();
+    if (!document.querySelector('#status.failed')) document.querySelector('#status')?.remove();
+} catch (error) {
+    if (!String(error).includes('Using exceptions for control flow')) {
+        console.error(error);
+        window.enediFailed(String(error));
+    } else {
+        document.querySelector('#status')?.remove();
+    }
+}
+</script>
+</html>

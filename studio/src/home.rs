@@ -142,7 +142,7 @@ fn action(
 }
 
 fn status(s: &Studio, k: &Kit) -> El {
-    let status = shell::visible_status(s.surface, &s.status);
+    let status = s.page_status();
     if status.is_empty() {
         return rune::col().key("status-line");
     }

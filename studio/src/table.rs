@@ -4,12 +4,12 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use serde_json::Value;
 
@@ -18,6 +18,10 @@ pub struct Desk {
     pub port: u16,
     token: String,
     host: Option<(Child, Launch)>,
+    /// The host's stderr, filled when it exits.
+    log: Option<Arc<Mutex<String>>>,
+    /// A browser page opened at the table's GM address; the server's GM cookie grants the role.
+    gm_page: bool,
 }
 
 impl Desk {
@@ -30,7 +34,21 @@ impl Desk {
     }
 
     pub fn is_guest(&self) -> bool {
-        self.host.is_none()
+        self.host.is_none() && !self.gm_page
+    }
+
+    pub fn is_gm_page(&self) -> bool {
+        self.gm_page
+    }
+
+    /// The host has exited: its last error line, or the exit status.
+    pub fn stopped(&mut self) -> Option<String> {
+        let (child, _) = self.host.as_mut()?;
+        let status = child.try_wait().ok()??;
+        let detail = self.log.as_ref().and_then(|log| {
+            log.lock().ok()?.lines().rev().find(|line| !line.trim().is_empty()).map(str::to_string)
+        });
+        Some(detail.unwrap_or_else(|| format!("the server stopped ({status})")))
     }
 
     pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
@@ -94,6 +112,20 @@ fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
     Ok((port, token))
 }
 
+/// The browser build's desk: the table that served the page. The browser
+/// already holds its token (and GM) cookies from `/?k=` or `/gm?k=`.
+#[cfg(target_arch = "wasm32")]
+pub fn page() -> Desk {
+    Desk {
+        scenario_id: String::new(),
+        port: 0,
+        token: crate::net::page_param("k").unwrap_or_default(),
+        host: None,
+        log: None,
+        gm_page: matches!(crate::net::page_path().as_str(), "/gm" | "/edit" | "/app" | "/studio" | "/rules"),
+    }
+}
+
 pub fn join_local(invite: &str) -> Result<Desk, String> {
     let (port, token) = parse_local_invite(invite)?;
     let roster = request_with_timeout(port, token, false, "GET", "/api/seats", None, Duration::from_secs(2), false)
@@ -101,7 +133,7 @@ pub fn join_local(invite: &str) -> Result<Desk, String> {
     if roster["access"] != "guest" {
         return Err("That link is not a Studio guest invite.".into());
     }
-    Ok(Desk { scenario_id: String::new(), port, token: token.to_string(), host: None })
+    Ok(Desk { scenario_id: String::new(), port, token: token.to_string(), host: None, log: None, gm_page: false })
 }
 
 /// The model the next table asks. Empty model fields leave the server's usual choice.
@@ -114,20 +146,21 @@ pub struct Launch {
     pub api_url: String,
     pub api_key: String,
     pub manual: bool,
+    /// Listen on the local network so guests can join. Solo tables stay on this computer.
+    pub lan: bool,
 }
 
-pub fn serve_args(file: &str, port: u16, token: &str, launch: &Launch) -> Vec<String> {
+/// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
+pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
     let mut args = vec![
         "-m".to_string(),
         "dmcore.serve".to_string(),
         "--scenario".to_string(),
-        format!("scenarios/{file}"),
+        crate::hold::scenarios_dir().join(file).to_string_lossy().into_owned(),
         "--host".to_string(),
-        "0.0.0.0".to_string(),
+        if launch.lan { "0.0.0.0" } else { "127.0.0.1" }.to_string(),
         "--port".to_string(),
         port.to_string(),
-        "--token".to_string(),
-        token.to_string(),
         "--force".to_string(),
         "--role-scoped".to_string(),
         "--db".to_string(),
@@ -153,6 +186,35 @@ pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Res
     start_in(file, scenario_id, launch, fresh, crate::hold::data_root().join("studio.sqlite").to_string_lossy().as_ref(), None)
 }
 
+fn started_slot() -> &'static Mutex<Option<Result<Desk, String>>> {
+    static STARTED: OnceLock<Mutex<Option<Result<Desk, String>>>> = OnceLock::new();
+    STARTED.get_or_init(|| Mutex::new(None))
+}
+
+static LAUNCHING: AtomicBool = AtomicBool::new(false);
+
+/// Start the table server on a worker thread. Collect it with [`take_started`].
+pub fn start_in_background(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> bool {
+    if LAUNCHING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let (file, scenario_id, launch) = (file.to_string(), scenario_id.to_string(), launch.clone());
+    thread::spawn(move || {
+        let result = start(&file, &scenario_id, &launch, fresh);
+        *started_slot().lock().unwrap_or_else(|err| err.into_inner()) = Some(result);
+        LAUNCHING.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+pub fn launching() -> bool {
+    LAUNCHING.load(Ordering::SeqCst)
+}
+
+pub fn take_started() -> Option<Result<Desk, String>> {
+    started_slot().lock().unwrap_or_else(|err| err.into_inner()).take()
+}
+
 fn private_token() -> Result<String, String> {
     let mut secret = [0u8; 24];
     getrandom::fill(&mut secret)
@@ -162,18 +224,14 @@ fn private_token() -> Result<String, String> {
 
 fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str, seed: Option<u32>) -> Result<Desk, String> {
     let prototype = crate::hold::prototype_root();
-    let scenario = prototype.join("scenarios").join(file);
+    let scenario = crate::hold::scenarios_dir().join(file);
     if !scenario.is_file() {
         return Err(format!("{file} is not in the scenario folder."));
     }
     let port = free_port()?;
     let token = private_token()?;
     let mut child = crate::hold::python_command();
-    let mut args = serve_args(file, port, &token, launch);
-    if std::path::Path::new(file).is_absolute() {
-        let index = args.iter().position(|arg| arg == "--scenario").unwrap();
-        args[index + 1] = file.to_string();
-    }
+    let mut args = serve_args(file, port, launch);
     if let Some(index) = args.iter().position(|arg| arg == "--db") {
         args[index + 1] = database.to_string();
     }
@@ -186,6 +244,7 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
     if let Some(seed) = seed {
         child.arg("--seed").arg(seed.to_string());
     }
+    child.env("DM_TABLE_TOKEN", &token);
     if !launch.ollama_url.is_empty() {
         child.env("DM_OLLAMA_URL", &launch.ollama_url);
     }
@@ -238,6 +297,8 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
                 port,
                 token,
                 host: Some((child, launch.clone())),
+                log: Some(log),
+                gm_page: false,
             });
         }
         if Instant::now() >= deadline {
@@ -250,9 +311,13 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
 }
 
 /// A finished table read. `error` is the engine's refusal.
+#[derive(Default)]
 pub struct DeskNote {
     pub state: Option<Value>,
     pub error: Option<String>,
+    /// The GM world, read alongside the state on the GM face.
+    pub gm: Option<Value>,
+    pub message: Option<String>,
 }
 
 /// A scenario document fetched or saved for the in-play editor.
@@ -390,6 +455,22 @@ pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -
             return true;
         }
     }
+    if let Some((path, body)) = action.as_ref().filter(|(path, _)| path == "/api/character/check") {
+        let rolls = |text: &str| {
+            serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|body| body.get("roll").and_then(Value::as_str).map(|roll| !roll.is_empty()))
+                .unwrap_or(false)
+        };
+        let waiting = queue.iter_mut().rev().find(|job| {
+            job.editor == 0
+                && job.action.as_ref().is_some_and(|(queued, sent)| queued == path && !rolls(sent))
+        });
+        if let Some(job) = waiting {
+            job.action = Some((path.clone(), body.to_string()));
+            return true;
+        }
+    }
     queue.push(Job {
         generation: box_.generation.load(Ordering::SeqCst),
         port,
@@ -416,46 +497,51 @@ fn start_worker() {
     if box_.busy.swap(true, Ordering::SeqCst) {
         return;
     }
-    thread::spawn(|| {
-        loop {
-            let job = {
-                let mut queue = inbox().queue.lock().unwrap_or_else(|err| err.into_inner());
-                if queue.is_empty() {
-                    None
-                } else {
-                    Some(queue.remove(0))
-                }
-            };
-            let Some(job) = job else {
-                inbox().busy.store(false, Ordering::SeqCst);
-                let still = inbox()
-                    .queue
-                    .lock()
-                    .unwrap_or_else(|err| err.into_inner());
-                if still.is_empty() || inbox().busy.swap(true, Ordering::SeqCst) {
-                    break;
-                }
-                drop(still);
-                continue;
-            };
-            if job.editor == 0 {
-                if let Some(action) = job.action.clone() {
-                    *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = Some(action);
-                }
-            }
-            let note = run_job(&job);
-            *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = None;
-            if job.editor != 1 && job.generation == inbox().generation.load(Ordering::SeqCst) {
-                *inbox().pending.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
-            }
-        }
-    });
+    #[cfg(not(target_arch = "wasm32"))]
+    thread::spawn(|| crate::net::block_on(drain()));
+    #[cfg(target_arch = "wasm32")]
+    crate::net::spawn(drain());
 }
 
-fn run_job(job: &Job) -> DeskNote {
+async fn drain() {
+    loop {
+        let job = {
+            let mut queue = inbox().queue.lock().unwrap_or_else(|err| err.into_inner());
+            if queue.is_empty() {
+                None
+            } else {
+                Some(queue.remove(0))
+            }
+        };
+        let Some(job) = job else {
+            inbox().busy.store(false, Ordering::SeqCst);
+            let empty = inbox()
+                .queue
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .is_empty();
+            if empty || inbox().busy.swap(true, Ordering::SeqCst) {
+                break;
+            }
+            continue;
+        };
+        if job.editor == 0 {
+            if let Some(action) = job.action.clone() {
+                *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = Some(action);
+            }
+        }
+        let note = run_job(&job).await;
+        *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        if job.editor != 1 && job.generation == inbox().generation.load(Ordering::SeqCst) {
+            *inbox().pending.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
+        }
+    }
+}
+
+async fn run_job(job: &Job) -> DeskNote {
     if job.editor == 1 {
-        let document = call(job.port, &job.token, job.gm, "GET", "/api/scenario", None);
-        let audio = call(job.port, &job.token, job.gm, "GET", "/api/audio", None);
+        let document = call(job.port, &job.token, job.gm, "GET", "/api/scenario", None).await;
+        let audio = call(job.port, &job.token, job.gm, "GET", "/api/audio", None).await;
         let mut note = EditorNote {
             document: None,
             revision: None,
@@ -476,17 +562,16 @@ fn run_job(job: &Job) -> DeskNote {
         if job.generation == inbox().generation.load(Ordering::SeqCst) {
             *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
         }
-        return DeskNote {
-            state: None,
-            error: None,
-        };
+        return DeskNote::default();
     }
+    let mut message = None;
     if let Some((path, body)) = &job.action {
-        match request(job.port, &job.token, job.gm, "POST", path, Some(body)) {
+        match ask(job.port, &job.token, job.gm, "POST", path, Some(body)).await {
             Ok(value) => {
                 if job.editor == 0 && value.get("system").is_some() && value.get("transcript").is_some() {
-                    return DeskNote { state: Some(value), error: None };
+                    return with_world(job, DeskNote { state: Some(value), ..DeskNote::default() }).await;
                 }
+                message = value.get("message").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_owned);
                 if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
                     *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(EditorNote {
                         revision: value.get("revision").and_then(Value::as_str).map(str::to_owned),
@@ -507,27 +592,46 @@ fn run_job(job: &Job) -> DeskNote {
                         saved: false,
                     });
                 }
-                return DeskNote {
+                return with_world(job, DeskNote {
                     state: err.state,
                     error: Some(err.message),
-                };
+                    ..DeskNote::default()
+                }).await;
             }
         }
     }
-    match call(job.port, &job.token, job.gm, "GET", "/api/state", None) {
-        Ok(state) => DeskNote {
-            state: Some(state),
-            error: None,
-        },
-        Err(err) => DeskNote {
-            state: None,
-            error: Some(err),
-        },
-    }
+    let note = match call(job.port, &job.token, job.gm, "GET", "/api/state", None).await {
+        Ok(state) => DeskNote { state: Some(state), message, ..DeskNote::default() },
+        Err(err) => DeskNote { error: Some(err), message, ..DeskNote::default() },
+    };
+    with_world(job, note).await
 }
 
-fn call(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, String> {
-    request(port, token, gm, method, path, body).map_err(|err| err.message)
+/// The GM face reads the whole world beside the table state.
+async fn with_world(job: &Job, mut note: DeskNote) -> DeskNote {
+    if job.gm && job.editor == 0 {
+        note.gm = call(job.port, &job.token, job.gm, "GET", "/api/gm/world", None).await.ok();
+    }
+    note
+}
+
+async fn call(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, String> {
+    ask(port, token, gm, method, path, body).await.map_err(|err| err.message)
+}
+
+/// One request from the desk queue: a socket on the desktop, `fetch` in the browser.
+async fn ask(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, TableRefusal> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        request(port, token, gm, method, path, body)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (port, token, gm);
+        let (status, text) =
+            crate::net::fetch(method, path, body.map(|text| ("application/json", text.as_bytes()))).await?;
+        parse_reply(status, &text)
+    }
 }
 
 struct TableRefusal {
@@ -626,7 +730,7 @@ fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
     let Some((head, body)) = text.split_once("\r\n\r\n") else {
         return Err("The table sent an incomplete reply.".to_string().into());
     };
-    let mut status = 0;
+    let mut status: u16 = 0;
     let mut seat = Vec::new();
     for (index, line) in head.lines().enumerate() {
         if index == 0 {
@@ -654,6 +758,10 @@ fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
         let mut cookies = inbox().cookies.lock().unwrap_or_else(|err| err.into_inner());
         *cookies = seat.join("; ");
     }
+    parse_reply(status, body)
+}
+
+fn parse_reply(status: u16, body: &str) -> Result<Value, TableRefusal> {
     let value: Value = serde_json::from_str(body.trim()).map_err(|_| {
         if status == 0 {
             "The table sent no state.".to_string()
@@ -773,17 +881,24 @@ mod live_tests {
         ] {
             assert!(parse_local_invite(invite).is_err(), "{invite}");
         }
-        let args = serve_args("scene.yaml", 9, "token", &Launch {
+        let args = serve_args("scene.yaml", 9, &Launch {
             provider: "scripted".into(), model: String::new(), decider: String::new(),
-            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false,
+            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: false,
         });
-        assert_eq!(args.iter().position(|arg| arg == "--host").and_then(|i| args.get(i + 1)).map(String::as_str), Some("0.0.0.0"));
+        let host = |args: &[String]| args.iter().position(|arg| arg == "--host").and_then(|i| args.get(i + 1)).cloned();
+        assert_eq!(host(&args).as_deref(), Some("127.0.0.1"));
+        assert!(!args.iter().any(|arg| arg == "--token" || arg == "token"));
+        let lan = serve_args("scene.yaml", 9, &Launch {
+            provider: "scripted".into(), model: String::new(), decider: String::new(),
+            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: true,
+        });
+        assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
     }
 
     #[test]
     #[ignore = "requires Python with the prototype dependencies installed"]
     fn dicebound_transport_switch_and_resume() {
-        struct Workspace(PathBuf);
+        struct Workspace(std::path::PathBuf);
         impl Drop for Workspace {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
@@ -792,16 +907,16 @@ mod live_tests {
         let root = Workspace(std::env::temp_dir().join(format!(
             "studio-dicebound-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_nanos(),
         )));
         std::fs::create_dir(&root.0).unwrap();
         let db = root.0.join("campaign.sqlite");
         let launch = Launch {
             provider: "scripted".into(), model: String::new(), decider: String::new(),
-            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false,
+            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: false,
         };
         let file = "nightmare_dicebound.yaml";
-        let scenarios = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/scenarios");
+        let scenarios = crate::hold::source_tree().join("../prototype/scenarios");
         let fixture = root.0.join(file);
         std::fs::copy(scenarios.join(file), &fixture).unwrap();
         std::fs::copy(scenarios.join("minster_journal.yaml"), root.0.join("minster_journal.yaml")).unwrap();
@@ -883,13 +998,13 @@ mod live_tests {
         let host_link = format!("http://127.0.0.1:{}/join?k={}", desk.port, desk.token());
         assert!(join_local(&host_link).is_err());
         let guest = join_local(invite).unwrap();
-        let guest_state = || call(guest.port, guest.token(), false, "GET", "/api/state", None).unwrap();
+        let guest_state = || crate::net::block_on(call(guest.port, guest.token(), false, "GET", "/api/state", None)).unwrap();
         let unseated = guest_state();
         assert_eq!(unseated["seated"], false);
         let seat = unseated["seats"].as_array().unwrap().iter()
             .find(|row| row["open"] == true).unwrap()["id"].clone();
         let claim = serde_json::json!({"seat": seat}).to_string();
-        let guest_post = |path| call(guest.port, guest.token(), false, "POST", path, Some(&claim)).unwrap();
+        let guest_post = |path| crate::net::block_on(call(guest.port, guest.token(), false, "POST", path, Some(&claim))).unwrap();
         guest_post("/api/seats/claim");
         assert_eq!(guest_state()["pc"]["id"], seat);
         guest_post("/api/seats/claim");

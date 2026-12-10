@@ -24,6 +24,13 @@ struct RulesFile {
     kernel_catalog: KernelCatalog,
 }
 
+/// A browser has no scenario folder; the table it joined is the only scenario.
+#[cfg(target_arch = "wasm32")]
+pub fn scenarios() -> Vec<Scenario> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn scenarios() -> Vec<Scenario> {
     let root = crate::hold::scenarios_dir();
     let entries =
@@ -64,6 +71,11 @@ pub fn save_rules(book: &Book) -> Result<Book, String> {
 
 pub fn reset_rules(book: &Book) -> Result<Book, String> {
     studio_catalog(Some(("--reset", book)))
+}
+
+/// Run a ruleset's creation rules over a builder draft (`{id, sheet, roll?, rev}`).
+pub fn check_character(request: &serde_json::Value) -> Result<serde_json::Value, String> {
+    studio_catalog(Some(("--check-character", request)))
 }
 
 pub fn check_kernel(spec: &EngineSpec) -> Result<EngineSpec, String> {
@@ -160,9 +172,8 @@ fn save_kernel_with(
 }
 
 fn studio_command() -> Command {
-    let studio = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut command = crate::hold::python_command();
-    command.arg(studio.join("build_catalog.py"));
+    command.arg(crate::hold::studio_script("build_catalog.py"));
     command
 }
 
@@ -1117,7 +1128,7 @@ systems.OVERLAY_DIR = Path(sys.argv.pop(1))
 runpy.run_path(sys.argv.pop(1), run_name="__main__")
 "#]);
             command.arg(&self.0)
-                .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("build_catalog.py"));
+                .arg(crate::hold::source_tree().join("build_catalog.py"));
             command
         }
     }

@@ -20,6 +20,14 @@ pub fn open(path: &Path) -> Option<Pixels> {
     Some(cache().get()?.file(path, 156.0, 2.0).pixels().clone())
 }
 
+/// Decode a downloaded picture for a plate `width` points wide; `None` until it is on disk.
+pub fn open_at(path: &Path, width: f32) -> Option<Pixels> {
+    if !path.is_file() {
+        return None;
+    }
+    Some(cache().get()?.file(path, width, 2.0).pixels().clone())
+}
+
 /// Decode scenario cover art stored as `scenario.yaml|image.jpg`.
 pub fn open_scenario_art(art: &str) -> Option<Pixels> {
     let art = art.trim();
@@ -29,6 +37,12 @@ pub fn open_scenario_art(art: &str) -> Option<Pixels> {
     let (file, name) = art.split_once('|')?;
     let path = crate::audio::picture_path(file, name)?;
     open(&path)
+}
+
+/// Card or cover art stored as `owner.yaml|image.jpg`, decoded for a plate `width` points wide.
+pub fn open_scenario_art_at(art: &str, width: f32) -> Option<Pixels> {
+    let (file, name) = art.trim().split_once('|')?;
+    open_at(&crate::audio::picture_path(file, name)?, width)
 }
 
 /// Cover for a ruleset: chosen `art` first, else the built-in OGA plate.

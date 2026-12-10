@@ -18,7 +18,7 @@ pub use rulebook::{EntryFields, EntryKind, RuleField, LANDS_ON, SHAPES};
 #[derive(Clone, Debug)]
 pub struct FlashNotice {
     pub text: String,
-    pub at: std::time::Instant,
+    pub at: web_time::Instant,
     pub seq: u64,
 }
 
@@ -40,6 +40,10 @@ pub enum Surface {
     Account,
     /// The live player or GM desk. The table engine stays the server.
     Desk,
+    /// Admin: Enedi accounts.
+    Users,
+    /// Admin: community store submissions and reports.
+    Review,
 }
 
 /// Which shelf of the shop is open.
@@ -62,6 +66,73 @@ pub enum AssetKind {
     Locations,
     Icons,
     Docs,
+}
+
+/// The GM workspace's own controls. The world itself is `Studio::gm_world`.
+pub struct GmScreen {
+    /// Story, Table, Combat, Map, Battle, Notes, Tables, Sound, or Show.
+    pub stage: String,
+    /// The entity open in the inspector: (kind, id).
+    pub pick: Option<(String, String)>,
+    pub search: TextEdit,
+    pub closed: std::collections::HashSet<String>,
+    pub amount: TextEdit,
+    pub condition: TextEdit,
+    pub fact: TextEdit,
+    pub formula: TextEdit,
+    pub public_roll: bool,
+    pub note: Option<String>,
+    pub note_title: TextEdit,
+    pub note_body: TextEdit,
+    pub sticky: TextEdit,
+    pub table_edit: Option<String>,
+    pub table_name: TextEdit,
+    pub table_rows: TextEdit,
+    pub show_title: TextEdit,
+    pub show_text: TextEdit,
+    pub set_name: TextEdit,
+    pub marker: TextEdit,
+    /// The place whose battle map is open; empty follows the party.
+    pub battle_at: String,
+    /// Move, Reveal, Hide, or Measure.
+    pub battle_tool: String,
+    pub battle_token: Option<String>,
+    pub measure: Option<(i64, i64)>,
+    pub measured: Option<String>,
+    pub shop_size: i64,
+}
+
+impl Default for GmScreen {
+    fn default() -> Self {
+        Self {
+            stage: "story".into(),
+            pick: None,
+            search: TextEdit::new(""),
+            closed: ["bestiary", "library", "kit_items"].into_iter().map(String::from).collect(),
+            amount: TextEdit::new("1"),
+            condition: TextEdit::new(""),
+            fact: TextEdit::new(""),
+            formula: TextEdit::new("1d20"),
+            public_roll: false,
+            note: None,
+            note_title: TextEdit::new(""),
+            note_body: TextEdit::new(""),
+            sticky: TextEdit::new(""),
+            table_edit: None,
+            table_name: TextEdit::new(""),
+            table_rows: TextEdit::new(""),
+            show_title: TextEdit::new(""),
+            show_text: TextEdit::new(""),
+            set_name: TextEdit::new(""),
+            marker: TextEdit::new(""),
+            battle_at: String::new(),
+            battle_tool: "move".into(),
+            battle_token: None,
+            measure: None,
+            measured: None,
+            shop_size: 5,
+        }
+    }
 }
 
 /// Which face of the live table is open.
@@ -943,11 +1014,10 @@ pub fn default_card_face(kind: &str) -> CardFace {
             slots: vec![
                 slot("kicker", "Kind", "kind", 0.08, 0.04, 0.5, 0.05),
                 slot("title", "Title", "name", 0.08, 0.10, 0.84, 0.08),
-                slot("art", "Art", "art", 0.08, 0.20, 0.84, 0.30),
-                slot("cost", "1st cost", "abilities.0.cost", 0.08, 0.52, 0.4, 0.06),
-                slot("cost2", "2nd cost", "abilities.1.cost", 0.52, 0.52, 0.4, 0.06),
-                slot("abilities", "Abilities", "abilities", 0.08, 0.60, 0.84, 0.26),
-                slot("footer", "Id", "id", 0.08, 0.90, 0.4, 0.05),
+                slot("art", "Art", "art", 0.08, 0.19, 0.84, 0.28),
+                slot("abilities", "Abilities", "abilities", 0.08, 0.49, 0.84, 0.22),
+                slot("body", "Notes", "notes", 0.08, 0.72, 0.84, 0.18),
+                slot("footer", "Id", "id", 0.08, 0.92, 0.4, 0.04),
             ],
         },
         other => CardFace {
@@ -1298,6 +1368,15 @@ pub struct Book {
     /// World catalog: climates, surfaces, trigger kinds, clock types, ops.
     #[serde(default)]
     pub world: serde_json::Value,
+    /// Premade characters this ruleset adds (builder drafts, rules-checked on save).
+    #[serde(default)]
+    pub characters: Vec<serde_json::Value>,
+    /// The catalog ruleset this one was copied from; its first save starts from it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub forked_from: String,
+    /// The character sheet (`schema`) and the premades the catalog ships (`shipped`).
+    #[serde(default, skip_serializing)]
+    pub character_library: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -2326,7 +2405,7 @@ struct SceneBed {
     /// Final mix gain once a fade-in finishes (may be > 1 when a Voice boost carries it).
     target_gain: f32,
     fade_from: f32,
-    fade_started: Option<std::time::Instant>,
+    fade_started: Option<web_time::Instant>,
     fade_ms: u64,
 }
 
@@ -2445,7 +2524,6 @@ pub struct Studio {
     /// The Your Stuff branch of the nav is open.
     pub stuff_open: bool,
     /// Community Scenarios side panel is the guest-invite join form.
-    pub library_join: bool,
     /// Who sits at this machine, and which model the next table asks.
     pub account: crate::account::Account,
     pub account_name: TextEdit,
@@ -2467,6 +2545,8 @@ pub struct Studio {
     pub model_note: String,
     pub account_save_error: String,
     pub model_discovery: Option<crate::account::ModelDiscovery>,
+    /// News feed, Enedi account, and the admin editor.
+    pub platform: crate::platform::Platform,
     /// Shelves are showing archived things.
     pub archived_view: bool,
     /// The last Delete press, waiting for a second press.
@@ -2511,13 +2591,22 @@ pub struct Studio {
     scrub_exact: bool,
     pub table: TablePlan,
     pub confirm_new_for: Option<String>,
-    /// Work ids listed from this window (`scenario:…` or `ruleset:…`). Nothing is charged.
-    pub listed: Vec<String>,
     pub status: String,
+    /// Last status text seen by `poll`, and the page that was open when it appeared.
+    status_seen: String,
+    status_page: Surface,
     /// Top-center one-shot note. Fades in, holds, fades out — never sticky page copy.
     pub flash: Option<FlashNotice>,
     flash_seq: u64,
     pub desk: Option<crate::table::Desk>,
+    /// Face and title of a table server still starting in the background.
+    pub starting_table: Option<(DeskFace, String)>,
+    /// A close or quit was refused once because of unsaved work; the next one goes through.
+    pub confirm_quit: bool,
+    /// A scenario the Board was asked to open while the current one has unsaved edits.
+    pub confirm_leave: Option<String>,
+    /// First-run setup, shown until the player has a settings file.
+    pub welcome: Option<crate::welcome::Welcome>,
     pub desk_face: DeskFace,
     /// The last table state drawn on the desk.
     pub table_state: Option<serde_json::Value>,
@@ -2531,9 +2620,12 @@ pub struct Studio {
     pub desk_reaction: Option<String>,
     pub desk_terminal_dismissed: bool,
     pub desk_reset_confirm: bool,
-    pub desk_at: Option<std::time::Instant>,
+    pub desk_at: Option<web_time::Instant>,
     /// The open page of the player rail or the GM desk. Empty uses that face's first page.
     pub desk_tab: String,
+    /// The GM workspace: the whole world, linked, as the table last reported it.
+    pub gm_world: Option<serde_json::Value>,
+    pub gm: GmScreen,
     /// RHSP attention pulses — new pack / journal / vitals while another tab is open.
     pub rail_pulse: HashMap<String, u32>,
     /// Last attention fingerprint acknowledged per rail tab.
@@ -2556,7 +2648,7 @@ pub struct Studio {
     pub desk_seen: Vec<String>,
     pub desk_typed_primed: bool,
     pub desk_type_key: String,
-    pub desk_type_at: Option<std::time::Instant>,
+    pub desk_type_at: Option<web_time::Instant>,
     /// In-play scenario editor. Session only; the document is saved through the table API.
     pub editor_open: bool,
     pub editor_tab: String,
@@ -2580,20 +2672,22 @@ pub struct Studio {
     /// Overlapping pool-roll layers (Voice carries pitch/gain from LoopSpan).
     dice_voices: Vec<crate::voice::Voice>,
     /// Shared tumble clock — animation and SFX both key off this Instant.
-    dice_tumble_at: Option<std::time::Instant>,
+    dice_tumble_at: Option<web_time::Instant>,
     /// Staggered layer starts: when to fire which take at what gain.
-    dice_sfx_due: Vec<(std::time::Instant, String, f32)>,
+    dice_sfx_due: Vec<(web_time::Instant, String, f32)>,
     last_dice_take: String,
     /// Dicebound creation. Two dice, six faces, three icon slots.
     pub forge_hp: i32,
     pub forge_sanity: i32,
     pub forge_slots: Vec<String>,
     pub forge_seeded: bool,
+    /// "Who are you" at the start of a run: premade, as written, or built.
+    pub chargen: crate::chargen::Chargen,
     /// Fingerprint of the dice last drawn, and when the *pool* tumble should finish.
     pub dice_mark: String,
-    pub dice_until: Option<std::time::Instant>,
+    pub dice_until: Option<web_time::Instant>,
     /// When the theater d20 tumble should finish (separate from the pool well).
-    pub theater_dice_until: Option<std::time::Instant>,
+    pub theater_dice_until: Option<web_time::Instant>,
     /// How many dice the current tumble SFX layers for (pool, theater, or boss pair).
     dice_sfx_count: usize,
     /// Pool cascade vs single/heavy d20 voice.
@@ -2609,8 +2703,16 @@ pub struct Studio {
     pub cover_shelf_w: std::cell::Cell<f32>,
     /// The first frame may grow a tiny restored window on an unscaled display. Once.
     pub display_fit: bool,
+    /// The window is phone-narrow: one pane at a time, set each frame.
+    pub phone: std::cell::Cell<bool>,
+    /// On a phone, the side panel fills the screen in place of the main pane.
+    pub phone_side: bool,
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    /// Inspector width to restore when leaving the table.
+    pub inspector_before_desk: Option<f32>,
+    /// The app navigation's open state from before a scenario folded it away.
+    pub nav_before_desk: Option<bool>,
     /// Board camera. 1 is the size the cards are laid out at. Pan is in view points.
     pub graph_zoom: f32,
     pub graph_pan: (f32, f32),
@@ -2681,6 +2783,16 @@ fn json_text(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The ruleset an import starts on: Dicebound, then Ember-Lite, then the first that runs.
+pub fn default_pack_ruleset(books: &[Book]) -> String {
+    ["dicebound", "ember-lite"]
+        .iter()
+        .find(|id| books.iter().any(|book| book.id == **id && book.runs))
+        .map(|id| id.to_string())
+        .or_else(|| books.iter().find(|book| book.runs).map(|book| book.id.clone()))
+        .unwrap_or_else(|| "ember-lite".into())
+}
+
 impl Studio {
     pub fn sample() -> Studio {
         let account = crate::account::Account::load();
@@ -2694,22 +2806,20 @@ impl Studio {
         let google_drive_token = TextEdit::new(&account.google_drive_token);
         let mut scenarios = crate::catalog::scenarios();
         // Unit tests mutate the open board; unlock shipped catalog copies in-memory only.
-        for scene in &mut scenarios {
-            scene.built_in = false;
+        if cfg!(test) {
+            for scene in &mut scenarios {
+                scene.built_in = false;
+            }
         }
         let (families, books, kernel_catalog) = crate::catalog::rules();
-        let pack_ruleset = books
-            .iter()
-            .find(|book| book.runs)
-            .map(|book| book.id.clone())
-            .unwrap_or_else(|| "ember-lite".into());
+        let pack_ruleset = default_pack_ruleset(&books);
         let open = scenarios
             .iter()
             .find(|scene| scene.id == "ember-hollow")
             .or_else(|| scenarios.first())
             .map(|scene| scene.id.clone());
         let mut studio = Studio {
-            surface: Surface::Library,
+            surface: Surface::Play,
             scenarios,
             scenario: open.clone(),
             section: Section::Locations,
@@ -2753,7 +2863,6 @@ impl Studio {
             community_open: true,
             shop_open: true,
             stuff_open: false,
-            library_join: false,
             account,
             account_name,
             ollama_url,
@@ -2771,6 +2880,7 @@ impl Studio {
             model_note: String::new(),
             account_save_error: String::new(),
             model_discovery: None,
+            platform: crate::platform::Platform::new(),
             archived_view: false,
             pending_delete: None,
             hold: crate::hold::Hold::load(),
@@ -2799,13 +2909,18 @@ impl Studio {
             scrub_want: None,
             scrub_exact: false,
             table: TablePlan {
-                company: None,
+                company: Some(Company::Solo),
                 guide: Guide::Ai,
                 scenario: open,
             },
             confirm_new_for: None,
-            listed: Vec::new(),
             status: String::new(),
+            status_seen: String::new(),
+            status_page: Surface::Home,
+            starting_table: None,
+            confirm_quit: false,
+            confirm_leave: None,
+            welcome: None,
             flash: None,
             flash_seq: 0,
             desk: None,
@@ -2823,6 +2938,8 @@ impl Studio {
             desk_reset_confirm: false,
             desk_at: None,
             desk_tab: String::new(),
+            gm_world: None,
+            gm: GmScreen::default(),
             rail_pulse: HashMap::new(),
             rail_ack: HashMap::new(),
             rail_snap: None,
@@ -2862,6 +2979,7 @@ impl Studio {
             forge_sanity: 10,
             forge_slots: Vec::new(),
             forge_seeded: false,
+            chargen: crate::chargen::Chargen::default(),
             dice_mark: String::new(),
             dice_until: None,
             theater_dice_until: None,
@@ -2872,9 +2990,13 @@ impl Studio {
             ui_zoom_user: 1.0,
             cover_shelf_w: std::cell::Cell::new(560.0),
             display_fit: false,
+            phone: std::cell::Cell::new(false),
+            phone_side: false,
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
             // The player and GM rail starts at the wide end of its range.
             inspector: PaneState::new(480.0).range(260.0, 480.0),
+            inspector_before_desk: None,
+            nav_before_desk: None,
             graph_zoom: 1.0,
             graph_pan: (24.0, 12.0),
             graph_view: [0.0, 0.0, 0.0, 0.0],
@@ -2894,7 +3016,20 @@ impl Studio {
             board_view_menu: false,
         };
         studio.load_fields();
+        if !cfg!(test) && !crate::account::settings_exist() {
+            studio.begin_welcome();
+        }
         studio
+    }
+
+    /// A ruleset's display name, never its id.
+    pub fn ruleset_label(&self, id: &str) -> String {
+        self.books
+            .iter()
+            .find(|book| book.id == id)
+            .map(|book| book.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| self.family_name(id))
     }
 
     pub fn family_name(&self, id: &str) -> String {
@@ -2911,11 +3046,13 @@ impl Studio {
             Surface::Play => "Play".into(),
             Surface::Exchange => "Shop".into(),
             Surface::Library => "Scenarios".into(),
-            Surface::News => "Activity".into(),
+            Surface::News => "News".into(),
             Surface::Custom => "Custom Scenarios".into(),
             Surface::Assets => "Assets".into(),
             Surface::PackImport => "Pack Import".into(),
             Surface::Account => "Account".into(),
+            Surface::Users => "Users".into(),
+            Surface::Review => "Store review".into(),
             Surface::Desk => self.desk_heading(),
             Surface::Board => self
                 .open_scenario()
@@ -2988,6 +3125,22 @@ impl Studio {
     /// Drop pending campaign confirm when leaving a page. Flash toasts keep fading on their own.
     pub(crate) fn enter_surface(&mut self, next: Surface) {
         if self.surface != next {
+            crate::chargen::leave(self);
+            // A running scenario takes the window: app navigation folds away and
+            // the table panel runs narrower so the story keeps its reading width.
+            if next == Surface::Desk {
+                self.inspector_before_desk = Some(self.inspector.width());
+                self.inspector.set_width(self.inspector.width().min(DESK_PANEL_W));
+                self.nav_before_desk = Some(self.sidebar.is_open());
+                self.sidebar.set_open(false);
+            } else if self.surface == Surface::Desk {
+                if let Some(width) = self.inspector_before_desk.take() {
+                    self.inspector.set_width(width);
+                }
+                if let Some(open) = self.nav_before_desk.take() {
+                    self.sidebar.set_open(open);
+                }
+            }
             if self.surface == Surface::Board && self.section == Section::Stats {
                 self.apply_stats_inspector_chrome(Section::Locations);
                 self.section = Section::Locations;
@@ -3003,6 +3156,26 @@ impl Studio {
             }
         }
         self.surface = next;
+        if matches!(next, Surface::Library | Surface::Rules | Surface::Custom | Surface::Exchange) {
+            self.refresh_store(false);
+        }
+    }
+
+    /// Remember which page raised the current status so other pages do not inherit it.
+    pub fn note_status_page(&mut self) {
+        if self.status != self.status_seen {
+            self.status_seen = self.status.clone();
+            self.status_page = self.surface;
+        }
+    }
+
+    /// Status for the page on screen: a fresh message, or one raised on this page.
+    pub fn page_status(&self) -> &str {
+        if self.status != self.status_seen || self.status_page == self.surface {
+            crate::shell::visible_status(self.surface, &self.status)
+        } else {
+            ""
+        }
     }
 
     /// Show a top-center pill that fades away. Does not stick in page status.
@@ -3014,7 +3187,7 @@ impl Studio {
         self.flash_seq = self.flash_seq.wrapping_add(1);
         self.flash = Some(FlashNotice {
             text,
-            at: std::time::Instant::now(),
+            at: web_time::Instant::now(),
             seq: self.flash_seq,
         });
     }
@@ -3045,8 +3218,13 @@ impl Studio {
         self.community_open = true;
         self.shop_open = true;
         self.enter_surface(Surface::Library);
+        self.shop_pick = None;
         if self.scenario.is_none() {
-            self.scenario = self.scenarios.first().map(|s| s.id.clone());
+            self.scenario = self
+                .scenarios
+                .iter()
+                .find(|scene| self.in_shop_scenario(scene))
+                .map(|scene| scene.id.clone());
         }
         self.selection = match self.scenario.clone() {
             Some(id) => Selection::Scenario(id),
@@ -3091,6 +3269,7 @@ impl Studio {
     pub fn show_news(&mut self) {
         self.community_open = true;
         self.enter_surface(Surface::News);
+        self.refresh_news(false);
     }
 
     pub fn show_custom(&mut self) {
@@ -3144,7 +3323,7 @@ impl Studio {
         if company == Company::Solo {
             self.table.guide = Guide::Ai;
         }
-        self.surface = Surface::Play;
+        self.enter_surface(Surface::Play);
         self.status.clear();
     }
 
@@ -3237,6 +3416,10 @@ impl Studio {
         }
         #[cfg(not(test))]
         {
+            if crate::table::launching() {
+                self.status = "The table is still starting.".into();
+                return;
+            }
             if crate::table::busy() {
                 self.status = "Wait for the current table action before switching campaigns.".into();
                 return;
@@ -3252,6 +3435,7 @@ impl Studio {
             };
             let mut launch = self.account.launch();
             launch.manual = guide == Guide::Human;
+            launch.lan = self.table.company == Some(Company::Group);
             let reuse = self.desk.as_ref().is_some_and(|desk| desk.uses(&launch));
             if reuse && !fresh && self.desk.as_ref().is_some_and(|desk| desk.scenario_id == id) {
                 self.desk_face = face;
@@ -3264,38 +3448,81 @@ impl Studio {
                     return;
                 }
             } else {
-                match crate::table::start(&file, &id, &launch, fresh) {
-                    Ok(desk) => self.desk = Some(desk),
-                    Err(err) => {
-                        self.status = err;
-                        return;
-                    }
-                }
+                self.desk = None;
+                crate::table::start_in_background(&file, &id, &launch, fresh);
+                self.starting_table = Some((face, title.clone()));
+                self.status = format!("Starting {title}…");
+                return;
             }
-            self.desk_face = face;
-            self.desk_ability = None;
-            self.desk_theater_seen = [None, None];
-            self.desk_reaction = None;
-            self.desk_terminal_dismissed = false;
-            self.desk_reset_confirm = false;
-            self.table_state = None;
-            self.desk_at = None;
-            self.forge_seeded = false;
-            self.forge_hp = 15;
-            self.forge_sanity = 10;
-            self.forge_slots.clear();
-            self.ensure_forge_slots();
-            self.dice_mark.clear();
-            self.dice_until = None;
-            self.theater_dice_until = None;
-            self.dice_tumble_at = None;
-            self.theater_dice_mark = None;
-            self.clear_dice_sfx();
-            crate::table::clear_seat();
-            self.surface = Surface::Desk;
-            self.status = format!("{title} is on the table.");
-            self.refresh_desk();
+            self.seat_desk(face, &title);
         }
+    }
+
+    /// Collect a table server started in the background and open its desk.
+    pub fn take_started_table(&mut self) -> bool {
+        let Some(result) = crate::table::take_started() else {
+            return false;
+        };
+        let Some((face, title)) = self.starting_table.take() else {
+            return true;
+        };
+        match result {
+            Ok(desk) => {
+                self.desk = Some(desk);
+                self.seat_desk(face, &title);
+            }
+            Err(err) => {
+                let lower = err.to_ascii_lowercase();
+                let hint = if lower.contains("provider") || lower.contains("ollama") || lower.contains("model") {
+                    " The GM's model isn't reachable. Start it, or choose Offline in Account to play now."
+                } else {
+                    ""
+                };
+                self.status = format!("{title} did not start: {err}{hint}");
+            }
+        }
+        true
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    fn seat_desk(&mut self, face: DeskFace, title: &str) {
+        self.desk_face = face;
+        self.desk_ability = None;
+        self.desk_theater_seen = [None, None];
+        self.desk_reaction = None;
+        self.desk_terminal_dismissed = false;
+        self.desk_reset_confirm = false;
+        self.table_state = None;
+        self.desk_at = None;
+        self.forge_seeded = false;
+        self.forge_hp = 15;
+        self.forge_sanity = 10;
+        self.forge_slots.clear();
+        self.ensure_forge_slots();
+        self.dice_mark.clear();
+        self.dice_until = None;
+        self.theater_dice_until = None;
+        self.dice_tumble_at = None;
+        self.theater_dice_mark = None;
+        self.clear_dice_sfx();
+        crate::table::clear_seat();
+        self.enter_surface(Surface::Desk);
+        self.status = format!("{title} is on the table.");
+        self.refresh_desk();
+    }
+
+    /// Notice a table server that exited on its own, and say how to bring it back.
+    pub fn check_host(&mut self) -> bool {
+        let Some(reason) = self.desk.as_mut().and_then(|desk| desk.stopped()) else {
+            return false;
+        };
+        self.desk = None;
+        self.table_state = None;
+        if self.surface == Surface::Desk {
+            self.enter_surface(Surface::Play);
+        }
+        self.status = format!("The table stopped: {reason}. Press Play to start it again.");
+        true
     }
 
     pub fn reveal_desk(&mut self) {
@@ -3303,7 +3530,7 @@ impl Studio {
             self.status = "Play a scenario to open the desk.".into();
             return;
         }
-        self.surface = Surface::Desk;
+        self.enter_surface(Surface::Desk);
         self.refresh_desk();
     }
 
@@ -3358,9 +3585,21 @@ impl Studio {
         self.show_desk(DeskFace::Gm);
     }
 
-    fn show_desk(&mut self, face: DeskFace) {
+    /// Solo play with the AI GM keeps the GM screen out of reach so the scenario stays unspoiled.
+    pub fn gm_screen_hidden(&self) -> bool {
+        if self.desk.as_ref().is_some_and(|desk| desk.is_gm_page()) {
+            return false;
+        }
+        self.table.company == Some(Company::Solo) && self.table.guide == Guide::Ai
+    }
+
+    pub(crate) fn show_desk(&mut self, face: DeskFace) {
         if face == DeskFace::Gm && self.desk.as_ref().is_some_and(|desk| desk.is_guest()) {
             self.status = "Only the host can open the GM desk.".into();
+            return;
+        }
+        if face == DeskFace::Gm && self.gm_screen_hidden() {
+            self.status = "Solo play hides the GM screen. Choose Group on the Play page to open it.".into();
             return;
         }
         if self.desk_face != face {
@@ -3374,8 +3613,19 @@ impl Studio {
             return;
         }
         self.enter_surface(Surface::Desk);
+        self.fit_gm_workspace(face == DeskFace::Gm);
         self.desk_at = None;
         self.refresh_desk();
+    }
+
+    /// The GM workspace narrows the inspector so the world browser and stage get the room.
+    pub fn fit_gm_workspace(&mut self, gm: bool) {
+        if gm {
+            self.inspector.set_open(true);
+            self.inspector.set_width(self.inspector.width().min(GM_PANEL_W));
+        } else {
+            self.inspector.set_width(DESK_PANEL_W.min(self.inspector_before_desk.unwrap_or(DESK_PANEL_W)));
+        }
     }
 
     pub fn set_desk_tab(&mut self, id: &str) {
@@ -3399,6 +3649,14 @@ impl Studio {
 
     pub fn journal_open(&self, id: &str) -> bool {
         self.desk_open.iter().any(|row| row == id)
+    }
+
+    pub fn open_journal_entry(&mut self, page: &str, id: &str) {
+        self.desk_tab = "journal".into();
+        self.desk_journal = page.to_string();
+        if !self.journal_open(id) {
+            self.desk_open.push(id.to_string());
+        }
     }
 
     pub fn toggle_journal_row(&mut self, id: &str) {
@@ -3510,7 +3768,7 @@ impl Studio {
                     boost: None,
                     target_gain: gain,
                     fade_from: 0.0,
-                    fade_started: Some(std::time::Instant::now()),
+                    fade_started: Some(web_time::Instant::now()),
                     fade_ms: SCENE_BED_FADE_IN_MS,
                 };
                 if gain > 1.0 {
@@ -3830,7 +4088,7 @@ impl Studio {
                         return;
                     }
                     let (send, receive) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
+                    crate::net::background(move || {
                         let _ = send.send(crate::table::transcribe(port, &token, &file));
                     });
                     s.desk_transcription = Some((port, campaign, face, receive));
@@ -3886,7 +4144,7 @@ impl Studio {
         match recording.stop() {
             Ok(wav) => {
                 let (send, receive) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
+                crate::net::background(move || {
                     let _ = send.send(crate::table::transcribe_audio(port, &token, "audio/wav", &wav));
                 });
                 self.desk_transcription = Some((port, campaign, self.desk_face, receive));
@@ -3937,6 +4195,123 @@ impl Studio {
             Err(error) => self.desk_voice_note = error,
         }
         true
+    }
+
+    /// One GM power on the live table (`/api/gm/act`). The reply refreshes state and world.
+    pub fn gm_act(&mut self, body: serde_json::Value) {
+        self.desk_act("/api/gm/act", body);
+    }
+
+    pub fn gm_pick(&mut self, kind: &str, id: &str) {
+        self.gm.pick = Some((kind.to_string(), id.to_string()));
+        self.gm.amount = TextEdit::new("1");
+        self.gm.condition = TextEdit::new("");
+        self.inspector.set_open(true);
+    }
+
+    pub fn gm_stage(&mut self, stage: &str) {
+        self.gm.stage = stage.to_string();
+        self.gm.measure = None;
+        self.gm.measured = None;
+    }
+
+    pub fn gm_toggle_section(&mut self, id: &str) {
+        if !self.gm.closed.remove(id) {
+            self.gm.closed.insert(id.to_string());
+        }
+    }
+
+    /// The amount typed in the inspector, at least 1.
+    pub fn gm_amount(&self) -> i64 {
+        self.gm.amount.text.trim().parse::<i64>().unwrap_or(1).max(1)
+    }
+
+    pub fn gm_open_note(&mut self, id: Option<&str>) {
+        let found = id.and_then(|id| {
+            self.gm_world
+                .as_ref()
+                .and_then(|world| world.pointer("/desk/notes"))
+                .and_then(serde_json::Value::as_array)
+                .and_then(|notes| notes.iter().find(|note| note.get("id").and_then(serde_json::Value::as_str) == Some(id)))
+                .cloned()
+        });
+        let text = |key: &str| {
+            found
+                .as_ref()
+                .and_then(|note| note.get(key))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        self.gm.note = Some(id.unwrap_or("").to_string());
+        self.gm.note_title = TextEdit::new(&text("title"));
+        self.gm.note_body = TextEdit::new(&text("body"));
+        self.gm.stage = "notes".into();
+    }
+
+    pub fn gm_save_note(&mut self) {
+        let id = self.gm.note.clone().unwrap_or_default();
+        let body = serde_json::json!({
+            "op": "note_save",
+            "id": id,
+            "title": self.gm.note_title.text.trim(),
+            "body": self.gm.note_body.text,
+        });
+        self.gm_act(body);
+        if id.is_empty() {
+            self.gm.note = None;
+        }
+    }
+
+    pub fn gm_edit_table(&mut self, id: Option<&str>) {
+        let found = id.and_then(|id| {
+            self.gm_world
+                .as_ref()
+                .and_then(|world| world.get("tables"))
+                .and_then(serde_json::Value::as_array)
+                .and_then(|tables| tables.iter().find(|table| table.get("id").and_then(serde_json::Value::as_str) == Some(id)))
+                .cloned()
+        });
+        let name = found.as_ref().and_then(|t| t.get("name")).and_then(serde_json::Value::as_str).unwrap_or("");
+        let rows: Vec<String> = found
+            .as_ref()
+            .and_then(|t| t.get("rows"))
+            .and_then(serde_json::Value::as_array)
+            .map(|rows| rows.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
+        self.gm.table_edit = Some(id.unwrap_or("").to_string());
+        self.gm.table_name = TextEdit::new(name);
+        self.gm.table_rows = TextEdit::new(&rows.join("\n"));
+    }
+
+    pub fn gm_save_table(&mut self) {
+        let rows: Vec<String> = self
+            .gm
+            .table_rows
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|row| !row.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let body = serde_json::json!({
+            "op": "table_save",
+            "id": self.gm.table_edit.clone().unwrap_or_default(),
+            "name": self.gm.table_name.text.trim(),
+            "rows": rows,
+        });
+        self.gm_act(body);
+        self.gm.table_edit = None;
+    }
+
+    pub fn gm_roll(&mut self, formula: &str) {
+        let body = serde_json::json!({
+            "op": "roll",
+            "formula": formula,
+            "label": formula,
+            "public": self.gm.public_roll,
+        });
+        self.gm_act(body);
     }
 
     pub fn desk_act(&mut self, path: &str, body: serde_json::Value) {
@@ -4092,7 +4467,7 @@ impl Studio {
     }
 
     fn start_dice_tumble_n(&mut self, count: usize, kind: crate::desk::DiceSfxKind) {
-        let at = std::time::Instant::now();
+        let at = web_time::Instant::now();
         let until = at + std::time::Duration::from_millis(crate::desk::DICE_ROLL_MS);
         self.dice_sfx_kind = kind;
         self.dice_sfx_count = match kind {
@@ -4185,7 +4560,7 @@ impl Studio {
             crate::desk::DiceSfxKind::D20 => self.dice_sfx_count.clamp(1, 2),
             crate::desk::DiceSfxKind::Hits => self.dice_sfx_count.clamp(1, 12),
         };
-        let start = self.dice_tumble_at.unwrap_or_else(std::time::Instant::now);
+        let start = self.dice_tumble_at.unwrap_or_else(web_time::Instant::now);
         self.dice_sfx_due.clear();
         for index in 0..count {
             for (delay_ms, gain) in crate::desk::dice_hit_schedule(index, kind) {
@@ -4206,7 +4581,7 @@ impl Studio {
 
     pub fn tick_dice_sfx(&mut self) -> bool {
         self.prune_dice_voices();
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let sfx_until = match self.dice_sfx_kind {
             crate::desk::DiceSfxKind::Pool => self.dice_until,
             crate::desk::DiceSfxKind::D20 | crate::desk::DiceSfxKind::Hits => {
@@ -4393,7 +4768,7 @@ impl Studio {
                     if !mark.is_empty() && mark != self.dice_mark {
                         let already_tumbling = self
                             .dice_until
-                            .is_some_and(|until| std::time::Instant::now() < until);
+                            .is_some_and(|until| web_time::Instant::now() < until);
                         self.dice_mark = mark;
                         // Roll button starts the tumble immediately; a late
                         // reply only refreshes faces unless nothing is spinning.
@@ -4403,11 +4778,24 @@ impl Studio {
                     }
                     self.table_state = Some(state);
                     crate::desk::sync_rail_notices(self);
+                    crate::chargen::sync(self);
                     self.seed_forge();
                     if crate::desk::creating(self) {
                         self.inspector.set_open(true);
                     }
                     self.sync_scene_audio();
+                }
+                if let Some(world) = note.gm {
+                    if self.gm_world.as_ref().and_then(|old| old.get("campaign_id")) != world.get("campaign_id") {
+                        self.gm.pick = None;
+                        self.gm.note = None;
+                        self.gm.battle_at.clear();
+                        self.gm.battle_token = None;
+                    }
+                    self.gm_world = Some(world);
+                }
+                if let Some(message) = note.message.filter(|_| self.desk_face == DeskFace::Gm) {
+                    self.show_flash(message);
                 }
                 if let Some(err) = note.error {
                     self.status = err;
@@ -4415,16 +4803,6 @@ impl Studio {
                 true
             }
             None => false,
-        }
-    }
-
-    pub fn toggle_list(&mut self, id: &str, title: &str) {
-        if let Some(index) = self.listed.iter().position(|row| row == id) {
-            self.listed.remove(index);
-            self.status = format!("{title} unlisted.");
-        } else {
-            self.listed.push(id.to_string());
-            self.status = format!("{title} listed.");
         }
     }
 
@@ -4451,22 +4829,35 @@ impl Studio {
         }
     }
 
-    pub fn is_listed(&self, id: &str) -> bool {
-        self.listed.iter().any(|row| row == id)
+    /// Shop shelf: catalog scenarios. Your own work reaches the Shop through review
+    /// and shows under Community; until then it stays in Your Stuff.
+    pub fn in_shop_scenario(&self, scene: &Scenario) -> bool {
+        !scene.file.is_empty() && scene.built_in
+    }
+
+    /// Shop › Scenarios pick: an unbought offer goes to `shop_pick`; anything owned opens as the scenario.
+    pub fn pick_shop_scenario(&mut self, id: &str) {
+        let unbought = shop_offer_scenario(id).is_some()
+            && !self.scenarios.iter().any(|scene| scene.id == id);
+        self.platform.store.pick = None;
+        if unbought {
+            self.shop_pick = Some(id.to_string());
+            return;
+        }
+        self.shop_pick = None;
+        self.pick_scenario(id);
+    }
+
+    /// Shop shelf: catalog rule sets.
+    pub fn in_shop_ruleset(&self, book: &Book) -> bool {
+        book.id != "card-struggle" && book.built_in
     }
 
     pub fn pick_scenario(&mut self, id: &str) {
-        self.library_join = false;
         self.scenario = Some(id.to_string());
         self.selection = Selection::Scenario(id.to_string());
         self.enter_surface(Surface::Library);
         self.load_fields();
-    }
-
-    pub fn pick_join_table(&mut self) {
-        self.library_join = true;
-        self.enter_surface(Surface::Library);
-        self.selection = Selection::None;
     }
 
     /// The scenario open in the library is the one the Player and GM desks run.
@@ -4497,10 +4888,41 @@ impl Studio {
             self.status = "Scenario not found.".into();
             return;
         }
+        if self.dirty && self.scenario.as_deref().is_some_and(|open| open != id) {
+            if self.confirm_leave.as_deref() != Some(id) {
+                let title = self.open_scenario().map(|scene| scene.title.clone()).unwrap_or_default();
+                self.confirm_leave = Some(id.to_string());
+                self.status = format!("{title} has unsaved changes. Save first, or open it again to discard them.");
+                return;
+            }
+            self.discard_open_scenario();
+        }
+        self.confirm_leave = None;
         self.scenario = Some(id.to_string());
         self.table.scenario = Some(id.to_string());
         self.focus.clear();
         self.open_board();
+    }
+
+    /// Unsaved work anywhere: Board or Rules fields, the live editor, or an engine draft.
+    pub fn has_unsaved(&self) -> bool {
+        self.dirty || self.editor_dirty || self.engine_draft().is_some_and(|draft| draft.dirty())
+    }
+
+    /// Throw away unsaved Board edits by reading the open scenario back from disk.
+    fn discard_open_scenario(&mut self) {
+        self.dirty = false;
+        let Some(open) = self.open_scenario() else { return };
+        if open.file.is_empty() || cfg!(test) {
+            return;
+        }
+        let path = crate::hold::scenarios_dir().join(&open.file);
+        let Some(mut fresh) = crate::catalog::read_scenario(&path) else { return };
+        let id = open.id.clone();
+        if let Some(scene) = self.scenarios.iter_mut().find(|scene| scene.id == id) {
+            fresh.built_in = scene.built_in;
+            *scene = fresh;
+        }
     }
 
     pub fn open_board(&mut self) {
@@ -5406,6 +5828,7 @@ impl Studio {
 
     /// Shop Rule Sets: select a listing for the side panel (does not open the editor).
     pub fn pick_shop_ruleset(&mut self, id: &str) {
+        self.platform.store.pick = None;
         self.rules_mine = false;
         self.book = None;
         self.screens = false;
@@ -6432,6 +6855,8 @@ impl Studio {
         self.surface = Surface::Rules;
         self.book = Some(id.to_string());
         if changed {
+            crate::chargen::leave(self);
+            self.drafts.remove("chargen-library-pick");
             self.seed_rules_rail();
             self.designer.enter_book();
             self.pending_delete = None;
@@ -6508,6 +6933,9 @@ impl Studio {
 
     /// Ensure the open book has a card face for `kind` (Dicebound-quality defaults).
     pub fn ensure_kit_face(&mut self, kind: &str) {
+        if !self.book_editable() {
+            return;
+        }
         let Some(book) = self
             .books
             .iter_mut()
@@ -7914,6 +8342,10 @@ impl Studio {
                 self.status = "Choose a ruleset to save.".into();
                 return;
             }
+            if let Err(error) = crate::chargen::fold_into_book(self) {
+                self.status = format!("Not written. {error}");
+                return;
+            }
             if cfg!(test) {
                 self.status = "Not written. Use an isolated rules profile to test saving.".into();
                 return;
@@ -8091,6 +8523,9 @@ impl Studio {
             runtime_status: "book_only".into(),
             kit: RulesKit::default(),
             world: serde_json::json!({}),
+            characters: Vec::new(),
+            forked_from: String::new(),
+            character_library: serde_json::Value::Null,
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
@@ -8193,11 +8628,15 @@ impl Studio {
             format!("{} copy ({})", source.name, n - 1)
         };
         let mut book = source;
+        if book.forked_from.is_empty() {
+            book.forked_from = book.id.clone();
+        }
         book.id = new_id.clone();
         book.name = name;
         book.built_in = false;
         book.revision.clear();
         book.credit = Credits::from_fork(&book.credit, &self.account.name);
+        crate::chargen::fork_cast(&mut book);
         self.engine_drafts.remove(&new_id);
         self.books.push(book);
         self.open_rules_book(&new_id);
@@ -8205,6 +8644,39 @@ impl Studio {
         self.dirty = true;
         self.status = "Editable copy created. Save to keep it.".into();
         self.show_flash("Editable copy created.");
+    }
+
+    /// A blank scenario of the author's own on the Dicebound rules.
+    pub fn new_scenario(&mut self) {
+        let mut n = 1;
+        let (id, title) = loop {
+            let title = if n == 1 { "Untitled scenario".to_string() } else { format!("Untitled scenario {n}") };
+            let id = slug(&title);
+            if !self.scenarios.iter().any(|scene| scene.id == id || scene.file == format!("{id}.yaml")) {
+                break (id, title);
+            }
+            n += 1;
+        };
+        let ruleset = if self.books.iter().any(|book| book.id == "dicebound") { "dicebound" } else { "ember-lite" };
+        if cfg!(test) {
+            self.status = "Not written. Use an isolated scenario folder to test creating.".into();
+            return;
+        }
+        match crate::catalog::create_scenario(&id, &title, ruleset) {
+            Ok(mut scene) => {
+                scene.built_in = false;
+                if scene.credit.author.is_empty() && !self.account.name.trim().is_empty() {
+                    scene.credit.author = self.account.name.trim().to_string();
+                }
+                let new_id = scene.id.clone();
+                self.scenarios.push(scene);
+                self.archived_view = false;
+                self.open_scenario_board(&new_id);
+                self.status = format!("{title} created. Name it in the inspector, then Save.");
+                self.show_flash("New scenario created.");
+            }
+            Err(error) => self.status = format!("Could not create a scenario. {error}"),
+        }
     }
 
     /// Fork a catalog scenario into an editable copy; retains original designer/publisher.
@@ -11335,7 +11807,7 @@ fn fresh_id(existing: &[String], prefix: &str) -> String {
     }
 }
 
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
     for ch in name.chars() {
@@ -11373,6 +11845,18 @@ fn with_entries(mut chapters: Vec<Chapter>, placed: &[(&str, Entry)]) -> Vec<Cha
         }
     }
     chapters
+}
+
+const DESK_PANEL_W: f32 = 440.0;
+const GM_PANEL_W: f32 = 360.0;
+
+/// Scenarios the shop sells that are not on this machine until bought.
+pub fn shop_offer_scenarios() -> Vec<Scenario> {
+    vec![vestry_lamp()]
+}
+
+pub fn shop_offer_scenario(id: &str) -> Option<Scenario> {
+    shop_offer_scenarios().into_iter().find(|scene| scene.id == id)
 }
 
 fn vestry_lamp() -> Scenario {
@@ -11464,6 +11948,9 @@ fn card_struggle() -> Book {
         runtime_status: "book_only".into(),
         kit: RulesKit::default(),
         world: serde_json::json!({}),
+        characters: Vec::new(),
+        forked_from: String::new(),
+        character_library: serde_json::Value::Null,
     }
 }
 
@@ -12422,6 +12909,9 @@ fn json_str(value: &serde_json::Value, key: &str) -> String {
 }
 
 fn scene_binding(state: &serde_json::Value) -> bool {
+    if crate::chargen::open(state) {
+        return true;
+    }
     let pool = state
         .get("system")
         .and_then(|system| system.get("pool"))

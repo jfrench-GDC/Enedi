@@ -156,6 +156,15 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if !id.is_empty() {
         page = page.child(shell::kicker(k, &id));
     }
+    if let Some(scene) = s.open_scenario().filter(|scene| scene.built_in) {
+        let copy_id = scene.id.clone();
+        page = page.child(shell::ownership_lock_banner(
+            k,
+            "scenario",
+            &scene.id,
+            move |s: &mut Studio| s.duplicate_scenario(&copy_id),
+        ));
+    }
     let body = col()
         .w_full()
         .gap(12.0)
@@ -319,13 +328,6 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             let mut basics = body;
             if let Some(scene) = s.open_scenario() {
                 if scene.built_in {
-                    let copy_id = scene.id.clone();
-                    basics = basics.child(shell::ownership_lock_banner(
-                        k,
-                        "scenario",
-                        &scene.id,
-                        move |s: &mut Studio| s.duplicate_scenario(&copy_id),
-                    ));
                     basics = basics
                         .child(shell::prose(k, &scene.title).key("scenario-title-locked"))
                         .child(shell::shop_credit_pills(k, &scene.credit))

@@ -882,8 +882,8 @@ pub fn vary(span: LoopSpan, pitch_unit: f32, volume_unit: f32) -> (f32, f32) {
 
 /// Two different units from the clock, for one pitch roll and one volume roll.
 pub fn roll() -> (f32, f32) {
-    let tick = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let tick = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(1) as u64;
     let mixed = tick.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -1046,8 +1046,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "dm-flac-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
@@ -1070,8 +1070,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "dm-channels-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
@@ -1150,8 +1150,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "dm-loop-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
@@ -1229,8 +1229,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "dm-playlist-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));

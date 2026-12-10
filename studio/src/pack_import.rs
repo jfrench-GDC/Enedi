@@ -78,7 +78,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .gap(14.0)
         .child(shell::prose(
             k,
-            "Paste a folder or PDF path, then Scan. Review what turns up, skip anything you don't want, and Commit to create the scenario.",
+            "Choose a PDF or a folder, then Scan. Review what turns up, skip anything you don't want, and Commit to create the scenario.",
         ));
 
     body = body.child(
@@ -95,10 +95,28 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             .build(k)
             .key("pack-source"),
     );
+    body = body.child(
+        row()
+            .gap(8.0)
+            .child(
+                Button::new("Choose PDF…")
+                    .variant(ButtonVariant::Outline)
+                    .on_press_tx(|s: &mut Studio, tx| s.choose_pack_source(false, tx))
+                    .build(k)
+                    .key("pack-choose-pdf"),
+            )
+            .child(
+                Button::new("Choose folder…")
+                    .variant(ButtonVariant::Outline)
+                    .on_press_tx(|s: &mut Studio, tx| s.choose_pack_source(true, tx))
+                    .build(k)
+                    .key("pack-choose-folder"),
+            ),
+    );
 
     if !books.is_empty() {
         body = body.child(shell::kicker(k, "Ruleset"));
-        let mut picks = row().gap(8.0).w_full().min_w(0.0);
+        let mut picks = row().gap(8.0).w_full().min_w(0.0).flex_wrap().items_start();
         for (index, (id, label)) in books.iter().enumerate() {
             let on = s.pack_ruleset == *id;
             let pick = id.clone();
@@ -119,6 +137,9 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         body = body.child(picks.key("pack-ruleset-picks"));
     }
 
+    let ready_to_commit = s.pack_session.as_ref().is_some_and(|session| {
+        session.validation_ok && session.rows.iter().any(|row| row.selected)
+    });
     body = body.child(
         row()
             .gap(8.0)
@@ -132,6 +153,8 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             .child(
                 Button::new("Commit")
                     .variant(ButtonVariant::Submit)
+                    .disabled(!ready_to_commit)
+                    .help(if s.pack_session.is_none() { "Scan first" } else { "Keep at least one item and fix any problems" })
                     .on_press(|s: &mut Studio| s.commit_pack())
                     .build(k)
                     .key("pack-commit"),
@@ -279,7 +302,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         body = body.child(table);
     }
 
-    let status = shell::visible_status(s.surface, &s.status);
+    let status = s.page_status();
     if !status.is_empty() {
         body = body.child(
             text(status.to_string())
@@ -353,6 +376,24 @@ impl Studio {
         self.enter_surface(Surface::PackImport);
     }
 
+    pub fn choose_pack_source(&mut self, folder: bool, tx: &mut rune::Tx) {
+        let options = rune::FileDialogOptions {
+            title: if folder { "Choose an adventure folder" } else { "Choose an adventure PDF" }.into(),
+            ..Default::default()
+        };
+        let answer = |s: &mut Studio, result: rune::FileDialogResult, _: &mut rune::Tx| {
+            if let Ok(Some(path)) = result {
+                s.pack_source = rune::TextEdit::new(path.to_string_lossy().into_owned());
+                s.pack_session = None;
+            }
+        };
+        if folder {
+            tx.open_folder(options, answer);
+        } else {
+            tx.open_file(options.filter("PDF", &["pdf"]), answer);
+        }
+    }
+
     pub fn scan_pack(&mut self) {
         let source = self.pack_source.text.trim().to_string();
         if source.is_empty() {
@@ -360,11 +401,7 @@ impl Studio {
             return;
         }
         let ruleset = if self.pack_ruleset.trim().is_empty() {
-            self.books
-                .iter()
-                .find(|book| book.runs)
-                .map(|book| book.id.clone())
-                .unwrap_or_else(|| "ember-lite".into())
+            crate::model::default_pack_ruleset(&self.books)
         } else {
             self.pack_ruleset.clone()
         };

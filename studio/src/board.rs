@@ -61,10 +61,9 @@ fn place_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sidebar
     for place in &scene.places {
         let id = place.id.clone();
         let selected = s.selection == Selection::Place(place.id.clone());
-        let mut subtitle = place.id.clone();
-        if let Some(mark) = location_mark(scene, &place.id) {
-            subtitle = format!("{subtitle} · {mark}");
-        }
+        let subtitle = location_mark(scene, &place.id)
+            .map(str::to_string)
+            .unwrap_or_else(|| brief(&place.description));
         section = section.row(
             SidebarRow::new(place.name.clone())
                 .subtitle(subtitle)
@@ -75,6 +74,16 @@ fn place_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sidebar
         );
     }
     section
+}
+
+/// A place or person named by id, as the author wrote it. Never shows the id itself.
+fn where_named(scene: &crate::model::Scenario, id: &str) -> String {
+    if id.is_empty() {
+        return "Anywhere".into();
+    }
+    scene.places.iter().find(|place| place.id == id).map(|place| place.name.clone())
+        .or_else(|| scene.people.iter().find(|person| person.id == id).map(|person| format!("Carried by {}", person.name)))
+        .unwrap_or_else(|| "Unplaced".into())
 }
 
 fn people_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarSection {
@@ -88,7 +97,7 @@ fn people_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sideba
         let selected = s.selection == Selection::Person(person.id.clone());
         section = section.row(
             SidebarRow::new(person.name.clone())
-                .subtitle(person.id.clone())
+                .subtitle(where_named(scene, &person.place))
                 .selected(selected)
                 .on_select(move |s: &mut Studio, _| s.select_person(&id))
                 .build(k)
@@ -122,7 +131,7 @@ fn item_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario, gear: bool)
         let at = if item.at.is_empty() {
             item.kind.clone()
         } else {
-            item.at.clone()
+            where_named(scene, &item.at)
         };
         section = section.row(
             SidebarRow::new(item.name.clone())
@@ -147,11 +156,7 @@ fn threat_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sideba
         let selected = s.selection == Selection::Threat(threat.id.clone());
         section = section.row(
             SidebarRow::new(threat.name.clone())
-                .subtitle(if threat.place.is_empty() {
-                    threat.id.clone()
-                } else {
-                    threat.place.clone()
-                })
+                .subtitle(where_named(scene, &threat.place))
                 .selected(selected)
                 .on_select(move |s: &mut Studio, _| s.select_threat(&id))
                 .build(k)
@@ -172,7 +177,6 @@ fn sheet_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sidebar
         let selected = s.selection == Selection::Sheet(sheet.id.clone());
         section = section.row(
             SidebarRow::new(sheet.name.clone())
-                .subtitle(sheet.id.clone())
                 .selected(selected)
                 .on_select(move |s: &mut Studio, _| s.select_sheet(&id))
                 .build(k)
@@ -193,7 +197,7 @@ fn fact_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarS
         let selected = s.selection == Selection::Fact(fact.id.clone());
         let mark = if fact.gm_only { "GM only" } else { "Known" };
         section = section.row(
-            SidebarRow::new(fact.id.clone())
+            SidebarRow::new(if fact.text.trim().is_empty() { fact.id.clone() } else { brief(&fact.text) })
                 .subtitle(mark)
                 .selected(selected)
                 .on_select(move |s: &mut Studio, _| s.select_fact(&id))

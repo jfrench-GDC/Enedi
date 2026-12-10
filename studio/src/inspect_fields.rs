@@ -93,9 +93,9 @@ fn raw(s: &Studio, k: &Kit, root: &'static str, show: bool) -> El {
     let mut group = col().w_full().gap(6.0);
     if !show {
         let label = if open {
-            "Hide advanced JSON"
+            "Hide raw data"
         } else {
-            "Advanced JSON"
+            "Raw data"
         };
         group = group.child(button(k, label, toggle.clone(), move |s| {
             s.draft_mut(&toggle).text = (!open).to_string();
@@ -166,7 +166,7 @@ fn value_input(
         _ => {
             return shell::prose(
                 k,
-                &format!("{label} uses an authored value; see Advanced JSON."),
+                &format!("{label} uses an authored value; edit it under Raw data."),
             );
         }
     };
@@ -296,7 +296,7 @@ fn numeric_map(
     } else if !value.is_null() {
         return group.child(shell::prose(
             k,
-            "This uses an authored shape; see Advanced JSON.",
+            "This uses an authored shape; edit it under Raw data.",
         ));
     }
     let parent = target.to_owned();
@@ -460,7 +460,7 @@ fn ref_effect(
         if rows.iter().any(|row| !row.is_string()) {
             panel = panel.child(shell::prose(
                 k,
-                "Other authored references are available in Advanced JSON.",
+                "Other authored references are available under Raw data.",
             ));
         }
         let add = target.clone();
@@ -507,7 +507,7 @@ fn ref_effect(
     } else {
         panel = panel.child(shell::prose(
             k,
-            "This reference uses an authored shape; see Advanced JSON.",
+            "This reference uses an authored shape; edit it under Raw data.",
         ));
     }
     panel
@@ -526,7 +526,7 @@ fn effects(
     if !value.is_null() && !value.is_object() {
         return panel.child(shell::prose(
             k,
-            "This effect uses an authored shape; see Advanced JSON.",
+            "This effect uses an authored shape; edit it under Raw data.",
         ));
     }
     let mut options = vec![];
@@ -575,7 +575,7 @@ fn effects(
     }) {
         panel = panel.child(shell::prose(
             k,
-            "Other authored effects are kept in Advanced JSON.",
+            "Other authored effects are kept under Raw data.",
         ));
     }
     if !options.is_empty() {
@@ -613,7 +613,7 @@ fn ability(s: &Studio, k: &Kit, layer: &mut Vec<El>, i: usize, value: &Value) ->
     if !value.is_object() {
         return panel.child(shell::prose(
             k,
-            "This ability uses an authored shape; see Advanced JSON.",
+            "This ability uses an authored shape; edit it under Raw data.",
         ));
     }
     panel = panel.child(value.get("name").map_or_else(
@@ -686,7 +686,7 @@ fn check(
     if !value.is_object() {
         return panel.child(shell::prose(
             k,
-            "This check uses an authored shape; see Advanced JSON.",
+            "This check uses an authored shape; edit it under Raw data.",
         ));
     }
     let ability = value.get("ability").unwrap_or(&Value::Null);
