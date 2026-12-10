@@ -67,6 +67,17 @@ packaging/macos/build-app.sh          # → dist/Enedi-<version>.dmg
 
 Without `CODESIGN_IDENTITY` the build is ad-hoc signed (runs locally, Gatekeeper blocks it elsewhere). Edit `packaging/content-allowlist.txt` to change what ships. CI secrets: `RUNE_TOKEN` (if Rune is private), `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CODESIGN_IDENTITY`, `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD`.
 
+## Browser build (wasm)
+
+The table serves `studio/target/web` (or `prototype/studio-web` inside the packaged app) at `/`, `/play`, `/join`, and `/gm`. Build from `studio/`:
+
+```sh
+./web/build.sh            # release; add --opt when wasm-opt is on PATH (binaryen)
+./web/build.sh --dev      # faster local iteration
+```
+
+Measured on 2026-12-10 with `wasm-opt` 134: **`app_bg.wasm` 15,676,330 bytes raw, 6,040,941 bytes gzip** (~6 MB over the wire with server gzip). Without `wasm-opt`, raw wasm was ~17.2 MB. Phones use one pane at a time below 720px width (**Details** / **Story** in the desk toolbar). A real-device pass on cellular/Wi‑Fi is still open.
+
 ## Platform News (Neon)
 
 The Activity page is now **News**: platform posts, featured scenarios, new Shop releases and a feed from our social channels, with Your activity below. Studio opens on a sign-in screen and lands on News after sign-in; platform admins get **Edit News** in place.
@@ -85,7 +96,7 @@ The Activity page is now **News**: platform posts, featured scenarios, new Shop 
 update neon_auth."user" set role = 'admin' where email = '<their email>';
 ```
 
-Admin rights come from the account's `role` (checked by `public.is_admin_user`), and a banned admin loses them. They take effect on next sign-in. The old `platform_admins` table is no longer read.
+Admin rights come from the account's `role` (checked by `public.is_admin_user`), and a banned admin loses them. They take effect on next sign-in.
 
 **Social channels.** Turn a channel on and set its handle in Edit News › Channels. Bluesky and YouTube need nothing else. The others read secrets from the function's `environment` (set them with a redeploy; never in `config`):
 
