@@ -62,6 +62,7 @@ class TestVoice(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("not found", result["error"])
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required to prepare audio")
     def test_a_decoded_clip_becomes_text(self) -> None:
         def decode(samples, rate):
             self.assertGreater(len(samples), 0)
@@ -75,6 +76,7 @@ class TestVoice(unittest.TestCase):
         self.assertIn("ms", result)
         self.assertEqual(voice.status()["model"], "Parakeet Unified English 0.6B")
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required to prepare audio")
     def test_silence_is_not_a_transcript(self) -> None:
         voice = ParakeetTranscriber(decode=lambda samples, rate: "  ", fetch=False)
         result = voice.transcribe_bytes(_tone(), "audio/wav")
