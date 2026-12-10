@@ -45,6 +45,7 @@ setup: >
 # --- the people ----------------------------------------------------------
 npcs:
   - id: knott
+    template_id: knott
     name: Mr. Steven Knott
     personality: "recently inherited, anxious, wants the house sold"
     motivations: "make a profit on the house; clear its terrible name"
@@ -57,6 +58,7 @@ npcs:
     reacts_to: corbitt-disposed
 
   - id: arty-wilmot
+    template_id: arty-wilmot
     name: Arty Wilmot
     personality: "a Boston Globe editor, pompous, guards his little power"
     motivations: "keep the clippings files to himself"
@@ -67,6 +69,7 @@ npcs:
     location: the-globe
 
   - id: ruth-blake
+    template_id: ruth-blake
     name: Ruth Blake
     personality: "a quiet records-keeper, more helpful than Arty"
     motivations: "do the job; the files go back only to the 1878 fire"
@@ -77,6 +80,7 @@ npcs:
     location: the-globe
 
   - id: dooley
+    template_id: dooley
     name: Mr. Dooley
     personality: "a cigar-and-newspaper vendor, a salesman who talks"
     motivations: "make a sale; exchange gossip"
@@ -89,6 +93,7 @@ npcs:
     reacts_to: chapel-raid-1912
 
   - id: vittorio-macario
+    template_id: vittorio-macario
     name: Vittorio Macario
     personality: "broken, mad, clutches a Bible to his chest"
     motivations: "nothing he can say is whole; he mumbles to himself"
@@ -100,6 +105,7 @@ npcs:
     reacts_to: own-weapon-clue
 
   - id: gabriela-macario
+    template_id: gabriela-macario
     name: Gabriela Macario
     personality: "grieving, awake, knows an evil presence lives in the house"
     motivations: "tell someone what it did to her"
@@ -224,6 +230,7 @@ locations:
 # --- objects -------------------------------------------------------------
 items:
   - id: corbitt-diaries
+    template_id: corbitt-diaries
     name: The Corbitt Diaries
     kind: document
     at: house-ground
@@ -240,6 +247,7 @@ items:
           learn: [corbitt-buried]
 
   - id: corbitts-dagger
+    template_id: corbitts-dagger
     name: Corbitt's Dagger
     kind: weapon
     at: house-upper
@@ -255,6 +263,7 @@ items:
           sanity: -1
 
   - id: liber-ivonis
+    template_id: liber-ivonis
     name: The Liber Ivonis
     kind: relic
     at: house-basement
@@ -366,6 +375,7 @@ encounters:
     enemies:
       - id: rat-pack
         name: Rat Pack
+        template_id: rat-pack
         hp: 9
         ac: 10
         to_hit: 0
@@ -391,6 +401,7 @@ encounters:
     enemies:
       - id: corbitt
         name: Walter Corbitt, Undead Fiend
+        template_id: walter-corbitt
         hp: 16
         ac: 10
         to_hit: 0

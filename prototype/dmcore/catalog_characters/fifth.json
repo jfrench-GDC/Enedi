@@ -1,0 +1,131 @@
+[
+  {
+    "id": "kaelen",
+    "name": "Kaelen Ashford",
+    "race": "Human",
+    "class": "Fighter",
+    "background_choice": "Soldier",
+    "alignment": "Lawful good",
+    "point_buy": {
+      "STR": 15,
+      "DEX": 13,
+      "CON": 14,
+      "INT": 8,
+      "WIS": 12,
+      "CHA": 10
+    },
+    "class_skills": [
+      "Perception",
+      "Survival"
+    ],
+    "weapon": "Longsword",
+    "armour": "Chain mail",
+    "shield": "Yes",
+    "languages": [
+      "Common",
+      "Dwarvish"
+    ],
+    "traits_text": "I can stare down a hell hound without flinching.",
+    "ideals": "Responsibility.",
+    "bonds": "I fight for those who cannot.",
+    "flaws_text": "I obey orders, even wrong ones.",
+    "background": "A sergeant of the Greywatch who walked away from a war he stopped believing in.",
+    "gear": [
+      "Explorer's pack",
+      "Insignia of rank",
+      "Dice set",
+      "Light crossbow and 20 bolts"
+    ]
+  },
+  {
+    "id": "sable",
+    "name": "Sable Thorn",
+    "race": "Lightfoot halfling",
+    "class": "Rogue",
+    "background_choice": "Criminal",
+    "alignment": "Chaotic neutral",
+    "point_buy": {
+      "STR": 8,
+      "DEX": 15,
+      "CON": 14,
+      "INT": 12,
+      "WIS": 13,
+      "CHA": 10
+    },
+    "class_skills": [
+      "Acrobatics",
+      "Perception",
+      "Sleight of Hand",
+      "Investigation"
+    ],
+    "expertise": [
+      "Stealth",
+      "Thieves' tools"
+    ],
+    "weapon": "Shortsword",
+    "armour": "Leather",
+    "shield": "No",
+    "languages": [
+      "Common",
+      "Halfling",
+      "Thieves' cant"
+    ],
+    "traits_text": "I always have a plan for when things go wrong.",
+    "ideals": "Freedom.",
+    "bonds": "I owe my life to the fence who took me in.",
+    "flaws_text": "I can't resist something shiny.",
+    "background": "Cutpurse of the Harbour Ward with a talent for second-storey work.",
+    "gear": [
+      "Thieves' tools",
+      "Burglar's pack",
+      "Shortbow and 20 arrows",
+      "Crowbar"
+    ]
+  },
+  {
+    "id": "elowen",
+    "name": "Elowen Starling",
+    "race": "High elf",
+    "class": "Wizard",
+    "background_choice": "Sage",
+    "alignment": "Neutral good",
+    "point_buy": {
+      "STR": 8,
+      "DEX": 14,
+      "CON": 13,
+      "INT": 15,
+      "WIS": 12,
+      "CHA": 10
+    },
+    "class_skills": [
+      "Investigation",
+      "Insight"
+    ],
+    "weapon": "Dagger",
+    "armour": "None",
+    "shield": "No",
+    "spells": [
+      "Cantrips: Fire Bolt, Mage Hand, Prestidigitation, Light",
+      "1st: Magic Missile, Shield, Sleep, Detect Magic, Find Familiar, Identify"
+    ],
+    "languages": [
+      "Common",
+      "Elvish",
+      "Draconic",
+      "Celestial",
+      "Sylvan"
+    ],
+    "traits_text": "I use long words to sound smarter.",
+    "ideals": "Knowledge.",
+    "bonds": "The library that burned holds the answer I need.",
+    "flaws_text": "I overlook obvious solutions.",
+    "background": "Archivist of the Moonspire whose library burned with a secret in it.",
+    "gear": [
+      "Spellbook",
+      "Arcane focus (crystal)",
+      "Scholar's pack",
+      "Bottle of ink",
+      "Letter from a dead colleague"
+    ]
+  }
+]

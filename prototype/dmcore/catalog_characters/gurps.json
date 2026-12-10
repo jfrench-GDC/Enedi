@@ -1,0 +1,171 @@
+[
+  {
+    "id": "roderick-vale",
+    "name": "Sir Roderick Vale",
+    "concept": "Knight-errant of a fallen order",
+    "attributes": {
+      "ST": 13,
+      "DX": 12,
+      "IQ": 10,
+      "HT": 12
+    },
+    "advantages": [
+      "Combat Reflexes [15]",
+      "High Pain Threshold [10]",
+      "Status 1 [5]"
+    ],
+    "disadvantages": [
+      "Code of Honor (Chivalry) [-15]",
+      "Sense of Duty (Liege) [-10]",
+      "Overconfidence [-5]",
+      "Stubbornness [-5]"
+    ],
+    "quirks": [
+      "Polishes his armour when nervous",
+      "Names his horses after saints",
+      "Distrusts wizards"
+    ],
+    "skill_points": {
+      "Broadsword": 16,
+      "Shield": 8,
+      "Riding": 4,
+      "Spear": 4,
+      "Leadership": 4,
+      "Tactics": 4,
+      "Savoir-Faire": 2,
+      "Brawling": 2,
+      "Wrestling": 4,
+      "First Aid": 1,
+      "Intimidation": 2,
+      "Observation": 1,
+      "Two-Handed Sword": 4,
+      "Carousing": 2,
+      "Hiking": 2,
+      "Survival": 2,
+      "Area Knowledge": 1,
+      "Swimming": 1,
+      "Climbing": 2,
+      "Diplomacy": 2
+    },
+    "background": "Last sworn knight of the Order of the Pale Rose.",
+    "gear": [
+      "Broadsword",
+      "Medium shield",
+      "Mail hauberk (DR 4)",
+      "Warhorse"
+    ]
+  },
+  {
+    "id": "mara-quill",
+    "name": "Mara Quill",
+    "concept": "Cat burglar with a conscience she resents",
+    "attributes": {
+      "ST": 10,
+      "DX": 14,
+      "IQ": 12,
+      "HT": 11
+    },
+    "advantages": [
+      "Perfect Balance [15]",
+      "Night Vision 2 [2]"
+    ],
+    "disadvantages": [
+      "Greed [-15]",
+      "Enemy (Thieves' Guild, 9 or less) [-10]",
+      "Curious [-5]",
+      "Code of Honor (Thieves') [-5]"
+    ],
+    "quirks": [
+      "Counts exits on entering a room",
+      "Hums when picking locks"
+    ],
+    "skill_points": {
+      "Stealth": 8,
+      "Lockpicking": 4,
+      "Pickpocket": 4,
+      "Climbing": 2,
+      "Knife": 4,
+      "Traps": 2,
+      "Acrobatics": 4,
+      "Streetwise": 2,
+      "Fast-Talk": 2,
+      "Holdout": 2,
+      "Observation": 2,
+      "Thrown Weapon (Knife)": 2,
+      "Shadowing": 2
+    },
+    "background": "Raised by the Guild, left it owing a fortune.",
+    "gear": [
+      "Lockpicks",
+      "Two throwing knives",
+      "Grapnel and cord",
+      "Dark clothing (DR 1)"
+    ]
+  },
+  {
+    "id": "ambrose-wexley",
+    "name": "Dr. Ambrose Wexley",
+    "concept": "Occult scholar of the Royal Society",
+    "attributes": {
+      "ST": 9,
+      "DX": 10,
+      "IQ": 14,
+      "HT": 10
+    },
+    "secondary": {
+      "Will": 2,
+      "Per": 1
+    },
+    "advantages": [
+      "Language (Latin) [6]",
+      "Wealth (Comfortable) [10]",
+      "Eidetic Memory [5]",
+      "Status 1 [5]"
+    ],
+    "disadvantages": [
+      "Curious [-5]",
+      "Bad Sight (Nearsighted, correctable) [-10]",
+      "Pacifism (Self-Defense Only) [-15]",
+      "Absent-Mindedness [-15]"
+    ],
+    "quirks": [
+      "Takes tea at four whatever is happening",
+      "Annotates other people's books",
+      "Afraid of cats",
+      "Wears a lucky waistcoat",
+      "Collects keys"
+    ],
+    "skill_points": {
+      "Occultism": 8,
+      "Hidden Lore": 8,
+      "Research": 4,
+      "History": 8,
+      "Thaumatology": 8,
+      "Physician": 4,
+      "Diagnosis": 4,
+      "First Aid": 2,
+      "Naturalist": 4,
+      "Diplomacy": 4,
+      "Savoir-Faire": 2,
+      "Law": 2,
+      "Observation": 4,
+      "Search": 2,
+      "Interrogation": 4,
+      "Leadership": 4,
+      "Criminology": 4,
+      "Navigation": 4,
+      "Computer Operation": 1,
+      "Area Knowledge": 2,
+      "Driving": 1,
+      "Fast-Talk": 4,
+      "Smallsword": 1
+    },
+    "background": "Fellow of the Royal Society, quietly expelled from its Occult Committee.",
+    "gear": [
+      "Spectacles",
+      "Walking cane",
+      "Notebooks",
+      "Revolver he will not fire"
+    ]
+  }
+]

@@ -1,0 +1,89 @@
+[
+  {
+    "id": "odile-marsh",
+    "name": "Captain Odile Marsh",
+    "description": "Weathered aviator's coat, a compass on a chain, laughs at thunder.",
+    "aspects": [
+      "Disgraced Airship Captain Who Won't Stay Grounded",
+      "Owes the Brass Syndicate Everything",
+      "My Crew Is My Family",
+      "Never Met a Storm I Couldn't Ride",
+      "The Admiralty Still Wants My Wings"
+    ],
+    "skills": {
+      "Drive": 4,
+      "Will": 3,
+      "Rapport": 3,
+      "Notice": 2,
+      "Shoot": 2,
+      "Physique": 2,
+      "Athletics": 1,
+      "Contacts": 1,
+      "Provoke": 1,
+      "Fight": 1
+    },
+    "stunts": [
+      "Hard to Port: +2 to Drive when overcoming obstacles in foul weather.",
+      "Captain's Voice: use Rapport instead of Provoke to rally allies in a conflict.",
+      "Old Friends in Every Port: once per session, declare you know someone useful in any harbour."
+    ]
+  },
+  {
+    "id": "ezra-fenwick",
+    "name": "Ezra Fenwick",
+    "description": "Tweed, tired eyes, ink-stained cuffs, a cane with a silver head.",
+    "aspects": [
+      "Gentleman Occultist of the Silver Lodge",
+      "Curiosity Before Caution",
+      "I Have Read the Book They Burned",
+      "Lady Agatha Trusts Me, For Now",
+      "Allergic to Lies"
+    ],
+    "skills": {
+      "Lore": 4,
+      "Investigate": 3,
+      "Notice": 3,
+      "Empathy": 2,
+      "Will": 2,
+      "Resources": 2,
+      "Rapport": 1,
+      "Deceive": 1,
+      "Stealth": 1,
+      "Athletics": 1
+    },
+    "stunts": [
+      "Arcane Footnotes: +2 to Lore when creating an advantage about the supernatural.",
+      "Seen It Before: use Lore instead of Will to defend against fear of the uncanny.",
+      "Lodge Library: once per session, find the one reference that explains what you're facing."
+    ]
+  },
+  {
+    "id": "rook-vasquez",
+    "name": "Rook Vasquez",
+    "description": "Taped knuckles, a broken nose set crooked, a neighbourhood's worth of friends.",
+    "aspects": [
+      "Retired Prizefighter Running a Neighbourhood Gym",
+      "Hot Temper, Short Fuse",
+      "The Kids at the Gym Look Up to Me",
+      "I Threw the Big Fight, and Someone Knows",
+      "Never Hit First"
+    ],
+    "skills": {
+      "Fight": 4,
+      "Physique": 3,
+      "Athletics": 3,
+      "Provoke": 2,
+      "Contacts": 2,
+      "Notice": 2,
+      "Will": 1,
+      "Empathy": 1,
+      "Drive": 1,
+      "Stealth": 1
+    },
+    "stunts": [
+      "Counterpuncher: when you succeed with style defending with Fight, inflict a 2-shift hit instead of a boost.",
+      "Iron Jaw: +2 to Physique when defending against being knocked out or knocked down.",
+      "The Whole Block Knows Me: +2 to Contacts in your own neighbourhood."
+    ]
+  }
+]

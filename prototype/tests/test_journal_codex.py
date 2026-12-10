@@ -80,7 +80,7 @@ class TestJournalCodex(unittest.TestCase):
         self.eng._raise_threat(self.eng._scene(pc, create=True))
         self.eng._draw_threat()
         enemies = {e["id"] for e in self.eng.journal_codex("pc")["enemies"]}
-        self.assertIn("enemy:enemy-Red Townsman", enemies)
+        self.assertIn("enemy:red-townsman", enemies)
 
     def test_enemy_attack_and_defeat_expand_the_enemies_card(self) -> None:
         from tests._util import FakeRoller
@@ -94,17 +94,29 @@ class TestJournalCodex(unittest.TestCase):
         pending = self.eng.begin_pending_attack(pc, foe.id)
         self.assertIsNotNone(pending)
         row = next(e for e in self.eng.journal_codex("pc")["enemies"]
-                   if e["id"] == "enemy:enemy-Red Townsman")
+                   if e["id"] == "enemy:red-townsman")
         attacks = [x.get("text") for x in (row.get("expansions") or [])]
         self.assertIn("Attack: 1d4", attacks)
         self.assertFalse(any("Total health" in (t or "") for t in attacks))
         # Put them down — max HP is learned only then.
         self.eng.apply_damage(foe.id, 99, source="test")
         row = next(e for e in self.eng.journal_codex("pc")["enemies"]
-                   if e["id"] == "enemy:enemy-Red Townsman")
+                   if e["id"] == "enemy:red-townsman")
         lines = [x.get("text") for x in (row.get("expansions") or [])]
         self.assertIn("Attack: 1d4", lines)
-        self.assertIn("Total health: 6", lines)
+        self.assertIn("Total health: 3", lines)
+
+    def test_enemy_row_carries_card_fields_without_spoilers(self) -> None:
+        pc = self.eng._resolve("pc")
+        here = self.eng.campaign.current_location
+        foe = self.eng.campaign.entities["enemy-Red Townsman"]
+        foe.data["location"] = here
+        self.eng._raise_threat(self.eng._scene(pc, create=True))
+        row = next(e for e in self.eng.journal_codex("pc")["enemies"]
+                   if e["title"] == "Red Townsman")
+        self.assertEqual(row["name"], "Red Townsman")
+        self.assertNotIn("hp", row)
+        self.assertNotIn("damage", row)
 
     def test_review_marks_entry_reviewed(self) -> None:
         codex = self.eng.journal_codex("pc")
@@ -118,6 +130,41 @@ class TestJournalCodex(unittest.TestCase):
     def test_scenario_entries_still_surface(self) -> None:
         codex = self.eng.journal_codex("pc")
         self.assertTrue(codex["scenario"] or self.eng.journal_for("pc"))
+
+
+class TestEnemiesCodexEveryRuleset(unittest.TestCase):
+    """A foe the desk shows in a fight is in the Enemies tab, whatever the system."""
+
+    def test_foes_in_a_fight_reach_the_enemies_tab(self) -> None:
+        import glob
+        checked = 0
+        for path in sorted(glob.glob(os.path.join(HERE, "..", "scenarios", "*.yaml"))):
+            app = build_app(
+                path, db=":memory:", campaign_id="codex-all",
+                provider=ScriptedProvider(["ok"]), seed=1, token="t",
+            )
+            try:
+                eng = app.engine
+                pcs = [e for e in eng.campaign.entities.values() if e.kind == "pc"]
+                placed = sorted({
+                    str(e.data.get("location")) for e in eng.campaign.entities.values()
+                    if e.kind == "enemy" and e.data.get("location")
+                })
+                if not pcs or not placed:
+                    continue
+                eng.campaign.current_location = placed[0]
+                eng._raise_threat(eng._scene(pcs[0], create=True))
+                payload = app.state_payload()
+                shown = {e["name"] for e in payload["enemies"]}
+                filed = {e["name"] for e in payload["journal_codex"]["enemies"]}
+                self.assertTrue(shown, path)
+                self.assertLessEqual(shown, filed, path)
+                seen = eng._resolve(pcs[0].id).data.get("seen_enemies") or []
+                self.assertTrue(seen, path)
+                checked += 1
+            finally:
+                app.store.close()
+        self.assertGreaterEqual(checked, 4)
 
 
 class TestJournalCodexServer(unittest.TestCase):

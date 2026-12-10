@@ -40,6 +40,7 @@ quorum:
 
 npcs:
   - id: station-clock
+    template_id: station-clock
     name: Station Clock
     personality: impartial, laconic, speaks in pulse counts
     motivations: force a locked Frame before blackout; refuse uncited Seals
@@ -51,6 +52,7 @@ npcs:
       - bounds the Relay Core
     location: relay-core
   - id: ghost-accord
+    template_id: ghost-accord
     name: Ghost Accord
     personality: half-remembered prior lock, eager to be cited
     motivations: get written into the Frame; avoid scrub
@@ -99,6 +101,7 @@ locations:
 
 items:
   - id: hook-diff
+    template_id: hook-diff
     name: Diff Hook
     kind: tool
     at: scrap-cache
@@ -106,6 +109,7 @@ items:
     tucked: false
     found: A shimmering Diff Hook floats above the dump — compare two Frame digests.
   - id: hook-cite
+    template_id: hook-cite
     name: Cite Hook
     kind: tool
     at: scrap-cache

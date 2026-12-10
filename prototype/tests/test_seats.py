@@ -212,6 +212,18 @@ class TestSeatHTTP(SeatHTTPCase):
         hand_ids = {c.get("id") for c in (beta_state.get("hand") or [])}
         self.assertNotIn("alpha-only", hand_ids)
 
+    def test_host_relaunch_resumes_its_own_seat(self) -> None:
+        before = self._opener()
+        self._get(before, f"/join?k={TOKEN}")
+        self.assertEqual(self._post(before, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+
+        relaunched = self._opener()
+        self._get(relaunched, f"/join?k={TOKEN}")
+        self.assertEqual(self._post(relaunched, "/api/seats/claim", {"seat": "alpha"})[0], 409)
+        code, resumed = self._post(relaunched, "/api/seats/claim", {"seat": "alpha", "resume": True})
+        self.assertEqual(code, 200)
+        self.assertEqual(resumed["state"]["pc"]["id"], "alpha")
+
     def test_action_requires_seat_when_multi(self) -> None:
         opener = self._opener()
         self._get(opener, f"/gm?k={TOKEN}")
@@ -321,6 +333,10 @@ class TestRoleScopedTable(SeatHTTPCase):
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "beta"})[0], 409)
+        stranger = self._opener()
+        self._get(stranger, f"/join?k={self.guest_token}")
+        self.assertEqual(
+            self._post(stranger, "/api/seats/claim", {"seat": "alpha", "resume": True})[0], 409)
         _, state = self._get(guest, "/api/state")
         self.assertEqual(state["pc"]["id"], "alpha")
         self.assertNotIn("party_sheets", state)

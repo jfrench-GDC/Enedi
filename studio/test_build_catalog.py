@@ -10,6 +10,13 @@ from dmcore import book, kernels, systems
 from studio.build_catalog import project, project_chapters, reset_studio_book, save_studio_book
 
 
+def saved_copy(source: str = "dicebound", copy: str = "bell-copy") -> dict:
+    """Studio's Make a copy, then Save: the editable ruleset the tests work on."""
+    draft = {**project(systems.profile_for(source, book=True), {}), "id": copy,
+             "name": f"{source} copy", "revision": "", "built_in": False, "forked_from": source}
+    return save_studio_book(draft, {})
+
+
 class TestStudioRules(unittest.TestCase):
     def test_browser_and_studio_share_order_and_empty_chapters(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
@@ -99,7 +106,12 @@ class TestStudioRules(unittest.TestCase):
 
     def test_locked_rows_can_reorder_but_cannot_be_removed_moved_or_forged(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
-            make_draft = lambda: project(systems.profile_for("dicebound", book=True), {})
+            save_studio_book({
+                "id": "bell-copy", "name": "Custom", "family": "ember", "revision": "",
+                "screens": {"player": [], "gm": []},
+                "chapters": project_chapters(book.compose("ember", "d20", False), "ember"),
+            }, {})
+            make_draft = lambda: project(systems.profile_for("bell-copy", book=True), {})
             draft = make_draft()
             chapter = next(chapter for chapter in draft["chapters"] if chapter["id"] == "resolution")
             refs = [row["id"] for row in chapter["entries"]]
@@ -107,7 +119,7 @@ class TestStudioRules(unittest.TestCase):
             saved = save_studio_book(draft, {})
             self.assertEqual([row["id"] for row in next(ch for ch in saved["chapters"]
                             if ch["id"] == "resolution")["entries"]], refs[::-1])
-            path = Path(directory) / "dicebound.json"
+            path = Path(directory) / "bell-copy.json"
             before = path.read_bytes()
             for change, error in (("remove", "Cannot remove"), ("move", "Cannot move"),
                                   ("forge", "Unknown or protected"), ("duplicate", "repeated entry")):
@@ -149,7 +161,8 @@ class TestStudioRules(unittest.TestCase):
 
     def test_round_trip_preserves_profile_and_rejects_stale_draft(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
-            original = systems.profile_for("dicebound", book=True)
+            saved_copy()
+            original = systems.profile_for("bell-copy", book=True)
             draft = project(original, {})
             action = next(zone for zone in draft["screens"]["player"] if any(
                 block["id"] == "actions" for block in zone["blocks"]
@@ -165,7 +178,7 @@ class TestStudioRules(unittest.TestCase):
                  for entry in chapter["entries"] if entry["id"] == locked[1])["title"] = "Unsafe override"
 
             saved = save_studio_book(draft, {})
-            reopened = systems.profile_for("dicebound", book=True)
+            reopened = systems.profile_for("bell-copy", book=True)
             self.assertEqual(saved, project(reopened, {}))
             self.assertIn("actions", reopened["layout"]["player"]["off"])
             self.assertEqual(reopened["rail"]["play"], "At the table")
@@ -200,24 +213,77 @@ class TestStudioRules(unittest.TestCase):
 
     def test_typed_mechanics_and_wait_lines_are_shared_and_validated(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
-            original = systems.profile_for("dicebound", book=True)
-            draft = project(original, {})
+            saved_copy()
+            path = Path(directory) / "bell-copy.json"
+            before = path.read_bytes()
+            draft = project(systems.profile_for("bell-copy", book=True), {})
             wait_key = next(iter(draft["wait_lines"]))
             draft["mechanics"] = {**draft["mechanics"], "prof_divisor": "4"}
             with self.assertRaisesRegex(ValueError, "incorrectly typed"):
                 save_studio_book(draft, {})
-            self.assertFalse(list(Path(directory).iterdir()))
+            self.assertEqual(path.read_bytes(), before)
             draft["mechanics"]["prof_divisor"] = 4
             draft["wait_lines"] = {**draft["wait_lines"], wait_key: "Listening for the bell."}
             result = save_studio_book(draft, {})
-            live = systems.profile_for("dicebound")
+            live = systems.profile_for("bell-copy")
             self.assertEqual(live["rules"]["prof_divisor"], 4)
             self.assertEqual(live["wait"][wait_key], "Listening for the bell.")
             self.assertEqual(result["mechanics"], live["rules"])
-            with self.assertRaisesRegex(ValueError, "changed on disk"):
-                reset_studio_book(draft, {})
-            restored = reset_studio_book(result, {})
-            self.assertEqual(restored, project(original, {}))
+            with self.assertRaisesRegex(ValueError, "Only built-in"):
+                reset_studio_book(result, {})
+
+    def test_catalog_rulesets_are_read_only_and_every_copy_saves(self):
+        from dmcore import creation
+
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                save_studio_book(project(systems.profile_for("dicebound", book=True), {}), {})
+            self.assertFalse(list(Path(directory).iterdir()))
+            for source in systems.PROFILES:
+                with self.subTest(source=source):
+                    original = project(systems.profile_for(source, book=True), {})
+                    saved = saved_copy(source, f"{source}-copy")
+                    again = save_studio_book({**saved, "name": "Renamed"}, {})
+                    self.assertEqual(again["forked_from"], source)
+                    content = lambda book_: [[(e["id"], e["kind"], e["title"], e["text"])
+                                              for e in ch["entries"]] for ch in book_["chapters"]]
+                    self.assertEqual(content(saved), content(original))
+                    self.assertEqual(creation.schema(f"{source}-copy")["title"],
+                                     creation.schema(source)["title"])
+                    copied = creation.premades(f"{source}-copy", systems.profile_for(f"{source}-copy"))
+                    self.assertTrue(all(not row["issues"] for row in copied))
+
+    def test_a_ruleset_copy_keeps_and_rule_checks_its_own_characters(self):
+        from dmcore import creation
+        from studio.build_catalog import check_character
+
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            source = project(systems.profile_for("coc7", book=True), {})
+            self.assertEqual(len(source["character_library"]["shipped"]), 3)
+            self.assertEqual(source["character_library"]["schema"]["title"], "Investigator")
+            draft = {**source, "id": "coc-copy", "name": "CoC copy", "revision": "", "built_in": False,
+                     "chapters": [], "screens": {"player": [], "gm": []}, "mechanics": {},
+                     "wait_lines": {},
+                     "characters": [{"id": row["id"], **row["draft"]}
+                                    for row in source["character_library"]["shipped"]]}
+            broken = json.loads(json.dumps(draft))
+            broken["characters"][0]["characteristics"]["STR"] = 90
+            with self.assertRaisesRegex(ValueError, "Dr. Eleanor Vance"):
+                save_studio_book(broken, {})
+            saved = save_studio_book(draft, {})
+            self.assertEqual([row["id"] for row in saved["characters"]],
+                             ["eleanor-vance", "tom-brennan", "miriam-hale"])
+            self.assertEqual(saved["character_library"]["shipped"], [])
+            self.assertEqual(len(saved["character_library"]["own"]), 3)
+            offered = creation.premades("coc-copy", systems.profile_for("coc-copy"))
+            self.assertEqual([row["name"] for row in offered][0], "Dr. Eleanor Vance")
+            self.assertTrue(all(not row["issues"] for row in offered))
+
+            rolled = check_character({"id": "coc-copy", "sheet": {}, "roll": "characteristics", "rev": 4})
+            self.assertEqual((rolled["rev"], rolled["rolled"]), (4, True))
+            self.assertEqual(len(rolled["sheet"]["characteristics"]), 8)
+            with self.assertRaisesRegex(ValueError, "Save this ruleset"):
+                check_character({"id": "never-saved", "sheet": {}})
 
     def test_authored_components_save_and_project_as_independent_slots(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):

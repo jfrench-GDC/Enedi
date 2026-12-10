@@ -39,6 +39,7 @@ the exact "floaty and disjointed" complaint the phone is meant to avoid.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import re
@@ -55,7 +56,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import environment, kernels
+from . import creation, environment, gm_desk, kernels
+from . import paths
 from .audio import content_type, list_loops, resolve_loop, store_loop
 from .author import (
     RevisionConflict,
@@ -69,7 +71,7 @@ from .dice import Roller, attribute_points, validate_character_dice
 from .engine import (Engine, EngineError, affordability_gaps, validate_vitals,
                      VITALS_PER_LEVEL, vitals_budget)
 from .provider import Provider, build_provider
-from .scenario import load_scenario
+from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .session import Session, execute_action
 from .state import StateStore
@@ -100,8 +102,26 @@ ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
 # Host-only faces: set dm_gm so multi-seat players holding the join token
 # cannot read every sheet or call scenario/reset/ruleset mutations.
-_GM_PATHS = frozenset({"/gm", "/edit", "/app", "/studio", "/rules"})
-_PLAYER_PATHS = frozenset({"/", "/play", "/console", "/join"})
+_GM_PATHS = frozenset({"/gm", "/edit", "/app", "/studio", "/rules", "/classic/gm"})
+# Studio's browser build replaces these faces when it has been built.
+_STUDIO_PAGES = frozenset({"/", "/play", "/console", "/join", "/gm"})
+_GZIPPED: dict[Path, tuple[str, bytes]] = {}
+_GZIP_LOCK = threading.Lock()
+
+
+def _gzipped(path: Path, etag: str) -> bytes:
+    """One compressed copy per build of each Studio file, made on first request."""
+    with _GZIP_LOCK:
+        cached = _GZIPPED.get(path)
+        if cached is None or cached[0] != etag:
+            cached = (etag, gzip.compress(path.read_bytes(), compresslevel=6, mtime=0))
+            _GZIPPED[path] = cached
+        return cached[1]
+
+
+_STUDIO_FILES = {".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
+                 ".ttf": "font/ttf", ".css": "text/css; charset=utf-8"}
+_PLAYER_PATHS = frozenset({"/", "/play", "/console", "/join", "/classic"})
 
 
 # --------------------------------------------------------------------------- #
@@ -667,6 +687,19 @@ class App:
             return self.guest_token
         return self.rotate_guest_invite()
 
+    def gm_desk(self) -> gm_desk.Desk:
+        """The GM's notes, maps, tables and player screen for this campaign."""
+        cid = self.engine.campaign.id
+        desk = getattr(self, "_gm_desk", None)
+        if desk is None or desk.campaign_id != cid:
+            path = campaign_sidecar(getattr(self.store, "path", None), cid, "gm-desk.json")
+            desk = gm_desk.Desk(cid, path)
+            self._gm_desk = desk
+        return desk
+
+    def gm_act(self, body: dict) -> dict:
+        return gm_desk.act(self, body)
+
     def _party_pcs(self) -> list:
         return self.seats.party_entities(self.engine.campaign)
 
@@ -1072,7 +1105,16 @@ class App:
                     "vuln": e.data.get("vuln") or {},
                     "conditions": e.conditions,
                     "tier": e.data.get("tier") or None,
+                    "template": e.data.get("template") or "",
+                    "art": e.data.get("art") or "",
+                    "text": e.data.get("journal") or "",
                 }
+                table = e.data.get("attack_table")
+                if isinstance(table, list) and table:
+                    row["attack_table"] = [
+                        {"band": a.get("band"), "name": a.get("name"), "damage": a.get("damage")}
+                        for a in table if isinstance(a, dict)
+                    ]
                 authored = e.data.get("weak_points") or []
                 seen = {
                     str(x) for x in (known_marks.get(e.id) or [])
@@ -1312,7 +1354,13 @@ class App:
                     "class", "species", "bab", "saves", "thief_skills", "locations",
                     "willpower", "blood", "humanity",
                 )},
+                "sheet_chosen": bool(pc.data.get("sheet_chosen", True)),
+                "sheet_source": str(pc.data.get("sheet_source") or ""),
+                "details": {key: deepcopy(pc.data[key]) for key in CREATION_KEYS
+                            if pc.data.get(key) not in (None, "", [], {})},
             },
+            "character_choice": self._character_choice(pc),
+            "sheet_schema": self._character_options()[0],
             "intro": self.scenario.setup or "",
             "scene": {
                 "captain": self.engine.captain_state(pc.id),
@@ -1359,7 +1407,16 @@ class App:
             "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
             "quorum": self.engine.quorum_snapshot() if self.engine.supports_quorum else None,
+            "shown": gm_desk.public_show(self),
         }
+        sound = self.gm_desk().data.get("sound") or {}
+        if payload.get("location"):
+            for key in ("ambience", "music"):
+                if sound.get(key):
+                    payload["location"][key] = self._loop_url(sound[key])
+                    payload["location"][f"{key}_file"] = sound[key]
+                    if key == "ambience":
+                        payload["location"]["ambience_layers"] = []
         self._persist_transcript()
         return payload
 
@@ -2670,6 +2727,66 @@ class App:
         })
         return True, None
 
+    def _character_options(self) -> tuple[dict, list[dict]]:
+        """The builder sheet and premade cast for this table's ruleset."""
+        ruleset = self.engine.campaign.ruleset
+        profile = profile_for(ruleset)
+        key = (ruleset, json.dumps(profile, sort_keys=True, default=str))
+        cache = self.__dict__.setdefault("_character_cache", {})
+        if key not in cache:
+            cache.clear()
+            cache[key] = (creation.schema(ruleset, profile), [
+                {k: row[k] for k in ("id", "name", "concept", "draft", "sheet")}
+                for row in creation.premades(ruleset, profile) if not row["issues"]
+            ])
+        return cache[key]
+
+    def _character_choice(self, pc) -> dict | None:
+        """While a new run's character is open: what the player can pick from."""
+        if pc.data.get("sheet_chosen", True):
+            return None
+        shape, cast = self._character_options()
+        profile = profile_for(self.engine.campaign.ruleset)
+        return {
+            "ruleset": self.engine.campaign.ruleset,
+            "ruleset_name": str(profile.get("name") or self.engine.campaign.ruleset),
+            "template": shape.get("template"),
+            "schema": shape,
+            "premades": cast,
+            "written": {
+                "name": pc.name,
+                "concept": str(pc.data.get("occupation") or pc.data.get("class")
+                               or pc.data.get("playbook") or ""),
+            },
+            "draft": deepcopy(self.__dict__.get("_character_drafts", {}).get(pc.id)),
+        }
+
+    def check_character(self, sheet: dict, roll: str | None = None, rev: int = 0) -> dict:
+        """Run the ruleset's creation rules over the builder's draft (nothing is
+        written to the campaign). A roll keeps only what the dice changed."""
+        pc = self._pc()
+        draft, result = creation.check_draft(self.engine.campaign.ruleset, sheet, roll=roll)
+        drafts = self.__dict__.setdefault("_character_drafts", {})
+        drafts[pc.id] = {"rev": int(rev or 0), "rolled": bool(roll), "sheet": draft,
+                         "result": result}
+        return self.state_payload()
+
+    def choose_character(self, mode: str, premade: str = "",
+                         sheet: dict | None = None) -> tuple[bool, str | None]:
+        try:
+            r = execute_action({"type": "choose_character", "actor": self._actor(),
+                                "mode": mode, "premade": premade, "sheet": sheet}, self.engine)
+        except EngineError as e:
+            return False, str(e)
+        self.__dict__.get("_character_drafts", {}).pop(r.get("actor"), None)
+        text = {
+            "written": f"You play {r.get('name')} as the scenario wrote them.",
+            "forge": "Forge your dice.",
+            "built": f"{r.get('name')} is built and ready.",
+        }.get(r.get("source"), f"You take up {r.get('name')}.")
+        self.transcript.append({"role": "system", "text": text, "meta": r})
+        return True, None
+
     def keep_dice(self, hp=None, sanity=None) -> tuple[bool, str | None]:
         err = self._creation_error(hp, sanity)
         if err:
@@ -3132,7 +3249,7 @@ class App:
 
 
 def _scenarios_dir() -> Path:
-    return (Path(__file__).resolve().parent.parent / "scenarios").resolve()
+    return paths.scenarios_dir().resolve()
 
 
 _ASSET_KINDS = ("audio", "portraits", "art", "locations", "icons", "docs")
@@ -3335,7 +3452,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if "Cache-Control" not in (extra or {}):
+                self.send_header("Cache-Control", "no-store")
             for k, v in (extra or {}).items():
                 if isinstance(v, (list, tuple)):
                     for item in v:
@@ -3387,6 +3505,34 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             except json.JSONDecodeError:
                 return {}
 
+        def _send_studio_file(self, root: Path, path: str) -> bool:
+            """Studio's browser code and fonts: static, so served without the table token.
+            Browsers revalidate by ETag and get the wasm gzipped when they accept it."""
+            name = path.lstrip("/")
+            if not (name in ("app.js", "app_bg.wasm") or name.startswith("snippets/")
+                    or re.fullmatch(r"[A-Za-z0-9-]+\.ttf", name)):
+                return False
+            mime = _STUDIO_FILES.get(Path(name).suffix)
+            target = (root / name).resolve()
+            if mime is None or root.resolve() not in target.parents or not target.is_file():
+                self._send(404, b"not found", "text/plain; charset=utf-8")
+                return True
+            stat = target.stat()
+            etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+            headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                return True
+            if "gzip" in self.headers.get("Accept-Encoding", "") and Path(name).suffix != ".ttf":
+                headers["Content-Encoding"] = "gzip"
+                self._send(200, _gzipped(target, etag), mime, headers)
+            else:
+                self._send(200, target.read_bytes(), mime, headers)
+            return True
+
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
@@ -3397,6 +3543,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._send(404, b"missing font", "text/plain; charset=utf-8")
                     return
                 self._send(200, font.read_bytes(), FONT_FILES[font_name])
+                return
+            studio_web = paths.studio_web_dir()
+            if studio_web is not None and self._send_studio_file(studio_web, parsed.path):
                 return
             if parsed.path == "/api/turn-status":
                 if not self._token_ok():
@@ -3423,7 +3572,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/qrcode-lib.min.js": app._load_page("qrcode-lib.min.js"),
                 "/design_mode.js": app._load_page("design_mode.js"),
                 "/panels.js": app._load_page("panels.js"),
+                "/chargen.js": app._load_page("chargen.js"),
+                "/classic": app._load_index(),
+                "/classic/gm": app._load_gm(),
             }.get(parsed.path)
+            if studio_web is not None and parsed.path in _STUDIO_PAGES:
+                page = (studio_web / "index.html").read_text(encoding="utf-8")
             if page is None and parsed.path.startswith("/panels/") and parsed.path.endswith(".js"):
                 stem = parsed.path[len("/panels/"):]
                 if re.fullmatch(r"[a-z][a-z0-9-]*\.js", stem):
@@ -3610,6 +3764,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         extra,
                     )
                 return
+            if parsed.path == "/api/gm/world":
+                if not self._token_ok() or not self._is_gm():
+                    self._json(403, {"error": "the GM screen is for the host"})
+                    return
+                with readable_state() as view:
+                    self._json(200, gm_desk.world(view))
+                return
             if parsed.path == "/api/seats":
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
@@ -3724,6 +3885,11 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             return
                         if cur_seat == seat:
                             reclaim = cur_claim
+                        elif body.get("resume") is True and (
+                                not app.guest_token or self._auth_role() == "host"):
+                            # A solo host relaunching loses its claim cookie; the seat is still theirs.
+                            held = app.seats.claims.get(seat)
+                            reclaim = held.claim_id if held is not None else None
                         ok, err, claimed = app.claim_seat(
                             seat, reclaim_id=reclaim,
                             label=str(body.get("label") or "").strip())
@@ -3772,6 +3938,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         "/api/invite/rotate",
                         "/api/ruleset", "/api/ruleset/assist", "/api/ruleset/delete",
                         "/api/ruleset/check", "/api/ruleset/preview",
+                        "/api/gm/act",
                     )
                     # Player mutations need a claimed seat when the table is multi-seat.
                     manual_gm_turn = path == "/api/turn" and app.session.manual and self._gm_screen()
@@ -3889,6 +4056,17 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             return
                         action = App.player_message if app.session.manual and not manual_gm_turn else App.turn
                         self._json(200, app.commit_action(action, text))
+                        return
+                    if path == "/api/gm/act":
+                        app.gm_desk()
+                        try:
+                            result = app.commit_action(
+                                App.gm_act, body if isinstance(body, dict) else {})
+                        except (EngineError, ValueError, TypeError) as e:
+                            self._json(400, {"error": str(e)})
+                            return
+                        self._json(200, {"ok": True, "result": result,
+                                         "message": result.get("message", "")})
                         return
                     if path == "/api/act":
                         ok, err, payload = app.commit_action(
@@ -4085,6 +4263,25 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             self._json(400, {"error": "an item is required"})
                             return
                         ok, err = app.commit_action(App.take, item)
+                        if not ok:
+                            self._json(400, {"error": err, "state": app.state_payload()})
+                        else:
+                            self._json(200, app.state_payload())
+                        return
+                    if path == "/api/character/check":
+                        sheet = body.get("sheet")
+                        if not isinstance(sheet, dict):
+                            self._json(400, {"error": "a sheet is required"})
+                            return
+                        roll = str(body.get("roll") or "").strip() or None
+                        rev = body.get("rev") if isinstance(body.get("rev"), int) else 0
+                        self._json(200, app.check_character(sheet, roll, rev))
+                        return
+                    if path == "/api/character/choose":
+                        mode = str(body.get("mode") or "").strip()
+                        sheet = body.get("sheet") if isinstance(body.get("sheet"), dict) else None
+                        ok, err = app.commit_action(App.choose_character, mode,
+                                                    str(body.get("id") or ""), sheet)
                         if not ok:
                             self._json(400, {"error": err, "state": app.state_payload()})
                         else:
@@ -4350,7 +4547,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reset", action="store_true", help="start a fresh campaign")
     p.add_argument("--manual", action="store_true", help="human GM mode on a private host")
     p.add_argument("--role-scoped", action="store_true", help="separate host and guest credentials")
-    p.add_argument("--token", help="fixed access token (default: random each start)")
+    p.add_argument("--token", default=os.environ.get("DM_TABLE_TOKEN") or None,
+                   help="fixed access token (default: DM_TABLE_TOKEN, else random each start)")
     p.add_argument("--public-url",
                    help="public base URL for WWW join/QR links "
                         "(e.g. https://table.example.com)")

@@ -1,0 +1,215 @@
+[
+  {
+    "id": "ada-thorne",
+    "name": "Ada Thorne",
+    "concept": "Photographer of the drowned districts",
+    "hp": 13,
+    "sanity": 12,
+    "background": "She photographs what the river gives back, and keeps the plates nobody else will look at.",
+    "look": "Soot-black gloves, a brass-cased camera, eyes that don't blink enough.",
+    "traits": [
+      "Steady hands",
+      "Notices what moved"
+    ],
+    "dice": [
+      {
+        "id": "lens",
+        "faces": [
+          {
+            "Vision": 1
+          },
+          {
+            "Vision": 1
+          },
+          {
+            "Finesse": 1
+          },
+          null
+        ]
+      },
+      {
+        "id": "shutter",
+        "faces": [
+          {
+            "Finesse": 1
+          },
+          {
+            "Finesse": 1
+          },
+          {
+            "Vision": 1
+          },
+          null
+        ]
+      },
+      {
+        "id": "plate",
+        "faces": [
+          {
+            "Insight": 1
+          },
+          {
+            "Vision": 1
+          },
+          null,
+          null
+        ]
+      },
+      {
+        "id": "fog",
+        "faces": [
+          {
+            "Insight": 1
+          },
+          {
+            "Brawn": 1
+          },
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "id": "silas-crane",
+    "name": "Silas Crane",
+    "concept": "Dock bruiser turned night-watchman",
+    "hp": 17,
+    "sanity": 8,
+    "background": "Twelve years hauling cargo on the Thames; now he walks the warehouse rows at night with a lamp and a cudgel.",
+    "look": "Broad as a door, scar through one eyebrow, hums hymns off-key.",
+    "traits": [
+      "Hard to put down",
+      "Knows every dock rat"
+    ],
+    "dice": [
+      {
+        "id": "iron",
+        "faces": [
+          {
+            "Brawn": 1
+          },
+          {
+            "Brawn": 1
+          },
+          {
+            "Brawn": 1
+          },
+          null
+        ]
+      },
+      {
+        "id": "rope",
+        "faces": [
+          {
+            "Brawn": 1
+          },
+          {
+            "Finesse": 1
+          },
+          {
+            "Insight": 1
+          },
+          null
+        ]
+      },
+      {
+        "id": "lamp",
+        "faces": [
+          {
+            "Vision": 1
+          },
+          {
+            "Insight": 1
+          },
+          null,
+          null
+        ]
+      },
+      {
+        "id": "hook",
+        "faces": [
+          {
+            "Finesse": 1
+          },
+          {
+            "Brawn": 1
+          },
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mercy-hollins",
+    "name": "Mercy Hollins",
+    "concept": "Spiritualist who suspects she is genuine",
+    "hp": 10,
+    "sanity": 15,
+    "background": "Ran séances for the bereaved of Mayfair as a harmless trick until the table answered back.",
+    "look": "Mourning lace, a jet brooch, a voice that carries.",
+    "traits": [
+      "Hears the room",
+      "Unsettling calm"
+    ],
+    "dice": [
+      {
+        "id": "bell",
+        "faces": [
+          {
+            "Insight": 1
+          },
+          {
+            "Insight": 1
+          },
+          {
+            "Insight": 1
+          },
+          null
+        ]
+      },
+      {
+        "id": "veil",
+        "faces": [
+          {
+            "Insight": 1
+          },
+          {
+            "Vision": 1
+          },
+          null,
+          null
+        ]
+      },
+      {
+        "id": "candle",
+        "faces": [
+          {
+            "Vision": 1
+          },
+          {
+            "Vision": 1
+          },
+          null,
+          null
+        ]
+      },
+      {
+        "id": "glove",
+        "faces": [
+          {
+            "Finesse": 1
+          },
+          {
+            "Insight": 1
+          },
+          {
+            "Finesse": 1
+          },
+          null
+        ]
+      }
+    ]
+  }
+]

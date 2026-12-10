@@ -76,7 +76,8 @@ class TestEvidenceWalk(BaseTest):
         self.assertNotIn("stairs", said.lower())
 
     def test_opening_the_barrel_reaches_the_chart_and_nothing_else(self):
-        self.eng._scene(self.eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        self.eng._scene(self.eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        self.eng.take("pc", "lantern")
         self.eng.take("pc", "crowbar")
         self.eng._resolve("pc").data["pool"] = {"Brawn": 2}
         self.eng.roller.queue = [20]
@@ -161,7 +162,8 @@ class TestNpcSurroundings(BaseTest):
         self.assertIn("live — updates as the place changes", block)
 
     def test_opening_and_taking_chart_updates_captain_sight(self):
-        self.eng._scene(self.eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        self.eng._scene(self.eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        self.eng.take("pc", "lantern")
         self.eng.take("pc", "crowbar")
         self.eng._resolve("pc").data["pool"] = {"Brawn": 2}
         self.eng.roller.queue = [20]

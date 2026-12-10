@@ -1,0 +1,124 @@
+[
+  {
+    "id": "gunnar",
+    "name": "Gunnar Stonefist",
+    "class": "Dwarf",
+    "alignment": "Lawful",
+    "rolled": {
+      "STR": 15,
+      "INT": 9,
+      "WIS": 10,
+      "DEX": 11,
+      "CON": 14,
+      "CHA": 8
+    },
+    "hp_roll": 6,
+    "weapon": "War hammer",
+    "armour": "Chain mail",
+    "shield": "Yes",
+    "languages": [
+      "Common",
+      "Lawful",
+      "Dwarvish",
+      "Gnomish",
+      "Goblin",
+      "Kobold"
+    ],
+    "background": "Exiled from the Iron Halls for a debt of honour he means to repay in gold.",
+    "gear": [
+      "Backpack",
+      "Iron rations (7 days)",
+      "Iron spikes (12)",
+      "Hammer",
+      "Torches (6)",
+      "Tinderbox",
+      "Waterskin",
+      "Gold pieces (40)"
+    ]
+  },
+  {
+    "id": "lisbet",
+    "name": "Lisbet of Harrow",
+    "class": "Thief",
+    "alignment": "Neutral",
+    "rolled": {
+      "STR": 10,
+      "INT": 13,
+      "WIS": 8,
+      "DEX": 14,
+      "CON": 11,
+      "CHA": 12
+    },
+    "scores": {
+      "STR": 10,
+      "INT": 11,
+      "WIS": 8,
+      "DEX": 15,
+      "CON": 11,
+      "CHA": 12
+    },
+    "hp_roll": 4,
+    "weapon": "Short sword",
+    "armour": "Leather",
+    "shield": "No",
+    "languages": [
+      "Common",
+      "Neutral"
+    ],
+    "background": "Picked her first lock at six; has not met a lock she respects since.",
+    "gear": [
+      "Thieves' tools",
+      "Backpack",
+      "Rope (50')",
+      "Grappling hook",
+      "Lantern",
+      "Oil flasks (2)",
+      "Sling",
+      "Gold pieces (25)"
+    ]
+  },
+  {
+    "id": "aldric",
+    "name": "Aldric the Grey",
+    "class": "Magic-User",
+    "alignment": "Lawful",
+    "rolled": {
+      "STR": 8,
+      "INT": 16,
+      "WIS": 12,
+      "DEX": 13,
+      "CON": 10,
+      "CHA": 11
+    },
+    "scores": {
+      "STR": 8,
+      "INT": 17,
+      "WIS": 10,
+      "DEX": 13,
+      "CON": 10,
+      "CHA": 11
+    },
+    "hp_roll": 3,
+    "weapon": "Dagger",
+    "armour": "None",
+    "shield": "No",
+    "spells": [
+      "Sleep"
+    ],
+    "languages": [
+      "Common",
+      "Lawful",
+      "Elvish",
+      "Dwarvish"
+    ],
+    "background": "Apprentice to a wizard who vanished mid-sentence; he is still looking for the rest of it.",
+    "gear": [
+      "Spellbook",
+      "Backpack",
+      "Ink and quills",
+      "Candles (10)",
+      "Waterskin",
+      "Gold pieces (60)"
+    ]
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "enemies": {
+    "zone-stalker": {
+      "id": "zone-stalker",
+      "name": "Zone Stalker",
+      "hp": 8,
+      "max_hp": 8,
+      "ac": 12,
+      "damage": "1d6",
+      "tier": "elite",
+      "journal": "A Zone predator that hunts by noise. Claws, then a pounce."
+    }
+  },
+  "items": {
+    "scrap-knife": {
+      "id": "scrap-knife",
+      "name": "Scrap Knife",
+      "kind": "weapon",
+      "notes": "Filed scrap blade."
+    }
+  }
+}

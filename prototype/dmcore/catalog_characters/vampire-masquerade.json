@@ -1,0 +1,206 @@
+[
+  {
+    "id": "rook-delaney",
+    "name": "Marcus “Rook” Delaney",
+    "clan": "Brujah",
+    "nature": "Rebel",
+    "demeanor": "Bravo",
+    "concept": "Union organiser turned street enforcer",
+    "sire": "Liza Harrow",
+    "chronicle": "Chicago by Night",
+    "attributes": {
+      "Strength": 4,
+      "Dexterity": 3,
+      "Stamina": 3,
+      "Charisma": 3,
+      "Manipulation": 3,
+      "Appearance": 2,
+      "Perception": 2,
+      "Intelligence": 2,
+      "Wits": 2
+    },
+    "skills": {
+      "Alertness": 2,
+      "Athletics": 2,
+      "Brawl": 4,
+      "Intimidation": 2,
+      "Leadership": 2,
+      "Streetwise": 2,
+      "Drive": 2,
+      "Firearms": 1,
+      "Melee": 2,
+      "Stealth": 1,
+      "Survival": 1,
+      "Crafts": 2,
+      "Politics": 2,
+      "Law": 1,
+      "Investigation": 1,
+      "Computer": 1
+    },
+    "disciplines": {
+      "Potence": 3,
+      "Celerity": 1
+    },
+    "backgrounds": {
+      "Allies": 2,
+      "Contacts": 2,
+      "Resources": 1
+    },
+    "virtues": {
+      "Conscience": 3,
+      "Self-Control": 2,
+      "Courage": 5
+    },
+    "merits": [
+      "Iron Will (3)"
+    ],
+    "flaws": [
+      "Intolerance: authority (1)"
+    ],
+    "humanity_bonus": 2,
+    "willpower_bonus": 2,
+    "background": "Organised the stockyards until someone organised a bullet for him; Liza Harrow gave him a second shift.",
+    "look": "Workboots, a donkey jacket, knuckles like walnuts.",
+    "gear": [
+      "Brass knuckles",
+      "Battered Ford pickup",
+      "Union card"
+    ]
+  },
+  {
+    "id": "celestine-vey",
+    "name": "Celestine Vey",
+    "clan": "Toreador",
+    "nature": "Visionary",
+    "demeanor": "Celebrant",
+    "concept": "Gallery owner who collects mortal talent",
+    "sire": "Remy Duval",
+    "chronicle": "Chicago by Night",
+    "attributes": {
+      "Strength": 1,
+      "Dexterity": 3,
+      "Stamina": 2,
+      "Charisma": 4,
+      "Manipulation": 3,
+      "Appearance": 4,
+      "Perception": 3,
+      "Intelligence": 3,
+      "Wits": 2
+    },
+    "skills": {
+      "Empathy": 3,
+      "Expression": 3,
+      "Subterfuge": 2,
+      "Awareness": 1,
+      "Alertness": 1,
+      "Etiquette": 3,
+      "Performance": 2,
+      "Crafts": 1,
+      "Academics": 3,
+      "Finance": 2,
+      "Politics": 2,
+      "Investigation": 1,
+      "Occult": 2,
+      "Computer": 1,
+      "Medicine": 1,
+      "Law": 1
+    },
+    "disciplines": {
+      "Presence": 2,
+      "Auspex": 1
+    },
+    "backgrounds": {
+      "Resources": 3,
+      "Herd": 1,
+      "Status": 1,
+      "Contacts": 1
+    },
+    "virtues": {
+      "Conscience": 3,
+      "Self-Control": 3,
+      "Courage": 4
+    },
+    "merits": [
+      "Eat Food (1)"
+    ],
+    "flaws": [],
+    "humanity_bonus": 1,
+    "willpower_bonus": 3,
+    "background": "Ran the hottest gallery in River North until Remy decided she was his finest acquisition.",
+    "look": "Silver hair, vintage Chanel, a gaze that weighs you.",
+    "gear": [
+      "Gallery keys",
+      "Cell phone",
+      "Sketchbook"
+    ]
+  },
+  {
+    "id": "gutter",
+    "name": "Gutter",
+    "clan": "Nosferatu",
+    "nature": "Survivor",
+    "demeanor": "Loner",
+    "concept": "Information broker of the sewer warrens",
+    "sire": "Old Tom",
+    "chronicle": "Chicago by Night",
+    "attributes": {
+      "Strength": 2,
+      "Dexterity": 3,
+      "Stamina": 3,
+      "Charisma": 2,
+      "Manipulation": 3,
+      "Appearance": 0,
+      "Perception": 4,
+      "Intelligence": 3,
+      "Wits": 3
+    },
+    "skills": {
+      "Alertness": 3,
+      "Awareness": 1,
+      "Streetwise": 3,
+      "Subterfuge": 2,
+      "Brawl": 1,
+      "Stealth": 3,
+      "Larceny": 2,
+      "Survival": 2,
+      "Computer": 3,
+      "Investigation": 3,
+      "Technology": 2,
+      "Occult": 1,
+      "Finance": 1,
+      "Law": 1,
+      "Politics": 1,
+      "Academics": 1,
+      "Science": 1,
+      "Medicine": 1
+    },
+    "disciplines": {
+      "Obfuscate": 2,
+      "Animalism": 1
+    },
+    "backgrounds": {
+      "Contacts": 4,
+      "Allies": 2,
+      "Retainers": 1,
+      "Resources": 1
+    },
+    "virtues": {
+      "Conscience": 2,
+      "Self-Control": 3,
+      "Courage": 5
+    },
+    "merits": [],
+    "flaws": [
+      "Nightmares (1)"
+    ],
+    "humanity_bonus": 2,
+    "willpower_bonus": 1,
+    "background": "A hacker who found the wrong server; Old Tom found him first.",
+    "look": "Grey skin over too many teeth, hoodie, fingerless gloves.",
+    "gear": [
+      "Ruggedised laptop",
+      "Sewer maps",
+      "Burner phones"
+    ]
+  }
+]

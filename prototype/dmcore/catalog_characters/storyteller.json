@@ -1,0 +1,185 @@
+[
+  {
+    "id": "ruth-calder",
+    "name": "Detective Ruth Calder",
+    "nature": "Judge",
+    "demeanor": "Director",
+    "concept": "Homicide detective who saw something in the Fulton morgue",
+    "chronicle": "Mortals",
+    "attributes": {
+      "Strength": 2,
+      "Dexterity": 2,
+      "Stamina": 3,
+      "Charisma": 2,
+      "Manipulation": 3,
+      "Appearance": 2,
+      "Perception": 4,
+      "Intelligence": 3,
+      "Wits": 3
+    },
+    "skills": {
+      "Alertness": 2,
+      "Empathy": 2,
+      "Intimidation": 1,
+      "Streetwise": 2,
+      "Brawl": 1,
+      "Firearms": 3,
+      "Drive": 1,
+      "Stealth": 1,
+      "Investigation": 3,
+      "Law": 2,
+      "Medicine": 1,
+      "Computer": 1,
+      "Academics": 1,
+      "Occult": 1,
+      "Politics": 1,
+      "Finance": 1
+    },
+    "backgrounds": {
+      "Contacts": 4,
+      "Allies": 2,
+      "Resources": 2
+    },
+    "virtues": {
+      "Conscience": 3,
+      "Self-Control": 4,
+      "Courage": 3
+    },
+    "willpower_bonus": 3,
+    "humanity_bonus": 1,
+    "merits": [
+      "Common Sense (1)"
+    ],
+    "flaws": [
+      "Nightmares (1)"
+    ],
+    "background": "Fifteen years in Homicide; the case file she keeps at home has no name on it.",
+    "look": "Trench coat, flat shoes, a stare that waits you out.",
+    "gear": [
+      "Service revolver",
+      "Badge",
+      "Notebook",
+      "Thermos of black coffee"
+    ]
+  },
+  {
+    "id": "jinx",
+    "name": "Jinx",
+    "nature": "Rebel",
+    "demeanor": "Trickster",
+    "concept": "Street hacker who broke into the wrong network",
+    "chronicle": "Mortals",
+    "attributes": {
+      "Strength": 1,
+      "Dexterity": 5,
+      "Stamina": 2,
+      "Charisma": 2,
+      "Manipulation": 3,
+      "Appearance": 1,
+      "Perception": 2,
+      "Intelligence": 3,
+      "Wits": 4
+    },
+    "skills": {
+      "Streetwise": 3,
+      "Subterfuge": 2,
+      "Alertness": 2,
+      "Athletics": 2,
+      "Larceny": 2,
+      "Stealth": 3,
+      "Drive": 1,
+      "Computer": 3,
+      "Technology": 3,
+      "Science": 1,
+      "Investigation": 2,
+      "Finance": 1,
+      "Academics": 1
+    },
+    "backgrounds": {
+      "Contacts": 4,
+      "Allies": 2,
+      "Alternate Identity": 1,
+      "Resources": 1
+    },
+    "virtues": {
+      "Conscience": 2,
+      "Self-Control": 3,
+      "Courage": 5
+    },
+    "willpower_bonus": 2,
+    "humanity_bonus": 3,
+    "merits": [],
+    "flaws": [],
+    "background": "Grew up in a group home; learned more from the library computers than the school.",
+    "look": "Shaved sides, too many hoodies, cracked phone.",
+    "gear": [
+      "Modded laptop",
+      "Lock bypass tools",
+      "Skateboard",
+      "Prepaid cards"
+    ]
+  },
+  {
+    "id": "agnes-pike",
+    "name": "Agnes Pike",
+    "nature": "Architect",
+    "demeanor": "Conformist",
+    "concept": "Retired intelligence officer who never retired",
+    "chronicle": "Mortals",
+    "attributes": {
+      "Strength": 2,
+      "Dexterity": 2,
+      "Stamina": 2,
+      "Charisma": 3,
+      "Manipulation": 4,
+      "Appearance": 2,
+      "Perception": 3,
+      "Intelligence": 3,
+      "Wits": 3
+    },
+    "skills": {
+      "Subterfuge": 4,
+      "Alertness": 2,
+      "Empathy": 2,
+      "Intimidation": 1,
+      "Streetwise": 1,
+      "Awareness": 1,
+      "Expression": 1,
+      "Politics": 2,
+      "Investigation": 2,
+      "Law": 1,
+      "Finance": 1,
+      "Academics": 1,
+      "Etiquette": 2,
+      "Firearms": 2,
+      "Stealth": 1
+    },
+    "backgrounds": {
+      "Contacts": 4,
+      "Resources": 2,
+      "Alternate Identity": 1,
+      "Allies": 1
+    },
+    "virtues": {
+      "Conscience": 2,
+      "Self-Control": 4,
+      "Courage": 4
+    },
+    "willpower_bonus": 2,
+    "humanity_bonus": 2,
+    "merits": [
+      "Eidetic Memory (2)"
+    ],
+    "flaws": [
+      "Enemy (2)"
+    ],
+    "background": "Thirty years in a service she still won't name; her pension comes from a shell company.",
+    "look": "Cardigan, pearls, a handbag heavier than it should be.",
+    "gear": [
+      "Compact pistol",
+      "Reading glasses",
+      "Address book in cipher",
+      "Car with false plates"
+    ]
+  }
+]

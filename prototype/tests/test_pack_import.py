@@ -645,3 +645,23 @@ Hit: 4 (1d4 + 2) piercing damage.
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_prune_staging_drops_committed_and_stale_sessions(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from dmcore import pack_import
+
+    monkeypatch.setenv("DM_DATA", str(tmp_path))
+    root = pack_import.staging_root()
+    for name in ("fresh", "done", "old"):
+        (root / name).mkdir()
+        (root / name / "queue.json").write_text("{}")
+    (root / "done" / "committed").touch()
+    long_ago = time.time() - pack_import.STALE_STAGING_SECONDS - 60
+    for path in (root / "old", root / "old" / "queue.json"):
+        os.utime(path, (long_ago, long_ago))
+
+    assert sorted(pack_import.prune_staging()) == ["done", "old"]
+    assert [p.name for p in root.iterdir()] == ["fresh"]

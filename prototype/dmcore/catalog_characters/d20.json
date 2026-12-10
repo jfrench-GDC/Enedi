@@ -1,0 +1,138 @@
+[
+  {
+    "id": "tordek",
+    "name": "Tordek Hammerfell",
+    "race": "Dwarf",
+    "class": "Fighter",
+    "alignment": "Lawful good",
+    "deity": "Moradin",
+    "point_buy": {
+      "STR": 16,
+      "DEX": 12,
+      "CON": 14,
+      "INT": 10,
+      "WIS": 11,
+      "CHA": 8
+    },
+    "skill_ranks": {
+      "Climb": 4,
+      "Intimidate": 2,
+      "Jump": 2
+    },
+    "feats": [
+      "Power Attack",
+      "Weapon Focus (warhammer)"
+    ],
+    "weapon": "Warhammer",
+    "armour": "Scale mail",
+    "shield": "Heavy shield",
+    "languages": [
+      "Common",
+      "Dwarven"
+    ],
+    "background": "Left the clanhold to win back his grandfather's hammer.",
+    "gear": [
+      "Backpack",
+      "Bedroll",
+      "Flint and steel",
+      "Trail rations (4 days)",
+      "Waterskin",
+      "Torches (3)"
+    ]
+  },
+  {
+    "id": "lidda",
+    "name": "Lidda Quickstep",
+    "race": "Halfling",
+    "class": "Rogue",
+    "alignment": "Chaotic neutral",
+    "point_buy": {
+      "STR": 10,
+      "DEX": 16,
+      "CON": 12,
+      "INT": 14,
+      "WIS": 10,
+      "CHA": 9
+    },
+    "skill_ranks": {
+      "Hide": 4,
+      "Move Silently": 4,
+      "Open Lock": 4,
+      "Disable Device": 4,
+      "Search": 4,
+      "Spot": 4,
+      "Listen": 4,
+      "Tumble": 4,
+      "Sleight of Hand": 4,
+      "Climb": 2,
+      "Bluff": 2
+    },
+    "feats": [
+      "Stealthy"
+    ],
+    "weapon": "Short sword",
+    "armour": "Leather",
+    "shield": "None",
+    "languages": [
+      "Common",
+      "Halfling",
+      "Gnome",
+      "Goblin"
+    ],
+    "background": "Grew up on a river barge, robbing the passengers politely.",
+    "gear": [
+      "Thieves' tools",
+      "Light crossbow",
+      "Bolts (10)",
+      "Backpack",
+      "Sunrod"
+    ]
+  },
+  {
+    "id": "mialee",
+    "name": "Mialee Sunweaver",
+    "race": "Elf",
+    "class": "Wizard",
+    "alignment": "Neutral good",
+    "point_buy": {
+      "STR": 8,
+      "DEX": 14,
+      "CON": 12,
+      "INT": 16,
+      "WIS": 11,
+      "CHA": 10
+    },
+    "skill_ranks": {
+      "Concentration": 4,
+      "Spellcraft": 4,
+      "Knowledge (arcana)": 4,
+      "Knowledge (history)": 4,
+      "Decipher Script": 4
+    },
+    "feats": [
+      "Improved Initiative"
+    ],
+    "weapon": "Quarterstaff",
+    "armour": "None",
+    "shield": "None",
+    "spells": [
+      "Cantrips: Detect Magic, Light, Ray of Frost, Read Magic",
+      "1st: Magic Missile, Sleep, Mage Armor, Shield, Color Spray, Identify"
+    ],
+    "languages": [
+      "Common",
+      "Elven",
+      "Draconic",
+      "Gnoll",
+      "Sylvan"
+    ],
+    "background": "Left the elven court to study the magic humans were too reckless to fear.",
+    "gear": [
+      "Spellbook",
+      "Spell component pouch",
+      "Scroll case",
+      "Ink and pen",
+      "Backpack"
+    ]
+  }
+]

@@ -48,6 +48,7 @@ encounters:
     enemies:
       - id: zone-stalker
         name: Zone Stalker
+        template_id: zone-stalker
         hp: 8
         max_hp: 8
         ac: 12
@@ -55,6 +56,7 @@ encounters:
 
 items:
   - id: scrap-knife
+    template_id: scrap-knife
     name: Scrap Knife
     at: bunker-ridge
     kind: weapon

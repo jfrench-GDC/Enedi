@@ -1,0 +1,62 @@
+[
+  {
+    "id": "vela",
+    "name": "Vela Morn",
+    "concept": "Gravedigger who talks to the newly dead",
+    "traits": [
+      "Unflinching",
+      "Hears last words",
+      "Strong back"
+    ],
+    "drives": [
+      "Bury everyone properly"
+    ],
+    "gear": [
+      "Spade",
+      "Lantern",
+      "Ledger of names"
+    ],
+    "background": "Third generation of diggers at the hill cemetery.",
+    "look": "Mud to the knees, a sprig of rosemary behind one ear."
+  },
+  {
+    "id": "tobiah",
+    "name": "Tobiah Crane",
+    "concept": "Disgraced surgeon with a secret patient",
+    "traits": [
+      "Steady hands",
+      "Lies smoothly",
+      "Knows anatomy"
+    ],
+    "drives": [
+      "Keep the patient alive"
+    ],
+    "gear": [
+      "Surgical kit",
+      "Laudanum",
+      "A key he never explains"
+    ],
+    "background": "Struck off for an operation that should not have worked.",
+    "look": "Black frock coat, red-rimmed eyes."
+  },
+  {
+    "id": "wisp",
+    "name": "Wisp",
+    "concept": "Street child who sees the grey folk",
+    "traits": [
+      "Small and quick",
+      "Sees spirits",
+      "Never forgets a face"
+    ],
+    "drives": [
+      "Find her brother"
+    ],
+    "gear": [
+      "Chalk",
+      "A stolen pocket watch",
+      "Bread crusts"
+    ],
+    "background": "Sleeps under the bridge where the drowned gather.",
+    "look": "Too-big boots, a grey shawl."
+  }
+]

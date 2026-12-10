@@ -71,7 +71,25 @@ def _rating(ent, name: str):
                     return int(value)
                 except (TypeError, ValueError):
                     continue
-    return None
+    # Full sheets name specialities ("Fighting (Brawl)", "Knowledge (arcana)"); a
+    # check may name either half. The best matching rating wins.
+    best = None
+    for table in tables[:1] + tables[-1:]:
+        if not isinstance(table, dict):
+            continue
+        for label, value in table.items():
+            text = str(label).strip().lower()
+            if "(" not in text or not text.endswith(")"):
+                continue
+            head, spec = (part.strip() for part in text[:-1].split("(", 1))
+            if key not in (head, spec) and key != f"{head} {spec}":
+                continue
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                continue
+            best = number if best is None else max(best, number)
+    return best
 
 
 class EngineError(Exception):
@@ -1801,10 +1819,13 @@ class Engine:
             pc = next((e for e in self.campaign.entities.values() if e.kind == "pc"), None)
             token = int((pc.data.get("round_token", 0) if pc is not None else 0) or 0)
             scene["attack_from_round"] = token + 1
-            return
-        scene["threat"] = True
-        if not int(scene.get("combat_round") or 0):
-            scene["combat_round"] = 1
+        else:
+            scene["threat"] = True
+            if not int(scene.get("combat_round") or 0):
+                scene["combat_round"] = 1
+        # Every foe the table can now see goes into each player's Enemies codex.
+        for pc in [e for e in self.campaign.entities.values() if e.kind == "pc"]:
+            self._journal_see_enemies_here(pc)
 
     def equip(self, actor: str, item: str, replace: str | None = None) -> dict:
         """Ready an item into one of the two hands. It becomes active next round.
@@ -3047,6 +3068,7 @@ class Engine:
                    if src.data.get("template") else {}),
                 **({"journal": src.data.get("journal")}
                    if src.data.get("journal") else {}),
+                **({field: src.data.get(field) for field in ("tier", "art") if src.data.get(field)}),
             },
         )
         self._raise_threat(self._scene(ent, create=True))
@@ -5191,6 +5213,61 @@ class Engine:
         self._save()
         return {"dice": built, "proficiency": dict(ent.data["proficiency"])}
 
+    def choose_character(self, actor: str, mode: str, premade: str = "",
+                         sheet: dict | None = None) -> dict:
+        """Settle who the player is: the scenario's character as written, a
+        premade for the ruleset, or one they built. Built sheets must pass the
+        ruleset's creation rules; nothing changes when they do not."""
+        from . import creation
+        ent = self._resolve(actor)
+        if ent.data.get("sheet_chosen", True):
+            raise EngineError("This character is already chosen")
+        mode = str(mode or "").strip()
+        ruleset = self.campaign.ruleset
+        template = creation.template_id(ruleset)
+        if mode == "written":
+            ent.data["sheet_chosen"] = True
+            ent.data["sheet_source"] = "written"
+            chosen = {"actor": ent.id, "name": ent.name, "source": "written"}
+        elif mode in ("premade", "build"):
+            if mode == "premade":
+                row = next((p for p in creation.premades(ruleset)
+                            if p["id"] == str(premade or "")), None)
+                if row is None:
+                    raise EngineError(f"No premade character {premade!r} for this ruleset")
+                checked = {"ok": not row["issues"], "sheet": row["sheet"],
+                           "issues": row["issues"]}
+                source = f"premade:{row['id']}"
+            else:
+                checked = creation.check(ruleset, sheet if isinstance(sheet, dict) else {})
+                source = "built"
+            if not checked["ok"]:
+                raise EngineError("; ".join(checked["issues"][:4]))
+            member = checked["sheet"]
+            if template == "dicebound":
+                issues = validate_character_dice(member.get("dice") or [], self._rules())
+                if issues:
+                    raise EngineError("; ".join(issues))
+            chosen = creation.apply(self, ent.id, member, source=source)
+            if template == "dicebound":
+                ent.data["dice"] = [Die(id=str(d.get("id") or "die"),
+                                        faces=d.get("faces") or []).to_dict()
+                                    for d in member["dice"]]
+                ent.data["dice_chosen"] = True
+                ent.data["vitals_chosen"] = True
+                ent.data["pool"] = {}
+                self._sync_proficiency(ent)
+        elif mode == "forge" and template == "dicebound":
+            ent.data["sheet_chosen"] = True
+            ent.data["sheet_source"] = "built"
+            chosen = {"actor": ent.id, "name": ent.name, "source": "forge"}
+        else:
+            raise EngineError(f"Unknown character choice {mode!r}")
+        self.record_event("character_chosen", dict(chosen))
+        self._results.append({"kind": "character_chosen", **chosen})
+        self._save()
+        return chosen
+
     def accept_dice(self, actor: str) -> dict:
         """Keep the scenario's example dice and mark character creation done."""
         ent = self._resolve(actor)
@@ -5686,6 +5763,39 @@ class Engine:
                 return e
         return None
 
+    def _enemy_card_fields(self, src, key: str, intel: dict) -> dict:
+        """Kit-card binds for an Enemies row — only what the player has learned."""
+        out: dict = {"template": key}
+        if src is None:
+            return out
+        data = src.data or {}
+        out["name"] = src.name or key
+        for field in ("tier", "art"):
+            value = str(data.get(field) or "").strip()
+            if value:
+                out[field] = value
+        attacks = [str(a) for a in (intel.get("attacks") or []) if str(a).strip()]
+        if attacks:
+            out["damage"] = attacks[0]
+        max_hp = int(intel.get("max_hp") or 0)
+        if max_hp > 0:
+            out["hp"] = max_hp
+        known = {}
+        for ent in self.campaign.entities.values():
+            if ent.kind == "pc":
+                raw = ent.data.get("known_weak_points")
+                if isinstance(raw, dict):
+                    known.update({str(k): v for k, v in raw.items()})
+        found = {str(x) for x in (known.get(src.id) or [])}
+        marks = [
+            {"id": p.get("id"), "name": p.get("name"), "hint": p.get("hint")}
+            for p in (data.get("weak_points") or [])
+            if isinstance(p, dict) and str(p.get("id") or p.get("name") or "") in found
+        ]
+        if marks:
+            out["weak_points"] = marks
+        return out
+
     def journal_codex(self, actor: str = "pc") -> dict:
         """Full Journal codex payload for the phone UI.
 
@@ -5748,6 +5858,13 @@ class Engine:
 
         enemies = []
         seen = [str(i) for i in (ent.data.get("seen_enemies") or [])]
+        if self._scene(ent).get("threat"):
+            here = self.campaign.current_location
+            for foe in self.campaign.entities.values():
+                if foe.kind == "enemy" and foe.alive() and foe.data.get("location") == here:
+                    key = self._enemy_codex_key(foe)
+                    if key and key not in seen:
+                        seen.append(key)
         intel_map = self._enemy_intel_map(ent)
         for key in seen:
             src = self._enemy_codex_source(key)
@@ -5768,11 +5885,13 @@ class Engine:
             max_hp = int(intel.get("max_hp") or 0)
             if max_hp > 0:
                 expansions.append({"text": f"Total health: {max_hp}"})
-            enemies.append(self._codex_card(
+            card = self._codex_card(
                 ent, section="enemy", local_id=key,
                 title=title, text=text, kind="enemy",
                 expansions=expansions or None,
-            ))
+            )
+            card.update(self._enemy_card_fields(src, key, intel))
+            enemies.append(card)
 
         gear = []
         discovered = [str(i) for i in (ent.data.get("discovered_items") or [])]
@@ -5786,10 +5905,19 @@ class Engine:
             text = (str(world.data.get("journal") or "").strip()
                     or str(world.data.get("found") or "").strip()
                     or world.name)
-            gear.append(self._codex_card(
+            card = self._codex_card(
                 ent, section="gear", local_id=iid,
                 title=world.name or iid, text=text, kind=kind or "item",
-            ))
+            )
+            card["name"] = world.name or iid
+            for field, source in (("art", "art"), ("template", "template_id"), ("notes", "notes")):
+                value = str(world.data.get(source) or "").strip()
+                if value:
+                    card[field] = value
+            abilities = world.data.get("abilities")
+            if isinstance(abilities, list) and abilities:
+                card["abilities"] = [dict(a) for a in abilities if isinstance(a, dict)]
+            gear.append(card)
 
         return {
             "scenario": scenario,

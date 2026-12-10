@@ -1,0 +1,30 @@
+{
+  "items": {
+    "hook-diff": {
+      "id": "hook-diff",
+      "name": "Diff Hook",
+      "kind": "tool",
+      "notes": "A shimmering Diff Hook floats above the dump — compare two Frame digests."
+    },
+    "hook-cite": {
+      "id": "hook-cite",
+      "name": "Cite Hook",
+      "kind": "tool",
+      "notes": "A Cite Hook — once per scene, re-check a Ledger id against the dump."
+    }
+  },
+  "npcs": {
+    "station-clock": {
+      "id": "station-clock",
+      "name": "Station Clock",
+      "personality": "impartial, laconic, speaks in pulse counts",
+      "motivations": "force a locked Frame before blackout; refuse uncited Seals"
+    },
+    "ghost-accord": {
+      "id": "ghost-accord",
+      "name": "Ghost Accord",
+      "personality": "half-remembered prior lock, eager to be cited",
+      "motivations": "get written into the Frame; avoid scrub"
+    }
+  }
+}
