@@ -1,0 +1,138 @@
+# Release readiness: first external users
+
+**Status:** working list, updated 2026-12-10 after the first fix pass. Opened 2026-12-10 from a code audit and a fresh-profile visual pass of the native Studio.
+**Goal:** a signed build a cold creator can install, open, edit Dicebound, Check, Save, play, quit, and resume — the U5/U6 gates in [roadmap-platform.md](./roadmap-platform.md) — without a facilitator, a terminal, or YAML.
+
+Status values: **open**, **done**, **needs decision** (blocked on an owner call, not engineering).
+
+## P0 — blocks distribution
+
+| # | Item | Status |
+|---|---|---|
+| P0-1 | **Packaging.** No `.app`, DMG, signing, notarization, icon, version, or CI. `Info.plist` is only linked into the raw binary. | done — `packaging/macos/build-app.sh` builds a signed `.app` + DMG (icon, version, hardened runtime, bundled CPython via `PYTHON_STANDALONE`, notarization via `NOTARY_PROFILE`); `.github/workflows/studio.yml` runs both suites and packages. Needs a Developer ID certificate and notary secrets to ship outside ad-hoc signing. |
+| P0-2 | **User content lives inside the bundle.** `scenarios_dir()` / `rulesets_dir()` resolve under `prototype_root()`; a packaged build would write authored work into `Resources/` (breaks the signature; updates wipe it). Bundled content must be read-only and user work must live under Application Support. | done — packaged builds read and write `~/Library/Application Support/DungeonMaster/content`, seeded from the read-only bundle; untouched catalog files refresh on update, user edits are never overwritten (`hold::seed_content`). Python follows `DM_CONTENT` / `DM_DATA` (`dmcore/paths.py`). |
+| P0-3 | **Runtime source-tree paths.** `catalog.rs` runs `build_catalog.py` through `env!("CARGO_MANIFEST_DIR")`; `hold.rs` falls back to it. Breaks Kit saves and catalog rebuilds on any other machine. | done — `build_catalog.py` ships beside the prototype (`hold::studio_script`); the source-tree path remains only as the `cargo run` fallback and in tests. |
+| P0-4 | **Python is the user's problem.** Finder launches don't inherit the shell `PATH`, so `python3` resolves to the Xcode stub. PyYAML, mnestic, sherpa-onnx must be installed by hand; Pack Import also needs `pypdf`/PyMuPDF (missing from `requirements.txt`); dictation needs `ffmpeg`. Bundle a pinned runtime or freeze the host. | done — the DMG bundles CPython 3.13 with `requirements.txt` (now including `pypdf` / `PyMuPDF`); unbundled builds look in Homebrew / python.org locations before `PATH`. Dictation still needs `ffmpeg` for non-WAV input. |
+| P0-5 | **First launch fails without Ollama.** Default GM is Local (routed `qwen3:8b` + a Hugging Face decider). Without both, the host dies with `routed provider needs a reachable decider and narrator`. No first-run setup exists; Studio opens on Shop › Scenarios. | done — first-run sheet (name, who runs the game) detects Ollama and the narrator model, falls back to Offline, drops a missing decider, and opens Dicebound on Play. Start failures point to Offline. |
+| P0-6 | **Board Check is broken.** Check on a scenario shows "Check complete" and `Check cannot unpack non-iterable NoneType object` together. First step of U5. | done |
+| P0-7 | **Board ignores the catalog lock.** `built_in: true` scenarios show full editors and an active Save; no credit pills or Make a copy (see `.cursor/rules/shop-metadata-ui.mdc`). | done — lock banner on every inspector page, Save swapped for Make a copy; the real app no longer unlocks the catalog at startup. |
+| P0-8 | **Custom Scenarios lists catalog work as the user's,** with delete buttons; no visible New scenario. Built-in rulesets also show delete. | done — catalog entries show Make a copy instead of delete; New scenario on Custom Scenarios. |
+| P0-9 | **Uncleared third-party IP in shipped content.** Army of the Damned bundles Magic: The Gathering card art and Innistrad maps; The Haunting is Chaosium's CoC quick-start; Vampire/World of Darkness rulesets credit White Wolf. `KEYART_Temp_01.jpg` is placeholder art. O-006 (rights) and the mnestic MPL-2.0 review are open. The distribution build must ship only cleared content. | needs decision (which titles ship) — build allowlist done: `packaging/content-allowlist.txt` ships Dicebound, Ember Hollow, Signal Accord, Lattice Handshake and four rulesets; holds back Army of the Damned, The Haunting, Vampire/World of Darkness, Year Zero, smoke content and the placeholder library images. Built-in code profiles (CoC 7e etc.) still appear under Shop › Rule Sets. |
+
+## P1 — fix before first users
+
+| # | Item | Status |
+|---|---|---|
+| P1-1 | **Test regressions.** Python 12 failed / 871 (Dicebound lantern gate drift, missing `panels/pool.js`, Studio author fixture uses a catalog scenario). Studio 5 failed / 154. | done — Python 873 passed, Studio 159 passed |
+| P1-2 | **Table launch freezes the UI** up to 40 s (`table::start` on the main thread). | done — the server starts on a worker thread; Play shows Starting… |
+| P1-3 | **Account page spawns Python every render** (`voice_detail()` inside `page()`). | done — checked once in the background |
+| P1-4 | **Unsaved edits lost silently** — no quit guard; switching scenarios ignores `dirty`. No undo on Board/inspector. | done — quit/close asks once when anything is unsaved; switching Board scenarios asks first and a second open discards. Undo still P2-8. |
+| P1-5 | **API key not persisted.** | done — stored in the system keychain |
+| P1-6 | **Host supervision.** stderr only read at exit; no restart on crash; solo tables bind `0.0.0.0`; table token visible in `ps`. | done — solo tables bind 127.0.0.1 (Group binds the LAN); token passed in `DM_TABLE_TOKEN`; a host that exits is noticed and reported with its last error line. No automatic restart. |
+| P1-7 | **Pack Import staging never cleaned** (1.6 GB observed). | done — committed sessions are pruned on the next scan, abandoned ones after two days |
+| P1-8 | **Play fails silently.** Solo/Group has no default and sits under Play; the only feedback is small green text at the bottom. Errors are styled green app-wide. | done — Solo by default, Play sits under its options with status right below it; errors red, warnings gold, success green |
+| P1-9 | **Catalog shown as "Personal"** while "Purchased" says nothing from the shop yet. | done — Your scenarios / Included / Shop previews |
+| P1-10 | **GM tab spoils solo AI-GM play** (hidden exits, unguarded New game). | done — hidden for solo AI-GM tables; Group brings it back |
+| P1-11 | **Running table is hard to find** — no live indicator; only Activity › Open. | done — Live beside Play in the sidebar; News › Your activity opens the table |
+| P1-12 | **Status leaks across pages** (Board errors appear on Pack Import and Account). | done — a status shows only on the page that raised it |
+| P1-13 | **Developer jargon in UI** — place slugs, system ids on tiles, Advanced JSON, raw model ids, `pip install` voice copy. | done — names instead of ids on Board outline and Shop tiles, Raw data instead of Advanced JSON, no pip copy. Model names remain in Account (they are what Ollama calls them). |
+| P1-14 | **Mechanics not explained** — `Needs ???`, no die-face legend, no face-point help in Bind, Take the example dice skips review, empty composer placeholder, unlabelled desk rail. | partial — composer placeholder, Needs ??? reads "Needs a tool you haven't found", rail icons have hover labels. Die-face legend, Bind face-point help and the example-dice review remain. |
+| P1-15 | **Pack Import** — no file picker, ruleset chips overflow, Commit enabled before Scan, defaults to 4th edition. | done — Choose PDF… / Choose folder…, chips wrap, Commit waits for a clean scan, Dicebound by default |
+| P1-16 | **Asset Library** grid overflows; clips show 0:00; filenames truncate. | partial — shelves size to the card width (no overflow), idle clips show their length. Long filenames still truncate. |
+| P1-17 | **Placeholder art** — catalog tiles show monograms (Dicebound has key art); ruleset cards are blank. | needs art — catalog YAML points at `cover.png` / `cover.jpg` files that are not in the `.art` folders; Dicebound only has `KEYART_Temp_01.jpg`. |
+| P1-18 | **Default window** 2160×1280 is larger than a MacBook Air screen. | done — 1440×900, and the low-DPI auto-grow is 1600×1000 |
+
+## P2 — after first users
+
+| # | Item | Status |
+|---|---|---|
+| P2-1 | Board: palette/library drag, section-wide ports, default zoom readability. | open |
+| P2-2 | Rules: family picker as a select; page-level Check/Save with nothing selected. | open |
+| P2-3 | Studio sidebar stays during play; narrow narrative column. | open |
+| P2-4 | `poll` redraws with no change (battery); duplicate `cover-shelf` key; main-thread stalls on Check. | partial — duplicate `cover-shelf` key removed (it made the shelf width flap and redraw); Check still runs on the main thread. |
+| P2-5 | Activity Open button stretches full width; Play panel layout shift. | partial — Activity button hugs its label; Play panel order fixed. |
+| P2-6 | Content versioning (O-024), crash reporting, log location, report-a-problem. | open |
+| P2-7 | Windows/Linux packaging; Linux `user_data_dir` points at a macOS path. | partial — Linux data goes to `$XDG_DATA_HOME/DungeonMaster`; Windows/Linux packaging not built. |
+| P2-8 | Undo/redo on Board and inspector. | open |
+
+## Building a release
+
+```sh
+packaging/macos/fetch-python.sh /tmp/python.tar.gz
+PYTHON_STANDALONE=/tmp/python.tar.gz \
+CODESIGN_IDENTITY="Developer ID Application: …" \
+NOTARY_PROFILE=enedi-notary \
+packaging/macos/build-app.sh          # → dist/Enedi-<version>.dmg
+```
+
+Without `CODESIGN_IDENTITY` the build is ad-hoc signed (runs locally, Gatekeeper blocks it elsewhere). Edit `packaging/content-allowlist.txt` to change what ships. CI secrets: `RUNE_TOKEN` (if Rune is private), `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CODESIGN_IDENTITY`, `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD`.
+
+## Platform News (Neon)
+
+The Activity page is now **News**: platform posts, featured scenarios, new Shop releases and a feed from our social channels, with Your activity below. Studio opens on a sign-in screen and lands on News after sign-in; platform admins get **Edit News** in place.
+
+| Piece | Where |
+|---|---|
+| Neon project | "Enedi Platform" `muddy-mud-27124262` (aws-eu-central-1), database `enedi` |
+| Schema, row security, socialsync role | `platform/schema.sql` |
+| Social sync function | `platform/functions/socialsync/` — deployed as `socialsync`, hourly trigger `socialsync-hourly` (`7 * * * *`) |
+| Studio client and admin editor | `studio/src/platform.rs`, `studio/src/news.rs` |
+| Endpoint overrides (staging) | `DM_PLATFORM_AUTH`, `DM_PLATFORM_REST`, `DM_PLATFORM_SYNC` |
+
+**Make someone a platform admin.** An existing admin opens **Admin › Users**, picks the account and presses **Make admin**. For the very first admin, on the `enedi` database:
+
+```sql
+update neon_auth."user" set role = 'admin' where email = '<their email>';
+```
+
+Admin rights come from the account's `role` (checked by `public.is_admin_user`), and a banned admin loses them. They take effect on next sign-in. The old `platform_admins` table is no longer read.
+
+**Social channels.** Turn a channel on and set its handle in Edit News › Channels. Bluesky and YouTube need nothing else. The others read secrets from the function's `environment` (set them with a redeploy; never in `config`):
+
+| Channel | Secrets |
+|---|---|
+| X | `X_BEARER_TOKEN` |
+| Discord | `DISCORD_BOT_TOKEN`; the channel id goes in the channel's Source field; set a profile link (invite) so Follow appears |
+| Instagram | `INSTAGRAM_TOKEN` (long-lived; refreshed weekly into `platform_secrets`) |
+| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REFRESH_TOKEN` (rotated into `platform_secrets`) |
+
+A channel missing its secret shows the exact fix under Channels and in the Sync now summary. Redeploy after code or secret changes: `npm run bundle` in the function folder, then `deploy_function` with the zip, keeping `AUTH_BASE_URL` and `DATABASE_URL` (the restricted `socialsync` role) in `environment`.
+
+## Accounts and sign-in
+
+Studio requires an Enedi account. The sign-in screen offers email and password (with a mandatory emailed 6-digit confirmation code), a one-time email code instead of a password, password reset by code, and Google. Sessions live in the OS keychain.
+
+| Piece | Where |
+|---|---|
+| Neon Auth settings | Email verification required (code), verification sent on sign-up and sign-in, sessions revoked on password reset, app name "Enedi" |
+| Sign-in screen | `studio/src/login.rs`; auth calls in `studio/src/platform.rs` |
+| Google | `studio/src/google.rs` — browser sign-in with a loopback redirect, then Neon Auth `sign-in/social` with the ID token |
+| Admin › Users | `studio/src/users.rs`, RPCs `admin_stats` / `admin_users` in `platform/accounts_store.sql`; actions use the Neon Auth admin API |
+
+**Before launch:**
+
+- **Google:** create a *Desktop app* OAuth client in Google Cloud, add the same client to Neon Auth's Google provider, and build Studio with `ENEDI_GOOGLE_CLIENT_ID` and `ENEDI_GOOGLE_CLIENT_SECRET` (env vars at build or run time). Until then the Google button is disabled with an explanation.
+- **Email:** Neon Auth's shared sender works for testing; set a custom SMTP sender (Neon Auth › email provider) so codes come from an Enedi address and aren't rate-limited.
+
+## Community store
+
+"List in Shop" is now **Submit to the Shop** (the crest on Your Stuff cards). A submission packages the scenario YAML with its art/audio/portrait folders (borrowed library art is copied in), or a rule set's JSON with its pictures. The seller adds title, description, credits and declarations: rights, AI use (none / assisted / generated, with details), and sources. Nothing appears in the Shop until an admin approves it in **Admin › Store review**. Approved work shows under **Community** on Shop › Scenarios and Shop › Rule Sets (free for now); players can add it to their library, get updates, and report it.
+
+| Piece | Where |
+|---|---|
+| Schema, row security, listings view, admin RPCs | `platform/accounts_store.sql` |
+| Store function | `platform/functions/shop/` — deployed as `shop`; `npm test` runs the check tests |
+| Package storage | Neon storage bucket `shop-packages` (private; signed links only) |
+| Catalog fingerprints | `node fingerprint-catalog.mjs` with the owner `DATABASE_URL`, rerun when catalog content changes |
+| Studio | `studio/src/store.rs` (packaging, install, requests), `community.rs` (shelf, sheets), `review.rs` (admin queue) |
+| Endpoint override | `DM_PLATFORM_SHOP` |
+
+**Automatic checks** (they inform the reviewer; nothing is auto-approved): identical files, look-alike images and overlapping text against the built-in catalog and other sellers; byte-identical packages; declarations required; new-seller, past-rejection and report history; thin content; and AI review notes. Each submission gets a high / medium / low risk and the queue sorts riskiest first.
+
+**AI review notes need a model.** The Neon AI Gateway is not on the current plan, so reviews say "review by hand". Either upgrade the plan, or redeploy `shop` with `SHOP_AI_KEY` (and optionally `SHOP_AI_BASE_URL`, `SHOP_AI_MODEL`) in `environment`, never `config`.
+
+**Live test.** `cargo test live_submit_review_and_install -- --ignored` runs a real submit → checks → approve → download → install → remove round trip. It needs a verified admin test account (`DM_LIVE_EMAIL`, `DM_LIVE_PASSWORD_FILE`) and scratch content (`DM_CONTENT=/tmp/...`).
+
+## Human gates (unchanged)
+
+U5 (author cold) and U6 (player cold) on the packaged build, per [dicebound-cold-briefs.md](./dicebound-cold-briefs.md).

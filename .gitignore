@@ -44,3 +44,5 @@ target/
 
 # Pack Import staging sessions (local PDF/image extracts)
 **/data/pack-import/
+
+dist/
