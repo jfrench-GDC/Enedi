@@ -1,0 +1,27 @@
+# Content shipped in the distribution build, relative to prototype/.
+# One glob per line. Anything not listed stays out of the bundle.
+#
+# Held back until rights are cleared (docs/release-readiness.md P0-9):
+#   army-of-the-damned (Magic: The Gathering art and maps), the_haunting (Chaosium quick-start),
+#   vampire_smoke / vampire-masquerade / world-of-darkness (White Wolf), year_zero_smoke / year-zero,
+#   ui-smoke-rites, and the placeholder images at the top of library.art.
+
+scenarios/nightmare_dicebound.yaml
+scenarios/nightmare_dicebound.art/**
+scenarios/nightmare_dicebound.audio/**
+scenarios/nightmare_dicebound.portraits/**
+scenarios/minster_journal.yaml
+scenarios/ember_hollow.yaml
+scenarios/signal_accord.yaml
+scenarios/signal_accord.art/**
+scenarios/lattice_handshake.yaml
+scenarios/lattice_handshake.art/**
+scenarios/library.art/join-table.png
+scenarios/library.art/rulesets/**
+scenarios/library.art/scenarios/**
+scenarios/library.icons/**
+
+rulesets/contextbound.json
+rulesets/deathtodice.json
+rulesets/lantern-struggle.json
+rulesets/relay-compact.json

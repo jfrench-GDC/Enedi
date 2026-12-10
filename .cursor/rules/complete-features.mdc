@@ -1,0 +1,14 @@
+---
+description: Ship complete, deployable features — no cut corners
+alwaysApply: true
+---
+
+# Complete features
+
+When asked to implement a feature, deliver it as a **complete, deployable** change end-to-end.
+
+- Bound Studio controls (catalog selects, asset pickers, typed params) — not free-text stand-ins for structured data.
+- Engine + YAML + Studio + tests wired together so the feature works in play and authoring without a follow-up pass.
+- Prefer shipping content in catalog/scenario sources when that is what players run; UI authoring must also be able to produce the same shape.
+- Do not leave “Apply” / temporary / half-editor paths as the only way to persist authored fields when commit/save can fold drafts automatically.
+- Verify with compile/tests and, for Studio UX, a real inspector pass when the change is UI-facing.
