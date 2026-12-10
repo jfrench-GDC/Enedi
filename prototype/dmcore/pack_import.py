@@ -17,7 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-from dmcore import author, kit as kits
+from dmcore import author, kit as kits, paths
 from dmcore.systems import profile_for, save_profile
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
@@ -39,17 +39,33 @@ _STEM_PARTICLES = (
 )
 
 
-def data_root() -> Path:
-    env = os.environ.get("DM_PROTOTYPE")
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parents[1]
-
-
 def staging_root() -> Path:
-    root = data_root() / "data" / "pack-import"
+    root = paths.data_dir() / "pack-import"
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+STALE_STAGING_SECONDS = 2 * 24 * 3600
+
+
+def prune_staging(now: float | None = None) -> list[str]:
+    """Drop committed staging sessions, and any left untouched for two days."""
+    import time
+
+    now = time.time() if now is None else now
+    removed = []
+    for stage in staging_root().iterdir():
+        if not stage.is_dir():
+            continue
+        committed = (stage / "committed").exists()
+        try:
+            age = now - max(p.stat().st_mtime for p in [stage, *stage.glob("*.json")])
+        except (OSError, ValueError):
+            continue
+        if committed or age > STALE_STAGING_SECONDS:
+            shutil.rmtree(stage, ignore_errors=True)
+            removed.append(stage.name)
+    return removed
 
 
 def parse_folder_id(raw: str) -> str:
@@ -73,7 +89,7 @@ def drive_token(explicit: str | None = None) -> str:
     token = (explicit or "").strip() or os.environ.get("GOOGLE_DRIVE_TOKEN", "").strip()
     if token:
         return token
-    settings = data_root() / "data" / "studio-settings.json"
+    settings = paths.data_dir() / "studio-settings.json"
     if settings.is_file():
         try:
             body = json.loads(settings.read_text(encoding="utf-8"))
@@ -1928,7 +1944,7 @@ def _title_from_stem(stem: str) -> str:
 
 
 def _settings_narrator() -> str:
-    settings = data_root() / "data" / "studio-settings.json"
+    settings = paths.data_dir() / "studio-settings.json"
     if settings.is_file():
         try:
             body = json.loads(settings.read_text(encoding="utf-8"))
@@ -3160,6 +3176,7 @@ def scan_pack(
     download: bool = True,
 ) -> dict[str, Any]:
     """Create a staging session and review queue from Drive or local folder."""
+    prune_staging()
     session = uuid.uuid4().hex[:12]
     stage = staging_root() / session
     stage.mkdir(parents=True, exist_ok=True)
@@ -3259,7 +3276,7 @@ def create_scenario_file(
     scenarios_dir: Path | None = None,
 ) -> Path:
     """Write a minimal valid scenario YAML and return its path."""
-    scenarios_dir = scenarios_dir or (data_root() / "scenarios")
+    scenarios_dir = scenarios_dir or paths.scenarios_dir()
     scenarios_dir.mkdir(parents=True, exist_ok=True)
     sid = kits.slug(scenario_id) or "imported-pack"
     path = scenarios_dir / f"{sid}.yaml"
@@ -3367,6 +3384,7 @@ def commit_pack(
     kit_summary = _upsert_kit_from_queue(queue, ruleset)
 
     save_queue(session, queue)
+    (stage / "committed").touch()
     return {
         "ok": True,
         "path": str(path),

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .author import _merge, check_document, document_revision, read_document, save_document
+from . import paths
 
 
 def _csv(value):
@@ -417,13 +418,12 @@ def board_changes(current, before, after):
                                               enemies=("enemies", json.loads), reward=("reward", json.loads)))),
         "sheets": ("party", _sheet),
     }
-    session = {"file", "id", "source_yaml", "credit"}
+    session = {"file", "id", "source_yaml", "credit", "built_in"}
     skip = sections.keys() | session | {"aims"}
     _fields(posted, {k: v for k, v in before.items() if k not in skip},
             {k: v for k, v in after.items() if k not in skip},
             _spec("title", "description", "setup", "voice", "art", "ruleset",
-                  starting=("starting_location", None), ending=("ending_location", None),
-                  built_in=None))
+                  starting=("starting_location", None), ending=("ending_location", None)))
     for field, label in (("title", "a title"), ("starting", "a starting location"), ("ruleset", "a ruleset")):
         if before[field] != after[field] and not after[field].strip():
             raise ValueError(f"Choose {label} before saving.")
@@ -499,7 +499,7 @@ def _pin_saved_version(document: dict) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description="Apply Studio's Scenario Board projection.")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1] / "scenarios")
+    parser.add_argument("--root", type=Path, default=paths.scenarios_dir())
     root = parser.parse_args().root.resolve()
     try:
         request = json.load(sys.stdin)

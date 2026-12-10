@@ -1,0 +1,184 @@
+[
+  {
+    "id": "tomas-reyes",
+    "name": "Father Tomás Reyes",
+    "nature": "Caregiver",
+    "demeanor": "Traditionalist",
+    "concept": "Parish priest who still performs the old rite",
+    "chronicle": "Mortals",
+    "attributes": {
+      "Strength": 2,
+      "Dexterity": 2,
+      "Stamina": 2,
+      "Charisma": 4,
+      "Manipulation": 2,
+      "Appearance": 2,
+      "Perception": 3,
+      "Intelligence": 4,
+      "Wits": 2
+    },
+    "skills": {
+      "Empathy": 4,
+      "Expression": 2,
+      "Awareness": 1,
+      "Leadership": 1,
+      "Alertness": 1,
+      "Etiquette": 2,
+      "Drive": 1,
+      "Crafts": 1,
+      "Academics": 3,
+      "Occult": 3,
+      "Medicine": 2,
+      "Law": 1,
+      "Politics": 1,
+      "Science": 1
+    },
+    "backgrounds": {
+      "Contacts": 2,
+      "Status": 2,
+      "Mentor": 1
+    },
+    "virtues": {
+      "Conscience": 4,
+      "Self-Control": 3,
+      "Courage": 3
+    },
+    "willpower_bonus": 4,
+    "humanity_bonus": 2,
+    "merits": [
+      "True Faith (7)"
+    ],
+    "flaws": [
+      "Dark Secret (1)"
+    ],
+    "background": "Ordained in Guadalajara, sent north to a parish the diocese forgot.",
+    "look": "Worn cassock, rosary of olive wood, reading glasses on a cord.",
+    "gear": [
+      "Holy water",
+      "Rituale Romanum",
+      "Crucifix",
+      "Old Buick"
+    ]
+  },
+  {
+    "id": "mae-okonkwo",
+    "name": "Mae Okonkwo",
+    "nature": "Survivor",
+    "demeanor": "Caregiver",
+    "concept": "Night-shift paramedic who keeps finding the same bite marks",
+    "chronicle": "Mortals",
+    "attributes": {
+      "Strength": 3,
+      "Dexterity": 3,
+      "Stamina": 3,
+      "Charisma": 2,
+      "Manipulation": 2,
+      "Appearance": 3,
+      "Perception": 2,
+      "Intelligence": 2,
+      "Wits": 3
+    },
+    "skills": {
+      "Alertness": 3,
+      "Athletics": 2,
+      "Empathy": 2,
+      "Brawl": 1,
+      "Drive": 3,
+      "Firearms": 1,
+      "Melee": 1,
+      "Stealth": 1,
+      "Survival": 2,
+      "Crafts": 1,
+      "Etiquette": 1,
+      "Animal Ken": 1,
+      "Medicine": 4,
+      "Science": 1,
+      "Investigation": 1
+    },
+    "backgrounds": {
+      "Allies": 2,
+      "Contacts": 3,
+      "Resources": 1
+    },
+    "virtues": {
+      "Conscience": 4,
+      "Self-Control": 3,
+      "Courage": 4
+    },
+    "willpower_bonus": 3,
+    "humanity_bonus": 1,
+    "merits": [
+      "Calm Heart (3)"
+    ],
+    "flaws": [],
+    "background": "Ten years on Ambulance 61 out of Cook County; she has started keeping her own log.",
+    "look": "Reflective jacket, braids under a cap, steady hands.",
+    "gear": [
+      "Trauma kit",
+      "Radio",
+      "Flashlight",
+      "Pepper spray"
+    ]
+  },
+  {
+    "id": "teddy-lark",
+    "name": "Teddy Lark",
+    "nature": "Visionary",
+    "demeanor": "Thrill-Seeker",
+    "concept": "Conspiracy podcaster who was right once",
+    "chronicle": "Mortals",
+    "attributes": {
+      "Strength": 2,
+      "Dexterity": 2,
+      "Stamina": 3,
+      "Charisma": 3,
+      "Manipulation": 2,
+      "Appearance": 2,
+      "Perception": 4,
+      "Intelligence": 3,
+      "Wits": 3
+    },
+    "skills": {
+      "Expression": 3,
+      "Alertness": 2,
+      "Subterfuge": 1,
+      "Awareness": 2,
+      "Performance": 2,
+      "Drive": 1,
+      "Stealth": 1,
+      "Firearms": 1,
+      "Investigation": 3,
+      "Occult": 4,
+      "Computer": 2,
+      "Technology": 1,
+      "Politics": 1,
+      "Science": 1
+    },
+    "backgrounds": {
+      "Fame": 3,
+      "Contacts": 3,
+      "Resources": 1
+    },
+    "virtues": {
+      "Conscience": 3,
+      "Self-Control": 3,
+      "Courage": 4
+    },
+    "willpower_bonus": 2,
+    "humanity_bonus": 1,
+    "merits": [
+      "Danger Sense (2)"
+    ],
+    "flaws": [
+      "Paranoid (2)"
+    ],
+    "background": "Forty thousand listeners, one true episode, and now someone parks outside his apartment every night.",
+    "look": "Thrift-store cardigan, headphones round the neck.",
+    "gear": [
+      "Field recorder",
+      "Laptop",
+      "Night-vision camera",
+      "Energy drinks"
+    ]
+  }
+]

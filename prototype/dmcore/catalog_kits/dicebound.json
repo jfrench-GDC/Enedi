@@ -1,0 +1,481 @@
+{
+  "enemies": {
+    "red-townsman": {
+      "id": "red-townsman",
+      "name": "Red Townsman",
+      "hp": 3,
+      "ac": 8,
+      "to_hit": 0,
+      "damage": "1d4",
+      "resist": {
+        "cut": 1
+      },
+      "tier": "minion",
+      "journal": "Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog."
+    },
+    "writhing-mass": {
+      "id": "writhing-mass",
+      "name": "Writhing Mass",
+      "hp": 6,
+      "ac": 8,
+      "to_hit": 0,
+      "damage": "1d4",
+      "resist": {
+        "cut": 1
+      },
+      "vuln": {
+        "fire": 1
+      },
+      "tier": "minion",
+      "journal": "A faceless mass of the plague, spilled from crates and tunnels. Blades slide off it; fire takes it apart."
+    }
+  },
+  "items": {
+    "knife": {
+      "id": "knife",
+      "name": "Fisher's Knife",
+      "kind": "weapon",
+      "notes": "On the skiffman's belt. He has not offered it.",
+      "abilities": [
+        {
+          "cost": {
+            "Finesse": 1
+          },
+          "effect": {
+            "damage": "1d4"
+          },
+          "name": "quick_slash"
+        },
+        {
+          "check": {
+            "ability": "Finesse",
+            "dc": 14,
+            "partial": 2,
+            "tag": "cut"
+          },
+          "cost": {
+            "Brawn": 1,
+            "Finesse": 1
+          },
+          "effect": {
+            "damage": "1d6+1"
+          },
+          "name": "hard_stab",
+          "partial_effect": {
+            "damage": "1d4"
+          }
+        }
+      ]
+    },
+    "crowbar": {
+      "id": "crowbar",
+      "name": "Iron Wedge",
+      "kind": "tool",
+      "notes": "Lying where the crate meets the planks.",
+      "abilities": [
+        {
+          "cost": {
+            "Brawn": 1
+          },
+          "effect": {
+            "grant": [
+              "coins"
+            ],
+            "journal": "Harbour Log — the red thing took the seal-wax."
+          },
+          "name": "pry"
+        }
+      ]
+    },
+    "lantern": {
+      "id": "lantern",
+      "name": "Dock Lantern",
+      "kind": "tool",
+      "notes": "Still burning, set on the barrel.",
+      "abilities": [
+        {
+          "check": {
+            "ability": "Vision",
+            "dc": 12,
+            "partial": 3,
+            "tag": "perception"
+          },
+          "cost": {
+            "Vision": 1
+          },
+          "effect": {
+            "journal": "Red Sigil — the barrel's mark matches the seal in the abbey; the same red as the fog.",
+            "learn": [
+              "sigil-true"
+            ],
+            "sanity": 1
+          },
+          "fail_effect": {
+            "sanity": -1
+          },
+          "name": "decipher",
+          "partial_effect": {
+            "journal": "You glimpse a shape in the mark — almost a sigil."
+          }
+        }
+      ],
+      "light": 2
+    },
+    "lodging-receipt": {
+      "id": "lodging-receipt",
+      "name": "Lodging Receipt",
+      "kind": "clue",
+      "notes": "Jamerson rented Room 3 at the Harbour Inn."
+    },
+    "lodging-receipt-kiosk": {
+      "id": "lodging-receipt-kiosk",
+      "name": "Kiosk Note",
+      "kind": "clue",
+      "notes": "Jamerson used the causeway kiosk as a hideout."
+    },
+    "inn-matchbook": {
+      "id": "inn-matchbook",
+      "name": "Inn Matchbook",
+      "kind": "clue",
+      "notes": "The matchbook points to the Inn as Jamerson's workroom."
+    },
+    "harbour-chart": {
+      "id": "harbour-chart",
+      "name": "Harbour Chart",
+      "kind": "document",
+      "notes": "The chart shows the streets off the square: side street to inn and warehouse; market to alley and garden."
+    },
+    "jamersons-letter": {
+      "id": "jamersons-letter",
+      "name": "Jamerson's Letter",
+      "kind": "document",
+      "notes": "Jamerson wrote a week after landing — two weeks before you arrived — asking for help on a missing girl that already felt like the edge of a larger case."
+    },
+    "jamersons-journal": {
+      "id": "jamersons-journal",
+      "name": "Jamerson's Journal",
+      "kind": "document",
+      "notes": "Jamerson died at the dock grate. The priest lied. The chamber under the crypt is the wound."
+    },
+    "jamerson-page-1": {
+      "id": "jamerson-page-1",
+      "name": "Jamerson's Journal — Page 1",
+      "kind": "document",
+      "notes": "Jamerson already felt the townsfolk turning — the ichor in their souls."
+    },
+    "jamerson-page-1-kiosk": {
+      "id": "jamerson-page-1-kiosk",
+      "name": "Jamerson's Journal — Page 1",
+      "kind": "document",
+      "notes": "Jamerson already felt the townsfolk turning — the ichor in their souls."
+    },
+    "jamerson-page-2": {
+      "id": "jamerson-page-2",
+      "name": "Jamerson's Journal — Page 2",
+      "kind": "document",
+      "notes": "Symbols near the bell. A townsman muttered of a Sealed Old One."
+    },
+    "jamerson-page-3": {
+      "id": "jamerson-page-3",
+      "name": "Jamerson's Journal — Page 3",
+      "kind": "document",
+      "notes": "Special consignments from London bear the underground seal. The church may be receiving them."
+    },
+    "jamerson-page-4": {
+      "id": "jamerson-page-4",
+      "name": "Jamerson's Journal — Page 4",
+      "kind": "document",
+      "notes": "Quilp knows of a Crimson Gift — favor from those beyond. The ichor may be ritual."
+    },
+    "jamerson-page-5": {
+      "id": "jamerson-page-5",
+      "name": "Jamerson's Journal — Page 5",
+      "kind": "document",
+      "notes": "The silent bell still tolls at night. Fear answers when it is named."
+    },
+    "jamerson-page-6": {
+      "id": "jamerson-page-6",
+      "name": "Jamerson's Journal — Page 6",
+      "kind": "document",
+      "notes": "Graveyard ichor moved from his hand. A living blight — not a mere contagion."
+    },
+    "jamerson-page-7": {
+      "id": "jamerson-page-7",
+      "name": "Jamerson's Journal — Page 7",
+      "kind": "document",
+      "notes": "A hollow-eyed woman touched him in the garden and fled with a warning."
+    },
+    "jamerson-page-8": {
+      "id": "jamerson-page-8",
+      "name": "Jamerson's Journal — Page 8",
+      "kind": "document",
+      "notes": "Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments — and the priest."
+    },
+    "jamerson-page-9": {
+      "id": "jamerson-page-9",
+      "name": "Jamerson's Journal — Page 9",
+      "kind": "document",
+      "notes": "He watched ichor writhe on a handkerchief. Alive. Profane. Far from its source."
+    },
+    "jamerson-page-10": {
+      "id": "jamerson-page-10",
+      "name": "Jamerson's Journal — Page 10",
+      "kind": "document",
+      "notes": "Cloaked watchers in the alleys. The noose was already around him."
+    },
+    "jamerson-notes": {
+      "id": "jamerson-notes",
+      "name": "Jamerson's Working Notes",
+      "kind": "clue",
+      "notes": "Jamerson's notes point under the inn and toward the chapel seal.",
+      "abilities": [
+        {
+          "check": {
+            "ability": "Vision",
+            "dc": 11,
+            "partial": 2,
+            "tag": "puzzle"
+          },
+          "cost": {
+            "Vision": 1
+          },
+          "effect": {
+            "journal": "The fragments name the cellar door and the preacher's seal.",
+            "learn": [
+              "notes-deciphered",
+              "lodging-found"
+            ]
+          },
+          "fail_effect": {
+            "sanity": -1
+          },
+          "name": "assemble",
+          "partial_effect": {
+            "journal": "Half a map of the tunnels — not enough yet."
+          }
+        }
+      ]
+    },
+    "kiosk-notes": {
+      "id": "kiosk-notes",
+      "name": "Hideout Scrap",
+      "kind": "clue",
+      "notes": "He hid in the kiosk and wrote of the cellar and the seal."
+    },
+    "candle": {
+      "id": "candle",
+      "name": "Stub of Candle",
+      "kind": "tool",
+      "notes": "A stub of candle beside the rinsed glass.",
+      "light": 1
+    },
+    "nail-board": {
+      "id": "nail-board",
+      "name": "The Nail Board",
+      "kind": "improvised",
+      "notes": "A board studded with nails, leaning by the lamp post. One swing and it comes apart.",
+      "abilities": [
+        {
+          "check": {
+            "ability": "Brawn",
+            "dc": 12,
+            "partial": 2,
+            "tag": "smash"
+          },
+          "cost": {
+            "Brawn": 1
+          },
+          "effect": {
+            "damage": 2
+          },
+          "name": "Swing",
+          "partial_effect": {
+            "damage": 1
+          }
+        }
+      ]
+    },
+    "bottle": {
+      "id": "bottle",
+      "name": "Rinsed Bottle",
+      "kind": "improvised",
+      "notes": "A rinsed bottle, empty and ready to break.",
+      "abilities": [
+        {
+          "check": {
+            "ability": "Finesse",
+            "dc": 12,
+            "partial": 2,
+            "tag": "throw"
+          },
+          "cost": {
+            "Finesse": 1
+          },
+          "effect": {
+            "damage": 2
+          },
+          "name": "hurl_bottle",
+          "partial_effect": {
+            "damage": 1
+          }
+        }
+      ]
+    },
+    "chair": {
+      "id": "chair",
+      "name": "Rush-seat Chair",
+      "kind": "improvised",
+      "notes": "A rush-seat chair, lighter than it looks.",
+      "abilities": [
+        {
+          "check": {
+            "ability": "Brawn",
+            "dc": 13,
+            "partial": 2,
+            "tag": "smash"
+          },
+          "cost": {
+            "Brawn": 1
+          },
+          "effect": {
+            "damage": 3
+          },
+          "name": "swing_chair",
+          "partial_effect": {
+            "damage": 1
+          }
+        }
+      ]
+    },
+    "plank": {
+      "id": "plank",
+      "name": "Loose Plank",
+      "kind": "improvised",
+      "notes": "A loose plank leaning against the racks.",
+      "abilities": [
+        {
+          "check": {
+            "ability": "Brawn",
+            "dc": 12,
+            "partial": 2,
+            "tag": "smash"
+          },
+          "cost": {
+            "Brawn": 1
+          },
+          "effect": {
+            "damage": 2
+          },
+          "name": "swing_plank",
+          "partial_effect": {
+            "damage": 1
+          }
+        }
+      ]
+    },
+    "red-seal-scrap": {
+      "id": "red-seal-scrap",
+      "name": "Wax Seal Scrap",
+      "kind": "clue",
+      "notes": "A shard of red wax bearing the seal. Quilp asked for proof like this."
+    },
+    "dock-grate-key": {
+      "id": "dock-grate-key",
+      "name": "Dock Grate Key",
+      "kind": "key",
+      "notes": "The Night Watchman's key opens the tunnel grate to the docks."
+    },
+    "kiosk-door-key": {
+      "id": "kiosk-door-key",
+      "name": "Kiosk Door Key",
+      "kind": "key",
+      "notes": "The booth key opens the causeway kiosk door."
+    },
+    "chapel-gate-key": {
+      "id": "chapel-gate-key",
+      "name": "Chapel Gate Key",
+      "kind": "key",
+      "notes": "This opens the chapel gate from the town square."
+    },
+    "chapel-key-warehouse": {
+      "id": "chapel-key-warehouse",
+      "name": "Chapel Gate Key",
+      "kind": "key",
+      "notes": "A second key in Hale's desk: abbey gate."
+    },
+    "chapel-key-kiosk": {
+      "id": "chapel-key-kiosk",
+      "name": "Chapel Gate Key",
+      "kind": "key",
+      "notes": "Inside the Farrel safe: the abbey gate key."
+    },
+    "chapel-key-inn": {
+      "id": "chapel-key-inn",
+      "name": "Chapel Gate Key",
+      "kind": "key",
+      "notes": "In Jamerson's desk drawer: the abbey gate key he never used."
+    },
+    "preacher-seal": {
+      "id": "preacher-seal",
+      "name": "Preacher's Seal",
+      "kind": "key",
+      "notes": "The preacher's seal opens the Old Ones chamber under the crypt."
+    },
+    "escape-key": {
+      "id": "escape-key",
+      "name": "Escape Key",
+      "kind": "key",
+      "notes": "The key out of Minster-on-Sea."
+    },
+    "mayors-letter": {
+      "id": "mayors-letter",
+      "name": "The Mayor's Letter",
+      "kind": "document",
+      "notes": "The mayor confesses the pact that doomed Minster-on-Sea."
+    },
+    "coins": {
+      "id": "coins",
+      "name": "Loose Coins",
+      "kind": "generic"
+    },
+    "torch": {
+      "id": "torch",
+      "name": "Tallow Torch",
+      "kind": "tool",
+      "notes": "A tallow torch jammed behind the rack.",
+      "light": 2
+    }
+  },
+  "npcs": {
+    "the-captain": {
+      "id": "the-captain",
+      "name": "The Skiffman",
+      "personality": "anxious, superstitious, a man apart from his own craft",
+      "motivations": "keep what he saw in the red water to himself; get off Minster-on-Sea"
+    },
+    "the-inn-keeper": {
+      "id": "the-inn-keeper",
+      "name": "Gideon Craddock",
+      "personality": "gruff, short-tempered, a widower who will not meet a stranger's eye. He fidgets with a bar cloth to hide the red on his hands, and he mutters to his dead wife as if she were still in the room.",
+      "motivations": "keep the inn standing and the town's secrets buried; send Charles away before dusk"
+    },
+    "the-abbey-minister": {
+      "id": "the-abbey-minister",
+      "name": "Father Malcolm Ainsley",
+      "personality": "gaunt, cryptic, pacing. He preaches the crimson plague as a purification and touches his cassock as if hiding something in it. He will not answer a straight question.",
+      "motivations": "keep the Old Ones chamber sealed until the hour; drive the town back to the abbey through fear"
+    },
+    "the-warehouse-night-watchman": {
+      "id": "the-warehouse-night-watchman",
+      "name": "Ewan Hale",
+      "personality": "silent, stoic, standing where the shadow is thickest. He shudders as if holding pain down, and now and then mutters to someone who is not there. Crimson has reached his hands and his neck.",
+      "motivations": "stay at his post; keep Charles out of the deeper racks"
+    },
+    "the-curio-shop-keeper": {
+      "id": "the-curio-shop-keeper",
+      "name": "Mortimer Quilp",
+      "personality": "thin, hunched, nasal, giggling at the wrong moment. He keeps a hand on whatever he is selling, and the smile lasts too long.",
+      "motivations": "trade for proof of the red seal; seed a third die for those who bring him warehouse evidence"
+    }
+  }
+}

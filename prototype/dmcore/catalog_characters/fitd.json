@@ -1,0 +1,93 @@
+[
+  {
+    "id": "arlo-vance",
+    "name": "Arlo Vance",
+    "alias": "The Shiv",
+    "playbook": "Cutter",
+    "heritage": "Akoros",
+    "background_choice": "Military",
+    "background": "Deserted the Imperial army after Mourning Field.",
+    "vice": "Gambling",
+    "vice_purveyor": "Spogg's game pit in Crow's Foot",
+    "friend": "Marlane, a pugilist",
+    "rival": "Chael, a vicious thug",
+    "look": "Scarred knuckles, long coat, hat pulled low.",
+    "actions": {
+      "Skirmish": 2,
+      "Command": 1,
+      "Hunt": 1,
+      "Prowl": 1,
+      "Wreck": 1,
+      "Consort": 1
+    },
+    "special_abilities": [
+      "Bodyguard"
+    ],
+    "gear": [
+      "Fine hand weapon",
+      "Heavy weapon",
+      "Scary weapon",
+      "Manacles and chain"
+    ]
+  },
+  {
+    "id": "tavi-rook",
+    "name": "Tavi Rook",
+    "alias": "Wick",
+    "playbook": "Lurk",
+    "heritage": "Severos",
+    "background_choice": "Underworld",
+    "background": "Born in the Dusk on a leaking barge; climbing before walking.",
+    "vice": "Weird",
+    "vice_purveyor": "The drowned shrine under Bellweather Crematorium",
+    "friend": "Telda, a beggar",
+    "rival": "Darmot, a Bluecoat",
+    "look": "Small, silent, ash-grey scarf over the face.",
+    "actions": {
+      "Prowl": 2,
+      "Finesse": 2,
+      "Survey": 1,
+      "Tinker": 1,
+      "Sway": 1
+    },
+    "special_abilities": [
+      "Infiltrator"
+    ],
+    "gear": [
+      "Fine lockpicks",
+      "Fine shadow cloak",
+      "Light climbing gear",
+      "Silence potion vial"
+    ]
+  },
+  {
+    "id": "sister-clove",
+    "name": "Sister Clove",
+    "alias": "The Lantern",
+    "playbook": "Whisper",
+    "heritage": "Skovlan",
+    "background_choice": "Academic",
+    "background": "A failed novice of the Church of Ecstasy who found the ghosts more honest than the priests.",
+    "vice": "Faith",
+    "vice_purveyor": "The Chapel of the Ecstasy of the Flesh",
+    "friend": "Quellyn, a witch",
+    "rival": "Flint, a spirit trafficker",
+    "look": "Pale, shaved head, electroplasm burns on her palms.",
+    "actions": {
+      "Attune": 2,
+      "Study": 2,
+      "Survey": 1,
+      "Consort": 1,
+      "Sway": 1
+    },
+    "special_abilities": [
+      "Ghost Mind"
+    ],
+    "gear": [
+      "Spirit mask",
+      "Electroplasm vials",
+      "Spirit bottles",
+      "Ghost key"
+    ]
+  }
+]

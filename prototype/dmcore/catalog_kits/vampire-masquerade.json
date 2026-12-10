@@ -1,0 +1,29 @@
+{
+  "enemies": {
+    "hunter-cell": {
+      "id": "hunter-cell",
+      "name": "Hunter Cell",
+      "hp": 10,
+      "max_hp": 10,
+      "ac": 12,
+      "damage": "2d6",
+      "tier": "elite",
+      "journal": "Second Inquisition hunters. They close in once the Masquerade breaks."
+    }
+  },
+  "items": {
+    "stake": {
+      "id": "stake",
+      "name": "Wooden Stake",
+      "kind": "weapon",
+      "notes": "Ash wood. Masquerade risk."
+    }
+  },
+  "npcs": {
+    "witness": {
+      "id": "witness",
+      "name": "Night Witness",
+      "personality": "Curious, scared, filming"
+    }
+  }
+}

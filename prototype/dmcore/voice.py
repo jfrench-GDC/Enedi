@@ -143,7 +143,7 @@ class ParakeetTranscriber:
                 detail = "ffmpeg is required to prepare audio for Parakeet."
             elif _sherpa() is None:
                 ready = False
-                detail = "Install sherpa-onnx to run Parakeet (pip install sherpa-onnx)."
+                detail = "Dictation isn't installed in this copy of Enedi."
             elif not model_ready(self.directory()):
                 ready = False
                 if self.fetch:
@@ -214,7 +214,7 @@ class ParakeetTranscriber:
             self._download(directory)
         sherpa = _sherpa()
         if sherpa is None:
-            raise VoiceError("Install sherpa-onnx to run Parakeet (pip install sherpa-onnx).")
+            raise VoiceError("Dictation isn't installed in this copy of Enedi.")
         threads = max(1, min(4, os.cpu_count() or 1))
         self._recognizer = sherpa.OfflineRecognizer.from_transducer(
             encoder=str(directory / "encoder.int8.onnx"),

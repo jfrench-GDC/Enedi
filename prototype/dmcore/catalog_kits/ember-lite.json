@@ -1,0 +1,145 @@
+{
+  "enemies": {
+    "falkenrath-marauders": {
+      "id": "falkenrath-marauders",
+      "name": "Falkenrath Marauders",
+      "hp": 10,
+      "ac": 12,
+      "to_hit": 1,
+      "damage": "1d6",
+      "tier": "elite",
+      "journal": "Vampire raiders loose in the outer valley of Stensia. Fight them or outwit them to survive.",
+      "art": "army-of-the-damned.yaml|Falkenrath Marauders.jpg"
+    },
+    "walking-corpse": {
+      "id": "walking-corpse",
+      "name": "Walking Corpse",
+      "hp": 10,
+      "ac": 12,
+      "to_hit": 1,
+      "damage": "1d6",
+      "tier": "minion",
+      "journal": "The ghoulcaller's shambling dead, set among the traps of the lair.",
+      "art": "army-of-the-damned.yaml|Walking Corpse.jpg"
+    },
+    "voldaren-hellrider": {
+      "id": "voldaren-hellrider",
+      "name": "Voldaren Hellrider",
+      "hp": 10,
+      "ac": 12,
+      "to_hit": 1,
+      "damage": "1d6",
+      "tier": "elite",
+      "journal": "Voldaren vampires riding down on Shadowgrange. Hold the village or lead the evacuation.",
+      "art": "army-of-the-damned.yaml|Hellrider.jpg"
+    },
+    "skaab-goliath": {
+      "id": "skaab-goliath",
+      "name": "Skaab Goliath",
+      "hp": 10,
+      "ac": 12,
+      "to_hit": 1,
+      "damage": "1d6",
+      "tier": "elite",
+      "journal": "One of Siegfried's stitched creations, guarding the abandoned Maurer Estate.",
+      "art": "army-of-the-damned.yaml|Skaab Goliath.jpg"
+    },
+    "guard-halven": {
+      "id": "guard-halven",
+      "name": "Guard Halven",
+      "hp": 14,
+      "ac": 13,
+      "to_hit": 1,
+      "damage": "1d6",
+      "tier": "elite",
+      "journal": "Halven holds the bridge for the town. He can be persuaded, bribed, or reminded of the party's help to Wren; a fight is the fallback, not the point."
+    },
+    "ashward": {
+      "id": "ashward",
+      "name": "Ashward",
+      "hp": 10,
+      "ac": 14,
+      "to_hit": 2,
+      "damage": "1d8",
+      "tier": "elite",
+      "journal": "The cold guardian of the Hollow. A hearth-stone brought warm can end it without a fight."
+    }
+  },
+  "items": {
+    "tuning-fork": {
+      "id": "tuning-fork",
+      "name": "Tuning Fork",
+      "kind": "generic",
+      "notes": "A mystical artifact that holds the key to retrieving Avacyn from the Helvault. It is under the care of Katarina Brunn."
+    },
+    "silver-bullet": {
+      "id": "silver-bullet",
+      "name": "Silver Bullet",
+      "kind": "generic",
+      "notes": "A bullet made of pure silver, effective against supernatural creatures like vampires and werewolves."
+    },
+    "holy-symbol": {
+      "id": "holy-symbol",
+      "name": "Holy Symbol",
+      "kind": "generic",
+      "notes": "A symbol of Avacyn, used to channel divine magic. It is a relic of the Church of Avacyn."
+    },
+    "ring": {
+      "id": "ring",
+      "name": "Signet Ring of the Hollow",
+      "kind": "clue"
+    },
+    "hearth-charm": {
+      "id": "hearth-charm",
+      "name": "Hearth Charm",
+      "kind": "consumable"
+    },
+    "lantern": {
+      "id": "lantern",
+      "name": "Hollow Lantern",
+      "kind": "clue"
+    }
+  },
+  "npcs": {
+    "katarina-brunn": {
+      "id": "katarina-brunn",
+      "name": "Katarina Brunn",
+      "notes": "A musical prodigy and former paladin who was taken by the Voldaren vampires. She is the guardian of the tuning fork."
+    },
+    "siegfried-reinholdt": {
+      "id": "siegfried-reinholdt",
+      "name": "Siegfried Reinholdt",
+      "notes": "An alchemist who lost his fiancée, Katarina, to the vampires. He now seeks vengeance and has turned to necro-alchemy.",
+      "art": "army-of-the-damned.yaml|Siegfied.jpg"
+    },
+    "rinelda-smit": {
+      "id": "rinelda-smit",
+      "name": "Rinelda Smit",
+      "notes": "A ghoulcaller who has allied with Siegfried to create an army of undead. She is a master of necromancy.",
+      "art": "army-of-the-damned.yaml|Rinelda Smitt.jpg"
+    },
+    "mikaeus": {
+      "id": "mikaeus",
+      "name": "Mikaeus",
+      "notes": "The ruling Lunarch of the Church of Avacyn. He is the one who sent the tuning fork to Katarina."
+    },
+    "maren": {
+      "id": "maren",
+      "name": "Old Maren",
+      "personality": "wary, grieving, keeps the old rites",
+      "motivations": "wants the fires rekindled; fears what the Hollow has become"
+    },
+    "halven": {
+      "id": "halven",
+      "name": "Guard Halven",
+      "personality": "duty-bound, suspicious of outsiders, hardened by loss",
+      "motivations": "keep the bridge closed; protect the village; find his sister Wren"
+    },
+    "wren": {
+      "id": "wren",
+      "name": "Wren",
+      "personality": "frightened, sharp, knows the truth",
+      "motivations": "escape the Hollow; tell someone what the guardian is"
+    }
+  }
+}

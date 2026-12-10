@@ -1,0 +1,51 @@
+[
+  {
+    "id": "orla-signal",
+    "name": "Orla",
+    "role": "composer",
+    "concept": "Relay signal officer who drafts the Frame",
+    "stance": [
+      "Keeps The Channel Clean",
+      "Drafts Under Pressure"
+    ],
+    "description": "Calm voice on a noisy band.",
+    "abilities": {
+      "INT": 2,
+      "CHA": 2,
+      "WIS": 1,
+      "DEX": 1
+    }
+  },
+  {
+    "id": "kade-warrant",
+    "name": "Kade",
+    "role": "critic",
+    "concept": "Warrant auditor of the Relay",
+    "stance": [
+      "No Warrant, No Seal",
+      "Counts The Drift"
+    ],
+    "description": "Ledger in one hand, objection in the other.",
+    "abilities": {
+      "WIS": 3,
+      "INT": 2,
+      "STR": 1
+    }
+  },
+  {
+    "id": "juno-runner",
+    "name": "Juno",
+    "role": "scout",
+    "concept": "Station runner who reads the residuals",
+    "stance": [
+      "First Into The Dark Deck",
+      "Trusts The Residual"
+    ],
+    "description": "Fast between modules, faster on the cache.",
+    "abilities": {
+      "DEX": 3,
+      "WIS": 2,
+      "STR": 1
+    }
+  }
+]

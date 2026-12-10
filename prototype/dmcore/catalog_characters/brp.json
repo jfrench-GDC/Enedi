@@ -1,0 +1,206 @@
+[
+  {
+    "id": "kael-varro",
+    "name": "Kael Varro",
+    "occupation": "Soldier",
+    "age": 28,
+    "sex": "Man",
+    "residence": "The border garrison at Hollin Ford",
+    "birthplace": "Marrowfield",
+    "method": "points",
+    "luck": 50,
+    "characteristics": {
+      "STR": 70,
+      "CON": 65,
+      "SIZ": 65,
+      "DEX": 60,
+      "APP": 45,
+      "INT": 55,
+      "POW": 50,
+      "EDU": 50
+    },
+    "occupation_skills": [
+      "Climb",
+      "Dodge",
+      "Fighting (Sword)",
+      "Firearms (Bow)",
+      "Stealth",
+      "Survival",
+      "First Aid",
+      "Spot Hidden"
+    ],
+    "skills": {
+      "Credit Rating": 15,
+      "Climb": 40,
+      "Dodge": 50,
+      "Fighting (Sword)": 70,
+      "Firearms (Bow)": 50,
+      "Stealth": 40,
+      "Survival": 40,
+      "First Aid": 50,
+      "Spot Hidden": 55,
+      "Fighting (Brawl)": 55,
+      "Ride": 35,
+      "Listen": 45,
+      "Intimidate": 40
+    },
+    "weapons": [
+      {
+        "name": "Broadsword",
+        "skill": "Fighting (Sword)",
+        "damage": "1D8+DB",
+        "range": "Touch",
+        "attacks": "1",
+        "ammo": "—",
+        "malf": "—"
+      },
+      {
+        "name": "Short bow",
+        "skill": "Firearms (Bow)",
+        "damage": "1D6",
+        "range": "60 yards",
+        "attacks": "1",
+        "ammo": "20 arrows",
+        "malf": "97"
+      }
+    ],
+    "gear": [
+      "Mail shirt (armour 3)",
+      "Round shield",
+      "Bedroll and rations",
+      "Campaign medal"
+    ],
+    "backstory": {
+      "ideology": "Hold the line; the line is people.",
+      "significant_people": "Sergeant Dorrel, who taught him to fight and died at the ford.",
+      "traits": "Steady, blunt, slow to trust officers."
+    }
+  },
+  {
+    "id": "wren-ashdown",
+    "name": "Wren Ashdown",
+    "occupation": "Thief",
+    "age": 22,
+    "sex": "Woman",
+    "residence": "The rooftops of Low Quay",
+    "birthplace": "Unknown",
+    "method": "points",
+    "luck": 65,
+    "characteristics": {
+      "STR": 45,
+      "CON": 55,
+      "SIZ": 45,
+      "DEX": 80,
+      "APP": 60,
+      "INT": 65,
+      "POW": 55,
+      "EDU": 55
+    },
+    "occupation_skills": [
+      "Appraise",
+      "Climb",
+      "Locksmith",
+      "Sleight of Hand",
+      "Stealth",
+      "Spot Hidden",
+      "Fast Talk",
+      "Dodge"
+    ],
+    "skills": {
+      "Credit Rating": 10,
+      "Appraise": 35,
+      "Climb": 50,
+      "Locksmith": 51,
+      "Sleight of Hand": 50,
+      "Stealth": 60,
+      "Spot Hidden": 45,
+      "Fast Talk": 45,
+      "Dodge": 50,
+      "Listen": 50,
+      "Jump": 40,
+      "Throw": 45,
+      "Disguise": 35,
+      "Persuade": 35
+    },
+    "weapons": [
+      {
+        "name": "Throwing knives",
+        "skill": "Throw",
+        "damage": "1D4+½DB",
+        "range": "STR/5 yards",
+        "attacks": "1",
+        "ammo": "4",
+        "malf": "—"
+      }
+    ],
+    "gear": [
+      "Lock picks in a leather roll",
+      "Grapnel and silk cord",
+      "Dark cloak",
+      "A stolen signet ring she can't sell"
+    ],
+    "backstory": {
+      "ideology": "Nobody owns anything for long.",
+      "significant_people": "Old Hob the fence, who raised her.",
+      "traits": "Quick, cheerful, compulsively curious about locked doors."
+    }
+  },
+  {
+    "id": "ilse-marrow",
+    "name": "Sister Ilse Marrow",
+    "occupation": "Healer",
+    "age": 31,
+    "sex": "Woman",
+    "residence": "The Hospice of the Grey Lady",
+    "birthplace": "Thornwick",
+    "method": "points",
+    "luck": 55,
+    "characteristics": {
+      "STR": 45,
+      "CON": 60,
+      "SIZ": 50,
+      "DEX": 55,
+      "APP": 55,
+      "INT": 70,
+      "POW": 65,
+      "EDU": 60
+    },
+    "occupation_skills": [
+      "First Aid",
+      "Medicine",
+      "Natural World",
+      "Science (Biology)",
+      "Psychology",
+      "Listen",
+      "Persuade",
+      "Occult"
+    ],
+    "skills": {
+      "Credit Rating": 20,
+      "First Aid": 70,
+      "Medicine": 50,
+      "Natural World": 50,
+      "Science (Biology)": 30,
+      "Psychology": 40,
+      "Listen": 30,
+      "Persuade": 22,
+      "Occult": 15,
+      "Language (Latin)": 31,
+      "Spot Hidden": 50,
+      "Charm": 45,
+      "History": 35,
+      "Survival": 35
+    },
+    "gear": [
+      "Herb satchel and poultices",
+      "Bone saw and needles",
+      "Prayer beads",
+      "Hospice ledger"
+    ],
+    "backstory": {
+      "ideology": "Mercy first, questions after.",
+      "significant_people": "Mother Agathe, abbess of the hospice.",
+      "traits": "Gentle, stubborn, unshockable."
+    }
+  }
+]

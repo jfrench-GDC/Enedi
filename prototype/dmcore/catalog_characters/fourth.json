@@ -1,0 +1,148 @@
+[
+  {
+    "id": "varis",
+    "name": "Varis Dawnblade",
+    "race": "Dragonborn",
+    "class": "Paladin",
+    "alignment": "Lawful good",
+    "deity": "Bahamut",
+    "point_buy": {
+      "STR": 16,
+      "CON": 13,
+      "DEX": 11,
+      "INT": 10,
+      "WIS": 12,
+      "CHA": 14
+    },
+    "trained": [
+      "Religion",
+      "Diplomacy",
+      "Heal",
+      "Intimidate"
+    ],
+    "at_will": [
+      "Holy Strike",
+      "Valiant Strike"
+    ],
+    "encounter": [
+      "Fearsome Smite"
+    ],
+    "daily": [
+      "Paladin's Judgment"
+    ],
+    "feats": [
+      "Weapon Expertise (heavy blades)"
+    ],
+    "weapon": "Longsword",
+    "weapon_damage": "1d8",
+    "weapon_ability": "STR",
+    "weapon_proficiency": 3,
+    "armour": "Plate",
+    "shield": "Heavy",
+    "background": "Exiled from a fallen dragonborn house; carries its broken sigil.",
+    "gear": [
+      "Holy symbol of Bahamut",
+      "Adventurer's kit",
+      "Javelins (3)"
+    ]
+  },
+  {
+    "id": "shara",
+    "name": "Shara Windwhisper",
+    "race": "Elf",
+    "class": "Ranger",
+    "alignment": "Good",
+    "deity": "Melora",
+    "point_buy": {
+      "STR": 14,
+      "CON": 12,
+      "DEX": 16,
+      "INT": 11,
+      "WIS": 13,
+      "CHA": 10
+    },
+    "trained": [
+      "Nature",
+      "Perception",
+      "Stealth",
+      "Athletics",
+      "Endurance"
+    ],
+    "at_will": [
+      "Careful Attack",
+      "Nimble Strike"
+    ],
+    "encounter": [
+      "Evasive Strike"
+    ],
+    "daily": [
+      "Split the Tree"
+    ],
+    "feats": [
+      "Lethal Hunter"
+    ],
+    "weapon": "Longbow",
+    "weapon_damage": "1d10",
+    "weapon_ability": "DEX",
+    "weapon_proficiency": 2,
+    "armour": "Hide",
+    "shield": "None",
+    "background": "A warden of the Harrowwood hunting the thing that killed her patrol.",
+    "gear": [
+      "Arrows (30)",
+      "Two short swords",
+      "Adventurer's kit"
+    ]
+  },
+  {
+    "id": "brennan",
+    "name": "Brennan Holt",
+    "race": "Human",
+    "human_bonus": "INT",
+    "class": "Wizard",
+    "alignment": "Unaligned",
+    "point_buy": {
+      "STR": 10,
+      "CON": 12,
+      "DEX": 13,
+      "INT": 16,
+      "WIS": 14,
+      "CHA": 11
+    },
+    "trained": [
+      "Arcana",
+      "History",
+      "Insight",
+      "Religion",
+      "Nature"
+    ],
+    "at_will": [
+      "Magic Missile",
+      "Scorching Burst",
+      "Thunderwave"
+    ],
+    "encounter": [
+      "Burning Hands"
+    ],
+    "daily": [
+      "Sleep"
+    ],
+    "feats": [
+      "Improved Initiative",
+      "Toughness"
+    ],
+    "weapon": "Wand (implement)",
+    "weapon_damage": "2d4",
+    "weapon_ability": "INT",
+    "weapon_proficiency": 0,
+    "armour": "Cloth",
+    "shield": "None",
+    "background": "Hedge-wizard's son who talked his way into the Arcanum.",
+    "gear": [
+      "Spellbook",
+      "Wand",
+      "Ritual components (50 gp)",
+      "Adventurer's kit"
+    ]
+  }
+]

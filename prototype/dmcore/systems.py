@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import book as books
+from . import paths
 from . import kit as kits
 from . import kernels
 from . import verbs
@@ -380,10 +381,10 @@ PROFILES = {
                     "slots": [
                         {"id": "kicker", "label": "Kind", "bind": "kind", "x": 0.08, "y": 0.04, "w": 0.5, "h": 0.05},
                         {"id": "title", "label": "Title", "bind": "name", "x": 0.08, "y": 0.10, "w": 0.84, "h": 0.08},
-                        {"id": "art", "label": "Art", "bind": "art", "x": 0.08, "y": 0.20, "w": 0.84, "h": 0.30},
-                        {"id": "cost", "label": "Cost", "bind": "abilities.0.cost", "x": 0.08, "y": 0.52, "w": 0.84, "h": 0.06},
-                        {"id": "abilities", "label": "Abilities", "bind": "abilities", "x": 0.08, "y": 0.60, "w": 0.84, "h": 0.22},
-                        {"id": "footer", "label": "Id", "bind": "id", "x": 0.08, "y": 0.90, "w": 0.4, "h": 0.05},
+                        {"id": "art", "label": "Art", "bind": "art", "x": 0.08, "y": 0.19, "w": 0.84, "h": 0.28},
+                        {"id": "abilities", "label": "Abilities", "bind": "abilities", "x": 0.08, "y": 0.49, "w": 0.84, "h": 0.22},
+                        {"id": "body", "label": "Notes", "bind": "notes", "x": 0.08, "y": 0.72, "w": 0.84, "h": 0.18},
+                        {"id": "footer", "label": "Id", "bind": "id", "x": 0.08, "y": 0.92, "w": 0.4, "h": 0.04},
                     ],
                 },
                 "enemies": {
@@ -769,7 +770,7 @@ PROFILES = {
 
 # Saved from the rules editor. A file overlays the built-in profile of the same id,
 # or defines a profile the engine does not implement yet.
-OVERLAY_DIR = Path(__file__).resolve().parent.parent / "rulesets"
+OVERLAY_DIR = paths.rulesets_dir()
 # ``written`` is a ruleset the engine has no resolution model for.
 # ``pool`` / ``storyteller`` are authored sheets — custom overlays can run them.
 _SHEETS = {
@@ -965,6 +966,37 @@ def _sync_authored_rules(sheet: str, rules: dict, book: dict | None) -> dict:
     return out
 
 
+CATALOG_KITS = Path(__file__).resolve().parent / "catalog_kits"
+
+
+def _with_catalog_kit(key: str, kit: dict) -> dict:
+    """Fold the shipped card templates for ``key`` under the ruleset's own Kit.
+
+    Entries the ruleset (or its overlay) already defines win; the catalog only
+    fills ids it lacks, so the bundled scenarios' ``template_id`` rows resolve.
+    """
+    path = CATALOG_KITS / f"{key}.json"
+    if not key or not path.is_file():
+        return kit
+    try:
+        shipped = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return kit
+    out = copy.deepcopy(kit)
+    for kind in kits.BUILTIN_KINDS:
+        rows = shipped.get(kind)
+        if not isinstance(rows, dict):
+            continue
+        bucket = out.setdefault(kind, {})
+        for tid, row in rows.items():
+            bucket.setdefault(tid, row)
+    faces = shipped.get("faces")
+    if isinstance(faces, dict):
+        for fid, face in faces.items():
+            out.setdefault("faces", {}).setdefault(fid, face)
+    return kits.normalize_kit(out)
+
+
 def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None = None) -> dict:
     """The capability profile for ``ruleset``.
 
@@ -1023,6 +1055,10 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["voice"] = overlay["voice"][:2000]
         if isinstance(overlay.get("art"), str):
             base["art"] = _cover_art(overlay["art"])
+        if isinstance(overlay.get("forked_from"), str) and overlay["forked_from"]:
+            base["forked_from"] = overlay["forked_from"][:80]
+        if isinstance(overlay.get("characters"), list):
+            base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
         if "credit" in overlay:
             base["credit"] = _normalize_credit(
                 overlay.get("credit"),
@@ -1039,7 +1075,7 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     base["art"] = _cover_art(base.get("art"))
     base["credit"] = _normalize_credit(base.get("credit"))
     base["wait"] = _wait(base.get("wait"))
-    base["kit"] = kits.normalize_kit(base.get("kit"))
+    base["kit"] = _with_catalog_kit(key, kits.normalize_kit(base.get("kit")))
     base["world"] = worlds.normalize_world(base.get("world") or (overlay or {}).get("world"))
     base["engine"] = key in PROFILES
     base["runtime_status"] = "builtin" if base["engine"] else "book_only"
@@ -1426,6 +1462,13 @@ def _save_profile(posted: dict) -> dict:
     layout_profile = {**out, "runtime_status": runtime_status,
                       "quorum": protocol or bool(engine and current.get("quorum"))}
     out["layout"] = normalize_layout(layout_profile, posted_layout)
+    forked_from = posted.get("forked_from") or current.get("forked_from")
+    if isinstance(forked_from, str) and forked_from and forked_from != ruleset_id:
+        out["forked_from"] = forked_from[:80]
+    characters = posted["characters"] if "characters" in posted else current.get("characters")
+    if characters:
+        from .creation import own_characters
+        out["characters"] = own_characters(ruleset_id, characters, {**current, **out})
     path = OVERLAY_DIR / f"{ruleset_id}.json"
     tmp = None
     try:

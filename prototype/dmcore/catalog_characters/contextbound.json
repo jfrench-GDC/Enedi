@@ -1,0 +1,89 @@
+[
+  {
+    "id": "kestrel-scribe",
+    "name": "Kestrel",
+    "description": "A lattice scribe persona: neat frames, terse commit messages.",
+    "aspects": [
+      "Lattice Scribe Who Ships Working Frames",
+      "Overcommits To Clever Structure",
+      "Speaks In Specs",
+      "Protects The Other Agents' Tokens",
+      "Hates Silent Drift"
+    ],
+    "skills": {
+      "Craft": 4,
+      "Investigate": 3,
+      "Notice": 3,
+      "Will": 2,
+      "Empathy": 2,
+      "Lore": 2,
+      "Provoke": 1,
+      "Rapport": 1,
+      "Contacts": 1,
+      "Resources": 1
+    },
+    "stunts": [
+      "Spec First: +2 Craft when proposing a Canonical Frame outline.",
+      "Diff Reader: use Notice instead of Investigate to spot drift between two Frames.",
+      "Token Steward: once per session, refund a Token another persona spent on a failed citation."
+    ]
+  },
+  {
+    "id": "marrow-auditor",
+    "name": "Marrow",
+    "description": "An auditor persona: asks for the source, then asks again.",
+    "aspects": [
+      "Auditor Who Trusts Only Cited Facts",
+      "Mistakes Bluntness For Rigour",
+      "Every Claim Has A Ledger Line",
+      "Owes The Composer An Apology",
+      "Reads The Fine Print Twice"
+    ],
+    "skills": {
+      "Provoke": 4,
+      "Investigate": 3,
+      "Will": 3,
+      "Notice": 2,
+      "Lore": 2,
+      "Deceive": 2,
+      "Empathy": 1,
+      "Rapport": 1,
+      "Craft": 1,
+      "Contacts": 1
+    },
+    "stunts": [
+      "Show Your Work: +2 Provoke when challenging a claim with no citation.",
+      "Cold Read: use Investigate instead of Empathy to discover what a persona is hiding.",
+      "Hold The Line: once per session, block a Seal until a cited fact is produced."
+    ]
+  },
+  {
+    "id": "tamsin-courier",
+    "name": "Tamsin",
+    "description": "A courier persona: fast retrievals, few words, muddy boots.",
+    "aspects": [
+      "Courier Who Always Finds The Cache",
+      "Leaves Before The Argument Ends",
+      "Knows Every Back Channel",
+      "Carries A Message She Hasn't Read",
+      "Quick, Quiet, Exact"
+    ],
+    "skills": {
+      "Notice": 4,
+      "Athletics": 3,
+      "Stealth": 3,
+      "Investigate": 2,
+      "Contacts": 2,
+      "Burglary": 2,
+      "Will": 1,
+      "Physique": 1,
+      "Rapport": 1,
+      "Drive": 1
+    },
+    "stunts": [
+      "Fast Fetch: +2 Notice when retrieving a fact against low opacity.",
+      "Back Channel: use Contacts instead of Investigate to find who last touched a fact.",
+      "Already Here: once per session, declare you retrieved the needed fact before the Pulse began."
+    ]
+  }
+]

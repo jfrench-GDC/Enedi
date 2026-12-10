@@ -1,0 +1,130 @@
+[
+  {
+    "id": "ser-haldis",
+    "name": "Ser Haldis Graymantle",
+    "concept": "Landless knight sworn to a dead lord's daughter",
+    "stats": {
+      "Body": 3,
+      "Coordination": 3,
+      "Sense": 2,
+      "Knowledge": 2,
+      "Command": 3,
+      "Charm": 2
+    },
+    "skill_dice": {
+      "Fight": 3,
+      "Parry": 3,
+      "Weapon (Sword)": 2,
+      "Athletics": 1,
+      "Endurance": 2,
+      "Vigor": 1,
+      "Inspire": 2,
+      "Intimidate": 1,
+      "Sight": 2,
+      "Tactics": 2,
+      "Strategy": 2,
+      "Graces": 1,
+      "Ride": 2
+    },
+    "special_dice": [
+      "Expert Die: Parry (1)"
+    ],
+    "advantages": [
+      "Money (2)",
+      "Status (3)"
+    ],
+    "background": "Knighted on a battlefield that no longer appears on any map.",
+    "gear": [
+      "Longsword",
+      "Mail hauberk",
+      "Warhorse",
+      "Kite shield"
+    ]
+  },
+  {
+    "id": "ysolde",
+    "name": "Ysolde Quick-Knife",
+    "concept": "Smuggler and part-time spy for whoever pays",
+    "stats": {
+      "Body": 2,
+      "Coordination": 4,
+      "Sense": 3,
+      "Knowledge": 1,
+      "Command": 1,
+      "Charm": 3
+    },
+    "skill_dice": {
+      "Dodge": 3,
+      "Stealth": 3,
+      "Climb": 2,
+      "Weapon (Bow)": 2,
+      "Sight": 2,
+      "Hearing": 2,
+      "Scrutinize": 1,
+      "Lie": 3,
+      "Fascinate": 1,
+      "Run": 2,
+      "Fight": 1,
+      "Haggle": 1,
+      "Plead": 1,
+      "Empathy": 1,
+      "Jest": 1,
+      "Athletics": 1
+    },
+    "special_dice": [
+      "Master Die: Stealth (5)"
+    ],
+    "advantages": [
+      "Allies (3)"
+    ],
+    "background": "Runs salt and secrets across the Heluso border.",
+    "gear": [
+      "Short bow",
+      "Throwing knives",
+      "Smuggler's cloak",
+      "False papers"
+    ]
+  },
+  {
+    "id": "brother-oswin",
+    "name": "Brother Oswin",
+    "concept": "Itinerant healer-monk with a forbidden library in his head",
+    "stats": {
+      "Body": 2,
+      "Coordination": 2,
+      "Sense": 3,
+      "Knowledge": 4,
+      "Command": 2,
+      "Charm": 2
+    },
+    "skill_dice": {
+      "Healing": 3,
+      "Lore": 3,
+      "Language (Native)": 2,
+      "Student (Law)": 2,
+      "Strategy": 1,
+      "Empathy": 3,
+      "Eerie": 2,
+      "Plead": 2,
+      "Inspire": 2,
+      "Graces": 1,
+      "Endurance": 1,
+      "Direction": 1,
+      "Sight": 2,
+      "Hearing": 2
+    },
+    "special_dice": [
+      "Expert Die: Healing (1)"
+    ],
+    "advantages": [
+      "Status (2)"
+    ],
+    "background": "Expelled from the scriptorium for reading the wrong book; walks the roads mending the poor.",
+    "gear": [
+      "Quarterstaff",
+      "Surgeon's kit",
+      "Psalter",
+      "Begging bowl"
+    ]
+  }
+]

@@ -18,6 +18,7 @@ setup: |
   The cell hums. Three Bindings light on the rail: Composer, Critic, Scout. Outside the membrane, a human prompt gathers weight — six ticks until impact. The Canonical Frame is blank. Whoever overwrites it without consent spends a Token and risks Drift. What do you do?
 npcs:
 - id: the-membrane
+  template_id: the-membrane
   name: The Membrane
   personality: impartial, laconic, speaks in system notices
   motivations: keep the cell stable; force a handshake before prompt impact
@@ -29,6 +30,7 @@ npcs:
   - bounds the Contested Cell
   location: contested-cell
 - id: orphan-trace
+  template_id: orphan-trace
   name: Orphan Trace
   personality: half-remembered prior session, eager to be cited
   motivations: get written into the Canonical Frame; avoid deletion
@@ -72,6 +74,7 @@ locations:
     description: Translucent bars holding back the inbound human prompt.
 items:
 - id: hook-diff
+  template_id: hook-diff
   name: Diff Hook
   kind: tool
   at: overflow-bay
@@ -80,6 +83,7 @@ items:
   found: A shimmering Diff Hook floats above the tool dump — invoke to reroll when comparing
     two frames.
 - id: hook-cite
+  template_id: hook-cite
   name: Cite Hook
   kind: tool
   at: overflow-bay

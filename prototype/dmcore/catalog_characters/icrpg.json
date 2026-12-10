@@ -1,0 +1,74 @@
+[
+  {
+    "id": "kestrel",
+    "name": "Kestrel",
+    "life_form": "Elf",
+    "type": "Hunter",
+    "starting_ability": "Quick Draw",
+    "starting_loot": "Crystal Scope",
+    "concept": "An elven dissident who shot her own captain to save a village of Small Folk.",
+    "stat_points": {
+      "DEX": 3,
+      "WIS": 2,
+      "CON": 1
+    },
+    "effort_points": {
+      "Weapons": 2,
+      "Basic": 1,
+      "Magic": 1
+    },
+    "basic_loot": [
+      "Bow and Quiver",
+      "Traveler's Garb",
+      "Adventurer's Pack",
+      "Climbing Gear"
+    ]
+  },
+  {
+    "id": "borin",
+    "name": "Borin Ashmantle",
+    "life_form": "Dwarf",
+    "type": "Warrior",
+    "starting_ability": "Defender",
+    "starting_loot": "Shield Glove",
+    "concept": "A dwarf envoy sworn to keep the peace by standing between swords.",
+    "stat_points": {
+      "STR": 3,
+      "CON": 3
+    },
+    "effort_points": {
+      "Weapons": 3,
+      "Basic": 1
+    },
+    "basic_loot": [
+      "Battle Axe and Harness",
+      "Common Shield",
+      "Mixed Armor Garb",
+      "Adventurer's Pack"
+    ]
+  },
+  {
+    "id": "sefa",
+    "name": "Sefa Lumen",
+    "life_form": "Torton",
+    "type": "Priest",
+    "starting_ability": "Healer",
+    "starting_loot": "Greenstaff",
+    "concept": "A Torton apprentice whose master vanished into the stars, leaving only a staff.",
+    "stat_points": {
+      "WIS": 4,
+      "CON": 1,
+      "CHA": 1
+    },
+    "effort_points": {
+      "Magic": 3,
+      "Basic": 1
+    },
+    "basic_loot": [
+      "Healer's Case",
+      "Quarter Staff and Wraps",
+      "Traveler's Garb",
+      "Adventurer's Pack"
+    ]
+  }
+]

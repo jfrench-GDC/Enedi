@@ -1,0 +1,71 @@
+[
+  {
+    "id": "bram-holloway",
+    "name": "Bram Holloway",
+    "class": "Warden",
+    "concept": "Road-warden who stayed when the road emptied",
+    "abilities": {
+      "STR": 3,
+      "DEX": 1,
+      "WIS": 2,
+      "INT": 1,
+      "CHA": 2
+    },
+    "weapon": "Longsword",
+    "armour": "Mail and shield",
+    "background": "Twenty years keeping the king's road; the king is gone and the road is not.",
+    "look": "Grey beard, dented helm, kind eyes.",
+    "gear": [
+      "Warden's horn",
+      "Rope (50 ft)",
+      "Three torches",
+      "Trail rations (5 days)"
+    ]
+  },
+  {
+    "id": "ilsa-venn",
+    "name": "Ilsa Venn",
+    "class": "Scout",
+    "concept": "Hill-born tracker with a debt to the dead",
+    "abilities": {
+      "STR": 0,
+      "DEX": 3,
+      "WIS": 3,
+      "INT": 2,
+      "CHA": 1
+    },
+    "weapon": "Shortbow",
+    "armour": "Leather",
+    "background": "Raised in the high pastures; knows every goat-path and most of the ghosts.",
+    "look": "Wiry, sun-dark, a raven feather in her braid.",
+    "gear": [
+      "Quiver (20 arrows)",
+      "Snares",
+      "Tinderbox",
+      "Waterskin"
+    ]
+  },
+  {
+    "id": "morrow-pike",
+    "name": "Morrow Pike",
+    "class": "Hedge-witch",
+    "concept": "Village wise-woman who reads smoke",
+    "abilities": {
+      "STR": 1,
+      "DEX": 1,
+      "WIS": 3,
+      "INT": 3,
+      "CHA": 1
+    },
+    "weapon": "Staff",
+    "armour": "None",
+    "background": "Midwife, herbalist and occasional exorcist to three villages.",
+    "look": "Patched shawl, ash on her fingers, a cat that follows.",
+    "gear": [
+      "Herb pouch (healing, sleep, smoke)",
+      "Bone charms",
+      "Candle stubs",
+      "Mortar and pestle"
+    ]
+  }
+]

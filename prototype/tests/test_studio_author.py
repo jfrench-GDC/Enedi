@@ -12,6 +12,7 @@ from ._util import copy_scenario
 def test_studio_board_check_save_and_stale_refusal(tmp_path):
     source = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
     path = Path(copy_scenario(source, tmp_path, "dock.yaml"))
+    path.write_text(path.read_text().replace("built_in: true\n", "", 1))
     journal = tmp_path / "minster_journal.yaml"
     original = read_document(str(path))
     journal_bytes = journal.read_bytes()
@@ -41,6 +42,18 @@ def test_studio_board_check_save_and_stale_refusal(tmp_path):
     assert reopened["party"] == original["party"]
     assert journal.read_bytes() == journal_bytes
     with pytest.raises(ValueError, match="changed on disk"):
+        apply_board(path, {**request, "dry": False})
+
+
+def test_catalog_check_tolerates_a_built_in_mismatch_and_save_refuses(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "scenarios" / "ember_hollow.yaml"
+    path = Path(copy_scenario(source, tmp_path, "ember.yaml"))
+    before = {"title": "Ember Hollow", "starting": "the-square", "ruleset": "ember-lite", "built_in": True,
+              "aims": [], "sheets": [], "places": [], "people": [], "items": [], "facts": [], "threats": []}
+    after = {**before, "built_in": False}
+    request = {"source": path.read_text(), "before": before, "after": after, "dry": True}
+    assert apply_board(path, request)["ok"]
+    with pytest.raises(ValueError, match="make a copy"):
         apply_board(path, {**request, "dry": False})
 
 

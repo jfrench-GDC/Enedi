@@ -364,6 +364,9 @@ def merge_template(instance: dict, template: dict) -> dict:
     if not isinstance(template, dict):
         return dict(instance)
     out = copy.deepcopy(template)
+    # The instance keeps its own identity (or the scenario's derived one);
+    # the template's id is recorded as template_id below.
+    out.pop("id", None)
     for key, value in instance.items():
         if key == "id" and value:
             out["id"] = value

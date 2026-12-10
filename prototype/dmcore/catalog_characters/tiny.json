@@ -1,0 +1,66 @@
+[
+  {
+    "id": "pell",
+    "name": "Pell Brightwater",
+    "heritage": "Human",
+    "traits": [
+      "Charismatic",
+      "Lucky",
+      "Perceptive",
+      "Healer"
+    ],
+    "weapon_group": "Light Melee",
+    "mastered": "Rapier",
+    "trade": "Apothecary",
+    "belief": "Everyone deserves a second dose.",
+    "look": "Bright vest, stained fingers, an easy grin.",
+    "gear": [
+      "Rapier",
+      "Satchel of remedies",
+      "Lantern",
+      "Rope"
+    ]
+  },
+  {
+    "id": "grumble",
+    "name": "Grumble",
+    "heritage": "Goblin",
+    "traits": [
+      "Sneaky",
+      "Nimble Fingers",
+      "Trapmaster"
+    ],
+    "weapon_group": "Ranged",
+    "mastered": "Sling",
+    "trade": "Rat-catcher",
+    "belief": "Shiny things want to be held.",
+    "look": "Ears too big for the hood, pockets full of buttons.",
+    "gear": [
+      "Sling and stones",
+      "Snare wire",
+      "Lockpicks",
+      "Sack of shinies"
+    ]
+  },
+  {
+    "id": "thora",
+    "name": "Thora Ironvein",
+    "heritage": "Dwarf",
+    "traits": [
+      "Tough",
+      "Armor Master",
+      "Defender"
+    ],
+    "weapon_group": "Heavy Melee",
+    "mastered": "Warhammer",
+    "trade": "Blacksmith",
+    "belief": "Stand in front; that is what front is for.",
+    "look": "Braided beard with copper rings, soot-black apron.",
+    "gear": [
+      "Warhammer",
+      "Chainmail",
+      "Smithing tools",
+      "Ale flask"
+    ]
+  }
+]

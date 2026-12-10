@@ -118,24 +118,28 @@ npcs:
   description: A musical prodigy and former paladin who was taken by the Voldaren vampires.
     She is the guardian of the tuning fork.
   id: katarina-brunn
+  template_id: katarina-brunn
   text: A musical prodigy and former paladin who was taken by the Voldaren vampires. She is
     the guardian of the tuning fork.
 - name: Siegfried Reinholdt
   description: An alchemist who lost his fiancée, Katarina, to the vampires. He now seeks
     vengeance and has turned to necro-alchemy.
   id: siegfried-reinholdt
+  template_id: siegfried-reinholdt
   text: An alchemist who lost his fiancée, Katarina, to the vampires. He now seeks vengeance
     and has turned to necro-alchemy.
 - name: Rinelda Smit
   description: A ghoulcaller who has allied with Siegfried to create an army of undead. She
     is a master of necromancy.
   id: rinelda-smit
+  template_id: rinelda-smit
   text: A ghoulcaller who has allied with Siegfried to create an army of undead. She is a
     master of necromancy.
 - name: Mikaeus
   description: The ruling Lunarch of the Church of Avacyn. He is the one who sent the tuning
     fork to Katarina.
   id: mikaeus
+  template_id: mikaeus
   text: The ruling Lunarch of the Church of Avacyn. He is the one who sent the tuning fork
     to Katarina.
 items:
@@ -143,18 +147,21 @@ items:
   description: A mystical artifact that holds the key to retrieving Avacyn from the Helvault.
     It is under the care of Katarina Brunn.
   id: tuning-fork
+  template_id: tuning-fork
   text: A mystical artifact that holds the key to retrieving Avacyn from the Helvault. It
     is under the care of Katarina Brunn.
 - name: Silver Bullet
   description: A bullet made of pure silver, effective against supernatural creatures like
     vampires and werewolves.
   id: silver-bullet
+  template_id: silver-bullet
   text: A bullet made of pure silver, effective against supernatural creatures like vampires
     and werewolves.
 - name: Holy Symbol
   description: A symbol of Avacyn, used to channel divine magic. It is a relic of the Church
     of Avacyn.
   id: holy-symbol
+  template_id: holy-symbol
   text: A symbol of Avacyn, used to channel divine magic. It is a relic of the Church of Avacyn.
 facts:
 - name: Avacyn's Disappearance
@@ -191,7 +198,8 @@ encounters:
     They must fight or outwit them to survive.
   enemies:
   - id: vampire-encounter-foe
-    name: Vampire Encounter Foe
+    name: Falkenrath Marauders
+    template_id: falkenrath-marauders
     hp: 10
     ac: 12
     to_hit: 1
@@ -206,7 +214,8 @@ encounters:
     through traps and undead creatures.
   enemies:
   - id: ghoulcaller-s-lair-foe
-    name: Ghoulcaller's Lair Foe
+    name: Walking Corpse
+    template_id: walking-corpse
     hp: 10
     ac: 12
     to_hit: 1
@@ -221,7 +230,8 @@ encounters:
     the Voldaren vampires. They must defend the village or lead an evacuation.
   enemies:
   - id: shadowgrange-attack-foe
-    name: Shadowgrange Attack Foe
+    name: Voldaren Hellrider
+    template_id: voldaren-hellrider
     hp: 10
     ac: 12
     to_hit: 1
@@ -236,7 +246,8 @@ encounters:
     creating an army of undead. They must navigate through traps and fight his creations.
   enemies:
   - id: maurer-estate-infiltration-foe
-    name: Maurer Estate Infiltration Foe
+    name: Skaab Goliath
+    template_id: skaab-goliath
     hp: 10
     ac: 12
     to_hit: 1

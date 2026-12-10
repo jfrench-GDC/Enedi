@@ -13,6 +13,7 @@ NPCs, items, or locations.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import os
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
@@ -61,6 +62,125 @@ def _as_list(v) -> list:
     if isinstance(v, (list, tuple)):
         return list(v)
     return [v]
+
+
+def pc_sheet_data(member: dict) -> dict:
+    """The character-sheet half of a player character built from a party member.
+
+    Scenarios, premade characters and the character builder all lay down this
+    shape; runtime state (dice, inventory, journal) is added by the caller.
+    """
+    data = {
+        "hp": member.get("hp", 10),
+        "max_hp": member.get("max_hp", member.get("hp", 10)),
+        "ac": member.get("ac", 10),
+        "to_hit": member.get("to_hit", 0),
+        "damage": member.get("damage"),
+        "class": member.get("class"),
+        "species": member.get("species", member.get("race")),
+        "bab": member.get("bab"),
+        "saves": member.get("saves") if isinstance(member.get("saves"), dict) else {},
+        "thief_skills": member.get("thief_skills")
+            if isinstance(member.get("thief_skills"), dict) else {},
+        "locations": member.get("locations") if isinstance(member.get("locations"), dict) else {},
+        "willpower": member.get("willpower"),
+        "blood": member.get("blood"),
+        "humanity": member.get("humanity"),
+        "modifiers": member.get("abilities", member.get("modifiers", {})),
+        "sanity": member.get("sanity"),
+        "max_sanity": member.get("max_sanity", member.get("sanity")),
+        "background": str(member.get("background") or "").strip(),
+        "look": str(member.get("look") or "").strip(),
+        "portrait": str(member.get("portrait") or "").strip(),
+        "level": int(member.get("level", 1) or 1),
+        "luck": member.get("luck"),
+        "skills": dict(member.get("skills") or {}),
+        "characteristics": dict(member.get("characteristics") or {}),
+        "actions": dict(member.get("actions") or {}),
+        "attributes": dict(member.get("attributes") or {}),
+        "stats": dict(member.get("stats") or {}),
+        "effort": dict(member.get("effort") or {}),
+        "ranks": dict(member.get("ranks") or {}),
+        "pools": dict(member.get("pools") or {}),
+        "investigative": dict(member.get("investigative") or {}),
+        "general": dict(member.get("general") or {}),
+        "aspects": list(member.get("aspects") or []),
+        "stunts": list(member.get("stunts") or []),
+        "traits": list(member.get("traits") or []),
+        "powers": list(member.get("powers") or []) if isinstance(member.get("powers"), list)
+        else ([str(member.get("powers"))] if member.get("powers") else []),
+        "heritage": str(member.get("heritage") or "").strip(),
+        "weapon_group": str(member.get("weapon_group") or "").strip(),
+        "stuff": member.get("stuff"),
+        "fate_points": member.get("fate_points"),
+        "refresh": member.get("refresh"),
+        # Quorum sheet (role + Attention budget).
+        "role": str(member.get("role") or "").strip().lower(),
+        "attention": member.get("attention"),
+        "refresh_attention": member.get("refresh_attention", member.get("attention")),
+        "stance": list(member.get("stance") or [])
+        if isinstance(member.get("stance"), list) else [],
+        "quorum_free_challenge": False,
+        "quorum_free_propose_used": False,
+        "stress": member.get("stress"),
+        "max_stress": member.get("max_stress"),
+        "trauma": member.get("trauma"),
+        "harm": member.get("harm"),
+        "fp": member.get("fp"),
+        "physical_stress": list(member.get("physical_stress") or [])
+        if isinstance(member.get("physical_stress"), list) else member.get("physical_stress"),
+        "mental_stress": list(member.get("mental_stress") or [])
+        if isinstance(member.get("mental_stress"), list) else member.get("mental_stress"),
+        "consequences": dict(member.get("consequences") or {})
+        if isinstance(member.get("consequences"), dict) else {},
+        "loot": list(member.get("loot") or []) if isinstance(member.get("loot"), list) else [],
+        "occupation": str(member.get("occupation") or member.get("background") or "").strip(),
+        "age": member.get("age"),
+        "sex": str(member.get("sex") or "").strip(),
+        "residence": str(member.get("residence") or "").strip(),
+        "birthplace": str(member.get("birthplace") or "").strip(),
+        "magic_points": member.get("magic_points"),
+        "max_magic_points": member.get("max_magic_points"),
+        "mov": member.get("mov"),
+        "build": member.get("build"),
+        "damage_bonus": member.get("damage_bonus"),
+        "occupation_skills": list(member.get("occupation_skills") or [])
+        if isinstance(member.get("occupation_skills"), list) else [],
+        "weapons": [dict(w) if isinstance(w, dict) else w for w in (member.get("weapons") or [])
+                    if isinstance(w, (dict, str))],
+        "gear": list(member.get("gear") or []) if isinstance(member.get("gear"), list)
+        else ([str(member.get("gear"))] if member.get("gear") else []),
+        "spending_level": str(member.get("spending_level") or "").strip(),
+        "cash": str(member.get("cash") or "").strip(),
+        "assets": str(member.get("assets") or "").strip(),
+        "backstory": dict(member.get("backstory") or {})
+        if isinstance(member.get("backstory"), dict) else {},
+    }
+    for key in CREATION_KEYS:
+        if key in member and member[key] not in (None, ""):
+            data[key] = deepcopy(member[key])
+    return data
+
+
+# Detail from character creation that sheets show beside the numbers.
+CREATION_KEYS = (
+    "scores", "concept", "features", "proficiencies", "feats", "spells", "defences", "surges",
+    "max_surges", "surge_value", "bloodied", "playbook", "alias", "vice", "vice_purveyor",
+    "special_abilities", "max_trauma", "clan", "sire", "chronicle", "generation", "blood_per_turn",
+    "nature", "demeanor", "disciplines", "backgrounds", "virtues", "humanity_bonus",
+    "willpower_bonus", "freebies_left", "health_marked", "merits", "flaws", "talents",
+    "mutations", "advantages", "disadvantages", "quirks", "secondary", "skill_points", "thrust",
+    "swing", "points", "points_left", "points_spent", "life_form", "type", "starting_ability",
+    "starting_loot", "stat_points", "effort_points", "effort_bonus", "basic_loot", "hearts",
+    "defense", "alignment", "languages", "speed", "initiative", "focus", "archetype",
+    "key_attribute", "key_skill", "friend", "rival", "drives", "description", "method", "race",
+    "deity", "point_buy", "skill_ranks", "domains", "background_choice", "asi_choice",
+    "class_skills", "extra_skills", "expertise", "proficiency_bonus", "traits_text", "ideals",
+    "bonds", "flaws_text", "human_bonus", "trained", "at_will", "encounter", "daily", "weapon",
+    "armour", "shield", "weapon_damage", "weapon_ability", "weapon_proficiency", "skill_dice",
+    "special_dice", "mastered", "trade", "belief", "parentage", "items", "rolled", "hp_roll",
+    "thac0",
+)
 
 
 def member_dice(member: dict) -> "list":
@@ -603,90 +723,7 @@ class Scenario:
                 kind="pc",
                 name=member.get("name", "PC"),
                 data={
-                    "hp": member.get("hp", 10),
-                    "max_hp": member.get("max_hp", member.get("hp", 10)),
-                    "ac": member.get("ac", 10),
-                    "to_hit": member.get("to_hit", 0),
-                    "damage": member.get("damage"),
-                    "class": member.get("class"),
-                    "species": member.get("species", member.get("race")),
-                    "bab": member.get("bab"),
-                    "saves": member.get("saves") if isinstance(member.get("saves"), dict) else {},
-                    "thief_skills": member.get("thief_skills")
-                        if isinstance(member.get("thief_skills"), dict) else {},
-                    "locations": member.get("locations") if isinstance(member.get("locations"), dict) else {},
-                    "willpower": member.get("willpower"),
-                    "blood": member.get("blood"),
-                    "humanity": member.get("humanity"),
-                    "modifiers": member.get("abilities", member.get("modifiers", {})),
-                    "sanity": member.get("sanity"),
-                    "max_sanity": member.get("max_sanity", member.get("sanity")),
-                    "background": str(member.get("background") or "").strip(),
-                    "look": str(member.get("look") or "").strip(),
-                    "portrait": str(member.get("portrait") or "").strip(),
-                    "level": int(member.get("level", 1) or 1),
-                    "luck": member.get("luck"),
-                    "skills": dict(member.get("skills") or {}),
-                    "characteristics": dict(member.get("characteristics") or {}),
-                    "actions": dict(member.get("actions") or {}),
-                    "attributes": dict(member.get("attributes") or {}),
-                    "stats": dict(member.get("stats") or {}),
-                    "effort": dict(member.get("effort") or {}),
-                    "ranks": dict(member.get("ranks") or {}),
-                    "pools": dict(member.get("pools") or {}),
-                    "investigative": dict(member.get("investigative") or {}),
-                    "general": dict(member.get("general") or {}),
-                    "aspects": list(member.get("aspects") or []),
-                    "stunts": list(member.get("stunts") or []),
-                    "traits": list(member.get("traits") or []),
-                    "powers": list(member.get("powers") or []) if isinstance(member.get("powers"), list)
-                    else ([str(member.get("powers"))] if member.get("powers") else []),
-                    "heritage": str(member.get("heritage") or "").strip(),
-                    "weapon_group": str(member.get("weapon_group") or "").strip(),
-                    "stuff": member.get("stuff"),
-                    "fate_points": member.get("fate_points"),
-                    "refresh": member.get("refresh"),
-                    # Quorum sheet (role + Attention budget).
-                    "role": str(member.get("role") or "").strip().lower(),
-                    "attention": member.get("attention"),
-                    "refresh_attention": member.get("refresh_attention", member.get("attention")),
-                    "stance": list(member.get("stance") or [])
-                    if isinstance(member.get("stance"), list) else [],
-                    "quorum_free_challenge": False,
-                    "quorum_free_propose_used": False,
-                    "stress": member.get("stress"),
-                    "max_stress": member.get("max_stress"),
-                    "trauma": member.get("trauma"),
-                    "harm": member.get("harm"),
-                    "fp": member.get("fp"),
-                    "physical_stress": list(member.get("physical_stress") or [])
-                    if isinstance(member.get("physical_stress"), list) else member.get("physical_stress"),
-                    "mental_stress": list(member.get("mental_stress") or [])
-                    if isinstance(member.get("mental_stress"), list) else member.get("mental_stress"),
-                    "consequences": dict(member.get("consequences") or {})
-                    if isinstance(member.get("consequences"), dict) else {},
-                    "loot": list(member.get("loot") or []) if isinstance(member.get("loot"), list) else [],
-                    "occupation": str(member.get("occupation") or member.get("background") or "").strip(),
-                    "age": member.get("age"),
-                    "sex": str(member.get("sex") or "").strip(),
-                    "residence": str(member.get("residence") or "").strip(),
-                    "birthplace": str(member.get("birthplace") or "").strip(),
-                    "magic_points": member.get("magic_points"),
-                    "max_magic_points": member.get("max_magic_points"),
-                    "mov": member.get("mov"),
-                    "build": member.get("build"),
-                    "damage_bonus": member.get("damage_bonus"),
-                    "occupation_skills": list(member.get("occupation_skills") or [])
-                    if isinstance(member.get("occupation_skills"), list) else [],
-                    "weapons": [dict(w) if isinstance(w, dict) else w for w in (member.get("weapons") or [])
-                                if isinstance(w, (dict, str))],
-                    "gear": list(member.get("gear") or []) if isinstance(member.get("gear"), list)
-                    else ([str(member.get("gear"))] if member.get("gear") else []),
-                    "spending_level": str(member.get("spending_level") or "").strip(),
-                    "cash": str(member.get("cash") or "").strip(),
-                    "assets": str(member.get("assets") or "").strip(),
-                    "backstory": dict(member.get("backstory") or {})
-                    if isinstance(member.get("backstory"), dict) else {},
+                    **pc_sheet_data(member),
                     "dice": dice,
                     "pool": {},
                     "inventory": [],
@@ -704,6 +741,9 @@ class Scenario:
                     # The phone starts at character creation until the player forges
                     # dice or keeps this example. Characters with no dice skip it.
                     "dice_chosen": not bool(dice),
+                    # A new run opens on "who are you": this character as written,
+                    # a premade for the ruleset, or one the player builds.
+                    "sheet_chosen": member.get("choose_sheet", True) is False,
                     # The 25-point HP/Sanity split is a dicebound creation step
                     # (D-020). Other rulesets bring their own sheet.
                     "vitals_chosen": member.get("vitals_chosen", not bool(dice)),
@@ -785,6 +825,7 @@ class Scenario:
                 # Encounter note is the basic Enemies-tab blurb until intel grows.
                 journal = str(enemy.get("journal") or enc.note or "").strip()
                 trigger = str(enemy.get("trigger") or enc.trigger or "").strip()
+                art = str(enemy.get("art") or "").strip()
                 data = {
                     "hp": enemy.get("hp", 1),
                     "max_hp": enemy.get("hp", enemy.get("max_hp", 1)),
@@ -798,6 +839,7 @@ class Scenario:
                     **({"journal": journal} if journal else {}),
                     **({"trigger": trigger} if trigger else {}),
                     **({"template": template} if template else {}),
+                    **({"art": art} if art else {}),
                     **({"hidden": bool(enemy.get("hidden"))} if snapshot is not None else {}),
                 }
                 table = enemy.get("attack_table")

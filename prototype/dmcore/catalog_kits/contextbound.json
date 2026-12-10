@@ -1,0 +1,30 @@
+{
+  "items": {
+    "hook-diff": {
+      "id": "hook-diff",
+      "name": "Diff Hook",
+      "kind": "tool",
+      "notes": "A shimmering Diff Hook floats above the tool dump — invoke to reroll when comparing two frames."
+    },
+    "hook-cite": {
+      "id": "hook-cite",
+      "name": "Cite Hook",
+      "kind": "tool",
+      "notes": "Cite Hook hangs nearby — invoke when grounding a Binding in a prior Trace."
+    }
+  },
+  "npcs": {
+    "the-membrane": {
+      "id": "the-membrane",
+      "name": "The Membrane",
+      "personality": "impartial, laconic, speaks in system notices",
+      "motivations": "keep the cell stable; force a handshake before prompt impact"
+    },
+    "orphan-trace": {
+      "id": "orphan-trace",
+      "name": "Orphan Trace",
+      "personality": "half-remembered prior session, eager to be cited",
+      "motivations": "get written into the Canonical Frame; avoid deletion"
+    }
+  }
+}

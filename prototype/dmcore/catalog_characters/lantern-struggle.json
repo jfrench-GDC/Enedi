@@ -1,0 +1,62 @@
+[
+  {
+    "id": "hesper",
+    "name": "Hesper Vale",
+    "concept": "Lamplighter of the last lit street",
+    "traits": [
+      "Keeps the flame",
+      "Knows every alley",
+      "Stubborn"
+    ],
+    "drives": [
+      "Light the lamps every night"
+    ],
+    "gear": [
+      "Lamplighter's pole",
+      "Oil can",
+      "Matches"
+    ],
+    "background": "Her family has kept the lamps of Wick Street lit for a century.",
+    "look": "Soot-dark gloves, a brass badge."
+  },
+  {
+    "id": "corwin",
+    "name": "Corwin Ashe",
+    "concept": "Night-watch captain with too few men",
+    "traits": [
+      "Commanding",
+      "Tired",
+      "Good with a halberd"
+    ],
+    "drives": [
+      "Hold the gate till dawn"
+    ],
+    "gear": [
+      "Halberd",
+      "Lantern",
+      "Whistle"
+    ],
+    "background": "Twenty years on the wall, three of them alone.",
+    "look": "Grey stubble, a patched cloak."
+  },
+  {
+    "id": "isolde",
+    "name": "Isolde Fen",
+    "concept": "Chandler who makes candles that keep things out",
+    "traits": [
+      "Careful",
+      "Knows the old recipes",
+      "Sharp-tongued"
+    ],
+    "drives": [
+      "Find the last beeswax"
+    ],
+    "gear": [
+      "Ward-candles",
+      "Wax knife",
+      "Recipe book"
+    ],
+    "background": "Learned the warding craft from her grandmother.",
+    "look": "Wax-spattered apron, honey smell."
+  }
+]

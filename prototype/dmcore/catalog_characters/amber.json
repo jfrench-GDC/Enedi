@@ -1,0 +1,59 @@
+[
+  {
+    "id": "ysmay",
+    "name": "Lady Ysmay",
+    "parentage": "Daughter of a Prince of Amber and a sorceress of Rebma",
+    "concept": "Pattern-walker who sees the long game",
+    "ranks": {
+      "Psyche": 40,
+      "Endurance": 10,
+      "Warfare": 5
+    },
+    "rank_strength": "Chaos",
+    "powers": [
+      "Pattern Imprint (50)"
+    ],
+    "items": [
+      "Personal Shadow (2)",
+      "Ally: a Rebman scholar (3)"
+    ],
+    "background": "Raised under the sea; came to Amber to claim her father's name."
+  },
+  {
+    "id": "garrick",
+    "name": "Duke Garrick of the Courts",
+    "parentage": "Son of a Chaos lord",
+    "concept": "Shapeshifting duellist of the Courts of Chaos",
+    "ranks": {
+      "Psyche": 5,
+      "Strength": 15,
+      "Warfare": 10
+    },
+    "powers": [
+      "Logrus Mastery (45)",
+      "Shape Shifting (35)"
+    ],
+    "items": [],
+    "background": "Exiled from the Courts for winning a duel he was meant to lose."
+  },
+  {
+    "id": "merrin",
+    "name": "Merrin the Trumpwright",
+    "parentage": "Unacknowledged child of the royal house",
+    "concept": "Artist whose cards open doors",
+    "ranks": {
+      "Psyche": 30,
+      "Endurance": 5
+    },
+    "rank_warfare": "Human",
+    "rank_strength": "Chaos",
+    "powers": [
+      "Trump Artistry (40)",
+      "Pattern Imprint (50)"
+    ],
+    "items": [
+      "Trump deck of the family (4)"
+    ],
+    "background": "Painted her way into the castle; nobody remembers inviting her."
+  }
+]

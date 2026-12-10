@@ -783,6 +783,10 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "set_dice":
         forged = engine.set_dice(spec.get("actor", "pc"), spec.get("dice") or [])
         return {"ok": True, "kind": "dice_forged", **forged}
+    if t == "choose_character":
+        chosen = engine.choose_character(spec.get("actor", "pc"), spec.get("mode", ""),
+                                         spec.get("premade", ""), spec.get("sheet"))
+        return {"ok": True, "kind": "character_chosen", **chosen}
     if t == "accept_dice":
         kept = engine.accept_dice(spec.get("actor", "pc"))
         return {"ok": True, "kind": "dice_kept", **kept}

@@ -38,6 +38,7 @@ objectives:
 
 npcs:
   - id: witness
+    template_id: witness
     name: Night Witness
     location: fire-escape
     personality: Curious, scared, filming
@@ -51,6 +52,7 @@ encounters:
     enemies:
       - id: hunter-cell
         name: Hunter Cell
+        template_id: hunter-cell
         hp: 10
         max_hp: 10
         ac: 12
@@ -58,6 +60,7 @@ encounters:
 
 items:
   - id: stake
+    template_id: stake
     name: Wooden Stake
     at: alley
     kind: weapon

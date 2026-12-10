@@ -180,3 +180,70 @@ def test_save_profile_round_trips_kit(tmp_path, monkeypatch):
     # Partial save keeps kit.
     kept = systems.save_profile({"id": saved["id"], "revision": again["revision"], "voice": "Keep kit"})
     assert kept["kit"]["items"]["torch"]["kind"] == "tool"
+
+
+def test_merge_template_never_lends_its_id_to_the_instance():
+    merged = kit.merge_template({"name": "Red Townsman", "hp": 3}, {"id": "red-townsman", "name": "Red Townsman"})
+    assert "id" not in merged
+    assert merged["template_id"] == "red-townsman"
+
+
+def test_every_shipped_scenario_row_has_a_kit_card():
+    """Each bundled enemy, item, and NPC links to a template in its ruleset Kit."""
+    import glob
+    import os
+
+    import yaml
+
+    here = os.path.join(os.path.dirname(__file__), "..", "scenarios")
+    checked = 0
+    for path in sorted(glob.glob(os.path.join(here, "*.yaml"))):
+        doc = yaml.safe_load(open(path, encoding="utf-8")) or {}
+        ruleset = doc.get("ruleset")
+        if not ruleset:
+            continue
+        profile = systems.profile_for(ruleset)
+        rows = [("items", r) for r in doc.get("items") or []]
+        rows += [("npcs", r) for r in doc.get("npcs") or []]
+        rows += [("enemies", e) for enc in doc.get("encounters") or [] for e in enc.get("enemies") or []]
+        for kind, row in rows:
+            tid = row.get("template_id")
+            assert tid, (path, kind, row.get("id") or row.get("name"))
+            template = kit.lookup(profile["kit"], kind, tid)
+            assert template, (path, kind, tid)
+            assert template["name"], (path, kind, tid)
+            checked += 1
+    assert checked >= 90
+
+
+def test_catalog_templates_do_not_override_authored_entries():
+    profile = systems.profile_for("dicebound")
+    abomata = profile["kit"]["enemies"]["sealed-abomata"]
+    assert abomata["tier"] == "boss"
+    assert profile["kit"]["enemies"]["red-townsman"]["tier"] == "minion"
+    assert profile["kit"]["items"]["jamerson-page-3"]["kind"] == "document"
+
+
+def test_catalog_card_art_points_at_shipped_pictures():
+    import glob
+    import json
+    import os
+
+    root = os.path.join(os.path.dirname(__file__), "..")
+    refs = 0
+    for path in glob.glob(os.path.join(root, "dmcore", "catalog_kits", "*.json")):
+        shipped = json.load(open(path, encoding="utf-8"))
+        for table in shipped.values():
+            for row in table.values():
+                art = str(row.get("art") or "")
+                if not art:
+                    continue
+                owner, name = art.split("|", 1)
+                stem = owner.rsplit(".", 1)[0]
+                found = [
+                    os.path.join(root, "scenarios", f"{stem}.{kind}", name)
+                    for kind in ("art", "portraits", "icons")
+                ]
+                assert any(os.path.isfile(p) for p in found), art
+                refs += 1
+    assert refs >= 6

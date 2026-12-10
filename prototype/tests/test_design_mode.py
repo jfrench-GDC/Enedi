@@ -157,7 +157,8 @@ class TestDesignModeRoundTrip(unittest.TestCase):
 class TestDesignModeEngineSfx(unittest.TestCase):
     def test_examine_barrel_fail_carries_authored_sfx(self):
         _, eng, _ = make_campaign(DOCK)
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        eng.take("pc", "lantern")
         eng.take("pc", "crowbar")
         eng._resolve("pc").data["pool"] = {"Brawn": 2}
         eng.roller = FakeRoller(faces=[1])

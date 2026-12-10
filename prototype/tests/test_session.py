@@ -412,7 +412,8 @@ class TestDiceboundRoundPreamble(BaseTest):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([18])
         eng.glance("pc")
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        eng.take("pc", "lantern")
         eng.take("pc", "crowbar")
         eng._resolve("pc").data["pool"] = {"Brawn": 2}
         provider = ScriptedProvider([
@@ -430,7 +431,8 @@ class TestDiceboundRoundPreamble(BaseTest):
     def test_opening_the_barrel_examines_it_when_the_model_only_talks(self):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([1])
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        eng.take("pc", "lantern")
         eng.take("pc", "crowbar")
         eng._resolve("pc").data["pool"] = {"Brawn": 2}
         provider = ScriptedProvider([
@@ -521,7 +523,8 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_opening_the_barrel_shows_the_chart_and_reading_it_again_does_not_duplicate(self):
         sc, eng, _ = make_campaign(DOCK)
-        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar"]
+        eng._scene(eng._resolve("pc"), create=True)["revealed"] = ["crowbar", "lantern"]
+        eng.take("pc", "lantern")
         eng.take("pc", "crowbar")
         eng._resolve("pc").data["pool"] = {"Brawn": 2}
         eng.roller = FakeRoller([18])

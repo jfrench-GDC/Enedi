@@ -5,7 +5,7 @@ import re
 import sys
 from copy import deepcopy
 
-from dmcore import guides, kernels
+from dmcore import creation, guides, kernels
 from dmcore.book import CHAPTERS, LANDS_ON, SHAPES, compose, family_list, family_sheet
 from dmcore.kit import BUILTIN_KINDS as KIT_KINDS, empty_kit, normalize_kit
 from dmcore.systems import (
@@ -132,7 +132,35 @@ def project(profile: dict, says: dict) -> dict:
         "runtime_status": profile["runtime_status"],
         "kit": normalize_kit(profile.get("kit")),
         "world": normalize_world(profile.get("world")),
+        "forked_from": str(profile.get("forked_from") or ""),
+        "characters": [row for row in profile.get("characters") or [] if isinstance(row, dict)],
+        "character_library": character_library(profile),
     }
+
+
+def character_library(profile: dict) -> dict:
+    """The ruleset's character sheet and the premades it ships (read-only)."""
+    ruleset = profile["id"]
+    fields = ("id", "name", "concept", "draft", "sheet")
+    shipped = creation.premades(ruleset, {**profile, "characters": []})
+    own = creation.premades(ruleset, {**profile, "characters_replace": True})
+    return {
+        "schema": creation.schema(ruleset, profile),
+        "shipped": [{key: row[key] for key in fields} for row in shipped],
+        "own": [{key: row[key] for key in fields} for row in own],
+    }
+
+
+def check_character(request: dict) -> dict:
+    """Check one builder draft against a saved ruleset (rolling a section when asked)."""
+    profile = next((p for p in list_profiles() if p["id"] == request.get("id")), None)
+    if profile is None:
+        raise ValueError("Save this ruleset before building characters for it.")
+    roll = request.get("roll") if isinstance(request.get("roll"), str) else None
+    draft, result = creation.check_draft(profile["id"], request.get("sheet"), roll=roll,
+                                         profile=profile)
+    return {"rev": int(request.get("rev") or 0), "rolled": bool(roll), "sheet": draft,
+            "result": result}
 
 
 def sync_capability_flags(profile: dict) -> dict:
@@ -228,9 +256,21 @@ def save_studio_book(draft: dict, says: dict) -> dict:
     expected = draft["revision"]
     if not isinstance(expected, str) or (revision(current) if current is not None else "") != expected:
         raise ValueError("This ruleset changed on disk. Reopen Studio to load the latest version.")
-    profile = dict(current) if current is not None else {
-        key: draft[key] for key in ("id", "name", "family")
-    }
+    # A copy's first save starts from the ruleset it was copied from: its sheet,
+    # tuned rules, protected chapters and creation rules come with it.
+    source = None
+    if current is None and isinstance(draft.get("forked_from"), str):
+        source = next((p for p in list_profiles() if p["id"] == draft["forked_from"]), None)
+    if current is not None:
+        profile = dict(current)
+    elif source is not None:
+        profile = {key: deepcopy(value) for key, value in source.items()
+                   if key not in ("revision", "runtime_status", "engine", "kernels")}
+        profile.update(id=draft["id"], name=draft["name"],
+                       forked_from=source.get("forked_from") or source["id"])
+    else:
+        profile = {key: draft[key] for key in ("id", "name", "family")}
+    current_or_source = current if current is not None else source
     if isinstance(draft.get("name"), str) and draft["name"].strip():
         profile["name"] = draft["name"].strip()[:80]
     # Custom books can switch onto an authored resolution family (e.g. blank → pool).
@@ -245,7 +285,7 @@ def save_studio_book(draft: dict, says: dict) -> dict:
             profile["sheet"] = family_sheet(next_family)
             if next_family == "pool":
                 profile.pop("kernels", None)
-    baseline = current["book"] if current is not None else compose(
+    baseline = current_or_source["book"] if current_or_source is not None else compose(
         profile["family"], family_sheet(profile["family"]), False)
     if current is None and not draft["chapters"]:
         # Legacy profile clients can create a book by passing its shell only.
@@ -294,7 +334,7 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         values = draft[field]
         if not isinstance(values, dict):
             raise ValueError(f"{field} must be a mapping.")
-        defaults = dict((current or {}).get(target) or {})
+        defaults = dict((current_or_source or {}).get(target) or {})
         # Allow die_kinds when the sheet's ruling defaults include them (Dicebound).
         if field == "mechanics" and "die_kinds" not in defaults:
             from dmcore.rulings import DEFAULTS
@@ -340,6 +380,8 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         profile["credit"] = _normalize_credit(draft.get("credit"))
     if draft.get("built_in"):
         raise ValueError("Catalog rulesets are read-only. Make a copy to edit.")
+    if "characters" in draft:
+        profile["characters"] = draft["characters"]
     profile["revision"] = expected
     return project(save_profile(profile), says)
 
@@ -351,10 +393,13 @@ def main() -> None:
         for row in family_list()
     ]
     says = {row["id"]: row["says"] for row in families}
-    if sys.argv[1:] in (["--save"], ["--reset"], ["--check-kernels"], ["--preview-kernels"]):
+    if sys.argv[1:] in (["--save"], ["--reset"], ["--check-kernels"], ["--preview-kernels"],
+                        ["--check-character"]):
         try:
             draft = json.load(sys.stdin)
-            if sys.argv[1] == "--check-kernels":
+            if sys.argv[1] == "--check-character":
+                result = check_character(draft)
+            elif sys.argv[1] == "--check-kernels":
                 result = kernels.validate(draft.get("kernels"))
             elif sys.argv[1] == "--preview-kernels":
                 result = kernels.preview(draft.get("kernels"), draft.get("action"), draft.get("face", 1))

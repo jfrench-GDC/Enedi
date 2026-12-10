@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .dice import Roller
+from . import paths
 from .engine import Engine, EngineError
 from .scenario import Scenario, load_scenario
 from .session import execute_action
@@ -742,7 +743,7 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 _QUERY_COMMANDS = ("dashboard", "dossier")
 _CLI_COMMANDS = (*_QUERY_COMMANDS, "list", "replay", "versions", "manifest", "batch")
-_DEFAULT_ROOT = Path(__file__).resolve().parents[1] / "scenarios"
+_DEFAULT_ROOT = paths.scenarios_dir()
 
 
 def _load_scenario_arg(path: str | None, scenario_id: str | None, root: Path) -> Scenario:

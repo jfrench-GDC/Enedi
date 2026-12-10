@@ -22,6 +22,7 @@ setup: >
 # --- the people ----------------------------------------------------------
 npcs:
   - id: maren
+    template_id: maren
     name: Old Maren
     personality: "wary, grieving, keeps the old rites"
     motivations: "wants the fires rekindled; fears what the Hollow has become"
@@ -33,6 +34,7 @@ npcs:
       - "keeps the hearth-rites of the old Hollow"
 
   - id: halven
+    template_id: halven
     name: Guard Halven
     personality: "duty-bound, suspicious of outsiders, hardened by loss"
     motivations: "keep the bridge closed; protect the village; find his sister Wren"
@@ -48,6 +50,7 @@ npcs:
     reacts_to: rescued_wren
 
   - id: wren
+    template_id: wren
     name: Wren
     personality: "frightened, sharp, knows the truth"
     motivations: "escape the Hollow; tell someone what the guardian is"
@@ -82,16 +85,19 @@ locations:
 # --- objects -------------------------------------------------------------
 items:
   - id: ring
+    template_id: ring
     name: Signet Ring of the Hollow
     kind: clue
     effect: null
 
   - id: hearth-charm
+    template_id: hearth-charm
     name: Hearth Charm
     kind: consumable
     effect: { heal: 3 }
 
   - id: lantern
+    template_id: lantern
     name: Hollow Lantern
     kind: clue
     effect: null
@@ -115,6 +121,7 @@ encounters:
     location: the-bridge
     enemies:
       - name: Guard Halven
+        template_id: guard-halven
         hp: 14
         ac: 13
         to_hit: 1
@@ -133,6 +140,7 @@ encounters:
     location: the-hollow
     enemies:
       - name: Ashward
+        template_id: ashward
         hp: 10
         ac: 14
         to_hit: 2

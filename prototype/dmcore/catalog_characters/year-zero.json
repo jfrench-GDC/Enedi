@@ -1,0 +1,98 @@
+[
+  {
+    "id": "danna-voss",
+    "name": "Danna Voss",
+    "archetype": "Soldier",
+    "concept": "Veteran of the last war nobody won",
+    "look": "Cropped hair, a rifle she never sets down.",
+    "friend": "Ilya, who pulled her from the river",
+    "rival": "Captain Brask, who left her squad to die",
+    "drives": "A farm with a fence that holds.",
+    "attributes": {
+      "Strength": 5,
+      "Agility": 4,
+      "Wits": 3,
+      "Empathy": 2
+    },
+    "skills": {
+      "Endure": 3,
+      "Fight": 3,
+      "Shoot": 2,
+      "Move": 1,
+      "Scout": 1
+    },
+    "talents": [
+      "Bodyguard"
+    ],
+    "gear": [
+      "Bolt-action rifle",
+      "Bayonet",
+      "Field rations",
+      "Canteen"
+    ]
+  },
+  {
+    "id": "ilya-marsh",
+    "name": "Ilya Marsh",
+    "archetype": "Scout",
+    "concept": "Pathfinder of the dead zones",
+    "look": "Goggles, wind-cracked lips, a map scratched on leather.",
+    "friend": "Danna, who owes him",
+    "rival": "The Salt Cartel's trackers",
+    "drives": "Find the green valley from the old stories.",
+    "attributes": {
+      "Strength": 3,
+      "Agility": 5,
+      "Wits": 4,
+      "Empathy": 2
+    },
+    "skills": {
+      "Move": 2,
+      "Scout": 3,
+      "Survive": 3,
+      "Sneak": 1,
+      "Shoot": 1
+    },
+    "talents": [
+      "Pathfinder"
+    ],
+    "gear": [
+      "Hunting bow",
+      "Binoculars",
+      "Leather map",
+      "Rope"
+    ]
+  },
+  {
+    "id": "oren-tal",
+    "name": "Oren Tal",
+    "archetype": "Medic",
+    "concept": "Field surgeon with shaking hands and steady eyes",
+    "look": "Stained apron, wire spectacles.",
+    "friend": "The children of the shelter",
+    "rival": "Doctor Fenn, who sells cures that don't work",
+    "drives": "A clinic with clean water.",
+    "attributes": {
+      "Strength": 3,
+      "Agility": 2,
+      "Wits": 4,
+      "Empathy": 5
+    },
+    "skills": {
+      "Heal": 3,
+      "Insight": 3,
+      "Endure": 2,
+      "Manipulate": 1,
+      "Comprehend": 1
+    },
+    "talents": [
+      "Field Surgeon"
+    ],
+    "gear": [
+      "Surgical kit",
+      "Painkillers (3 doses)",
+      "Lantern",
+      "Notebook"
+    ]
+  }
+]

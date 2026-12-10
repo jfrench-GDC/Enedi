@@ -1,0 +1,119 @@
+[
+  {
+    "id": "dana-okafor",
+    "name": "Dana Okafor",
+    "occupation": "Forensic specialist",
+    "drives": "Truth must be proven",
+    "investigative": {
+      "Forensic Pathology": 3,
+      "Evidence Collection": 3,
+      "Chemistry": 2,
+      "Photography": 2,
+      "Research": 2,
+      "Bullshit Detector": 2,
+      "Cop Talk": 2,
+      "Data Recovery": 2,
+      "Cryptography": 1,
+      "Bureaucracy": 1
+    },
+    "general": {
+      "Health": 8,
+      "Stability": 8,
+      "Athletics": 6,
+      "Driving": 4,
+      "First Aid": 8,
+      "Shooting": 4,
+      "Scuffling": 4,
+      "Sense Trouble": 6,
+      "Surveillance": 6,
+      "Preparedness": 4,
+      "Mechanics": 2,
+      "Infiltration": 2
+    },
+    "background": "Twelve years in the state crime lab before the case that wasn't in any textbook.",
+    "gear": [
+      "Field forensics kit",
+      "Camera",
+      "Nitrile gloves",
+      "Laptop"
+    ]
+  },
+  {
+    "id": "marcus-reyes",
+    "name": "Marcus Reyes",
+    "occupation": "Former homicide detective",
+    "drives": "Duty",
+    "investigative": {
+      "Cop Talk": 3,
+      "Interrogation": 3,
+      "Intimidation": 2,
+      "Streetwise": 3,
+      "Bullshit Detector": 2,
+      "Evidence Collection": 2,
+      "Law": 2,
+      "Bureaucracy": 1,
+      "Reassurance": 1,
+      "Trivia": 1
+    },
+    "general": {
+      "Health": 10,
+      "Stability": 7,
+      "Shooting": 8,
+      "Scuffling": 8,
+      "Driving": 6,
+      "Athletics": 6,
+      "Sense Trouble": 5,
+      "Shadowing": 4,
+      "Surveillance": 4,
+      "Preparedness": 2,
+      "First Aid": 2
+    },
+    "background": "Took early retirement after the Halvorsen file; still keeps the file.",
+    "gear": [
+      "Licensed 9mm pistol",
+      "Old badge",
+      "Flashlight",
+      "Notebook"
+    ]
+  },
+  {
+    "id": "iris-calloway",
+    "name": "Iris Calloway",
+    "occupation": "Professor of comparative religion",
+    "drives": "Curiosity",
+    "investigative": {
+      "Occult Studies": 3,
+      "History": 2,
+      "Languages": 3,
+      "Research": 3,
+      "Archaeology": 2,
+      "Anthropology": 1,
+      "Art History": 1,
+      "Flattery": 2,
+      "Reassurance": 1,
+      "Cryptography": 2
+    },
+    "general": {
+      "Health": 6,
+      "Stability": 10,
+      "Sense Trouble": 8,
+      "Preparedness": 6,
+      "Athletics": 5,
+      "Driving": 4,
+      "Disguise": 3,
+      "Filch": 3,
+      "First Aid": 4,
+      "Infiltration": 3,
+      "Surveillance": 5,
+      "Shooting": 3,
+      "Scuffling": 2
+    },
+    "background": "Translates for museums by day; by night, for people who never give their names.",
+    "gear": [
+      "Reference library on a tablet",
+      "Rubbing paper and charcoal",
+      "Flask of tea",
+      "University ID"
+    ]
+  }
+]

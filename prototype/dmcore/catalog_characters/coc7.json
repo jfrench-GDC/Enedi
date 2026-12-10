@@ -1,0 +1,197 @@
+[
+  {
+    "id": "eleanor-vance",
+    "name": "Dr. Eleanor Vance",
+    "occupation": "Doctor of Medicine",
+    "age": 34,
+    "sex": "Woman",
+    "residence": "Arkham, Massachusetts",
+    "birthplace": "Boston, Massachusetts",
+    "method": "points",
+    "luck": 55,
+    "characteristics": {
+      "STR": 40,
+      "CON": 55,
+      "SIZ": 55,
+      "DEX": 55,
+      "APP": 50,
+      "INT": 75,
+      "POW": 50,
+      "EDU": 80
+    },
+    "occupation_skills": [
+      "First Aid",
+      "Language (Latin)",
+      "Medicine",
+      "Psychology",
+      "Science (Biology)",
+      "Science (Pharmacy)",
+      "Spot Hidden",
+      "Library Use"
+    ],
+    "skills": {
+      "Credit Rating": 50,
+      "First Aid": 60,
+      "Language (Latin)": 40,
+      "Medicine": 66,
+      "Psychology": 50,
+      "Science (Biology)": 50,
+      "Science (Pharmacy)": 30,
+      "Spot Hidden": 33,
+      "Library Use": 30,
+      "Persuade": 40,
+      "Listen": 45,
+      "Language (French)": 31,
+      "Drive Auto": 35,
+      "Dodge": 47,
+      "Psychoanalysis": 31
+    },
+    "gear": [
+      "Doctor's bag (scalpels, morphine, sutures)",
+      "Stethoscope",
+      "Fountain pen and casebook",
+      "1924 Packard sedan"
+    ],
+    "backstory": {
+      "description": "Tall, composed, ink on her cuffs; reading glasses pushed into greying hair.",
+      "ideology": "Every illness has a cause; she has not yet met one that didn't.",
+      "significant_people": "Her late mentor at St. Mary's, whose last notes she still cannot read.",
+      "meaningful_locations": "The St. Mary's Hospital morgue at night.",
+      "treasured_possessions": "Her father's silver pocket watch.",
+      "traits": "Calm under pressure; insufferably precise."
+    }
+  },
+  {
+    "id": "tom-brennan",
+    "name": "Thomas Brennan",
+    "occupation": "Private Investigator",
+    "age": 41,
+    "sex": "Man",
+    "residence": "Boston, Massachusetts",
+    "birthplace": "Cork, Ireland",
+    "method": "points",
+    "luck": 45,
+    "characteristics": {
+      "STR": 65,
+      "CON": 60,
+      "SIZ": 65,
+      "DEX": 60,
+      "APP": 45,
+      "INT": 65,
+      "POW": 45,
+      "EDU": 45
+    },
+    "occupation_skills": [
+      "Art/Craft (Photography)",
+      "Disguise",
+      "Law",
+      "Library Use",
+      "Fast Talk",
+      "Psychology",
+      "Spot Hidden",
+      "Firearms (Handgun)"
+    ],
+    "skills": {
+      "Credit Rating": 20,
+      "Art/Craft (Photography)": 35,
+      "Disguise": 25,
+      "Law": 30,
+      "Library Use": 40,
+      "Fast Talk": 35,
+      "Psychology": 40,
+      "Spot Hidden": 60,
+      "Firearms (Handgun)": 30,
+      "Fighting (Brawl)": 55,
+      "Stealth": 45,
+      "Drive Auto": 45,
+      "Listen": 50,
+      "Locksmith": 21
+    },
+    "weapons": [
+      {
+        "name": ".38 revolver",
+        "skill": "Firearms (Handgun)",
+        "damage": "1D10",
+        "range": "15 yards",
+        "attacks": "1 (3)",
+        "ammo": "6",
+        "malf": "100"
+      }
+    ],
+    "gear": [
+      "Folding Kodak camera",
+      "Hip flask",
+      "Lock picks",
+      "Battered trench coat"
+    ],
+    "backstory": {
+      "description": "Broad, rumpled, a nose broken twice; smells of tobacco and rain.",
+      "ideology": "People lie; evidence doesn't.",
+      "significant_people": "His ex-partner on the force, now a captain who won't return his calls.",
+      "meaningful_locations": "The back booth at Rafferty's speakeasy.",
+      "treasured_possessions": "His old police badge, kept in a drawer.",
+      "traits": "Dogged; distrusts the rich on principle."
+    }
+  },
+  {
+    "id": "miriam-hale",
+    "name": "Professor Miriam Hale",
+    "occupation": "Professor",
+    "age": 52,
+    "sex": "Woman",
+    "residence": "Arkham, Massachusetts",
+    "birthplace": "Providence, Rhode Island",
+    "method": "points",
+    "luck": 60,
+    "characteristics": {
+      "STR": 40,
+      "CON": 50,
+      "SIZ": 50,
+      "DEX": 45,
+      "APP": 50,
+      "INT": 70,
+      "POW": 55,
+      "EDU": 80
+    },
+    "occupation_skills": [
+      "Library Use",
+      "Language (Greek)",
+      "Language (Own)",
+      "Psychology",
+      "History",
+      "Occult",
+      "Archaeology",
+      "Anthropology"
+    ],
+    "skills": {
+      "Credit Rating": 40,
+      "Library Use": 70,
+      "Language (Greek)": 50,
+      "Language (Own)": 85,
+      "Psychology": 30,
+      "History": 60,
+      "Occult": 40,
+      "Archaeology": 45,
+      "Anthropology": 23,
+      "Language (Latin)": 41,
+      "Spot Hidden": 50,
+      "Persuade": 35,
+      "Listen": 40,
+      "Science (Astronomy)": 31
+    },
+    "gear": [
+      "Annotated Greek lexicon",
+      "Magnifying glass",
+      "Faculty keys to the Orne Library",
+      "Umbrella with a brass ferrule"
+    ],
+    "backstory": {
+      "description": "Small, sharp-eyed, impatient with fools; a cardigan with chalk on the elbows.",
+      "ideology": "Knowledge is never dangerous; ignorance is.",
+      "significant_people": "Her former student, missing since the Dunwich expedition.",
+      "meaningful_locations": "The restricted stacks of Miskatonic's Orne Library.",
+      "treasured_possessions": "A clay tablet she has never let anyone translate.",
+      "traits": "Brilliant, impatient, quietly afraid of the dark."
+    }
+  }
+]
