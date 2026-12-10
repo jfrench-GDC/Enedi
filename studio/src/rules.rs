@@ -13,7 +13,7 @@ use crate::model::Studio;
 use crate::shell;
 
 const SETTINGS_TAB: &str = "@screens.settings_tab";
-const SETTINGS_TABS: &[&str] = &["Cover", "Tabs", "Dice", "Mechanics", "Waiting"];
+const SETTINGS_TABS: &[&str] = &["Cover", "Tabs", "Dice", "Mechanics", "Waiting", "Characters"];
 
 #[path = "rules_engine.rs"]
 mod engine;
@@ -32,11 +32,11 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.book.is_some() && s.engine {
         (contents(s, k, layer), engine::workspace(s, k), engine::inspector(s, k))
     } else if s.book.is_some() && s.screens {
-        (
-            contents(s, k, layer),
-            designer::workspace(s, k),
-            screen_settings(s, k, layer),
-        )
+        let workspace = match s.open_book_doc() {
+            Some(book) if settings_tab(s) == "Characters" => crate::chargen::library_screen(s, k, layer, book),
+            _ => designer::workspace(s, k),
+        };
+        (contents(s, k, layer), workspace, screen_settings(s, k, layer))
     } else if s.book.is_some() && s.world {
         (contents(s, k, layer), world_view::workspace(s, k), world_view::inspector(s, k))
     } else if s.book.is_some() && s.kit {
@@ -110,6 +110,9 @@ fn chapter_row(
 }
 
 fn shop_detail(s: &Studio, k: &Kit) -> El {
+    if let Some(community) = crate::community::panel(s, k, "ruleset") {
+        return community.w(280.0);
+    }
     let mut column = col()
         .key("shop-rules-inspector")
         .w(280.0)
@@ -190,7 +193,7 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
                 .key(format!("shop-open-{key_id}")),
         );
     }
-    let status = shell::visible_status(s.surface, &s.status);
+    let status = s.page_status();
     if !status.is_empty() {
         column = column.child(
             text(status.to_string())
@@ -208,13 +211,25 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
 fn shelf(s: &Studio, k: &Kit) -> El {
     let books = s.books.iter().filter(|book| {
         let held = s.book_archived(&book.id);
-        held == s.archived_view && (s.archived_view || s.rules_mine || book.runs)
+        held == s.archived_view && (s.rules_mine || s.in_shop_ruleset(book))
     });
     let mut cards = Vec::new();
+    if !s.rules_mine && !s.archived_view {
+        let owned = s.books.iter().any(|book| book.id == "card-struggle");
+        let foot = if owned { "Written only" } else { "For sale" };
+        cards.push(
+            shell::cover(k, "Card struggle", foot, s.shop_pick.as_deref() == Some("ruleset:card-struggle"))
+                .on_press(|s: &mut Studio| s.pick_shop_ruleset("card-struggle"))
+                .key("book-card-struggle"),
+        );
+    }
     for book in books {
         let family = s.family_name(&book.family);
         let state = engine::runtime_label(book);
-        let foot = format!("{family} · {state}");
+        let foot = match crate::community::store_foot(s, "ruleset", &book.id).filter(|_| s.rules_mine) {
+            Some(status) => format!("{family} · {status}"),
+            None => format!("{family} · {state}"),
+        };
         let id = book.id.clone();
         let pick = format!("ruleset:{id}");
         let on = if s.rules_mine {
@@ -244,7 +259,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
             );
         // Archive / delete belong on Your Stuff, not Community Rule Sets.
         if s.rules_mine {
-            card = card.child(shell::file_actions(
+            let files = shell::file_actions(
                 k,
                 s,
                 &book.name,
@@ -254,7 +269,22 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 &pending,
                 move |s| s.archive_book(&restore_id),
                 move |s| s.delete_book(&delete_id),
-            ));
+            );
+            card = card.child(if book.built_in {
+                files
+            } else {
+                let submit_id = book.id.clone();
+                row()
+                    .gap(6.0)
+                    .child(shell::icon_action(
+                        k,
+                        &crate::icons::CREST,
+                        "Submit to the Shop",
+                        format!("submit-ruleset-{}", book.id),
+                        move |s: &mut Studio| s.open_submit_ruleset(&submit_id),
+                    ))
+                    .child(files)
+            });
         }
         cards.push(card);
     }
@@ -265,12 +295,13 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .gap(16.0);
     if !s.rules_mine {
-        page = page.child(shell::kicker(k, "Runnable"));
+        page = page.child(shell::kicker(k, "Catalog"));
     }
-    shell::scrolling(
-        page.child(shell::cover_rows(s, cards))
-            .child(status(s, k)),
-    )
+    page = page.child(shell::cover_rows(s, cards));
+    if !s.rules_mine && !s.archived_view {
+        page = page.child(crate::community::shelf(s, k, "ruleset"));
+    }
+    shell::scrolling(page.child(status(s, k)))
 }
 
 fn new_ruleset(s: &Studio, k: &Kit) -> El {
@@ -345,12 +376,7 @@ fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .padding(24.0)
             .child(shell::prose(k, "Open a ruleset."));
     };
-    let tab = s
-        .drafts
-        .get(SETTINGS_TAB)
-        .map(|edit| edit.text.as_str())
-        .and_then(|current| SETTINGS_TABS.iter().copied().find(|name| *name == current))
-        .unwrap_or(SETTINGS_TABS[0]);
+    let tab = settings_tab(s);
     let mut page = col()
         .w_full()
         .gap(12.0)
@@ -373,6 +399,7 @@ fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         "Dice" => page.child(dice_looks_panel(s, k, book)),
         "Mechanics" => page.child(mechanics_panel(s, k, book)),
         "Waiting" => page.child(profile_fields(s, k, book, true)),
+        "Characters" => page.child(characters_panel(k, book)),
         _ => page,
     };
     let page = col()
@@ -390,6 +417,27 @@ fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .child(settings_tab_rail(k, tab))
         .child(page.grow(1.0).min_w(0.0))
+}
+
+fn settings_tab(s: &Studio) -> &'static str {
+    s.drafts
+        .get(SETTINGS_TAB)
+        .map(|edit| edit.text.as_str())
+        .and_then(|current| SETTINGS_TABS.iter().copied().find(|name| *name == current))
+        .unwrap_or(SETTINGS_TABS[0])
+}
+
+fn characters_panel(k: &Kit, book: &crate::model::Book) -> El {
+    let shipped = book.character_library.get("shipped").and_then(|v| v.as_array()).map_or(0, Vec::len);
+    let own = book.characters.len();
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::prose(
+            k,
+            "The premade characters every run of this ruleset offers, drawn on its own character sheet. The library is open in the workspace.",
+        ))
+        .child(shell::prose(k, &format!("{shipped} ship with the ruleset · {own} of its own")))
 }
 
 fn settings_tab_rail(k: &Kit, current: &str) -> El {
@@ -455,6 +503,7 @@ fn settings_tab_mark(tab: &str) -> &'static rune::Icon {
         "Dice" => &icons::OUTCOMES,
         "Mechanics" => &icons::GEAR,
         "Waiting" => &icons::HOURGLASS,
+        "Characters" => &icons::RAIL_YOU,
         _ => &icons::GEAR,
     }
 }
@@ -546,8 +595,7 @@ fn player_tabs_panel(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut
                             };
                             s.set_rules_rail_icon(&icon_id, icon);
                         })
-                        .build(k, layer)
-                        .key(format!("rail-icon-{}", tab.id)),
+                        .build(k, layer),
                 )
                 .child(
                     Button::new("Remove tab")
@@ -1171,7 +1219,7 @@ fn format_ruling_value(raw: &str, kind: &str) -> String {
 }
 
 fn status(s: &Studio, k: &Kit) -> El {
-    let status = shell::visible_status(s.surface, &s.status);
+    let status = s.page_status();
     if status.is_empty() {
         return col().key("status-line");
     }

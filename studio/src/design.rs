@@ -66,7 +66,7 @@ pub fn sheet(s: &Studio, k: &Kit) -> El {
                 .on_press(|s: &mut Studio| s.request_close_editor())
                 .key("design-scrim"),
         )
-        .child(panel(s, k).w(520.0).h_full())
+        .child(panel(s, k).w(520.0).shrink().min_w(320.0).h_full())
 }
 
 fn panel(s: &Studio, k: &Kit) -> El {

@@ -16,11 +16,29 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "wav", "pcm", "ogg", "vorbis", "isomp4", "aac", "aiff", "mkv"] }
-cpal = "0.15"
+cpal = { version = "0.15", optional = true }
 flacenc = "0.4"
-rune = { git = "https://github.com/anomalyco/rune", rev = "f80b6982dee46f375e208f601c5f97de2000d3cb", features = ["native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "f80b6982dee46f375e208f601c5f97de2000d3cb" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f80b6982dee46f375e208f601c5f97de2000d3cb", default-features = false }
 qrcode = { version = "0.14", default-features = false }
+keyring = { version = "3", features = ["apple-native", "windows-native"], optional = true }
+ureq = { version = "2", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+web-time = "1"
+
+[features]
+default = ["native"]
+# What only a desktop build can do: the OS keychain, audio devices, blocking HTTP,
+# native file dialogs, and running the engine's Python next to the app.
+native = ["dep:cpal", "dep:keyring", "dep:ureq", "rune/native-file-dialog"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
 
 # Cargo does not inherit patches from a git dependency. Keep this list and rev
 # aligned with Rune's workspace Cargo.toml when the pin moves.

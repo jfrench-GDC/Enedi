@@ -9,7 +9,7 @@ pub struct Recording {
     error: Arc<Mutex<Option<String>>>,
     rate: u32,
     limit: usize,
-    started: std::time::Instant,
+    started: web_time::Instant,
 }
 
 impl Recording {
@@ -57,7 +57,7 @@ impl Recording {
             other => return Err(format!("Unsupported microphone format: {other}.")),
         }.map_err(|error| format!("Could not open the microphone: {error}"))?;
         stream.play().map_err(|error| format!("Could not start recording: {error}"))?;
-        Ok(Self { stream, samples, error, rate, limit, started: std::time::Instant::now() })
+        Ok(Self { stream, samples, error, rate, limit, started: web_time::Instant::now() })
     }
 
     pub fn finished(&self) -> bool {

@@ -7,8 +7,22 @@ mod account;
 mod assets;
 mod audio;
 mod board;
+mod cards;
+mod chargen;
+mod net;
+#[cfg(not(feature = "native"))]
+#[path = "web/ureq.rs"]
+mod ureq;
+#[cfg(not(feature = "native"))]
+#[path = "web/keyring.rs"]
+mod keyring;
+mod gm;
 mod catalog;
+mod community;
+mod demo;
 mod design;
+mod google;
+mod login;
 mod desk;
 mod exchange;
 mod hold;
@@ -17,7 +31,9 @@ mod inspect;
 mod icons;
 mod library;
 mod model;
+mod news;
 mod pages;
+mod platform;
 mod pack_import;
 mod invite_qr;
 mod pictures;
@@ -27,9 +43,21 @@ mod shell;
 mod stats;
 mod stats_jobs;
 mod table;
+#[cfg(feature = "native")]
 mod voice;
+#[cfg(not(feature = "native"))]
+#[path = "web/voice.rs"]
+mod voice;
+#[cfg(feature = "native")]
 mod recording;
+#[cfg(not(feature = "native"))]
+#[path = "web/recording.rs"]
+mod recording;
+mod review;
+mod store;
+mod users;
 mod wave;
+mod welcome;
 
 use model::Studio;
 use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Keybind, Tx};
@@ -64,13 +92,26 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Library => library::panes(s, &k),
         model::Surface::Board => board::panes(s, &k, &mut layer),
         model::Surface::Rules => rules::panes(s, &k, &mut layer),
-        model::Surface::News => pages::news(s, &k),
+        model::Surface::News => news::page(s, &k, &mut layer),
         model::Surface::Custom => pages::custom(s, &k),
         model::Surface::Assets => pages::assets(s, &k),
         model::Surface::PackImport => pack_import::page(s, &k),
         model::Surface::Account => account::page(s, &k),
-        model::Surface::Desk => desk::panes(s, &k),
+        model::Surface::Desk => desk::panes(s, &k, &mut layer),
+        model::Surface::Users => users::page(s, &k),
+        model::Surface::Review => review::page(s, &k),
     };
+    if let Some(gate) = login::screen(s, &k, cx.window_size()) {
+        layer.push(gate);
+    } else if let Some(sheet) = welcome::sheet(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
+    if let Some(sheet) = community::submit_sheet(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
+    if let Some(sheet) = community::report_sheet(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
     if let Some(pill) = shell::flash_pill(s, &k, cx.window_size().0) {
         layer.push(pill);
     }
@@ -87,7 +128,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             let width = size[2];
             let height = size[3];
             if tx.scale() < 1.25 && width < 1400.0 && height < 900.0 {
-                tx.resize_window_instant((2160.0, 1280.0));
+                tx.resize_window_instant((1600.0, 1000.0));
                 tx.center_window();
             }
         })
@@ -164,8 +205,40 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+fn hold_unsaved(s: &mut Studio) -> bool {
+    if !s.has_unsaved() || s.confirm_quit {
+        return false;
+    }
+    s.confirm_quit = true;
+    s.status = "You have unsaved changes. Save them, or close again to discard.".into();
+    true
+}
+
+fn on_close_request(s: &mut Studio, _tx: &mut Tx) -> rune::CloseResponse {
+    if hold_unsaved(s) { rune::CloseResponse::Defer } else { rune::CloseResponse::Close }
+}
+
+fn on_quit_request(s: &mut Studio, _tx: &mut Tx) -> rune::QuitResponse {
+    if hold_unsaved(s) { rune::QuitResponse::Defer } else { rune::QuitResponse::Quit }
+}
+
 fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     let flashed = s.promote_flash_status();
+    let started = s.take_started_table() | s.check_host();
+    let welcomed = s.take_welcome_check();
+    if s.welcome.as_ref().is_some_and(|w| matches!(w.local, welcome::Local::Checking(_))) {
+        tx.wake_after(std::time::Duration::from_millis(200));
+    }
+    if s.starting_table.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(150));
+    }
+    if s.confirm_quit && !s.has_unsaved() {
+        s.confirm_quit = false;
+    }
+    s.note_status_page();
+    if s.surface == model::Surface::Account && account::voice_checking() {
+        tx.wake_after(std::time::Duration::from_millis(250));
+    }
     let flash_alive = s.tick_flash();
     if flash_alive {
         tx.wake_after(std::time::Duration::from_millis(32));
@@ -195,7 +268,7 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
             .desk_at
             .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
         if (s.table_state.is_none() || due) && s.refresh_desk() {
-            s.desk_at = Some(std::time::Instant::now());
+            s.desk_at = Some(web_time::Instant::now());
         }
         s.ensure_theater_tumble();
         if s.tick_dice_sfx() {
@@ -204,9 +277,9 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         }
         let dice_spinning = s
             .dice_until
-            .is_some_and(|until| std::time::Instant::now() < until)
+            .is_some_and(|until| web_time::Instant::now() < until)
             || s.theater_dice_until
-                .is_some_and(|until| std::time::Instant::now() < until);
+                .is_some_and(|until| web_time::Instant::now() < until);
         if dice_spinning {
             tx.wake_after(std::time::Duration::from_millis(16));
             desk = true;
@@ -220,24 +293,56 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     if s.model_discovery.is_some() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
+    let news = s.take_platform();
+    if s.platform.busy() {
+        tx.wake_after(std::time::Duration::from_millis(100));
+    }
     let voice = s.take_transcription();
     let recording = s.poll_recording();
     if s.desk_transcription.is_some() || s.desk_recording.is_some() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
+    let (checking, check_pending) = crate::chargen::poll(s);
+    if check_pending {
+        tx.wake_after(std::time::Duration::from_millis(60));
+    }
     let stats = crate::stats::poll(s);
     playing
         || desk
+        || checking
         || models
+        || news
         || stats
         || voice
         || recording
         || flashed
+        || started
+        || welcomed
         || flash_alive
         || crate::wave::take_fresh()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn start_state() -> Studio {
+    Studio::sample()
+}
+
+/// In the browser, Studio is the table's own page: no sign-in, straight to the
+/// desk of the server that sent it (`/gm` opens the GM face).
+#[cfg(target_arch = "wasm32")]
+fn start_state() -> Studio {
+    let mut s = Studio::sample();
+    s.platform.gate = false;
+    s.welcome = None;
+    let desk = crate::table::page();
+    let gm = desk.is_gm_page();
+    s.desk = Some(desk);
+    s.show_desk(if gm { model::DeskFace::Gm } else { model::DeskFace::Player });
+    s
+}
+
 fn main() {
+    crate::hold::seed_content();
     let chrome = Chrome {
         full_size_content: true,
         traffic_lights: Some((16.0, 25.0)),
@@ -252,6 +357,31 @@ fn main() {
             ("rules", |s: &mut Studio| s.show_rules()),
             ("book", |s: &mut Studio| s.open_rules_book("ember-lite")),
             ("exchange", |s: &mut Studio| s.show_exchange()),
+            ("login", demo::login),
+            ("users", demo::users),
+            ("review", demo::review),
+            ("community", demo::community),
+            ("submit", demo::submit),
+            ("cards", demo::cards),
+            ("cards-item", demo::cards_item),
+            ("cards-edit", demo::cards_edit),
+            ("cards-art", demo::cards_art),
+            ("fight", demo::fight),
+            ("chargen", demo::chargen),
+            ("chargen-build", demo::chargen_build),
+            ("characters", demo::characters),
+            ("characters-build", demo::characters_build),
+            ("fight-journal", demo::fight_journal),
+            ("gm", demo::gm),
+            ("gm-foe", demo::gm_foe),
+            ("gm-place", demo::gm_place),
+            ("gm-table", demo::gm_table),
+            ("gm-battle", demo::gm_battle),
+            ("gm-notes", demo::gm_notes),
+            ("gm-tables", demo::gm_tables),
+            ("gm-sound", demo::gm_sound),
+            ("gm-show", demo::gm_show),
+            ("gm-player", demo::gm_player),
         ],
         // Enedi brand faces (site) + Unifraktur for diegetic omen flourishes.
         fonts: &[
@@ -267,9 +397,11 @@ fn main() {
             crate::pictures::set_waker(wake);
         }),
         poll: Some(poll),
-        ..AppSpec::new("Enedi", (2160.0, 1280.0), Studio::sample, view)
+        ..AppSpec::new("Enedi", (1440.0, 900.0), start_state, view)
     })
     .chrome(chrome)
+    .on_close_request(on_close_request)
+    .on_quit_request(on_quit_request)
     .run();
 }
 
@@ -304,6 +436,404 @@ mod tests {
         }
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
         panic!("{key} stayed off screen at {x},{y}");
+    }
+
+    fn settle(rt: &mut Runtime<Studio>) {
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn sample_feed() -> platform::Feed {
+        use platform::*;
+        Feed {
+            posts: vec![
+                NewsPost {
+                    id: "p1".into(),
+                    kind: "update".into(),
+                    title: "Dicebound 1.1".into(),
+                    summary: "Faster dice.".into(),
+                    body: "Every die now rolls in the tray.".into(),
+                    link_url: "https://enedi.app/notes".into(),
+                    pinned: true,
+                    published: true,
+                    published_at: Some("2026-12-09T10:00:00+00:00".into()),
+                    ..NewsPost::default()
+                },
+                NewsPost { id: "p2".into(), kind: "news".into(), title: "Unannounced".into(), ..NewsPost::default() },
+            ],
+            releases: vec![ShopRelease {
+                id: "r1".into(),
+                item_kind: "scenario".into(),
+                item_id: "ember-hollow".into(),
+                title: "Ember Hollow".into(),
+                price_label: "Free".into(),
+                published: true,
+                released_at: "2026-12-08T10:00:00+00:00".into(),
+                ..ShopRelease::default()
+            }],
+            featured: vec![Featured {
+                id: "f1".into(),
+                scenario_id: "ember-hollow".into(),
+                title: "Ember Hollow".into(),
+                ruleset: "ember-lite".into(),
+                published: true,
+                ..Featured::default()
+            }],
+            accounts: vec![
+                SocialAccount {
+                    platform: "bluesky".into(),
+                    handle: "enedi.bsky.social".into(),
+                    profile_url: "https://bsky.app/profile/enedi.bsky.social".into(),
+                    enabled: true,
+                    ..SocialAccount::default()
+                },
+                SocialAccount {
+                    platform: "x".into(),
+                    last_error: "Add X_BEARER_TOKEN to the socialsync function.".into(),
+                    ..SocialAccount::default()
+                },
+            ],
+            social: vec![
+                SocialPost {
+                    id: "s1".into(),
+                    platform: "bluesky".into(),
+                    text: "Session zero tonight".into(),
+                    url: "https://bsky.app/profile/enedi.bsky.social/post/1".into(),
+                    posted_at: "2026-12-09T20:00:00+00:00".into(),
+                    published: true,
+                    ..SocialPost::default()
+                },
+                SocialPost { id: "s2".into(), platform: "youtube".into(), text: "Hidden clip".into(), ..SocialPost::default() },
+            ],
+            fetched_at: platform::now(),
+        }
+    }
+
+    fn admin_session() -> platform::Session {
+        platform::Session {
+            cookie: "__Secure-neon-auth.session_token=t".into(),
+            user_id: "user-1".into(),
+            email: "justin@example.com".into(),
+            name: "Justin".into(),
+            role: "admin".into(),
+        }
+    }
+
+    #[test]
+    fn news_shows_what_is_published_and_opens_it() {
+        let mut rt = studio();
+        click(&mut rt, "nav-news");
+        assert_eq!(rt.state.surface, model::Surface::News);
+        assert_eq!(rt.state.toolbar_title(), "News");
+        assert!(rt.find("news-loading").is_some(), "the first visit fetches");
+        rt.state.take_feed_for_test(sample_feed(), false, None);
+        rt.invalidate();
+        rt.frame(0.0);
+        for key in ["news-post-p1", "news-featured-f1", "news-release-r1", "news-social-s1", "news-follow-bluesky"] {
+            assert!(rt.find(key).is_some(), "{key} shows");
+        }
+        for key in ["news-post-p2", "news-social-s2", "news-edit", "news-channels", "news-new-post"] {
+            assert!(rt.find(key).is_none(), "{key} is for admins");
+        }
+        assert!(rt.find("news-post-body-p1").is_none());
+        click(&mut rt, "news-post-more-p1");
+        assert!(rt.find("news-post-body-p1").is_some());
+        click(&mut rt, "news-post-link-p1");
+        assert_eq!(rt.state.platform.opened.as_deref(), Some("https://enedi.app/notes"));
+        click(&mut rt, "news-featured-f1");
+        assert_eq!(rt.state.surface, model::Surface::Play);
+        assert_eq!(rt.state.table.scenario.as_deref(), Some("ember-hollow"));
+        click(&mut rt, "nav-news");
+        click(&mut rt, "news-release-open-r1");
+        assert_eq!(rt.state.surface, model::Surface::Library);
+        assert_eq!(rt.state.scenario.as_deref(), Some("ember-hollow"));
+    }
+
+    #[test]
+    fn platform_admins_edit_news_in_place() {
+        let mut rt = studio();
+        click(&mut rt, "nav-news");
+        rt.state.take_feed_for_test(sample_feed(), true, Some(admin_session()));
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "news-edit");
+        settle(&mut rt);
+        assert!(rt.state.platform.editing);
+        for key in ["news-post-p2", "news-social-s2", "news-channels", "news-channel-x", "news-sync"] {
+            assert!(rt.find(key).is_some(), "{key} shows while editing");
+        }
+
+        click(&mut rt, "news-new-post");
+        assert!(rt.find("news-editor").is_some());
+        settle(&mut rt);
+        click(&mut rt, "news-save");
+        assert_eq!(rt.state.platform.draft.error, "Give it a title.");
+        assert!(rt.find("news-draft-error").is_some());
+        click(&mut rt, "news-cancel");
+        settle(&mut rt);
+        assert!(rt.find("news-editor").is_none());
+
+        click(&mut rt, "news-post-edit-p1");
+        settle(&mut rt);
+        assert_eq!(rt.state.platform.draft.title.text, "Dicebound 1.1");
+        assert!(rt.state.platform.draft.pinned && rt.state.platform.draft.published);
+        assert!(rt.find("news-post-p1").is_none(), "the editor stands in for the card");
+        click(&mut rt, "news-delete");
+        settle(&mut rt);
+        assert!(rt.state.platform.draft.confirm_delete);
+        click(&mut rt, "news-cancel");
+        settle(&mut rt);
+
+        click(&mut rt, "news-new-release");
+        settle(&mut rt);
+        click(&mut rt, "news-draft-item-trigger");
+        assert!(rt.find("news-draft-item-content").is_some(), "releases pick a Shop item from a menu");
+        click(&mut rt, "news-draft-item-trigger");
+        assert!(news::release_items(&rt.state).iter().any(|(kind, id, _)| kind == "ruleset" && id == "dicebound"));
+        rt.state.news_pick_item("scenario", "ember-hollow", "Ember Hollow");
+        assert_eq!(rt.state.platform.draft.title.text, "Ember Hollow");
+        assert_eq!(rt.state.platform.draft.row().unwrap()["item_id"], "ember-hollow");
+        click(&mut rt, "news-cancel");
+        settle(&mut rt);
+
+        click(&mut rt, "news-new-featured");
+        settle(&mut rt);
+        click(&mut rt, "news-draft-scenario-trigger");
+        assert!(rt.find("news-draft-scenario-content").is_some(), "the scenario menu opens beside its field");
+        click(&mut rt, "news-draft-scenario-trigger");
+        assert!(rt.find("news-draft-scenario-content").is_none());
+        rt.state.news_pick_scenario("ember-hollow");
+        assert_eq!(rt.state.platform.draft.ruleset, "ember-lite");
+        assert_eq!(rt.state.platform.draft.rank, 1);
+        click(&mut rt, "news-cancel");
+        settle(&mut rt);
+
+        click(&mut rt, "news-channel-edit-bluesky");
+        settle(&mut rt);
+        assert!(rt.find("news-editor").is_some());
+        assert_eq!(rt.state.platform.draft.handle.text, "enedi.bsky.social");
+        click(&mut rt, "news-cancel");
+        settle(&mut rt);
+
+        click(&mut rt, "news-edit");
+        settle(&mut rt);
+        assert!(!rt.state.platform.editing);
+        assert!(rt.find("news-post-p2").is_none());
+    }
+
+    #[test]
+    fn the_account_page_signs_in_to_enedi() {
+        let mut rt = studio();
+        rt.state.show_account();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("enedi-sign-in").is_some());
+        assert!(rt.find("enedi-sign-out").is_none());
+        click(&mut rt, "enedi-sign-in");
+        assert_eq!(rt.state.platform.account_note, "Enter your email.");
+        rt.state.platform.email = rune::TextEdit::new("justin@example.com");
+        rt.state.platform.password = rune::TextEdit::new("short");
+        click(&mut rt, "enedi-sign-in");
+        assert_eq!(rt.state.platform.account_note, "Passwords are at least 8 characters.");
+        rt.state.account.name = "Mira".into();
+        rt.state.set_auth_step(platform::AuthStep::Create);
+        assert_eq!(rt.state.platform.name.text, "Mira", "the table name seeds the account name");
+        rt.state.platform.name = rune::TextEdit::new("");
+        rt.state.platform.password = rune::TextEdit::new("long enough");
+        click(&mut rt, "enedi-sign-in");
+        assert_eq!(rt.state.platform.account_note, "Enter the name to show on your account.");
+
+        rt.state.platform.session = Some(admin_session());
+        rt.state.platform.admin = true;
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("enedi-sign-out").is_some());
+        assert!(rt.find("enedi-account-id").is_some());
+        click(&mut rt, "enedi-sign-out");
+        assert!(rt.state.platform.session.is_none());
+        assert!(!rt.state.platform.admin);
+    }
+
+    #[test]
+    fn studio_opens_on_the_sign_in_screen_and_lands_on_news() {
+        let mut rt = studio();
+        rt.state.platform.gate = true;
+        rt.state.show_play();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("login-screen").is_some(), "nothing is usable until someone signs in");
+        assert!(rt.find("login-google").is_some());
+        click(&mut rt, "enedi-sign-in");
+        assert_eq!(rt.state.platform.account_note, "Enter your email.");
+
+        click(&mut rt, "login-create");
+        assert_eq!(rt.state.platform.step, platform::AuthStep::Create);
+        click(&mut rt, "login-signin");
+        click(&mut rt, "login-code");
+        assert_eq!(rt.state.platform.step, platform::AuthStep::Code);
+        click(&mut rt, "login-back");
+        click(&mut rt, "login-forgot");
+        assert_eq!(rt.state.platform.step, platform::AuthStep::Forgot);
+        click(&mut rt, "login-back");
+
+        rt.state.platform.email = rune::TextEdit::new("new@example.com");
+        rt.state.take_auth_for_test(None, true);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert_eq!(rt.state.platform.step, platform::AuthStep::Verify, "unverified accounts confirm by code");
+        assert!(rt.find("login-code").is_none() && rt.find("login-resend").is_some());
+        rt.state.platform.code = rune::TextEdit::new("12");
+        click(&mut rt, "enedi-sign-in");
+        assert!(rt.state.platform.account_note.contains("6-digit"), "{}", rt.state.platform.account_note);
+
+        let mut player = admin_session();
+        player.role = "user".into();
+        rt.state.take_auth_for_test(Some(player), false);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("login-screen").is_none());
+        assert_eq!(rt.state.surface, model::Surface::News);
+        assert!(!rt.state.platform.admin);
+        assert!(rt.find("nav-users").is_none(), "the admin section is for admins only");
+
+        rt.state.platform_sign_out();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("login-screen").is_some(), "signing out returns to the sign-in screen");
+    }
+
+    fn submission(id: &str, status: &str, risk: &str) -> store::Submission {
+        store::Submission {
+            id: id.into(),
+            owner_id: "seller-1".into(),
+            owner_name: "Mira".into(),
+            kind: "scenario".into(),
+            item_id: "fog-chapel".into(),
+            title: format!("Fog Chapel {id}"),
+            summary: "A chapel in the fog.".into(),
+            credits: model::Credits { designer: "Mira".into(), ..model::Credits::default() },
+            declarations: serde_json::json!({ "owns_rights": true, "ai_use": "assisted", "ai_details": "Cover sketch", "sources": "" }),
+            version: 1,
+            status: status.into(),
+            risk: risk.into(),
+            package_bytes: 2048,
+            files: serde_json::json!([{ "path": "fog-chapel.yaml", "bytes": 2048 }]),
+            submitted_at: Some("2026-12-10T10:00:00+00:00".into()),
+            created_at: "2026-12-10T10:00:00+00:00".into(),
+            ..store::Submission::default()
+        }
+    }
+
+    #[test]
+    fn admins_see_users_and_review_the_store() {
+        let mut rt = studio();
+        rt.state.take_auth_for_test(Some(admin_session()), false);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.state.platform.admin, "the admin role comes from the account");
+        click(&mut rt, "nav-users");
+        assert_eq!(rt.state.surface, model::Surface::Users);
+        assert_eq!(rt.state.toolbar_title(), "Users");
+
+        rt.state.seed_store(
+            Vec::new(),
+            Vec::new(),
+            vec![submission("a", "pending", "high"), submission("b", "pending", "low"), submission("c", "approved", "low")],
+            vec![store::Report {
+                id: "r1".into(),
+                submission_id: "c".into(),
+                reason: "copyright".into(),
+                details: "Lifted from a published module.".into(),
+                status: "open".into(),
+                created_at: "2026-12-10T11:00:00+00:00".into(),
+                ..store::Report::default()
+            }],
+        );
+        click(&mut rt, "nav-review");
+        assert_eq!(rt.state.surface, model::Surface::Review);
+        assert_eq!(rt.state.toolbar_title(), "Store review");
+        let high = rt.find("review-a").expect("high-risk submission listed");
+        let low = rt.find("review-b").expect("low-risk submission listed");
+        assert!(high.1 < low.1, "riskiest first");
+        assert!(rt.find("review-c").is_none(), "approved work sits under its own tab");
+
+        click(&mut rt, "review-a");
+        settle(&mut rt);
+        assert!(rt.find("review-detail").is_some());
+        assert!(rt.find("review-approve").is_some() && rt.find("review-reject").is_some());
+        click(&mut rt, "review-reject");
+        assert!(rt.state.platform.store.review_message.contains("note"), "rejecting needs a note for the seller");
+        rt.state.platform.store.review_note = rune::TextEdit::new("This copies a published module.");
+        click(&mut rt, "review-reject");
+        settle(&mut rt);
+        assert_eq!(rt.state.platform.store.confirm.as_deref(), Some("reject"), "rejecting asks first");
+        click(&mut rt, "review-cancel");
+        settle(&mut rt);
+        assert!(rt.state.platform.store.confirm.is_none());
+
+        click(&mut rt, "review-tab-reports");
+        settle(&mut rt);
+        assert!(rt.find("report-r1").is_some());
+        click(&mut rt, "report-open-r1");
+        settle(&mut rt);
+        assert_eq!(rt.state.platform.store.review_pick.as_deref(), Some("c"));
+        assert_eq!(rt.state.platform.store.review_tab, store::ReviewTab::Approved);
+        assert!(rt.find("review-remove").is_some(), "approved work can be taken down");
+        assert!(rt.find("report-resolve-r1").is_some());
+    }
+
+    #[test]
+    fn community_work_shows_in_the_shop_and_can_be_reported() {
+        let mut rt = studio();
+        let mut player = admin_session();
+        player.role = String::new();
+        rt.state.take_auth_for_test(Some(player), false);
+        rt.state.seed_store(
+            vec![store::Listing {
+                id: "l1".into(),
+                kind: "scenario".into(),
+                item_id: "fog-chapel".into(),
+                title: "Fog Chapel".into(),
+                summary: "A chapel in the fog.".into(),
+                credits: model::Credits { designer: "Mira".into(), ..model::Credits::default() },
+                version: 2,
+                owner_name: "Mira".into(),
+                package_bytes: 4096,
+                listing_key: "k1".into(),
+                ..store::Listing::default()
+            }],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        rt.state.show_library();
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "community-card-l1");
+        assert!(rt.find("community-inspector").is_some());
+        assert!(rt.find("shop-credit-value-0-Designer").is_some(), "credits keep role and name apart");
+        assert!(rt.find("community-seller").is_some());
+        assert!(rt.find("community-add").is_some());
+        click(&mut rt, "community-report");
+        assert!(rt.find("report-sheet").is_some());
+        click(&mut rt, "report-send");
+        assert_eq!(rt.state.platform.store.report.as_ref().unwrap().error, "Choose what's wrong.");
+        click(&mut rt, "report-reason-5");
+        click(&mut rt, "report-send");
+        assert_eq!(rt.state.platform.store.report.as_ref().unwrap().error, "Tell us what's wrong.");
+        click(&mut rt, "report-close");
+        assert!(rt.find("report-sheet").is_none());
+
+        rt.state.platform.store.installed.push(store::Installed {
+            listing_key: "k1".into(),
+            version: 1,
+            kind: "scenario".into(),
+            ..store::Installed::default()
+        });
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("community-update").is_some(), "a newer approved version offers an update");
     }
 
     #[test]
@@ -353,12 +883,96 @@ mod tests {
     }
 
     #[test]
+    fn first_run_falls_back_to_offline_and_opens_dicebound() {
+        let mut rt = studio();
+        let (send, result) = std::sync::mpsc::channel();
+        rt.state.welcome = Some(welcome::Welcome { local: welcome::Local::Checking(result), chosen: false });
+        send.send(Err("Could not connect to Ollama.".into())).unwrap();
+        assert!(rt.state.take_welcome_check());
+        assert_eq!(rt.state.account.home, account::ModelHome::Offline);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("welcome").is_some());
+        click(&mut rt, "welcome-start");
+        assert!(rt.state.welcome.is_none());
+        assert_eq!(rt.state.surface, model::Surface::Play);
+        let picked = rt.state.table.scenario.clone().unwrap();
+        let scene = rt.state.scenarios.iter().find(|scene| scene.id == picked).unwrap();
+        assert_eq!(scene.ruleset, "dicebound");
+    }
+
+    #[test]
+    fn first_run_keeps_local_when_the_narrator_is_installed() {
+        let mut s = Studio::sample();
+        let narrator = s.narrator.text.trim().to_string();
+        s.decider = rune::TextEdit::new("not-installed:1b");
+        let (send, result) = std::sync::mpsc::channel();
+        s.welcome = Some(welcome::Welcome { local: welcome::Local::Checking(result), chosen: false });
+        send.send(Ok(vec![narrator])).unwrap();
+        assert!(s.take_welcome_check());
+        assert_eq!(s.account.home, account::ModelHome::Local);
+        assert_eq!(s.account.launch().provider, "ollama");
+    }
+
+    #[test]
+    fn a_status_stays_on_the_page_that_raised_it() {
+        let mut s = Studio::sample();
+        s.surface = model::Surface::Board;
+        s.status = "Could not check the board.".into();
+        assert_eq!(s.page_status(), "Could not check the board.");
+        s.note_status_page();
+        s.enter_surface(model::Surface::PackImport);
+        assert_eq!(s.page_status(), "");
+        s.enter_surface(model::Surface::Board);
+        assert_eq!(s.page_status(), "Could not check the board.");
+        s.enter_surface(model::Surface::Account);
+        s.status = "Saved.".into();
+        assert_eq!(s.page_status(), "Saved.");
+    }
+
+    #[test]
+    fn switching_scenarios_with_unsaved_edits_asks_first() {
+        let mut s = Studio::sample();
+        let ids: Vec<String> = s.scenarios.iter().take(2).map(|scene| scene.id.clone()).collect();
+        s.open_scenario_board(&ids[0]);
+        s.dirty = true;
+        s.open_scenario_board(&ids[1]);
+        assert_eq!(s.scenario.as_deref(), Some(ids[0].as_str()));
+        assert!(s.status.contains("unsaved changes"));
+        assert!(hold_unsaved(&mut s));
+        assert!(!hold_unsaved(&mut s));
+        s.open_scenario_board(&ids[1]);
+        assert_eq!(s.scenario.as_deref(), Some(ids[1].as_str()));
+        assert!(!s.dirty);
+    }
+
+    #[test]
+    fn a_catalog_board_offers_a_copy_instead_of_save() {
+        let mut rt = studio();
+        rt.state.hold.scenarios.clear();
+        for scene in &mut rt.state.scenarios {
+            if scene.id == "ember-hollow" {
+                scene.built_in = true;
+            }
+        }
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-custom");
+        assert!(rt.find("delete-scenario-ember-hollow").is_none());
+        assert!(rt.find("custom-copy-ember-hollow").is_some());
+        click(&mut rt, "custom-ember-hollow");
+        assert!(rt.find("ownership-copy-toolbar").is_some());
+        assert!(rt.find("save").is_none());
+        assert!(rt.find("ownership-lock-ember-hollow").is_some());
+    }
+
+    #[test]
     fn check_names_the_starting_place_and_save_does_not_write() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
         click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         click(&mut rt, "custom-ember-hollow");
+        rt.frame(0.5);
         click(&mut rt, "check");
         assert!(
             rt.state.status.contains("Starting place is The Square"),
@@ -381,7 +995,7 @@ mod tests {
         rt.state.archived_view = false;
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("scenario-ember-hollow").is_some());
+        assert!(rt.find("play-card-ember-hollow").is_some());
         let file = rt
             .state
             .scenarios
@@ -393,7 +1007,7 @@ mod tests {
         rt.state.hold.scenarios.insert(file);
         rt.invalidate();
         rt.frame(0.2);
-        assert!(rt.find("scenario-ember-hollow").is_none());
+        assert!(rt.find("play-card-ember-hollow").is_none());
         click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         rt.state.archived_view = true;
@@ -428,7 +1042,8 @@ mod tests {
     #[test]
     fn the_shelf_opens_the_ember_lite_book() {
         let mut rt = studio();
-        click(&mut rt, "nav-rules");
+        click(&mut rt, "Your Stuff/section-header");
+        click(&mut rt, "nav-my-rules");
         assert_eq!(rt.state.surface, model::Surface::Rules);
         click(&mut rt, "book-ember-lite");
         assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
@@ -441,11 +1056,13 @@ mod tests {
     #[test]
     fn home_sets_a_solo_table_with_the_ai_gm() {
         let mut rt = studio();
-        assert_eq!(rt.state.surface, model::Surface::Library);
-        click(&mut rt, "play-solo");
         assert_eq!(rt.state.surface, model::Surface::Play);
         assert_eq!(rt.state.table.company, Some(model::Company::Solo));
         assert_eq!(rt.state.table.guide, model::Guide::Ai);
+        rt.state.hold.scenarios.clear();
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "play-card-ember-hollow");
         // Solo refuses a Human GM — the control is visible, the pick is ignored.
         click(&mut rt, "table-guide/segment1");
         assert_eq!(rt.state.table.guide, model::Guide::Ai);
@@ -456,20 +1073,76 @@ mod tests {
     }
 
     #[test]
-    fn the_library_desk_runs_the_scenario_on_screen() {
+    fn the_shop_sends_a_scenario_to_play_to_start() {
         let mut rt = studio();
+        if let Some(scene) = rt.state.scenarios.iter_mut().find(|scene| scene.id == "minster-requiem") {
+            scene.built_in = true;
+        }
+        rt.state.show_library();
+        rt.invalidate();
+        rt.frame(0.0);
         click(&mut rt, "scenario-minster-requiem");
-        click(&mut rt, "play-solo");
-        assert_eq!(
-            rt.state.table.scenario.as_deref(),
-            Some("minster-requiem")
-        );
-        assert!(
-            rt.state.status.contains("Bell"),
-            "{}",
-            rt.state.status
-        );
+        assert!(rt.find("play-solo").is_none(), "the shop does not start tables");
+        click(&mut rt, "shop-open-play");
+        assert_eq!(rt.state.surface, model::Surface::Play);
+        assert_eq!(rt.state.table.scenario.as_deref(), Some("minster-requiem"));
+        click(&mut rt, "set-table");
+        assert!(rt.state.status.contains("Bell"), "{}", rt.state.status);
         assert!(rt.state.status.contains("Solo"), "{}", rt.state.status);
+    }
+
+    #[test]
+    fn the_shop_holds_store_work_and_play_holds_what_you_can_start() {
+        let mut rt = studio();
+        if let Some(scene) = rt.state.scenarios.iter_mut().find(|scene| scene.id == "ember-hollow") {
+            scene.built_in = true;
+        }
+        let custom = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| !scene.built_in && !scene.file.is_empty())
+            .map(|scene| scene.id.clone())
+            .expect("a custom scenario");
+        let catalog = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.built_in && !scene.file.is_empty())
+            .map(|scene| scene.id.clone())
+            .expect("a catalog scenario");
+        rt.state.show_exchange();
+        rt.state.show_shop(model::ShopSection::Rules);
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "shop-section/segment0");
+        assert!(rt.find(&format!("shop-scenario-{catalog}")).is_some());
+        assert!(rt.find(&format!("shop-scenario-{custom}")).is_none(), "your own work reaches the Shop only through review");
+
+        click(&mut rt, "shelf-vestry-lamp");
+        click(&mut rt, "shop-buy-vestry-lamp");
+        assert!(
+            rt.find("shelf-vestry-lamp").is_some(),
+            "a purchase stays on the shelf"
+        );
+        assert!(rt.find("shop-owned-vestry-lamp").is_some());
+        assert!(rt.find("play-join").is_none(), "joining a table is not a shop item");
+
+        click(&mut rt, &format!("shop-scenario-{catalog}"));
+        click(&mut rt, &format!("shop-play-{catalog}"));
+        assert_eq!(rt.state.surface, model::Surface::Play);
+        assert_eq!(rt.state.table.scenario.as_deref(), Some(catalog.as_str()));
+        assert!(rt.find(&format!("play-card-{custom}")).is_some());
+        assert!(rt.find("play-card-vestry-lamp").is_none(), "previews cannot be started");
+        let join = rt.find("play-join").expect("join sits on Play");
+        assert!(join.1 > 760.0 * 0.8, "join is pinned to the bottom of the shelf: {join:?}");
+        let setup = rt.find("play-setup").expect("setup panel");
+        assert!(join.0 < setup.0, "join belongs to the shelf, not the scenario panel");
+
+        rt.state.show_library();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.surface, model::Surface::Library);
+        assert!(rt.find("play-join").is_none(), "Shop scenarios have no join");
     }
 
     #[test]
@@ -478,15 +1151,16 @@ mod tests {
         rt.state.hold.scenarios.clear();
         click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
-        click(&mut rt, "list-ember-hollow");
-        assert!(rt.state.is_listed("scenario:ember-hollow"));
-        assert!(rt.state.status.contains("listed"), "{}", rt.state.status);
+        click(&mut rt, "submit-scenario-ember-hollow");
+        assert!(rt.find("submit-sheet").is_some(), "selling opens the review submission sheet");
+        let draft = rt.state.platform.store.submit.as_ref().unwrap();
+        assert!(!draft.credits().is_empty(), "credits carry over from the scenario: {:?}", draft.credits());
+        click(&mut rt, "submit-close");
+        assert!(rt.find("submit-sheet").is_none());
         click(&mut rt, "open-exchange");
         assert_eq!(rt.state.surface, model::Surface::Exchange);
-        // Listing is held on `listed`; opening Exchange clears the status line.
-        assert!(rt.state.is_listed("scenario:ember-hollow"));
         click(&mut rt, "shelf-vestry-lamp");
-        click(&mut rt, "add-vestry-lamp");
+        click(&mut rt, "shop-buy-vestry-lamp");
         assert!(
             rt.state
                 .scenarios
@@ -496,7 +1170,7 @@ mod tests {
         assert!(rt.state.status.contains("Added"), "{}", rt.state.status);
         click(&mut rt, "shop-section/segment1");
         click(&mut rt, "shelf-card-struggle");
-        click(&mut rt, "add-card-struggle");
+        click(&mut rt, "shop-buy-card-struggle");
         assert!(
             rt.state
                 .books
@@ -520,7 +1194,7 @@ mod tests {
         );
         let first = crate::assets::on_machine(&rt.state.scenarios)
             .into_iter()
-            .find(|file| file.portrait)
+            .find(|file| file.art || file.portrait)
             .expect("a library image");
         let open_file = rt
             .state
@@ -530,9 +1204,7 @@ mod tests {
         // Foreign/library picks are copied beside the open scenario.
         let expected = format!("{open_file}|{}", first.name);
         let adopted = crate::audio::beside_kind(&open_file, "art").map(|dir| dir.join(&first.name));
-        if let Some(path) = adopted.as_ref() {
-            let _ = std::fs::remove_file(path);
-        }
+        let already_shelved = adopted.as_ref().is_some_and(|path| path.is_file());
         click(&mut rt, "pick-art-trigger");
         assert_eq!(rt.state.audio_menu, "pick-art");
         click(&mut rt, "option1");
@@ -560,13 +1232,53 @@ mod tests {
             "{}",
             rt.state.status
         );
-        if let Some(path) = adopted.as_ref() {
+        if let Some(path) = adopted.as_ref().filter(|_| !already_shelved) {
             let _ = std::fs::remove_file(path);
             if let Some(dir) = path.parent() {
                 let _ = std::fs::remove_dir(dir);
             }
         }
         assert_eq!(scenario_disk(), before);
+    }
+
+    #[test]
+    fn a_new_run_asks_who_you_are() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        let state: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/demo/chargen-coc7.json")).unwrap();
+        rt.state.table_state = Some(state);
+        chargen::sync(&mut rt.state);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.chargen.pick, "eleanor-vance");
+        for key in ["chargen-card-eleanor-vance", "chargen-card-tom-brennan", "chargen-card-written", "chargen-play"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        click(&mut rt, "chargen-card-tom-brennan");
+        assert_eq!(rt.state.chargen.pick, "tom-brennan");
+
+        click(&mut rt, "chargen-customise");
+        settle(&mut rt);
+        assert!(rt.state.chargen.building);
+        assert_eq!(rt.state.chargen.draft["name"], "Thomas Brennan");
+        assert!(rt.state.chargen.draft.get("id").is_none());
+        for key in ["chargen-field-name", "chargen-field-occupation", "chargen-roll-characteristics", "chargen-build-play"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        let rev = rt.state.chargen.rev;
+        click(&mut rt, "chargen-pick-occupation_skills-Spot Hidden");
+        assert!(rt.state.chargen.rev > rev);
+
+        click(&mut rt, "chargen-reset");
+        assert_eq!(rt.state.chargen.draft, serde_json::json!({}));
+        click(&mut rt, "chargen-tab-cast");
+        assert!(!rt.state.chargen.building);
+
+        rt.state.table_state.as_mut().unwrap()["character_choice"] = serde_json::Value::Null;
+        chargen::sync(&mut rt.state);
+        assert!(rt.state.chargen.key.is_empty());
     }
 
     #[test]
@@ -606,10 +1318,128 @@ mod tests {
         assert!(rt.find("block-pack").is_some());
         click(&mut rt, "rail-journal");
         assert!(rt.find("journal-tab-scenario").is_some());
+        assert!(rt.find("desk-gm").is_none());
+        rt.state.set_company(model::Company::Group);
+        rt.state.surface = model::Surface::Desk;
+        rt.invalidate();
+        rt.frame(0.0);
         click(&mut rt, "desk-gm");
         assert_eq!(rt.state.desk_face, model::DeskFace::Gm);
         assert_eq!(rt.state.surface, model::Surface::Desk);
+        click(&mut rt, "gm-stage-table");
         assert!(rt.find("rail-scene").is_some() || rt.find("rail-table").is_some());
+    }
+
+    #[test]
+    fn a_running_scenario_folds_the_app_navigation_and_leaving_restores_it() {
+        let mut rt = studio();
+        rt.state.sidebar.set_open(true);
+        rt.state.enter_surface(model::Surface::Desk);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(!rt.state.sidebar.is_open(), "the table gets the window");
+        rt.state.show_library();
+        assert!(rt.state.sidebar.is_open(), "the navigation comes back after the scenario");
+        rt.state.sidebar.set_open(false);
+        rt.state.enter_surface(model::Surface::Desk);
+        rt.state.show_library();
+        assert!(!rt.state.sidebar.is_open(), "a navigation the user closed stays closed");
+    }
+
+    #[test]
+    fn the_gm_workspace_links_the_whole_world() {
+        let mut rt = studio();
+        demo::gm(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(!rt.state.sidebar.is_open(), "the GM workspace takes the whole window");
+        let world = demo::gm_fixture()["world"].clone();
+        for section in ["party", "locations", "npcs", "enemies", "encounters", "items", "facts", "objectives", "clocks"] {
+            assert!(rt.find(&format!("gm-section-{section}")).is_some(), "missing {section}");
+        }
+        let here = world["here"].as_str().unwrap().to_string();
+        click(&mut rt, &format!("gm-row-locations-{here}"));
+        assert_eq!(rt.state.gm.pick, Some(("locations".into(), here.clone())));
+        assert!(rt.find(&format!("gm-inspect-locations-{here}")).is_some());
+        let foe = world["enemies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["location"] == here)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        click(&mut rt, &format!("gm-link-enemies-{foe}"));
+        assert!(rt.find(&format!("gm-inspect-enemies-{foe}")).is_some(), "the place links to its foes");
+        for stage in ["table", "combat", "map", "battle", "notes", "tables", "sound", "show", "story"] {
+            click(&mut rt, &format!("gm-stage-{stage}"));
+            assert_eq!(rt.state.gm.stage, stage);
+        }
+    }
+
+    #[test]
+    fn the_gm_stages_render_engine_data() {
+        let mut rt = studio();
+        demo::gm_battle(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        let world = demo::gm_fixture()["world"].clone();
+        let here = world["here"].as_str().unwrap();
+        let board = &world["battles"][here];
+        for token in board["tokens"].as_array().unwrap() {
+            let (x, y) = (token["x"].as_i64().unwrap(), token["y"].as_i64().unwrap());
+            assert!(rt.find(&format!("gm-cell-{x}-{y}")).is_some(), "{} sits on the grid", token["name"]);
+        }
+        demo::gm_notes(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("gm-link-locations-the-dock").is_some(), "[[The Slipway]] links the place");
+        assert!(rt.find("gm-link-enemies-enemy-Red Townsman").is_some(), "[[Red Townsman]] links the foe");
+        demo::gm_show(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("gm-preview").is_some(), "the GM sees what the players see");
+    }
+
+    #[test]
+    fn players_see_what_the_gm_shows() {
+        let mut rt = studio();
+        demo::gm_player(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert_eq!(rt.state.desk_face, model::DeskFace::Player);
+        assert!(rt.find("player-screen").is_some(), "the handout sits on the player's story");
+        assert!(rt.find("player-screen-clock").is_some());
+        assert!(rt.find("gm-stages").is_none(), "players never get the GM workspace");
+    }
+
+    #[test]
+    fn foes_in_the_fight_are_cards_above_the_composer_and_open_the_journal() {
+        let mut rt = studio();
+        demo::fight(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        let (_, card_y) = rt.find("foe-card-enemy-abomata").expect("enemy card on the desk");
+        assert!(rt.find("foe-card-enemy-red-townsman").is_some());
+        let (_, say_y) = rt.find("desk-say").expect("composer");
+        assert!(card_y < say_y, "cards sit above the line the player types on");
+        click(&mut rt, "foe-card-enemy-abomata");
+        assert_eq!(rt.state.desk_tab, "journal");
+        assert_eq!(rt.state.desk_journal, "enemies");
+        assert!(rt.find("journal-enemy-enemy:sealed-abomata").is_some());
+        assert!(rt.find("journal-enemy-enemy:red-townsman").is_some());
+    }
+
+    #[test]
+    fn the_card_designer_uses_the_shared_card_and_keeps_catalog_books_clean() {
+        let mut rt = studio();
+        demo::cards(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("card-canvas-enemies").is_some());
+        assert!(rt.find("card-slot-attacks").is_some());
+        assert!(!rt.state.dirty);
     }
 
     #[test]
@@ -1166,7 +1996,7 @@ mod tests {
 
     fn scenario_disk() -> Vec<(String, Vec<u8>)> {
         let root =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prototype/scenarios");
+            crate::hold::source_tree().join("../prototype/scenarios");
         let mut found = Vec::new();
         fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, Vec<u8>)>) {
             let mut entries: Vec<_> = std::fs::read_dir(dir)

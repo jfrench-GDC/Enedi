@@ -1,115 +1,10 @@
-//! News, the scenarios you keep, and the asset library.
+//! The scenarios you keep, and the asset library.
 
 use rune::{El, Phase, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Slider};
 
 use crate::model::{AssetKind, Studio};
 use crate::shell;
-
-pub fn news(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
-    let mut page = col()
-        .w_full()
-        .padding(24.0)
-        .pl(shell::PAGE_INSET)
-        .gap(14.0);
-    let mut any = false;
-
-    if let Some(desk) = &s.desk {
-        any = true;
-        let title = s
-            .scenarios
-            .iter()
-            .find(|scene| scene.id == desk.scenario_id)
-            .map(|scene| scene.title.clone())
-            .unwrap_or_else(|| {
-                if desk.is_guest() {
-                    "Guest table".into()
-                } else {
-                    desk.scenario_id.clone()
-                }
-            });
-        let line = if desk.is_guest() {
-            format!("{title} (guest)")
-        } else {
-            title
-        };
-        page = page
-            .child(shell::kicker(k, "Table"))
-            .child(shell::prose(k, &line))
-            .child(
-                Button::new("Open")
-                    .variant(ButtonVariant::Submit)
-                    .on_press(|s: &mut Studio| s.show_play())
-                    .build(k)
-                    .key("activity-open-table"),
-            );
-    }
-
-    if !s.listed.is_empty() {
-        any = true;
-        page = page.child(shell::kicker(k, "Shop"));
-        for id in &s.listed {
-            let label = listed_label(s, id);
-            let unlist = id.clone();
-            let title = label.clone();
-            page = page.child(
-                row()
-                    .w_full()
-                    .gap(10.0)
-                    .items_center()
-                    .child(shell::prose(k, &label).grow(1.0).min_w(0.0))
-                    .child(
-                        Button::new("Unlist")
-                            .variant(ButtonVariant::Ghost)
-                            .on_press(move |s: &mut Studio| s.toggle_list(&unlist, &title))
-                            .build(k)
-                            .key(format!("activity-unlist-{id}")),
-                    ),
-            );
-        }
-    }
-
-    if !any {
-        page = page
-            .child(shell::prose(k, "No table. No shop listings."))
-            .child(
-                Button::new("Play")
-                    .variant(ButtonVariant::Submit)
-                    .on_press(|s: &mut Studio| s.show_play())
-                    .build(k)
-                    .key("activity-open-play"),
-            )
-            .child(
-                Button::new("Shop")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut Studio| s.show_exchange())
-                    .build(k)
-                    .key("activity-open-shop"),
-            );
-    }
-
-    (col().w(0.0), shell::scrolling(page), col().w(0.0))
-}
-
-fn listed_label(s: &Studio, id: &str) -> String {
-    if let Some(rest) = id.strip_prefix("scenario:") {
-        return s
-            .scenarios
-            .iter()
-            .find(|scene| scene.id == rest)
-            .map(|scene| scene.title.clone())
-            .unwrap_or_else(|| rest.to_string());
-    }
-    if let Some(rest) = id.strip_prefix("ruleset:") {
-        return s
-            .books
-            .iter()
-            .find(|book| book.id == rest)
-            .map(|book| book.name.clone())
-            .unwrap_or_else(|| rest.to_string());
-    }
-    id.to_string()
-}
 
 pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
     let mut covers = Vec::new();
@@ -119,18 +14,15 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let id = scene.id.clone();
         let file = scene.file.clone();
         let on = s.scenario.as_deref() == Some(scene.id.as_str());
-        let foot = if s.is_listed(&format!("scenario:{}", scene.id)) {
-            format!("{} · In the shop", scene.ruleset)
-        } else {
-            scene.ruleset.clone()
+        let foot = match crate::community::store_foot(s, "scenario", &scene.id) {
+            Some(status) => format!("{} · {status}", scene.ruleset),
+            None => scene.ruleset.clone(),
         };
         let archived = s.archived_view;
         let restore_file = file.clone();
         let delete_file = file.clone();
         let pending = format!("scenario:{file}");
-        let list_id = format!("scenario:{}", scene.id);
-        let list_title = scene.title.clone();
-        let listed = s.is_listed(&list_id);
+        let submit_id = scene.id.clone();
         let owned = !scene.built_in;
         let art = crate::pictures::open_scenario_art(&scene.art);
         let mut card = col()
@@ -148,13 +40,9 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                     .child(shell::icon_action(
                         k,
                         &crate::icons::CREST,
-                        if listed {
-                            "Listed in the shop"
-                        } else {
-                            "List in the shop"
-                        },
-                        format!("list-{}", scene.id),
-                        move |s: &mut Studio| s.toggle_list(&list_id, &list_title),
+                        "Submit to the Shop",
+                        format!("submit-scenario-{}", scene.id),
+                        move |s: &mut Studio| s.open_submit_scenario(&submit_id),
                     ))
                     .child(shell::file_actions(
                         k,
@@ -204,7 +92,7 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 .gap(12.0)
                 .child(list)
                 .child({
-                    let status = shell::visible_status(s.surface, &s.status);
+                    let status = s.page_status();
                     if status.is_empty() {
                         text(String::new()).key("custom-status")
                     } else {
@@ -367,14 +255,14 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             page = page.child(shell::prose(k, "Nothing here. Add one."));
         } else {
             if !sounds.is_empty() {
-                page = page.child(shell::cover_rows(s, sounds));
+                page = page.child(shell::card_rows(s, sounds, AUDIO_CARD_W));
             }
             if !pictures.is_empty() {
                 page = page.child(shell::cover_rows(s, pictures));
             }
         }
         {
-            let status = shell::visible_status(s.surface, &s.status);
+            let status = s.page_status();
             if !status.is_empty() {
                 page = page.child(
                     text(status.to_string())
@@ -411,19 +299,21 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
     )
 }
 
+pub(crate) const AUDIO_CARD_W: f32 = 420.0;
+
 /// Waveform / play / loop card used by the Asset Library and Shop Audio Packs.
 pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Filed) -> El {
     let scenario_file = file.file.clone();
     let name = file.name.clone();
     let playing = s.playing_clip(&file.file, &file.name);
     let head = if playing { s.playhead() } else { 0.0 };
+    let folder = crate::audio::folder(&file.file);
+    let path = folder.as_ref().map(|dir| dir.join(&file.name));
     let (at, duration) = if playing {
         s.clip_clock()
     } else {
-        (0.0, 0.0)
+        (0.0, path.as_deref().and_then(crate::wave::seconds).unwrap_or(0.0))
     };
-    let folder = crate::audio::folder(&file.file);
-    let path = folder.as_ref().map(|dir| dir.join(&file.name));
     let wave_name = if file.playlist {
         if playing {
             let take = s.playing_take();
@@ -491,7 +381,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
     let edit_file = scenario_file.clone();
     let edit_name = name.clone();
     let mut card = col()
-        .w(420.0)
+        .w(AUDIO_CARD_W)
         .min_w(0.0)
         .padding(14.0)
         .gap(8.0)
@@ -969,7 +859,10 @@ fn span_slider(
 
 fn clock(at: f64, duration: f64) -> String {
     if duration <= 0.0 {
-        return stamp(at);
+        return if at > 0.0 { stamp(at) } else { String::new() };
+    }
+    if at <= 0.0 {
+        return stamp(duration);
     }
     format!("{} / {}", stamp(at), stamp(duration))
 }

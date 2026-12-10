@@ -1,0 +1,6942 @@
+{
+ "state": {
+  "authored": [],
+  "callout": null,
+  "campaign_id": "gm-demo-20261210-125121-ef91",
+  "enemies": [
+   {
+    "ac": 12,
+    "art": "",
+    "conditions": [],
+    "damage": "1d4",
+    "hp": 5,
+    "id": "fog-maggot_1eb9db4d5698",
+    "max_hp": 6,
+    "name": "Fog Maggot",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "template": "fog-maggot",
+    "text": "",
+    "tier": "minion",
+    "to_hit": 3,
+    "vuln": {}
+   },
+   {
+    "ac": 12,
+    "art": "",
+    "conditions": [
+     "frightened"
+    ],
+    "damage": "1d4",
+    "hp": 6,
+    "id": "fog-maggot_e7647764f676",
+    "max_hp": 6,
+    "name": "Fog Maggot",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "template": "fog-maggot",
+    "text": "",
+    "tier": "minion",
+    "to_hit": 3,
+    "vuln": {}
+   }
+  ],
+  "facts": [],
+  "gm_mode": "human",
+  "ground": [],
+  "hand": [
+   {
+    "abilities": [],
+    "id": "jamersons-letter",
+    "kind": "document",
+    "name": "Jamerson's Letter",
+    "readable": true,
+    "unread": true
+   },
+   {
+    "abilities": [
+     {
+      "affordable": false,
+      "check": null,
+      "cost": {
+       "Finesse": 1
+      },
+      "effect_blurb": "1d4 damage",
+      "fail_blurb": "",
+      "gaps": [
+       "Finesse x1"
+      ],
+      "name": "quick_slash",
+      "needs_target": true,
+      "partial_blurb": ""
+     },
+     {
+      "affordable": false,
+      "check": {
+       "ability": "Finesse",
+       "dc": 14,
+       "partial": 2,
+       "tag": "cut"
+      },
+      "cost": {
+       "Brawn": 1,
+       "Finesse": 1
+      },
+      "effect_blurb": "1d6+1 damage; status: Bleeding; status_rounds: 2",
+      "fail_blurb": "",
+      "gaps": [
+       "Brawn x1",
+       "Finesse x1"
+      ],
+      "name": "hard_stab",
+      "needs_target": true,
+      "partial_blurb": "1d4 damage"
+     }
+    ],
+    "id": "fishers-knife_821e597008d5",
+    "kind": "weapon",
+    "name": "Fisher's Knife",
+    "readable": true,
+    "unread": false
+   }
+  ],
+  "improvised": [],
+  "intro": "The journey across the waters was gruelling, as if the sea itself sought to turn you back. Fog parts on the slipway. The docks lie empty, steeped in a silence that presses the ears. Salt and rot cling to the air. Through it all, a bell tolls\u2014faint, mournful. The skiffman kills the lamp; one hand stays on the tiller, the other on a blade. Jamerson's letter is why you came.",
+  "journal": [
+   {
+    "expansions": [],
+    "id": "london-first-sightings",
+    "text": "It began in the shadows, where the city's forgotten cling to life\u2014slums, workhouses, alleys twisted into shapes no light dares touch. I thought it was poverty's curse I was documenting. What I found was darker. Bodies surfaced, grotesquely distorted, consumed by a red substance\u2014vile, viscous, pulsing as if hungry. The victims were the unseen. And yet they whispered to me, these silent corpses, in ways I cannot articulate.",
+    "title": "The First Sightings in London"
+   },
+   {
+    "expansions": [],
+    "id": "london-patterns",
+    "text": "A pattern emerged. The infected suffered first with fevers, then with madness\u2014visions, hallucinations, violent outbursts. Always, the ichor. It seeped from their skin and haunted my own thoughts. Jamerson found me soon after, pale, urgent\u2014a detective methodical yet marked by something I dared not name. Together we hunted. Records vanished. Witnesses slipped into shadow. Forces did not wish this knowledge to see the light.",
+    "title": "Patterns in the Madness"
+   },
+   {
+    "expansions": [],
+    "id": "london-sheppey",
+    "text": "At the British Library I pieced fragments like broken glass. Cryptic references pointed beyond London to an island off the Kentish coast: the Isle of Sheppey. Jamerson was steps ahead. Before I could act, his letter arrived, hurried hand: \"There is more here than I can make sense of alone. Whatever is spreading, it has a hold on this place. Come, and tell no one.\"",
+    "title": "The Library and the Isle of Sheppey"
+   },
+   {
+    "expansions": [],
+    "id": "dock-arrival",
+    "text": "The journey across the waters was gruelling, as if the sea itself sought to turn me back. Fog parted, and there it was\u2014Minster-on-Sea, perched upon the edge of the world. The docks lay empty, steeped in a silence so complete it pressed against my ears. Salt and rot settled on the skin like a shroud. Through it all, the tolling of a bell\u2014faint, mournful, as if each note lamented souls already lost. Jamerson's letter is warm in my coat. The town has been waiting longer than he admits.",
+    "title": "The Slipway"
+   }
+  ],
+  "journal_codex": {
+   "enemies": [
+    {
+     "id": "enemy:fog-maggot",
+     "kind": "enemy",
+     "links": [],
+     "name": "Fog Maggot",
+     "section": "enemy",
+     "status": "new",
+     "template": "fog-maggot",
+     "text": "Encountered in the fog: Fog Maggot.",
+     "tier": "minion",
+     "title": "Fog Maggot"
+    }
+   ],
+   "evidence": [],
+   "gear": [],
+   "locations": [
+    {
+     "id": "location:the-dock",
+     "kind": "location",
+     "links": [],
+     "section": "location",
+     "status": "new",
+     "text": "Weathered planks under a dock lamp, the hull knocking the pilings. The air is brine and rotting fish. The lamp keeps the slipway lit \u2014 for now.",
+     "title": "The Slipway"
+    },
+    {
+     "id": "location:the-inn-room",
+     "kind": "location",
+     "links": [],
+     "section": "location",
+     "status": "new",
+     "text": "Room 3. A rented upper room at the Harbour Inn. The bed is unslept. Papers are pinned and torn. This is where Jamerson worked \u2014 when the variant says so, the full trail is here.",
+     "title": "Jamerson's Room"
+    },
+    {
+     "id": "location:minster-abbey",
+     "kind": "location",
+     "links": [],
+     "section": "location",
+     "status": "new",
+     "text": "Father Ainsley's nave. Cold wax and repentance. A locked gate faces the square; stone steps descend to the crypt. He keeps something in his cassock.",
+     "title": "Minster Abbey"
+    },
+    {
+     "id": "location:the-back-alley",
+     "kind": "location",
+     "links": [],
+     "section": "location",
+     "status": "new",
+     "text": "Wet brick and refuse. The alley opens toward the walled garden. From here you can smell kitchen smoke from the inn's rear.",
+     "title": "The Back Alley"
+    },
+    {
+     "id": "location:the-causeway",
+     "kind": "location",
+     "links": [],
+     "section": "location",
+     "status": "new",
+     "text": "Stone stairs up from the water, still in the red mist. A ruined kiosk, coin binoculars, and a bin that has not been emptied.",
+     "title": "The Causeway"
+    }
+   ],
+   "scenario": [
+    {
+     "expansions": [],
+     "id": "scenario:london-first-sightings",
+     "links": [],
+     "section": "scenario",
+     "status": "new",
+     "text": "It began in the shadows, where the city's forgotten cling to life\u2014slums, workhouses, alleys twisted into shapes no light dares touch. I thought it was poverty's curse I was documenting. What I found was darker. Bodies surfaced, grotesquely distorted, consumed by a red substance\u2014vile, viscous, pulsing as if hungry. The victims were the unseen. And yet they whispered to me, these silent corpses, in ways I cannot articulate.",
+     "title": "The First Sightings in London"
+    },
+    {
+     "expansions": [],
+     "id": "scenario:london-patterns",
+     "links": [],
+     "section": "scenario",
+     "status": "new",
+     "text": "A pattern emerged. The infected suffered first with fevers, then with madness\u2014visions, hallucinations, violent outbursts. Always, the ichor. It seeped from their skin and haunted my own thoughts. Jamerson found me soon after, pale, urgent\u2014a detective methodical yet marked by something I dared not name. Together we hunted. Records vanished. Witnesses slipped into shadow. Forces did not wish this knowledge to see the light.",
+     "title": "Patterns in the Madness"
+    },
+    {
+     "expansions": [],
+     "id": "scenario:london-sheppey",
+     "links": [],
+     "section": "scenario",
+     "status": "new",
+     "text": "At the British Library I pieced fragments like broken glass. Cryptic references pointed beyond London to an island off the Kentish coast: the Isle of Sheppey. Jamerson was steps ahead. Before I could act, his letter arrived, hurried hand: \"There is more here than I can make sense of alone. Whatever is spreading, it has a hold on this place. Come, and tell no one.\"",
+     "title": "The Library and the Isle of Sheppey"
+    },
+    {
+     "expansions": [],
+     "id": "scenario:dock-arrival",
+     "links": [],
+     "section": "scenario",
+     "status": "new",
+     "text": "The journey across the waters was gruelling, as if the sea itself sought to turn me back. Fog parted, and there it was\u2014Minster-on-Sea, perched upon the edge of the world. The docks lay empty, steeped in a silence so complete it pressed against my ears. Salt and rot settled on the skin like a shroud. Through it all, the tolling of a bell\u2014faint, mournful, as if each note lamented souls already lost. Jamerson's letter is warm in my coat. The town has been waiting longer than he admits.",
+     "title": "The Slipway"
+    }
+   ]
+  },
+  "last_attack": null,
+  "last_check": null,
+  "last_gate": null,
+  "last_incoming": null,
+  "last_omen": null,
+  "last_shown": null,
+  "last_theater": null,
+  "last_turn_ms": null,
+  "location": {
+   "ambience": "/audio/dock-waves.mp3",
+   "ambience_file": "dock-waves.mp3",
+   "ambience_gain": 1.0,
+   "ambience_layers": [
+    {
+     "file": "dock-waves.mp3",
+     "gain": 1.0,
+     "url": "/audio/dock-waves.mp3"
+    },
+    {
+     "file": "dock-creak.mp3",
+     "gain": 0.56,
+     "url": "/audio/dock-creak.mp3"
+    },
+    {
+     "file": "abbey-wind.mp3",
+     "gain": 1.0,
+     "url": "/audio/abbey-wind.mp3"
+    }
+   ],
+   "description": "Weathered planks under a dock lamp, the hull knocking the pilings. The air is brine and rotting fish. The lamp keeps the slipway lit \u2014 for now.",
+   "effective_environment": "dim",
+   "environment": "fog",
+   "exits": [
+    {
+     "id": "the-causeway",
+     "known": true,
+     "name": "The Causeway"
+    }
+   ],
+   "footsteps": "/audio/footsteps-mud.mp3",
+   "id": "the-dock",
+   "light": 2,
+   "modifies": {},
+   "music": "/audio/dock-drone.mp3",
+   "music_file": "dock-drone.mp3",
+   "music_gain": 0.74,
+   "name": "The Slipway",
+   "surface": "mud",
+   "target": null
+  },
+  "objectives": [
+   {
+    "description": "Track him to the Harbour Inn, Room 3 ",
+    "name": "Find Jamerson's Lodgings",
+    "status": "open"
+   }
+  ],
+  "ok": true,
+  "party": [
+   {
+    "conditions": [],
+    "filled": true,
+    "hp": 15,
+    "id": "pc",
+    "max_hp": 15,
+    "name": "Charles Mayhew",
+    "open": false,
+    "portrait": "/portrait/charles.jpg"
+   }
+  ],
+  "pc": {
+   "abilities": {},
+   "ac": 10,
+   "actions": {},
+   "age": null,
+   "ailments": [],
+   "aspects": [],
+   "assets": "",
+   "attention": null,
+   "attributes": {},
+   "bab": null,
+   "background": "I stand as a man haunted, yet driven\u2014a seeker of truths that most would flee from. I wear the\nweight of London's shadows upon me, an ever-growing burden of memories better left buried. My\nhands, ink-stained and trembling, betray the restless compulsion that drives me ever forward,\nchasing the spectres of horror down darkened alleys and into the fog-bound streets of this\nforsaken town. I am an investigator, yes, but also a fool, compelled by curiosity that borders\non madness. Each line etched upon my face tells the tale of things seen that should not have\nbeen, things that twist and taint the soul. I cannot turn away now, not when so many have fallen\nto this crimson blight. I am Charles Mayhew, and I fear that this pursuit will leave little of me\nintact\u2014if it leaves anything at all.\n\nIt began under the city\u2014bodies twisted by a red, hungry ichor. Jamerson found me there; together\nwe hunted a truth others meant to bury. At the British Library the trail pointed past London to\nthe Isle of Sheppey. Then his letter: come at once, tell no one. Minster-on-Sea is not the source.\nIt is a testing ground. What I learn here must lead me back\u2014if anything of me remains to return.",
+   "backstory": {},
+   "birthplace": "",
+   "blood": null,
+   "build": null,
+   "cash": "",
+   "characteristics": {},
+   "class": null,
+   "combat_round": 1,
+   "conditions": [],
+   "consequences": {},
+   "damage": null,
+   "damage_bonus": null,
+   "dead": false,
+   "dice": [
+    {
+     "faces": [
+      {
+       "Brawn": 1
+      },
+      {
+       "Brawn": 1
+      },
+      {
+       "Finesse": 1
+      },
+      {}
+     ],
+     "id": "iron"
+    },
+    {
+     "faces": [
+      {
+       "Finesse": 1
+      },
+      {
+       "Vision": 1
+      },
+      {
+       "Vision": 1
+      },
+      {}
+     ],
+     "id": "glass"
+    },
+    {
+     "faces": [
+      {
+       "Insight": 1
+      },
+      {
+       "Insight": 1
+      },
+      {},
+      {}
+     ],
+     "id": "bone"
+    },
+    {
+     "faces": [
+      {
+       "Brawn": 1
+      },
+      {
+       "Brawn": 1
+      },
+      {},
+      {}
+     ],
+     "id": "ash"
+    }
+   ],
+   "dice_chosen": true,
+   "dice_unlocked": 4,
+   "effort": {},
+   "face_points": 0,
+   "fate_points": null,
+   "fp": null,
+   "gear": [],
+   "general": {},
+   "hands": [],
+   "harm": null,
+   "heritage": "",
+   "hp": 15,
+   "humanity": null,
+   "id": "pc",
+   "in_combat": true,
+   "investigative": {},
+   "level": 1,
+   "locations": {},
+   "look": "",
+   "loot": [],
+   "luck": null,
+   "magic_points": null,
+   "max_hp": 15,
+   "max_magic_points": null,
+   "max_sanity": 10,
+   "max_stress": null,
+   "max_surges": null,
+   "mental_stress": null,
+   "modifiers": {},
+   "mov": null,
+   "name": "Charles Mayhew",
+   "occupation": "I stand as a man haunted, yet driven\u2014a seeker of truths that most would flee from. I wear the\nweight of London's shadows upon me, an ever-growing burden of memories better left buried. My\nhands, ink-stained and trembling, betray the restless compulsion that drives me ever forward,\nchasing the spectres of horror down darkened alleys and into the fog-bound streets of this\nforsaken town. I am an investigator, yes, but also a fool, compelled by curiosity that borders\non madness. Each line etched upon my face tells the tale of things seen that should not have\nbeen, things that twist and taint the soul. I cannot turn away now, not when so many have fallen\nto this crimson blight. I am Charles Mayhew, and I fear that this pursuit will leave little of me\nintact\u2014if it leaves anything at all.\n\nIt began under the city\u2014bodies twisted by a red, hungry ichor. Jamerson found me there; together\nwe hunted a truth others meant to bury. At the British Library the trail pointed past London to\nthe Isle of Sheppey. Then his letter: come at once, tell no one. Minster-on-Sea is not the source.\nIt is a testing ground. What I learn here must lead me back\u2014if anything of me remains to return.",
+   "occupation_skills": [],
+   "pending_attack": null,
+   "physical_stress": null,
+   "pool": {
+    "Brawn": 0,
+    "Finesse": 0,
+    "Insight": 0,
+    "Vision": 0
+   },
+   "pool_at_roll": {
+    "Brawn": 0,
+    "Finesse": 0,
+    "Insight": 0,
+    "Vision": 0
+   },
+   "pools": {},
+   "portrait": "/portrait/charles.jpg",
+   "powers": [],
+   "proficiency": {
+    "Brawn": 4,
+    "Finesse": 2,
+    "Insight": 2,
+    "Vision": 2
+   },
+   "ranks": {},
+   "reactions": [
+    {
+     "cost": {
+      "Brawn": 1
+     },
+     "defence": 2,
+     "id": "block",
+     "name": "Block"
+    },
+    {
+     "cost": {
+      "Finesse": 1
+     },
+     "defence": 2,
+     "id": "dodge",
+     "name": "Dodge"
+    },
+    {
+     "cost": {
+      "Vision": 1
+     },
+     "defence": 2,
+     "id": "cover",
+     "name": "Cover"
+    }
+   ],
+   "refresh": null,
+   "refresh_attention": null,
+   "residence": "",
+   "role": "",
+   "round": 0,
+   "sanity": 10,
+   "saves": {},
+   "sex": "",
+   "sheet": "dice",
+   "skills": {},
+   "species": null,
+   "spending_level": "",
+   "stance": [],
+   "stats": {
+    "Brawn": 4,
+    "Finesse": 2,
+    "Insight": 2,
+    "Vision": 2
+   },
+   "stress": null,
+   "stuff": null,
+   "stunts": [],
+   "surges": null,
+   "thief_skills": {},
+   "to_hit": 0,
+   "traits": [],
+   "trauma": null,
+   "vitals_budget": 25,
+   "vitals_chosen": true,
+   "vitals_per_level": 5,
+   "weapon_group": "",
+   "weapons": [],
+   "willpower": null
+  },
+  "places": [
+   {
+    "ability": "Brawn",
+    "affordable": false,
+    "closer": true,
+    "cost": {
+     "Brawn": 1
+    },
+    "hint": "Iron Wedge \u00b7 Brawn 1",
+    "id": "barrel",
+    "name": "Wax-sealed Barrel",
+    "requires_item": "crowbar",
+    "requires_name": "Iron Wedge",
+    "text": "A barrel set on the planks. The lid is sealed with wax. The dock lantern sits on top \u2014 bare hands will not lift the lid while it burns there."
+   },
+   {
+    "closer": false,
+    "id": "boat",
+    "name": "The Skiff",
+    "text": "The skiff that brought you, still knocking the pilings."
+   }
+  ],
+  "present": [
+   {
+    "id": "the-captain",
+    "name": "The Skiffman",
+    "portrait": ""
+   }
+  ],
+  "provider": "human",
+  "quorum": null,
+  "ruleset": "dicebound",
+  "scenario": "The Bell's Red Requiem",
+  "scenario_description": "Fog clings to the alleys of Minster-on-Sea like a shroud, masking its secrets beneath a pall of silence. Charles Mayhew, ever the seeker of truth, steps into this forsaken town, summoned by a letter inked with dread. Inspector Jamerson, a man not easily shaken, has written with words that quiver as if drawn from the depths of some nameless terror. There is something in Minster, he warns\u2014a dark tendril rooted in the same crimson blight that Charles encountered in the forgotten recesses of London. There, beneath the city, the red ichor twisted men into ghastly shapes, horrors that lurked just beyond the lantern's light. Now, it seems, that corruption has found new soil to fester in.\n\nJamerson's plea is clear, though his words are veiled in secrecy: come at once, speak of this to no one. Minster-on-Sea is not as it was, he warns. The townsfolk have grown silent, and something unnatural stirs beneath the waves and in the shadows of the crumbling abbey. The bell tolls though no hand pulls its rope, and the streets are empty but for the shuffling forms that dwell within the mist. Something awaits here, a mystery that Charles must unravel before the creeping corruption\nspreads beyond the island's shores, carrying with it horrors that defy reason.\n\nYet, as Charles ventures deeper into the murk, he cannot help but feel as though he is being drawn into a trap\u2014a whispering web of fear and shadows, spun by a force that should not be named.",
+  "scenario_id": "minster-requiem",
+  "scenario_revision": "8a21f3b337685c6bbc7aa61b751b6ac629b5f9991abbfe5b0cedd078e31c43ee",
+  "scene": {
+   "ask_knife": true,
+   "ask_wait": true,
+   "captain": "here",
+   "exit_locked": true,
+   "needs_glance": true,
+   "recall_mark": false,
+   "revealed": [],
+   "sight": "partial",
+   "study_mark": false,
+   "threat": true
+  },
+  "seat": "pc",
+  "seated": true,
+  "shown": {
+   "clock": "1 Deepwinter, year 1 \u00b7 09:15",
+   "curtain": false,
+   "show": {
+    "art": "",
+    "kind": "handout",
+    "text": "Turn back. The bell does not ring for the living.",
+    "title": "A note nailed to the dock"
+   },
+   "weather": "Sea fret rolling in off the mudflats"
+  },
+  "status": "active",
+  "system": {
+   "art": "",
+   "attributes": [
+    "Brawn",
+    "Finesse",
+    "Vision",
+    "Insight"
+   ],
+   "conditions": true,
+   "credit": {
+    "author": "Justin French & James Buckle",
+    "designer": "Justin French & James Buckle",
+    "developer": "Enedi",
+    "publisher": ""
+   },
+   "engine": true,
+   "family": "dicebound",
+   "hands": true,
+   "help": {
+    "play": [
+     {
+      "id": "play-desk",
+      "kind": "rule",
+      "runs": false,
+      "text": "Speak what your character tries. The story answers in the log. When the fiction needs a procedure, use Act / the play rail: pick the attempt the desk offers, confirm targets if asked, and read the outcome the engine returns. You never invent the numbers \u2014 the table rolls them.",
+      "title": "At this table"
+     },
+     {
+      "id": "play-rail",
+      "kind": "rule",
+      "runs": false,
+      "text": "Play holds the scene, what you can see, actions, and dice. You is your sheet. Pack is carried gear and load. Journal is aims, places, evidence, enemies, gear notes, and this Help. Hands (when the ruleset uses them) holds fate points, willpower, or the round's pool. Labels follow the active ruleset.",
+      "title": "The five panels"
+     },
+     {
+      "id": "play-sheet",
+      "kind": "rule",
+      "runs": false,
+      "text": "Keep ratings, tracks, conditions, and notes honest. The editor's character page and the You panel show the same fields the engine reads. If a number is not on the sheet, the table cannot spend or test it.",
+      "title": "Your sheet"
+     },
+     {
+      "id": "play-when",
+      "kind": "rule",
+      "runs": false,
+      "text": "Say the attempt in plain language first. Roll only when the outcome is uncertain and interesting. On a clear success or failure with no stake, the keeper narrates and you move on. Pushes, spends, and second chances only apply when this family's procedures name them.",
+      "title": "When to roll"
+     },
+     {
+      "id": "play-pool",
+      "kind": "rule",
+      "runs": false,
+      "text": "Each round, roll your dice. The faces that show are the pool. A play spends points of its attribute from that pool; spent points are gone whether the check succeeds or fails. Commit extra points (up to three) to raise the d20 check after the spend.",
+      "title": "The round's pool"
+     },
+     {
+      "id": "play-check",
+      "kind": "rule",
+      "runs": false,
+      "text": "When a play calls for a check, roll d20 + proficiency against the play's base, the room, and the target's resistance. Meet the number to land the effect; fall short by the play's margin for a partial; lower is a fail. A natural 20 (or a total of 20) is critical.",
+      "title": "The check"
+     },
+     {
+      "id": "play-omens",
+      "kind": "rule",
+      "runs": false,
+      "text": "Losing hit points or Sanity can draw an omen table. Omens may pin ailments to a die face, the d20, a hand, or the room. Cure costs are spent from the pool when the fiction allows \u2014 they are not free.",
+      "title": "Wounds and omens"
+     },
+     {
+      "id": "play-react",
+      "kind": "rule",
+      "runs": false,
+      "text": "Defence reactions spend pool to raise defence when something swings back. Ready them on the scenario rules page; fire them from the play rail when the table offers the reaction.",
+      "title": "Reactions"
+     }
+    ],
+    "run": [
+     {
+      "id": "run-prep",
+      "kind": "rule",
+      "runs": false,
+      "text": "Author rooms, ways, facts, objectives, and a party whose sheet matches the ruleset. Validate before play. Every PC needs the ratings this family's engine reads (skills, actions, abilities, ranks, and so on). Start the party in a real location with at least one open aim.",
+      "title": "Preparing a scenario"
+     },
+     {
+      "id": "run-session",
+      "kind": "rule",
+      "runs": false,
+      "text": "Describe the place and who is present. Ask what they do. When a procedure applies, call for the matching check or spend on the desk \u2014 do not hand-wave numbers the engine owns. Advance rooms and aims when the fiction moves; keep Journal entries when clues or gear matter later.",
+      "title": "Running the session"
+     },
+     {
+      "id": "run-checks",
+      "kind": "rule",
+      "runs": false,
+      "text": "Name the ability or skill, the difficulty or opposition the family uses, and what success, partial, and failure change in the fiction. Prefer one clear stake. Stack only the modifiers this engine applies (bonus/penalty dice, difficulty steps, assists) \u2014 leave the rest in prose.",
+      "title": "Calling for checks"
+     },
+     {
+      "id": "run-outcomes",
+      "kind": "rule",
+      "runs": false,
+      "text": "Apply the engine's result, then narrate. Tracks (HP, Sanity, stress, fate consequences) change only through the procedures wired for this ruleset. Soften fiction around a hard number; do not rewrite the number.",
+      "title": "Reading outcomes"
+     },
+     {
+      "id": "run-author",
+      "kind": "rule",
+      "runs": false,
+      "text": "Write encounters the sheet can actually meet. Put clues where investigative spends or Look actions can find them. Leave empty space for failure that still moves the story. Use the rules editor's book for written procedures; use this Help for how to play and run them here.",
+      "title": "Authoring tips"
+     },
+     {
+      "id": "run-rooms",
+      "kind": "rule",
+      "runs": false,
+      "text": "Set room difficulty and enemy resistance so spends matter. Light, fog, and environment change Vision and Look. Put plays on cards the party can afford with their dice faces.",
+      "title": "Rooms and resistance"
+     },
+     {
+      "id": "run-swing",
+      "kind": "rule",
+      "runs": false,
+      "text": "After a failed or partial attempt against a threat, let the table offer swing-back and reactions. Do not invent a second damage lane outside the engine's attack and omen path.",
+      "title": "Swing-back"
+     }
+    ]
+   },
+   "id": "dicebound",
+   "improvised": true,
+   "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+   ],
+   "kit": {
+    "enemies": {
+     "fog-maggot": {
+      "ac": 12,
+      "damage": "1d4",
+      "hp": 6,
+      "id": "fog-maggot",
+      "name": "Fog Maggot",
+      "notes": "Soft body; hard to see in the fog.",
+      "resist": {
+       "cut": 1
+      },
+      "tier": "minion",
+      "to_hit": 3,
+      "vuln": {
+       "fire": 1
+      }
+     },
+     "red-townsman": {
+      "ac": 8,
+      "damage": "1d4",
+      "hp": 3,
+      "id": "red-townsman",
+      "journal": "Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog.",
+      "name": "Red Townsman",
+      "resist": {
+       "cut": 1
+      },
+      "tier": "minion",
+      "to_hit": 0
+     },
+     "sealed-abomata": {
+      "ac": 14,
+      "attack_table": [
+       {
+        "band": "2-12",
+        "damage": "1d6",
+        "line": "The Abomata's bulk rolls through you.",
+        "name": "Crushing Bulk"
+       },
+       {
+        "band": "13-22",
+        "damage": "1d8",
+        "line": "The tongue of the dead bell snaps out.",
+        "name": "Bell-Tongue Lash"
+       },
+       {
+        "band": "23-32",
+        "damage": "1d10",
+        "line": "The seal on its chest screams.",
+        "name": "Seal-Scream",
+        "sanity": -1
+       },
+       {
+        "band": "33-40",
+        "damage": "2d6",
+        "line": "Red fog tears open.",
+        "name": "Red Tide"
+       }
+      ],
+      "body_shot": "glance",
+      "damage": "1d8",
+      "hp": 22,
+      "id": "sealed-abomata",
+      "journal": "A sealed plate of wet iron and meat. It rolls 2d20 keep-highest.",
+      "name": "The Sealed Abomata",
+      "resist": {
+       "cut": 2,
+       "smash": 2
+      },
+      "tier": "boss",
+      "to_hit": 2,
+      "vuln": {
+       "pierce": 1
+      },
+      "weak_points": [
+       {
+        "ac_mod": -13,
+        "damage_bonus": 21,
+        "hint": "A hairline fracture on the sealed plate \u2014 pierce there.",
+        "id": "cracked-seal",
+        "name": "cracked seal",
+        "vuln": {
+         "pierce": 2
+        }
+       },
+       {
+        "ac_mod": -2,
+        "hint": "Deep in the bell-cage, a wet eye watches.",
+        "id": "bell-eye",
+        "name": "bell's eye",
+        "on_hit": {
+         "status": "Confused"
+        },
+        "vuln": {
+         "pierce": 1
+        }
+       }
+      ]
+     },
+     "writhing-mass": {
+      "ac": 8,
+      "damage": "1d4",
+      "hp": 6,
+      "id": "writhing-mass",
+      "journal": "A faceless mass of the plague, spilled from crates and tunnels. Blades slide off it; fire takes it apart.",
+      "name": "Writhing Mass",
+      "resist": {
+       "cut": 1
+      },
+      "tier": "minion",
+      "to_hit": 0,
+      "vuln": {
+       "fire": 1
+      }
+     }
+    },
+    "faces": {
+     "enemies": {
+      "h": 380.0,
+      "id": "enemies",
+      "kind": "enemies",
+      "label": "Enemy card",
+      "slots": [
+       {
+        "bind": "tier",
+        "h": 0.045,
+        "id": "tier",
+        "label": "Tier",
+        "w": 0.4,
+        "x": 0.08,
+        "y": 0.03
+       },
+       {
+        "bind": "name",
+        "h": 0.07,
+        "id": "title",
+        "label": "Title",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.08
+       },
+       {
+        "bind": "art",
+        "h": 0.22,
+        "id": "art",
+        "label": "Art",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.16
+       },
+       {
+        "bind": "stats",
+        "h": 0.08,
+        "id": "stats",
+        "label": "Stats",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.4
+       },
+       {
+        "bind": "resist",
+        "h": 0.08,
+        "id": "resist",
+        "label": "Resist",
+        "w": 0.4,
+        "x": 0.08,
+        "y": 0.5
+       },
+       {
+        "bind": "vuln",
+        "h": 0.08,
+        "id": "vuln",
+        "label": "Vuln",
+        "w": 0.4,
+        "x": 0.52,
+        "y": 0.5
+       },
+       {
+        "bind": "attack_table",
+        "h": 0.16,
+        "id": "attacks",
+        "label": "Attacks",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.6
+       },
+       {
+        "bind": "weak_points",
+        "h": 0.12,
+        "id": "marks",
+        "label": "Marks",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.78
+       },
+       {
+        "bind": "id",
+        "h": 0.045,
+        "id": "footer",
+        "label": "Id",
+        "w": 0.4,
+        "x": 0.08,
+        "y": 0.92
+       }
+      ],
+      "w": 260.0
+     },
+     "items": {
+      "h": 336.0,
+      "id": "items",
+      "kind": "items",
+      "label": "Item card",
+      "slots": [
+       {
+        "bind": "kind",
+        "h": 0.05,
+        "id": "kicker",
+        "label": "Kind",
+        "w": 0.5,
+        "x": 0.08,
+        "y": 0.04
+       },
+       {
+        "bind": "name",
+        "h": 0.08,
+        "id": "title",
+        "label": "Title",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.1
+       },
+       {
+        "bind": "art",
+        "h": 0.28,
+        "id": "art",
+        "label": "Art",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.19
+       },
+       {
+        "bind": "abilities",
+        "h": 0.22,
+        "id": "abilities",
+        "label": "Abilities",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.49
+       },
+       {
+        "bind": "notes",
+        "h": 0.18,
+        "id": "body",
+        "label": "Notes",
+        "w": 0.84,
+        "x": 0.08,
+        "y": 0.72
+       },
+       {
+        "bind": "id",
+        "h": 0.04,
+        "id": "footer",
+        "label": "Id",
+        "w": 0.4,
+        "x": 0.08,
+        "y": 0.92
+       }
+      ],
+      "w": 240.0
+     }
+    },
+    "items": {
+     "bottle": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Finesse",
+         "dc": 12,
+         "partial": 2,
+         "tag": "throw"
+        },
+        "cost": {
+         "Finesse": 1
+        },
+        "effect": {
+         "damage": 2
+        },
+        "name": "hurl_bottle",
+        "partial_effect": {
+         "damage": 1
+        }
+       }
+      ],
+      "id": "bottle",
+      "kind": "improvised",
+      "name": "Rinsed Bottle",
+      "notes": "A rinsed bottle, empty and ready to break."
+     },
+     "candle": {
+      "id": "candle",
+      "kind": "tool",
+      "light": 1,
+      "name": "Stub of Candle",
+      "notes": "A stub of candle beside the rinsed glass."
+     },
+     "chair": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Brawn",
+         "dc": 13,
+         "partial": 2,
+         "tag": "smash"
+        },
+        "cost": {
+         "Brawn": 1
+        },
+        "effect": {
+         "damage": 3
+        },
+        "name": "swing_chair",
+        "partial_effect": {
+         "damage": 1
+        }
+       }
+      ],
+      "id": "chair",
+      "kind": "improvised",
+      "name": "Rush-seat Chair",
+      "notes": "A rush-seat chair, lighter than it looks."
+     },
+     "chapel-gate-key": {
+      "id": "chapel-gate-key",
+      "kind": "key",
+      "name": "Chapel Gate Key",
+      "notes": "This opens the chapel gate from the town square."
+     },
+     "chapel-key-inn": {
+      "id": "chapel-key-inn",
+      "kind": "key",
+      "name": "Chapel Gate Key",
+      "notes": "In Jamerson's desk drawer: the abbey gate key he never used."
+     },
+     "chapel-key-kiosk": {
+      "id": "chapel-key-kiosk",
+      "kind": "key",
+      "name": "Chapel Gate Key",
+      "notes": "Inside the Farrel safe: the abbey gate key."
+     },
+     "chapel-key-warehouse": {
+      "id": "chapel-key-warehouse",
+      "kind": "key",
+      "name": "Chapel Gate Key",
+      "notes": "A second key in Hale's desk: abbey gate."
+     },
+     "coins": {
+      "id": "coins",
+      "kind": "generic",
+      "name": "Loose Coins"
+     },
+     "crowbar": {
+      "abilities": [
+       {
+        "cost": {
+         "Brawn": 1
+        },
+        "effect": {
+         "grant": [
+          "coins"
+         ],
+         "journal": "Harbour Log \u2014 the red thing took the seal-wax."
+        },
+        "name": "pry"
+       }
+      ],
+      "id": "crowbar",
+      "kind": "tool",
+      "name": "Iron Wedge",
+      "notes": "Lying where the crate meets the planks."
+     },
+     "dock-grate-key": {
+      "id": "dock-grate-key",
+      "kind": "key",
+      "name": "Dock Grate Key",
+      "notes": "The Night Watchman's key opens the tunnel grate to the docks."
+     },
+     "dock-lantern": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Vision",
+         "dc": 12,
+         "partial": 3,
+         "tag": "perception"
+        },
+        "cost": {
+         "Vision": 1
+        },
+        "effect": {
+         "sanity": 1
+        },
+        "fail_effect": {
+         "sanity": -1
+        },
+        "name": "decipher"
+       }
+      ],
+      "id": "dock-lantern",
+      "kind": "tool",
+      "light": 2,
+      "name": "Dock Lantern",
+      "notes": "Still burning, set on the barrel."
+     },
+     "escape-key": {
+      "id": "escape-key",
+      "kind": "key",
+      "name": "Escape Key",
+      "notes": "The key out of Minster-on-Sea."
+     },
+     "fishers-knife": {
+      "abilities": [
+       {
+        "cost": {
+         "Finesse": 1
+        },
+        "effect": {
+         "damage": "1d4"
+        },
+        "name": "quick_slash"
+       },
+       {
+        "check": {
+         "ability": "Finesse",
+         "dc": 14,
+         "partial": 2,
+         "tag": "cut"
+        },
+        "cost": {
+         "Brawn": 1,
+         "Finesse": 1
+        },
+        "effect": {
+         "damage": "1d6+1",
+         "status": "Bleeding",
+         "status_rounds": 2
+        },
+        "name": "hard_stab",
+        "partial_effect": {
+         "damage": "1d4"
+        }
+       }
+      ],
+      "id": "fishers-knife",
+      "kind": "weapon",
+      "name": "Fisher's Knife",
+      "notes": "On the skiffman's belt. He has not offered it."
+     },
+     "harbour-chart": {
+      "id": "harbour-chart",
+      "kind": "document",
+      "name": "Harbour Chart",
+      "notes": "The chart shows the streets off the square: side street to inn and warehouse; market to alley and garden."
+     },
+     "inn-matchbook": {
+      "id": "inn-matchbook",
+      "kind": "clue",
+      "name": "Inn Matchbook",
+      "notes": "The matchbook points to the Inn as Jamerson's workroom."
+     },
+     "jamerson-notes": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Vision",
+         "dc": 11,
+         "partial": 2,
+         "tag": "puzzle"
+        },
+        "cost": {
+         "Vision": 1
+        },
+        "effect": {
+         "journal": "The fragments name the cellar door and the preacher's seal.",
+         "learn": [
+          "notes-deciphered",
+          "lodging-found"
+         ]
+        },
+        "fail_effect": {
+         "sanity": -1
+        },
+        "name": "assemble",
+        "partial_effect": {
+         "journal": "Half a map of the tunnels \u2014 not enough yet."
+        }
+       }
+      ],
+      "id": "jamerson-notes",
+      "kind": "clue",
+      "name": "Jamerson's Working Notes",
+      "notes": "Jamerson's notes point under the inn and toward the chapel seal."
+     },
+     "jamerson-page-1": {
+      "id": "jamerson-page-1",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 1",
+      "notes": "Jamerson already felt the townsfolk turning \u2014 the ichor in their souls."
+     },
+     "jamerson-page-1-kiosk": {
+      "id": "jamerson-page-1-kiosk",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 1",
+      "notes": "Jamerson already felt the townsfolk turning \u2014 the ichor in their souls."
+     },
+     "jamerson-page-10": {
+      "id": "jamerson-page-10",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 10",
+      "notes": "Cloaked watchers in the alleys. The noose was already around him."
+     },
+     "jamerson-page-2": {
+      "id": "jamerson-page-2",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 2",
+      "notes": "Symbols near the bell. A townsman muttered of a Sealed Old One."
+     },
+     "jamerson-page-3": {
+      "id": "jamerson-page-3",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 3",
+      "notes": "Special consignments from London bear the underground seal. The church may be receiving them."
+     },
+     "jamerson-page-4": {
+      "id": "jamerson-page-4",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 4",
+      "notes": "Quilp knows of a Crimson Gift \u2014 favor from those beyond. The ichor may be ritual."
+     },
+     "jamerson-page-5": {
+      "id": "jamerson-page-5",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 5",
+      "notes": "The silent bell still tolls at night. Fear answers when it is named."
+     },
+     "jamerson-page-6": {
+      "id": "jamerson-page-6",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 6",
+      "notes": "Graveyard ichor moved from his hand. A living blight \u2014 not a mere contagion."
+     },
+     "jamerson-page-7": {
+      "id": "jamerson-page-7",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 7",
+      "notes": "A hollow-eyed woman touched him in the garden and fled with a warning."
+     },
+     "jamerson-page-8": {
+      "id": "jamerson-page-8",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 8",
+      "notes": "Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments \u2014 and the priest."
+     },
+     "jamerson-page-9": {
+      "id": "jamerson-page-9",
+      "kind": "document",
+      "name": "Jamerson's Journal \u2014 Page 9",
+      "notes": "He watched ichor writhe on a handkerchief. Alive. Profane. Far from its source."
+     },
+     "jamersons-journal": {
+      "id": "jamersons-journal",
+      "kind": "document",
+      "name": "Jamerson's Journal",
+      "notes": "Jamerson died at the dock grate. The priest lied. The chamber under the crypt is the wound."
+     },
+     "jamersons-letter": {
+      "id": "jamersons-letter",
+      "kind": "document",
+      "name": "Jamerson's Letter",
+      "notes": "Jamerson wrote a week after landing \u2014 two weeks before you arrived \u2014 asking for help on a missing girl that already felt like the edge of a larger case."
+     },
+     "kiosk-door-key": {
+      "id": "kiosk-door-key",
+      "kind": "key",
+      "name": "Kiosk Door Key",
+      "notes": "The booth key opens the causeway kiosk door."
+     },
+     "kiosk-notes": {
+      "id": "kiosk-notes",
+      "kind": "clue",
+      "name": "Hideout Scrap",
+      "notes": "He hid in the kiosk and wrote of the cellar and the seal."
+     },
+     "knife": {
+      "abilities": [
+       {
+        "cost": {
+         "Finesse": 1
+        },
+        "effect": {
+         "damage": "1d4"
+        },
+        "name": "quick_slash"
+       },
+       {
+        "check": {
+         "ability": "Finesse",
+         "dc": 14,
+         "partial": 2,
+         "tag": "cut"
+        },
+        "cost": {
+         "Brawn": 1,
+         "Finesse": 1
+        },
+        "effect": {
+         "damage": "1d6+1"
+        },
+        "name": "hard_stab",
+        "partial_effect": {
+         "damage": "1d4"
+        }
+       }
+      ],
+      "id": "knife",
+      "kind": "weapon",
+      "name": "Fisher's Knife",
+      "notes": "On the skiffman's belt. He has not offered it."
+     },
+     "lantern": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Vision",
+         "dc": 12,
+         "partial": 3,
+         "tag": "perception"
+        },
+        "cost": {
+         "Vision": 1
+        },
+        "effect": {
+         "journal": "Red Sigil \u2014 the barrel's mark matches the seal in the abbey; the same red as the fog.",
+         "learn": [
+          "sigil-true"
+         ],
+         "sanity": 1
+        },
+        "fail_effect": {
+         "sanity": -1
+        },
+        "name": "decipher",
+        "partial_effect": {
+         "journal": "You glimpse a shape in the mark \u2014 almost a sigil."
+        }
+       }
+      ],
+      "id": "lantern",
+      "kind": "tool",
+      "light": 2,
+      "name": "Dock Lantern",
+      "notes": "Still burning, set on the barrel."
+     },
+     "lodging-receipt": {
+      "id": "lodging-receipt",
+      "kind": "clue",
+      "name": "Lodging Receipt",
+      "notes": "Jamerson rented Room 3 at the Harbour Inn."
+     },
+     "lodging-receipt-kiosk": {
+      "id": "lodging-receipt-kiosk",
+      "kind": "clue",
+      "name": "Kiosk Note",
+      "notes": "Jamerson used the causeway kiosk as a hideout."
+     },
+     "mayors-letter": {
+      "id": "mayors-letter",
+      "kind": "document",
+      "name": "The Mayor's Letter",
+      "notes": "The mayor confesses the pact that doomed Minster-on-Sea."
+     },
+     "nail-board": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Brawn",
+         "dc": 12,
+         "partial": 2,
+         "tag": "smash"
+        },
+        "cost": {
+         "Brawn": 1
+        },
+        "effect": {
+         "damage": 2
+        },
+        "name": "Swing",
+        "partial_effect": {
+         "damage": 1
+        }
+       }
+      ],
+      "id": "nail-board",
+      "kind": "improvised",
+      "name": "The Nail Board",
+      "notes": "A board studded with nails, leaning by the lamp post. One swing and it comes apart."
+     },
+     "plank": {
+      "abilities": [
+       {
+        "check": {
+         "ability": "Brawn",
+         "dc": 12,
+         "partial": 2,
+         "tag": "smash"
+        },
+        "cost": {
+         "Brawn": 1
+        },
+        "effect": {
+         "damage": 2
+        },
+        "name": "swing_plank",
+        "partial_effect": {
+         "damage": 1
+        }
+       }
+      ],
+      "id": "plank",
+      "kind": "improvised",
+      "name": "Loose Plank",
+      "notes": "A loose plank leaning against the racks."
+     },
+     "preacher-seal": {
+      "id": "preacher-seal",
+      "kind": "key",
+      "name": "Preacher's Seal",
+      "notes": "The preacher's seal opens the Old Ones chamber under the crypt."
+     },
+     "red-seal-scrap": {
+      "id": "red-seal-scrap",
+      "kind": "clue",
+      "name": "Wax Seal Scrap",
+      "notes": "A shard of red wax bearing the seal. Quilp asked for proof like this."
+     },
+     "torch": {
+      "id": "torch",
+      "kind": "tool",
+      "light": 2,
+      "name": "Tallow Torch",
+      "notes": "A tallow torch jammed behind the rack."
+     }
+    },
+    "kinds": [
+     {
+      "builtin": true,
+      "editor": "items",
+      "fields": [
+       "kind",
+       "effect",
+       "abilities",
+       "light",
+       "notes",
+       "text",
+       "art"
+      ],
+      "id": "items",
+      "label": "Items"
+     },
+     {
+      "builtin": true,
+      "editor": "enemies",
+      "fields": [
+       "hp",
+       "max_hp",
+       "ac",
+       "to_hit",
+       "damage",
+       "resist",
+       "vuln",
+       "notes",
+       "attack",
+       "attack_table",
+       "weak_points",
+       "body_shot",
+       "tier",
+       "journal",
+       "art"
+      ],
+      "id": "enemies",
+      "label": "Enemies"
+     },
+     {
+      "builtin": true,
+      "editor": "npcs",
+      "fields": [
+       "personality",
+       "motivations",
+       "knowledge",
+       "relationships",
+       "reacts_to",
+       "notes",
+       "art"
+      ],
+      "id": "npcs",
+      "label": "NPCs"
+     },
+     {
+      "builtin": true,
+      "editor": "puzzles",
+      "fields": [
+       "opens_with",
+       "opens_with_feature",
+       "requires_fact",
+       "hint",
+       "force",
+       "force_label",
+       "force_ability",
+       "force_tag",
+       "force_dc",
+       "force_partial",
+       "force_cost_ability",
+       "force_cost",
+       "force_fail",
+       "force_partial_line",
+       "force_success",
+       "force_partial_damage",
+       "force_fail_damage",
+       "notes",
+       "art",
+       "elements"
+      ],
+      "id": "puzzles",
+      "label": "Puzzles"
+     },
+     {
+      "builtin": true,
+      "editor": "tokens",
+      "fields": [
+       "plays",
+       "effect",
+       "notes",
+       "type",
+       "art"
+      ],
+      "id": "tokens",
+      "label": "Tokens"
+     }
+    ],
+    "npcs": {
+     "the-abbey-minister": {
+      "id": "the-abbey-minister",
+      "motivations": "keep the Old Ones chamber sealed until the hour; drive the town back to the abbey through fear",
+      "name": "Father Malcolm Ainsley",
+      "personality": "gaunt, cryptic, pacing. He preaches the crimson plague as a purification and touches his cassock as if hiding something in it. He will not answer a straight question."
+     },
+     "the-captain": {
+      "id": "the-captain",
+      "motivations": "keep what he saw in the red water to himself; get off Minster-on-Sea",
+      "name": "The Skiffman",
+      "personality": "anxious, superstitious, a man apart from his own craft"
+     },
+     "the-curio-shop-keeper": {
+      "id": "the-curio-shop-keeper",
+      "motivations": "trade for proof of the red seal; seed a third die for those who bring him warehouse evidence",
+      "name": "Mortimer Quilp",
+      "personality": "thin, hunched, nasal, giggling at the wrong moment. He keeps a hand on whatever he is selling, and the smile lasts too long."
+     },
+     "the-inn-keeper": {
+      "id": "the-inn-keeper",
+      "motivations": "keep the inn standing and the town's secrets buried; send Charles away before dusk",
+      "name": "Gideon Craddock",
+      "personality": "gruff, short-tempered, a widower who will not meet a stranger's eye. He fidgets with a bar cloth to hide the red on his hands, and he mutters to his dead wife as if she were still in the room."
+     },
+     "the-warehouse-night-watchman": {
+      "id": "the-warehouse-night-watchman",
+      "motivations": "stay at his post; keep Charles out of the deeper racks",
+      "name": "Ewan Hale",
+      "personality": "silent, stoic, standing where the shadow is thickest. He shudders as if holding pain down, and now and then mutters to someone who is not there. Crimson has reached his hands and his neck."
+     }
+    },
+    "puzzles": {},
+    "tables": {},
+    "tokens": {}
+   },
+   "labels": {
+    "create_body": "Body and Sanity",
+    "create_body_lead": "Twenty-five points, split between HP and Sanity. You choose the balance.",
+    "create_commit": "Bind",
+    "create_dice": "Four dice",
+    "create_dice_lead": "Ten points across four d4s. One icon per face \u2014 mix stats. Icons are the points.",
+    "create_skip": "Take the example dice",
+    "create_title": "Bind your Dice",
+    "hands": "Hands",
+    "improvised": "Within reach",
+    "look": "Look harder",
+    "pool": "Pool",
+    "round": "Roll the round",
+    "sanity": "Sanity",
+    "strike": "Bare fist"
+   },
+   "layout": {
+    "gm": {
+     "off": [
+      "portrait",
+      "character_name"
+     ],
+     "scene": [
+      "narration",
+      "advance"
+     ],
+     "table": [
+      "sheet",
+      "readouts",
+      "combatants"
+     ]
+    },
+    "player": {
+     "hands": [
+      "hands"
+     ],
+     "hero": [
+      "sheet",
+      "conditions"
+     ],
+     "journal": [
+      "journal"
+     ],
+     "off": [
+      "portrait",
+      "character_name",
+      "dice_pool"
+     ],
+     "pack": [
+      "pack"
+     ],
+     "play": [
+      "scene",
+      "seen",
+      "improvised",
+      "actions",
+      "reactions"
+     ]
+    }
+   },
+   "name": "Dicebound",
+   "notes": "",
+   "pool": true,
+   "rail": {
+    "hands": "Hands",
+    "journal": "Journal",
+    "pack": "Pack",
+    "play": "Play",
+    "you": "You"
+   },
+   "reactions": true,
+   "rules": {
+    "attributes": [
+     "Brawn",
+     "Finesse",
+     "Vision",
+     "Insight"
+    ],
+    "conditions": true,
+    "crit_multiplier": 2,
+    "crit_natural": 20,
+    "die_count": 4,
+    "die_kinds": {
+     "boss": {
+      "count": 2,
+      "fill": "#0c0c10",
+      "ink": "#f6e2a8",
+      "keep": "highest",
+      "label": "Boss Die",
+      "pattern": "obsidian",
+      "rim": "#e0a33a",
+      "rim_width": 4,
+      "sides": 20
+     },
+     "enemy": {
+      "count": 1,
+      "fill": "#121218",
+      "ink": "#f0c8c4",
+      "keep": "all",
+      "label": "Enemy Die",
+      "pattern": "obsidian",
+      "rim": "#a0121c",
+      "rim_width": 3,
+      "sides": 20
+     },
+     "omen": {
+      "count": 1,
+      "fill": "#c23a2e",
+      "ink": "#2a0c0a",
+      "keep": "all",
+      "label": "Red Die",
+      "pattern": "blood",
+      "rim": "#5a1210",
+      "rim_width": 2,
+      "sides": 20
+     },
+     "player": {
+      "count": 1,
+      "fill": "#c4922e",
+      "ink": "#1a1206",
+      "keep": "all",
+      "label": "Action Die",
+      "pattern": "gold",
+      "rim": "#6d4c14",
+      "rim_width": 2,
+      "sides": 20
+     },
+     "pool": {
+      "count": 1,
+      "fill": "#f4ecdd",
+      "ink": "#1a1206",
+      "keep": "all",
+      "label": "Pool Die",
+      "pattern": "bone",
+      "rim": "#1a1410",
+      "rim_width": 2,
+      "sides": 4
+     }
+    },
+    "die_sides": 4,
+    "env_sanity": {
+     "darkness": -2,
+     "dim": 0,
+     "fog": -1,
+     "lit": 0
+    },
+    "env_severity": {
+     "darkness": 2,
+     "dim": 0,
+     "fog": 1
+    },
+    "env_vision": {
+     "darkness": 2,
+     "dim": 0,
+     "fog": 1,
+     "lit": 0
+    },
+    "face_cap": 1,
+    "fist_attributes": [
+     "Brawn",
+     "Finesse"
+    ],
+    "fist_cost": 1,
+    "fist_crit": false,
+    "fist_damage": 1,
+    "fist_to_hit": 0,
+    "fumble_natural": 1,
+    "hand_slots": 2,
+    "improvised": true,
+    "improvised_uses": 1,
+    "labels": {
+     "hands": "Hands",
+     "improvised": "Within reach",
+     "look": "Look harder",
+     "pool": "Pool",
+     "round": "Roll the round",
+     "sanity": "Sanity",
+     "strike": "Bare fist"
+    },
+    "lit_entry_heal": 1,
+    "min_hp": 1,
+    "min_sanity": 1,
+    "point_budget": 10,
+    "prof_cap": 3,
+    "prof_divisor": 2,
+    "reactions": true,
+    "ready_after_rounds": 1,
+    "sanity": true,
+    "starting_vitals": 25,
+    "vitals_per_level": 5
+   },
+   "runtime_status": "builtin",
+   "sanity": true,
+   "sheet": "dice",
+   "voice": "Victorian gothic horror: fog, salt, plague dread. Second person as you. Vivid and paced for reading aloud.",
+   "wait": {
+    "cure": "You steady, spending the omen.",
+    "equip": "You settle the grip.",
+    "examine": "You lean closer, reading what remains.",
+    "idle": "The fog holds.",
+    "improvise": "You force the moment.",
+    "listen": "You wait, listening.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You walk into the fog.",
+    "react": "You answer the blow.",
+    "resolve": "You take the blow.",
+    "scene": "You hold still as the fog shifts.",
+    "steal": "Quick hands in the fog.",
+    "stow": "You stow it from hand.",
+    "strike": "You wind up for the blow.",
+    "take": "You reach for it.",
+    "talk": "You speak, waiting on an answer.",
+    "use": "You set yourself to it."
+   },
+   "world": {
+    "climates": {
+     "darkness": {
+      "entry_heal": 0,
+      "label": "Darkness",
+      "sanity": -2,
+      "severity": 2,
+      "vision": 2
+     },
+     "dim": {
+      "entry_heal": 0,
+      "label": "Dim",
+      "sanity": 0,
+      "severity": 0,
+      "vision": 0
+     },
+     "fog": {
+      "entry_heal": 0,
+      "label": "Fog",
+      "sanity": -1,
+      "severity": 1,
+      "vision": 1
+     },
+     "lit": {
+      "entry_heal": 1,
+      "label": "Lit",
+      "sanity": 0,
+      "severity": -1,
+      "vision": 0
+     }
+    },
+    "clock_ops": {
+     "break_item": {
+      "label": "Break item",
+      "params": [
+       "text"
+      ]
+     },
+     "cast_off": {
+      "label": "Cast off",
+      "params": []
+     },
+     "climate": {
+      "label": "Set climate",
+      "params": [
+       "climate"
+      ]
+     },
+     "close_in": {
+      "label": "Close in",
+      "params": []
+     },
+     "draw": {
+      "label": "Draw encounter",
+      "params": [
+       "encounter"
+      ]
+     },
+     "effect": {
+      "label": "Run effects",
+      "params": [
+       "effect"
+      ]
+     },
+     "emit_event": {
+      "label": "Emit event",
+      "params": [
+       "event"
+      ]
+     },
+     "note": {
+      "label": "Note",
+      "params": [
+       "text"
+      ]
+     },
+     "status": {
+      "label": "Apply status",
+      "params": [
+       "status",
+       "rounds"
+      ]
+     },
+     "unlock_ability": {
+      "label": "Unlock ability",
+      "params": [
+       "ability"
+      ]
+     },
+     "wake": {
+      "label": "Wake encounter",
+      "params": []
+     }
+    },
+    "clock_types": {
+     "battle": {
+      "attach": [
+       "enemy"
+      ],
+      "default_when": {
+       "kind": "combat_round"
+      },
+      "label": "Battle",
+      "params": []
+     },
+     "item": {
+      "attach": [
+       "item"
+      ],
+      "default_when": {
+       "kind": "item_use"
+      },
+      "label": "Item",
+      "params": []
+     },
+     "narrative": {
+      "attach": [
+       "world",
+       "place",
+       "npc",
+       "pc"
+      ],
+      "default_when": {
+       "kind": "event"
+      },
+      "label": "Narrative",
+      "params": []
+     },
+     "place": {
+      "attach": [
+       "place"
+      ],
+      "default_when": {
+       "kind": "place_round"
+      },
+      "label": "Place",
+      "params": []
+     },
+     "status": {
+      "attach": [
+       "pc",
+       "enemy",
+       "npc"
+      ],
+      "default_when": {
+       "kind": "status_tick"
+      },
+      "label": "Status",
+      "params": []
+     }
+    },
+    "npc_line_keys": [
+     "ask",
+     "stay",
+     "plea_success",
+     "plea_fail",
+     "knife_resolve",
+     "knife_finesse",
+     "knife_hold",
+     "knife_fail"
+    ],
+    "surfaces": [
+     "wood",
+     "stone",
+     "gravel",
+     "leaves",
+     "mud"
+    ],
+    "trigger_kinds": {
+     "attack": {
+      "label": "Attack",
+      "params": [
+       "role"
+      ]
+     },
+     "attack_count": {
+      "label": "Attack count",
+      "params": [
+       "role",
+       "n",
+       "compare"
+      ]
+     },
+     "combat_round": {
+      "label": "Combat round",
+      "params": []
+     },
+     "event": {
+      "label": "Named event",
+      "params": [
+       "event"
+      ]
+     },
+     "item_use": {
+      "label": "Item used",
+      "params": [
+       "ability"
+      ]
+     },
+     "manual": {
+      "label": "Manual",
+      "params": []
+     },
+     "move": {
+      "label": "Moved",
+      "params": [
+       "from",
+       "to",
+       "arrive",
+       "leave"
+      ]
+     },
+     "place_round": {
+      "label": "Place round",
+      "params": []
+     },
+     "stat_above": {
+      "label": "Stat above",
+      "params": [
+       "stat",
+       "value",
+       "who"
+      ]
+     },
+     "stat_below": {
+      "label": "Stat below",
+      "params": [
+       "stat",
+       "value",
+       "who"
+      ]
+     },
+     "stat_equals": {
+      "label": "Stat equals",
+      "params": [
+       "stat",
+       "value",
+       "who"
+      ]
+     },
+     "status_tick": {
+      "label": "Status tick",
+      "params": [
+       "status"
+      ]
+     },
+     "threat": {
+      "label": "Threat live",
+      "params": []
+     },
+     "world_round": {
+      "label": "World round",
+      "params": []
+     }
+    },
+    "unlock_triggers": [
+     "start",
+     "read",
+     "talk",
+     "learn",
+     "examine",
+     "take",
+     "arrive"
+    ]
+   }
+  },
+  "tracked": [
+   {
+    "id": "the-causeway",
+    "kind": "way",
+    "name": "The Causeway"
+   }
+  ],
+  "transcript": [
+   {
+    "role": "system",
+    "text": "Campaign gm-demo-20261210-125121-ef91 at The Slipway. GM: human."
+   },
+   {
+    "meta": {
+     "kind": "dice_kept",
+     "ok": true,
+     "proficiency": {
+      "Brawn": 4,
+      "Finesse": 2,
+      "Insight": 2,
+      "Vision": 2
+     }
+    },
+    "role": "system",
+    "text": "Kept the example dice."
+   },
+   {
+    "role": "gm",
+    "text": "Steel is drawn. The fight begins."
+   },
+   {
+    "role": "system",
+    "text": "The GM rolls 2d6+1: 9."
+   },
+   {
+    "role": "gm",
+    "text": "Charles Mayhew receives Fisher's Knife."
+   }
+  ]
+ },
+ "world": {
+  "audio": [
+   "abbey-wind.mp3",
+   "alley-drone.mp3",
+   "causeway-water.mp3",
+   "chamber-doomed.mp3",
+   "crypt-eerie.mp3",
+   "dock-creak.mp3",
+   "dock-drone.mp3",
+   "dock-waves.mp3",
+   "fish-market.mp3",
+   "footsteps-gravel.mp3",
+   "footsteps-leaves.mp3",
+   "footsteps-mud.mp3",
+   "footsteps-stone.mp3",
+   "footsteps-wood.mp3",
+   "forest-night.mp3",
+   "garden-wind.mp3",
+   "inn-house-night.mp3",
+   "kiosk-roomtone.mp3",
+   "larder-basement.mp3",
+   "sfx-barrel-fail.mp3",
+   "sfx-barrel-open.mp3",
+   "sfx-barrel-partial.mp3",
+   "sfx-dice-01.mp3",
+   "sfx-dice-02.mp3",
+   "sfx-dice-03.mp3",
+   "sfx-dice-04.mp3",
+   "sfx-dice-05.mp3",
+   "sfx-dice-06.mp3",
+   "sfx-dice-07.mp3",
+   "sfx-dice-08.mp3",
+   "sfx-dice-09.mp3",
+   "sfx-dice-10.mp3",
+   "sfx-dice-11.mp3",
+   "sfx-dice-12.mp3",
+   "sfx-dice-13.mp3",
+   "sfx-dice-14.mp3",
+   "sfx-dice-15.mp3",
+   "sfx-dice-16.mp3",
+   "sfx-knife-fail.mp3",
+   "sfx-knife-finesse.mp3",
+   "sfx-knife-resolve.mp3",
+   "sfx-paper-read.mp3",
+   "tunnels-echo.mp3",
+   "warehouse-drone.mp3"
+  ],
+  "battles": {
+   "minster-abbey": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "minster-abbey",
+    "name": "Minster Abbey",
+    "revealed": [],
+    "rows": 10,
+    "tokens": [
+     {
+      "art": "",
+      "hidden": false,
+      "hp": null,
+      "id": "the-abbey-minister",
+      "kind": "npc",
+      "max_hp": null,
+      "name": "Father Malcolm Ainsley",
+      "x": 8,
+      "y": 1
+     }
+    ]
+   },
+   "the-back-alley": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-back-alley",
+    "name": "The Back Alley",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-basement": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-basement",
+    "name": "The Larder",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-causeway": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-causeway",
+    "name": "The Causeway",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-crypt": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-crypt",
+    "name": "The Crypt",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-dock": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 14,
+    "fog": true,
+    "location": "the-dock",
+    "name": "The Slipway",
+    "revealed": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      0,
+      5
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      1,
+      4
+     ],
+     [
+      1,
+      5
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      2,
+      4
+     ],
+     [
+      2,
+      5
+     ],
+     [
+      3,
+      0
+     ],
+     [
+      3,
+      1
+     ],
+     [
+      3,
+      2
+     ],
+     [
+      3,
+      3
+     ],
+     [
+      3,
+      4
+     ],
+     [
+      3,
+      5
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      4,
+      2
+     ],
+     [
+      4,
+      3
+     ],
+     [
+      4,
+      4
+     ],
+     [
+      4,
+      5
+     ],
+     [
+      5,
+      0
+     ],
+     [
+      5,
+      1
+     ],
+     [
+      5,
+      2
+     ],
+     [
+      5,
+      3
+     ],
+     [
+      5,
+      4
+     ],
+     [
+      5,
+      5
+     ],
+     [
+      6,
+      0
+     ],
+     [
+      6,
+      1
+     ],
+     [
+      6,
+      2
+     ],
+     [
+      6,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      5
+     ],
+     [
+      7,
+      0
+     ],
+     [
+      7,
+      1
+     ],
+     [
+      7,
+      2
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      5
+     ]
+    ],
+    "rows": 9,
+    "tokens": [
+     {
+      "art": "charles.jpg",
+      "hidden": false,
+      "hp": 15,
+      "id": "pc",
+      "kind": "pc",
+      "max_hp": 15,
+      "name": "Charles Mayhew",
+      "x": 1,
+      "y": 5
+     },
+     {
+      "art": "",
+      "hidden": false,
+      "hp": null,
+      "id": "the-captain",
+      "kind": "npc",
+      "max_hp": null,
+      "name": "The Skiffman",
+      "x": 8,
+      "y": 1
+     },
+     {
+      "art": "",
+      "hidden": false,
+      "hp": 5,
+      "id": "fog-maggot_1eb9db4d5698",
+      "kind": "enemy",
+      "max_hp": 6,
+      "name": "Fog Maggot",
+      "x": 6,
+      "y": 2
+     },
+     {
+      "art": "",
+      "hidden": true,
+      "hp": 6,
+      "id": "fog-maggot_e7647764f676",
+      "kind": "enemy",
+      "max_hp": 6,
+      "name": "Fog Maggot",
+      "x": 7,
+      "y": 3
+     },
+     {
+      "art": "",
+      "hidden": false,
+      "hp": null,
+      "id": "mk_08930d986500",
+      "kind": "marker",
+      "max_hp": null,
+      "name": "Bell rope",
+      "x": 5,
+      "y": 3
+     }
+    ]
+   },
+   "the-fish-market": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-fish-market",
+    "name": "The Fish Market",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-forest": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-forest",
+    "name": "The Forest Edge",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-garden": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-garden",
+    "name": "The Walled Garden",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-inn": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-inn",
+    "name": "The Harbour Inn",
+    "revealed": [],
+    "rows": 10,
+    "tokens": [
+     {
+      "art": "",
+      "hidden": false,
+      "hp": null,
+      "id": "the-inn-keeper",
+      "kind": "npc",
+      "max_hp": null,
+      "name": "Gideon Craddock",
+      "x": 8,
+      "y": 1
+     }
+    ]
+   },
+   "the-inn-room": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-inn-room",
+    "name": "Jamerson's Room",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-kiosk": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-kiosk",
+    "name": "The Kiosk",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-kitchen": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-kitchen",
+    "name": "The Kitchen",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-old-ones-chamber": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-old-ones-chamber",
+    "name": "The Old Ones Chamber",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-side-street": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-side-street",
+    "name": "The Side Street",
+    "revealed": [],
+    "rows": 10,
+    "tokens": []
+   },
+   "the-smugglers-tunnels": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-smugglers-tunnels",
+    "name": "The Smuggler's Tunnels",
+    "revealed": [],
+    "rows": 10,
+    "tokens": [
+     {
+      "art": "",
+      "hidden": true,
+      "hp": 8,
+      "id": "enemy-writhing-mass",
+      "kind": "enemy",
+      "max_hp": 8,
+      "name": "Writhing Mass",
+      "x": 14,
+      "y": 5
+     }
+    ]
+   },
+   "the-town-square": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-town-square",
+    "name": "The Town Square",
+    "revealed": [],
+    "rows": 10,
+    "tokens": [
+     {
+      "art": "",
+      "hidden": true,
+      "hp": 3,
+      "id": "enemy-Red Townsman",
+      "kind": "enemy",
+      "max_hp": 3,
+      "name": "Red Townsman",
+      "x": 14,
+      "y": 5
+     },
+     {
+      "art": "",
+      "hidden": false,
+      "hp": null,
+      "id": "the-curio-shop-keeper",
+      "kind": "npc",
+      "max_hp": null,
+      "name": "Mortimer Quilp",
+      "x": 8,
+      "y": 1
+     }
+    ]
+   },
+   "the-warehouse": {
+    "art": "",
+    "cell_feet": 5,
+    "cols": 16,
+    "fog": false,
+    "location": "the-warehouse",
+    "name": "The Warehouse",
+    "revealed": [],
+    "rows": 10,
+    "tokens": [
+     {
+      "art": "",
+      "hidden": false,
+      "hp": null,
+      "id": "the-warehouse-night-watchman",
+      "kind": "npc",
+      "max_hp": null,
+      "name": "Ewan Hale",
+      "x": 8,
+      "y": 1
+     }
+    ]
+   }
+  },
+  "bestiary": [
+   {
+    "ac": 12,
+    "damage": "1d4",
+    "hp": 6,
+    "id": "fog-maggot",
+    "name": "Fog Maggot",
+    "notes": "Soft body; hard to see in the fog.",
+    "resist": {
+     "cut": 1
+    },
+    "tier": "minion",
+    "to_hit": 3,
+    "vuln": {
+     "fire": 1
+    }
+   },
+   {
+    "ac": 14,
+    "attack_table": [
+     {
+      "band": "2-12",
+      "damage": "1d6",
+      "line": "The Abomata's bulk rolls through you.",
+      "name": "Crushing Bulk"
+     },
+     {
+      "band": "13-22",
+      "damage": "1d8",
+      "line": "The tongue of the dead bell snaps out.",
+      "name": "Bell-Tongue Lash"
+     },
+     {
+      "band": "23-32",
+      "damage": "1d10",
+      "line": "The seal on its chest screams.",
+      "name": "Seal-Scream",
+      "sanity": -1
+     },
+     {
+      "band": "33-40",
+      "damage": "2d6",
+      "line": "Red fog tears open.",
+      "name": "Red Tide"
+     }
+    ],
+    "body_shot": "glance",
+    "damage": "1d8",
+    "hp": 22,
+    "id": "sealed-abomata",
+    "journal": "A sealed plate of wet iron and meat. It rolls 2d20 keep-highest.",
+    "name": "The Sealed Abomata",
+    "resist": {
+     "cut": 2,
+     "smash": 2
+    },
+    "tier": "boss",
+    "to_hit": 2,
+    "vuln": {
+     "pierce": 1
+    },
+    "weak_points": [
+     {
+      "ac_mod": -13,
+      "damage_bonus": 21,
+      "hint": "A hairline fracture on the sealed plate \u2014 pierce there.",
+      "id": "cracked-seal",
+      "name": "cracked seal",
+      "vuln": {
+       "pierce": 2
+      }
+     },
+     {
+      "ac_mod": -2,
+      "hint": "Deep in the bell-cage, a wet eye watches.",
+      "id": "bell-eye",
+      "name": "bell's eye",
+      "on_hit": {
+       "status": "Confused"
+      },
+      "vuln": {
+       "pierce": 1
+      }
+     }
+    ]
+   },
+   {
+    "ac": 8,
+    "damage": "1d4",
+    "hp": 3,
+    "id": "red-townsman",
+    "journal": "Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog.",
+    "name": "Red Townsman",
+    "resist": {
+     "cut": 1
+    },
+    "tier": "minion",
+    "to_hit": 0
+   },
+   {
+    "ac": 8,
+    "damage": "1d4",
+    "hp": 6,
+    "id": "writhing-mass",
+    "journal": "A faceless mass of the plague, spilled from crates and tunnels. Blades slide off it; fire takes it apart.",
+    "name": "Writhing Mass",
+    "resist": {
+     "cut": 1
+    },
+    "tier": "minion",
+    "to_hit": 0,
+    "vuln": {
+     "fire": 1
+    }
+   }
+  ],
+  "calendar_label": "1 Deepwinter, year 1 \u00b7 09:15",
+  "campaign_id": "gm-demo-20261210-125121-ef91",
+  "clocks": [
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "The window sash ticks. No wind moves the fog beyond the glass."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 1,
+    "owner": "the-inn-room",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 2,
+      "op": "note",
+      "text": "A door slams in the nave \u2014 no wind, no hand you can see."
+     },
+     {
+      "after": 4,
+      "op": "note",
+      "text": "Ainsley's eyes flick to his cassock and back to you."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 4,
+    "owner": "minster-abbey",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 2,
+      "op": "draw",
+      "text": "Something steps into the alley with you."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 2,
+    "owner": "the-back-alley",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Out over the water, flitting lights dance like will-o'-the-wisps."
+     },
+     {
+      "after": 2,
+      "op": "note",
+      "text": "Resounding beats \u2014 a booming heart in the sky, not weather."
+     },
+     {
+      "after": 3,
+      "op": "note",
+      "text": "Something takes a step in the red mist ahead of you."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 3,
+    "owner": "the-causeway",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 2,
+      "op": "note",
+      "text": "A dead mouse lies stiff on the stone, milky eyes following as you pass."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 2,
+    "owner": "the-crypt",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Maggots work a forgotten tray. The market does not mind."
+     },
+     {
+      "after": 3,
+      "op": "note",
+      "text": "A stall cloth lifts with no wind."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 3,
+    "owner": "the-fish-market",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "A floorboard creaks hard in the empty room. Your feet are still."
+     },
+     {
+      "after": 3,
+      "op": "note",
+      "text": "Craddock's warning hardens. He hides the red on his hands in the bar cloth."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 3,
+    "owner": "the-inn",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Chalk on the pinboard catches your eye."
+     },
+     {
+      "after": 2,
+      "op": "note",
+      "text": "A gust flicks a dusty pamphlet open to a woodcut of a monster rising from waves."
+     },
+     {
+      "after": 3,
+      "op": "note",
+      "text": "Under the floorboards something ticks once \u2014 then the dark holds still again."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 3,
+    "owner": "the-kiosk",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 2,
+      "op": "note",
+      "text": "A pot lid rattles once on the cold hob."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 2,
+    "owner": "the-kitchen",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Drips count time in the dark."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 1,
+    "owner": "the-basement",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "The chant does not need mouths. It is already in the stone."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 1,
+    "owner": "the-old-ones-chamber",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Boot scrapes echo once, then stop. No one turns the corner."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 1,
+    "owner": "the-side-street",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "A whisper rides the waves against the piles \u2014 not the sea's voice, and not yours. Gulls cry as if answering it."
+     },
+     {
+      "after": 2,
+      "op": "note",
+      "text": "The skiffman will not meet your eye. \"I will not stay to see what this place is hiding. Get back in the skiff, or I leave without you.\""
+     },
+     {
+      "after": 3,
+      "op": "cast_off",
+      "text": "The skiffman casts off without you. The gap where the hull was goes dark."
+     },
+     {
+      "after": 4,
+      "op": "climate",
+      "text": "Red fog rolls in over the gap he left. The lamp on the barrel is a small island of light."
+     },
+     {
+      "after": 5,
+      "op": "close_in",
+      "text": ""
+     },
+     {
+      "after": 6,
+      "op": "note",
+      "text": "On the planks a grotesque fish lies bloated and slick. It shudders once and bursts, spraying rot into the fog \u2014 the smell clings like a hand on the throat."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 6,
+    "owner": "the-dock",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "A tripwire scrapes. You freeze; it holds."
+     },
+     {
+      "after": 3,
+      "op": "note",
+      "text": "Wet footsteps that are not yours stop when you stop."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 3,
+    "owner": "the-smugglers-tunnels",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 2,
+      "op": "note",
+      "text": "For a breath the square stills \u2014 an eerie calm."
+     },
+     {
+      "after": 4,
+      "op": "note",
+      "text": "Mortimer Quilp's smile finds you across the paving."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 4,
+    "owner": "the-town-square",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Something crashes beyond the wall. The forest door is the way that does not lead back into the red."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 1,
+    "owner": "the-garden",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "note",
+      "text": "Befouled air billows from the racks."
+     },
+     {
+      "after": 3,
+      "op": "note",
+      "text": "Hale's silence breaks. He will not be asked about the red-seal crates again."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "place-schedule",
+    "label": "Place clock",
+    "maximum": 3,
+    "owner": "the-warehouse",
+    "shape": "schedule",
+    "visibility": "gm"
+   },
+   {
+    "beats": [
+     {
+      "after": 1,
+      "op": "climate",
+      "text": "The red fog thins. The lamp finds the planks again."
+     }
+    ],
+    "cleared": false,
+    "current": 0,
+    "id": "fog-lifts",
+    "label": "Fog lifts",
+    "maximum": 1,
+    "owner": "enemy-Red Townsman",
+    "shape": "schedule",
+    "visibility": "gm"
+   }
+  ],
+  "combat_round": 1,
+  "desk": {
+   "battle": {
+    "minster-abbey": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {
+      "the-abbey-minister": {
+       "hidden": false,
+       "x": 8,
+       "y": 1
+      }
+     }
+    },
+    "the-back-alley": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-basement": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-causeway": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-crypt": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-dock": {
+     "cell_feet": 5,
+     "cols": 14,
+     "fog": true,
+     "markers": [
+      {
+       "hidden": false,
+       "id": "mk_08930d986500",
+       "label": "Bell rope",
+       "x": 5,
+       "y": 3
+      }
+     ],
+     "revealed": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       3
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       5
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       1,
+       2
+      ],
+      [
+       1,
+       3
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       1,
+       5
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       2,
+       3
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       2,
+       5
+      ],
+      [
+       3,
+       0
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       3,
+       5
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       4,
+       3
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       5,
+       0
+      ],
+      [
+       5,
+       1
+      ],
+      [
+       5,
+       2
+      ],
+      [
+       5,
+       3
+      ],
+      [
+       5,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       0
+      ],
+      [
+       6,
+       1
+      ],
+      [
+       6,
+       2
+      ],
+      [
+       6,
+       3
+      ],
+      [
+       6,
+       4
+      ],
+      [
+       6,
+       5
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       7,
+       2
+      ],
+      [
+       7,
+       3
+      ],
+      [
+       7,
+       4
+      ],
+      [
+       7,
+       5
+      ]
+     ],
+     "rows": 9,
+     "tokens": {
+      "fog-maggot_1eb9db4d5698": {
+       "hidden": false,
+       "x": 6,
+       "y": 2
+      },
+      "fog-maggot_e7647764f676": {
+       "hidden": true,
+       "x": 7,
+       "y": 3
+      },
+      "pc": {
+       "hidden": false,
+       "x": 1,
+       "y": 5
+      },
+      "the-captain": {
+       "hidden": false,
+       "x": 8,
+       "y": 1
+      }
+     }
+    },
+    "the-fish-market": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-forest": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-garden": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-inn": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {
+      "the-inn-keeper": {
+       "hidden": false,
+       "x": 8,
+       "y": 1
+      }
+     }
+    },
+    "the-inn-room": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-kiosk": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-kitchen": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-old-ones-chamber": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-side-street": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {}
+    },
+    "the-smugglers-tunnels": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {
+      "enemy-writhing-mass": {
+       "hidden": true,
+       "x": 14,
+       "y": 5
+      }
+     }
+    },
+    "the-town-square": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {
+      "enemy-Red Townsman": {
+       "hidden": true,
+       "x": 14,
+       "y": 5
+      },
+      "the-curio-shop-keeper": {
+       "hidden": false,
+       "x": 8,
+       "y": 1
+      }
+     }
+    },
+    "the-warehouse": {
+     "cell_feet": 5,
+     "cols": 16,
+     "fog": false,
+     "markers": [],
+     "revealed": [],
+     "rows": 10,
+     "tokens": {
+      "the-warehouse-night-watchman": {
+       "hidden": false,
+       "x": 8,
+       "y": 1
+      }
+     }
+    }
+   },
+   "calendar": {
+    "day": 1,
+    "minute": 555,
+    "months": [
+     "Deepwinter",
+     "Thaw",
+     "Seedtime",
+     "Rains",
+     "Bloom",
+     "Highsun",
+     "Harvest",
+     "Gold",
+     "Leaffall",
+     "Mist",
+     "Frost",
+     "Longnight"
+    ],
+    "share": true,
+    "travel_minutes": 30
+   },
+   "curtain": false,
+   "generated": {
+    "npc": {
+     "look": "bright, tired eyes",
+     "motivations": "fears what they saw last night",
+     "name": "Nikolai Lowmoor",
+     "personality": "pious, quotes scripture",
+     "role": "watchman",
+     "voice": "speaks in a flat monotone"
+    },
+    "shop": null
+   },
+   "initiative": {
+    "order": [
+     {
+      "id": "pc",
+      "kind": "pc",
+      "name": "Charles Mayhew",
+      "value": 20
+     },
+     {
+      "id": "fog-maggot_1eb9db4d5698",
+      "kind": "enemy",
+      "name": "Fog Maggot",
+      "value": 8
+     },
+     {
+      "id": "fog-maggot_e7647764f676",
+      "kind": "enemy",
+      "name": "Fog Maggot",
+      "value": 2
+     }
+    ],
+    "round": 1,
+    "turn": 0
+   },
+   "map": {
+    "pos": {}
+   },
+   "notes": [
+    {
+     "body": "The party lands at [[The Slipway]]. Watch the [[Red Townsman]].\nRemember the bell.",
+     "id": "note_d5699ccc259e",
+     "pinned": false,
+     "title": "Session one",
+     "updated": "1 Deepwinter, year 1 \u00b7 09:15"
+    }
+   ],
+   "rolls": [
+    {
+     "id": "gr_90ec6d74e7c5",
+     "label": "Bell tower",
+     "text": "2d6+1 \u2192 9 [4, 4]",
+     "total": 9
+    }
+   ],
+   "sets": [],
+   "show": {
+    "art": "",
+    "kind": "handout",
+    "ref": "",
+    "text": "Turn back. The bell does not ring for the living.",
+    "title": "A note nailed to the dock"
+   },
+   "sound": {
+    "ambience": "",
+    "music": ""
+   },
+   "stickies": [
+    {
+     "id": "sticky_5fcf71dbffc2",
+     "text": "Bell rings at midnight",
+     "tone": "amber"
+    }
+   ],
+   "tables": [
+    {
+     "id": "tbl_bd373f9ef8da",
+     "name": "Fishing village rumours",
+     "rows": [
+      "The harbourmaster drinks with strangers.",
+      "Lights in the bell tower.",
+      "Nets came up red."
+     ]
+    }
+   ],
+   "weather": {
+    "climate": "",
+    "label": "Sea fret rolling in off the mudflats"
+   }
+  },
+  "encounters": [
+   {
+    "enemies": [
+     "enemy-Red Townsman"
+    ],
+    "id": "red-procession",
+    "location": "the-town-square",
+    "name": "The Red Procession",
+    "note": "Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog.",
+    "state": "waiting",
+    "tier": "",
+    "trigger": "the fog parts like a curtain"
+   },
+   {
+    "enemies": [
+     "enemy-The Bell-Horror"
+    ],
+    "id": "bell-horror",
+    "location": "",
+    "name": "The Bell That Hungers",
+    "note": "The Sealed Abomata walks the square. The bell was its prison. Look harder or examine it to find the cracked seal and the bell's eye \u2014 the rest of it shrugs off blows.",
+    "state": "waiting",
+    "tier": "boss",
+    "trigger": "the old town bell comes alive in the square"
+   },
+   {
+    "enemies": [
+     "enemy-market-mass-1",
+     "enemy-market-mass-2"
+    ],
+    "id": "fish-market-masses",
+    "location": "",
+    "name": "Market Hunger",
+    "note": "Two faceless masses of the plague, spilled from the market crates.",
+    "state": "waiting",
+    "tier": "",
+    "trigger": "the crates in the fish market split open"
+   },
+   {
+    "enemies": [
+     "enemy-writhing-mass"
+    ],
+    "id": "crawling-hunger",
+    "location": "the-smugglers-tunnels",
+    "name": "The Crawling Hunger",
+    "note": "A faceless mass of the plague under the town.",
+    "state": "waiting",
+    "tier": "",
+    "trigger": "the red slick on the tunnel floor moves"
+   }
+  ],
+  "enemies": [
+   {
+    "ac": 12,
+    "alive": true,
+    "art": "",
+    "attack_table": [],
+    "clocks": [],
+    "conditions": [],
+    "damage": "1d4",
+    "encounter": "",
+    "generated": true,
+    "hp": 5,
+    "id": "fog-maggot_1eb9db4d5698",
+    "journal": "",
+    "location": "the-dock",
+    "max_hp": 6,
+    "name": "Fog Maggot",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "seen": true,
+    "template": "fog-maggot",
+    "tier": "minion",
+    "to_hit": 3,
+    "weak_points": []
+   },
+   {
+    "ac": 12,
+    "alive": true,
+    "art": "",
+    "attack_table": [],
+    "clocks": [],
+    "conditions": [
+     "frightened"
+    ],
+    "damage": "1d4",
+    "encounter": "",
+    "generated": true,
+    "hp": 6,
+    "id": "fog-maggot_e7647764f676",
+    "journal": "",
+    "location": "the-dock",
+    "max_hp": 6,
+    "name": "Fog Maggot",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "seen": true,
+    "template": "fog-maggot",
+    "tier": "minion",
+    "to_hit": 3,
+    "weak_points": []
+   },
+   {
+    "ac": 8,
+    "alive": true,
+    "art": "",
+    "attack_table": [],
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "climate",
+        "text": "The red fog thins. The lamp finds the planks again."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "fog-lifts",
+      "label": "Fog lifts",
+      "maximum": 1,
+      "owner": "enemy-Red Townsman",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "conditions": [],
+    "damage": "1d4",
+    "encounter": "red-procession",
+    "generated": false,
+    "hp": 3,
+    "id": "enemy-Red Townsman",
+    "journal": "Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog.",
+    "location": "the-town-square",
+    "max_hp": 3,
+    "name": "Red Townsman",
+    "resist": {
+     "cut": 1
+    },
+    "seen": false,
+    "template": "red-townsman",
+    "tier": "minion",
+    "to_hit": 0,
+    "weak_points": []
+   },
+   {
+    "ac": 14,
+    "alive": true,
+    "art": "",
+    "attack_table": [
+     {
+      "band": "2-12",
+      "damage": "1d6",
+      "line": "The Abomata's bulk rolls through you like a falling wall of wet iron.",
+      "name": "Crushing Bulk"
+     },
+     {
+      "band": "13-22",
+      "damage": "1d8",
+      "line": "The tongue of the dead bell snaps out \u2014 a black cable of bronze and meat.",
+      "name": "Bell-Tongue Lash"
+     },
+     {
+      "band": "23-32",
+      "damage": "1d10",
+      "line": "The seal on its chest screams. The note peels Sanity from the bone.",
+      "name": "Seal-Scream",
+      "sanity": -1
+     },
+     {
+      "band": "33-40",
+      "damage": "2d6",
+      "line": "Red fog tears open. The square fills with the Abomata's hunger.",
+      "name": "Red Tide"
+     }
+    ],
+    "clocks": [],
+    "conditions": [],
+    "damage": "1d8",
+    "encounter": "bell-horror",
+    "generated": false,
+    "hp": 22,
+    "id": "enemy-The Bell-Horror",
+    "journal": "A sealed plate of wet iron and meat. It rolls 2d20 keep-highest.",
+    "location": "",
+    "max_hp": 22,
+    "name": "The Sealed Abomata",
+    "resist": {
+     "cut": 2,
+     "pierce": -1,
+     "smash": 2
+    },
+    "seen": false,
+    "template": "sealed-abomata",
+    "tier": "boss",
+    "to_hit": 2,
+    "weak_points": [
+     {
+      "ac_mod": -13,
+      "damage_bonus": 21,
+      "hint": "A hairline fracture runs the sealed plate on its chest \u2014 pierce there.",
+      "id": "cracked-seal",
+      "name": "cracked seal",
+      "vuln": {
+       "pierce": 2
+      }
+     },
+     {
+      "ac_mod": -2,
+      "hint": "Deep in the bell-cage, a wet eye watches \u2014 the softest mark on the horror.",
+      "id": "bell-eye",
+      "name": "bell's eye",
+      "vuln": {
+       "pierce": 1
+      }
+     }
+    ]
+   },
+   {
+    "ac": 8,
+    "alive": true,
+    "art": "",
+    "attack_table": [],
+    "clocks": [],
+    "conditions": [],
+    "damage": "1d4",
+    "encounter": "fish-market-masses",
+    "generated": false,
+    "hp": 6,
+    "id": "enemy-market-mass-1",
+    "journal": "A faceless mass of the plague, spilled from crates and tunnels. Blades slide off it; fire takes it apart.",
+    "location": "",
+    "max_hp": 6,
+    "name": "Writhing Mass",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "seen": false,
+    "template": "writhing-mass",
+    "tier": "minion",
+    "to_hit": 0,
+    "weak_points": []
+   },
+   {
+    "ac": 8,
+    "alive": true,
+    "art": "",
+    "attack_table": [],
+    "clocks": [],
+    "conditions": [],
+    "damage": "1d4",
+    "encounter": "fish-market-masses",
+    "generated": false,
+    "hp": 6,
+    "id": "enemy-market-mass-2",
+    "journal": "A faceless mass of the plague, spilled from crates and tunnels. Blades slide off it; fire takes it apart.",
+    "location": "",
+    "max_hp": 6,
+    "name": "Writhing Mass",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "seen": false,
+    "template": "writhing-mass",
+    "tier": "minion",
+    "to_hit": 0,
+    "weak_points": []
+   },
+   {
+    "ac": 8,
+    "alive": true,
+    "art": "",
+    "attack_table": [],
+    "clocks": [],
+    "conditions": [],
+    "damage": "1d4",
+    "encounter": "crawling-hunger",
+    "generated": false,
+    "hp": 8,
+    "id": "enemy-writhing-mass",
+    "journal": "A faceless mass of the plague, spilled from crates and tunnels. Blades slide off it; fire takes it apart.",
+    "location": "the-smugglers-tunnels",
+    "max_hp": 8,
+    "name": "Writhing Mass",
+    "resist": {
+     "cut": 1,
+     "fire": -1
+    },
+    "seen": false,
+    "template": "writhing-mass",
+    "tier": "minion",
+    "to_hit": 1,
+    "weak_points": []
+   }
+  ],
+  "environments": [
+   "",
+   "lit",
+   "dim",
+   "fog",
+   "darkness"
+  ],
+  "events": [
+   {
+    "text": "vitals chosen",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "vitals_chosen"
+   },
+   {
+    "text": "dice kept",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "dice_kept"
+   },
+   {
+    "text": "2 \u00d7 Fog Maggot placed",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "gm_spawn"
+   },
+   {
+    "text": "Fog Maggot took 1 damage",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "damage"
+   },
+   {
+    "text": "Fog Maggot gained frightened",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "condition"
+   },
+   {
+    "text": "The Slipway is now fog",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "gm_environment"
+   },
+   {
+    "text": "item transfer",
+    "ts": "2026-12-10T12:51:21Z",
+    "type": "item_transfer"
+   }
+  ],
+  "facts": [
+   {
+    "id": "lodging-trail",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Clues point to where Jamerson lodged."
+   },
+   {
+    "id": "lodging-found",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "You have found Jamerson's lodgings."
+   },
+   {
+    "id": "notes-deciphered",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Jamerson's notes name the cellar door, the tunnels, and the preacher's seal."
+   },
+   {
+    "id": "evidence-chapel",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Chapel evidence ties the red seal to Ainsley's rite."
+   },
+   {
+    "id": "evidence-warehouse",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Warehouse crates carry the same seal as the slipway barrels."
+   },
+   {
+    "id": "evidence-crypt",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "The crypt shrine and sealed arch wait for the preacher's seal."
+   },
+   {
+    "id": "jamerson-found",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Jamerson died leaning on the dock grate in the smugglers' tunnels."
+   },
+   {
+    "id": "summoning-begun",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "The Old Ones chamber is open. The summoning finishes; the square will wake the bell."
+   },
+   {
+    "id": "abomata-fallen",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "The Sealed Abomata is down in the square. The escape key and the mayor's letter are yours."
+   },
+   {
+    "id": "sigil-true",
+    "kind": "gm_secret",
+    "known_by": [],
+    "secret": true,
+    "text": "The red sigil is the seal of the thing in the bell."
+   },
+   {
+    "id": "quilp-bargain",
+    "kind": "world",
+    "known_by": [
+     "the-curio-shop-keeper"
+    ],
+    "secret": false,
+    "text": "Quilp will seed a third die for red-seal wax."
+   },
+   {
+    "id": "quilp-third-die",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Quilp kept his bargain."
+   },
+   {
+    "id": "quilp-fate",
+    "kind": "world",
+    "known_by": [
+     "the-curio-shop-keeper"
+    ],
+    "secret": false,
+    "text": "Quilp deals in curios and destinies."
+   },
+   {
+    "id": "hale-seal",
+    "kind": "world",
+    "known_by": [
+     "the-warehouse-night-watchman"
+    ],
+    "secret": false,
+    "text": "Hale saw the red-seal shipments first."
+   },
+   {
+    "id": "ainsley-pact",
+    "kind": "world",
+    "known_by": [
+     "the-abbey-minister"
+    ],
+    "secret": false,
+    "text": "Ainsley knows the London pact that brought the plague."
+   },
+   {
+    "id": "craddock-warning",
+    "kind": "world",
+    "known_by": [
+     "the-inn-keeper"
+    ],
+    "secret": false,
+    "text": "Craddock wants Charles gone before dusk."
+   },
+   {
+    "id": "craddock-decline",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "The plague shows in Craddock's pallor and shaking hands."
+   },
+   {
+    "id": "craddock-hostile",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Craddock is no longer the man who kept the inn."
+   },
+   {
+    "id": "hale-decline",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Hale's crimson stain spreads; he mutters to someone absent."
+   },
+   {
+    "id": "hale-hostile",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "The Night Watchman is claimed; only the plague answers now."
+   },
+   {
+    "id": "ainsley-decline",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Ainsley preaches the plague as purification; the congregation thins."
+   },
+   {
+    "id": "ainsley-hostile",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Father Ainsley is a hollowed vessel of the crimson faith."
+   },
+   {
+    "id": "dock-fog",
+    "kind": "gm_secret",
+    "known_by": [],
+    "secret": true,
+    "text": "The fog hides the slipway."
+   },
+   {
+    "id": "skiffman-uneasy",
+    "kind": "world",
+    "known_by": [
+     "the-captain"
+    ],
+    "secret": false,
+    "text": "The skiffman saw something in the red water."
+   },
+   {
+    "id": "case-variant",
+    "kind": "gm_secret",
+    "known_by": [],
+    "secret": true,
+    "text": "variant=C;lodging=the-kiosk"
+   }
+  ],
+  "genre": "gothic",
+  "here": "the-dock",
+  "items": [
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-inn-room",
+    "holder": "",
+    "id": "chapel-gate-key",
+    "improvised": false,
+    "kind": "key",
+    "name": "Chapel Gate Key",
+    "notes": "In Jamerson's desk drawer: the abbey gate key he never used.",
+    "revealed": false,
+    "template": "chapel-key-inn"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-warehouse",
+    "holder": "",
+    "id": "dock-grate-key",
+    "improvised": false,
+    "kind": "key",
+    "name": "Dock Grate Key",
+    "notes": "The Night Watchman's key opens the tunnel grate to the docks.",
+    "revealed": false,
+    "template": "dock-grate-key"
+   },
+   {
+    "abilities": [
+     "decipher"
+    ],
+    "art": "",
+    "at": "the-dock",
+    "holder": "",
+    "id": "lantern",
+    "improvised": false,
+    "kind": "tool",
+    "name": "Dock Lantern",
+    "notes": "Still burning, set on the barrel.",
+    "revealed": false,
+    "template": "lantern"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "",
+    "holder": "",
+    "id": "escape-key",
+    "improvised": false,
+    "kind": "key",
+    "name": "Escape Key",
+    "notes": "The key out of Minster-on-Sea.",
+    "revealed": false,
+    "template": "escape-key"
+   },
+   {
+    "abilities": [
+     "quick_slash",
+     "hard_stab"
+    ],
+    "art": "",
+    "at": "",
+    "holder": "",
+    "id": "knife",
+    "improvised": false,
+    "kind": "weapon",
+    "name": "Fisher's Knife",
+    "notes": "On the skiffman's belt. He has not offered it.",
+    "revealed": false,
+    "template": "knife"
+   },
+   {
+    "abilities": [
+     "quick_slash",
+     "hard_stab"
+    ],
+    "art": "",
+    "at": "",
+    "holder": "pc",
+    "id": "fishers-knife_821e597008d5",
+    "improvised": false,
+    "kind": "weapon",
+    "name": "Fisher's Knife",
+    "notes": "On the skiffman's belt. He has not offered it.",
+    "revealed": false,
+    "template": "fishers-knife"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-dock",
+    "holder": "",
+    "id": "harbour-chart",
+    "improvised": false,
+    "kind": "document",
+    "name": "Harbour Chart",
+    "notes": "The chart shows the streets off the square: side street to inn and warehouse; market to alley and garden.",
+    "revealed": false,
+    "template": "harbour-chart"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-kiosk",
+    "holder": "",
+    "id": "kiosk-notes",
+    "improvised": false,
+    "kind": "clue",
+    "name": "Hideout Scrap",
+    "notes": "He hid in the kiosk and wrote of the cellar and the seal.",
+    "revealed": false,
+    "template": "kiosk-notes"
+   },
+   {
+    "abilities": [
+     "pry"
+    ],
+    "art": "",
+    "at": "the-dock",
+    "holder": "",
+    "id": "crowbar",
+    "improvised": false,
+    "kind": "tool",
+    "name": "Iron Wedge",
+    "notes": "Lying where the crate meets the planks.",
+    "revealed": false,
+    "template": "crowbar"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-smugglers-tunnels",
+    "holder": "",
+    "id": "jamersons-journal",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal",
+    "notes": "Jamerson died at the dock grate. The priest lied. The chamber under the crypt is the wound.",
+    "revealed": false,
+    "template": "jamersons-journal"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-kiosk",
+    "holder": "",
+    "id": "jamerson-page-1-kiosk",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 1",
+    "notes": "Jamerson already felt the townsfolk turning \u2014 the ichor in their souls.",
+    "revealed": false,
+    "template": "jamerson-page-1-kiosk"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-back-alley",
+    "holder": "",
+    "id": "jamerson-page-10",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 10",
+    "notes": "Cloaked watchers in the alleys. The noose was already around him.",
+    "revealed": false,
+    "template": "jamerson-page-10"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-side-street",
+    "holder": "",
+    "id": "jamerson-page-2",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 2",
+    "notes": "Symbols near the bell. A townsman muttered of a Sealed Old One.",
+    "revealed": false,
+    "template": "jamerson-page-2"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-warehouse",
+    "holder": "",
+    "id": "jamerson-page-3",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 3",
+    "notes": "Special consignments from London bear the underground seal. The church may be receiving them.",
+    "revealed": false,
+    "template": "jamerson-page-3"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-town-square",
+    "holder": "",
+    "id": "jamerson-page-4",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 4",
+    "notes": "Quilp knows of a Crimson Gift \u2014 favor from those beyond. The ichor may be ritual.",
+    "revealed": false,
+    "template": "jamerson-page-4"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-town-square",
+    "holder": "",
+    "id": "jamerson-page-5",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 5",
+    "notes": "The silent bell still tolls at night. Fear answers when it is named.",
+    "revealed": false,
+    "template": "jamerson-page-5"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "minster-abbey",
+    "holder": "",
+    "id": "jamerson-page-6",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 6",
+    "notes": "Graveyard ichor moved from his hand. A living blight \u2014 not a mere contagion.",
+    "revealed": false,
+    "template": "jamerson-page-6"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-garden",
+    "holder": "",
+    "id": "jamerson-page-7",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 7",
+    "notes": "A hollow-eyed woman touched him in the garden and fled with a warning.",
+    "revealed": false,
+    "template": "jamerson-page-7"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "minster-abbey",
+    "holder": "",
+    "id": "jamerson-page-8",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 8",
+    "notes": "Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments \u2014 and the priest.",
+    "revealed": false,
+    "template": "jamerson-page-8"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-smugglers-tunnels",
+    "holder": "",
+    "id": "jamerson-page-9",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 9",
+    "notes": "He watched ichor writhe on a handkerchief. Alive. Profane. Far from its source.",
+    "revealed": false,
+    "template": "jamerson-page-9"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "",
+    "holder": "pc",
+    "id": "jamersons-letter",
+    "improvised": false,
+    "kind": "document",
+    "name": "Jamerson's Letter",
+    "notes": "Jamerson wrote a week after landing \u2014 two weeks before you arrived \u2014 asking for help on a missing girl that already felt like the edge of a larger case.",
+    "revealed": false,
+    "template": "jamersons-letter"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-causeway",
+    "holder": "",
+    "id": "kiosk-door-key",
+    "improvised": false,
+    "kind": "key",
+    "name": "Kiosk Door Key",
+    "notes": "The booth key opens the causeway kiosk door.",
+    "revealed": false,
+    "template": "kiosk-door-key"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-causeway",
+    "holder": "",
+    "id": "lodging-receipt-kiosk",
+    "improvised": false,
+    "kind": "clue",
+    "name": "Kiosk Note",
+    "notes": "Jamerson used the causeway kiosk as a hideout.",
+    "revealed": false,
+    "template": "lodging-receipt-kiosk"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "",
+    "holder": "",
+    "id": "coins",
+    "improvised": false,
+    "kind": "generic",
+    "name": "Loose Coins",
+    "notes": "",
+    "revealed": false,
+    "template": "coins"
+   },
+   {
+    "abilities": [
+     "swing_plank"
+    ],
+    "art": "",
+    "at": "the-warehouse",
+    "holder": "",
+    "id": "plank",
+    "improvised": true,
+    "kind": "improvised",
+    "name": "Loose Plank",
+    "notes": "A loose plank leaning against the racks.",
+    "revealed": false,
+    "template": "plank"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "minster-abbey",
+    "holder": "",
+    "id": "preacher-seal",
+    "improvised": false,
+    "kind": "key",
+    "name": "Preacher's Seal",
+    "notes": "The preacher's seal opens the Old Ones chamber under the crypt.",
+    "revealed": false,
+    "template": "preacher-seal"
+   },
+   {
+    "abilities": [
+     "hurl_bottle"
+    ],
+    "art": "",
+    "at": "the-inn",
+    "holder": "",
+    "id": "bottle",
+    "improvised": true,
+    "kind": "improvised",
+    "name": "Rinsed Bottle",
+    "notes": "A rinsed bottle, empty and ready to break.",
+    "revealed": false,
+    "template": "bottle"
+   },
+   {
+    "abilities": [
+     "swing_chair"
+    ],
+    "art": "",
+    "at": "the-inn",
+    "holder": "",
+    "id": "chair",
+    "improvised": true,
+    "kind": "improvised",
+    "name": "Rush-seat Chair",
+    "notes": "A rush-seat chair, lighter than it looks.",
+    "revealed": false,
+    "template": "chair"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-inn",
+    "holder": "",
+    "id": "candle",
+    "improvised": false,
+    "kind": "tool",
+    "name": "Stub of Candle",
+    "notes": "A stub of candle beside the rinsed glass.",
+    "revealed": false,
+    "template": "candle"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-basement",
+    "holder": "",
+    "id": "torch",
+    "improvised": false,
+    "kind": "tool",
+    "name": "Tallow Torch",
+    "notes": "A tallow torch jammed behind the rack.",
+    "revealed": false,
+    "template": "torch"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "",
+    "holder": "",
+    "id": "mayors-letter",
+    "improvised": false,
+    "kind": "document",
+    "name": "The Mayor's Letter",
+    "notes": "The mayor confesses the pact that doomed Minster-on-Sea.",
+    "revealed": false,
+    "template": "mayors-letter"
+   },
+   {
+    "abilities": [
+     "Swing"
+    ],
+    "art": "",
+    "at": "the-dock",
+    "holder": "",
+    "id": "nail-board",
+    "improvised": true,
+    "kind": "improvised",
+    "name": "The Nail Board",
+    "notes": "A board studded with nails, leaning by the lamp post. One swing and it comes apart.",
+    "revealed": false,
+    "template": "nail-board"
+   },
+   {
+    "abilities": [],
+    "art": "",
+    "at": "the-warehouse",
+    "holder": "",
+    "id": "red-seal-scrap",
+    "improvised": false,
+    "kind": "clue",
+    "name": "Wax Seal Scrap",
+    "notes": "A shard of red wax bearing the seal. Quilp asked for proof like this.",
+    "revealed": false,
+    "template": "red-seal-scrap"
+   }
+  ],
+  "kit_items": [
+   {
+    "abilities": [
+     {
+      "cost": {
+       "Finesse": 1
+      },
+      "effect": {
+       "damage": "1d4"
+      },
+      "name": "quick_slash"
+     },
+     {
+      "check": {
+       "ability": "Finesse",
+       "dc": 14,
+       "partial": 2,
+       "tag": "cut"
+      },
+      "cost": {
+       "Brawn": 1,
+       "Finesse": 1
+      },
+      "effect": {
+       "damage": "1d6+1",
+       "status": "Bleeding",
+       "status_rounds": 2
+      },
+      "name": "hard_stab",
+      "partial_effect": {
+       "damage": "1d4"
+      }
+     }
+    ],
+    "id": "fishers-knife",
+    "kind": "weapon",
+    "name": "Fisher's Knife",
+    "notes": "On the skiffman's belt. He has not offered it."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Vision",
+       "dc": 12,
+       "partial": 3,
+       "tag": "perception"
+      },
+      "cost": {
+       "Vision": 1
+      },
+      "effect": {
+       "sanity": 1
+      },
+      "fail_effect": {
+       "sanity": -1
+      },
+      "name": "decipher"
+     }
+    ],
+    "id": "dock-lantern",
+    "kind": "tool",
+    "light": 2,
+    "name": "Dock Lantern",
+    "notes": "Still burning, set on the barrel."
+   },
+   {
+    "abilities": [
+     {
+      "cost": {
+       "Finesse": 1
+      },
+      "effect": {
+       "damage": "1d4"
+      },
+      "name": "quick_slash"
+     },
+     {
+      "check": {
+       "ability": "Finesse",
+       "dc": 14,
+       "partial": 2,
+       "tag": "cut"
+      },
+      "cost": {
+       "Brawn": 1,
+       "Finesse": 1
+      },
+      "effect": {
+       "damage": "1d6+1"
+      },
+      "name": "hard_stab",
+      "partial_effect": {
+       "damage": "1d4"
+      }
+     }
+    ],
+    "id": "knife",
+    "kind": "weapon",
+    "name": "Fisher's Knife",
+    "notes": "On the skiffman's belt. He has not offered it."
+   },
+   {
+    "abilities": [
+     {
+      "cost": {
+       "Brawn": 1
+      },
+      "effect": {
+       "grant": [
+        "coins"
+       ],
+       "journal": "Harbour Log \u2014 the red thing took the seal-wax."
+      },
+      "name": "pry"
+     }
+    ],
+    "id": "crowbar",
+    "kind": "tool",
+    "name": "Iron Wedge",
+    "notes": "Lying where the crate meets the planks."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Vision",
+       "dc": 12,
+       "partial": 3,
+       "tag": "perception"
+      },
+      "cost": {
+       "Vision": 1
+      },
+      "effect": {
+       "journal": "Red Sigil \u2014 the barrel's mark matches the seal in the abbey; the same red as the fog.",
+       "learn": [
+        "sigil-true"
+       ],
+       "sanity": 1
+      },
+      "fail_effect": {
+       "sanity": -1
+      },
+      "name": "decipher",
+      "partial_effect": {
+       "journal": "You glimpse a shape in the mark \u2014 almost a sigil."
+      }
+     }
+    ],
+    "id": "lantern",
+    "kind": "tool",
+    "light": 2,
+    "name": "Dock Lantern",
+    "notes": "Still burning, set on the barrel."
+   },
+   {
+    "id": "lodging-receipt",
+    "kind": "clue",
+    "name": "Lodging Receipt",
+    "notes": "Jamerson rented Room 3 at the Harbour Inn."
+   },
+   {
+    "id": "lodging-receipt-kiosk",
+    "kind": "clue",
+    "name": "Kiosk Note",
+    "notes": "Jamerson used the causeway kiosk as a hideout."
+   },
+   {
+    "id": "inn-matchbook",
+    "kind": "clue",
+    "name": "Inn Matchbook",
+    "notes": "The matchbook points to the Inn as Jamerson's workroom."
+   },
+   {
+    "id": "harbour-chart",
+    "kind": "document",
+    "name": "Harbour Chart",
+    "notes": "The chart shows the streets off the square: side street to inn and warehouse; market to alley and garden."
+   },
+   {
+    "id": "jamersons-letter",
+    "kind": "document",
+    "name": "Jamerson's Letter",
+    "notes": "Jamerson wrote a week after landing \u2014 two weeks before you arrived \u2014 asking for help on a missing girl that already felt like the edge of a larger case."
+   },
+   {
+    "id": "jamersons-journal",
+    "kind": "document",
+    "name": "Jamerson's Journal",
+    "notes": "Jamerson died at the dock grate. The priest lied. The chamber under the crypt is the wound."
+   },
+   {
+    "id": "jamerson-page-1",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 1",
+    "notes": "Jamerson already felt the townsfolk turning \u2014 the ichor in their souls."
+   },
+   {
+    "id": "jamerson-page-1-kiosk",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 1",
+    "notes": "Jamerson already felt the townsfolk turning \u2014 the ichor in their souls."
+   },
+   {
+    "id": "jamerson-page-2",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 2",
+    "notes": "Symbols near the bell. A townsman muttered of a Sealed Old One."
+   },
+   {
+    "id": "jamerson-page-3",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 3",
+    "notes": "Special consignments from London bear the underground seal. The church may be receiving them."
+   },
+   {
+    "id": "jamerson-page-4",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 4",
+    "notes": "Quilp knows of a Crimson Gift \u2014 favor from those beyond. The ichor may be ritual."
+   },
+   {
+    "id": "jamerson-page-5",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 5",
+    "notes": "The silent bell still tolls at night. Fear answers when it is named."
+   },
+   {
+    "id": "jamerson-page-6",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 6",
+    "notes": "Graveyard ichor moved from his hand. A living blight \u2014 not a mere contagion."
+   },
+   {
+    "id": "jamerson-page-7",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 7",
+    "notes": "A hollow-eyed woman touched him in the garden and fled with a warning."
+   },
+   {
+    "id": "jamerson-page-8",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 8",
+    "notes": "Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments \u2014 and the priest."
+   },
+   {
+    "id": "jamerson-page-9",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 9",
+    "notes": "He watched ichor writhe on a handkerchief. Alive. Profane. Far from its source."
+   },
+   {
+    "id": "jamerson-page-10",
+    "kind": "document",
+    "name": "Jamerson's Journal \u2014 Page 10",
+    "notes": "Cloaked watchers in the alleys. The noose was already around him."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Vision",
+       "dc": 11,
+       "partial": 2,
+       "tag": "puzzle"
+      },
+      "cost": {
+       "Vision": 1
+      },
+      "effect": {
+       "journal": "The fragments name the cellar door and the preacher's seal.",
+       "learn": [
+        "notes-deciphered",
+        "lodging-found"
+       ]
+      },
+      "fail_effect": {
+       "sanity": -1
+      },
+      "name": "assemble",
+      "partial_effect": {
+       "journal": "Half a map of the tunnels \u2014 not enough yet."
+      }
+     }
+    ],
+    "id": "jamerson-notes",
+    "kind": "clue",
+    "name": "Jamerson's Working Notes",
+    "notes": "Jamerson's notes point under the inn and toward the chapel seal."
+   },
+   {
+    "id": "kiosk-notes",
+    "kind": "clue",
+    "name": "Hideout Scrap",
+    "notes": "He hid in the kiosk and wrote of the cellar and the seal."
+   },
+   {
+    "id": "candle",
+    "kind": "tool",
+    "light": 1,
+    "name": "Stub of Candle",
+    "notes": "A stub of candle beside the rinsed glass."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Brawn",
+       "dc": 12,
+       "partial": 2,
+       "tag": "smash"
+      },
+      "cost": {
+       "Brawn": 1
+      },
+      "effect": {
+       "damage": 2
+      },
+      "name": "Swing",
+      "partial_effect": {
+       "damage": 1
+      }
+     }
+    ],
+    "id": "nail-board",
+    "kind": "improvised",
+    "name": "The Nail Board",
+    "notes": "A board studded with nails, leaning by the lamp post. One swing and it comes apart."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Finesse",
+       "dc": 12,
+       "partial": 2,
+       "tag": "throw"
+      },
+      "cost": {
+       "Finesse": 1
+      },
+      "effect": {
+       "damage": 2
+      },
+      "name": "hurl_bottle",
+      "partial_effect": {
+       "damage": 1
+      }
+     }
+    ],
+    "id": "bottle",
+    "kind": "improvised",
+    "name": "Rinsed Bottle",
+    "notes": "A rinsed bottle, empty and ready to break."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Brawn",
+       "dc": 13,
+       "partial": 2,
+       "tag": "smash"
+      },
+      "cost": {
+       "Brawn": 1
+      },
+      "effect": {
+       "damage": 3
+      },
+      "name": "swing_chair",
+      "partial_effect": {
+       "damage": 1
+      }
+     }
+    ],
+    "id": "chair",
+    "kind": "improvised",
+    "name": "Rush-seat Chair",
+    "notes": "A rush-seat chair, lighter than it looks."
+   },
+   {
+    "abilities": [
+     {
+      "check": {
+       "ability": "Brawn",
+       "dc": 12,
+       "partial": 2,
+       "tag": "smash"
+      },
+      "cost": {
+       "Brawn": 1
+      },
+      "effect": {
+       "damage": 2
+      },
+      "name": "swing_plank",
+      "partial_effect": {
+       "damage": 1
+      }
+     }
+    ],
+    "id": "plank",
+    "kind": "improvised",
+    "name": "Loose Plank",
+    "notes": "A loose plank leaning against the racks."
+   },
+   {
+    "id": "red-seal-scrap",
+    "kind": "clue",
+    "name": "Wax Seal Scrap",
+    "notes": "A shard of red wax bearing the seal. Quilp asked for proof like this."
+   },
+   {
+    "id": "dock-grate-key",
+    "kind": "key",
+    "name": "Dock Grate Key",
+    "notes": "The Night Watchman's key opens the tunnel grate to the docks."
+   },
+   {
+    "id": "kiosk-door-key",
+    "kind": "key",
+    "name": "Kiosk Door Key",
+    "notes": "The booth key opens the causeway kiosk door."
+   },
+   {
+    "id": "chapel-gate-key",
+    "kind": "key",
+    "name": "Chapel Gate Key",
+    "notes": "This opens the chapel gate from the town square."
+   },
+   {
+    "id": "chapel-key-warehouse",
+    "kind": "key",
+    "name": "Chapel Gate Key",
+    "notes": "A second key in Hale's desk: abbey gate."
+   },
+   {
+    "id": "chapel-key-kiosk",
+    "kind": "key",
+    "name": "Chapel Gate Key",
+    "notes": "Inside the Farrel safe: the abbey gate key."
+   },
+   {
+    "id": "chapel-key-inn",
+    "kind": "key",
+    "name": "Chapel Gate Key",
+    "notes": "In Jamerson's desk drawer: the abbey gate key he never used."
+   },
+   {
+    "id": "preacher-seal",
+    "kind": "key",
+    "name": "Preacher's Seal",
+    "notes": "The preacher's seal opens the Old Ones chamber under the crypt."
+   },
+   {
+    "id": "escape-key",
+    "kind": "key",
+    "name": "Escape Key",
+    "notes": "The key out of Minster-on-Sea."
+   },
+   {
+    "id": "mayors-letter",
+    "kind": "document",
+    "name": "The Mayor's Letter",
+    "notes": "The mayor confesses the pact that doomed Minster-on-Sea."
+   },
+   {
+    "id": "coins",
+    "kind": "generic",
+    "name": "Loose Coins"
+   },
+   {
+    "id": "torch",
+    "kind": "tool",
+    "light": 2,
+    "name": "Tallow Torch",
+    "notes": "A tallow torch jammed behind the rack."
+   }
+  ],
+  "locations": [
+   {
+    "ambience": "kiosk-roomtone.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "The window sash ticks. No wind moves the fog beyond the glass."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 1,
+      "owner": "the-inn-room",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Room 3. A rented upper room at the Harbour Inn. The bed is unslept. Papers are pinned and torn. This is where Jamerson worked \u2014 when the variant says so, the full trail is here.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-inn",
+      "name": "The Harbour Inn"
+     }
+    ],
+    "features": [
+     {
+      "id": "desk",
+      "name": "Jamerson's Desk",
+      "text": "A narrow desk. Scattered notes in Jamerson's hand wait to be pieced together."
+     },
+     {
+      "id": "bed",
+      "name": "The Narrow Bed",
+      "text": "Unslept. A coat hook holds nothing."
+     },
+     {
+      "id": "window",
+      "name": "The Window",
+      "text": "Looks down on the side street and, beyond, the warehouse roofs."
+     }
+    ],
+    "here": false,
+    "id": "the-inn-room",
+    "items": [
+     "chapel-gate-key"
+    ],
+    "known": true,
+    "music": "warehouse-drone.mp3",
+    "name": "Jamerson's Room",
+    "npcs": [],
+    "pos": [
+     0.78,
+     0.5
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "abbey-wind.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 2,
+        "op": "note",
+        "text": "A door slams in the nave \u2014 no wind, no hand you can see."
+       },
+       {
+        "after": 4,
+        "op": "note",
+        "text": "Ainsley's eyes flick to his cassock and back to you."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 4,
+      "owner": "minster-abbey",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Father Ainsley's nave. Cold wax and repentance. A locked gate faces the square; stone steps descend to the crypt. He keeps something in his cassock.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-town-square",
+      "name": "The Town Square"
+     },
+     {
+      "id": "the-crypt",
+      "name": "The Crypt"
+     }
+    ],
+    "features": [
+     {
+      "id": "altar",
+      "name": "The Altar",
+      "text": "Bare except for a ring of red wax. A torn leaf of Jamerson's hand may lie among the wax."
+     },
+     {
+      "id": "belfry",
+      "name": "The Belfry Door",
+      "text": "A heavy door beneath the tower, locked from the far side."
+     },
+     {
+      "id": "cassock-chest",
+      "name": "The Vestry Chest",
+      "text": "Ainsley's keeping. The preacher's seal may rest here \u2014 or on him."
+     },
+     {
+      "id": "graveyard",
+      "name": "The Abbey Graveyard",
+      "text": "Headstones lean in the abbey yard. Red ichor pools at one base as if the earth itself bled. A torn page is stuck to the wet stone."
+     }
+    ],
+    "here": false,
+    "id": "minster-abbey",
+    "items": [
+     "jamerson-page-6",
+     "jamerson-page-8",
+     "preacher-seal"
+    ],
+    "known": true,
+    "music": "chamber-doomed.mp3",
+    "name": "Minster Abbey",
+    "npcs": [
+     "the-abbey-minister"
+    ],
+    "pos": [
+     0.5,
+     0.7
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "alley-drone.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 2,
+        "op": "draw",
+        "text": "Something steps into the alley with you."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 2,
+      "owner": "the-back-alley",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Wet brick and refuse. The alley opens toward the walled garden. From here you can smell kitchen smoke from the inn's rear.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-fish-market",
+      "name": "The Fish Market"
+     },
+     {
+      "id": "the-garden",
+      "name": "The Walled Garden"
+     }
+    ],
+    "features": [
+     {
+      "id": "kitchen-vent",
+      "name": "Kitchen Vent",
+      "text": "Warm air and grease from the inn kitchen. The cellar is close."
+     },
+     {
+      "id": "refuse",
+      "name": "The Refuse Heap",
+      "text": "Broken crates and a torn notebook scrap."
+     }
+    ],
+    "here": false,
+    "id": "the-back-alley",
+    "items": [
+     "jamerson-page-10"
+    ],
+    "known": true,
+    "music": "warehouse-drone.mp3",
+    "name": "The Back Alley",
+    "npcs": [],
+    "pos": [
+     0.64,
+     0.58
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "causeway-water.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Out over the water, flitting lights dance like will-o'-the-wisps."
+       },
+       {
+        "after": 2,
+        "op": "note",
+        "text": "Resounding beats \u2014 a booming heart in the sky, not weather."
+       },
+       {
+        "after": 3,
+        "op": "note",
+        "text": "Something takes a step in the red mist ahead of you."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 3,
+      "owner": "the-causeway",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Stone stairs up from the water, still in the red mist. A ruined kiosk, coin binoculars, and a bin that has not been emptied.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "fog",
+    "exits": [
+     {
+      "id": "the-dock",
+      "name": "The Slipway"
+     },
+     {
+      "id": "the-town-square",
+      "name": "The Town Square"
+     },
+     {
+      "id": "the-kiosk",
+      "name": "The Kiosk"
+     }
+    ],
+    "features": [
+     {
+      "id": "arch",
+      "name": "Broken Arch",
+      "text": "The old arch over the causeway."
+     },
+     {
+      "id": "rubbish-bin",
+      "name": "The Rubbish Bin",
+      "text": "A bin gaping with refuse."
+     },
+     {
+      "id": "kiosk-front",
+      "name": "The Kiosk",
+      "text": "A ticket kiosk, roof sagging, glass broken. The door is shut and locked."
+     },
+     {
+      "id": "binoculars",
+      "name": "The Coin Binoculars",
+      "text": "Coin-operated binoculars, still sound."
+     }
+    ],
+    "here": false,
+    "id": "the-causeway",
+    "items": [
+     "kiosk-door-key",
+     "lodging-receipt-kiosk"
+    ],
+    "known": true,
+    "music": "warehouse-drone.mp3",
+    "name": "The Causeway",
+    "npcs": [],
+    "pos": [
+     0.22,
+     0.5
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "crypt-eerie.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 2,
+        "op": "note",
+        "text": "A dead mouse lies stiff on the stone, milky eyes following as you pass."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 2,
+      "owner": "the-crypt",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Damp stone beneath the abbey. An empty open coffin. A shrine of wax and rope. One stair climbs to the chapel. A sealed arch waits for the preacher's seal \u2014 the Old Ones chamber.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "darkness",
+    "exits": [
+     {
+      "id": "minster-abbey",
+      "name": "Minster Abbey"
+     },
+     {
+      "id": "the-smugglers-tunnels",
+      "name": "The Smuggler's Tunnels"
+     },
+     {
+      "id": "the-old-ones-chamber",
+      "name": "The Old Ones Chamber"
+     }
+    ],
+    "features": [
+     {
+      "id": "coffin",
+      "name": "The Open Coffin",
+      "text": "Empty. Straw and a broken clasp. Jamerson is not here."
+     },
+     {
+      "id": "shrine",
+      "name": "The Red Shrine",
+      "text": "Wax and rope, newer than the stone."
+     },
+     {
+      "id": "old-arch",
+      "name": "The Sealed Arch",
+      "text": "An arch filled with fitted stone and a recess shaped for a seal."
+     }
+    ],
+    "here": false,
+    "id": "the-crypt",
+    "items": [],
+    "known": false,
+    "music": "chamber-doomed.mp3",
+    "name": "The Crypt",
+    "npcs": [],
+    "pos": [
+     0.64,
+     0.74
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "fish-market.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Maggots work a forgotten tray. The market does not mind."
+       },
+       {
+        "after": 3,
+        "op": "note",
+        "text": "A stall cloth lifts with no wind."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 3,
+      "owner": "the-fish-market",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Stalls stand empty under the rot of old catch. Crates and barrels lie stacked and tipped. Red veins crawl the cobbles. A lane between them points into a back alley.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "fog",
+    "exits": [
+     {
+      "id": "the-town-square",
+      "name": "The Town Square"
+     },
+     {
+      "id": "the-back-alley",
+      "name": "The Back Alley"
+     }
+    ],
+    "features": [
+     {
+      "id": "market-crates",
+      "name": "The Stacked Crates",
+      "text": "Crates of old catch, wet and wrong. Something has swollen the wood from inside."
+     },
+     {
+      "id": "ruined-stall",
+      "name": "The Ruined Stall",
+      "text": "A fish stall torn open. Tables slick with red and dead catch."
+     },
+     {
+      "id": "bare-stall",
+      "name": "The Bare Stall",
+      "text": "Another stall, stripped bare."
+     },
+     {
+      "id": "alley-mouth",
+      "name": "The Alley Mouth",
+      "text": "A gap between stalls opens onto the back alley."
+     },
+     {
+      "id": "matchbook-crack",
+      "name": "The Stall Crack",
+      "text": "Wedged in a stall joint: a matchbook from the Harbour Inn, Jamerson's hand inside the cover."
+     }
+    ],
+    "here": false,
+    "id": "the-fish-market",
+    "items": [],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Fish Market",
+    "npcs": [],
+    "pos": [
+     0.5,
+     0.5
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "forest-night.mp3",
+    "art": "",
+    "clocks": [],
+    "description": "Wet earth and close trees. The town's fog thins to ordinary mist. Behind you, Minster-on-Sea burns its own name.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [],
+    "features": [],
+    "here": false,
+    "id": "the-forest",
+    "items": [],
+    "known": false,
+    "music": "",
+    "name": "The Forest Edge",
+    "npcs": [],
+    "pos": [
+     0.92,
+     0.367
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "inn-house-night.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "A floorboard creaks hard in the empty room. Your feet are still."
+       },
+       {
+        "after": 3,
+        "op": "note",
+        "text": "Craddock's warning hardens. He hides the red on his hands in the bar cloth."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 3,
+      "owner": "the-inn",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Gideon Craddock's common room. Tables set for a night that never came. Doors lead to the kitchen and upstairs to Room 3. Street and garden doors keep two ways out.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "lit",
+    "exits": [
+     {
+      "id": "the-side-street",
+      "name": "The Side Street"
+     },
+     {
+      "id": "the-garden",
+      "name": "The Walled Garden"
+     },
+     {
+      "id": "the-kitchen",
+      "name": "The Kitchen"
+     },
+     {
+      "id": "the-inn-room",
+      "name": "Jamerson's Room"
+     }
+    ],
+    "features": [
+     {
+      "id": "bar",
+      "name": "The Bar",
+      "text": "The bar, swept and dry. A single glass stands rinsed."
+     },
+     {
+      "id": "stairs",
+      "name": "The Stairs",
+      "text": "Narrow stairs to the upper room Jamerson paid for."
+     }
+    ],
+    "here": false,
+    "id": "the-inn",
+    "items": [
+     "bottle",
+     "candle",
+     "chair"
+    ],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Harbour Inn",
+    "npcs": [
+     "the-inn-keeper"
+    ],
+    "pos": [
+     0.64,
+     0.26
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "kiosk-roomtone.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Chalk on the pinboard catches your eye."
+       },
+       {
+        "after": 2,
+        "op": "note",
+        "text": "A gust flicks a dusty pamphlet open to a woodcut of a monster rising from waves."
+       },
+       {
+        "after": 3,
+        "op": "note",
+        "text": "Under the floorboards something ticks once \u2014 then the dark holds still again."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 3,
+      "owner": "the-kiosk",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "The kiosk's inside is dark. Moonlight comes through the broken window onto a safe, a dead cash register, a cold candle, and a pinboard of scrawls. A corner has been lived in \u2014 blanket, tin cup, Jamerson's hand on a scrap.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "darkness",
+    "exits": [
+     {
+      "id": "the-causeway",
+      "name": "The Causeway"
+     }
+    ],
+    "features": [
+     {
+      "id": "candle",
+      "name": "The Candle",
+      "text": "A candle in a pool of wax that is still soft."
+     },
+     {
+      "id": "register",
+      "name": "The Cash Register",
+      "text": "An old register, locked."
+     },
+     {
+      "id": "pinboard",
+      "name": "The Pinboard",
+      "text": "Notes and scrawls. One torn page looks like Jamerson's hand."
+     },
+     {
+      "id": "safe",
+      "name": "The Farrel Safe",
+      "text": "A Farrel, Herring & Co. safe, sinking through rotten boards."
+     },
+     {
+      "id": "hideout-corner",
+      "name": "The Lived-In Corner",
+      "text": "A blanket, a tin cup, and a stub of candle. Someone used this kiosk as a hideout."
+     }
+    ],
+    "here": false,
+    "id": "the-kiosk",
+    "items": [
+     "jamerson-page-1-kiosk",
+     "kiosk-notes"
+    ],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Kiosk",
+    "npcs": [],
+    "pos": [
+     0.36,
+     0.633
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "inn-house-night.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 2,
+        "op": "note",
+        "text": "A pot lid rattles once on the cold hob."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 2,
+      "owner": "the-kitchen",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Grease and iron. A stair drops to the larder. Knives are gone from the block; one remains.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-inn",
+      "name": "The Harbour Inn"
+     },
+     {
+      "id": "the-basement",
+      "name": "The Larder"
+     }
+    ],
+    "features": [
+     {
+      "id": "block",
+      "name": "The Knife Block",
+      "text": "Most blades are missing. One cheap knife remains."
+     },
+     {
+      "id": "cellar-stair",
+      "name": "Cellar Stair",
+      "text": "Stone steps down into the larder."
+     }
+    ],
+    "here": false,
+    "id": "the-kitchen",
+    "items": [],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Kitchen",
+    "npcs": [],
+    "pos": [
+     0.78,
+     0.367
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "larder-basement.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Drips count time in the dark."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 1,
+      "owner": "the-basement",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Cool stone and hanging hooks. Behind a false rack the brickwork is newer \u2014 a hidden door into the smugglers' tunnels.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "darkness",
+    "exits": [
+     {
+      "id": "the-kitchen",
+      "name": "The Kitchen"
+     },
+     {
+      "id": "the-smugglers-tunnels",
+      "name": "The Smuggler's Tunnels"
+     }
+    ],
+    "features": [
+     {
+      "id": "rack",
+      "name": "The Meat Rack",
+      "text": "Empty hooks. The wall behind is wrong."
+     },
+     {
+      "id": "hidden-door",
+      "name": "The Hidden Door",
+      "text": "Newer brick set into older stone. A seam a hand can find."
+     }
+    ],
+    "here": false,
+    "id": "the-basement",
+    "items": [
+     "torch"
+    ],
+    "known": false,
+    "music": "chamber-doomed.mp3",
+    "name": "The Larder",
+    "npcs": [],
+    "pos": [
+     0.92,
+     0.633
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "crypt-eerie.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "The chant does not need mouths. It is already in the stone."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 1,
+      "owner": "the-old-ones-chamber",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "A circular room under the crypt. Cultists and townsfolk freeze mid-rite around a pit of red light. The summoning is finishing. The town above is about to wake the bell.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "darkness",
+    "exits": [
+     {
+      "id": "the-crypt",
+      "name": "The Crypt"
+     }
+    ],
+    "features": [
+     {
+      "id": "pit",
+      "name": "The Red Pit",
+      "text": "Light without fire. The air pulls toward it."
+     },
+     {
+      "id": "circle",
+      "name": "The Circle",
+      "text": "Figures locked in the rite \u2014 some still human enough to fear you."
+     }
+    ],
+    "here": false,
+    "id": "the-old-ones-chamber",
+    "items": [],
+    "known": false,
+    "music": "chamber-doomed.mp3",
+    "name": "The Old Ones Chamber",
+    "npcs": [],
+    "pos": [
+     0.78,
+     0.767
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "alley-drone.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Boot scrapes echo once, then stop. No one turns the corner."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 1,
+      "owner": "the-side-street",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "A narrow street off the square. One way smells of stale beer and polish \u2014 the Harbour Inn. The other runs to the warehouse doors under a rusted sign.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-town-square",
+      "name": "The Town Square"
+     },
+     {
+      "id": "the-inn",
+      "name": "The Harbour Inn"
+     },
+     {
+      "id": "the-warehouse",
+      "name": "The Warehouse"
+     }
+    ],
+    "features": [
+     {
+      "id": "inn-front",
+      "name": "The Inn Door",
+      "text": "The Harbour Inn's street door. A chalk mark near the latch reads \"3\"."
+     },
+     {
+      "id": "warehouse-front",
+      "name": "Warehouse Doors",
+      "text": "Broad doors bound with iron. The night watch keeps them."
+     },
+     {
+      "id": "etched-stones",
+      "name": "Etched Stones",
+      "text": "Strange symbols cut into the paving toward the square \u2014 faded, yet wrong, like an old wound reopened. A torn page is wedged in a crack."
+     }
+    ],
+    "here": false,
+    "id": "the-side-street",
+    "items": [
+     "jamerson-page-2"
+    ],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Side Street",
+    "npcs": [],
+    "pos": [
+     0.5,
+     0.3
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "dock-waves.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "A whisper rides the waves against the piles \u2014 not the sea's voice, and not yours. Gulls cry as if answering it."
+       },
+       {
+        "after": 2,
+        "op": "note",
+        "text": "The skiffman will not meet your eye. \"I will not stay to see what this place is hiding. Get back in the skiff, or I leave without you.\""
+       },
+       {
+        "after": 3,
+        "op": "cast_off",
+        "text": "The skiffman casts off without you. The gap where the hull was goes dark."
+       },
+       {
+        "after": 4,
+        "op": "climate",
+        "text": "Red fog rolls in over the gap he left. The lamp on the barrel is a small island of light."
+       },
+       {
+        "after": 5,
+        "op": "close_in",
+        "text": ""
+       },
+       {
+        "after": 6,
+        "op": "note",
+        "text": "On the planks a grotesque fish lies bloated and slick. It shudders once and bursts, spraying rot into the fog \u2014 the smell clings like a hand on the throat."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 6,
+      "owner": "the-dock",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Weathered planks under a dock lamp, the hull knocking the pilings. The air is brine and rotting fish. The lamp keeps the slipway lit \u2014 for now.",
+    "encounters": [],
+    "enemies": [
+     "fog-maggot_1eb9db4d5698",
+     "fog-maggot_e7647764f676"
+    ],
+    "environment": "fog",
+    "exits": [
+     {
+      "id": "the-causeway",
+      "name": "The Causeway"
+     }
+    ],
+    "features": [
+     {
+      "id": "barrel",
+      "name": "Wax-sealed Barrel",
+      "text": "A barrel set on the planks. The lid is sealed with wax. The dock lantern sits on top \u2014 bare hands will not lift the lid while it burns there."
+     },
+     {
+      "id": "crate",
+      "name": "Salt-crust Crate",
+      "text": "A crate shoved against the pilings, salted stiff. The lid is wedged shut \u2014 a knife and a hard pull might free it."
+     },
+     {
+      "id": "tide-stairs",
+      "name": "Tide-Stairs",
+      "text": "Wet steps that drop from the slipway into the red water."
+     },
+     {
+      "id": "boat",
+      "name": "The Skiff",
+      "text": "The skiff that brought you, still knocking the pilings."
+     }
+    ],
+    "here": true,
+    "id": "the-dock",
+    "items": [
+     "crowbar",
+     "harbour-chart",
+     "lantern",
+     "nail-board"
+    ],
+    "known": true,
+    "music": "dock-drone.mp3",
+    "name": "The Slipway",
+    "npcs": [
+     "the-captain"
+    ],
+    "pos": [
+     0.08,
+     0.5
+    ],
+    "visited": true
+   },
+   {
+    "ambience": "tunnels-echo.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "A tripwire scrapes. You freeze; it holds."
+       },
+       {
+        "after": 3,
+        "op": "note",
+        "text": "Wet footsteps that are not yours stop when you stop."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 3,
+      "owner": "the-smugglers-tunnels",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Narrow winding passages under the town. One branch climbs to the warehouse. Another ends at a grate toward the docks \u2014 and a body leans against it. A third runs toward the crypt.",
+    "encounters": [
+     "crawling-hunger"
+    ],
+    "enemies": [
+     "enemy-writhing-mass"
+    ],
+    "environment": "darkness",
+    "exits": [
+     {
+      "id": "the-basement",
+      "name": "The Larder"
+     },
+     {
+      "id": "the-warehouse",
+      "name": "The Warehouse"
+     },
+     {
+      "id": "the-crypt",
+      "name": "The Crypt"
+     },
+     {
+      "id": "the-dock",
+      "name": "The Slipway"
+     }
+    ],
+    "features": [
+     {
+      "id": "dock-grate",
+      "name": "The Dock Grate",
+      "text": "Iron grate toward the slipway. Inspector Jamerson leans against it, coat dark with tunnel damp. His journal is under one hand."
+     },
+     {
+      "id": "tripwire",
+      "name": "The Tripwire",
+      "text": "A low wire across a choke point."
+     },
+     {
+      "id": "ladder-up",
+      "name": "Warehouse Ladder",
+      "text": "A ladder bolted into brick, rising toward the warehouse floor."
+     }
+    ],
+    "here": false,
+    "id": "the-smugglers-tunnels",
+    "items": [
+     "jamerson-page-9",
+     "jamersons-journal"
+    ],
+    "known": false,
+    "music": "chamber-doomed.mp3",
+    "name": "The Smuggler's Tunnels",
+    "npcs": [],
+    "pos": [
+     0.78,
+     0.633
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "alley-drone.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 2,
+        "op": "note",
+        "text": "For a breath the square stills \u2014 an eerie calm."
+       },
+       {
+        "after": 4,
+        "op": "note",
+        "text": "Mortimer Quilp's smile finds you across the paving."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 4,
+      "owner": "the-town-square",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "The open heart of Minster-on-Sea. At its center the old Town Bell stands as a monument \u2014 draped, roped, and silent. A weathered sign points to the fish market and a side street. Quilp's stall crouches in a recess. The square is quiet \u2014 until it is not.",
+    "encounters": [
+     "red-procession"
+    ],
+    "enemies": [
+     "enemy-Red Townsman"
+    ],
+    "environment": "fog",
+    "exits": [
+     {
+      "id": "the-causeway",
+      "name": "The Causeway"
+     },
+     {
+      "id": "the-side-street",
+      "name": "The Side Street"
+     },
+     {
+      "id": "the-fish-market",
+      "name": "The Fish Market"
+     },
+     {
+      "id": "minster-abbey",
+      "name": "Minster Abbey"
+     }
+    ],
+    "features": [
+     {
+      "id": "bell",
+      "name": "The Old Town Bell",
+      "text": "The old Town Bell at the center of the square \u2014 a monument to a time before. Dark cloth is lashed over the bronze; ropes stake it to the paving. Something in it is not still."
+     },
+     {
+      "id": "stall",
+      "name": "The Curio Shop",
+      "text": "Mortimer Quilp's shop, crammed into a recess."
+     },
+     {
+      "id": "chapel-gate",
+      "name": "The Chapel Gate",
+      "text": "Iron gate toward the abbey. A heavy lock holds it shut from the square."
+     },
+     {
+      "id": "well",
+      "name": "The Drowned Well",
+      "text": "A well of black water, ringed with red wax."
+     }
+    ],
+    "here": false,
+    "id": "the-town-square",
+    "items": [
+     "jamerson-page-4",
+     "jamerson-page-5"
+    ],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Town Square",
+    "npcs": [
+     "the-curio-shop-keeper"
+    ],
+    "pos": [
+     0.36,
+     0.367
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "garden-wind.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Something crashes beyond the wall. The forest door is the way that does not lead back into the red."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 1,
+      "owner": "the-garden",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Overgrown beds and a rusted gate. One door returns to the Harbour Inn's garden wall. Beyond the far wall the trees stand close.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-back-alley",
+      "name": "The Back Alley"
+     },
+     {
+      "id": "the-inn",
+      "name": "The Harbour Inn"
+     },
+     {
+      "id": "the-forest",
+      "name": "The Forest Edge"
+     }
+    ],
+    "features": [
+     {
+      "id": "forest-door",
+      "name": "The Forest Door",
+      "text": "A door in the garden wall, painted green long ago."
+     },
+     {
+      "id": "inn-garden-door",
+      "name": "Inn Garden Door",
+      "text": "A low door into the Harbour Inn."
+     },
+     {
+      "id": "overgrown-bed",
+      "name": "Overgrown Beds",
+      "text": "Tangled beds and damp earth. Something pale may have knelt here; a scrap of paper lies under the thorns."
+     }
+    ],
+    "here": false,
+    "id": "the-garden",
+    "items": [
+     "jamerson-page-7"
+    ],
+    "known": false,
+    "music": "warehouse-drone.mp3",
+    "name": "The Walled Garden",
+    "npcs": [],
+    "pos": [
+     0.78,
+     0.233
+    ],
+    "visited": false
+   },
+   {
+    "ambience": "warehouse-drone.mp3",
+    "art": "",
+    "clocks": [
+     {
+      "beats": [
+       {
+        "after": 1,
+        "op": "note",
+        "text": "Befouled air billows from the racks."
+       },
+       {
+        "after": 3,
+        "op": "note",
+        "text": "Hale's silence breaks. He will not be asked about the red-seal crates again."
+       }
+      ],
+      "cleared": false,
+      "current": 0,
+      "id": "place-schedule",
+      "label": "Place clock",
+      "maximum": 3,
+      "owner": "the-warehouse",
+      "shape": "schedule",
+      "visibility": "gm"
+     }
+    ],
+    "description": "Ewan Hale's watch. Rusted racks, red-sealed crates, a desk in the shadow, and a hatch into the tunnels.",
+    "encounters": [],
+    "enemies": [],
+    "environment": "dim",
+    "exits": [
+     {
+      "id": "the-side-street",
+      "name": "The Side Street"
+     },
+     {
+      "id": "the-smugglers-tunnels",
+      "name": "The Smuggler's Tunnels"
+     }
+    ],
+    "features": [
+     {
+      "id": "red-seal-crate",
+      "name": "Red-Seal Crate",
+      "text": "A crate stamped with the same red seal as the slipway barrels."
+     },
+     {
+      "id": "watchman-desk",
+      "name": "Hale's Desk",
+      "text": "A scarred desk in the thickest shadow. Keys and papers hide in the drawers."
+     },
+     {
+      "id": "tunnel-hatch",
+      "name": "Tunnel Hatch",
+      "text": "A hatch in the floor toward the smugglers' tunnels."
+     }
+    ],
+    "here": false,
+    "id": "the-warehouse",
+    "items": [
+     "dock-grate-key",
+     "jamerson-page-3",
+     "plank",
+     "red-seal-scrap"
+    ],
+    "known": false,
+    "music": "chamber-doomed.mp3",
+    "name": "The Warehouse",
+    "npcs": [
+     "the-warehouse-night-watchman"
+    ],
+    "pos": [
+     0.64,
+     0.42
+    ],
+    "visited": false
+   }
+  ],
+  "npc_library": [
+   {
+    "id": "the-captain",
+    "motivations": "keep what he saw in the red water to himself; get off Minster-on-Sea",
+    "name": "The Skiffman",
+    "personality": "anxious, superstitious, a man apart from his own craft"
+   },
+   {
+    "id": "the-inn-keeper",
+    "motivations": "keep the inn standing and the town's secrets buried; send Charles away before dusk",
+    "name": "Gideon Craddock",
+    "personality": "gruff, short-tempered, a widower who will not meet a stranger's eye. He fidgets with a bar cloth to hide the red on his hands, and he mutters to his dead wife as if she were still in the room."
+   },
+   {
+    "id": "the-abbey-minister",
+    "motivations": "keep the Old Ones chamber sealed until the hour; drive the town back to the abbey through fear",
+    "name": "Father Malcolm Ainsley",
+    "personality": "gaunt, cryptic, pacing. He preaches the crimson plague as a purification and touches his cassock as if hiding something in it. He will not answer a straight question."
+   },
+   {
+    "id": "the-warehouse-night-watchman",
+    "motivations": "stay at his post; keep Charles out of the deeper racks",
+    "name": "Ewan Hale",
+    "personality": "silent, stoic, standing where the shadow is thickest. He shudders as if holding pain down, and now and then mutters to someone who is not there. Crimson has reached his hands and his neck."
+   },
+   {
+    "id": "the-curio-shop-keeper",
+    "motivations": "trade for proof of the red seal; seed a third die for those who bring him warehouse evidence",
+    "name": "Mortimer Quilp",
+    "personality": "thin, hunched, nasal, giggling at the wrong moment. He keeps a hand on whatever he is selling, and the smile lasts too long."
+   }
+  ],
+  "npcs": [
+   {
+    "alive": true,
+    "art": "",
+    "conditions": [],
+    "generated": false,
+    "hp": null,
+    "id": "the-warehouse-night-watchman",
+    "knowledge": [
+     "the tunnels ran smuggled goods out for years",
+     "last week's cargo never left the racks",
+     "he keeps the key to the dock grate in the tunnels",
+     "he was among the first to see the shipments with the red seal"
+    ],
+    "location": "the-warehouse",
+    "max_hp": null,
+    "motivations": "stay at his post; keep Charles out of the deeper racks",
+    "name": "Ewan Hale",
+    "notes": "",
+    "personality": "silent, stoic, standing where the shadow is thickest. He shudders as if holding pain down, and now and then mutters to someone who is not there. Crimson has reached his hands and his neck.",
+    "relationships": [
+     "took orders from a harbormaster who is no longer on the pay list",
+     "a rare word with Gideon Craddock, and nothing more",
+     "wears his mother's ring; the rest of his family is gone"
+    ],
+    "template": "the-warehouse-night-watchman"
+   },
+   {
+    "alive": true,
+    "art": "",
+    "conditions": [],
+    "generated": false,
+    "hp": null,
+    "id": "the-abbey-minister",
+    "knowledge": [
+     "he sealed the thing in the bell himself",
+     "the seal is written in red, and red is not holy here",
+     "a preacher's seal opens the Old Ones chamber under the crypt",
+     "an old pact with a figure in London brought the plague here",
+     "the plague is on his own skin; challenge his faith and the man is gone"
+    ],
+    "location": "minster-abbey",
+    "max_hp": null,
+    "motivations": "keep the Old Ones chamber sealed until the hour; drive the town back to the abbey through fear",
+    "name": "Father Malcolm Ainsley",
+    "notes": "",
+    "personality": "gaunt, cryptic, pacing. He preaches the crimson plague as a purification and touches his cassock as if hiding something in it. He will not answer a straight question.",
+    "relationships": [
+     "answered Inspector Jamerson's summons, and was not believed",
+     "claims no family but a congregation that has learned to fear him"
+    ],
+    "template": "the-abbey-minister"
+   },
+   {
+    "alive": true,
+    "art": "",
+    "conditions": [],
+    "generated": false,
+    "hp": null,
+    "id": "the-inn-keeper",
+    "knowledge": [
+     "the town has not gone quiet; it has gone away",
+     "the red fog came in from the water first",
+     "dock workers and sailors have spoken, in this room, of barrels marked with a crimson seal",
+     "Jamerson took the upper room and paid a week in advance",
+     "he will not talk about the stains on his hands; pressed on them, the plague in him answers"
+    ],
+    "location": "the-inn",
+    "max_hp": null,
+    "motivations": "keep the inn standing and the town's secrets buried; send Charles away before dusk",
+    "name": "Gideon Craddock",
+    "notes": "",
+    "personality": "gruff, short-tempered, a widower who will not meet a stranger's eye. He fidgets with a bar cloth to hide the red on his hands, and he mutters to his dead wife as if she were still in the room.",
+    "relationships": [
+     "served Inspector Jamerson every night of the week he vanished",
+     "an occasional word with Ewan Hale, and nothing warmer",
+     "still speaks to his wife"
+    ],
+    "template": "the-inn-keeper"
+   },
+   {
+    "alive": true,
+    "art": "",
+    "conditions": [],
+    "generated": false,
+    "hp": null,
+    "id": "the-curio-shop-keeper",
+    "knowledge": [
+     "what the red things in the water were hauling up",
+     "the bell's tongue was a gift, not a theft",
+     "a scrap of red-seal wax from the warehouse crates is what he wants for a third die"
+    ],
+    "location": "the-town-square",
+    "max_hp": null,
+    "motivations": "trade for proof of the red seal; seed a third die for those who bring him warehouse evidence",
+    "name": "Mortimer Quilp",
+    "notes": "",
+    "personality": "thin, hunched, nasal, giggling at the wrong moment. He keeps a hand on whatever he is selling, and the smile lasts too long.",
+    "relationships": [
+     "no friends; only the people who bring him curios",
+     "he has met Charles before, in a shop that was not there a moment earlier"
+    ],
+    "template": "the-curio-shop-keeper"
+   },
+   {
+    "alive": true,
+    "art": "",
+    "conditions": [],
+    "generated": false,
+    "hp": null,
+    "id": "the-captain",
+    "knowledge": [
+     "The red fog is not natural",
+     "He ferried Inspector Jamerson to this slipway about three weeks ago",
+     "He has not seen or heard of Jamerson since putting him ashore",
+     "He does not know where Jamerson went, what he found, or why the town is wrong \u2014 only that it feels wrong",
+     "He will not invent news of the inspector, the bell, the abbey, or any town secret he has not lived",
+     "asked about the bell, the square, the abbey, a plague source, or what hides in town, he hedges or refuses \u2014 he does not explain them"
+    ],
+    "location": "the-dock",
+    "max_hp": null,
+    "motivations": "keep what he saw in the red water to himself; get off Minster-on-Sea",
+    "name": "The Skiffman",
+    "notes": "",
+    "personality": "anxious, superstitious, a man apart from his own craft",
+    "relationships": [
+     "brought Jamerson to shore three weeks ago and never saw him again",
+     "owes the harbormaster a debt he cannot name"
+    ],
+    "template": "the-captain"
+   }
+  ],
+  "objectives": [
+   {
+    "description": "Track him to the Harbour Inn, Room 3 ",
+    "name": "Find Jamerson's Lodgings",
+    "status": "open",
+    "when": "start"
+   },
+   {
+    "description": "Piece together his working notes and torn journal pages for the cellar, tunnels, and preacher's seal.",
+    "name": "Decipher Jamerson's Messages",
+    "status": "open",
+    "when": "start"
+   },
+   {
+    "description": "Gather Jamerson's scattered journal pages and proof from chapel, warehouse, and crypt \u2014 the island is a testing ground for the crimson blight.",
+    "name": "Uncover Evidence",
+    "status": "open",
+    "when": "start"
+   },
+   {
+    "description": "Uncover Inspector Jamerson's fate at the dock grate and learn the source of the corruption before confronting what the bell becomes.",
+    "name": "Find Jamerson's Fate",
+    "status": "open",
+    "when": "start"
+   },
+   {
+    "description": "Enter the Old Ones chamber, then defeat the Sealed Abomata in the town square.",
+    "name": "Silence the Bell",
+    "status": "open",
+    "when": "start"
+   },
+   {
+    "description": "With the escape key, leave by the forest door \u2014 or the abandoned skiff if the skiffman went overboard.",
+    "name": "Escape Minster",
+    "status": "open",
+    "when": "start"
+   },
+   {
+    "description": "Bring Quilp a scrap of the red seal for a third die.",
+    "name": "Quilp's Bargain",
+    "status": "open",
+    "when": "start"
+   }
+  ],
+  "ok": true,
+  "party": [
+   {
+    "ac": 10,
+    "conditions": [],
+    "dead": false,
+    "hp": 15,
+    "id": "pc",
+    "inventory": [
+     {
+      "id": "jamersons-letter",
+      "name": "Jamerson's Letter"
+     },
+     {
+      "id": "fishers-knife_821e597008d5",
+      "name": "Fisher's Knife"
+     }
+    ],
+    "known_places": [
+     "minster-abbey",
+     "the-back-alley",
+     "the-causeway",
+     "the-dock",
+     "the-inn-room"
+    ],
+    "location": "the-dock",
+    "max_hp": 15,
+    "max_sanity": 10,
+    "name": "Charles Mayhew",
+    "portrait": "charles.jpg",
+    "sanity": 10
+   }
+  ],
+  "public": {
+   "clock": "1 Deepwinter, year 1 \u00b7 09:15",
+   "curtain": false,
+   "show": {
+    "art": "",
+    "kind": "handout",
+    "text": "Turn back. The bell does not ring for the living.",
+    "title": "A note nailed to the dock"
+   },
+   "weather": "Sea fret rolling in off the mudflats"
+  },
+  "ruleset": "dicebound",
+  "scenario": "The Bell's Red Requiem",
+  "scenario_id": "minster-requiem",
+  "status": "active",
+  "tables": [
+   {
+    "id": "names",
+    "name": "Names",
+    "rows": [
+     "Ansel Ashgrove",
+     "Ansel Blackwood",
+     "Brigid Ashgrove",
+     "Brigid Blackwood",
+     "Corwin Ashgrove",
+     "Corwin Blackwood",
+     "Dagny Ashgrove",
+     "Dagny Blackwood",
+     "Elias Ashgrove",
+     "Elias Blackwood",
+     "Fenna Ashgrove",
+     "Fenna Blackwood",
+     "Gideon Ashgrove",
+     "Gideon Blackwood",
+     "Hester Ashgrove",
+     "Hester Blackwood",
+     "Isolde Ashgrove",
+     "Isolde Blackwood",
+     "Jasper Ashgrove",
+     "Jasper Blackwood",
+     "Katrin Ashgrove",
+     "Katrin Blackwood",
+     "Lucan Ashgrove",
+     "Lucan Blackwood"
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "weather",
+    "name": "Weather",
+    "rows": [
+     "Thick fog",
+     "Cold drizzle",
+     "Heavy rain",
+     "Grey and still",
+     "Storm over the water",
+     "Clear, bitter night",
+     "Sea mist"
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "traits",
+    "name": "Personality",
+    "rows": [
+     "nervous, keeps glancing at the door",
+     "warm and over-familiar",
+     "curt and suspicious",
+     "cheerful until money comes up",
+     "grief-stricken and distracted",
+     "proud, quick to take offence",
+     "soft-spoken and precise",
+     "loud, laughs at their own jokes",
+     "pious, quotes scripture",
+     "bored and half asleep",
+     "watchful, says little",
+     "kind, but hiding something",
+     "greedy and blunt",
+     "brave to the point of foolishness",
+     "superstitious, wears charms"
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "motives",
+    "name": "Motivations",
+    "rows": [
+     "wants to leave town before something happens",
+     "owes money to the wrong people",
+     "is protecting a family member",
+     "wants revenge for an old wrong",
+     "is looking for someone who went missing",
+     "wants to be left alone",
+     "is selling information to whoever pays",
+     "believes the party can save them",
+     "is secretly working for the enemy",
+     "wants to prove themselves",
+     "hopes to find a lost heirloom",
+     "fears what they saw last night"
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "encounters",
+    "name": "Encounters",
+    "rows": [
+     "Fog Maggot",
+     "Red Townsman",
+     "The Sealed Abomata",
+     "Writhing Mass"
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "loot",
+    "name": "Loot",
+    "rows": [
+     "Chapel Gate Key",
+     "Dock Grate Key",
+     "Dock Lantern",
+     "Escape Key",
+     "Fisher's Knife",
+     "Harbour Chart",
+     "Hideout Scrap",
+     "Inn Matchbook",
+     "Iron Wedge",
+     "Jamerson's Journal",
+     "Jamerson's Journal \u2014 Page 1",
+     "Jamerson's Journal \u2014 Page 10",
+     "Jamerson's Journal \u2014 Page 2",
+     "Jamerson's Journal \u2014 Page 3",
+     "Jamerson's Journal \u2014 Page 4",
+     "Jamerson's Journal \u2014 Page 5",
+     "Jamerson's Journal \u2014 Page 6",
+     "Jamerson's Journal \u2014 Page 7",
+     "Jamerson's Journal \u2014 Page 8",
+     "Jamerson's Journal \u2014 Page 9",
+     "Jamerson's Letter",
+     "Jamerson's Working Notes",
+     "Kiosk Door Key",
+     "Kiosk Note",
+     "Lodging Receipt",
+     "Loose Coins",
+     "Loose Plank",
+     "Preacher's Seal",
+     "Rinsed Bottle",
+     "Rush-seat Chair",
+     "Stub of Candle",
+     "Tallow Torch",
+     "The Mayor's Letter",
+     "The Nail Board",
+     "Wax Seal Scrap"
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "rumours",
+    "name": "Rumours",
+    "rows": [
+     "Clues point to where Jamerson lodged.",
+     "You have found Jamerson's lodgings.",
+     "Jamerson's notes name the cellar door, the tunnels, and the preacher's seal.",
+     "Chapel evidence ties the red seal to Ainsley's rite.",
+     "Warehouse crates carry the same seal as the slipway barrels.",
+     "The crypt shrine and sealed arch wait for the preacher's seal.",
+     "Jamerson died leaning on the dock grate in the smugglers' tunnels.",
+     "The Old Ones chamber is open. The summoning finishes; the square will wake the bell.",
+     "The Sealed Abomata is down in the square. The escape key and the mayor's letter are yours.",
+     "Quilp will seed a third die for red-seal wax.",
+     "Quilp kept his bargain.",
+     "Quilp deals in curios and destinies.",
+     "Hale saw the red-seal shipments first.",
+     "Ainsley knows the London pact that brought the plague.",
+     "Craddock wants Charles gone before dusk.",
+     "The plague shows in Craddock's pallor and shaking hands.",
+     "Craddock is no longer the man who kept the inn.",
+     "Hale's crimson stain spreads; he mutters to someone absent.",
+     "The Night Watchman is claimed; only the plague answers now.",
+     "Ainsley preaches the plague as purification; the congregation thins.",
+     "Father Ainsley is a hollowed vessel of the crimson faith.",
+     "The skiffman saw something in the red water."
+    ],
+    "source": "built-in"
+   },
+   {
+    "id": "tbl_bd373f9ef8da",
+    "name": "Fishing village rumours",
+    "rows": [
+     "The harbourmaster drinks with strangers.",
+     "Lights in the bell tower.",
+     "Nets came up red."
+    ],
+    "source": "gm"
+   }
+  ],
+  "threat": true
+ }
+}

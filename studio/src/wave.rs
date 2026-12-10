@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::thread;
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::DecoderOptions;
@@ -28,6 +27,24 @@ enum Slot {
 fn cache() -> &'static Mutex<HashMap<String, Slot>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Slot>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lengths() -> &'static Mutex<HashMap<String, f64>> {
+    static LENGTHS: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
+    LENGTHS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Length in seconds, once [`peaks`] has decoded the file.
+pub fn seconds(path: &Path) -> Option<f64> {
+    lengths().lock().ok()?.get(path.to_string_lossy().as_ref()).copied()
+}
+
+fn remember_length(key: &str, seconds: f64) {
+    if seconds > 0.0 {
+        if let Ok(mut guard) = lengths().lock() {
+            guard.insert(key.to_string(), seconds);
+        }
+    }
 }
 
 fn waker() -> &'static Mutex<Option<Waker>> {
@@ -58,7 +75,8 @@ pub fn peaks(path: &Path) -> Vec<f32> {
     }
     let wake = waker().lock().ok().and_then(|slot| slot.clone());
     let Some(wake) = wake else {
-        let peaks = decode(path);
+        let (peaks, length) = decode(path);
+        remember_length(&key, length);
         if let Ok(mut guard) = cache().lock() {
             guard.insert(key, Slot::Ready(peaks.clone()));
         }
@@ -68,8 +86,9 @@ pub fn peaks(path: &Path) -> Vec<f32> {
         guard.insert(key.clone(), Slot::Pending);
     }
     let path = PathBuf::from(path);
-    thread::spawn(move || {
-        let peaks = decode(&path);
+    crate::net::background(move || {
+        let (peaks, length) = decode(&path);
+        remember_length(&key, length);
         if let Ok(mut guard) = cache().lock() {
             guard.insert(key, Slot::Ready(peaks));
         }
@@ -83,9 +102,9 @@ fn flat() -> Vec<f32> {
     vec![0.12; BARS]
 }
 
-fn decode(path: &Path) -> Vec<f32> {
+fn decode(path: &Path) -> (Vec<f32>, f64) {
     let Ok(file) = std::fs::File::open(path) else {
-        return flat();
+        return (flat(), 0.0);
     };
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -98,19 +117,21 @@ fn decode(path: &Path) -> Vec<f32> {
         &FormatOptions::default(),
         &MetadataOptions::default(),
     ) else {
-        return flat();
+        return (flat(), 0.0);
     };
     let mut format = probed.format;
     let Some(track) = format.default_track() else {
-        return flat();
+        return (flat(), 0.0);
     };
     let track_id = track.id;
     let Ok(mut decoder) =
         symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())
     else {
-        return flat();
+        return (flat(), 0.0);
     };
     let mut chunks = Vec::new();
+    let mut total_frames = 0u64;
+    let mut rate = 0u32;
     let mut acc = 0.0f32;
     let mut count = 0u32;
     while let Ok(packet) = format.next_packet() {
@@ -124,6 +145,8 @@ fn decode(path: &Path) -> Vec<f32> {
             continue;
         }
         let spec = *decoded.spec();
+        rate = spec.rate;
+        total_frames += decoded.frames() as u64;
         let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
         buffer.copy_interleaved_ref(decoded);
         let channels = spec.channels.count().max(1);
@@ -146,7 +169,8 @@ fn decode(path: &Path) -> Vec<f32> {
     if count > 0 {
         chunks.push(acc);
     }
-    resample(&chunks)
+    let length = if rate > 0 { total_frames as f64 / f64::from(rate) } else { 0.0 };
+    (resample(&chunks), length)
 }
 
 fn resample(chunks: &[f32]) -> Vec<f32> {

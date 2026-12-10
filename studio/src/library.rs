@@ -1,11 +1,11 @@
 //! The scenario library, laid out as the main app's Scenarios page.
 //!
-//! Cards on the left, the table panel on the right. Editor and Rules live in the header.
+//! Store scenarios: offers for sale and catalog work you own. Tables start from Play.
 
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::model::{Company, Studio};
+use crate::model::Studio;
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
@@ -24,93 +24,50 @@ fn page(s: &Studio, k: &Kit) -> El {
 fn cards(s: &Studio, k: &Kit) -> El {
     let mut covers = Vec::new();
     if !s.archived_view {
-        let join_foot = if s.desk.is_some() {
-            "Return to the table"
-        } else {
-            "Paste a guest invite"
-        };
-        let join_art = crate::pictures::open_scenario_art("library.yaml|join-table.png");
-        covers.push(
-            shell::cover_with_art(k, "Join a table", join_foot, s.library_join, join_art.as_ref())
-                .on_press(|s: &mut Studio| s.pick_join_table())
-                .key("join-table"),
-        );
+        for offer in crate::model::shop_offer_scenarios() {
+            let owned = s.scenarios.iter().any(|scene| scene.id == offer.id);
+            let id = offer.id.clone();
+            let on = s.shop_pick.as_deref() == Some(offer.id.as_str())
+                || (owned && s.platform.store.pick.is_none() && s.scenario.as_deref() == Some(offer.id.as_str()));
+            covers.push(
+                shell::cover_with_art(k, &offer.title, &s.ruleset_label(&offer.ruleset), on, None)
+                    .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
+                    .key(format!("scenario-{}", offer.id)),
+            );
+        }
     }
     for scene in s.scenarios.iter().filter(|scene| {
-        !scene.file.is_empty() && s.scenario_archived(&scene.file) == s.archived_view
+        s.in_shop_scenario(scene) && s.scenario_archived(&scene.file) == s.archived_view
     }) {
         let id = scene.id.clone();
-        let on = !s.library_join && s.scenario.as_deref() == Some(scene.id.as_str());
+        let on = s.shop_pick.is_none()
+            && s.platform.store.pick.is_none()
+            && s.scenario.as_deref() == Some(scene.id.as_str());
         let art = crate::pictures::open_scenario_art(&scene.art);
         covers.push(
-            shell::cover_with_art(k, &scene.title, &scene.ruleset, on, art.as_ref())
-                .on_press(move |s: &mut Studio| s.pick_scenario(&id))
+            shell::cover_with_art(k, &scene.title, &s.ruleset_label(&scene.ruleset), on, art.as_ref())
+                .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
                 .key(format!("scenario-{}", scene.id)),
         );
     }
-    shell::scrolling(
-        col()
-            .w_full()
-            .padding(16.0)
-            .pb(32.0)
-            .pl(shell::PAGE_INSET)
-            .gap(16.0)
-            .child(if covers.is_empty() {
-                shell::prose(
-                    k,
-                    if s.archived_view {
-                        "Nothing archived yet."
-                    } else {
-                        "No scenarios here yet. Open Custom Scenarios to author one."
-                    },
-                )
-            } else {
-                shell::cover_rows(s, covers)
-            }),
-    )
-}
-
-fn join_panel(s: &Studio, k: &Kit) -> El {
-    let mut column = col()
-        .key("join-panel")
+    let mut page = col()
         .w_full()
-        .h_full()
-        .min_h(0.0)
         .padding(16.0)
-        .gap(12.0)
-        .child(shell::stack_title(k, "Join a table"));
-    if s.desk.is_some() {
-        column = column.child(
-            Button::new("Return to current table")
-                .variant(ButtonVariant::Submit)
-                .help("Open the desk already running on this machine")
-                .on_press(|s: &mut Studio| s.reveal_desk())
-                .build(k)
-                .w_full()
-                .key("return-table"),
-        );
-    } else {
-        column = column
-            .child(
-                TextInput::new(&s.desk_invite)
-                    .label("Guest invite")
-                    .width(None)
-                    .on_edit(|s: &mut Studio| &mut s.desk_invite)
-                    .on_change(|_: &mut Studio, _| {})
-                    .build(k),
-            )
-            .child(
-                Button::new("Join table")
-                    .variant(ButtonVariant::Submit)
-                    .disabled(s.desk_invite.text.trim().is_empty())
-                    .help("Paste a guest invite URL first")
-                    .on_press(|s: &mut Studio| s.join_desk())
-                    .build(k)
-                    .w_full()
-                    .key("join-table-button"),
-            );
+        .pb(32.0)
+        .pl(shell::PAGE_INSET)
+        .gap(16.0);
+    if !s.archived_view {
+        page = page.child(shell::kicker(k, "Catalog"));
     }
-    column.child(status_line(k, shell::visible_status(s.surface, &s.status)))
+    page = page.child(if covers.is_empty() {
+        shell::prose(k, "Nothing archived yet.")
+    } else {
+        shell::cover_rows(s, covers)
+    });
+    if !s.archived_view {
+        page = page.child(crate::community::shelf(s, k, "scenario"));
+    }
+    shell::scrolling(page)
 }
 
 fn status_line(k: &Kit, status: &str) -> El {
@@ -127,10 +84,18 @@ fn status_line(k: &Kit, status: &str) -> El {
 }
 
 fn panel(s: &Studio, k: &Kit) -> El {
-    if s.library_join {
-        return join_panel(s, k);
+    if let Some(community) = crate::community::panel(s, k, "scenario") {
+        return community;
     }
-    let Some(scene) = s.open_scenario() else {
+    let offer = s
+        .shop_pick
+        .as_deref()
+        .and_then(crate::model::shop_offer_scenario)
+        .filter(|offer| !s.scenarios.iter().any(|scene| scene.id == offer.id));
+    let Some(scene) = offer.as_ref().or_else(|| {
+        s.open_scenario()
+            .filter(|scene| s.shop_pick.is_none() && (s.in_shop_scenario(scene) || scene.file.is_empty()))
+    }) else {
         return col()
             .key("shop-scenario-inspector")
             .padding(16.0)
@@ -139,19 +104,10 @@ fn panel(s: &Studio, k: &Kit) -> El {
                 "Pick a scenario to see what it is, whether it is in your library, and add it to your cart.",
             ));
     };
-    let owned = !scene.file.is_empty();
+    let owned = offer.is_none();
     let cart_id = format!("scenario:{}", scene.id);
-    let in_cart = s.shop_cart_has(&cart_id);
+    let in_cart = s.shop_cart_has(&cart_id) || s.shop_cart_has(&scene.id);
     let buy_id = scene.id.clone();
-    let on_table = s
-        .desk
-        .as_ref()
-        .is_some_and(|desk| desk.scenario_id == scene.id);
-    let ruleset_line = if on_table {
-        format!("{} · On the table", scene.ruleset)
-    } else {
-        scene.ruleset.clone()
-    };
     let mut column = col()
         .key("shop-scenario-inspector")
         .w_full()
@@ -160,7 +116,7 @@ fn panel(s: &Studio, k: &Kit) -> El {
         .padding(16.0)
         .gap(12.0)
         .child(shell::stack_title(k, &scene.title))
-        .child(shell::kicker(k, &ruleset_line))
+        .child(shell::kicker(k, &s.ruleset_label(&scene.ruleset)))
         .child(
             shell::scrolling(col().w_full().gap(12.0).child(shell::prose(k, &scene.description)))
                 .grow(1.0)
@@ -177,39 +133,22 @@ fn panel(s: &Studio, k: &Kit) -> El {
             &cart_id,
             move |s| s.buy_shop_scenario(&buy_id),
         ));
-    if owned {
+    if owned && scene.file.is_empty() {
+        column = column.child(shell::prose(k, "Preview only — no file to run yet."));
+    } else if owned {
+        let play_id = scene.id.clone();
         column = column.child(
-            row()
+            Button::new("Open in Play")
+                .variant(ButtonVariant::Outline)
+                .help("Set up a table for this scenario on Play")
+                .on_press(move |s: &mut Studio| {
+                    s.pick_table_scenario(&play_id);
+                    s.show_play();
+                })
+                .build(k)
                 .w_full()
-                .gap(8.0)
-                .child(
-                    Button::new("Play")
-                        .variant(ButtonVariant::Outline)
-                        .help("Sit as a player")
-                        .on_press(|s: &mut Studio| {
-                            s.stage_picked();
-                            s.set_company(Company::Solo);
-                            s.play_table();
-                        })
-                        .build(k)
-                        .grow(1.0)
-                        .key("play-solo"),
-                )
-                .child(
-                    Button::new("Host")
-                        .variant(ButtonVariant::Outline)
-                        .help("Sit as GM")
-                        .on_press(|s: &mut Studio| {
-                            s.stage_picked();
-                            s.set_company(Company::Group);
-                            s.set_guide(crate::model::Guide::Human);
-                            s.play_table();
-                        })
-                        .build(k)
-                        .grow(1.0)
-                        .key("play-gm"),
-                ),
+                .key("shop-open-play"),
         );
     }
-    column.child(status_line(k, shell::visible_status(s.surface, &s.status)))
+    column.child(status_line(k, s.page_status()))
 }

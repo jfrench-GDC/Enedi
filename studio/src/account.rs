@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use rune::{El, TextEdit, col, row};
@@ -18,6 +19,8 @@ use serde_json::Value;
 use crate::model::Studio;
 use crate::shell;
 use crate::table::Launch;
+#[cfg(not(feature = "native"))]
+use crate::keyring;
 
 pub struct ModelDiscovery {
     url: String,
@@ -95,10 +98,18 @@ fn default_decider() -> String {
 
 impl Account {
     pub fn load() -> Account {
-        let Ok(text) = fs::read_to_string(settings_path()) else {
-            return Account::default();
-        };
-        serde_json::from_str(&text).unwrap_or_default()
+        let mut account: Account = fs::read_to_string(settings_path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if account.api_key.is_empty() {
+            account.api_key = saved_key();
+            remember_saved_key(&account.api_key);
+        } else if save_key(&account.api_key).is_ok() {
+            // An older settings file held the key in plain text. Rewriting drops it.
+            let _ = store_to(&settings_path(), &account);
+        }
+        account
     }
 
     pub fn launch(&self) -> Launch {
@@ -118,8 +129,13 @@ impl Account {
             api_url: self.api_url.trim().trim_end_matches('/').to_string(),
             api_key: self.api_key.trim().to_string(),
             manual: false,
+            lan: false,
         }
     }
+}
+
+pub fn settings_exist() -> bool {
+    settings_path().is_file()
 }
 
 fn settings_path() -> PathBuf {
@@ -128,14 +144,65 @@ fn settings_path() -> PathBuf {
 
 pub fn store(account: &Account) -> Result<(), String> {
     store_to(&settings_path(), account)
-        .map_err(|error| format!("Could not save settings: {error}"))
+        .map_err(|error| format!("Could not save settings: {error}"))?;
+    save_key(&account.api_key)
+}
+
+const KEY_SERVICE: &str = "com.dungeonmaster.studio";
+const KEY_ACCOUNT: &str = "gm-api-key";
+
+/// The key last read from or written to the system keychain, so typing in the
+/// settings field does not write the keychain on every keystroke.
+fn stored_key() -> &'static Mutex<Option<String>> {
+    static STORED: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    STORED.get_or_init(|| Mutex::new(None))
+}
+
+fn remember_saved_key(key: &str) {
+    *stored_key().lock().unwrap_or_else(|err| err.into_inner()) = Some(key.to_string());
+}
+
+fn saved_key() -> String {
+    if cfg!(test) {
+        return String::new();
+    }
+    keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT)
+        .and_then(|entry| entry.get_password())
+        .unwrap_or_default()
+}
+
+fn save_key(key: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    let mut stored = stored_key().lock().unwrap_or_else(|err| err.into_inner());
+    if stored.as_deref() == Some(key) {
+        return Ok(());
+    }
+    let result = keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT).and_then(|entry| {
+        if key.is_empty() {
+            match entry.delete_credential() {
+                Err(keyring::Error::NoEntry) => Ok(()),
+                other => other,
+            }
+        } else {
+            entry.set_password(key)
+        }
+    });
+    match result {
+        Ok(()) => {
+            *stored = Some(key.to_string());
+            Ok(())
+        }
+        Err(error) => Err(format!("Could not save the API key to the system keychain: {error}")),
+    }
 }
 
 fn store_to(path: &Path, account: &Account) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    let stamp = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default().as_nanos();
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
     let mut options = fs::OpenOptions::new();
@@ -294,16 +361,17 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .min_w(0.0)
         .gap(10.0)
         .child(shell::kicker(k, "Voice"))
-        .child(shell::prose(k, &voice_detail()).key("settings-voice"));
+        .child(shell::prose(k, &voice_status()).key("settings-voice"));
 
     let mut body = col()
         .w(560.0)
         .min_w(0.0)
         .gap(22.0)
+        .child(crate::news::account_section(s, k))
         .child(identity)
         .child(gm)
         .child(voice);
-    let status = shell::visible_status(s.surface, &s.status);
+    let status = s.page_status();
     if !status.is_empty() && s.surface == crate::model::Surface::Account {
         body = body.child(shell::prose(k, status).key("settings-status"));
     }
@@ -320,6 +388,34 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         ),
         col().w(0.0),
     )
+}
+
+fn voice_slot() -> &'static Mutex<Option<String>> {
+    static VOICE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    VOICE.get_or_init(|| Mutex::new(None))
+}
+
+/// Dictation status, checked once on a worker thread so the Account page never waits on Python.
+fn voice_status() -> String {
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    if cfg!(test) {
+        return "Dictation is checked when Studio runs.".into();
+    }
+    ASKED.call_once(|| {
+        crate::net::background(|| {
+            let detail = voice_detail();
+            *voice_slot().lock().unwrap_or_else(|err| err.into_inner()) = Some(detail);
+        });
+    });
+    voice_slot()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clone()
+        .unwrap_or_else(|| "Checking dictation…".into())
+}
+
+pub fn voice_checking() -> bool {
+    !cfg!(test) && voice_slot().lock().unwrap_or_else(|err| err.into_inner()).is_none()
 }
 
 fn voice_detail() -> String {
@@ -465,9 +561,9 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
     fields
 }
 
-fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
+pub(crate) fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
     vec![
-        shell::prose(k, "API for this session. Key is not saved."),
+        shell::prose(k, "The key is saved in this computer's keychain, not in the settings file."),
         named_field(
             k,
             "API address",
@@ -487,7 +583,7 @@ fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
         named_field(
             k,
             "API key",
-            "Session only",
+            "Saved in your keychain",
             &s.api_key,
             |s| &mut s.api_key,
             true,
@@ -495,7 +591,7 @@ fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
     ]
 }
 
-fn named_field(
+pub(crate) fn named_field(
     k: &Kit,
     label: &str,
     placeholder: &str,
@@ -557,7 +653,7 @@ impl Studio {
         let url = self.account.ollama_url.clone();
         let query = url.clone();
         let (send, result) = mpsc::channel();
-        std::thread::spawn(move || {
+        crate::net::background(move || {
             let _ = send.send(ollama_models(&query));
         });
         self.found_models.clear();
@@ -642,7 +738,7 @@ mod tests {
         assert_eq!(launch.provider, "routed");
         assert_eq!(launch.model, "narrator:8b");
         assert_eq!(launch.decider, "decider:1b");
-        let args = crate::table::serve_args("ember_hollow.yaml", 9, "studio", &launch);
+        let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
         assert!(args.windows(2).any(|pair| pair == ["--provider", "routed"]));
         assert!(args.windows(2).any(|pair| pair == ["--model", "narrator:8b"]));
         assert!(args.windows(2).any(|pair| pair == ["--decider", "decider:1b"]));
@@ -664,7 +760,7 @@ mod tests {
         let launch = account.launch();
         assert_eq!(launch.provider, "ollama");
         assert!(launch.decider.is_empty());
-        let args = crate::table::serve_args("ember_hollow.yaml", 9, "studio", &launch);
+        let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
         assert!(args.windows(2).any(|pair| pair == ["--provider", "ollama"]));
         assert!(!args.windows(2).any(|pair| pair[0] == "--decider"));
     }
@@ -677,7 +773,7 @@ mod tests {
         let launch = account.launch();
         assert_eq!(launch.provider, "ollama");
         assert!(launch.model.is_empty());
-        let args = crate::table::serve_args("ember_hollow.yaml", 9, "studio", &launch);
+        let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
         assert!(!args.windows(2).any(|pair| pair[0] == "--model"));
     }
 

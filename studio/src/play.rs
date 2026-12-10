@@ -11,33 +11,28 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
 }
 
 fn shelf(s: &Studio, k: &Kit) -> El {
-    let personal: Vec<&Scenario> = s
-        .scenarios
-        .iter()
-        .filter(|scene| !scene.file.is_empty() && !s.scenario_archived(&scene.file))
-        .collect();
-    let purchased: Vec<&Scenario> = s
-        .scenarios
-        .iter()
-        .filter(|scene| scene.file.is_empty())
-        .collect();
+    let playable = |scene: &&Scenario| !scene.file.is_empty() && !s.scenario_archived(&scene.file);
+    let yours: Vec<&Scenario> = s.scenarios.iter().filter(playable).filter(|scene| !scene.built_in).collect();
+    let included: Vec<&Scenario> = s.scenarios.iter().filter(playable).filter(|scene| scene.built_in).collect();
     let mut list = col()
         .w_full()
         .gap(16.0)
         .padding(16.0)
         .pb(32.0)
         .pl(shell::PAGE_INSET)
-        .child(shell::kicker(k, "Personal"));
-    if personal.is_empty() {
-        list = list.child(shell::prose(k, "No scenarios yet."));
+        .child(shell::kicker(k, "Your scenarios"));
+    if yours.is_empty() {
+        list = list.child(shell::prose(
+            k,
+            "Nothing of your own yet. Make one in Custom Scenarios, or copy one below.",
+        ));
     } else {
-        list = list.child(poster_grid(s, k, &personal));
+        list = list.child(poster_grid(s, k, &yours, true));
     }
-    list = list.child(shell::kicker(k, "Purchased"));
-    if purchased.is_empty() {
-        list = list.child(shell::prose(k, "Nothing from the shop yet."));
-    } else {
-        list = list.child(poster_grid(s, k, &purchased));
+    if !included.is_empty() {
+        list = list
+            .child(shell::kicker(k, "Included"))
+            .child(poster_grid(s, k, &included, yours.is_empty()));
     }
     col()
         .key("play")
@@ -45,15 +40,21 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .child(shell::scrolling(list))
+        .child(shell::scrolling(list).grow(1.0).min_h(0.0))
+        .child(join_bar(s, k))
 }
 
-fn poster_grid(s: &Studio, k: &Kit, scenes: &[&Scenario]) -> El {
+/// Only the first shelf on the page is measured, so the column count stays stable.
+fn poster_grid(s: &Studio, k: &Kit, scenes: &[&Scenario], measured: bool) -> El {
     let cards = scenes
         .iter()
         .map(|scene| poster(s, k, scene))
         .collect();
-    shell::cover_rows(s, cards)
+    if measured {
+        shell::cover_rows(s, cards)
+    } else {
+        shell::card_rows(s, cards, shell::COVER_CARD_W)
+    }
 }
 
 fn poster(s: &Studio, k: &Kit, scene: &Scenario) -> El {
@@ -114,12 +115,11 @@ fn setup(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .padding(16.0)
         .gap(14.0)
-        .child(start_button(s, k).w_full())
         .child(table_options(s, k))
+        .child(start_button(s, k).w_full())
+        .child(status(s, k))
         .child(new_campaign_button(s, k).w_full())
-        .child(join_panel(s, k))
-        .child(desk_actions(s, k))
-        .child(status(s, k));
+        .child(desk_actions(s, k));
     col()
         .key("play-inspector")
         .w_full()
@@ -140,13 +140,12 @@ fn detail(s: &Studio, k: &Kit, scene: Option<&Scenario>) -> El {
     if !scene.description.trim().is_empty() {
         body = body
             .child(shell::kicker(k, "Premise"))
-            .child(shell::prose(k, scene.description.trim()));
+            .child(shell::prose(k, &shell::reflow(scene.description.trim())));
     }
-    body = body.child(shell::kicker(k, "How it begins"));
-    if scene.setup.trim().is_empty() {
-        body = body.child(shell::prose(k, "No setup written."));
-    } else {
-        body = body.child(shell::prose(k, scene.setup.trim()));
+    if !scene.setup.trim().is_empty() {
+        body = body
+            .child(shell::kicker(k, "How it begins"))
+            .child(shell::prose(k, &shell::reflow(scene.setup.trim())));
     }
     if book.is_some_and(|book| !book.runs) {
         body = body.child(shell::prose(k, "Engine doesn't run this yet."));
@@ -159,7 +158,10 @@ fn start_button(s: &Studio, k: &Kit) -> El {
         s.scenarios.iter().find(|scene| scene.id == id)
     });
     let missing_file = scene.is_some_and(|scene| scene.file.is_empty());
-    let label = if missing_file {
+    let starting = s.starting_table.is_some();
+    let label = if starting {
+        "Starting…"
+    } else if missing_file {
         "Preview only"
     } else if s.desk.as_ref().is_some_and(|desk| {
         Some(desk.scenario_id.as_str()) != s.table.scenario.as_deref()
@@ -172,7 +174,7 @@ fn start_button(s: &Studio, k: &Kit) -> El {
     };
     Button::new(label)
         .variant(ButtonVariant::Submit)
-        .disabled(scene.is_none() || missing_file)
+        .disabled(scene.is_none() || missing_file || starting)
         .help(if missing_file {
             "No scenario file"
         } else if scene.is_none() {
@@ -227,34 +229,47 @@ fn table_options(s: &Studio, k: &Kit) -> El {
         )
 }
 
-fn join_panel(s: &Studio, k: &Kit) -> El {
+/// Joining someone else's table is not a scenario pick, so it sits under the shelf.
+fn join_bar(s: &Studio, k: &Kit) -> El {
     let ready = !s.desk_invite.text.trim().is_empty();
     col()
         .w_full()
         .gap(8.0)
+        .padding(16.0)
+        .pl(shell::PAGE_INSET)
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.12))
         .key("play-join")
-        .child(shell::kicker(k, "Join"))
+        .child(shell::kicker(k, "Join a table"))
         .child(
-            TextInput::new(&s.desk_invite)
-                .label("Guest invite")
-                .width(None)
-                .on_edit(|s: &mut Studio| &mut s.desk_invite)
-                .on_change(|_: &mut Studio, _| {})
-                .build(k),
-        )
-        .child(
-            Button::new("Join table")
-                .variant(if ready {
-                    ButtonVariant::Outline
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .disabled(!ready)
-                .help("Paste a guest invite URL first")
-                .on_press(|s: &mut Studio| s.join_desk())
-                .build(k)
+            row()
                 .w_full()
-                .key("play-join-table"),
+                .gap(8.0)
+                .items_center()
+                .child(
+                    TextInput::new(&s.desk_invite)
+                        .label("Invite link")
+                        .placeholder("Paste an invite link from the host")
+                        .spellcheck(false)
+                        .width(None)
+                        .on_edit(|s: &mut Studio| &mut s.desk_invite)
+                        .on_change(|_: &mut Studio, _| {})
+                        .build(k)
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    Button::new("Join")
+                        .variant(if ready {
+                            ButtonVariant::Outline
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .disabled(!ready)
+                        .help("Paste a guest invite URL first")
+                        .on_press(|s: &mut Studio| s.join_desk())
+                        .build(k)
+                        .key("play-join-table"),
+                ),
         )
 }
 
@@ -275,7 +290,7 @@ fn desk_actions(s: &Studio, k: &Kit) -> El {
     let Some(_) = s.desk.as_ref() else {
         return col().key("desk-actions");
     };
-    row()
+    let actions = row()
         .key("desk-actions")
         .w_full()
         .gap(8.0)
@@ -286,7 +301,11 @@ fn desk_actions(s: &Studio, k: &Kit) -> El {
                 .build(k)
                 .grow(1.0)
                 .key("open-player"),
-        )
+        );
+    if s.gm_screen_hidden() {
+        return actions;
+    }
+    actions
         .child(
             Button::new("GM desk")
                 .variant(ButtonVariant::Outline)
@@ -302,7 +321,7 @@ fn ruleset<'a>(s: &'a Studio, id: &str) -> Option<&'a Book> {
 }
 
 fn status(s: &Studio, k: &Kit) -> El {
-    let status = shell::visible_status(s.surface, &s.status);
+    let status = s.page_status();
     if status.is_empty() {
         return col().key("status-line");
     }

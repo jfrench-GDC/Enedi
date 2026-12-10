@@ -1,0 +1,2781 @@
+{
+ "scenario": "The Haunting",
+ "scenario_description": "1920, Boston. A landlord named Mr. Knott has hired a small team of professional and amateur investigators to examine the Corbitt House in central Boston — an old, unsaleable house with a terrible reputation, where the Macario family met their end. The owner wants the mystery cleared and the house's name restored. The investigators must learn the house's history and face whatever haunts it.",
+ "intro": "Rain on the window of a small office above the chandlers', and Mr. Knott will not look at you. He lays a brass key on the desk, then a slip with an address in the heart of the city, then twenty dollars in bills worn thin. He has inherited the house at that address and cannot sell it — the last families to live in it are gone — and he wants the matter closed and his name back on the deed. Outside, Boston of 1920 is already at its lamps and its shut doors. Knott watches you close the key in your fist the way a man watches a door. He will not say what waits at that address. Only that the Corbitt House has stood empty a long while now, and that its windows have not been opened since.\n",
+ "system": {
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [
+   "STR",
+   "CON",
+   "SIZ",
+   "DEX",
+   "APP",
+   "INT",
+   "POW",
+   "EDU"
+  ],
+  "labels": {
+   "sanity": "Sanity",
+   "luck": "Luck",
+   "look": "Search"
+  },
+  "voice": "",
+  "art": "",
+  "wait": {
+   "idle": "The moment holds.",
+   "scene": "You hold still.",
+   "look": "You look around, inspecting everything in sight.",
+   "move": "You move on.",
+   "talk": "You speak, waiting on an answer.",
+   "take": "You reach for it.",
+   "examine": "You lean closer, reading what remains.",
+   "strike": "You wind up for the blow.",
+   "equip": "You settle the grip.",
+   "stow": "You stow it from hand.",
+   "cure": "You steady yourself.",
+   "resolve": "You take the blow.",
+   "use": "You set yourself to it.",
+   "react": "You answer the blow.",
+   "improvise": "You force the moment.",
+   "steal": "Quick hands.",
+   "listen": "You wait, listening."
+  },
+  "notes": "",
+  "credit": {
+   "designer": "Sandy Petersen",
+   "author": "",
+   "publisher": "Chaosium",
+   "developer": "Enedi"
+  },
+  "journal": [
+   "scenario",
+   "locations",
+   "evidence",
+   "enemies",
+   "gear",
+   "help"
+  ],
+  "kit": {
+   "items": {
+    "corbitt-diaries": {
+     "id": "corbitt-diaries",
+     "name": "The Corbitt Diaries",
+     "kind": "document",
+     "notes": "Three bound volumes, English but strangely phrased, in a boarded cupboard.",
+     "abilities": [
+      {
+       "name": "study",
+       "effect": {
+        "sanity": -1,
+        "learn": [
+         "corbitt-buried"
+        ]
+       }
+      }
+     ]
+    },
+    "corbitts-dagger": {
+     "id": "corbitts-dagger",
+     "name": "Corbitt's Dagger",
+     "kind": "weapon",
+     "notes": "An old knife, ornate hilt, blade caked with what looks like dried blood — it floats.",
+     "abilities": [
+      {
+       "name": "wrest",
+       "effect": {
+        "sanity": -1
+       }
+      }
+     ]
+    },
+    "liber-ivonis": {
+     "id": "liber-ivonis",
+     "name": "The Liber Ivonis",
+     "kind": "relic",
+     "notes": "A huge, worm-eaten Latin volume — the Liber Ivonis — its pages so rotten that whole sections turn to dust at the turning."
+    }
+   },
+   "npcs": {
+    "knott": {
+     "id": "knott",
+     "name": "Mr. Steven Knott",
+     "personality": "recently inherited, anxious, wants the house sold",
+     "motivations": "make a profit on the house; clear its terrible name"
+    },
+    "arty-wilmot": {
+     "id": "arty-wilmot",
+     "name": "Arty Wilmot",
+     "personality": "a Boston Globe editor, pompous, guards his little power",
+     "motivations": "keep the clippings files to himself"
+    },
+    "ruth-blake": {
+     "id": "ruth-blake",
+     "name": "Ruth Blake",
+     "personality": "a quiet records-keeper, more helpful than Arty",
+     "motivations": "do the job; the files go back only to the 1878 fire"
+    },
+    "dooley": {
+     "id": "dooley",
+     "name": "Mr. Dooley",
+     "personality": "a cigar-and-newspaper vendor, a salesman who talks",
+     "motivations": "make a sale; exchange gossip"
+    },
+    "vittorio-macario": {
+     "id": "vittorio-macario",
+     "name": "Vittorio Macario",
+     "personality": "broken, mad, clutches a Bible to his chest",
+     "motivations": "nothing he can say is whole; he mumbles to himself"
+    },
+    "gabriela-macario": {
+     "id": "gabriela-macario",
+     "name": "Gabriela Macario",
+     "personality": "grieving, awake, knows an evil presence lives in the house",
+     "motivations": "tell someone what it did to her"
+    }
+   },
+   "enemies": {
+    "rat-pack": {
+     "id": "rat-pack",
+     "name": "Rat Pack",
+     "hp": 9,
+     "ac": 10,
+     "to_hit": 0,
+     "damage": "1d3",
+     "tier": "minion",
+     "journal": "Rats, ten to a pack. Not worth fighting alone, but a swarm is daunting. Kill one and the rest flee."
+    },
+    "walter-corbitt": {
+     "id": "walter-corbitt",
+     "name": "Walter Corbitt, Undead Fiend",
+     "hp": 16,
+     "ac": 10,
+     "to_hit": 0,
+     "damage": "1d4",
+     "tier": "elite",
+     "journal": "Walter Corbitt, buried under his own house in 1852 and not dead. He drives a floating dagger and dominates the living. His own blade, or ruin of his body, puts him down for good."
+    }
+   },
+   "puzzles": {},
+   "tokens": {},
+   "kinds": [
+    {
+     "id": "items",
+     "label": "Items",
+     "editor": "items",
+     "fields": [
+      "kind",
+      "effect",
+      "abilities",
+      "light",
+      "notes",
+      "text",
+      "art"
+     ],
+     "builtin": true
+    },
+    {
+     "id": "npcs",
+     "label": "NPCs",
+     "editor": "npcs",
+     "fields": [
+      "personality",
+      "motivations",
+      "knowledge",
+      "relationships",
+      "reacts_to",
+      "notes",
+      "art"
+     ],
+     "builtin": true
+    },
+    {
+     "id": "enemies",
+     "label": "Enemies",
+     "editor": "enemies",
+     "fields": [
+      "hp",
+      "max_hp",
+      "ac",
+      "to_hit",
+      "damage",
+      "resist",
+      "vuln",
+      "notes",
+      "attack",
+      "attack_table",
+      "weak_points",
+      "body_shot",
+      "tier",
+      "journal",
+      "art"
+     ],
+     "builtin": true
+    },
+    {
+     "id": "puzzles",
+     "label": "Puzzles",
+     "editor": "puzzles",
+     "fields": [
+      "opens_with",
+      "opens_with_feature",
+      "requires_fact",
+      "hint",
+      "force",
+      "force_label",
+      "force_ability",
+      "force_tag",
+      "force_dc",
+      "force_partial",
+      "force_cost_ability",
+      "force_cost",
+      "force_fail",
+      "force_partial_line",
+      "force_success",
+      "force_partial_damage",
+      "force_fail_damage",
+      "notes",
+      "art",
+      "elements"
+     ],
+     "builtin": true
+    },
+    {
+     "id": "tokens",
+     "label": "Tokens",
+     "editor": "tokens",
+     "fields": [
+      "plays",
+      "effect",
+      "notes",
+      "type",
+      "art"
+     ],
+     "builtin": true
+    }
+   ],
+   "faces": {},
+   "tables": {}
+  },
+  "world": {
+   "climates": {
+    "lit": {
+     "label": "Lit",
+     "severity": -1,
+     "vision": 0,
+     "sanity": 0,
+     "entry_heal": 1
+    },
+    "dim": {
+     "label": "Dim",
+     "severity": 0,
+     "vision": 0,
+     "sanity": 0,
+     "entry_heal": 0
+    },
+    "fog": {
+     "label": "Fog",
+     "severity": 1,
+     "vision": 1,
+     "sanity": -1,
+     "entry_heal": 0
+    },
+    "darkness": {
+     "label": "Darkness",
+     "severity": 2,
+     "vision": 2,
+     "sanity": -2,
+     "entry_heal": 0
+    }
+   },
+   "surfaces": [
+    "wood",
+    "stone",
+    "gravel",
+    "leaves",
+    "mud"
+   ],
+   "unlock_triggers": [
+    "start",
+    "read",
+    "talk",
+    "learn",
+    "examine",
+    "take",
+    "arrive"
+   ],
+   "npc_line_keys": [
+    "ask",
+    "stay",
+    "plea_success",
+    "plea_fail",
+    "knife_resolve",
+    "knife_finesse",
+    "knife_hold",
+    "knife_fail"
+   ],
+   "trigger_kinds": {
+    "place_round": {
+     "label": "Place round",
+     "params": []
+    },
+    "combat_round": {
+     "label": "Combat round",
+     "params": []
+    },
+    "world_round": {
+     "label": "World round",
+     "params": []
+    },
+    "status_tick": {
+     "label": "Status tick",
+     "params": [
+      "status"
+     ]
+    },
+    "item_use": {
+     "label": "Item used",
+     "params": [
+      "ability"
+     ]
+    },
+    "move": {
+     "label": "Moved",
+     "params": [
+      "from",
+      "to",
+      "arrive",
+      "leave"
+     ]
+    },
+    "attack": {
+     "label": "Attack",
+     "params": [
+      "role"
+     ]
+    },
+    "attack_count": {
+     "label": "Attack count",
+     "params": [
+      "role",
+      "n",
+      "compare"
+     ]
+    },
+    "stat_below": {
+     "label": "Stat below",
+     "params": [
+      "stat",
+      "value",
+      "who"
+     ]
+    },
+    "stat_above": {
+     "label": "Stat above",
+     "params": [
+      "stat",
+      "value",
+      "who"
+     ]
+    },
+    "stat_equals": {
+     "label": "Stat equals",
+     "params": [
+      "stat",
+      "value",
+      "who"
+     ]
+    },
+    "event": {
+     "label": "Named event",
+     "params": [
+      "event"
+     ]
+    },
+    "manual": {
+     "label": "Manual",
+     "params": []
+    },
+    "threat": {
+     "label": "Threat live",
+     "params": []
+    }
+   },
+   "clock_types": {
+    "place": {
+     "label": "Place",
+     "params": [],
+     "attach": [
+      "place"
+     ],
+     "default_when": {
+      "kind": "place_round"
+     }
+    },
+    "battle": {
+     "label": "Battle",
+     "params": [],
+     "attach": [
+      "enemy"
+     ],
+     "default_when": {
+      "kind": "combat_round"
+     }
+    },
+    "narrative": {
+     "label": "Narrative",
+     "params": [],
+     "attach": [
+      "world",
+      "place",
+      "npc",
+      "pc"
+     ],
+     "default_when": {
+      "kind": "event"
+     }
+    },
+    "status": {
+     "label": "Status",
+     "params": [],
+     "attach": [
+      "pc",
+      "enemy",
+      "npc"
+     ],
+     "default_when": {
+      "kind": "status_tick"
+     }
+    },
+    "item": {
+     "label": "Item",
+     "params": [],
+     "attach": [
+      "item"
+     ],
+     "default_when": {
+      "kind": "item_use"
+     }
+    }
+   },
+   "clock_ops": {
+    "note": {
+     "label": "Note",
+     "params": [
+      "text"
+     ]
+    },
+    "cast_off": {
+     "label": "Cast off",
+     "params": []
+    },
+    "close_in": {
+     "label": "Close in",
+     "params": []
+    },
+    "draw": {
+     "label": "Draw encounter",
+     "params": [
+      "encounter"
+     ]
+    },
+    "wake": {
+     "label": "Wake encounter",
+     "params": []
+    },
+    "climate": {
+     "label": "Set climate",
+     "params": [
+      "climate"
+     ]
+    },
+    "status": {
+     "label": "Apply status",
+     "params": [
+      "status",
+      "rounds"
+     ]
+    },
+    "break_item": {
+     "label": "Break item",
+     "params": [
+      "text"
+     ]
+    },
+    "unlock_ability": {
+     "label": "Unlock ability",
+     "params": [
+      "ability"
+     ]
+    },
+    "emit_event": {
+     "label": "Emit event",
+     "params": [
+      "event"
+     ]
+    },
+    "effect": {
+     "label": "Run effects",
+     "params": [
+      "effect"
+     ]
+    }
+   }
+  },
+  "id": "coc7",
+  "name": "Call of Cthulhu",
+  "family": "brp",
+  "sheet": "percentile",
+  "rail": {
+   "play": "Play",
+   "you": "Investigator",
+   "pack": "Kit",
+   "journal": "Notes",
+   "hands": null
+  },
+  "engine": true,
+  "runtime_status": "builtin",
+  "rules": {
+   "hard_divisor": 2,
+   "extreme_divisor": 5,
+   "critical_roll": 1,
+   "fumble_roll": 100,
+   "fumble_from": 96,
+   "fumble_below": 50,
+   "damage_bonus": [
+    [
+     2,
+     64,
+     "-2",
+     -2
+    ],
+    [
+     65,
+     84,
+     "-1",
+     -1
+    ],
+    [
+     85,
+     124,
+     "0",
+     0
+    ],
+    [
+     125,
+     164,
+     "1d4",
+     1
+    ],
+    [
+     165,
+     204,
+     "1d6",
+     2
+    ],
+    [
+     205,
+     284,
+     "2d6",
+     3
+    ],
+    [
+     285,
+     364,
+     "3d6",
+     4
+    ],
+    [
+     365,
+     444,
+     "4d6",
+     5
+    ]
+   ],
+   "sanity": true,
+   "conditions": true,
+   "labels": {
+    "sanity": "Sanity",
+    "luck": "Luck",
+    "look": "Search"
+   }
+  },
+  "layout": {
+   "player": {
+    "play": [
+     "scene",
+     "seen",
+     "actions"
+    ],
+    "hero": [
+     "sheet",
+     "conditions"
+    ],
+    "pack": [
+     "pack"
+    ],
+    "journal": [
+     "journal"
+    ],
+    "hands": [],
+    "off": [
+     "portrait",
+     "character_name"
+    ]
+   },
+   "gm": {
+    "scene": [
+     "narration",
+     "advance"
+    ],
+    "table": [
+     "sheet",
+     "readouts",
+     "combatants"
+    ],
+    "off": [
+     "portrait",
+     "character_name"
+    ]
+   }
+  },
+  "help": {
+   "play": [
+    {
+     "id": "play-desk",
+     "kind": "rule",
+     "title": "At this table",
+     "text": "Speak what your character tries. The story answers in the log. When the fiction needs a procedure, use Act / the play rail: pick the attempt the desk offers, confirm targets if asked, and read the outcome the engine returns. You never invent the numbers — the table rolls them.",
+     "runs": false
+    },
+    {
+     "id": "play-rail",
+     "kind": "rule",
+     "title": "The five panels",
+     "text": "Play holds the scene, what you can see, actions, and dice. You is your sheet. Pack is carried gear and load. Journal is aims, places, evidence, enemies, gear notes, and this Help. Hands (when the ruleset uses them) holds fate points, willpower, or the round's pool. Labels follow the active ruleset.",
+     "runs": false
+    },
+    {
+     "id": "play-sheet",
+     "kind": "rule",
+     "title": "Your sheet",
+     "text": "Keep ratings, tracks, conditions, and notes honest. The editor's character page and the You panel show the same fields the engine reads. If a number is not on the sheet, the table cannot spend or test it.",
+     "runs": false
+    },
+    {
+     "id": "play-when",
+     "kind": "rule",
+     "title": "When to roll",
+     "text": "Say the attempt in plain language first. Roll only when the outcome is uncertain and interesting. On a clear success or failure with no stake, the keeper narrates and you move on. Pushes, spends, and second chances only apply when this family's procedures name them.",
+     "runs": false
+    },
+    {
+     "id": "play-percentile",
+     "kind": "rule",
+     "title": "Percentile checks",
+     "text": "Roll d100 under or equal to the skill (or characteristic×5 when the table asks for a characteristic). Hard and extreme bands sit at half and one-fifth of the rating. Bonus and penalty dice replace the tens die; they do not stack past what the desk applies.",
+     "runs": false
+    },
+    {
+     "id": "play-push",
+     "kind": "rule",
+     "title": "Pushing a roll",
+     "text": "When the keeper allows a push, attempt the same skill again with a clearly worse consequence on failure. You cannot push a combat attack or a Luck roll. Mark the push on the sheet's fiction, not as a free reroll.",
+     "runs": false
+    },
+    {
+     "id": "play-sanity",
+     "kind": "rule",
+     "title": "Sanity and combat",
+     "text": "Sanity loss can force temporary or indefinite madness tracks the scenario defines. In a fight, Dodge, Fighting, and firearms use the same percentile read. Damage subtracts hit points; major wounds and unconsciousness follow the engine's wound rules when wired.",
+     "runs": false
+    },
+    {
+     "id": "play-coc-sheet",
+     "kind": "rule",
+     "title": "Investigator sheet",
+     "text": "Call of Cthulhu investigators carry characteristics, half/fifth derived values, a full skill list, weapons, background, gear, and Sanity/HP/Luck/MP. Fill every block the editor shows — empty skills roll at the base the scenario set, not at inventiveness.",
+     "runs": false
+    }
+   ],
+   "run": [
+    {
+     "id": "run-prep",
+     "kind": "rule",
+     "title": "Preparing a scenario",
+     "text": "Author rooms, ways, facts, objectives, and a party whose sheet matches the ruleset. Validate before play. Every PC needs the ratings this family's engine reads (skills, actions, abilities, ranks, and so on). Start the party in a real location with at least one open aim.",
+     "runs": false
+    },
+    {
+     "id": "run-session",
+     "kind": "rule",
+     "title": "Running the session",
+     "text": "Describe the place and who is present. Ask what they do. When a procedure applies, call for the matching check or spend on the desk — do not hand-wave numbers the engine owns. Advance rooms and aims when the fiction moves; keep Journal entries when clues or gear matter later.",
+     "runs": false
+    },
+    {
+     "id": "run-checks",
+     "kind": "rule",
+     "title": "Calling for checks",
+     "text": "Name the ability or skill, the difficulty or opposition the family uses, and what success, partial, and failure change in the fiction. Prefer one clear stake. Stack only the modifiers this engine applies (bonus/penalty dice, difficulty steps, assists) — leave the rest in prose.",
+     "runs": false
+    },
+    {
+     "id": "run-outcomes",
+     "kind": "rule",
+     "title": "Reading outcomes",
+     "text": "Apply the engine's result, then narrate. Tracks (HP, Sanity, stress, fate consequences) change only through the procedures wired for this ruleset. Soften fiction around a hard number; do not rewrite the number.",
+     "runs": false
+    },
+    {
+     "id": "run-author",
+     "kind": "rule",
+     "title": "Authoring tips",
+     "text": "Write encounters the sheet can actually meet. Put clues where investigative spends or Look actions can find them. Leave empty space for failure that still moves the story. Use the rules editor's book for written procedures; use this Help for how to play and run them here.",
+     "runs": false
+    },
+    {
+     "id": "run-clues",
+     "kind": "rule",
+     "title": "Clues and difficulty",
+     "text": "Put investigative facts behind skills the party has. Call Hard or Extreme only when the fiction is truly resistant. Prefer letting a success find the clue and a failure cost time or Sanity, not a dead stop with no other path.",
+     "runs": false
+    },
+    {
+     "id": "run-mythos",
+     "kind": "rule",
+     "title": "Mythos pressure",
+     "text": "Sanity checks belong to moments that show the unnatural. State the loss range before the roll when the scenario names it. Keep chase and combat stakes visible so players know when to Dodge, fight, or flee.",
+     "runs": false
+    }
+   ]
+  }
+ },
+ "character_choice": {
+  "ruleset": "coc7",
+  "ruleset_name": "Call of Cthulhu",
+  "template": "percentile",
+  "schema": {
+   "title": "Investigator",
+   "summary": "Roll or buy characteristics, pick an occupation, spend occupation and personal-interest points on skills.",
+   "sections": [
+    {
+     "id": "identity",
+     "title": "Investigator",
+     "kind": "fields",
+     "fields": [
+      {
+       "key": "name",
+       "label": "Name",
+       "type": "text"
+      },
+      {
+       "key": "occupation",
+       "label": "Occupation",
+       "type": "choice",
+       "options": [
+        {
+         "id": "Antiquarian",
+         "label": "Antiquarian",
+         "help": "Skill points EDU×4; Credit Rating 30–70; Appraise, an Art/Craft speciality, History, Library Use, a Language (Other), one of Charm, Fast Talk, Intimidate or Persuade, Spot Hidden, any one other skill"
+        },
+        {
+         "id": "Author",
+         "label": "Author",
+         "help": "Skill points EDU×4; Credit Rating 9–30; Art/Craft (Literature), History, Library Use, Natural World or Occult, a Language (Other), Language (Own), Psychology, any one other skill"
+        },
+        {
+         "id": "Clergy",
+         "label": "Clergy",
+         "help": "Skill points EDU×4; Credit Rating 9–60; Accounting, History, Library Use, Listen, a Language (Other), one of Charm, Fast Talk, Intimidate or Persuade, Psychology, any one other skill"
+        },
+        {
+         "id": "Dilettante",
+         "label": "Dilettante",
+         "help": "Skill points EDU×2+APP×2; Credit Rating 50–99; an Art/Craft speciality, a Firearms speciality, a Language (Other), Ride, one of Charm, Fast Talk, Intimidate or Persuade, any one other skill, any one other skill, any one other skill"
+        },
+        {
+         "id": "Doctor of Medicine",
+         "label": "Doctor of Medicine",
+         "help": "Skill points EDU×4; Credit Rating 30–80; First Aid, Language (Latin), Medicine, Psychology, Science (Biology), Science (Pharmacy), any one other skill, any one other skill"
+        },
+        {
+         "id": "Journalist",
+         "label": "Journalist",
+         "help": "Skill points EDU×4; Credit Rating 9–30; Art/Craft (Photography), History, Library Use, Language (Own), one of Charm, Fast Talk, Intimidate or Persuade, Psychology, any one other skill, any one other skill"
+        },
+        {
+         "id": "Lawyer",
+         "label": "Lawyer",
+         "help": "Skill points EDU×4; Credit Rating 30–80; Accounting, Law, Library Use, one of Charm, Fast Talk, Intimidate or Persuade, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, any one other skill, any one other skill"
+        },
+        {
+         "id": "Librarian",
+         "label": "Librarian",
+         "help": "Skill points EDU×4; Credit Rating 9–35; Accounting, Library Use, a Language (Other), Language (Own), any one other skill, any one other skill, any one other skill, any one other skill"
+        },
+        {
+         "id": "Nurse",
+         "label": "Nurse",
+         "help": "Skill points EDU×4; Credit Rating 9–30; First Aid, Listen, Medicine, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, Science (Biology), Science (Chemistry), Spot Hidden"
+        },
+        {
+         "id": "Parapsychologist",
+         "label": "Parapsychologist",
+         "help": "Skill points EDU×4; Credit Rating 9–30; Anthropology, Art/Craft (Photography), History, Library Use, Occult, a Language (Other), Psychology, any one other skill"
+        },
+        {
+         "id": "Police Detective",
+         "label": "Police Detective",
+         "help": "Skill points EDU×2+DEX or STR×2; Credit Rating 20–50; Art/Craft (Acting) or Disguise, a Firearms speciality, Law, Listen, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, Spot Hidden, any one other skill"
+        },
+        {
+         "id": "Private Investigator",
+         "label": "Private Investigator",
+         "help": "Skill points EDU×2+DEX or STR×2; Credit Rating 9–30; Art/Craft (Photography), Disguise, Law, Library Use, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, Spot Hidden, any one other skill"
+        },
+        {
+         "id": "Professor",
+         "label": "Professor",
+         "help": "Skill points EDU×4; Credit Rating 20–70; Library Use, a Language (Other), Language (Own), Psychology, any one other skill, any one other skill, any one other skill, any one other skill"
+        },
+        {
+         "id": "Soldier",
+         "label": "Soldier",
+         "help": "Skill points EDU×2+DEX or STR×2; Credit Rating 9–30; Climb or Swim, Dodge, a Fighting speciality, a Firearms speciality, Stealth, Survival, First Aid or Mechanical Repair or Language, First Aid or Mechanical Repair or Language"
+        }
+       ]
+      },
+      {
+       "key": "age",
+       "label": "Age",
+       "type": "number",
+       "min": 15,
+       "max": 89
+      },
+      {
+       "key": "sex",
+       "label": "Pronouns / sex",
+       "type": "text"
+      },
+      {
+       "key": "residence",
+       "label": "Residence",
+       "type": "text"
+      },
+      {
+       "key": "birthplace",
+       "label": "Birthplace",
+       "type": "text"
+      }
+     ]
+    },
+    {
+     "id": "characteristics",
+     "title": "Characteristics",
+     "kind": "ratings",
+     "key": "characteristics",
+     "roll": true,
+     "roll_label": "Roll 3D6×5 / (2D6+6)×5",
+     "method_key": "method",
+     "methods": [
+      {
+       "id": "rolled",
+       "label": "Rolled"
+      },
+      {
+       "id": "points",
+       "label": "460-point spread"
+      }
+     ],
+     "items": [
+      {
+       "name": "STR",
+       "min": 15,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "CON",
+       "min": 15,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "SIZ",
+       "min": 40,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "DEX",
+       "min": 15,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "APP",
+       "min": 15,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "INT",
+       "min": 40,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "POW",
+       "min": 15,
+       "max": 90,
+       "step": 5
+      },
+      {
+       "name": "EDU",
+       "min": 40,
+       "max": 90,
+       "step": 5
+      }
+     ]
+    },
+    {
+     "id": "luck",
+     "title": "Luck",
+     "kind": "fields",
+     "roll": true,
+     "roll_label": "Roll 3D6×5",
+     "fields": [
+      {
+       "key": "luck",
+       "label": "Luck",
+       "type": "number",
+       "min": 15,
+       "max": 90,
+       "step": 5
+      }
+     ]
+    },
+    {
+     "id": "derived",
+     "title": "Derived",
+     "kind": "derived",
+     "items": [
+      {
+       "key": "max_hp",
+       "label": "Hit points"
+      },
+      {
+       "key": "magic_points",
+       "label": "Magic points"
+      },
+      {
+       "key": "sanity",
+       "label": "Sanity"
+      },
+      {
+       "key": "mov",
+       "label": "MOV"
+      },
+      {
+       "key": "build",
+       "label": "Build"
+      },
+      {
+       "key": "damage_bonus",
+       "label": "Damage bonus"
+      }
+     ]
+    },
+    {
+     "id": "occupation_skills",
+     "title": "Occupation skills",
+     "kind": "picks",
+     "key": "occupation_skills",
+     "options": "skills",
+     "min": 8,
+     "max": 8,
+     "help": "Eight skills from your occupation's list. Credit Rating is always an occupation skill."
+    },
+    {
+     "id": "skills",
+     "title": "Skills",
+     "kind": "ratings",
+     "key": "skills",
+     "percent": true,
+     "open": true,
+     "open_hint": "Add a speciality, e.g. Language (French) or Science (Astronomy)",
+     "items": [
+      {
+       "name": "Accounting",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Anthropology",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Appraise",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Archaeology",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Art/Craft (Photography)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Art/Craft (Acting)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Art/Craft (Literature)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Charm",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Climb",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Credit Rating",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Disguise",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Dodge",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Drive Auto",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Electrical Repair",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Fast Talk",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Fighting (Brawl)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Firearms (Handgun)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Firearms (Rifle/Shotgun)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "First Aid",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "History",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Intimidate",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Jump",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Language (Latin)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Language (Own)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Law",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Library Use",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Listen",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Locksmith",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Mechanical Repair",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Medicine",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Natural World",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Navigate",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Occult",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Operate Heavy Machinery",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Persuade",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Pilot (Aircraft)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Psychoanalysis",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Psychology",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Ride",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Science (Biology)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Science (Chemistry)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Science (Pharmacy)",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Sleight of Hand",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Spot Hidden",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Stealth",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Survival",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Swim",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Throw",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      },
+      {
+       "name": "Track",
+       "min": 0,
+       "max": 99,
+       "step": 5,
+       "fine": true
+      }
+     ]
+    },
+    {
+     "id": "weapons",
+     "title": "Weapons",
+     "kind": "table",
+     "key": "weapons",
+     "columns": [
+      {
+       "key": "name",
+       "label": "Weapon"
+      },
+      {
+       "key": "skill",
+       "label": "Skill"
+      },
+      {
+       "key": "damage",
+       "label": "Damage"
+      },
+      {
+       "key": "range",
+       "label": "Range"
+      },
+      {
+       "key": "attacks",
+       "label": "Attacks"
+      },
+      {
+       "key": "ammo",
+       "label": "Ammo"
+      },
+      {
+       "key": "malf",
+       "label": "Malf"
+      }
+     ]
+    },
+    {
+     "id": "gear",
+     "title": "Gear & possessions",
+     "kind": "list",
+     "key": "gear",
+     "min": 0,
+     "max": 20
+    },
+    {
+     "id": "wealth",
+     "title": "Cash & assets",
+     "kind": "derived",
+     "items": [
+      {
+       "key": "spending_level",
+       "label": "Spending level"
+      },
+      {
+       "key": "cash",
+       "label": "Cash"
+      },
+      {
+       "key": "assets",
+       "label": "Assets"
+      }
+     ]
+    },
+    {
+     "id": "backstory",
+     "title": "Backstory",
+     "kind": "fields",
+     "fields": [
+      {
+       "key": "backstory.description",
+       "label": "Personal description",
+       "type": "longtext"
+      },
+      {
+       "key": "backstory.ideology",
+       "label": "Ideology / beliefs",
+       "type": "longtext"
+      },
+      {
+       "key": "backstory.significant_people",
+       "label": "Significant people",
+       "type": "longtext"
+      },
+      {
+       "key": "backstory.meaningful_locations",
+       "label": "Meaningful locations",
+       "type": "longtext"
+      },
+      {
+       "key": "backstory.treasured_possessions",
+       "label": "Treasured possessions",
+       "type": "longtext"
+      },
+      {
+       "key": "backstory.traits",
+       "label": "Traits",
+       "type": "longtext"
+      }
+     ]
+    }
+   ],
+   "template": "percentile",
+   "ruleset": "coc7",
+   "buildable": true
+  },
+  "premades": [
+   {
+    "id": "eleanor-vance",
+    "name": "Dr. Eleanor Vance",
+    "concept": "Doctor of Medicine",
+    "draft": {
+     "name": "Dr. Eleanor Vance",
+     "occupation": "Doctor of Medicine",
+     "age": 34,
+     "sex": "Woman",
+     "residence": "Arkham, Massachusetts",
+     "birthplace": "Boston, Massachusetts",
+     "method": "points",
+     "luck": 55,
+     "characteristics": {
+      "STR": 40,
+      "CON": 55,
+      "SIZ": 55,
+      "DEX": 55,
+      "APP": 50,
+      "INT": 75,
+      "POW": 50,
+      "EDU": 80
+     },
+     "occupation_skills": [
+      "First Aid",
+      "Language (Latin)",
+      "Medicine",
+      "Psychology",
+      "Science (Biology)",
+      "Science (Pharmacy)",
+      "Spot Hidden",
+      "Library Use"
+     ],
+     "skills": {
+      "Credit Rating": 50,
+      "First Aid": 60,
+      "Language (Latin)": 40,
+      "Medicine": 66,
+      "Psychology": 50,
+      "Science (Biology)": 50,
+      "Science (Pharmacy)": 30,
+      "Spot Hidden": 33,
+      "Library Use": 30,
+      "Persuade": 40,
+      "Listen": 45,
+      "Language (French)": 31,
+      "Drive Auto": 35,
+      "Dodge": 47,
+      "Psychoanalysis": 31
+     },
+     "gear": [
+      "Doctor's bag (scalpels, morphine, sutures)",
+      "Stethoscope",
+      "Fountain pen and casebook",
+      "1924 Packard sedan"
+     ],
+     "backstory": {
+      "description": "Tall, composed, ink on her cuffs; reading glasses pushed into greying hair.",
+      "ideology": "Every illness has a cause; she has not yet met one that didn't.",
+      "significant_people": "Her late mentor at St. Mary's, whose last notes she still cannot read.",
+      "meaningful_locations": "The St. Mary's Hospital morgue at night.",
+      "treasured_possessions": "Her father's silver pocket watch.",
+      "traits": "Calm under pressure; insufferably precise."
+     }
+    },
+    "sheet": {
+     "id": "eleanor-vance",
+     "name": "Dr. Eleanor Vance",
+     "occupation": "Doctor of Medicine",
+     "age": 34,
+     "sex": "Woman",
+     "residence": "Arkham, Massachusetts",
+     "birthplace": "Boston, Massachusetts",
+     "method": "points",
+     "luck": 55,
+     "characteristics": {
+      "STR": 40,
+      "CON": 55,
+      "SIZ": 55,
+      "DEX": 55,
+      "APP": 50,
+      "INT": 75,
+      "POW": 50,
+      "EDU": 80
+     },
+     "occupation_skills": [
+      "First Aid",
+      "Language (Latin)",
+      "Medicine",
+      "Psychology",
+      "Science (Biology)",
+      "Science (Pharmacy)",
+      "Spot Hidden",
+      "Library Use"
+     ],
+     "skills": {
+      "Accounting": 5,
+      "Anthropology": 1,
+      "Appraise": 5,
+      "Archaeology": 1,
+      "Art/Craft (Photography)": 5,
+      "Art/Craft (Acting)": 5,
+      "Art/Craft (Literature)": 5,
+      "Charm": 15,
+      "Climb": 20,
+      "Credit Rating": 50,
+      "Cthulhu Mythos": 0,
+      "Disguise": 5,
+      "Dodge": 47,
+      "Drive Auto": 35,
+      "Electrical Repair": 10,
+      "Fast Talk": 5,
+      "Fighting (Brawl)": 25,
+      "Firearms (Handgun)": 20,
+      "Firearms (Rifle/Shotgun)": 25,
+      "First Aid": 60,
+      "History": 5,
+      "Intimidate": 15,
+      "Jump": 20,
+      "Language (Latin)": 40,
+      "Language (Own)": 80,
+      "Law": 5,
+      "Library Use": 30,
+      "Listen": 45,
+      "Locksmith": 1,
+      "Mechanical Repair": 10,
+      "Medicine": 66,
+      "Natural World": 10,
+      "Navigate": 10,
+      "Occult": 5,
+      "Operate Heavy Machinery": 1,
+      "Persuade": 40,
+      "Pilot (Aircraft)": 1,
+      "Psychoanalysis": 31,
+      "Psychology": 50,
+      "Ride": 5,
+      "Science (Biology)": 50,
+      "Science (Chemistry)": 1,
+      "Science (Pharmacy)": 30,
+      "Sleight of Hand": 10,
+      "Spot Hidden": 33,
+      "Stealth": 20,
+      "Survival": 10,
+      "Swim": 20,
+      "Throw": 20,
+      "Track": 10,
+      "Language (French)": 31
+     },
+     "gear": [
+      "Doctor's bag (scalpels, morphine, sutures)",
+      "Stethoscope",
+      "Fountain pen and casebook",
+      "1924 Packard sedan"
+     ],
+     "backstory": {
+      "description": "Tall, composed, ink on her cuffs; reading glasses pushed into greying hair.",
+      "ideology": "Every illness has a cause; she has not yet met one that didn't.",
+      "significant_people": "Her late mentor at St. Mary's, whose last notes she still cannot read.",
+      "meaningful_locations": "The St. Mary's Hospital morgue at night.",
+      "treasured_possessions": "Her father's silver pocket watch.",
+      "traits": "Calm under pressure; insufferably precise."
+     },
+     "hp": 11,
+     "max_hp": 11,
+     "magic_points": 10,
+     "max_magic_points": 10,
+     "sanity": 50,
+     "max_sanity": 50,
+     "mov": 8,
+     "build": 0,
+     "damage_bonus": "None",
+     "spending_level": "Wealthy ($50/day)",
+     "cash": "$250",
+     "assets": "$25,000",
+     "weapons": [
+      {
+       "name": "Unarmed",
+       "skill": "Fighting (Brawl)",
+       "damage": "1D3",
+       "range": "—",
+       "attacks": "1",
+       "ammo": "—",
+       "malf": "—"
+      }
+     ]
+    }
+   },
+   {
+    "id": "tom-brennan",
+    "name": "Thomas Brennan",
+    "concept": "Private Investigator",
+    "draft": {
+     "name": "Thomas Brennan",
+     "occupation": "Private Investigator",
+     "age": 41,
+     "sex": "Man",
+     "residence": "Boston, Massachusetts",
+     "birthplace": "Cork, Ireland",
+     "method": "points",
+     "luck": 45,
+     "characteristics": {
+      "STR": 65,
+      "CON": 60,
+      "SIZ": 65,
+      "DEX": 60,
+      "APP": 45,
+      "INT": 65,
+      "POW": 45,
+      "EDU": 45
+     },
+     "occupation_skills": [
+      "Art/Craft (Photography)",
+      "Disguise",
+      "Law",
+      "Library Use",
+      "Fast Talk",
+      "Psychology",
+      "Spot Hidden",
+      "Firearms (Handgun)"
+     ],
+     "skills": {
+      "Credit Rating": 20,
+      "Art/Craft (Photography)": 35,
+      "Disguise": 25,
+      "Law": 30,
+      "Library Use": 40,
+      "Fast Talk": 35,
+      "Psychology": 40,
+      "Spot Hidden": 60,
+      "Firearms (Handgun)": 30,
+      "Fighting (Brawl)": 55,
+      "Stealth": 45,
+      "Drive Auto": 45,
+      "Listen": 50,
+      "Locksmith": 21
+     },
+     "weapons": [
+      {
+       "name": ".38 revolver",
+       "skill": "Firearms (Handgun)",
+       "damage": "1D10",
+       "range": "15 yards",
+       "attacks": "1 (3)",
+       "ammo": "6",
+       "malf": "100"
+      }
+     ],
+     "gear": [
+      "Folding Kodak camera",
+      "Hip flask",
+      "Lock picks",
+      "Battered trench coat"
+     ],
+     "backstory": {
+      "description": "Broad, rumpled, a nose broken twice; smells of tobacco and rain.",
+      "ideology": "People lie; evidence doesn't.",
+      "significant_people": "His ex-partner on the force, now a captain who won't return his calls.",
+      "meaningful_locations": "The back booth at Rafferty's speakeasy.",
+      "treasured_possessions": "His old police badge, kept in a drawer.",
+      "traits": "Dogged; distrusts the rich on principle."
+     }
+    },
+    "sheet": {
+     "id": "tom-brennan",
+     "name": "Thomas Brennan",
+     "occupation": "Private Investigator",
+     "age": 41,
+     "sex": "Man",
+     "residence": "Boston, Massachusetts",
+     "birthplace": "Cork, Ireland",
+     "method": "points",
+     "luck": 45,
+     "characteristics": {
+      "STR": 65,
+      "CON": 60,
+      "SIZ": 65,
+      "DEX": 60,
+      "APP": 45,
+      "INT": 65,
+      "POW": 45,
+      "EDU": 45
+     },
+     "occupation_skills": [
+      "Art/Craft (Photography)",
+      "Disguise",
+      "Law",
+      "Library Use",
+      "Fast Talk",
+      "Psychology",
+      "Spot Hidden",
+      "Firearms (Handgun)"
+     ],
+     "skills": {
+      "Accounting": 5,
+      "Anthropology": 1,
+      "Appraise": 5,
+      "Archaeology": 1,
+      "Art/Craft (Photography)": 35,
+      "Art/Craft (Acting)": 5,
+      "Art/Craft (Literature)": 5,
+      "Charm": 15,
+      "Climb": 20,
+      "Credit Rating": 20,
+      "Cthulhu Mythos": 0,
+      "Disguise": 25,
+      "Dodge": 30,
+      "Drive Auto": 45,
+      "Electrical Repair": 10,
+      "Fast Talk": 35,
+      "Fighting (Brawl)": 55,
+      "Firearms (Handgun)": 30,
+      "Firearms (Rifle/Shotgun)": 25,
+      "First Aid": 30,
+      "History": 5,
+      "Intimidate": 15,
+      "Jump": 20,
+      "Language (Latin)": 1,
+      "Language (Own)": 45,
+      "Law": 30,
+      "Library Use": 40,
+      "Listen": 50,
+      "Locksmith": 21,
+      "Mechanical Repair": 10,
+      "Medicine": 1,
+      "Natural World": 10,
+      "Navigate": 10,
+      "Occult": 5,
+      "Operate Heavy Machinery": 1,
+      "Persuade": 10,
+      "Pilot (Aircraft)": 1,
+      "Psychoanalysis": 1,
+      "Psychology": 40,
+      "Ride": 5,
+      "Science (Biology)": 1,
+      "Science (Chemistry)": 1,
+      "Science (Pharmacy)": 1,
+      "Sleight of Hand": 10,
+      "Spot Hidden": 60,
+      "Stealth": 45,
+      "Survival": 10,
+      "Swim": 20,
+      "Throw": 20,
+      "Track": 10
+     },
+     "weapons": [
+      {
+       "name": "Unarmed",
+       "skill": "Fighting (Brawl)",
+       "damage": "1D3+DB",
+       "range": "—",
+       "attacks": "1",
+       "ammo": "—",
+       "malf": "—"
+      },
+      {
+       "name": ".38 revolver",
+       "skill": "Firearms (Handgun)",
+       "damage": "1D10",
+       "range": "15 yards",
+       "attacks": "1 (3)",
+       "ammo": "6",
+       "malf": "100"
+      }
+     ],
+     "gear": [
+      "Folding Kodak camera",
+      "Hip flask",
+      "Lock picks",
+      "Battered trench coat"
+     ],
+     "backstory": {
+      "description": "Broad, rumpled, a nose broken twice; smells of tobacco and rain.",
+      "ideology": "People lie; evidence doesn't.",
+      "significant_people": "His ex-partner on the force, now a captain who won't return his calls.",
+      "meaningful_locations": "The back booth at Rafferty's speakeasy.",
+      "treasured_possessions": "His old police badge, kept in a drawer.",
+      "traits": "Dogged; distrusts the rich on principle."
+     },
+     "hp": 12,
+     "max_hp": 12,
+     "magic_points": 9,
+     "max_magic_points": 9,
+     "sanity": 45,
+     "max_sanity": 45,
+     "mov": 7,
+     "build": 1,
+     "damage_bonus": "+1D4",
+     "spending_level": "Average ($10/day)",
+     "cash": "$40",
+     "assets": "$1,000"
+    }
+   },
+   {
+    "id": "miriam-hale",
+    "name": "Professor Miriam Hale",
+    "concept": "Professor",
+    "draft": {
+     "name": "Professor Miriam Hale",
+     "occupation": "Professor",
+     "age": 52,
+     "sex": "Woman",
+     "residence": "Arkham, Massachusetts",
+     "birthplace": "Providence, Rhode Island",
+     "method": "points",
+     "luck": 60,
+     "characteristics": {
+      "STR": 40,
+      "CON": 50,
+      "SIZ": 50,
+      "DEX": 45,
+      "APP": 50,
+      "INT": 70,
+      "POW": 55,
+      "EDU": 80
+     },
+     "occupation_skills": [
+      "Library Use",
+      "Language (Greek)",
+      "Language (Own)",
+      "Psychology",
+      "History",
+      "Occult",
+      "Archaeology",
+      "Anthropology"
+     ],
+     "skills": {
+      "Credit Rating": 40,
+      "Library Use": 70,
+      "Language (Greek)": 50,
+      "Language (Own)": 85,
+      "Psychology": 30,
+      "History": 60,
+      "Occult": 40,
+      "Archaeology": 45,
+      "Anthropology": 23,
+      "Language (Latin)": 41,
+      "Spot Hidden": 50,
+      "Persuade": 35,
+      "Listen": 40,
+      "Science (Astronomy)": 31
+     },
+     "gear": [
+      "Annotated Greek lexicon",
+      "Magnifying glass",
+      "Faculty keys to the Orne Library",
+      "Umbrella with a brass ferrule"
+     ],
+     "backstory": {
+      "description": "Small, sharp-eyed, impatient with fools; a cardigan with chalk on the elbows.",
+      "ideology": "Knowledge is never dangerous; ignorance is.",
+      "significant_people": "Her former student, missing since the Dunwich expedition.",
+      "meaningful_locations": "The restricted stacks of Miskatonic's Orne Library.",
+      "treasured_possessions": "A clay tablet she has never let anyone translate.",
+      "traits": "Brilliant, impatient, quietly afraid of the dark."
+     }
+    },
+    "sheet": {
+     "id": "miriam-hale",
+     "name": "Professor Miriam Hale",
+     "occupation": "Professor",
+     "age": 52,
+     "sex": "Woman",
+     "residence": "Arkham, Massachusetts",
+     "birthplace": "Providence, Rhode Island",
+     "method": "points",
+     "luck": 60,
+     "characteristics": {
+      "STR": 40,
+      "CON": 50,
+      "SIZ": 50,
+      "DEX": 45,
+      "APP": 50,
+      "INT": 70,
+      "POW": 55,
+      "EDU": 80
+     },
+     "occupation_skills": [
+      "Library Use",
+      "Language (Greek)",
+      "Language (Own)",
+      "Psychology",
+      "History",
+      "Occult",
+      "Archaeology",
+      "Anthropology"
+     ],
+     "skills": {
+      "Accounting": 5,
+      "Anthropology": 23,
+      "Appraise": 5,
+      "Archaeology": 45,
+      "Art/Craft (Photography)": 5,
+      "Art/Craft (Acting)": 5,
+      "Art/Craft (Literature)": 5,
+      "Charm": 15,
+      "Climb": 20,
+      "Credit Rating": 40,
+      "Cthulhu Mythos": 0,
+      "Disguise": 5,
+      "Dodge": 22,
+      "Drive Auto": 20,
+      "Electrical Repair": 10,
+      "Fast Talk": 5,
+      "Fighting (Brawl)": 25,
+      "Firearms (Handgun)": 20,
+      "Firearms (Rifle/Shotgun)": 25,
+      "First Aid": 30,
+      "History": 60,
+      "Intimidate": 15,
+      "Jump": 20,
+      "Language (Latin)": 41,
+      "Language (Own)": 85,
+      "Law": 5,
+      "Library Use": 70,
+      "Listen": 40,
+      "Locksmith": 1,
+      "Mechanical Repair": 10,
+      "Medicine": 1,
+      "Natural World": 10,
+      "Navigate": 10,
+      "Occult": 40,
+      "Operate Heavy Machinery": 1,
+      "Persuade": 35,
+      "Pilot (Aircraft)": 1,
+      "Psychoanalysis": 1,
+      "Psychology": 30,
+      "Ride": 5,
+      "Science (Biology)": 1,
+      "Science (Chemistry)": 1,
+      "Science (Pharmacy)": 1,
+      "Sleight of Hand": 10,
+      "Spot Hidden": 50,
+      "Stealth": 20,
+      "Survival": 10,
+      "Swim": 20,
+      "Throw": 20,
+      "Track": 10,
+      "Language (Greek)": 50,
+      "Science (Astronomy)": 31
+     },
+     "gear": [
+      "Annotated Greek lexicon",
+      "Magnifying glass",
+      "Faculty keys to the Orne Library",
+      "Umbrella with a brass ferrule"
+     ],
+     "backstory": {
+      "description": "Small, sharp-eyed, impatient with fools; a cardigan with chalk on the elbows.",
+      "ideology": "Knowledge is never dangerous; ignorance is.",
+      "significant_people": "Her former student, missing since the Dunwich expedition.",
+      "meaningful_locations": "The restricted stacks of Miskatonic's Orne Library.",
+      "treasured_possessions": "A clay tablet she has never let anyone translate.",
+      "traits": "Brilliant, impatient, quietly afraid of the dark."
+     },
+     "hp": 10,
+     "max_hp": 10,
+     "magic_points": 11,
+     "max_magic_points": 11,
+     "sanity": 55,
+     "max_sanity": 55,
+     "mov": 5,
+     "build": 0,
+     "damage_bonus": "None",
+     "spending_level": "Average ($10/day)",
+     "cash": "$80",
+     "assets": "$2,000",
+     "weapons": [
+      {
+       "name": "Unarmed",
+       "skill": "Fighting (Brawl)",
+       "damage": "1D3",
+       "range": "—",
+       "attacks": "1",
+       "ammo": "—",
+       "malf": "—"
+      }
+     ]
+    }
+   }
+  ],
+  "written": {
+   "name": "Graduate Student",
+   "concept": ""
+  },
+  "draft": null
+ },
+ "sheet_schema": {
+  "title": "Investigator",
+  "summary": "Roll or buy characteristics, pick an occupation, spend occupation and personal-interest points on skills.",
+  "sections": [
+   {
+    "id": "identity",
+    "title": "Investigator",
+    "kind": "fields",
+    "fields": [
+     {
+      "key": "name",
+      "label": "Name",
+      "type": "text"
+     },
+     {
+      "key": "occupation",
+      "label": "Occupation",
+      "type": "choice",
+      "options": [
+       {
+        "id": "Antiquarian",
+        "label": "Antiquarian",
+        "help": "Skill points EDU×4; Credit Rating 30–70; Appraise, an Art/Craft speciality, History, Library Use, a Language (Other), one of Charm, Fast Talk, Intimidate or Persuade, Spot Hidden, any one other skill"
+       },
+       {
+        "id": "Author",
+        "label": "Author",
+        "help": "Skill points EDU×4; Credit Rating 9–30; Art/Craft (Literature), History, Library Use, Natural World or Occult, a Language (Other), Language (Own), Psychology, any one other skill"
+       },
+       {
+        "id": "Clergy",
+        "label": "Clergy",
+        "help": "Skill points EDU×4; Credit Rating 9–60; Accounting, History, Library Use, Listen, a Language (Other), one of Charm, Fast Talk, Intimidate or Persuade, Psychology, any one other skill"
+       },
+       {
+        "id": "Dilettante",
+        "label": "Dilettante",
+        "help": "Skill points EDU×2+APP×2; Credit Rating 50–99; an Art/Craft speciality, a Firearms speciality, a Language (Other), Ride, one of Charm, Fast Talk, Intimidate or Persuade, any one other skill, any one other skill, any one other skill"
+       },
+       {
+        "id": "Doctor of Medicine",
+        "label": "Doctor of Medicine",
+        "help": "Skill points EDU×4; Credit Rating 30–80; First Aid, Language (Latin), Medicine, Psychology, Science (Biology), Science (Pharmacy), any one other skill, any one other skill"
+       },
+       {
+        "id": "Journalist",
+        "label": "Journalist",
+        "help": "Skill points EDU×4; Credit Rating 9–30; Art/Craft (Photography), History, Library Use, Language (Own), one of Charm, Fast Talk, Intimidate or Persuade, Psychology, any one other skill, any one other skill"
+       },
+       {
+        "id": "Lawyer",
+        "label": "Lawyer",
+        "help": "Skill points EDU×4; Credit Rating 30–80; Accounting, Law, Library Use, one of Charm, Fast Talk, Intimidate or Persuade, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, any one other skill, any one other skill"
+       },
+       {
+        "id": "Librarian",
+        "label": "Librarian",
+        "help": "Skill points EDU×4; Credit Rating 9–35; Accounting, Library Use, a Language (Other), Language (Own), any one other skill, any one other skill, any one other skill, any one other skill"
+       },
+       {
+        "id": "Nurse",
+        "label": "Nurse",
+        "help": "Skill points EDU×4; Credit Rating 9–30; First Aid, Listen, Medicine, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, Science (Biology), Science (Chemistry), Spot Hidden"
+       },
+       {
+        "id": "Parapsychologist",
+        "label": "Parapsychologist",
+        "help": "Skill points EDU×4; Credit Rating 9–30; Anthropology, Art/Craft (Photography), History, Library Use, Occult, a Language (Other), Psychology, any one other skill"
+       },
+       {
+        "id": "Police Detective",
+        "label": "Police Detective",
+        "help": "Skill points EDU×2+DEX or STR×2; Credit Rating 20–50; Art/Craft (Acting) or Disguise, a Firearms speciality, Law, Listen, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, Spot Hidden, any one other skill"
+       },
+       {
+        "id": "Private Investigator",
+        "label": "Private Investigator",
+        "help": "Skill points EDU×2+DEX or STR×2; Credit Rating 9–30; Art/Craft (Photography), Disguise, Law, Library Use, one of Charm, Fast Talk, Intimidate or Persuade, Psychology, Spot Hidden, any one other skill"
+       },
+       {
+        "id": "Professor",
+        "label": "Professor",
+        "help": "Skill points EDU×4; Credit Rating 20–70; Library Use, a Language (Other), Language (Own), Psychology, any one other skill, any one other skill, any one other skill, any one other skill"
+       },
+       {
+        "id": "Soldier",
+        "label": "Soldier",
+        "help": "Skill points EDU×2+DEX or STR×2; Credit Rating 9–30; Climb or Swim, Dodge, a Fighting speciality, a Firearms speciality, Stealth, Survival, First Aid or Mechanical Repair or Language, First Aid or Mechanical Repair or Language"
+       }
+      ]
+     },
+     {
+      "key": "age",
+      "label": "Age",
+      "type": "number",
+      "min": 15,
+      "max": 89
+     },
+     {
+      "key": "sex",
+      "label": "Pronouns / sex",
+      "type": "text"
+     },
+     {
+      "key": "residence",
+      "label": "Residence",
+      "type": "text"
+     },
+     {
+      "key": "birthplace",
+      "label": "Birthplace",
+      "type": "text"
+     }
+    ]
+   },
+   {
+    "id": "characteristics",
+    "title": "Characteristics",
+    "kind": "ratings",
+    "key": "characteristics",
+    "roll": true,
+    "roll_label": "Roll 3D6×5 / (2D6+6)×5",
+    "method_key": "method",
+    "methods": [
+     {
+      "id": "rolled",
+      "label": "Rolled"
+     },
+     {
+      "id": "points",
+      "label": "460-point spread"
+     }
+    ],
+    "items": [
+     {
+      "name": "STR",
+      "min": 15,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "CON",
+      "min": 15,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "SIZ",
+      "min": 40,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "DEX",
+      "min": 15,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "APP",
+      "min": 15,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "INT",
+      "min": 40,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "POW",
+      "min": 15,
+      "max": 90,
+      "step": 5
+     },
+     {
+      "name": "EDU",
+      "min": 40,
+      "max": 90,
+      "step": 5
+     }
+    ]
+   },
+   {
+    "id": "luck",
+    "title": "Luck",
+    "kind": "fields",
+    "roll": true,
+    "roll_label": "Roll 3D6×5",
+    "fields": [
+     {
+      "key": "luck",
+      "label": "Luck",
+      "type": "number",
+      "min": 15,
+      "max": 90,
+      "step": 5
+     }
+    ]
+   },
+   {
+    "id": "derived",
+    "title": "Derived",
+    "kind": "derived",
+    "items": [
+     {
+      "key": "max_hp",
+      "label": "Hit points"
+     },
+     {
+      "key": "magic_points",
+      "label": "Magic points"
+     },
+     {
+      "key": "sanity",
+      "label": "Sanity"
+     },
+     {
+      "key": "mov",
+      "label": "MOV"
+     },
+     {
+      "key": "build",
+      "label": "Build"
+     },
+     {
+      "key": "damage_bonus",
+      "label": "Damage bonus"
+     }
+    ]
+   },
+   {
+    "id": "occupation_skills",
+    "title": "Occupation skills",
+    "kind": "picks",
+    "key": "occupation_skills",
+    "options": "skills",
+    "min": 8,
+    "max": 8,
+    "help": "Eight skills from your occupation's list. Credit Rating is always an occupation skill."
+   },
+   {
+    "id": "skills",
+    "title": "Skills",
+    "kind": "ratings",
+    "key": "skills",
+    "percent": true,
+    "open": true,
+    "open_hint": "Add a speciality, e.g. Language (French) or Science (Astronomy)",
+    "items": [
+     {
+      "name": "Accounting",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Anthropology",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Appraise",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Archaeology",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Art/Craft (Photography)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Art/Craft (Acting)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Art/Craft (Literature)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Charm",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Climb",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Credit Rating",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Disguise",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Dodge",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Drive Auto",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Electrical Repair",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Fast Talk",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Fighting (Brawl)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Firearms (Handgun)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Firearms (Rifle/Shotgun)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "First Aid",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "History",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Intimidate",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Jump",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Language (Latin)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Language (Own)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Law",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Library Use",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Listen",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Locksmith",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Mechanical Repair",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Medicine",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Natural World",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Navigate",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Occult",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Operate Heavy Machinery",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Persuade",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Pilot (Aircraft)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Psychoanalysis",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Psychology",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Ride",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Science (Biology)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Science (Chemistry)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Science (Pharmacy)",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Sleight of Hand",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Spot Hidden",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Stealth",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Survival",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Swim",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Throw",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     },
+     {
+      "name": "Track",
+      "min": 0,
+      "max": 99,
+      "step": 5,
+      "fine": true
+     }
+    ]
+   },
+   {
+    "id": "weapons",
+    "title": "Weapons",
+    "kind": "table",
+    "key": "weapons",
+    "columns": [
+     {
+      "key": "name",
+      "label": "Weapon"
+     },
+     {
+      "key": "skill",
+      "label": "Skill"
+     },
+     {
+      "key": "damage",
+      "label": "Damage"
+     },
+     {
+      "key": "range",
+      "label": "Range"
+     },
+     {
+      "key": "attacks",
+      "label": "Attacks"
+     },
+     {
+      "key": "ammo",
+      "label": "Ammo"
+     },
+     {
+      "key": "malf",
+      "label": "Malf"
+     }
+    ]
+   },
+   {
+    "id": "gear",
+    "title": "Gear & possessions",
+    "kind": "list",
+    "key": "gear",
+    "min": 0,
+    "max": 20
+   },
+   {
+    "id": "wealth",
+    "title": "Cash & assets",
+    "kind": "derived",
+    "items": [
+     {
+      "key": "spending_level",
+      "label": "Spending level"
+     },
+     {
+      "key": "cash",
+      "label": "Cash"
+     },
+     {
+      "key": "assets",
+      "label": "Assets"
+     }
+    ]
+   },
+   {
+    "id": "backstory",
+    "title": "Backstory",
+    "kind": "fields",
+    "fields": [
+     {
+      "key": "backstory.description",
+      "label": "Personal description",
+      "type": "longtext"
+     },
+     {
+      "key": "backstory.ideology",
+      "label": "Ideology / beliefs",
+      "type": "longtext"
+     },
+     {
+      "key": "backstory.significant_people",
+      "label": "Significant people",
+      "type": "longtext"
+     },
+     {
+      "key": "backstory.meaningful_locations",
+      "label": "Meaningful locations",
+      "type": "longtext"
+     },
+     {
+      "key": "backstory.treasured_possessions",
+      "label": "Treasured possessions",
+      "type": "longtext"
+     },
+     {
+      "key": "backstory.traits",
+      "label": "Traits",
+      "type": "longtext"
+     }
+    ]
+   }
+  ],
+  "template": "percentile",
+  "ruleset": "coc7",
+  "buildable": true
+ },
+ "pc": {
+  "id": "grad-student",
+  "name": "Graduate Student",
+  "hp": 5,
+  "max_hp": 5,
+  "sanity": 60,
+  "max_sanity": 60,
+  "sheet": "percentile",
+  "sheet_chosen": false,
+  "background": "",
+  "occupation": "",
+  "characteristics": {
+   "STR": 45,
+   "DEX": 65,
+   "CON": 55,
+   "APP": 55,
+   "INT": 65,
+   "POW": 50,
+   "EDU": 75
+  },
+  "skills": {
+   "Brawl": 20,
+   "Library Use": 35,
+   "Spot Hidden": 20,
+   "Cthulhu Mythos": 5
+  },
+  "details": {},
+  "vitals_chosen": true,
+  "dice_chosen": true
+ }
+}
