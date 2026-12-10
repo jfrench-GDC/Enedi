@@ -1,0 +1,22 @@
+{
+  "name": "enedi-shop",
+  "scripts": {
+    "test": "node --test",
+    "bundle": "esbuild index.mjs --bundle --platform=node --target=node24 --format=esm --banner:js=\"import{createRequire as ___cr}from'module';import{fileURLToPath as ___f}from'url';import{dirname as ___d}from'path';const require=___cr(import.meta.url);const __filename=___f(import.meta.url);const __dirname=___d(__filename);\" --outfile=dist/index.mjs && cd dist && rm -f ../shop.zip && zip -q ../shop.zip index.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "@neon/functions": "^0.11.0",
+    "fflate": "^0.8.4",
+    "jose": "^6.3.1",
+    "jpeg-js": "^0.4.4",
+    "pg": "^8.23.1",
+    "upng-js": "^2.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "private": true
+}
