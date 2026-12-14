@@ -16,12 +16,22 @@ use sha2::{Digest, Sha256};
 use crate::ureq;
 
 pub const NOT_CONFIGURED: &str = "Google sign-in isn't set up in this build yet. Use email instead.";
+/// The loopback redirect needs a local listener the browser does not have.
+pub const DESKTOP_ONLY: &str = "Google sign-in runs in the desktop app. Use email here.";
 const WAIT: Duration = Duration::from_secs(180);
 
+#[cfg(not(target_arch = "wasm32"))]
 fn setting(name: &str, built: Option<&'static str>) -> String {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty()).or(built.map(str::to_string)).unwrap_or_default()
 }
 
+/// The browser build never carries the client secret.
+#[cfg(target_arch = "wasm32")]
+fn client() -> (String, String) {
+    (String::new(), String::new())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn client() -> (String, String) {
     (
         setting("ENEDI_GOOGLE_CLIENT_ID", option_env!("ENEDI_GOOGLE_CLIENT_ID")),
@@ -30,7 +40,12 @@ fn client() -> (String, String) {
 }
 
 pub fn configured() -> bool {
-    !client().0.is_empty()
+    !crate::net::IN_BROWSER && !client().0.is_empty()
+}
+
+/// Why the Google button is off.
+pub fn unavailable() -> &'static str {
+    if crate::net::IN_BROWSER { DESKTOP_ONLY } else { NOT_CONFIGURED }
 }
 
 pub fn base64url(bytes: &[u8]) -> String {
@@ -99,8 +114,8 @@ pub fn read_redirect(request_line: &str, state: &str) -> Result<String, String> 
 /// Run the browser flow and return Google's ID token.
 pub fn id_token() -> Result<String, String> {
     let (client_id, client_secret) = client();
-    if client_id.is_empty() {
-        return Err(NOT_CONFIGURED.into());
+    if !configured() {
+        return Err(unavailable().into());
     }
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|err| format!("Could not start Google sign-in: {err}"))?;
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();

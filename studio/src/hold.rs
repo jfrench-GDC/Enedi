@@ -90,6 +90,13 @@ pub fn source_tree() -> PathBuf {
 
 /// A binary that is not running out of the source tree, and has no `DM_PROTOTYPE` override.
 fn packaged() -> bool {
+    is_packaged()
+}
+
+/// True when Studio is the packaged Enedi.app (or another install outside this checkout).
+/// `cargo run` / `target/release/studio` are not packaged; macOS Keychain ACLs for those
+/// binaries often fail to stick across rebuilds.
+pub fn is_packaged() -> bool {
     let source = source_tree();
     std::env::current_exe()
         .ok()

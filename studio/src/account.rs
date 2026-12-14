@@ -6,7 +6,9 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -98,8 +100,7 @@ fn default_decider() -> String {
 
 impl Account {
     pub fn load() -> Account {
-        let mut account: Account = fs::read_to_string(settings_path())
-            .ok()
+        let mut account: Account = read_settings()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         if account.api_key.is_empty() {
@@ -107,7 +108,7 @@ impl Account {
             remember_saved_key(&account.api_key);
         } else if save_key(&account.api_key).is_ok() {
             // An older settings file held the key in plain text. Rewriting drops it.
-            let _ = store_to(&settings_path(), &account);
+            let _ = write_settings(&account);
         }
         account
     }
@@ -135,15 +136,43 @@ impl Account {
 }
 
 pub fn settings_exist() -> bool {
-    settings_path().is_file()
+    read_settings().is_some()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn settings_path() -> PathBuf {
     crate::hold::data_root().join("studio-settings.json")
 }
 
-pub fn store(account: &Account) -> Result<(), String> {
+#[cfg(not(target_arch = "wasm32"))]
+fn read_settings() -> Option<String> {
+    fs::read_to_string(settings_path()).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_settings(account: &Account) -> std::io::Result<()> {
     store_to(&settings_path(), account)
+}
+
+/// The browser keeps plain preferences in the page's storage, never a token or key.
+#[cfg(target_arch = "wasm32")]
+const SETTINGS_KEY: &str = "com.dungeonmaster.studio.settings";
+
+#[cfg(target_arch = "wasm32")]
+fn read_settings() -> Option<String> {
+    crate::net::stored(SETTINGS_KEY)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_settings(account: &Account) -> std::io::Result<()> {
+    let mut plain = account.clone();
+    plain.google_drive_token.clear();
+    let text = serde_json::to_string(&plain)?;
+    crate::net::store(SETTINGS_KEY, Some(&text)).map_err(std::io::Error::other)
+}
+
+pub fn store(account: &Account) -> Result<(), String> {
+    write_settings(account)
         .map_err(|error| format!("Could not save settings: {error}"))?;
     save_key(&account.api_key)
 }
@@ -151,8 +180,9 @@ pub fn store(account: &Account) -> Result<(), String> {
 const KEY_SERVICE: &str = "com.dungeonmaster.studio";
 const KEY_ACCOUNT: &str = "gm-api-key";
 
-/// The key last read from or written to the system keychain, so typing in the
-/// settings field does not write the keychain on every keystroke.
+/// The API key last read from or written to the system keychain for this process.
+/// After the first successful unlock, Account/poll paths reuse this and do not
+/// re-hit Keychain (avoids macOS ACL prompts on every platform refresh).
 fn stored_key() -> &'static Mutex<Option<String>> {
     static STORED: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     STORED.get_or_init(|| Mutex::new(None))
@@ -166,9 +196,15 @@ fn saved_key() -> String {
     if cfg!(test) {
         return String::new();
     }
-    keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT)
+    let mut stored = stored_key().lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(key) = stored.as_ref() {
+        return key.clone();
+    }
+    let key = keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT)
         .and_then(|entry| entry.get_password())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    *stored = Some(key.clone());
+    key
 }
 
 fn save_key(key: &str) -> Result<(), String> {
@@ -198,6 +234,7 @@ fn save_key(key: &str) -> Result<(), String> {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn store_to(path: &Path, account: &Account) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -338,10 +375,18 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
                 .key("model-home"),
         );
 
-    gm = match s.account.home {
-        ModelHome::Local => gm.children(local_fields(s, k)),
-        ModelHome::Api => gm.children(api_fields(s, k)),
-        ModelHome::Offline => gm.child(shell::prose(k, "Scripted GM. No model.")),
+    gm = if crate::net::IN_BROWSER {
+        col().w_full().min_w(0.0).gap(10.0).child(shell::kicker(k, "The GM")).child(shell::prose(
+            k,
+            "This table's GM, its model and any API keys are set on the computer hosting it. \
+             Keys are never kept in a browser.",
+        ).key("settings-gm-host"))
+    } else {
+        match s.account.home {
+            ModelHome::Local => gm.children(local_fields(s, k)),
+            ModelHome::Api => gm.children(api_fields(s, k)),
+            ModelHome::Offline => gm.child(shell::prose(k, "Scripted GM. No model.")),
+        }
     };
     if !s.model_note.is_empty() {
         gm = gm.child(shell::kicker(k, &s.model_note));
@@ -400,6 +445,9 @@ fn voice_status() -> String {
     static ASKED: std::sync::Once = std::sync::Once::new();
     if cfg!(test) {
         return "Dictation is checked when Studio runs.".into();
+    }
+    if crate::net::IN_BROWSER {
+        return "Dictation records with the desktop app's microphone; the browser has no recorder yet.".into();
     }
     ASKED.call_once(|| {
         crate::net::background(|| {
@@ -562,33 +610,42 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
 }
 
 pub(crate) fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
-    vec![
+    let mut fields = vec![
         shell::prose(k, "The key is saved in this computer's keychain, not in the settings file."),
-        named_field(
+    ];
+    if !crate::hold::is_packaged() {
+        fields.push(shell::prose(
             k,
-            "API address",
-            "Leave empty for the usual API",
-            &s.api_url,
-            |s| &mut s.api_url,
-            false,
-        ),
-        named_field(
-            k,
-            "Model",
-            "Leave empty for the usual API model",
-            &s.api_model,
-            |s| &mut s.api_model,
-            false,
-        ),
-        named_field(
-            k,
-            "API key",
-            "Saved in your keychain",
-            &s.api_key,
-            |s| &mut s.api_key,
-            true,
-        ),
-    ]
+            "You're running a development binary. macOS may ask for the keychain after each rebuild; \
+             choose Always Allow, or use the packaged Enedi.app so the grant sticks. After the first \
+             unlock in a run, Studio keeps the key in memory and does not ask again until you change it.",
+        ).key("settings-keychain-dev"));
+    }
+    fields.push(named_field(
+        k,
+        "API address",
+        "Leave empty for the usual API",
+        &s.api_url,
+        |s| &mut s.api_url,
+        false,
+    ));
+    fields.push(named_field(
+        k,
+        "Model",
+        "Leave empty for the usual API model",
+        &s.api_model,
+        |s| &mut s.api_model,
+        false,
+    ));
+    fields.push(named_field(
+        k,
+        "API key",
+        "Saved in your keychain",
+        &s.api_key,
+        |s| &mut s.api_key,
+        true,
+    ));
+    fields
 }
 
 pub(crate) fn named_field(

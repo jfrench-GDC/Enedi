@@ -50,7 +50,7 @@ pub(crate) fn rest_url() -> String {
     std::env::var("DM_PLATFORM_REST").unwrap_or_else(|_| REST_URL.into())
 }
 
-fn sync_url() -> String {
+pub(crate) fn sync_url() -> String {
     std::env::var("DM_PLATFORM_SYNC").unwrap_or_else(|_| SYNC_URL.into())
 }
 
@@ -709,6 +709,27 @@ pub(crate) fn forget_token() {
     *token_cache().lock().unwrap_or_else(|err| err.into_inner()) = None;
 }
 
+/// JWT from `set-auth-jwt`, or from the get-session /token JSON body Neon Auth may return instead.
+fn jwt_from_reply(reply: &Reply) -> Option<String> {
+    reply.jwt.clone().or_else(|| {
+        serde_json::from_str::<Value>(&reply.body).ok().and_then(|value| {
+            value
+                .pointer("/session/token")
+                .or_else(|| value.get("token"))
+                .and_then(Value::as_str)
+                .filter(|token| !token.is_empty())
+                .map(str::to_string)
+        })
+    })
+}
+
+fn session_reply_alive(reply: &Reply) -> bool {
+    reply.ok()
+        && serde_json::from_str::<Value>(&reply.body).ok().is_some_and(|value| {
+            value.get("user").is_some_and(Value::is_object) || value.get("session").is_some_and(Value::is_object)
+        })
+}
+
 /// A Data API bearer token: the account's JWT when signed in, else anonymous.
 pub(crate) fn bearer(session: Option<&Session>) -> Result<String, Fail> {
     let user = session.map(|session| session.cookie.clone());
@@ -730,7 +751,16 @@ pub(crate) fn bearer(session: Option<&Session>) -> Result<String, Fail> {
                     .set("Cookie", &session.cookie),
                 None,
             )?;
-            reply.jwt.ok_or(Fail::Expired)?
+            // A missing JWT header alone is not a dead session (cookie-cache replies can omit it).
+            // Only clear the keychain-backed session on 401 / empty session body.
+            if reply.status == 401 || (!session_reply_alive(&reply) && jwt_from_reply(&reply).is_none()) {
+                return Err(Fail::Expired);
+            }
+            jwt_from_reply(&reply).ok_or_else(|| {
+                Fail::Refused(
+                    "Enedi is signed in but did not return a feed token. Try again in a moment.".into(),
+                )
+            })?
         }
         None => {
             let reply = send(
@@ -740,9 +770,7 @@ pub(crate) fn bearer(session: Option<&Session>) -> Result<String, Fail> {
             if !reply.ok() {
                 return Err(reply.refusal("Enedi would not open the feed"));
             }
-            serde_json::from_str::<Value>(&reply.body)
-                .ok()
-                .and_then(|value| value.get("token")?.as_str().map(str::to_string))
+            jwt_from_reply(&reply)
                 .ok_or_else(|| Fail::Refused("Enedi returned no feed token.".into()))?
         }
     };
@@ -1023,28 +1051,54 @@ pub(crate) fn encode(value: &str) -> String {
 
 // ---- Local state: keychain session, cached feed, downloaded pictures --------
 
+/// Last Enedi session JSON read from or written to Keychain in this process.
+/// `None` = not loaded yet; `Some(None)` = known absent/cleared; `Some(Some(_))` = payload.
+/// Platform polls and token refresh reuse memory and must not re-hit Keychain every TTL.
+fn session_secret() -> &'static Mutex<Option<Option<String>>> {
+    static SESSION: OnceLock<Mutex<Option<Option<String>>>> = OnceLock::new();
+    SESSION.get_or_init(|| Mutex::new(None))
+}
+
+fn session_cache_matches(cached: &Option<Option<String>>, desired: &Option<String>) -> bool {
+    matches!(cached, Some(current) if current == desired)
+}
+
 fn load_session() -> Option<Session> {
     if cfg!(test) {
         return None;
     }
-    let text = keyring::Entry::new(KEY_SERVICE, KEY_SESSION).ok()?.get_password().ok()?;
-    serde_json::from_str(&text).ok()
+    let mut cache = session_secret().lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(cached) = cache.as_ref() {
+        return cached.as_ref().and_then(|text| serde_json::from_str(text).ok());
+    }
+    let text = keyring::Entry::new(KEY_SERVICE, KEY_SESSION)
+        .ok()
+        .and_then(|entry| entry.get_password().ok());
+    *cache = Some(text.clone());
+    text.and_then(|payload| serde_json::from_str(&payload).ok())
 }
 
 fn save_session(session: Option<&Session>) -> Result<(), String> {
     if cfg!(test) {
         return Ok(());
     }
+    let desired = session.map(|session| serde_json::to_string(session).unwrap_or_default());
+    let mut cache = session_secret().lock().unwrap_or_else(|err| err.into_inner());
+    if session_cache_matches(&cache, &desired) {
+        return Ok(());
+    }
     let entry = keyring::Entry::new(KEY_SERVICE, KEY_SESSION)
         .map_err(|err| format!("Could not reach the system keychain: {err}"))?;
-    let result = match session {
-        Some(session) => entry.set_password(&serde_json::to_string(session).unwrap_or_default()),
+    let result = match desired.as_deref() {
+        Some(payload) => entry.set_password(payload),
         None => match entry.delete_credential() {
             Err(keyring::Error::NoEntry) => Ok(()),
             other => other,
         },
     };
-    result.map_err(|err| format!("Could not save your Enedi session to the keychain: {err}"))
+    result.map_err(|err| format!("Could not save your Enedi session to the keychain: {err}"))?;
+    *cache = Some(desired);
+    Ok(())
 }
 
 fn feed_path() -> PathBuf {
@@ -1125,21 +1179,26 @@ pub fn open_link(url: &str) -> Result<(), String> {
     if cfg!(test) {
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
-    let mut command = std::process::Command::new("open");
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = std::process::Command::new("rundll32");
-        command.arg("url.dll,FileProtocolHandler");
+    #[cfg(target_arch = "wasm32")]
+    return crate::net::open_tab(url);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        #[cfg(target_os = "macos")]
+        let mut command = std::process::Command::new("open");
+        #[cfg(target_os = "windows")]
+        let mut command = {
+            let mut command = std::process::Command::new("rundll32");
+            command.arg("url.dll,FileProtocolHandler");
+            command
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let mut command = std::process::Command::new("xdg-open");
         command
-    };
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut command = std::process::Command::new("xdg-open");
-    command
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|err| format!("Could not open the browser: {err}"))
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Could not open the browser: {err}"))
+    }
 }
 
 // ---- Time ---------------------------------------------------------------------
@@ -1353,7 +1412,7 @@ impl Studio {
             return;
         }
         if !crate::google::configured() {
-            p.account_note = crate::google::NOT_CONFIGURED.into();
+            p.account_note = crate::google::unavailable().into();
             return;
         }
         p.signing = true;
@@ -1712,7 +1771,8 @@ impl Studio {
                     self.account_name = TextEdit::new(session.name.trim());
                     self.keep_account();
                 }
-                if was_gated {
+                // A table link stays at its table once the browser signs in.
+                if was_gated && !(crate::net::IN_BROWSER && self.surface == crate::model::Surface::Desk) {
                     self.show_news();
                 }
                 self.refresh_news(true);
@@ -1805,6 +1865,42 @@ mod tests {
         ];
         assert_eq!(session_cookie(&headers).as_deref(), Some("__Secure-neon-auth.session_token=tok.sig%3D"));
         assert_eq!(session_cookie(&["__Secure-neon-auth.session_token=; Max-Age=0".to_string()]), None);
+    }
+
+    #[test]
+    fn session_keychain_writes_are_skipped_when_memory_already_matches() {
+        assert!(session_cache_matches(&Some(None), &None));
+        assert!(session_cache_matches(&Some(Some("{\"a\":1}".into())), &Some("{\"a\":1}".into())));
+        assert!(!session_cache_matches(&None, &None), "unloaded cache must still read the OS once");
+        assert!(!session_cache_matches(&Some(Some("old".into())), &Some("new".into())));
+        assert!(!session_cache_matches(&Some(Some("x".into())), &None));
+    }
+
+    #[test]
+    fn jwt_comes_from_header_or_session_body_and_alive_sessions_are_not_empty() {
+        let header = Reply {
+            status: 200,
+            body: String::new(),
+            cookies: vec![],
+            jwt: Some("header.jwt".into()),
+        };
+        assert_eq!(jwt_from_reply(&header).as_deref(), Some("header.jwt"));
+        let body = Reply {
+            status: 200,
+            body: r#"{"session":{"token":"body.jwt"},"user":{"id":"u"}}"#.into(),
+            cookies: vec![],
+            jwt: None,
+        };
+        assert_eq!(jwt_from_reply(&body).as_deref(), Some("body.jwt"));
+        assert!(session_reply_alive(&body));
+        let dead = Reply {
+            status: 200,
+            body: "null".into(),
+            cookies: vec![],
+            jwt: None,
+        };
+        assert!(!session_reply_alive(&dead));
+        assert!(jwt_from_reply(&dead).is_none());
     }
 
     #[test]

@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from dmcore import book, kernels, systems
-from studio.build_catalog import project, project_chapters, reset_studio_book, save_studio_book
+from studio.build_catalog import (
+    preview_quorum, project, project_chapters, reset_studio_book, save_studio_book,
+)
 
 
 def saved_copy(source: str = "dicebound", copy: str = "bell-copy") -> dict:
@@ -313,3 +315,11 @@ class TestStudioRules(unittest.TestCase):
             self.assertIn("authored_resources", live["layout"]["player"]["off"])
             self.assertIn("authored_actions", live["layout"]["player"]["hero"])
             self.assertEqual(live["layout"]["gm"]["scene"][0], "authored_resources")
+
+    def test_quorum_preview_runs_one_move_on_a_sample_pulse(self):
+        template = kernels.vocabulary()["templates"]["quorum_v1"]
+        preview = preview_quorum({"kernels": template, "action": "propose", "role": "composer"})
+        self.assertIsNone(preview["blocked"])
+        self.assertEqual(preview["after"]["ticks"], preview["before"]["ticks"] - 1)
+        with self.assertRaisesRegex(ValueError, "Quorum move and role"):
+            preview_quorum({"kernels": template, "action": "shout", "role": "composer"})

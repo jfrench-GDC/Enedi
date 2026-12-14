@@ -1,6 +1,8 @@
 //! Starts the table server and talks to it for the studio desks.
 //!
 //! The engines stay in `dmcore`. The player and GM faces are drawn in the studio.
+//! The browser build only talks to the table that served it; it never starts one.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -52,9 +54,12 @@ impl Desk {
     }
 
     pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
-        let body = serde_json::json!({ "file": file, "fresh": fresh }).to_string();
-        request(self.port, &self.token, true, "POST", "/api/launch", Some(&body))
+        let body = serde_json::json!({ "file": file, "fresh": fresh });
+        #[cfg(not(target_arch = "wasm32"))]
+        request(self.port, &self.token, true, "POST", "/api/launch", Some(&body.to_string()))
             .map_err(|refusal| refusal.message)?;
+        #[cfg(target_arch = "wasm32")]
+        crate::net::table_json::<Value>("POST", "/api/launch", Some(&body))?;
         self.scenario_id = scenario_id.to_string();
         Ok(())
     }
@@ -124,6 +129,13 @@ pub fn page() -> Desk {
         log: None,
         gm_page: matches!(crate::net::page_path().as_str(), "/gm" | "/edit" | "/app" | "/studio" | "/rules"),
     }
+}
+
+/// The scenario file the page's table is running, when this browser may read the host's library.
+#[cfg(target_arch = "wasm32")]
+pub fn running_file() -> Option<String> {
+    let library: Value = crate::net::table_json("GET", "/api/library", None).ok()?;
+    library["running_file"].as_str().filter(|file| !file.is_empty()).map(str::to_string)
 }
 
 pub fn join_local(invite: &str) -> Result<Desk, String> {

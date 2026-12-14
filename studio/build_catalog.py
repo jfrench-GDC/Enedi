@@ -394,7 +394,7 @@ def main() -> None:
     ]
     says = {row["id"]: row["says"] for row in families}
     if sys.argv[1:] in (["--save"], ["--reset"], ["--check-kernels"], ["--preview-kernels"],
-                        ["--check-character"]):
+                        ["--preview-quorum"], ["--check-character"]):
         try:
             draft = json.load(sys.stdin)
             if sys.argv[1] == "--check-character":
@@ -403,6 +403,8 @@ def main() -> None:
                 result = kernels.validate(draft.get("kernels"))
             elif sys.argv[1] == "--preview-kernels":
                 result = kernels.preview(draft.get("kernels"), draft.get("action"), draft.get("face", 1))
+            elif sys.argv[1] == "--preview-quorum":
+                result = preview_quorum(draft)
             elif sys.argv[1] == "--reset":
                 result = reset_studio_book(draft, says)
             else:
@@ -415,6 +417,54 @@ def main() -> None:
     books.sort(key=lambda book: (not book["runs"], book["name"].lower()))
     json.dump({"families": families, "books": books, "kernel_catalog": kernels.vocabulary(),
                "component_catalog": component_catalog(), "layout_zones": layout_zones()}, sys.stdout)
+
+def preview_quorum(draft: dict) -> dict:
+    """One Quorum move on an isolated sample Pulse, with the draft pinned directly onto it.
+    The catalog's pool preview has no campaign, so the real engine runs on sample seats."""
+    from dmcore.dice import Roller
+    from dmcore.engine import Engine, EngineError
+    from dmcore.engines.quorum import DEFAULT_ATTENTION, DEFAULT_TICKS, MOVES, ROLES
+    from dmcore.state import Campaign, Entity, pin_declarative_runtime
+
+    move, role = draft["action"], draft["role"]
+    if move not in MOVES or role not in ROLES:
+        raise ValueError("Choose a Quorum move and role to preview.")
+    campaign = Campaign("studio-preview", "studio-preview", "studio-quorum-preview",
+                        runtime=pin_declarative_runtime(draft["kernels"], "studio-preview"))
+    seat = Entity("sample", "pc", "Sample seat", {"role": role, "attention": DEFAULT_ATTENTION})
+    partner = Entity("partner", "pc", "Partner seat", {"role": "composer"})
+    fact = {"id": "signal", "text": "The relay is online."}
+    warrant = {"id": "relay", "text": "The relay answered.", "author": "partner",
+               "cites": ["signal"]}
+    state = {"frame": [warrant], "ledger": [fact], "ticks": DEFAULT_TICKS, "opacity": 1,
+             "cache": [{"id": "relay-log", "text": "The relay logged an arrival."}],
+             "acted_this_pulse": ["partner"]}
+    if move in ("cite", "revise"):
+        state["challenges"] = [{"warrant": "relay", "by": "partner", "due_pulse": 1}]
+    meta = Entity("__quorum__", "meta", "Quorum", state)
+    campaign.entities = {entity.id: entity for entity in (seat, partner, meta)}
+    engine = Engine(campaign, roller=Roller(seed=0), persist=False)
+
+    def snapshot():
+        view = engine.quorum_snapshot()
+        return {"attention": seat.data["attention"], "ticks": view["ticks"], "drift": view["drift"],
+                "seals": len(view["seals"]), "open_challenges": len(view["challenges"]),
+                "status": campaign.status}
+
+    before = snapshot()
+    blocked = None
+    fields = {
+        "propose": {"id": "arrival", "text": "An arrival was logged.", "cites": ["signal"]},
+        "challenge": {"warrant": "relay"},
+        "cite": {"warrant": "relay", "cites": ["signal"]},
+        "revise": {"warrant": "relay", "text": "The relay is online."},
+    }
+    try:
+        engine.quorum_move(seat.id, move, **fields.get(move, {}))
+    except EngineError as exc:
+        blocked = str(exc)
+    return {"before": before, "after": snapshot(), "blocked": blocked}
+
 
 def reset_studio_book(draft: dict, says: dict) -> dict:
     key = draft["id"]

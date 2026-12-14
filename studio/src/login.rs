@@ -127,7 +127,7 @@ pub fn form(s: &Studio, k: &Kit) -> El {
                 Button::new("Continue with Google")
                     .variant(ButtonVariant::Outline)
                     .disabled(p.signing || !google)
-                    .help(if google { "Sign in with your Google account in the browser" } else { crate::google::NOT_CONFIGURED })
+                    .help(if google { "Sign in with your Google account in the browser" } else { crate::google::unavailable() })
                     .on_press(|s: &mut Studio| s.google_sign_in())
                     .build(k)
                     .w_full()
