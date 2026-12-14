@@ -43,6 +43,7 @@ mod checks;
 mod engine_values;
 mod odds;
 mod kit_controls;
+mod enemy_attacks;
 mod world_edit;
 mod play;
 mod rules;
@@ -1312,6 +1313,40 @@ mod tests {
         assert!(rt.find("kit-add-first").is_some(), "an empty library says how to start it");
     }
 
+    #[test]
+    fn kit_entries_edit_with_typed_controls() {
+        use model::Selection;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-kit");
+        let pick = |rt: &mut Runtime<Studio>, kind: &str, id: &str| {
+            rt.state.open_kit_kind(kind);
+            rt.state.selection = Selection::KitEntry { kind: kind.into(), id: id.into() };
+            rt.state.load_fields();
+            rt.invalidate();
+            rt.frame(0.0);
+        };
+        pick(&mut rt, "items", "knife");
+        for key in [
+            "kit-pick-kind",
+            "kit:light",
+            "kit:ab.0.check_dc",
+            "kit-pick-ab.0.status",
+            "kit-sides-ab.0.damage",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        for key in ["kit-area-effect", "kit-field-effect", "kit-area-ab.0.extra_effect", "kit-field-ab.0.cost"] {
+            assert!(rt.find(key).is_none(), "{key} is still a free-text box");
+        }
+        pick(&mut rt, "enemies", "writhing-mass");
+        for key in ["kit:hp", "kit:ac", "kit:to_hit", "kit-sides-damage", "kit-pairadd-er.vuln"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.find("kit-area-er.resist").is_none());
+    }
+
+    /// Renders the builder screens to PNGs for a look. `cargo test shoot_builder -- --ignored`.
     #[test]
     #[ignore]
     fn shoot_builder_screens() {

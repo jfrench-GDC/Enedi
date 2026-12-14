@@ -10869,6 +10869,8 @@ impl Studio {
                         "journal",
                         "resist",
                         "vuln",
+                        "attacks",
+                        "attack_choice",
                         "attack_table",
                         "weak_points",
                     ]
@@ -10930,6 +10932,8 @@ impl Studio {
                                     || key == "plays"
                                     || key == "abilities"
                                     || key == "attack_table"
+                                    || key == "attacks"
+                                    || key == "attack_choice"
                                     || key == "weak_points"
                                     || key == "resist"
                                     || key == "vuln"

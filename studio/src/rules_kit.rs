@@ -7,8 +7,11 @@ use rune_kit::{
     TextInput,
 };
 
+use crate::enemy_attacks;
 use crate::icons;
+use crate::kit_controls as kc;
 use crate::model::{RulesKit, Selection, Studio};
+use crate::pickers;
 use crate::shell;
 
 pub fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -39,35 +42,69 @@ pub fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(line(k, s, "Name", "name"))
         .child(kit_art(s, k, layer))
         .child(area(k, s, "Notes", "notes"));
+    let tags = s.damage_tag_choices();
     column = match editor.as_str() {
+        "items" if storyteller_book(s) => column
+            .child(kc::choice(k, layer, s, "Kind", "kind", &with_none(ITEM_KINDS), kc::top("kind")))
+            .child(shell::kicker(k, "When picked up"))
+            .child(effect_fields(s, k, layer))
+            .child(storyteller_item_abilities(s, k))
+            .child(area(k, s, "Text", "text")),
         "items" => column
-            .child(line(k, s, "Kind", "kind"))
-            .child(line(k, s, "Light (0–2)", "light"))
-            .child(area(k, s, "Pickup effect (JSON)", "effect"))
+            .child(kc::choice(k, layer, s, "Kind", "kind", &with_none(ITEM_KINDS), kc::top("kind")))
+            .child(kc::num(k, s, "Light", "light", 0..=2, kc::top("light")))
+            .child(crate::inspect::starts_lit(k, s))
+            .child(crate::inspect::kindles_toggle(k, s))
+            .child(shell::kicker(k, "When picked up"))
+            .child(effect_fields(s, k, layer))
             .child(item_abilities(s, k, layer))
             .child(area(k, s, "Text", "text")),
         "npcs" => column
             .child(area(k, s, "Personality", "personality"))
             .child(area(k, s, "Motivations", "motivations"))
-            .child(area(k, s, "Knowledge", "knowledge"))
-            .child(area(
-                k,
-                s,
-                "Relationships (one per line or JSON)",
-                "relationships",
+            .child(kc::list(k, layer, s, "Knowledge", "knowledge", None, "\n", kc::top("knowledge")))
+            .child(kc::list(
+                k, layer, s, "Relationships", "relationships", None, "\n", kc::top("relationships"),
             ))
-            .child(area(
-                k,
-                s,
-                "Reacts to (fact ids, lines or JSON)",
-                "reacts_to",
+            .child(kc::list(
+                k, layer, s, "Reacts to (fact ids)", "reacts_to", None, "\n", kc::top("reacts_to"),
             )),
+        "enemies" if storyteller_book(s) => column
+            .child(enemy_enum_pick(k, s, "Tier", "tier", &["—", "minion", "elite", "boss"]))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .flex_wrap()
+                    .child(kc::num(k, s, "HP", "hp", 1..=999, kc::top("hp")))
+                    .child(kc::num(k, s, "Pool", "pool", 0..=30, kc::top("pool")))
+                    .child(kc::num(k, s, "Soak", "soak", 0..=15, kc::top("soak"))),
+            )
+            .child(shell::prose(
+                k,
+                "A blow rolls the pool as d10s against the engine difficulty. Soak dice cancel successes. What remains is damage.",
+            ))
+            .child(area(k, s, "Journal", "journal")),
         "enemies" => column
             .child(enemy_enum_pick(k, s, "Tier", "tier", &["—", "minion", "elite", "boss"]))
-            .child(line(k, s, "HP", "hp"))
-            .child(line(k, s, "AC", "ac"))
-            .child(line(k, s, "To hit", "to_hit"))
-            .child(line(k, s, "Damage", "damage"))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .flex_wrap()
+                    .child(kc::num(k, s, "HP", "hp", 1..=999, kc::top("hp")))
+                    .child(kc::num(k, s, "AC", "ac", 0..=30, kc::top("ac")))
+                    .child(kc::num(k, s, "To hit", "to_hit", -10..=20, kc::top("to_hit"))),
+            )
+            .child(kc::dice(k, layer, s, "Damage", "damage", kc::top("damage")))
+            .child(enemy_attacks::editor(
+                s,
+                k,
+                layer,
+                "kit",
+                &enemy_attacks::kit_enemy(s),
+                enemy_attacks::kit_edit(),
+            ))
             .child(enemy_enum_pick(
                 k,
                 s,
@@ -76,30 +113,21 @@ pub fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 &["—", "glance", "full"],
             ))
             .child(area(k, s, "Journal", "journal"))
-            .child(enemy_tag_map(s, k, "Resist (+DC)", "resist"))
-            .child(enemy_tag_map(s, k, "Vuln (−DC)", "vuln"))
-            .child(enemy_attack_table(s, k))
-            .child(enemy_weak_points(s, k)),
-        "puzzles" => column
-            .child(line(k, s, "Opens with", "opens_with"))
-            .child(line(k, s, "Opens with feature", "opens_with_feature"))
-            .child(line(k, s, "Requires fact", "requires_fact"))
-            .child(area(k, s, "Hint", "hint"))
-            .child(line(k, s, "Force", "force"))
-            .child(line(k, s, "Force label", "force_label"))
-            .child(line(k, s, "Force ability", "force_ability"))
-            .child(line(k, s, "Force tag", "force_tag"))
-            .child(line(k, s, "Force DC", "force_dc"))
-            .child(line(k, s, "Force partial", "force_partial"))
-            .child(line(k, s, "Force success", "force_success"))
-            .child(line(k, s, "Force fail", "force_fail"))
-            .child(line(k, s, "Partial damage", "force_partial_damage"))
-            .child(line(k, s, "Fail damage", "force_fail_damage"))
-            .child(puzzle_elements(s, k, layer)),
+            .child(kc::pairs(
+                k, layer, s, "Resists (raises the DC)", "er.resist", &tags, false, 1..=9,
+                kc::set_fn(|s, t| s.set_kit_tag_map_field("resist", t)),
+            ))
+            .child(kc::pairs(
+                k, layer, s, "Weak to (lowers the DC)", "er.vuln", &tags, false, 1..=9,
+                kc::set_fn(|s, t| s.set_kit_tag_map_field("vuln", t)),
+            ))
+            .child(enemy_attack_table(s, k, layer))
+            .child(enemy_weak_points(s, k, layer)),
+        "puzzles" => puzzle_fields(column, s, k, layer, &tags),
         "tokens" => column
-            .child(line(k, s, "Type", "type"))
+            .child(line(k, s, "Card label", "type"))
             .child(area(k, s, "Effect", "effect"))
-            .child(area(k, s, "Plays (JSON)", "plays")),
+            .child(token_plays(s, k)),
         _ => {
             let skip = ["name", "notes", "art", "id"];
             let mut col = column;
@@ -171,7 +199,9 @@ pub fn kinds_rail(s: &Studio, k: &Kit, _layer: &mut Vec<El>) -> El {
             k,
             "Libraries on this ruleset. Add Spells, Species, or anything the system needs.",
         ))
-        .child(kit_filter_field(k, s, "kit-filter-kinds"));
+        .child(col().h(8.0))
+        .child(kit_filter_field(k, s, "kit-filter-kinds"))
+        .child(col().h(6.0));
     for spec in &specs {
         if !s.kit_filter_matches(&spec.id, &spec.label) {
             continue;
@@ -361,6 +391,116 @@ fn kit_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(plate)
 }
 
+fn storyteller_book(s: &Studio) -> bool {
+    s.open_book_doc().is_some_and(|book| book.family == "storyteller")
+}
+
+fn storyteller_item_abilities(s: &Studio, k: &Kit) -> El {
+    let abilities = s
+        .drafts
+        .get("abilities")
+        .and_then(|edit| serde_json::from_str::<serde_json::Value>(&edit.text).ok())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+    let diff = s
+        .open_book_doc()
+        .and_then(|book| book.mechanics.get("difficulty"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(6);
+    let mut panel = col().w_full().gap(8.0).child(shell::kicker(k, "Abilities")).child(shell::prose(
+        k,
+        &format!(
+            "Each play is an attribute plus an ability. The engine's difficulty is {diff}. Ones, botches, and the health penalty apply."
+        ),
+    ));
+    let attrs = s.design_attrs();
+    let abilities_named = s.design_abilities();
+    for (index, row) in abilities.iter().enumerate() {
+        let written = row
+            .get("check")
+            .and_then(|v| v.get("ability"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let (attr, ability) = written.split_once('+').unwrap_or((written, ""));
+        let attr_options: Vec<(String, String)> = attrs.iter().map(|a| (a.clone(), a.clone())).collect();
+        let ability_options: Vec<(String, String)> =
+            abilities_named.iter().map(|a| (a.clone(), a.clone())).collect();
+        let attr_now = attr.to_string();
+        let ability_now = ability.to_string();
+        panel = panel.child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .padding(8.0)
+                .radius(4.0)
+                .border(1.0, shell::cream().alpha(0.12))
+                .child(shell::kicker(k, &format!("Ability {}", index + 1)))
+                .child(ability_line(s, k, index, "Name", "name"))
+                .child(pickers::choice_chips(
+                    k,
+                    "Attribute",
+                    &format!("ab-attr-{index}"),
+                    &attr_options,
+                    &[attr_now.clone()],
+                    move |s, picked| {
+                        let ability = s
+                            .kit_abilities()
+                            .get(index)
+                            .and_then(|row| row.get("check"))
+                            .and_then(|v| v.get("ability"))
+                            .and_then(|v| v.as_str())
+                            .and_then(|text| text.split_once('+'))
+                            .map(|(_, ability)| ability.to_string())
+                            .unwrap_or_default();
+                        s.set_kit_ability_field(index, "check_ability", &format!("{picked}+{ability}"));
+                    },
+                ))
+                .child(pickers::choice_chips(
+                    k,
+                    "Ability",
+                    &format!("ab-skill-{index}"),
+                    &ability_options,
+                    &[ability_now],
+                    move |s, picked| {
+                        let attr = s
+                            .kit_abilities()
+                            .get(index)
+                            .and_then(|row| row.get("check"))
+                            .and_then(|v| v.get("ability"))
+                            .and_then(|v| v.as_str())
+                            .and_then(|text| text.split_once('+'))
+                            .map(|(attr, _)| attr.to_string())
+                            .unwrap_or_else(|| attr_now.clone());
+                        s.set_kit_ability_field(index, "check_ability", &format!("{attr}+{picked}"));
+                    },
+                ))
+                .child(kc::num(
+                    k,
+                    s,
+                    "Difficulty override",
+                    &format!("ab.{index}.check_dc"),
+                    2..=10,
+                    kc::set_fn(move |s, t| s.set_kit_ability_field(index, "check_dc", t)),
+                ))
+                .child(
+                    Button::new("Remove ability")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| s.remove_kit_ability(index))
+                        .build(k)
+                        .key(format!("ability-remove-{index}")),
+                ),
+        );
+    }
+    panel.child(
+        Button::new("Add ability")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.add_kit_ability())
+            .build(k)
+            .w_full()
+            .key("ability-add"),
+    )
+}
+
 fn item_abilities(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let abilities = s
         .drafts
@@ -379,7 +519,17 @@ fn item_abilities(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if abilities.is_empty() {
         panel = panel.child(shell::prose(k, "No abilities yet."));
     }
+    let attr_options: Vec<(String, String)> =
+        s.design_attrs().into_iter().map(|a| (a.clone(), a)).collect();
+    let tag_options = with_none_pairs(s.damage_tag_choices());
+    let status_options = s.status_choices();
+    let item_options = s.kit_item_choices();
     for (index, _) in abilities.iter().enumerate() {
+        let af = |field: &'static str| {
+            kc::set_fn(move |s, t| s.set_kit_ability_field(index, field, t))
+        };
+        let key = |field: &str| format!("ab.{index}.{field}");
+        let numbers = |a: El, b: El| row().w_full().gap(8.0).flex_wrap().child(a).child(b);
         panel = panel.child(
             col()
                 .w_full()
@@ -389,54 +539,54 @@ fn item_abilities(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Ability {}", index + 1)))
                 .child(ability_line(s, k, index, "Name", "name"))
-                .child(ability_cost_controls(s, k, index))
+                .child(kc::pairs(
+                    k, layer, s, "Cost (dice spent)", &key("cost"), &attr_options, true, 0..=6,
+                    af("cost"),
+                ))
                 .child(ability_check_select(s, k, layer, index))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(ability_line(s, k, index, "DC", "check_dc").grow(1.0))
-                        .child(ability_line(s, k, index, "Partial", "check_partial").grow(1.0)),
-                )
-                .child(ability_line(s, k, index, "Check tag", "check_tag"))
-                .child(ability_line(s, k, index, "Damage", "damage"))
-                .child(ability_line(s, k, index, "Status", "status"))
-                .child(ability_line(s, k, index, "Status rounds", "status_rounds"))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(ability_line(s, k, index, "Sanity", "sanity").grow(1.0))
-                        .child(ability_line(s, k, index, "Heal", "heal").grow(1.0)),
-                )
+                .child(numbers(
+                    kc::num(k, s, "DC", &key("check_dc"), 1..=40, af("check_dc")),
+                    kc::num(k, s, "Partial", &key("check_partial"), 1..=40, af("check_partial")),
+                ))
+                .child(kc::choice(
+                    k, layer, s, "Check tag", &key("check_tag"), &tag_options, af("check_tag"),
+                ))
+                .child(kc::dice(k, layer, s, "Damage", &key("damage"), af("damage")))
+                .child(kc::choice(
+                    k, layer, s, "Status", &key("status"), &status_options, af("status"),
+                ))
+                .child(numbers(
+                    kc::num(k, s, "Status rounds", &key("status_rounds"), 1..=9, af("status_rounds")),
+                    kc::num(k, s, "Sanity", &key("sanity"), -9..=9, af("sanity")),
+                ))
+                .child(kc::num(k, s, "Heal", &key("heal"), 0..=99, af("heal")))
+                .child(ability_line(s, k, index, "Condition", "condition"))
                 .child(ability_line(s, k, index, "Journal", "journal"))
-                .child(ability_line(s, k, index, "Grant (ids)", "grant"))
-                .child(ability_line(s, k, index, "Learn (fact ids)", "learn"))
+                .child(kc::list(
+                    k, layer, s, "Grants items", &key("grant"), Some(&item_options[..]), ",", af("grant"),
+                ))
+                .child(kc::list(
+                    k, layer, s, "Teaches facts (ids)", &key("learn"), None, ",", af("learn"),
+                ))
                 .child(shell::kicker(k, "On partial"))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(ability_line(s, k, index, "Damage", "partial_damage").grow(1.0))
-                        .child(ability_line(s, k, index, "Status", "partial_status").grow(1.0)),
-                )
+                .child(kc::dice(
+                    k, layer, s, "Damage", &key("partial_damage"), af("partial_damage"),
+                ))
+                .child(kc::choice(
+                    k, layer, s, "Status", &key("partial_status"), &status_options,
+                    af("partial_status"),
+                ))
                 .child(ability_line(s, k, index, "Journal", "partial_journal"))
                 .child(shell::kicker(k, "On fail"))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(ability_line(s, k, index, "Damage", "fail_damage").grow(1.0))
-                        .child(ability_line(s, k, index, "Status", "fail_status").grow(1.0)),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(ability_line(s, k, index, "Sanity", "fail_sanity").grow(1.0))
-                        .child(ability_line(s, k, index, "Journal", "fail_journal").grow(1.0)),
-                )
-                .child(ability_area(s, k, index, "Extra effect (JSON)", "extra_effect"))
+                .child(kc::dice(k, layer, s, "Damage", &key("fail_damage"), af("fail_damage")))
+                .child(numbers(
+                    kc::choice(
+                        k, layer, s, "Status", &key("fail_status"), &status_options,
+                        af("fail_status"),
+                    ),
+                    kc::num(k, s, "Sanity", &key("fail_sanity"), -9..=9, af("fail_sanity")),
+                ))
+                .child(ability_line(s, k, index, "Journal", "fail_journal"))
                 .child(
                     Button::new("Remove ability")
                         .variant(ButtonVariant::Outline)
@@ -462,51 +612,9 @@ fn ability_line(s: &Studio, k: &Kit, index: usize, label: &str, field: &'static 
     })
 }
 
-fn ability_cost_controls(s: &Studio, k: &Kit, index: usize) -> El {
-    let attrs = s.forge_attrs();
-    let current = s
-        .drafts
-        .get(&format!("ab.{index}.cost"))
-        .map(|edit| edit.text.trim())
-        .unwrap_or("");
-    let picked = attrs.iter().position(|attr| current == format!("{attr}: 1"));
-    let attrs_pick = attrs.clone();
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(
-            Field::new()
-                .label("Cost die")
-                .control(
-                    SegmentedControl::new(&attrs, picked)
-                        .label("Cost die")
-                        .width(None)
-                        .on_pick(move |s: &mut Studio, i, _| {
-                            let Some(attr) = attrs_pick.get(i) else {
-                                return;
-                            };
-                            let text = format!("{attr}: 1");
-                            let key = format!("ab.{index}.cost");
-                            s.draft_mut(&key).text = text.clone();
-                            s.set_kit_ability_field(index, "cost", &text);
-                        })
-                        .build(k)
-                        .key(format!("ab-cost-quick-{index}")),
-                )
-                .build(k),
-        )
-        .child(ability_line(
-            s,
-            k,
-            index,
-            "Cost map (Finesse:1 Brawn:1)",
-            "cost",
-        ))
-}
-
 fn ability_check_select(s: &Studio, k: &Kit, layer: &mut Vec<El>, index: usize) -> El {
     let mut options = vec!["—".to_string()];
-    options.extend(s.forge_attrs());
+    options.extend(s.design_attrs());
     let menu = format!("pick-ab-check-{index}");
     let open = s.audio_menu == menu;
     let current = s
@@ -598,73 +706,7 @@ fn enemy_enum_pick(k: &Kit, s: &Studio, label: &str, key: &str, options: &[&str]
         .build(k)
 }
 
-fn ability_area(s: &Studio, k: &Kit, index: usize, label: &str, field: &'static str) -> El {
-    let key = format!("ab.{index}.{field}");
-    let Some(edit) = s.drafts.get(&key) else {
-        return text(format!("{label} is missing")).font(k.ty.small);
-    };
-    Field::new()
-        .label(label)
-        .control(
-            TextArea::new(edit)
-                .label(label)
-                .width(None)
-                .rows(3)
-                .on_edit({
-                    let key = key.clone();
-                    move |s: &mut Studio| s.draft_mut(&key)
-                })
-                .on_change({
-                    let key = key.clone();
-                    move |s: &mut Studio, _| {
-                        let text = s
-                            .drafts
-                            .get(&key)
-                            .map(|edit| edit.text.clone())
-                            .unwrap_or_default();
-                        s.set_kit_ability_field(index, field, &text);
-                    }
-                })
-                .build(k)
-                .key(key),
-        )
-        .build(k)
-}
-
-fn enemy_tag_map(s: &Studio, k: &Kit, label: &str, field: &'static str) -> El {
-    let key = format!("er.{field}");
-    let Some(edit) = s.drafts.get(&key) else {
-        return text(format!("{label} is missing")).font(k.ty.small);
-    };
-    Field::new()
-        .label(label)
-        .control(
-            TextArea::new(edit)
-                .label(label)
-                .width(None)
-                .rows(3)
-                .on_edit({
-                    let key = key.clone();
-                    move |s: &mut Studio| s.draft_mut(&key)
-                })
-                .on_change({
-                    let key = key.clone();
-                    move |s: &mut Studio, _| {
-                        let text = s
-                            .drafts
-                            .get(&key)
-                            .map(|edit| edit.text.clone())
-                            .unwrap_or_default();
-                        s.set_kit_tag_map_field(field, &text);
-                    }
-                })
-                .build(k)
-                .key(key),
-        )
-        .build(k)
-}
-
-fn enemy_attack_table(s: &Studio, k: &Kit) -> El {
+fn enemy_attack_table(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let rows = s
         .drafts
         .get("attack_table")
@@ -691,10 +733,16 @@ fn enemy_attack_table(s: &Studio, k: &Kit) -> El {
                 .radius(4.0)
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Band {}", index + 1)))
-                .child(attack_line(s, k, index, "Band (2-12)", "band"))
+                .child(attack_band(s, k, index))
                 .child(attack_line(s, k, index, "Name", "name"))
-                .child(attack_line(s, k, index, "Damage", "damage"))
-                .child(attack_line(s, k, index, "Sanity", "sanity"))
+                .child(kc::dice(
+                    k, layer, s, "Damage", &format!("at.{index}.damage"),
+                    kc::set_fn(move |s, t| s.set_kit_attack_field(index, "damage", t)),
+                ))
+                .child(kc::num(
+                    k, s, "Sanity", &format!("at.{index}.sanity"), -9..=9,
+                    kc::set_fn(move |s, t| s.set_kit_attack_field(index, "sanity", t)),
+                ))
                 .child(attack_line(s, k, index, "Line", "line"))
                 .child(
                     Button::new("Remove band")
@@ -715,13 +763,55 @@ fn enemy_attack_table(s: &Studio, k: &Kit) -> El {
     )
 }
 
+/// An attack band is a roll or a span of rolls on two d20 faces added together: "7", "10-12".
+fn attack_band(s: &Studio, k: &Kit, index: usize) -> El {
+    let key = format!("at.{index}.band");
+    let Some(raw) = s.drafts.get(&key).map(|edit| edit.text.clone()) else {
+        return text("Band is missing").font(k.ty.small);
+    };
+    let (low, high) = match raw.trim().split_once('-') {
+        Some((a, b)) => (a.trim().parse::<i64>().ok(), b.trim().parse::<i64>().ok()),
+        None => {
+            let one = raw.trim().parse::<i64>().ok();
+            (one, one)
+        }
+    };
+    let compose = |low: i64, high: i64| {
+        if low == high { low.to_string() } else { format!("{low}-{high}") }
+    };
+    let (key_low, key_high) = (key.clone(), key.clone());
+    let write_band = move |s: &mut Studio, key: &str, text: String| {
+        s.drafts.insert(key.to_string(), rune::TextEdit::new(&text));
+        s.set_kit_attack_field(index, "band", &text);
+    };
+    let write_low = write_band.clone();
+    row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .child(pickers::number_opt(
+            k, s, &format!("kit:{key}.low"), "Band from", low, 2..=12, false,
+            move |s, picked| {
+                let from = picked.unwrap_or(2);
+                write_low(s, &key_low, compose(from, high.unwrap_or(from).max(from)));
+            },
+        ))
+        .child(pickers::number_opt(
+            k, s, &format!("kit:{key}.high"), "to", high, 2..=12, false,
+            move |s, picked| {
+                let to = picked.unwrap_or(12);
+                write_band(s, &key_high, compose(low.unwrap_or(to).min(to), to));
+            },
+        ))
+}
+
 fn attack_line(s: &Studio, k: &Kit, index: usize, label: &str, field: &'static str) -> El {
     nested_line(s, k, "at", index, label, field, |s, i, f, text| {
         s.set_kit_attack_field(i, f, text);
     })
 }
 
-fn enemy_weak_points(s: &Studio, k: &Kit) -> El {
+fn enemy_weak_points(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let rows = s
         .drafts
         .get("weak_points")
@@ -751,9 +841,20 @@ fn enemy_weak_points(s: &Studio, k: &Kit) -> El {
                 .child(weak_line(s, k, index, "Id", "id"))
                 .child(weak_line(s, k, index, "Name", "name"))
                 .child(weak_line(s, k, index, "Hint", "hint"))
-                .child(weak_line(s, k, index, "AC mod", "ac_mod"))
-                .child(weak_line(s, k, index, "Vuln (pierce:2)", "vuln"))
-                .child(weak_line(s, k, index, "On-hit status", "on_hit_status"))
+                .child(kc::num(
+                    k, s, "AC change", &format!("wp.{index}.ac_mod"), -10..=10,
+                    kc::set_fn(move |s, t| s.set_kit_weak_point_field(index, "ac_mod", t)),
+                ))
+                .child(kc::pairs(
+                    k, layer, s, "Weak to", &format!("wp.{index}.vuln"), &s.damage_tag_choices(),
+                    false, 1..=9,
+                    kc::set_fn(move |s, t| s.set_kit_weak_point_field(index, "vuln", t)),
+                ))
+                .child(kc::choice(
+                    k, layer, s, "Status on hit", &format!("wp.{index}.on_hit_status"),
+                    &s.status_choices(),
+                    kc::set_fn(move |s, t| s.set_kit_weak_point_field(index, "on_hit_status", t)),
+                ))
                 .child(
                     Button::new("Remove mark")
                         .variant(ButtonVariant::Outline)
@@ -889,19 +990,7 @@ fn puzzle_elements(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                         .build(k, layer)
                         .key(format!("puzzle-kind-{index}")),
                 )
-                .child(puzzle_line(
-                    s,
-                    k,
-                    index,
-                    match kind {
-                        "check" => "Ability / DC",
-                        "item" => "Item id",
-                        "speak" => "Phrase",
-                        "examine" => "What to find",
-                        _ => "Detail",
-                    },
-                    "detail",
-                ))
+                .child(puzzle_detail(s, k, layer, index, kind))
                 .child(puzzle_line(s, k, index, "On success", "on_success"))
                 .child(puzzle_line(s, k, index, "On fail", "on_fail"))
                 .child(
@@ -1062,4 +1151,228 @@ fn area(k: &Kit, s: &Studio, label: &str, key: &str) -> El {
                 .key(format!("kit-area-{key_owned}")),
         )
         .build(k)
+}
+
+const ITEM_KINDS: &[&str] = &[
+    "weapon", "tool", "key", "clue", "document", "armor", "consumable", "light", "improvised",
+    "generic",
+];
+
+fn with_none(values: &[&str]) -> Vec<(String, String)> {
+    std::iter::once((String::new(), "None".to_string()))
+        .chain(values.iter().map(|v| {
+            let mut chars = v.chars();
+            let label = chars
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+                .unwrap_or_default();
+            ((*v).to_string(), label)
+        }))
+        .collect()
+}
+
+fn with_none_pairs(rows: Vec<(String, String)>) -> Vec<(String, String)> {
+    std::iter::once((String::new(), "None".to_string())).chain(rows).collect()
+}
+
+/// An item's pickup effect: what happens to whoever picks it up.
+fn effect_fields(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let fx = |field: &'static str| kc::set_fn(move |s, t| s.set_kit_effect_field(field, t));
+    let status = s.status_choices();
+    let items = s.kit_item_choices();
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(kc::dice(k, layer, s, "Damage", "fx.damage", fx("damage")))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .child(kc::num(k, s, "Heal", "fx.heal", 0..=99, fx("heal")))
+                .child(kc::num(k, s, "Sanity", "fx.sanity", -9..=9, fx("sanity"))),
+        )
+        .child(kc::choice(k, layer, s, "Status", "fx.status", &status, fx("status")))
+        .child(kc::num(k, s, "Status rounds", "fx.status_rounds", 1..=9, fx("status_rounds")))
+        .child(line_with(k, s, "Journal line", "fx.journal", fx("journal")))
+        .child(kc::list(k, layer, s, "Grants items", "fx.grant", Some(&items[..]), ",", fx("grant")))
+        .child(kc::list(k, layer, s, "Teaches facts (ids)", "fx.learn", None, ",", fx("learn")))
+}
+
+/// A one-line text box over a draft, committed through `set`.
+fn line_with(k: &Kit, s: &Studio, label: &str, key: &str, set: kc::Set) -> El {
+    let Some(edit) = s.drafts.get(key) else {
+        return text(format!("{label} is missing")).font(k.ty.small);
+    };
+    let key_edit = key.to_string();
+    let key_read = key.to_string();
+    Field::new()
+        .label(label)
+        .control(
+            TextInput::new(edit)
+                .label(label)
+                .width(None)
+                .on_edit(move |s: &mut Studio| s.draft_mut(&key_edit))
+                .on_change(move |s: &mut Studio, _| {
+                    let value = s
+                        .drafts
+                        .get(&key_read)
+                        .map(|edit| edit.text.clone())
+                        .unwrap_or_default();
+                    set(s, &value);
+                })
+                .build(k)
+                .key(format!("kit-field-{key}")),
+        )
+        .build(k)
+}
+
+fn puzzle_fields(column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, tags: &[(String, String)]) -> El {
+    let attrs: Vec<(String, String)> = s.design_attrs().into_iter().map(|a| (a.clone(), a)).collect();
+    let attrs = with_none_pairs(attrs);
+    let tags = with_none_pairs(tags.to_vec());
+    let items = with_none_pairs(s.kit_item_choices());
+    let forced = s
+        .drafts
+        .get("force")
+        .is_some_and(|edit| matches!(edit.text.trim(), "true" | "1" | "yes" | "on"));
+    let mut column = column
+        .child(kc::choice(k, layer, s, "Opens with item", "opens_with", &items, kc::top("opens_with")))
+        .child(line(k, s, "Opens with feature (scenario feature id)", "opens_with_feature"))
+        .child(line(k, s, "Requires fact (scenario fact id)", "requires_fact"))
+        .child(area(k, s, "Hint", "hint"))
+        .child(kc::flag(k, s, "Can be forced", "force", kc::top("force")));
+    if forced {
+        column = column
+            .child(line(k, s, "Force label", "force_label"))
+            .child(kc::choice(
+                k, layer, s, "Force ability", "force_ability", &attrs, kc::top("force_ability"),
+            ))
+            .child(kc::choice(k, layer, s, "Force tag", "force_tag", &tags, kc::top("force_tag")))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .flex_wrap()
+                    .child(kc::num(k, s, "Force DC", "force_dc", 1..=40, kc::top("force_dc")))
+                    .child(kc::num(
+                        k, s, "Partial at", "force_partial", 1..=40, kc::top("force_partial"),
+                    )),
+            )
+            .child(area(k, s, "On success", "force_success"))
+            .child(area(k, s, "On fail", "force_fail"))
+            .child(kc::dice(
+                k, layer, s, "Partial damage", "force_partial_damage", kc::top("force_partial_damage"),
+            ))
+            .child(kc::dice(
+                k, layer, s, "Fail damage", "force_fail_damage", kc::top("force_fail_damage"),
+            ));
+    }
+    column.child(puzzle_elements(s, k, layer))
+}
+
+/// What a puzzle step asks for, by kind: an ability and a DC, an item, or plain words.
+fn puzzle_detail(s: &Studio, k: &Kit, layer: &mut Vec<El>, index: usize, kind: &str) -> El {
+    let key = format!("pe.{index}.detail");
+    let set = kc::set_fn(move |s, t| s.set_kit_puzzle_element_field(index, "detail", t));
+    match kind {
+        "item" => {
+            let items = with_none_pairs(s.kit_item_choices());
+            kc::choice(k, layer, s, "Item", &key, &items, set)
+        }
+        "check" => {
+            let raw = s.drafts.get(&key).map(|edit| edit.text.clone()).unwrap_or_default();
+            let (ability, dc) = match raw.split_once(" DC ") {
+                Some((a, d)) => (a.trim().to_string(), d.trim().parse::<i64>().ok()),
+                None => (raw.trim().to_string(), None),
+            };
+            let attrs = with_none_pairs(
+                s.design_attrs().into_iter().map(|a| (a.clone(), a)).collect(),
+            );
+            let compose = |ability: &str, dc: Option<i64>| match (ability.is_empty(), dc) {
+                (true, _) => String::new(),
+                (false, Some(n)) => format!("{ability} DC {n}"),
+                (false, None) => ability.to_string(),
+            };
+            let (key_a, key_d) = (key.clone(), key.clone());
+            let (set_a, set_d) = (set.clone(), set);
+            let (ability_pick, ability_num) = (ability.clone(), ability.clone());
+            row()
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .child(pickers::select(
+                    k, layer, s, &format!("kit-pick-pe-{index}-ability"), "Ability", &attrs,
+                    &ability_pick,
+                    move |s, value| {
+                        let text = compose(value, dc);
+                        s.drafts.insert(key_a.clone(), rune::TextEdit::new(&text));
+                        set_a(s, &text);
+                    },
+                ))
+                .child(pickers::number_opt(
+                    k, s, &format!("kit:{key}.dc"), "DC", dc, 1..=40, true,
+                    move |s, picked| {
+                        let text = compose(&ability_num, picked);
+                        s.drafts.insert(key_d.clone(), rune::TextEdit::new(&text));
+                        set_d(s, &text);
+                    },
+                ))
+        }
+        _ => {
+            let label = match kind {
+                "speak" => "Phrase",
+                "examine" => "What to find",
+                _ => "Detail",
+            };
+            line_with(k, s, label, &key, set)
+        }
+    }
+}
+
+fn token_plays(s: &Studio, k: &Kit) -> El {
+    let mut count = 0;
+    while s.drafts.contains_key(&format!("pl.{count}.name")) {
+        count += 1;
+    }
+    let mut panel = col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Plays"))
+        .child(shell::prose(k, "What the holder can do with this token: a name, what it costs, what it does."));
+    if count == 0 {
+        panel = panel.child(shell::prose(k, "No plays yet."));
+    }
+    for index in 0..count {
+        let play = |field: &'static str| {
+            kc::set_fn(move |s, t| s.set_kit_play_field(index, field, t))
+        };
+        panel = panel.child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .padding(8.0)
+                .radius(4.0)
+                .border(1.0, shell::cream().alpha(0.12))
+                .child(shell::kicker(k, &format!("Play {}", index + 1)))
+                .child(line_with(k, s, "Name", &format!("pl.{index}.name"), play("name")))
+                .child(line_with(k, s, "Cost", &format!("pl.{index}.cost"), play("cost")))
+                .child(line_with(k, s, "Effect", &format!("pl.{index}.effect"), play("effect")))
+                .child(
+                    Button::new("Remove play")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| s.remove_kit_play(index))
+                        .build(k)
+                        .key(format!("play-remove-{index}")),
+                ),
+        );
+    }
+    panel.child(
+        Button::new("Add play")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.add_kit_play())
+            .build(k)
+            .w_full()
+            .key("play-add"),
+    )
 }

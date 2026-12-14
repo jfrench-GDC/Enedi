@@ -1,6 +1,8 @@
 //! Typed controls over the Board's existing JSON drafts. Edit one path at a time
 //! so fields from other rulesets (and unrecognized shapes) survive.
 
+use std::rc::Rc;
+
 use rune::{El, TextEdit, col, row};
 use rune_kit::{Button, ButtonVariant, Field, Kit, TextArea, TextInput};
 use serde_json::{Value, json};
@@ -867,6 +869,22 @@ pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     let path = format!("{target}/{key}");
                     card = card.child(value_input(s, k, root, path, label, &value, kind));
                 }
+                let scope = match &s.selection {
+                    crate::model::Selection::Threat(id) => format!("{id}.{i}"),
+                    _ => format!("enemy.{i}"),
+                };
+                let enemy = row.as_object().cloned().unwrap_or_default();
+                let edit: crate::enemy_attacks::Edit = Rc::new(move |s, structural, change| {
+                    update(s, root, structural, |doc| {
+                        if let Some(map) = doc
+                            .pointer_mut(&format!("/{i}"))
+                            .and_then(Value::as_object_mut)
+                        {
+                            change(map);
+                        }
+                    });
+                });
+                card = card.child(crate::enemy_attacks::editor(s, k, layer, &scope, &enemy, edit));
                 card = card.child(clocks::enemy_clock_editor(s, k, layer, root, i));
                 card = card.child(button(k, "Remove enemy", format!("remove-enemy-{i}"), move |s| {
                     update(s, root, true, |doc| {
@@ -1066,5 +1084,73 @@ mod tests {
         assert!(!dicebound.iter().any(|name| {
             matches!(name.as_str(), "STR" | "DEX" | "CON" | "INT" | "WIS" | "CHA")
         }));
+    }
+
+    #[test]
+    fn a_scenario_enemy_edits_its_attacks_and_selection_die_in_the_inspector() {
+        use rune::{Cx, Env, Runtime};
+
+        fn view(s: &Studio, _: &mut Cx<Studio>) -> El {
+            let k = Kit::neutral(true);
+            let mut layer = vec![];
+            let body = enemies(s, &k, &mut layer);
+            rune::el().w_full().h_full().child(shell::scrolling(body)).children(layer)
+        }
+        fn press(rt: &mut Runtime<Studio>, key: &str) {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        }
+        fn authored(rt: &Runtime<Studio>) -> Value {
+            let scene = rt.state.open_scenario().unwrap();
+            let threat = scene.threats.iter().find(|t| t.id == "red-procession").unwrap();
+            serde_json::from_str(&threat.enemies).unwrap()
+        }
+
+        let mut s = Studio::sample();
+        s.open_scenario_board("minster-requiem");
+        s.select_threat("red-procession");
+        let mut rt = Runtime::new(
+            s,
+            view,
+            (420.0, 6000.0),
+            Env { system_dark: true, scale: 1.0 },
+        );
+        rt.frame(0.0);
+        let original = authored(&rt);
+        assert_eq!(original[0]["attack_choice"]["die"], "d6");
+        // The Townsman's two attacks and the range table show as cards and rows.
+        for key in [
+            "attack-card-red-procession.0-0",
+            "attack-card-red-procession.0-1",
+            "attack-row-red-procession.0-0",
+            "attack-row-red-procession.0-1",
+            "atk-die-red-procession.0-trigger",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.find("attack-problems-red-procession.0").is_none());
+        // Remove the 6 row: the gap is named inline, the rest of the enemy is untouched.
+        press(&mut rt, "attack-row-remove-red-procession.0-1");
+        assert!(rt.find("attack-problems-red-procession.0").is_some());
+        assert_eq!(authored(&rt)[0]["attack_choice"]["table"].as_array().map(Vec::len), Some(1));
+        assert_eq!(authored(&rt)[0]["clocks"], original[0]["clocks"]);
+        // Add range puts the face back; the rule is valid and equals what shipped.
+        press(&mut rt, "attack-row-add-red-procession.0");
+        assert!(rt.find("attack-problems-red-procession.0").is_none());
+        let rule = authored(&rt)[0]["attack_choice"].clone();
+        assert_eq!(rule["table"][1]["range"], json!([6, 6]));
+        // Choosing which attack the 6 uses is a select over this enemy's attacks.
+        press(&mut rt, "atk-pick-red-procession.0-1-trigger");
+        press(&mut rt, "option0");
+        assert_eq!(authored(&rt)[0]["attack_choice"]["table"][1]["attack"], "strike");
+        // A new enemy gets attacks from the same panel.
+        press(&mut rt, "add-enemy");
+        press(&mut rt, "attack-add-red-procession.1");
+        let rows = authored(&rt);
+        assert_eq!(rows[1]["attacks"][0]["damage"], "1d4");
+        assert_eq!(rows[1]["attack_choice"]["die"], "d6");
+        assert!(rt.find("attack-card-red-procession.1-1").is_some());
     }
 }
