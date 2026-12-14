@@ -198,6 +198,9 @@
   };
   // The two ways to the knife (D-034): both are the engine's talk verb, so both are shut out of a fight.
   const KNIFE_ROUTE = { knife: 1, force: 1 };
+  // One counter a round (D-038): a held counter leaves the blow staged, a failed one lands it in the same step.
+  const COUNTER = { block: 1, dodge: 1, cover: 1 };
+  const lands = (oid, code) => oid === "blow" || (COUNTER[oid] && code === "f");
   const ASK_LABEL = { study: "Examine the barrel", knife: "Ask for his knife", force: "Force it from him" };
   // What a row says under its name when nothing is rolled. "End round" is the engine's roll_round: a fresh pool
   // (what was left of this one is lost) and the place's clock moves; in a fight the foe's blow may open.
@@ -224,6 +227,7 @@
     foeRows: byId("foe-rows"), foeDieLabel: byId("foe-die-label"), foeArt: byId("foe-art"),
     kicker: byId("turn-kicker"), heading: byId("turn-heading"),
     text: byId("turn-text"), scene2: byId("scene-line"), facts: byId("turn-facts"),
+    omen: byId("turn-omen"), omenFace: byId("omen-face"), omenKick: byId("omen-kick"), omenName: byId("omen-name"), omenLine: byId("omen-line"),
     waitRun: byId("wait-run"), waitHead: byId("wait-head"), waitSteps: byId("wait-steps"),
     journalRow: byId("journal-row"), journalRowTitle: byId("journal-row-title"), counters: byId("counters"),
     actions: byId("actions"), aux: byId("aux"), examples: byId("turn-examples"), exampleButtons: byId("example-buttons"),
@@ -252,6 +256,9 @@
   const look = (pattern, fill, rim, ink) => ({
     sides: 20, pattern, fill, rim, rimWidth: 1.6, ink, content: { kind: "number", text: "\u00b7" }
   });
+  // The Red Die's own colours, as the scenario's rules set them (the omen's die on the phone table).
+  const redDie = run.dice && run.dice.omen;
+  if (redDie) for (const [key, name] of [["fill", "--omen-fill"], ["rim", "--omen-rim"], ["ink", "--omen-ink"]]) if (redDie[key]) el.omen.style.setProperty(name, redDie[key]);
   const actionLook = look("bone", "#F5E8D0", "#181511", "#181511");
   const foeLook = look("obsidian", "#181511", "#F5E8D0", "#F5E8D0");
   DMDice.mount(el.action, actionLook);
@@ -589,7 +596,7 @@
     }));
     el.foeDieLabel.textContent = foe.die.toUpperCase();
     // The row the d6 picked lights up as the blow resolves.
-    const picked = m === "recap" && S.last && S.last.oid === "blow" ? S.last.atk : -1;
+    const picked = m === "recap" && S.last && lands(S.last.oid, S.last.code) ? S.last.atk : -1;
     el.foeRows.replaceChildren(...foe.attacks.map((attack, i) => {
       const tr = document.createElement("tr");
       if (i === picked) tr.className = "picked";
@@ -754,8 +761,12 @@
     // What the engine shuts out while a foe is on Charles is not offered at all (allowed() still refuses it, whoever asks).
     // The reason is the group's tooltip and its accessible description; it is not printed on the page.
     const shut = !S.ended && fighting(n) && phaseOf(n).blocked.length;
-    el.actions.title = shut ? LOCKED : "";
-    if (shut) el.actions.setAttribute("aria-description", LOCKED);
+    // Once Charles has tried his one counter this round the others are not offered; the engine's reason for it is the
+    // group's tooltip and accessible description, like the combat lock's, and is not printed.
+    const spent = !S.ended && n.s && n.x ? run.lock.spent : "";
+    const why = [shut ? LOCKED : "", spent].filter(Boolean).join(" ");
+    el.actions.title = why;
+    if (why) el.actions.setAttribute("aria-description", why);
     else el.actions.removeAttribute("aria-description");
   }
   function explain(o) {
@@ -827,6 +838,7 @@
     const rec = last && last.rec;
     const fight = fighting(n);
     el.facts.replaceChildren();
+    el.omen.hidden = true;
     el.scene2.hidden = true;
     el.waitRun.hidden = true;
     el.journalRow.hidden = true;
@@ -893,7 +905,7 @@
         el.heading.textContent = first ? curly(entries[first].title) : (FOUND[last.oid] || {})[last.code] || LABEL[last.code];
       } else if (last.oid === "end") {
         el.heading.textContent = BEATS[beat()];
-      } else if (last.oid === "blow") {
+      } else if (lands(last.oid, last.code)) {
         el.heading.textContent = rec.h ? "The blow lands" : "The blow misses";
       } else {
         el.heading.textContent = curly(meta.t);
@@ -909,8 +921,16 @@
       if (rec.s) lineOf(facts, `Sanity ${rec.s < 0 ? MINUS : "+"}${Math.abs(rec.s)}: ${S.san} of ${run.san} left.`);
       if (rec.h) lineOf(facts, `Body ${MINUS}${-rec.h}: ${Math.max(S.hp, 0)} of ${run.hp} left.`);
       if (rec.f) lineOf(facts, `Red Townsman ${MINUS}${-rec.f}: ${last.foeLeft} of ${run.foe.hp} left.`);
-      if (rec.om) lineOf(facts, `Red Die ${rec.om.d} \u00b7 ${curly(rec.om.n)}. ${curly(rec.om.l)}`);
       el.facts.replaceChildren(...facts);
+      // Every loss of Body or Sanity rolls the engine's omen table, the Red Die. The row is the engine's: its face,
+      // its name and tier, and its authored line. It sits under the loss that drew it, inside the same announcement.
+      if (rec.om) {
+        el.omenFace.textContent = String(rec.om.d);
+        el.omenKick.textContent = `Red Die ${rec.om.d}${rec.om.t ? ` \u00b7 ${rec.om.t}` : ""}`;
+        el.omenName.textContent = curly(rec.om.n);
+        el.omenLine.textContent = curly(rec.om.l);
+        el.omen.hidden = false;
+      }
       journal(last.fresh || []);
     }
   }
@@ -1054,6 +1074,7 @@
     if (rec.s) changes.push(`Sanity ${rec.s < 0 ? MINUS : "+"}${Math.abs(rec.s)}.`);
     if (rec.h) changes.push(`Body ${MINUS}${-rec.h}.`);
     if (rec.f) changes.push(`Red Townsman ${MINUS}${-rec.f}.`);
+    if (rec.om) changes.push(`Omen: ${curly(rec.om.n)}${rec.om.t ? ` (${rec.om.t})` : ""}.`);
     for (const id of last.fresh || []) changes.push(`Journal: ${curly(entries[id].title)}.`);
     if (isEnd(last.oid)) changes.push(`Round ${S.round}.`);
     recorded.textContent = changes.join(" ") || "Nothing else changes in the record.";
@@ -1190,13 +1211,13 @@
     const next = node();
     S.last = {
       oid, code, face, mod: option[2], dc: option[3], rec, option, foeLeft: next.f ?? 0, fresh: newJ,
-      atk: oid === "blow" && staged ? staged[4] : null, staged: oid === "blow" && staged ? staged : null
+      atk: lands(oid, code) && staged ? staged[4] : null, staged: oid === "blow" && staged ? staged : null
     };
     S.view = INVESTIGATION[oid] ? "result" : "recap";
     const title = oid === "end" ? `Round ${S.round}`
       : oid === "wait" ? `Rounds ${from + 1}\u2013${S.round}`
       : `Round ${S.round} · ${curly(opt(oid).t)}`;
-    const said = clip(rec.x || (rec.cl || [])[0] || "");
+    const said = clip(rec.x || (rec.cl || [])[0] || "") + (rec.om ? ` Omen: ${curly(rec.om.n)}.` : "");
     S.log.push({
       title,
       text: `${face ? `${LABEL[code]} (d20 ${face}). ` : ""}${said}`.trim()
@@ -1259,14 +1280,16 @@
   // The pinned column holds its tallest height too: if it shrank while it sat at the bottom of its block, it would
   // slide down the page by the difference.
   const colL = document.querySelector("#theater .col-l");
-  const HEADROOM = 160;
+  const HEADROOM = 480;
   let floor = 0;
   let colFloor = 0;
   function dropFloor() { floor = colFloor = 0; el.cols.style.minHeight = ""; colL.style.minHeight = ""; }
   new ResizeObserver(() => {
     if (narrow.matches || el.cols.hidden) { if (floor || colFloor) dropFloor(); return; }
-    // The first floor carries the headroom the Townsman's card will need (a fight adds 70 to 150px; measured), so the block
-    // is the same height from the first beat to the last and, in practice, never has to grow.
+    // The first floor carries the headroom the fight will need (the Townsman's card, the die, the harm, the omen and the
+    // picked row of his table: the tallest beat, a failed counter that lands the blow, is up to ~460px over the first
+    // beat; measured by check_demo_drift.py), so the block is the same height from the first beat to the last and never
+    // has to grow while Charles plays.
     const h = Math.ceil(el.cols.getBoundingClientRect().height) + (floor ? 0 : HEADROOM);
     if (h > floor) { floor = h; el.cols.style.minHeight = `${floor}px`; }
     const c = Math.ceil(colL.getBoundingClientRect().height) + (colFloor ? 0 : 40);

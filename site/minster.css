@@ -756,6 +756,19 @@ body.press #theater {
 .facts li { position: relative; margin: .15rem 0; padding-left: 1.1rem; }
 .facts li::before { content: "◆"; position: absolute; left: 0; top: .5rem; font-size: .6rem; color: #c85142; }
 .facts:empty { display: none; }
+/* The omen the engine rolled for a loss of Body or Sanity: the Red Die, its name and tier, its authored line. */
+.omen { --omen-fill: #c23a2e; --omen-rim: #5a1210; --omen-ink: #f5e8d0; display: grid; grid-template-columns: 3.1rem 1fr; column-gap: .9rem; align-items: start; max-width: 58ch; margin: .85rem 0 0; padding: .7rem .9rem .75rem .75rem; border-left: 3px solid #c85142; background: linear-gradient(90deg, #851f1b3d, #851f1b0d 70%, transparent); }
+.omen[hidden] { display: none; }
+.omen-die { grid-row: 1 / span 3; position: relative; display: grid; place-items: center; width: 3.1rem; height: 3.4rem; background: var(--omen-rim); clip-path: polygon(50% 0, 94% 25%, 94% 75%, 50% 100%, 6% 75%, 6% 25%); }
+.omen-die::before { content: ""; position: absolute; inset: 2px; background: var(--omen-fill); clip-path: inherit; }
+.omen-die b { position: relative; font: 700 1.3rem/1 var(--serif); color: var(--omen-ink); text-shadow: 0 1px 0 #0006; }
+.omen p { margin: 0; }
+.omen-kick { font: 1.02rem/1.2 var(--label); letter-spacing: .16em; text-transform: uppercase; color: #eaa89f; }
+.omen-name { margin-top: .12rem !important; font: italic 1.42rem/1.2 var(--serif); color: var(--bone); text-shadow: 0 0 14px #c8514266; }
+.omen-line { margin-top: .22rem !important; font: 1.14rem/1.42 var(--serif); color: #e6d6b8; }
+@media (prefers-reduced-motion: no-preference) { .omen:not([hidden]) { animation: omen-in .7s ease-out both; } }
+@keyframes omen-in { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 600px) { .omen { grid-template-columns: 2.7rem 1fr; column-gap: .7rem; padding: .6rem .7rem .65rem .6rem; } .omen-die { width: 2.7rem; height: 3rem; } .omen-name { font-size: 1.3rem; } .omen-line { font-size: 1.06rem; } }
 .journal-row { display: flex; align-items: center; gap: .7rem; margin: .8rem 0 0; padding: .55rem 0; border-block: 1px solid #f5e8d033; font: italic 1.08rem var(--serif); color: #e6d6b8; }
 .journal-row i { white-space: nowrap; }
 .journal-row img { flex: none; width: 1.5rem; height: 1.5rem; filter: invert(1) sepia(.35) brightness(.95); }
@@ -969,7 +982,7 @@ body.press .ep-cta .btn-line:hover { border-color: var(--bone); background: #f5e
   .roll.foe::before, .roll.foe::after { height: 8.2rem; width: calc(50% - 4.7rem); }
 }
 /* While the die is in the air the story is already the roll's: its title, the die's room, nothing else */
-.narr.rolling :is(#turn-text, #scene-line, #wait-run, #turn-facts, #journal-row, #run-objective, #run-now) { display: none; }
+.narr.rolling :is(#turn-text, #scene-line, #wait-run, #turn-facts, #turn-omen, #journal-row, #run-objective, #run-now) { display: none; }
 .run-note { margin: 1.2rem 0 0; max-width: 58ch; font: .98rem/1.5 var(--serif); color: #b5a384; }
 
 /* narrow: one column, in the order picture, what is happening, what Charles can do, Charles, the rest */
@@ -1262,3 +1275,39 @@ html, body { overflow-anchor: none; } /* Chrome reads the page's anchoring from 
   .first-tip .first-tip-title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .first-tip .first-tip-body { grid-column: 1; grid-row: 1; font-size: .98rem; line-height: 1.3; }
 }
+
+/* ==================================================================================================================
+   Picture focus: what each cropped picture keeps in frame.   (checked by site/check_banner_focus.py)
+   Every banner here is wider and shorter than its art, so `object-fit: cover` cuts the top and bottom off. Each picture says
+   where its subject is with --fy (the object-position y: 0% keeps the top edge, 100% the bottom). --fy serves phones, tablets
+   and a tall desktop window (a box 1:2.3 to 1:4.1); --fy-s a desktop window under 900px high, whose banner can be as flat as
+   1:5.8 so the first action still clears the fold. The numbers are the ones that keep each picture's must-keep region in frame
+   at every size in that range (see FOCUS in the checker). The old per-picture rules further up (`#print-townsman { object-position }`)
+   lost to `#theater .scene img` on specificity and never applied.
+   ================================================================================================================== */
+#theater .scene .prints img { object-position: 50% var(--fy, 50%); }
+#print-slipway  { --fy: 38%; --fy-s: 39%; }   /* the skiffman's head and the lantern's glass */
+#print-skiffman { --fy: 48%; --fy-s: 45%; }   /* eyes, nose, mouth, beard */
+#print-barrel   { --fy: 82%; --fy-s: 85%; }   /* the wax on the rim; the lantern's base above it */
+#print-seal     { --fy: 48%; --fy-s: 39%; }   /* the leaf-and-diamond mark */
+#print-empty    { --fy: 26%; --fy-s: 27%; }   /* the lantern on the barrel, the town above it */
+#print-townsman { --fy: 2%;  --fy-s: 21%; }   /* the face: cap to chin when the box allows, brim to chin when it does not */
+/* A desktop banner: a wide box that grows with the window until the first action would reach the fold (the first screen of the
+   demo is about 613px of fixed height on a tall window, about 512px on a short one), never flatter than 11.5rem. */
+@media (min-width: 901px) {
+  #theater .scene .prints { width: 100%; aspect-ratio: 3.6 / 1; height: auto; min-height: 11.5rem; max-height: calc(100vh - 640px); }
+}
+@media (min-width: 901px) and (max-height: 899px) {
+  #theater .scene .prints img { object-position: 50% var(--fy-s, var(--fy, 50%)); }
+}
+@media (min-width: 901px) and (max-height: 780px) {
+  #theater .scene .prints { max-height: calc(100vh - 528px); }
+}
+/* the Townsman's card, the end-of-run pictures, the Table section's phone */
+#theater .foe-art { object-position: 50% 8%; }
+#ep-art-won, #ep-art-dead { object-position: var(--fx, 50%) var(--fy, 50%); }
+#ep-art-won  { --fx: 80%; --fy: 27%; }   /* the lantern on the barrel, at the right; a narrow phone crops the sides, so lean right */
+#ep-art-dead { --fx: 50%; --fy: 14%; }  /* the face, brim to chin even in a flat box */
+.phone-art { object-position: 50% 31%; }   /* the lantern and the start of the wax */
+.desk-art { object-position: 50% 20%; }
+/* picture focus: end */

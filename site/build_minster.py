@@ -12,9 +12,9 @@ import sys
 import yaml
 
 SITE = Path(__file__).resolve().parent
-PROTOTYPE = SITE.parent / "prototype"
-SCENARIO = PROTOTYPE / "scenarios" / "nightmare_dicebound.yaml"
-sys.path.insert(0, str(PROTOTYPE))
+ENGINE_DIR = SITE.parent / "engine"
+SCENARIO = ENGINE_DIR / "scenarios" / "nightmare_dicebound.yaml"
+sys.path.insert(0, str(ENGINE_DIR))
 
 from dmcore.engine import Engine
 from dmcore.scenario import Scenario, load_scenario

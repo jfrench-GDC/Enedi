@@ -25,8 +25,8 @@ import re
 import sys
 from pathlib import Path
 
-PROTOTYPE = Path(__file__).resolve().parent.parent / "prototype"
-sys.path.insert(0, str(PROTOTYPE))
+ENGINE_DIR = Path(__file__).resolve().parent.parent / "engine"
+sys.path.insert(0, str(ENGINE_DIR))
 
 from dmcore.engine import CombatLockError, Engine, KnifeNotMentionedError, die_kind  # noqa: E402
 from dmcore.gate import Gate  # noqa: E402
@@ -136,6 +136,7 @@ class Sim:
         left = len(self.roller.queue)
         if left > spare:
             raise ScriptError(f"{left} scripted dice were not used")
+        self.unused = left
         self.roller.queue = []
         return out, self.engine._results[before:]
 
@@ -253,6 +254,18 @@ def harm_word(n):
     return f"{n} harm"
 
 
+def _swing_dice_for(sim):
+    """The damage die and the Red Die scripted for the staged blow, after checking that it is the blow the script means."""
+    pending = sim.pending()
+    if not pending:
+        raise Probe("no blow is staged")
+    _d20, choice, dmg, red = swing_dice(sim.rolls)
+    picked = pending.get("attack_choice") or {}
+    if int(picked.get("face", 0)) != choice:
+        raise ScriptError(f"the choice die read {picked.get('face')}, the script says {choice}")
+    return dmg, red
+
+
 class Probe(Exception):
     """The verb is not open to Charles from here."""
 
@@ -347,15 +360,23 @@ def act(sim, oid, face=None, band=None, mask=True):
                                 lambda: eng.use_ability("pc", "knife", "quick_slash", target=FOE))
             info.update(cls="d", rows=rows, out=out)
         elif oid in REACTIONS:
-            out, rows = sim.run([face], lambda: eng.react("pc", oid))
+            # D-038: one counter a round. A held counter leaves the blow staged (only "take what comes" remains); a
+            # failed one lands the blow in the same call, so the damage die and the Red Die are rolled right after the
+            # counter's d20 and nothing is left to take. The two spare dice are the ones a held counter never throws.
+            dmg, red = _swing_dice_for(sim)
+            out, rows = sim.run([face, dmg, red], lambda: eng.react("pc", oid), spare=2)
             counter = out["last_counter"]
-            info.update(cls="s" if counter["success"] else "f", rows=rows, counter=counter, pending=out)
+            failed = not counter["success"]
+            if failed != bool(out.get("auto_resolved")) or failed != bool(counter.get("blow_lands")):
+                raise ScriptError("a failed counter no longer resolves the blow in the same call (D-038)")
+            if sim.unused != (0 if failed else 2):
+                raise ScriptError(f"{oid}: {sim.unused} of the damage and Red Die were left over")
+            if failed and (sim.pending() or not out.get("hit")):
+                raise ScriptError("a failed counter left a blow to take, or the blow did not land")
+            info.update(cls="f" if failed else "s", rows=rows, counter=counter, pending=out, out=out)
         elif oid == "blow":
             pending = sim.pending()
-            _d20, choice, dmg, red = swing_dice(sim.rolls)
-            picked = pending.get("attack_choice") or {}
-            if int(picked.get("face", 0)) != choice:
-                raise ScriptError(f"the choice die read {picked.get('face')}, the script says {choice}")
+            dmg, red = _swing_dice_for(sim)
             hit = bool(pending["would_hit"])
             out, rows = sim.run([dmg, red] if hit else [], lambda: eng.resolve_pending("pc"),
                                 spare=0)
@@ -433,7 +454,13 @@ def narrate(oid, cls, info, before, after):
             return f"{name} holds. Charles slips the blow."
         if c["success"]:
             return f"{name} holds. Armour {info['pending']['effective_ac']}, and the blow still lands."
-        return f"{name} fails. The blow stands."
+        # A failed counter takes the hit at once (D-038): the engine's own line, then the blow it landed. The engine
+        # speaks to the player; the page speaks of Charles.
+        engine = str(c["text"])
+        if not (engine.startswith("You failed to ") and engine.endswith(" \u2014 the blow lands.")):
+            raise AssertionError(f"the engine's failed-counter line moved: {engine!r}")
+        third = "Charles failed to " + engine[len("You failed to "):]
+        return f"{third} The Red Townsman\u2019s {out['attack_name']} lands: {harm_word(lost)}."
     if oid == "blow":
         if out["hit"]:
             return f"The Red Townsman’s {out['attack_name']} lands: {harm_word(lost)}."
@@ -475,9 +502,16 @@ def record(oid, cls, info, before, after, to):
         new = ["skiffman-first"] + new
     if new:
         rec["j"] = new
+    # Every loss of Body or Sanity rolls the engine's omen table (Engine.damage and Engine._apply_sanity: the Red Die).
+    # The page shows exactly the omen row the engine produced: the name, the tier, the authored line and the face.
+    # Nothing here makes one up, and a loss that did not roll one stops the build.
     omen = next((r for r in info["rows"] if r.get("kind") == "omen"), None)
+    if (info["hp_lost"] or san < 0) and not omen:
+        raise ScriptError(f"{oid}: Charles lost Body or Sanity and the engine rolled no omen")
+    if omen and not (info["hp_lost"] or san < 0):
+        raise ScriptError(f"{oid}: an omen came up with no Body or Sanity lost")
     if omen:
-        rec["om"] = {"n": omen["name"], "l": omen["line"], "d": omen["d20"]}
+        rec["om"] = {"n": omen["name"], "l": omen["line"], "d": omen["d20"], "t": omen.get("tier") or ""}
     if after.ended == "won":
         rec["won"] = 1
     if info.get("steps"):  # the rounds that passed, in order: [round, [the place's lines]]
@@ -487,7 +521,7 @@ def record(oid, cls, info, before, after, to):
 
 
 # ---- positions ----------------------------------------------------------------------
-VOLATILE_PC = ("hp",)
+VOLATILE_PC = ("hp", "reaction_last")  # reaction_last names the staged blow by id; reactions_used is the position
 COUNTERS = ("clock_round", "env_round", "token")  # the place clock has nothing left to say after round 6
 
 
@@ -735,6 +769,9 @@ class Graph:
                          pick.get("row", 0), pick.get("face", 0)]
             if not self.defence:
                 self.defence = max(int(r.get("defence", 0)) for r in pend["reactions"])
+            # One counter a round (D-038): the engine says when it has been used, and why no more is on offer.
+            if sim.engine.phase("pc")["reaction"]["code"] == "spent":
+                node["x"] = 1
         if "knife" in sim.items() and "knife" not in sim.hands() and not sim.fighting():
             node["k"] = 1
         if sim.board_here():
@@ -1023,6 +1060,17 @@ def check_phases(graph, lock):
         if ("f" in node) != ph["in_combat"]:
             raise AssertionError(f"state {nid}: the page says fight={'f' in node}, the engine says {ph['phase']}")
         seen["combat" if ph["in_combat"] else "free"] += 1
+        if "s" in node:
+            # The counters on offer are exactly the ones the engine still lets Charles try (one a round, D-038).
+            rx = ph["reaction"]
+            if (rx["code"] == "spent") != bool(node.get("x")):
+                raise AssertionError(f"state {nid}: the page's spent flag disagrees with the engine's reaction {rx['code']!r}")
+            if node.get("x") and not rx["spent"]:
+                raise AssertionError(f"state {nid}: counter marked spent but the engine has {rx['remaining']} left")
+            offered = {o[0] for o in node.get("a", []) if o[0] in REACTIONS}
+            may = {r["id"] for r in rx["options"] if r["affordable"]} if rx["allowed"] else set()
+            if offered != may:
+                raise AssertionError(f"state {nid}: the page offers counters {sorted(offered)}, the engine allows {sorted(may)}")
         for opt in node.get("a", []):
             verb = ENGINE_VERB[opt[0]]
             row = ph["verbs"].get(verb)
@@ -1183,6 +1231,14 @@ def build(scenario, check=True):
         raise AssertionError("the Townsman's entrance line is not the one the page re-tells any more")
     lock = engine_lock(scenario)
     check_phases(graph, lock)
+    # The engine's reason when no second counter is on offer: the tooltip and the accessible description, never printed.
+    spent = {graph.phases[i]["reaction"]["reason"] for i, n in enumerate(graph.nodes) if n.get("x")}
+    if len(spent) != 1:
+        raise AssertionError(f"the engine gives {len(spent)} different reasons for a spent counter: {spent}")
+    lock["spent"] = spent.pop()
+    # A blow that has landed (no counter) leaves a round that has none to take back: the next round gives it back.
+    if not any(n.get("x") for n in graph.nodes):
+        raise AssertionError("no position reaches a held counter")
     choice = engine_choice(scenario)
     four = engine_pool(scenario, graph)
     free = free_unlocks(scenario)

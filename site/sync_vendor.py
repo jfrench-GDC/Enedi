@@ -4,9 +4,9 @@
     python3 site/sync_vendor.py --check    # report what is stale, change nothing (check_assets.py runs this too)
 
 Sources (read, never edited)                                      ->  vendored copy
-  prototype/dmcore/web/dice.js                                    ->  assets/enedi/vendor/dice.js       (byte for byte)
-  prototype/scenarios/library.art/rulesets/<slug>.png             ->  assets/enedi/library/<slug>.webp  (resized, WebP)
-  prototype/scenarios/nightmare_dicebound.audio/<track>.mp3       ->  assets/enedi/audio/<track>.mp3    (byte for byte)
+  engine/dmcore/web/dice.js                                    ->  assets/enedi/vendor/dice.js       (byte for byte)
+  engine/scenarios/library.art/rulesets/<slug>.png             ->  assets/enedi/library/<slug>.webp  (resized, WebP)
+  engine/scenarios/nightmare_dicebound.audio/<track>.mp3       ->  assets/enedi/audio/<track>.mp3    (byte for byte)
   brand/enedi/icon.svg                                            ->  assets/enedi/brand/icon.svg       (byte for byte)
 
 Which covers and tracks are copied is read from the page itself: every assets/enedi/library/<slug>.webp that index.html
@@ -25,11 +25,11 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 OUT = SITE / "assets" / "enedi"
 
-DICE = (ROOT / "prototype" / "dmcore" / "web" / "dice.js", OUT / "vendor" / "dice.js")
+DICE = (ROOT / "engine" / "dmcore" / "web" / "dice.js", OUT / "vendor" / "dice.js")
 ICON = (ROOT / "brand" / "enedi" / "icon.svg", OUT / "brand" / "icon.svg")
-COVERS_SRC = ROOT / "prototype" / "scenarios" / "library.art" / "rulesets"
+COVERS_SRC = ROOT / "engine" / "scenarios" / "library.art" / "rulesets"
 COVERS_OUT = OUT / "library"
-AUDIO_SRC = ROOT / "prototype" / "scenarios" / "nightmare_dicebound.audio"
+AUDIO_SRC = ROOT / "engine" / "scenarios" / "nightmare_dicebound.audio"
 AUDIO_OUT = OUT / "audio"
 
 MANIFEST = OUT / "vendor-manifest.json"  # sha256 of each source when it was last copied: how --check spots a stale copy

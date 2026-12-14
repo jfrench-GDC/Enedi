@@ -5,7 +5,7 @@
  *   content     what is printed on the reading face: a number, a Fate mark, attribute marks
  *
  * The engine settles the result first; the renderer only turns the die toward it. Studio and
- * this file are held to one fixture (prototype/tests/fixtures/dice-golden.json), so a change
+ * this file are held to one fixture (engine/tests/fixtures/dice-golden.json), so a change
  * to either one fails until the other agrees. Everything is drawn in a 100x100 box.
  */
 (function (root) {
