@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FAQ · Enedi Engine</title>
+  <meta name="description" content="Common questions about Enedi Engine and Enedi Studio.">
+  <meta name="theme-color" content="#F5E8D0">
+  <link rel="icon" href="assets/enedi/brand/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400;1,500&family=IM+Fell+English+SC&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="index.html" aria-label="Enedi Engine, home"><img src="assets/enedi/mark.svg" alt="" width="34" height="34"></a>
+    <a class="back" href="index.html">← Back to Enedi</a>
+  </header>
+  <main id="main">
+    <p class="kicker">FAQ</p>
+    <h1>Questions, answered plainly</h1>
+
+    <details>
+      <summary>What is Enedi?</summary>
+      <p>Enedi is an engine for tabletop role-playing games, and Enedi Studio is where you build with it: the rules and dice, the world and the people in it. You can then play the result solo or with friends, running the table yourself or letting a local AI Game Master take the chair.</p>
+    </details>
+    <details>
+      <summary>Do I need to code?</summary>
+      <p>No. Studio is built so that rules, dice, places and dialogue are edited with controls and pickers rather than code.</p>
+    </details>
+    <details>
+      <summary>Does the AI decide what happens?</summary>
+      <p>No. The engine checks each action against your game’s rules and the campaign so far, rolls the dice and records the result. The narrator, whether an AI or a person, describes what the engine resolved. It cannot change the roll.</p>
+    </details>
+    <details>
+      <summary>Can I do or say anything?</summary>
+      <p>Yes. Say or do what you like, in your own words. Where the author has scripted a reply or an event, it plays as written. Where nothing is scripted, the Game Master answers from what the world holds, so you can hold a conversation with the Skiffman, for instance, and he answers as himself. Anything with mechanical weight, such as a check, a cost, picking something up or moving on, goes through the engine’s rules: the Game Master can describe the result but not hand it out. Open-ended talk needs a local model or a human Game Master. The demo on the homepage is a scripted excerpt; the full game takes voice and text.</p>
+    </details>
+    <details>
+      <summary>Can I just talk to the game?</summary>
+      <p>Yes. A player taps Voice on their phone, speaks, and taps Stop. A speech model running on the host computer transcribes the recording almost instantly once you stop. It is English only today. The text fills the box so you can correct a misheard word before you send it, and then it is handled like anything typed: scripted moments first, improvised answers from what the world knows where nothing is written, and the engine deciding the outcome. Enedi Studio on the host can also record from the computer’s microphone.</p>
+      <p>The audio goes from the phone to the host computer on your network and is transcribed there. It is not sent to a cloud speech service, and the recording is not kept. If a host chooses a cloud model for narration instead of a local one, the text of what you said goes to that provider, but not the audio. The speech model is about 650 MB and downloads the first time it is used, and the host needs ffmpeg installed to prepare the audio. Browsers only allow microphones on secure pages, so on a plain local link the phone offers a recording upload instead.</p>
+    </details>
+    <details>
+      <summary>Does the AI make things up?</summary>
+      <p>Inside limits. The Game Master is given only what a character could know. An NPC’s knowledge is a ceiling: asked about anything beyond it, they hedge, refuse or change the subject. What they say is checked against that ceiling afterwards, and sentences naming secrets or things they cannot know are cut. The Game Master cannot roll dice, deal damage or move items, because only the engine does. Small models can still be dull or wrong, so this is a guard, not a guarantee, and the author’s written lines and a human Game Master are always there to take over.</p>
+    </details>
+    <details>
+      <summary>Can I play without AI?</summary>
+      <p>Yes. A human can run the table, or Enedi can play from what the author wrote, with no model installed. Open-ended conversation and improvised answers need a model.</p>
+    </details>
+    <details>
+      <summary>Is it free?</summary>
+      <p>The plan is to play for free and to charge creators for Studio. That is a planned model and it may change. Nothing is on sale yet and no prices have been set.</p>
+    </details>
+    <details>
+      <summary>What do I need to run it?</summary>
+      <p>Enedi is available first on macOS, and Windows is coming soon. You host the campaign on your computer and players join from the browser on their phones, on the same network. Local AI runs through Ollama on the host, and voice uses a local speech model of about 650 MB that downloads on first use. Minimum hardware, including whether the narration model needs a graphics card, is still being measured, and requirements will be published before launch.</p>
+    </details>
+    <details>
+      <summary>Can I play with friends?</summary>
+      <p>Yes. Each player joins from a phone and sees only their own character, inventory and secrets. The Game Master’s desk keeps what the players are not meant to know.</p>
+    </details>
+    <details>
+      <summary>Which games does it support?</summary>
+      <p>Enedi has original games of its own and supports a range of familiar mechanics, including d20 checks, percentile rolls, dice pools and diceless play. Supported mechanics do not include licensed rulebooks, settings or adventures. Those belong to their publishers and are available separately. Game names and trademarks belong to their respective owners.</p>
+    </details>
+    <details>
+      <summary>Can I publish and sell my game?</summary>
+      <p>That is planned. The marketplace is not open yet, and the terms are not final. Join the creator waitlist on the home page to hear first.</p>
+    </details>
+    <details>
+      <summary>What happens to my data?</summary>
+      <p>When you host locally, your campaign stays on your computer. For the website and waitlist, see the <a href="privacy.html">privacy page</a>.</p>
+    </details>
+  </main>
+  <footer class="foot">
+    <a href="index.html">Home</a><a href="privacy.html">Privacy</a>
+    <p>© 2026 Enedi. All rights reserved.</p>
+  </footer>
+</body>
+</html>

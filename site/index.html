@@ -3,31 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Enedi Engine — The tabletop game engine</title>
-  <meta name="description" content="Enedi is the tabletop game engine. Build worlds, write rules that run, and playtest with an AI dungeon master or a human GM. The engine is the source of truth.">
-  <meta name="theme-color" content="#1B2838">
-  <link rel="icon" href="../brand/enedi/icon.svg" type="image/svg+xml">
+  <title>Enedi Engine · Build, play and publish your own tabletop RPG</title>
+  <meta name="description" content="Design your own rules, dice, characters and worlds. Play solo or with friends. Run the table yourself or let a local AI Game Master take the chair. No coding required.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Enedi Engine · Build, play and publish your own tabletop RPG">
+  <meta property="og:description" content="Design your own rules, dice, characters and worlds. Play solo or with friends. Run the table yourself or let a local AI Game Master take the chair. No coding required.">
+  <meta name="theme-color" content="#F5E8D0">
+  <link rel="icon" href="assets/enedi/brand/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,620;1,9..144,500&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400;1,500&family=Caveat&family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IM+Fell+English+SC&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
   <script>document.documentElement.classList.add("js")</script>
   <style>
     :root {
-      --ink: #1B2838;
-      --ink-deep: #121A24;
-      --ink-raise: #243447;
-      --bone: #E8DCC8;
-      --bone-2: #F4EBDD;
-      --brass: #C6A15A;
-      --muted: #C4B7A4;
-      --muted-ink: #5C6B7C;
+      --ink: #181511;
+      --ink-deep: #181511;
+      --ink-raise: #2A2622;
+      --bone: #F5E8D0;
+      --bone-2: #F5E8D0;
+      --brass: #851F1B;
+      --red: #851F1B;
+      --muted: #5C5348;
+      --muted-ink: #5C5348;
       --line: rgba(232, 220, 200, 0.16);
       --line-ink: rgba(27, 40, 56, 0.16);
-      --serif: "Fraunces", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
-      --sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+      --serif: "IM Fell English", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+      --label: "IM Fell English SC", "IM Fell English", Palatino, "Palatino Linotype", serif;
+      --sans: "Alegreya", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
       --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       --ease: cubic-bezier(.16, 1, .3, 1);
-      --nav: 76px;
+      --nav: 72px;
     }
 
     * { box-sizing: border-box; }
@@ -78,8 +83,8 @@
     }
     .skip:focus { top: .6rem; }
 
-    .wrap { width: min(1180px, calc(100% - 2.5rem)); margin-inline: auto; }
-    .wrap-wide { width: min(1240px, calc(100% - 2.5rem)); margin-inline: auto; }
+    .wrap { width: min(1380px, calc(100% - 3rem)); margin-inline: auto; }
+    .wrap-wide { width: min(1520px, calc(100% - 3rem)); margin-inline: auto; }
 
     .mark { color: currentColor; }
     .mark use { fill: currentColor; }
@@ -101,11 +106,12 @@
     .nav.is-scrolled { border-bottom-color: var(--line); background: rgba(18, 26, 36, 0.9); }
     .brand { display: flex; align-items: center; gap: .7rem; color: var(--bone); }
     .brand .mark { width: 28px; height: 25px; }
-    .lockup { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; }
+    .lockup { display: flex; align-items: center; line-height: 1; }
     .lockup-name {
       font-family: var(--serif);
       font-weight: 560;
-      font-size: 1.35rem;
+      font-size: 1.85rem;
+      line-height: 1;
       letter-spacing: -0.03em;
     }
     .lockup-engine {
@@ -198,7 +204,7 @@
       align-items: center;
       padding: clamp(2.5rem, 7vh, 5rem) 0 clamp(3rem, 8vh, 5.5rem);
       background:
-        radial-gradient(900px 480px at 85% 20%, rgba(198, 161, 90, .08), transparent 60%),
+        radial-gradient(900px 480px at 85% 20%, rgba(198, 161, 90, .06), transparent 60%),
         var(--ink);
     }
     .hero-grid {
@@ -225,33 +231,53 @@
       to { opacity: 1; transform: none; }
     }
     .cta { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.8rem; }
-    .poster {
-      position: relative;
-      aspect-ratio: 1;
+    .sheet { margin: 0; }
+    .plate-mast, .cut, .plate-banner { position: relative; z-index: 1; }
+    .plate-mast {
       display: grid;
-      place-items: center;
-      border: 1px solid rgba(232, 220, 200, .28);
+      grid-template-columns: auto 1fr;
+      align-items: end;
+      gap: .45rem;
+      margin-bottom: .4rem;
     }
-    .poster::after {
-      content: "";
-      position: absolute;
-      inset: 10px;
-      border: 1px solid rgba(232, 220, 200, .16);
-      pointer-events: none;
+    .plate-no {
+      border: 1.5px solid #181511;
+      padding: .22rem .32rem .16rem;
+      font-size: .58rem;
+      line-height: 1.15;
+      letter-spacing: .04em;
     }
-    .hero-mark { width: min(68%, 280px); height: auto; color: var(--brass); overflow: visible; }
-    .wedge {
-      fill: currentColor;
-      opacity: 0;
-      transform-box: fill-box;
-      transform-origin: center;
-      animation: wedge 1s var(--ease) forwards;
+    .plate-name {
+      font-family: var(--serif);
+      font-weight: 900;
+      font-size: 23cqw;
+      line-height: .78;
+      letter-spacing: -.045em;
+      text-transform: uppercase;
     }
-    .wedge:nth-child(2) { animation-delay: .14s; }
-    .wedge:nth-child(3) { animation-delay: .28s; }
-    @keyframes wedge {
-      from { opacity: 0; transform: translateY(14px) scale(.94); }
-      to { opacity: 1; transform: none; }
+    .cut {
+      flex: 1;
+      min-height: 0;
+      background: #12151A;
+      border: 3px solid #12151A;
+    }
+    .cut svg { width: 100%; height: 100%; }
+    .plate-banner {
+      margin-top: .42rem;
+      padding-top: .32rem;
+      border-top: 2px solid #181511;
+      text-align: center;
+      font-family: var(--serif);
+      font-weight: 620;
+      font-size: .78rem;
+      letter-spacing: .2em;
+      text-transform: uppercase;
+    }
+    .sheet figcaption {
+      margin: .75rem 0 0;
+      color: var(--muted);
+      font-size: .88rem;
+      font-weight: 300;
     }
 
     /* Ticker */
@@ -289,7 +315,7 @@
       background: var(--brass);
     }
     .ticker-note {
-      width: min(1180px, calc(100% - 2.5rem));
+      width: min(1380px, calc(100% - 3rem));
       margin: .7rem auto 0;
       color: var(--muted);
       font-size: .82rem;
@@ -470,16 +496,17 @@
       gap: 1rem;
       align-items: center;
       font-size: .95rem;
-      animation: toast 9s var(--ease) infinite;
     }
-    .toast em {
-      font-style: normal;
+    .toast button {
+      font: inherit;
       font-size: .75rem;
       letter-spacing: .14em;
       text-transform: uppercase;
       color: var(--ink);
       background: var(--brass);
+      border: 0;
       padding: .35rem .55rem;
+      cursor: pointer;
     }
     @keyframes toast {
       0%, 10% { opacity: 0; transform: translateY(8px); }
@@ -488,7 +515,7 @@
     }
     .pipeline {
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       list-style: none;
       margin: 0;
       padding: .8rem 1rem 1rem;
@@ -501,7 +528,7 @@
     .pipeline li.is-on { color: var(--brass); }
 
     /* Kernels */
-    .composer { display: grid; gap: 1rem; }
+    .composer { display: grid; gap: 1rem; min-width: 0; }
     .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
     .chip {
       border: 1px solid rgba(27, 40, 56, .28);
@@ -515,6 +542,7 @@
       background: var(--bone-2);
       border: 1px solid var(--line-ink);
       padding: 1.1rem 1.15rem 1.15rem;
+      min-width: 0;
     }
     .doc-card h3 {
       margin: 0;
@@ -523,16 +551,56 @@
       font-weight: 560;
       letter-spacing: -0.03em;
     }
-    .doc {
-      margin: .9rem 0;
-      padding: .9rem 1rem;
-      background: var(--ink);
-      color: var(--bone);
-      font-family: var(--mono);
-      font-size: .86rem;
-      line-height: 1.55;
-      overflow: auto;
+    .win-kicker {
+      margin: 0 0 .35rem;
+      font-size: .72rem;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--muted-ink);
     }
+    .engine-lines { list-style: none; margin: .85rem 0; padding: 0; }
+    .engine-lines li {
+      padding: .55rem 0;
+      border-top: 1px solid rgba(24, 21, 17, .14);
+      font-size: 1.02rem;
+    }
+    .engine-lines li b { font-weight: 560; }
+    .sheet { display: none; }
+    .sheet.is-on { display: block; min-height: 230px; }
+    .sheet.board.is-on { display: grid; }
+    .sheet-list { list-style: none; margin: 0; padding: 1rem 1rem .2rem; }
+    .sheet-list li { padding: .7rem 0; border-top: 1px solid rgba(24, 21, 17, .14); }
+    .sheet-list li:first-child { border-top: 0; }
+    .sheet-list b { display: block; font-family: var(--serif); font-size: 1.25rem; font-weight: 560; }
+    .tabs button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 1px solid transparent;
+      padding: .28rem .7rem;
+      cursor: pointer;
+    }
+    .pipe-note { margin: 0; padding: 0 1rem 1rem; color: var(--muted); min-height: 2.6em; }
+    .mock-cap { margin: 0 0 .8rem; color: var(--muted-ink); }
+    .ledger {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem 1.4rem;
+      height: auto;
+      aspect-ratio: auto;
+    }
+    .ledger ul { list-style: none; margin: .35rem 0 0; padding: 0; }
+    .ledger li { padding: .45rem 0; border-top: 1px solid rgba(24, 21, 17, .14); }
+    .ledger b { display: block; font-family: var(--serif); font-weight: 560; }
+    .desk-log { margin: 0; padding: .4rem .2rem 0; }
+    .desk-phase {
+      margin: .35rem 0 0;
+      font-family: var(--serif);
+      font-size: 1.45rem;
+      line-height: 1.15;
+      font-weight: 560;
+    }
+    .desk-hint { margin: .45rem 0 0; color: var(--muted); font-size: .92rem; }
     .proof {
       margin: 0;
       padding-left: .8rem;
@@ -550,6 +618,7 @@
       color: var(--muted-ink);
     }
     .flow b { color: var(--ink); font-weight: 500; }
+    .flow b.is-on { color: #851F1B; }
 
     /* Table */
     .seat-stage {
@@ -671,7 +740,7 @@
       .nav .btn { margin-left: auto; }
       .hero-grid, .split, .split.shot, .jobs, .foot, .specs { grid-template-columns: 1fr; }
       .split .copy { order: -1; }
-      .poster { width: min(220px, 58vw); }
+      .sheet { width: min(300px, 86vw); }
       .seat-stage { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: .4rem; }
       .device { min-width: 78%; scroll-snap-align: start; }
       .pipeline { font-size: .68rem; letter-spacing: .08em; }
@@ -689,407 +758,1846 @@
       }
       .ticker-track ul[aria-hidden="true"] { display: none; }
     }
+    /* Folk press. Warm bone, black ink, one deep red. */
+    body.press {
+      background: #F5E8D0;
+      color: #181511;
+      font-family: "Alegreya", "Iowan Old Style", Palatino, serif;
+      font-size: 1.125rem;
+      font-weight: 400;
+      line-height: 1.6;
+    }
+    body.press .grain { opacity: .07; mix-blend-mode: multiply; }
+    body.press .progress { background: var(--red); }
+    body.press ::selection { background: #181511; color: #F5E8D0; }
+    body.press .nav,
+    body.press .nav.is-scrolled {
+      background: #F5E8D0;
+      border-bottom: 1px solid #181511;
+      backdrop-filter: none;
+    }
+    body.press .brand,
+    body.press .nav-links a,
+    body.press .nav-links a.is-on,
+    body.press .nav-links a:hover { color: #181511; }
+    body.press .nav-links a::after { background: #181511; }
+    body.press .btn-fill { color: #F5E8D0; }
+    body.press .btn-line { color: #181511; }
+    body.press .kicker,
+    body.press .idx,
+    body.press .bone .idx { color: #851F1B; letter-spacing: .18em; font-weight: 500; }
+    body.press .hero {
+      min-height: 0;
+      align-items: stretch;
+      padding: clamp(2.2rem, 6vh, 4rem) 0 clamp(2.4rem, 6vh, 3.5rem);
+      background: transparent;
+    }
+    body.press .issue {
+      margin: 0 0 1.1rem;
+      font-size: .78rem;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    body.press .hero-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+      gap: clamp(1.2rem, 3vw, 2.5rem);
+      align-items: center;
+    }
+    body.press .hero-copy { container-type: inline-size; min-width: 0; }
+    body.press .mast-lock { display: inline-block; max-width: 100%; }
+    body.press .mast-name {
+      margin: 0;
+      font-size: 0;
+      line-height: 0;
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    body.press .mast-name img {
+      width: 100%;
+      max-width: 36rem;
+      height: auto;
+    }
+    body.press .lockup-name { font-size: 2rem; line-height: 1; }
+    body.press .mast-rule {
+      display: flex;
+      align-items: center;
+      gap: .7rem;
+      margin-top: .45rem;
+    }
+    body.press .red-rule { flex: 1; height: 2px; background: #851F1B; }
+    body.press .mast-engine {
+      margin: 0;
+      font-size: clamp(.72rem, 1.6cqi, .95rem);
+      font-weight: 500;
+      letter-spacing: .42em;
+      text-transform: uppercase;
+    }
+    body.press .stones { margin: 0; }
+    body.press .stones img { width: 100%; height: auto; display: block; }
+    body.press .brand .mark { width: 34px; height: 34px; display: block; object-fit: contain; }
+    body.press .turn-plate {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin: 0;
+      padding: .35rem .2rem;
+      background: transparent;
+      border-bottom: 0;
+    }
+    body.press .turn-plate img {
+      display: none;
+      width: auto;
+      max-width: min(100%, 340px);
+      height: auto;
+    }
+    body.press .turn-plate img.is-on { display: block; }
+    body.press .woodcut { margin: 1.15rem 0 0; max-width: none; }
+    body.press .woodcut img {
+      width: 100%;
+      max-width: 200px;
+      height: auto;
+      display: block;
+    }
+    body.press .close .woodcut { display: flex; justify-content: center; }
+    body.press .close .woodcut img { max-width: min(100%, 300px); }
+    body.press #rules .woodcut { margin-top: 1.25rem; }
+    body.press .close .woodcut { margin: 0 0 1.5rem; }
+    body.press .nav-links a {
+      font-family: var(--label);
+      font-size: 1.05rem;
+      font-weight: 400;
+      letter-spacing: .04em;
+      text-transform: none;
+    }
+    body.press .btn {
+      border-radius: 0;
+      font-family: var(--label);
+      font-weight: 400;
+      letter-spacing: .03em;
+      text-transform: none;
+      font-size: 1.05rem;
+    }
+    body.press h2,
+    body.press h3,
+    body.press .mast-duty,
+    body.press .who,
+    body.press .room b,
+    body.press .gnode b {
+      font-family: var(--serif);
+      font-weight: 400;
+      letter-spacing: 0;
+    }
+    body.press h2 { line-height: 1.12; }
+    body.press .step em { font-weight: 400; font-style: italic; }
+    body.press .lede,
+    body.press .deck { font-weight: 400; }
+    body.press .lede + .lede { margin-top: .9rem; }
+    body.press .chapter { border-top: 1px solid #181511; }
+    body.press .split { align-items: start; }
+    body.press .cut { margin: 0 0 1.1rem; max-width: 11rem; }
+    body.press .cut img { display: block; width: 100%; height: auto; }
+    body.press .close .cut { max-width: 26rem; margin: 0 0 1.5rem; }
+    body.press .mast-duty {
+      margin: 1.15rem 0 0;
+      max-width: 16em;
+      font-family: var(--serif);
+      font-weight: 400;
+      font-size: clamp(1.7rem, 3vw, 2.35rem);
+      line-height: 1.15;
+      letter-spacing: 0;
+    }
+    body.press .deck { color: #3E3A34; }
+    body.press .ticker {
+      background: transparent;
+      border-color: #181511;
+    }
+    body.press .ticker li { color: #181511; }
+    body.press .ticker li::after { background: #851F1B; border-radius: 0; }
+    body.press .ticker-note { color: #5C564C; }
+    body.press .statement.bone {
+      background: #181511;
+      color: #F5E8D0;
+    }
+    body.press .statement .kicker,
+    body.press .statement .idx { color: #F5E8D0; }
+    body.press .statement .lede { color: #D9D3C6; }
+    body.press .job {
+      background: transparent;
+      border-color: rgba(244, 241, 234, .35);
+      color: #F5E8D0;
+    }
+    body.press .job li { border-top-color: rgba(244, 241, 234, .28); }
+    body.press .job li span { color: #851F1B; }
+    body.press .chapter,
+    body.press .chapter.deep { background: transparent; }
+    body.press .lede,
+    body.press .chapter .lede { color: #3E3A34; }
+    body.press h2 { color: #181511; }
+    body.press .statement h2 { color: #F5E8D0; }
+    body.press .steps-mini li { border-top-color: rgba(22, 25, 28, .22); }
+    body.press .steps-mini span { color: #5C564C; }
+    body.press .seg-label,
+    body.press .seg button { color: #5C564C; }
+    body.press .seg button[aria-pressed="true"] { background: #181511; color: #F5E8D0; }
+    body.press .seat-line { color: #181511; }
+    body.press .close.bone { background: transparent; }
+    body.press footer {
+      background: transparent;
+      color: #181511;
+      border-top: 1px solid #181511;
+    }
+    body.press footer a,
+    body.press footer .brand,
+    body.press .provenance,
+    body.press .colophon { color: #3E3A34; }
+    body.press footer a:hover { color: #181511; }
+    body.press .progress { background: #851F1B; }
+    body.press .statement .lede { color: #E7DCC8; }
+    body.press .job { border-color: rgba(245, 232, 208, .4); }
+    body.press .job li { border-top-color: rgba(245, 232, 208, .28); }
+    body.press .close { border-top: 0; text-align: center; padding: .4rem 0 4rem; }
+    body.press .close .lede,
+    body.press .close h2 { margin-inline: auto; }
+    body.press .close .cta { justify-content: center; }
+    body.press .close .specs { margin-inline: auto; text-align: left; }
+    body.press .foot { grid-template-columns: 1.4fr .6fr; align-items: start; }
+    body.press footer .brand { color: #181511; }
+    body.press .panel {
+      background: transparent;
+      border: 1px solid #181511;
+      color: #181511;
+      padding: 0 0 1.1rem;
+    }
+    body.press .steps { padding: .15rem 1.15rem 0; }
+    body.press .step { border-top-color: rgba(24, 21, 17, .18); }
+    body.press .step .n { color: #851F1B; }
+    body.press .step em,
+    body.press .step p { color: #181511; }
+    body.press .step .sub { color: #5C5348; }
+    body.press .meter { background: rgba(24, 21, 17, .12); }
+    body.press .pips { padding: 0 1.15rem; }
+    body.press .pips button {
+      border-radius: 0;
+      border-color: #181511;
+      color: #181511;
+    }
+    body.press .pips button.is-on {
+      background: #181511;
+      color: #F5E8D0;
+      border-color: #181511;
+    }
+    body.press .studio {
+      background: transparent;
+      border: 1px solid #181511;
+      border-radius: 0;
+      color: #181511;
+    }
+    body.press .studio-top {
+      background: #181511;
+      color: #F5E8D0;
+    }
+    body.press .studio-top .lockup-name,
+    body.press .studio-top .lockup-engine { color: #F5E8D0; }
+    body.press .studio-top .mark {
+      display: block;
+      width: 22px;
+      height: 22px;
+      flex: none;
+      background: #F5E8D0;
+      -webkit-mask: url("assets/enedi/mark.svg") center / contain no-repeat;
+      mask: url("assets/enedi/mark.svg") center / contain no-repeat;
+    }
+    body.press .studio-top .tool-name { margin-left: auto; color: #F5E8D0; }
+    body.press .sheet-tabs { color: #181511; padding: .75rem .85rem 0; }
+    body.press .sheet-tabs button.on { border-color: #181511; color: #181511; border-radius: 0; }
+    body.press .tabs .on { border-color: #F5E8D0; border-radius: 0; }
+    body.press .room {
+      border-color: rgba(24, 21, 17, .28);
+      background: transparent;
+    }
+    body.press .room.hot { border-color: #851F1B; }
+    body.press .room small { color: #5C5348; }
+    body.press .toast { border-color: #181511; }
+    body.press .toast em { background: #851F1B; color: #F5E8D0; }
+    body.press .pipeline { border-top-color: rgba(24, 21, 17, .22); }
+    body.press .pipeline li { color: rgba(24, 21, 17, .62); }
+    body.press .pipeline li.is-on { color: #851F1B; }
+    body.press .chip,
+    body.press .seg { border-radius: 0; }
+    body.press .doc-card {
+      background: transparent;
+      border-color: #181511;
+    }
+    body.press .doc { background: #181511; color: #F5E8D0; }
+    body.press .proof { border-left-color: #851F1B; color: #5C5348; }
+    body.press .device {
+      background: transparent;
+      border-color: #181511;
+      color: #181511;
+    }
+    body.press .device header { color: #5C5348; }
+    body.press .device .who { color: #181511; }
+    body.press .device li { border-top-color: rgba(24, 21, 17, .18); }
+    body.press .device .secret { color: #851F1B; }
+    body.press .seg { border-color: #181511; }
+    body.press .graph-card {
+      background: transparent;
+      border-color: #181511;
+      color: #181511;
+    }
+    body.press .graph svg { color: #181511; }
+    body.press .gnode small,
+    body.press .legend,
+    body.press .resume { color: #5C5348; }
+    body.press .resume { border-top-color: rgba(24, 21, 17, .22); }
+    body.press .resume strong { color: #181511; }
+    body.press .legend i { border-top-color: #181511; }
+    body.press .legend .soft { border-top-color: #851F1B; }
+    body.press .woodcut img[width="128"] { max-width: 148px; }
+    body.press .steps-mini li { border-top-color: rgba(24, 21, 17, .18); }
+    body.press .steps-mini li > strong { color: #851F1B; font-weight: 500; }
+    body.press {
+      background-color: #F5E8D0;
+      background-image:
+        linear-gradient(rgba(245, 232, 208, .4), rgba(245, 232, 208, .4)),
+        url("assets/enedi/ui/paper-speckle.png");
+      background-repeat: repeat;
+    }
+    body.press .grain { opacity: .012; }
+    body.press .btn {
+      border: 0;
+      background-color: transparent;
+      background-repeat: no-repeat;
+      background-position: center;
+      background-size: 100% 100%;
+      padding: .85em 1.35em;
+      min-height: 48px;
+    }
+    body.press .btn-fill {
+      color: #F5E8D0;
+      background-image: url("assets/enedi/ui/button-black.svg");
+    }
+    body.press .btn-primary {
+      color: #F5E8D0;
+      background-image: url("assets/enedi/ui/button-primary.svg");
+    }
+    body.press .btn-line {
+      color: #181511;
+      background-image: none;
+      border: solid transparent;
+      border-width: 9px;
+      border-image: url("assets/enedi/ui/button-outline.svg") 20 / 9px / 0 stretch;
+      padding: .55em 1.15em;
+    }
+    body.press .btn:hover { filter: brightness(.92); transform: none; }
+    body.press .chip,
+    body.press .pips button,
+    body.press .seg button {
+      border: 0;
+      border-radius: 0;
+      background-color: transparent;
+      background-image: url("assets/enedi/ui/chip-frame.svg");
+      background-repeat: no-repeat;
+      background-position: center;
+      background-size: 100% 100%;
+      color: #181511;
+    }
+    body.press .chip[aria-pressed="true"],
+    body.press .pips button.is-on,
+    body.press .seg button[aria-pressed="true"] {
+      background-image: url("assets/enedi/ui/button-black.svg");
+      color: #F5E8D0;
+    }
+    body.press .seg { border: 0; gap: .4rem; background: transparent; }
+    body.press .panel,
+    body.press .studio,
+    body.press .graph-card {
+      background-color: transparent;
+      background-image: none;
+      border: solid transparent;
+      border-width: 14px;
+      border-image: url("assets/enedi/ui/panel-frame.svg") 22 / 14px / 0 stretch;
+    }
+    body.press .doc-card {
+      background-color: transparent;
+      background-image: none;
+      border: solid transparent;
+      border-width: 12px;
+      border-image: url("assets/enedi/ui/card-frame.svg") 20 / 12px / 0 stretch;
+      padding: 1.15rem 1.2rem;
+    }
+    body.press .studio { padding: .9rem .8rem .6rem; }
+    body.press .panel { padding: .65rem .55rem .75rem; }
+    body.press .graph-card { padding: 1.1rem 1rem .9rem; }
+    body.press .graph { height: 250px; aspect-ratio: auto; }
+    body.press #theater {
+      display: grid;
+      grid-template-columns: 12.5rem minmax(0, 1fr);
+      align-items: start;
+      column-gap: .85rem;
+    }
+    body.press #theater .turn-plate {
+      grid-row: 1 / span 2;
+      align-self: start;
+      padding-top: .45rem;
+    }
+    body.press #theater .desk-log {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: flex-start;
+      text-align: left;
+    }
+    body.press #theater .turn-plate img { max-width: 100%; }
+    body.press #theater .step { padding: .62rem .05rem; gap: .75rem; }
+    body.press #theater .steps { padding: .1rem .4rem 0 0; }
+    body.press #theater .pips { padding: .2rem .15rem 0 0; justify-content: flex-start; }
+    body.press .toast {
+      background: transparent;
+      border: solid transparent;
+      border-width: 14px;
+      border-image: url("assets/enedi/ui/proposal-slip.svg") 28 / 14px / 0 stretch;
+      padding: .7rem .85rem;
+    }
+    body.press .toast button {
+      background: url("assets/enedi/ui/button-black.svg") center / 100% 100% no-repeat;
+      color: #F5E8D0;
+      padding: .55em .8em;
+    }
+    body.press .device {
+      background: transparent;
+      border: solid transparent;
+      border-width: 18px 14px 20px;
+      border-image: url("assets/enedi/ui/phone-frame.svg") 32 / 18px 14px 20px / 0 stretch;
+      min-height: 280px;
+      padding: 1rem .55rem .7rem;
+    }
+    body.press .seat-stage { align-items: stretch; }
+    body.press .step .n {
+      display: grid;
+      place-items: center;
+      width: 1.85rem;
+      height: 1.85rem;
+      color: #F5E8D0;
+      background: url("assets/enedi/ui/step-number-ring.svg") center / contain no-repeat;
+      font-size: .72rem;
+    }
+    body.press .flow b {
+      display: inline-grid;
+      place-items: center;
+      min-width: 6.5rem;
+      min-height: 2.6rem;
+      padding: .45rem .85rem;
+      background: transparent;
+      border: solid transparent;
+      border-width: 10px;
+      border-image: url("assets/enedi/ui/node-frame.svg") 30 / 10px / 0 stretch;
+      font-weight: 400;
+    }
+    body.press .flow-arrow {
+      display: inline-block;
+      width: 2.4rem;
+      height: .62rem;
+      margin: 0 .35rem;
+      background: url("assets/enedi/ui/arrow-right.svg") center / contain no-repeat;
+    }
+    body.press .statement.bone {
+      background: #181511;
+      border: solid transparent;
+      border-width: 28px 22px;
+      border-image: url("assets/enedi/ui/ink-band.svg") 22 / 28px 22px / 0 stretch;
+    }
+    body.press .kicker,
+    body.press .idx,
+    body.press .issue,
+    body.press .lockup-name,
+    body.press .lockup-engine,
+    body.press .ticker li,
+    body.press .step strong,
+    body.press .seg-label,
+    body.press .steps-mini strong,
+    body.press .job li span,
+    body.press .room small,
+    body.press .device header,
+    body.press .chip,
+    body.press .pips button,
+    body.press .seg button,
+    body.press .flow b {
+      font-family: var(--label);
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: .04em;
+    }
+    body.press .kicker,
+    body.press .idx,
+    body.press .issue { letter-spacing: .08em; }
+    /* Drawn cap ink of IM FELL English “ENEDI” is 0.749em. The stones fill 0.941 of the mark. */
+    body.press .brand { --mark: 34px; }
+    body.press .brand .mark { width: var(--mark); height: var(--mark); }
+    body.press .lockup-name {
+      font-family: var(--serif);
+      font-size: calc(var(--mark) * 0.941 / 0.749);
+      line-height: 0.749;
+      letter-spacing: .03em;
+      transform: translateY(calc(var(--mark) * 0.118));
+    }
+    body.press .studio-top { --mark: 22px; }
+    body.press .studio-top .mark { width: var(--mark); height: var(--mark); }
+    body.press .studio-top .lockup-name {
+      font-family: var(--serif);
+      font-size: calc(var(--mark) * 0.941 / 0.749);
+      line-height: 0.749;
+      transform: translateY(calc(var(--mark) * 0.118));
+    }
+    body.press .chapter { border-top: 0; padding: .2rem 0 4.75rem; }
+    body.press .chapter .statement { margin-top: 4.5rem; }
+    body.press .split { align-items: start; }
+    body.press .section-head { max-width: 44rem; margin: 0 0 2.15rem; }
+    body.press .section-head h2 { max-width: 14em; }
+    body.press .section-head .lede { margin-top: .85rem; }
+    body.press .stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+      gap: clamp(1.5rem, 3vw, 3.25rem);
+      align-items: start;
+    }
+    body.press .stage-side { position: sticky; top: calc(var(--nav) + 1.1rem); }
+    body.press .beats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 0;
+      margin-top: 0;
+    }
+    body.press .beats li:nth-child(odd) { padding-right: 1.35rem; }
+    body.press .beats li:nth-child(even) {
+      padding-left: 1.35rem;
+      border-left: 1px solid rgba(24, 21, 17, .14);
+    }
+    body.press .steps-mini li { align-items: start; padding: .95rem 0 1rem; }
+    body.press .steps-mini li span strong {
+      display: block;
+      margin: 0 0 .28rem;
+      color: #181511;
+      letter-spacing: .05em;
+    }
+    body.press .table-stage { margin-bottom: 2.35rem; }
+    body.press #table .device { min-height: 0; }
+    body.press .table-stage .picker {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      gap: 1rem 1.75rem;
+      align-items: end;
+      margin: 1.15rem 0 0;
+      padding-top: 1.05rem;
+      border-top: 1px solid rgba(24, 21, 17, .16);
+    }
+    body.press .table-stage .seat-line { margin: 0; max-width: 36rem; }
+    body.press .shelf {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-bottom: 1.6rem;
+    }
+    body.press .shelf .doc-card {
+      min-height: 11rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    body.press .shelf .doc-card h3 { margin-bottom: .4rem; }
+    body.press .shelf .lede { max-width: none; font-size: 1.05rem; }
+    body.press .turn-band { margin-top: 4.5rem; }
+    body.press .win-kicker,
+    body.press .tool-name,
+    body.press .sheet-tabs button,
+    body.press .pipe-note { font-family: var(--label); letter-spacing: .04em; }
+    body.press .pipe-note { font-family: var(--serif); letter-spacing: 0; color: #5C5348; }
+    body.press .pillars,
+    body.press .modes {
+      display: grid;
+      gap: 1rem;
+      margin-top: 1.8rem;
+    }
+    body.press .pillars { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    body.press .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    body.press .pillar {
+      padding: 1.05rem .95rem 1.15rem;
+      border: solid transparent;
+      border-width: 12px;
+      border-image: url("assets/enedi/ui/card-frame.svg") 20 / 12px / 0 stretch;
+    }
+    body.press .pillar h3 {
+      margin: 0 0 .4rem;
+      font-family: var(--serif);
+      font-size: 1.55rem;
+      font-weight: 400;
+      letter-spacing: 0;
+    }
+    body.press .pillar p { margin: 0; }
+    body.press .fine {
+      margin: 1rem 0 0;
+      max-width: 44rem;
+      color: #5C5348;
+      font-size: .98rem;
+    }
+    body.press .close .specs {
+      grid-template-columns: repeat(2, minmax(0, 20rem));
+      justify-content: center;
+      max-width: 44rem;
+    }
+    body.press .chapter::before,
+    body.press .close::before {
+      content: "";
+      display: block;
+      height: 42px;
+      margin: 0 auto 1.6rem;
+      max-width: 220px;
+      background: url("assets/enedi/ui/thorn-divider.svg") center / contain no-repeat;
+    }
+    @media (max-width: 980px) {
+      body.press .hero-split { grid-template-columns: 1fr; }
+      body.press .stones { max-width: 26rem; margin-inline: auto; }
+      body.press .mast-name img { max-width: 100%; }
+    }
+    @media (max-width: 900px) {
+      body.press .seat-stage {
+        display: grid;
+        grid-template-columns: 1fr;
+        overflow: visible;
+        max-width: 20rem;
+      }
+      body.press .device { min-width: 0; min-height: 0; }
+      body.press .stage,
+      body.press .shelf,
+      body.press .beats,
+      body.press .table-stage .picker,
+      body.press .pillars,
+      body.press .modes,
+      body.press .close .specs { grid-template-columns: 1fr; }
+      body.press .beats li:nth-child(odd),
+      body.press .beats li:nth-child(even) { padding-left: 0; padding-right: 0; border-left: 0; }
+      body.press .stage-side { position: static; }
+      body.press #table .seat-stage { max-width: none; }
+      body.press .ledger { grid-template-columns: 1fr; }
+      body.press #theater { display: block; }
+      body.press #theater .steps,
+      body.press #theater .pips { padding-left: .35rem; padding-right: .35rem; }
+    }
+    /* Grimoire rhythm: bone paper, solid ink, the product large. */
+    body.press {
+      font-size: 1.2rem;
+      line-height: 1.55;
+      overflow-x: clip;
+    }
+    body.press .wrap { width: min(1280px, calc(100% - 12vw)); }
+    body.press .wrap-wide { width: min(1480px, calc(100% - 8vw)); }
+    body.press .nav { height: 72px; min-height: 72px; padding: 0 4vw; gap: 1.75rem; }
+    body.press .nav .lockup { display: none; }
+    body.press .nav-toggle {
+      display: none;
+      margin-left: auto;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: #181511;
+      cursor: pointer;
+    }
+    body.press .nav-toggle-bars,
+    body.press .nav-toggle-bars::before,
+    body.press .nav-toggle-bars::after {
+      display: block;
+      width: 22px;
+      height: 1.5px;
+      background: #181511;
+      position: relative;
+    }
+    body.press .nav-toggle-bars { margin-inline: auto; }
+    body.press .nav-toggle-bars::before,
+    body.press .nav-toggle-bars::after {
+      content: "";
+      position: absolute;
+      left: 0;
+    }
+    body.press .nav-toggle-bars::before { top: -7px; }
+    body.press .nav-toggle-bars::after { top: 7px; }
+    body.press .nav.is-open .nav-toggle-bars { background: transparent; }
+    body.press .nav.is-open .nav-toggle-bars::before { top: 0; transform: rotate(40deg); }
+    body.press .nav.is-open .nav-toggle-bars::after { top: 0; transform: rotate(-40deg); }
+    body.press .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+    body.press .nav-links a.btn-fill { margin-left: auto; color: #F5E8D0; }
+    body.press h2,
+    body.press .mast-duty {
+      font-family: "Fraunces", "IM Fell English", Palatino, serif;
+      font-weight: 600;
+      font-optical-sizing: auto;
+    }
+    body.press h2 { font-size: clamp(2.6rem, 5vw, 4.5rem); line-height: 1.05; }
+    body.press .mast-duty { font-size: clamp(1.85rem, 3vw, 2.65rem); max-width: 16em; }
+    body.press .lede,
+    body.press .deck { max-width: 38rem; }
+    body.press .chapter { padding: clamp(4.5rem, 8vw, 8rem) 0; }
+    body.press .hero { padding: clamp(4.5rem, 9vh, 7rem) 0 clamp(3rem, 6vh, 5rem); overflow: hidden; }
+    body.press .hero-split { grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); gap: clamp(2rem, 5vw, 5.5rem); align-items: center; }
+    body.press .stones { margin: 0 -2.5vw 0 0; }
+    body.press .stones img { width: 108%; max-width: none; }
+    @media (prefers-reduced-motion: no-preference) {
+      body.press .stones img { animation: ink-drift 48s ease-in-out infinite; }
+    }
+    @keyframes ink-drift {
+      0%, 100% { transform: translate3d(0, 0, 0); }
+      50% { transform: translate3d(-1.4%, .7%, 0); }
+    }
+    body.press .cta { align-items: center; margin-top: 2rem; }
+    body.press .link-go {
+      color: #851F1B;
+      font-family: "IM Fell English", Palatino, serif;
+      font-size: 1.2rem;
+      text-decoration: none;
+      border-bottom: 1px solid #851F1B;
+      padding-bottom: .08em;
+    }
+    body.press .link-go:hover { color: #181511; border-color: #181511; }
+    body.press .btn-primary:hover,
+    body.press .btn-fill:hover {
+      filter: none;
+      background-position: 0 0, 3px 3px;
+      background-repeat: no-repeat, no-repeat;
+      background-size: 100% 100%, 100% 100%;
+    }
+    body.press .btn-primary:hover {
+      background-image: url("assets/enedi/ui/button-primary.svg"), url("assets/enedi/ui/button-primary.svg");
+    }
+    body.press .btn-fill:hover {
+      background-image: url("assets/enedi/ui/button-black.svg"), url("assets/enedi/ui/button-black.svg");
+    }
+    body.press .ink {
+      background: #181511;
+      color: #F5E8D0;
+      padding: clamp(4.5rem, 8vw, 8rem) 0;
+    }
+    body.press .ink h2,
+    body.press .ink h3,
+    body.press .ink .lede,
+    body.press .ink .showcase-cap { color: #F5E8D0; }
+    body.press .ink .kicker,
+    body.press .ink .idx { color: #C4AA88; }
+    body.press .ink .section-head,
+    body.press #library .section-head { margin-inline: auto; text-align: center; }
+    body.press .ink .section-head h2,
+    body.press #library .section-head h2,
+    body.press #library .section-head .lede,
+    body.press #library .fine { margin-inline: auto; }
+    body.press .ink .studio,
+    body.press .ink .studio h3,
+    body.press .ink .panel,
+    body.press .ink .panel p,
+    body.press .ink .panel strong,
+    body.press .ink .table-stage,
+    body.press .ink .table-stage h3,
+    body.press .ink .table-stage p,
+    body.press .ink .table-stage li { color: #181511; }
+    body.press .ink .showcase-cap { color: #C4AA88; }
+    body.press .ink .section-head .lede,
+    body.press .ink .showcase-cap { margin-inline: auto; }
+    body.press .showcase-cap { text-align: center; margin: 1.25rem auto 0; max-width: 36rem; color: #C4AA88; }
+    body.press .ink .studio,
+    body.press .ink .panel { background-color: #F5E8D0; color: #181511; }
+    body.press #scenario-studio { margin-top: 2rem; }
+    body.press #scenario-studio .sheet.is-on,
+    body.press #scenario-studio .board { min-height: 320px; }
+    body.press .sheet-tabs { flex-wrap: nowrap; overflow-x: auto; }
+    body.press .composer { padding: 1rem 1rem 1.15rem; }
+    body.press .sheet.play-launch.is-on {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.2rem;
+      padding: 2.2rem 1.2rem;
+      text-align: center;
+    }
+    body.press .play-launch em {
+      font-family: "IM Fell English", Palatino, serif;
+      font-size: clamp(1.45rem, 2.4vw, 2rem);
+      font-style: italic;
+    }
+    body.press .toast.is-quiet { display: none; }
+    body.press .plate-stage {
+      position: relative;
+      height: min(72vh, 780px);
+      margin: 0 0 2.6rem;
+      overflow: hidden;
+    }
+    body.press .plate-stage img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 68% 28%;
+      display: block;
+    }
+    body.press .plate-stage::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 32%;
+      background: linear-gradient(transparent, #181511);
+    }
+    body.press .turn-line {
+      margin: .4rem auto 1.6rem;
+      max-width: 22em;
+      text-align: center;
+      font-family: "IM Fell English", Palatino, serif;
+      font-style: italic;
+      font-size: clamp(1.6rem, 3vw, 2.35rem);
+      line-height: 1.25;
+      color: #F5E8D0;
+    }
+    body.press .editorial {
+      display: grid;
+      grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr);
+      gap: clamp(2.5rem, 6vw, 6rem);
+      align-items: center;
+    }
+    body.press .editorial.flip { grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); }
+    body.press .editorial .plate { margin: 0; }
+    body.press .editorial .plate img,
+    body.press .marks { list-style: none; margin: 1.5rem 0 1.7rem; padding: 0; }
+    body.press .marks li {
+      display: flex;
+      align-items: baseline;
+      gap: .75rem;
+      margin: .55rem 0;
+      font-size: 1.15rem;
+    }
+    body.press .marks li::before {
+      content: "";
+      width: .42rem;
+      height: .42rem;
+      background: #851F1B;
+      flex: none;
+      transform: translateY(-.12em);
+    }
+    body.press .library-tools {
+      display: flex;
+      justify-content: center;
+      gap: 1.4rem;
+      margin: 0 0 1.2rem;
+    }
+    body.press .library-tools button {
+      border: 0;
+      background: none;
+      padding: 0 0 .3rem;
+      color: #5C5348;
+      font-family: "IM Fell English SC", Palatino, serif;
+      font-size: 1rem;
+      letter-spacing: .12em;
+      cursor: pointer;
+    }
+    body.press .library-tools button.is-on { color: #851F1B; box-shadow: inset 0 -1.5px 0 #851F1B; }
+    body.press .library {
+      display: flex;
+      gap: .9rem;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      padding: .6rem 0 1.4rem;
+      margin-inline: calc(50% - 50vw);
+      padding-inline: max(1.5rem, calc(50vw - 640px));
+      scrollbar-width: thin;
+    }
+    body.press .cover {
+      flex: 0 0 15.5rem;
+      scroll-snap-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: .55rem;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    body.press .cover.is-lead { flex-basis: 19rem; }
+    body.press .cover img {
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      object-fit: cover;
+      display: block;
+      box-shadow: 0 16px 28px rgba(24, 21, 17, .16);
+      transition: transform .35s var(--ease);
+    }
+    body.press .cover:hover img,
+    body.press .cover.is-on img { transform: translateY(-12px); }
+    body.press .cover span { font-family: "IM Fell English", Palatino, serif; font-size: 1.25rem; }
+    body.press .cover small {
+      color: #851F1B;
+      font-family: "IM Fell English SC", Palatino, serif;
+      letter-spacing: .14em;
+      font-size: .78rem;
+    }
+    body.press .cover[hidden] { display: none; }
+    body.press #cover-note { margin: .4rem auto 0; text-align: center; }
+    body.press .ink .table-stage {
+      background: #F5E8D0;
+      color: #181511;
+      padding: 1.3rem 1.1rem 1.1rem;
+      margin-top: 1.8rem;
+    }
+    body.press .ink .table-stage .mock-cap,
+    body.press .ink .table-stage .seat-line,
+    body.press .ink .table-stage .seg-label { color: #181511; }
+    body.press .close .woodcut { margin: 0 auto 1.4rem; max-width: 52rem; }
+    body.press .close .woodcut img { width: 100%; height: auto; display: block; }
+    @media (min-width: 901px) and (max-height: 800px) {
+      body.press .hero { padding: 4vh 0; }
+      body.press .stones img { max-height: 78vh; object-fit: contain; }
+      body.press .mast-name img { max-height: 20vh; object-fit: contain; object-position: left; }
+      body.press .hero .cta, body.press .deck, body.press .mast-duty { margin-top: 1rem; }
+    }
+    @media (max-width: 900px) {
+      body.press { --nav: 60px; }
+      body.press .wrap,
+      body.press .wrap-wide { width: calc(100% - 2.75rem); }
+      body.press .nav {
+        flex-wrap: nowrap;
+        height: 60px;
+        min-height: 60px;
+        padding-inline: 1.15rem;
+      }
+      body.press .nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
+      body.press .nav-links {
+        display: none;
+        position: absolute;
+        top: 60px;
+        left: 0;
+        right: 0;
+        width: auto;
+        order: unset;
+        margin: 0;
+        padding: 1rem 1.25rem 1.2rem;
+        flex-direction: column;
+        gap: .85rem;
+        background: #F5E8D0;
+        border-bottom: 1px solid #181511;
+        overflow: visible;
+      }
+      body.press .nav.is-open .nav-links { display: flex; }
+      body.press .nav-links a.btn-fill { margin-left: 0; justify-content: center; }
+      body.press .hero { padding: 1.1rem 0 2rem; }
+      body.press .hero-split { grid-template-columns: 1fr; }
+      body.press .hero-copy { text-align: center; }
+      body.press .mast-name img,
+      body.press .mast-duty,
+      body.press .deck { margin-inline: auto; }
+      body.press .cta { flex-direction: column; align-items: stretch; }
+      body.press .cta .btn { justify-content: center; }
+      body.press .stones { order: -1; max-width: none; margin: 0 0 .4rem; }
+      body.press .stones img {
+        width: auto;
+        max-width: 78%;
+        max-height: 24vh;
+        margin-inline: auto;
+        animation: none;
+      }
+      body.press .mast-name img { max-width: 78%; }
+      body.press .mast-duty { font-size: 1.7rem; }
+      body.press .deck { font-size: 1.05rem; }
+      body.press .hero .cta { margin-top: 1rem; }
+      body.press .editorial,
+      body.press .editorial.flip { grid-template-columns: 1fr; }
+      body.press .editorial .plate { order: -1; }
+      body.press .chapter,
+      body.press .ink { padding: 4rem 0; }
+      body.press .plate-stage { height: 46vh; }
+    }
   </style>
+  <link rel="stylesheet" href="minster.css">
+  <link rel="stylesheet" href="sections.css">
 </head>
-<body id="top">
-  <a class="skip" href="#engine">Skip to the engine</a>
+<body id="top" class="press">
+  <a class="skip" href="#main">Skip to content</a>
   <div class="progress" aria-hidden="true"></div>
   <div class="grain" aria-hidden="true"></div>
 
-  <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0" aria-hidden="true">
-    <symbol id="enedi-mark" viewBox="0 0 132 118">
-      <path fill="currentColor" d="M 47.9,8.2 Q 49.6,4.4 50.0,8.5 L 55.4,64.0 Q 55.7,67.0 53.9,65.0 L 51.1,61.7 Q 49.5,59.9 47.7,61.9 L 35.7,76.0 L 4.3,108.5 Q 1.9,110.9 3.3,107.8 Z"/>
-      <path fill="currentColor" d="M 59.3,8.5 Q 58.5,5.4 60.6,8.1 L 128.0,96.7 Q 130.4,99.9 126.8,98.4 L 75.1,75.2 Q 72.8,74.0 74.8,72.4 L 79.0,69.0 Q 80.6,67.7 79.4,65.8 L 68.9,48.1 Z"/>
-      <path fill="currentColor" d="M 11.2,112.8 L 58.7,80.2 Q 61.1,78.6 60.3,81.4 L 57.9,86.4 Q 56.8,88.9 60.0,89.3 L 77.5,90.7 L 123.5,104.2 Q 126.8,105.2 123.4,105.6 L 11.7,115.0 Q 8.3,115.3 11.2,112.8 Z"/>
-    </symbol>
-  </svg>
-
   <header class="nav">
     <a class="brand" href="#top" aria-label="Enedi Engine, home">
-      <svg class="mark" viewBox="0 0 132 118" aria-hidden="true"><use href="#enedi-mark"/></svg>
-      <span class="lockup">
-        <span class="lockup-name">Enedi</span>
-        <span class="lockup-engine">Engine</span>
-      </span>
+      <img class="mark" src="assets/enedi/mark.svg" alt="" width="34" height="34">
+      <img class="brand-word" src="assets/enedi/wordmark.svg" alt="" width="814" height="264" aria-hidden="true">
     </a>
-    <nav class="nav-links" aria-label="Primary">
-      <a href="#engine">Engine</a>
+    <a class="btn btn-fill nav-wait" href="#begin" data-waitlist>Join waitlist</a>
+    <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="site-nav">
+      <span class="nav-toggle-bars" aria-hidden="true"></span>
+      <span class="sr-only">Menu</span>
+    </button>
+    <nav class="nav-links" id="site-nav" aria-label="Primary">
+      <a href="#play">Demo</a>
       <a href="#studio">Studio</a>
-      <a href="#rules">Rules</a>
-      <a href="#table">Table</a>
-      <a href="#memory">Memory</a>
+      <a href="#create">Create</a>
+      <a href="#table">Play</a>
+      <a href="#library">Library</a>
+      <a href="#publish">Publish</a>
+      <a class="btn btn-fill" href="#begin" data-waitlist>Join the waitlist</a>
     </nav>
-    <a class="btn btn-fill" href="#engine">See a turn</a>
   </header>
 
-  <main>
+  <main id="main">
     <section class="hero">
-      <div class="wrap-wide hero-grid">
-        <div>
-          <p class="kicker">The tabletop game engine</p>
-          <h1>
-            <span class="line"><span>Build worlds.</span></span>
-            <span class="line"><span>Write rules.</span></span>
-            <span class="line"><span>Playtest.</span></span>
-          </h1>
-          <p class="deck">Enedi runs on a machine at the table. Compose the world and the rules, then sit down — solo or together, with an AI dungeon master or a human GM. The check resolves first. The voice performs what was decided.</p>
+      <div class="wrap-wide hero-split">
+        <div class="hero-copy">
+          <p class="issue">01 · The tabletop RPG engine</p>
+          <div class="mast-lock">
+            <h1 class="mast-name">
+              <img src="assets/enedi/wordmark.svg" width="814" height="264" alt="Enedi Engine">
+            </h1>
+          </div>
+          <p class="mast-duty">Make the tabletop RPG you want to play.</p>
+          <p class="deck">Design your own rules, dice, characters and worlds. Play solo or with friends. Run the table yourself or let a local AI Game Master take the chair. No coding required.</p>
           <div class="cta">
-            <a class="btn btn-fill" href="#engine">Watch a turn resolve</a>
-            <a class="btn btn-line" href="#rules">Compose the rules</a>
+            <a class="btn btn-primary" href="#play">Play the demo</a>
+            <a class="link-go" href="#studio">Explore Enedi Studio →</a>
           </div>
+          <p class="cta-note">Play a scripted excerpt of Dicebound in your browser.</p>
+          <p class="platform">Free to play · Local AI · Players join by phone</p>
+          <p class="avail">Available first on macOS. Windows coming soon.</p>
         </div>
-        <div class="poster" aria-hidden="true">
-          <svg class="hero-mark" viewBox="0 0 132 118">
-            <path class="wedge" d="M 47.9,8.2 Q 49.6,4.4 50.0,8.5 L 55.4,64.0 Q 55.7,67.0 53.9,65.0 L 51.1,61.7 Q 49.5,59.9 47.7,61.9 L 35.7,76.0 L 4.3,108.5 Q 1.9,110.9 3.3,107.8 Z"/>
-            <path class="wedge" d="M 59.3,8.5 Q 58.5,5.4 60.6,8.1 L 128.0,96.7 Q 130.4,99.9 126.8,98.4 L 75.1,75.2 Q 72.8,74.0 74.8,72.4 L 79.0,69.0 Q 80.6,67.7 79.4,65.8 L 68.9,48.1 Z"/>
-            <path class="wedge" d="M 11.2,112.8 L 58.7,80.2 Q 61.1,78.6 60.3,81.4 L 57.9,86.4 Q 56.8,88.9 60.0,89.3 L 77.5,90.7 L 123.5,104.2 Q 126.8,105.2 123.4,105.6 L 11.7,115.0 Q 8.3,115.3 11.2,112.8 Z"/>
-          </svg>
-        </div>
+        <figure class="stones">
+          <img src="assets/enedi/hero-woodcut.svg" width="828" height="775" alt="Two standing stones at night, a path through the gap, thorns, berries, and a red moon.">
+        </figure>
       </div>
     </section>
 
-    <div class="ticker">
-      <div class="ticker-track">
-        <ul>
-          <li>d20 gates</li>
-          <li>Fate</li>
-          <li>Forged in the Dark</li>
-          <li>GURPS</li>
-          <li>Storyteller</li>
-          <li>BRP percentile</li>
-          <li>OSR</li>
-          <li>Gumshoe</li>
-          <li>Tiny d6</li>
-          <li>Amber</li>
-          <li>ICRPG</li>
-          <li>ORE</li>
-          <li>Dicebound</li>
-          <li>Quorum</li>
-        </ul>
-        <ul aria-hidden="true">
-          <li>d20 gates</li>
-          <li>Fate</li>
-          <li>Forged in the Dark</li>
-          <li>GURPS</li>
-          <li>Storyteller</li>
-          <li>BRP percentile</li>
-          <li>OSR</li>
-          <li>Gumshoe</li>
-          <li>Tiny d6</li>
-          <li>Amber</li>
-          <li>ICRPG</li>
-          <li>ORE</li>
-          <li>Dicebound</li>
-          <li>Quorum</li>
-        </ul>
-      </div>
-      <p class="ticker-note">Runnable procedures already in the engine, plus original tables — Dicebound and Quorum. Coverage is procedural, and independent of the publishers.</p>
-    </div>
-
-    <section class="statement bone">
+    <section class="ink" id="play">
       <div class="wrap">
-        <p class="kicker reveal">The promise</p>
-        <h2 class="reveal" style="--d:80ms">The engine is the source of truth.</h2>
-        <p class="lede reveal" style="--d:140ms">The voice performs what the engine already decided. Come back next week and the table still knows what you rolled, what you carry, and who you have crossed.</p>
-        <div class="jobs">
-          <article class="job reveal" style="--d:180ms">
-            <h3>Engine</h3>
-            <ul>
-              <li><span>01</span> The roll, and what it changes</li>
-              <li><span>02</span> Health, inventory, objectives</li>
-              <li><span>03</span> Which seat knows which secret</li>
-              <li><span>04</span> A scenario, once you accept the patch</li>
-            </ul>
-          </article>
-          <article class="job reveal" style="--d:240ms">
-            <h3>Voice</h3>
-            <ul>
-              <li><span>01</span> Narration of the result</li>
-              <li><span>02</span> A consistent person for each character</li>
-              <li><span>03</span> The ask for the next check</li>
-              <li><span>04</span> Pacing, so the table can breathe</li>
-            </ul>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter" id="engine">
-      <div class="wrap split">
-        <div class="copy">
-          <p class="idx reveal">01 — A turn</p>
-          <h2 class="reveal" style="--d:70ms">The roll lands before the sentence.</h2>
-          <p class="lede reveal" style="--d:120ms">Someone speaks. The action is committed. The engine resolves the check, and only then does the voice perform the result. Health, inventory, and secrets change when that resolution says they do.</p>
-        </div>
-        <div class="panel reveal" style="--d:160ms" id="theater">
-          <ol class="steps">
-            <li class="step is-on" data-frame="0">
-              <span class="n">01</span>
-              <div>
-                <strong>Spoken</strong>
-                <p><em>“I check the vestry door for a draft.”</em></p>
-                <div class="meter" aria-hidden="true"><span></span></div>
-              </div>
-            </li>
-            <li class="step" data-frame="1">
-              <span class="n">02</span>
-              <div>
-                <strong>Resolved</strong>
-                <p>Spot Hidden · 24 against 45 · success</p>
-                <p class="sub">The door can open. The voice has not spoken yet.</p>
-                <div class="meter" aria-hidden="true"><span></span></div>
-              </div>
-            </li>
-            <li class="step" data-frame="2">
-              <span class="n">03</span>
-              <div>
-                <strong>Performed</strong>
-                <p><em>“The latch gives. Cold air, and the edge of a folded letter.”</em></p>
-                <p class="sub">Narration follows the number.</p>
-                <div class="meter" aria-hidden="true"><span></span></div>
-              </div>
-            </li>
-            <li class="step" data-frame="3">
-              <span class="n">04</span>
-              <div>
-                <strong>Recorded</strong>
-                <p>Vestry door: open. Letter: still unseen by the seat.</p>
-                <p class="sub">The graph keeps the consequence.</p>
-                <div class="meter" aria-hidden="true"><span></span></div>
-              </div>
-            </li>
-          </ol>
-          <div class="pips" role="group" aria-label="Steps in a turn">
-            <button type="button" data-go="0">Spoken</button>
-            <button type="button" data-go="1">Resolved</button>
-            <button type="button" data-go="2">Performed</button>
-            <button type="button" data-go="3">Recorded</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter deep" id="studio">
-      <div class="wrap split shot">
-        <div class="visual reveal">
-          <article class="studio">
-            <header class="studio-top">
-              <svg class="mark" viewBox="0 0 132 118" aria-hidden="true"><use href="#enedi-mark"/></svg>
-              <span class="lockup">
-                <span class="lockup-name">Enedi</span>
-                <span class="lockup-engine">Engine</span>
-              </span>
-              <div class="tabs" aria-hidden="true">
-                <span>World</span>
-                <span class="on">Rules</span>
-                <span>Playtest</span>
-              </div>
-            </header>
-            <div class="board">
-              <div class="room"><b>Nave</b><small>Seen</small></div>
-              <div class="room ghost"><b>Cloister</b><small>Unopened</small></div>
-              <div class="room hot"><b>Vestry</b><small>Now</small></div>
-              <div class="room"><b>Crypt</b><small>Named</small></div>
-              <span class="token" aria-hidden="true"></span>
-            </div>
-            <div class="toast">
-              <span>Proposal · a folded letter under the vestry door</span>
-              <em>Accept</em>
-            </div>
-            <ol class="pipeline" id="pipeline">
-              <li>Check</li>
-              <li>Save</li>
-              <li>Launch</li>
-              <li>Play</li>
-              <li>Resume</li>
-            </ol>
-          </article>
-        </div>
-        <div class="copy">
-          <p class="idx reveal">02 — Studio</p>
-          <h2 class="reveal" style="--d:70ms">The world is a document you can check.</h2>
-          <p class="lede reveal" style="--d:120ms">Places, doors, people, and secrets live on the board. Rules live in the book. Ask for help and the model proposes a patch — a change you accept, or leave. The file that remains is the one the validator wrote.</p>
-          <p class="lede reveal" style="--d:180ms">Check, save, launch, play, resume. That is the author’s loop, on the same machine that will host the table.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter bone" id="rules">
-      <div class="wrap split">
-        <div class="copy">
-          <p class="idx reveal">03 — Kernels</p>
-          <h2 class="reveal" style="--d:70ms">Rules that run, without a scripting language.</h2>
-          <p class="lede reveal" style="--d:120ms">A table is composed from kernels the engine already knows how to enforce. Declare what may happen. Unpublished verbs never fire.</p>
-        </div>
-        <div class="composer reveal" style="--d:140ms">
-          <div class="chips" role="group" aria-label="Kernels">
-            <button type="button" class="chip" data-kernel="roll" aria-pressed="true">Roll</button>
-            <button type="button" class="chip" data-kernel="pool" aria-pressed="true">Pool</button>
-            <button type="button" class="chip" data-kernel="spend" aria-pressed="true">Spend</button>
-            <button type="button" class="chip" data-kernel="protocol" aria-pressed="false">Protocol</button>
-            <button type="button" class="chip" data-kernel="struggle" aria-pressed="false">Card struggle</button>
-          </div>
-          <article class="doc-card">
-            <h3 id="kernel-title">Dice pool</h3>
-            <pre class="doc" id="kernel-doc"></pre>
-            <p class="proof" id="kernel-proof" aria-live="polite"></p>
-            <p class="flow"><b>Declare</b> → <b>Validate</b> → <b>Interpret</b></p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="chapter" id="table">
-      <div class="wrap split">
-        <div class="copy">
-          <p class="idx reveal">04 — The room</p>
-          <h2 class="reveal" style="--d:70ms">Phones are seats. Talk is the interface.</h2>
-          <p class="lede reveal" style="--d:120ms">Sit alone, or with the people around the table. An AI dungeon master, or a human GM. Each phone holds a private game — the sheet, the hand, the pack, the journal — and only what that seat has earned.</p>
-          <ol class="steps-mini reveal" style="--d:180ms">
-            <li><strong>01</strong><span><strong>Host.</strong> The engine runs on a computer in the room.</span></li>
-            <li><strong>02</strong><span><strong>Join.</strong> Each player takes a seat.</span></li>
-            <li><strong>03</strong><span><strong>Play.</strong> Speak, commit, resolve.</span></li>
-            <li><strong>04</strong><span><strong>Resume.</strong> Leave, and come back to the same world.</span></li>
-          </ol>
-        </div>
-        <div class="reveal" style="--d:160ms">
-          <div class="seat-stage">
-            <article class="device">
-              <header><span>Desk</span><span class="secret">GM only</span></header>
-              <h3 class="who">Vestry</h3>
-              <ul>
-                <li class="secret">Sealed letter · Mabel’s hand</li>
-                <li>Avery has not seen it</li>
-                <li>Door is open</li>
-              </ul>
-            </article>
-            <article class="device">
-              <header><span>Seat</span><span>You</span></header>
-              <h3 class="who">Avery</h3>
-              <ul>
-                <li>Spot Hidden 45</li>
-                <li>Nave — seen</li>
-                <li>A dry lantern</li>
-              </ul>
-            </article>
-            <article class="device">
-              <header><span>Seat</span><span>Hands</span></header>
-              <h3 class="who">Jules</h3>
-              <ul>
-                <li>Hand empty</li>
-                <li>Journal — rain in the nave</li>
-                <li>No letter on this seat</li>
-              </ul>
-            </article>
-          </div>
-          <div class="picker">
-            <div>
-              <span class="seg-label" id="company-label">Company</span>
-              <div class="seg" role="group" aria-labelledby="company-label">
-                <button type="button" data-set="company" data-value="solo" aria-pressed="true">Solo</button>
-                <button type="button" data-set="company" data-value="group" aria-pressed="false">Group</button>
+        <header class="section-head">
+          <p class="kicker reveal">02 · Play the demo</p>
+          <h2 class="reveal" data-adventure style="--d:70ms">The Bell’s Red Requiem</h2>
+          <p class="lede">You are Charles Mayhew, an investigative journalist summoned to Minster-on-Sea by a letter from Inspector Jamerson. The skiffman is anxious to leave. Something is moving in the fog.</p>
+          <p class="play-note">An interactive opening from Dicebound.</p>
+        </header>
+        <div class="reveal" id="theater" tabindex="-1">
+          <div class="play-area">
+          <header class="run-bar">
+            <p class="run-where" id="run-where">Beat 1 of 7</p>
+            <button type="button" id="dock-sound" class="sound" aria-pressed="false">
+              <img src="assets/enedi/play/bell.webp" width="52" height="50" alt="" aria-hidden="true">
+              <span>Sound off</span>
+            </button>
+            <ol class="run-strip" id="run-strip" aria-label="Progress through the opening"></ol>
+            <p class="run-mark" id="run-mark" hidden><span class="sr-only">The opening is complete.</span></p>
+          </header>
+          <button type="button" class="roll-echo" id="roll-echo" hidden><span id="roll-echo-text"></span><b>Show ↑</b></button>
+          <div class="cols">
+          <div class="turn" id="run">
+            <div class="narr">
+            <div class="story">
+              <p class="kicker" id="turn-kicker"></p>
+              <div class="result" aria-live="polite" aria-atomic="true">
+                <h3 id="turn-heading"></h3>
+                <div class="rolls" id="rolls" hidden>
+                  <figure class="roll" id="roll-fig" hidden>
+                    <div class="die" id="die-box"><div id="action-die" aria-hidden="true"></div><img id="die-img" src="assets/enedi/dice/d20/bone-20.svg" width="100" height="100" alt=""></div>
+                    <figcaption><span class="eq" id="roll-eq"></span><span class="sub" id="roll-sub"></span></figcaption>
+                  </figure>
+                  <figure class="roll foe" id="foe-fig" hidden>
+                    <div class="die" id="foe-box"><div id="foe-die" aria-hidden="true"></div><img id="foe-img" src="assets/enedi/dice/d20/obsidian-20.svg" width="100" height="100" alt=""></div>
+                    <figcaption><span class="eq" id="foe-eq"></span><span class="sub" id="foe-sub"></span></figcaption>
+                  </figure>
+                </div>
+                <p id="turn-text"></p>
+                <p class="scene-line" id="scene-line" hidden></p>
+                <div class="wait-run" id="wait-run" hidden>
+                  <p class="wait-head" id="wait-head"></p>
+                  <ol class="wait-steps" id="wait-steps"></ol>
+                </div>
+                <ul class="facts" id="turn-facts"></ul>
+                <p class="journal-row" id="journal-row" hidden><img src="assets/enedi/icons/dm-tome.svg" width="24" height="24" alt=""><i>Journal updated</i><b id="journal-row-title"></b></p>
               </div>
             </div>
-            <div>
-              <span class="seg-label" id="guide-label">Guide</span>
-              <div class="seg" role="group" aria-labelledby="guide-label">
-                <button type="button" data-set="guide" data-value="ai" aria-pressed="true">AI GM</button>
-                <button type="button" data-set="guide" data-value="human" aria-pressed="false">Human GM</button>
-              </div>
+            <p class="run-now" id="run-now" hidden></p>
+            <div class="run-objective" id="run-objective"><i class="ico-obj" aria-hidden="true"></i><dl class="obj-body"><div><dt>Objective</dt><dd id="objective"></dd></div><div><dt>Now</dt><dd id="task"></dd></div></dl></div>
             </div>
-            <p class="seat-line" id="seat-line" aria-live="polite"></p>
+          <div class="run-stage" id="stage">
+            <figure class="scene" id="scene">
+              <div class="prints" id="prints">
+                <img id="print-slipway" src="assets/enedi/play/slipway.webp" width="911" height="480" alt="The skiffman waits in his boat beside a lantern burning on a wax-sealed barrel. Red fog rolls in from Minster.">
+                <img id="print-skiffman" src="assets/enedi/play/skiffman.webp" width="488" height="266" loading="lazy" aria-hidden="true" alt="The skiffman in his cap, looking out over the water.">
+                <img id="print-barrel" src="assets/enedi/play/barrel.webp" width="486" height="266" loading="lazy" aria-hidden="true" alt="A lantern on the barrel. A smear of crimson wax runs over its rim.">
+                <img id="print-seal" src="assets/enedi/play/seal.webp" width="487" height="266" loading="lazy" aria-hidden="true" alt="A close view of the red wax seal on the barrel, a leaf-and-diamond sigil pressed into it.">
+                <img id="print-empty" src="assets/enedi/play/empty-slipway.webp" width="900" height="448" loading="lazy" aria-hidden="true" alt="The Slipway with the fog thinning: an empty dock, the lantern on the barrel, the town beyond.">
+                <img id="print-townsman" src="assets/enedi/play/townsman.webp" width="900" height="448" loading="lazy" aria-hidden="true" alt="" data-alt="The Red Townsman, bloodshot and muttering, stands over the Slipway.">
+              </div>
+              <figcaption><span id="scene-caption">The Slipway</span></figcaption>
+            </figure>
+            <section class="foe-card" id="foe-card" data-open="true" hidden aria-label="Red Townsman">
+              <button type="button" class="foe-toggle" id="foe-toggle" aria-expanded="true" aria-controls="foe-body">
+                <img class="foe-thumb" src="assets/enedi/play/enemy-portrait.webp" width="195" height="154" alt="">
+                <span class="foe-id">
+                  <b class="foe-name" id="foe-name">Red Townsman</b>
+                  <i class="foe-tier" id="foe-tier"></i>
+                  <span class="foe-mini" id="foe-mini"></span>
+                  <ul class="hp-bar mini" id="foe-pips-mini" aria-hidden="true"></ul>
+                </span>
+                <i class="foe-chev" aria-hidden="true"></i>
+                <span class="sr-only" id="foe-toggle-text">Collapse the enemy card</span>
+              </button>
+              <div class="foe-body" id="foe-body">
+                <img class="foe-art" id="foe-art" src="assets/enedi/play/enemy-card.webp" width="562" height="325" alt="">
+                <ul class="hp-bar" id="foe-pips" aria-hidden="true"></ul>
+                <p class="foe-stats" id="foe-stats"></p>
+                <table class="foe-table">
+                  <caption class="sr-only">What the Red Townsman does with a blow, by the d6 he rolls</caption>
+                  <thead><tr><th scope="col" id="foe-die-label">D6</th><th scope="col">Attack</th><th scope="col">Damage</th></tr></thead>
+                  <tbody id="foe-rows"></tbody>
+                </table>
+              </div>
+            </section>
           </div>
+            <div class="after">
+            <details class="earlier" id="earlier" hidden>
+              <summary id="earlier-count">Earlier beats</summary>
+              <ol id="earlier-list"></ol>
+            </details>
+            </div>
+          </div>
+          <div class="col-l">
+          <div class="deck" id="deck">
+            <section class="char" id="char" aria-label="Charles Mayhew">
+              <img id="portrait" src="assets/enedi/play/charles.webp" alt="" width="180" height="180" loading="lazy">
+              <div class="char-main">
+                <p class="who"><span data-player>Charles Mayhew</span></p>
+                <p class="vitals" id="vitals" aria-label="Charles’s condition">
+                  <span>Body <b id="v-body">15 / 15</b></span>
+                  <span>Sanity <b id="v-san">10 / 10</b></span>                </p>
+                <div class="pool" id="pool" role="group" aria-label="This round’s four d4"></div>
+              </div>
+              <button type="button" class="fold" id="char-fold" aria-expanded="true" aria-controls="pool" aria-label="Collapse Charles’s card"><i aria-hidden="true"></i></button>
+            </section>
+            <aside class="first-tip" id="first-tip" aria-labelledby="first-tip-title">
+              <p class="first-tip-title" id="first-tip-title">How a round works</p>
+              <p class="first-tip-body">Spend the dice symbols on actions. End the round to roll four new dice. Unspent dice are lost.</p>
+              <button type="button" class="first-tip-close" id="first-tip-close" aria-label="Dismiss the note on how a round works">Got it</button>
+            </aside>
+            <h4 class="counters" id="counters"><span>Actions</span></h4>
+            <div id="actions" role="group" aria-label="What Charles can do"></div>
+            <div class="aux" id="aux">
+              <details class="thresholds" id="thresholds">
+                <summary><span>How this demo works</span><i id="aux-more" hidden>other outcomes</i></summary>
+                <p class="demo-how" id="demo-how">You roll the d20. The other dice follow a preset sequence for this demonstration. Enedi’s rules determine the outcome of each check.</p>
+                <p class="demo-how fine">To keep the opening short, the dice that fill each round’s pool and the damage dice follow a fixed script. The d20 is the only die you roll, and every result it opens was read by the engine.</p>
+                <p class="demo-how-head">How each check is decided</p>
+                <p id="threshold-copy"></p>
+                <div id="turn-examples" role="group" aria-labelledby="example-label" hidden>
+                  <span id="example-label">See other outcomes</span>
+                  <span id="example-buttons"></span>
+                </div>
+              </details>
+            </div>
+          </div>
+          </div>
+          </div>
+          </div>
+          <section class="epilogue" id="epilogue" hidden aria-labelledby="end-heading">
+            <figure class="ep-art">
+              <img id="ep-art-won" src="assets/enedi/play/empty-slipway.webp" width="900" height="448" alt="The Slipway with the fog thinning: an empty dock, the lantern on the barrel, the town beyond.">
+              <img id="ep-art-dead" src="assets/enedi/play/townsman.webp" width="900" height="448" loading="lazy" hidden alt="The Red Townsman, bloodshot and muttering, stands over the Slipway.">
+            </figure>
+            <div class="ep-text">
+              <p class="ep-kicker"><span data-adventure>The Bell’s Red Requiem</span> · <span id="ep-state">Epilogue</span></p>
+              <h3 id="end-heading" tabindex="-1"></h3>
+              <p class="ep-line" id="end-text"></p>
+              <p class="ep-close" id="end-close"></p>
+            </div>
+            <dl class="ep-stats" id="end-facts" aria-label="Your investigation">
+              <div><i class="ico ico-body" aria-hidden="true"></i><dt>Body</dt><dd id="ep-body"></dd></div>
+              <div><i class="ico ico-sanity" aria-hidden="true"></i><dt>Sanity</dt><dd id="ep-san"></dd></div>
+              <div><i class="ico ico-rounds" aria-hidden="true"></i><dt>Rounds</dt><dd id="ep-rounds"></dd></div>
+              <div><i class="ico ico-journal" aria-hidden="true"></i><dt>Journal entries</dt><dd id="ep-journal"></dd></div>
+            </dl>
+            <div class="ep-invite">
+              <h4>Where will your next adventure take you?</h4>
+              <p>Play more adventures in Enedi Play, or create your own with Enedi Studio.</p>
+              <div class="ep-cta">
+                <button type="button" class="btn btn-primary" data-waitlist aria-haspopup="dialog">Join the waitlist</button>
+                <button type="button" class="btn btn-line" id="play-again">Play again ↻</button>
+              </div>
+              <p class="ep-links">
+                <a class="ink-link ep-journal" id="ep-journal-link" href="#journal">Read Charles’s journal<span id="ep-count" class="ep-count"></span><span aria-hidden="true"> →</span></a>
+                <a class="ink-link" href="slipway-starter.yaml" download>Download the Slipway starter&nbsp;↓</a>
+                <button type="button" class="ink-link" data-film>Watch the Studio walkthrough&nbsp;→</button>
+              </p>
+            </div>
+            <details class="ep-note">
+              <summary>How this demo works</summary>
+              <p>You rolled the d20. The other dice followed a preset sequence for this demonstration. Enedi’s rules determine the outcome of each check.</p>
+              <p>To keep the opening short, the dice that fill each round’s pool and the damage dice followed a fixed script. The d20 is the only die you rolled, and every result it opened was read by the engine.</p>
+            </details>
+          </section>
+          <section class="journal" id="journal" data-state="blank" tabindex="-1" aria-labelledby="journal-title">
+            <p class="jr-back" id="journal-back" hidden><button type="button" id="journal-back-btn"><span aria-hidden="true">← </span>Back to the epilogue</button></p>
+            <details class="jr" id="journal-box">
+              <summary class="jr-sum">
+                <img class="journal-art" src="assets/enedi/resolved-book.svg" width="511" height="280" loading="lazy" alt="">
+                <h3 id="journal-title">Charles’s journal</h3>
+                <span class="journal-state" id="journal-state">No entries yet</span>
+                <span class="jr-new" id="journal-new" hidden>Updated</span>
+                <i class="jr-chev" aria-hidden="true"></i>
+              </summary>
+              <p class="jr-empty" id="journal-empty">Nothing is written yet. Read Jamerson’s letter, question the skiffman, or look closer at what the Slipway holds.</p>
+              <ol class="jr-list" id="journal-list"></ol>
+            </details>
+          </section>
         </div>
+        <p class="showcase-cap">Played with Dicebound, an Enedi original · Design and writing by Justin French &amp; James Buckle · Developed by Enedi</p>
       </div>
     </section>
 
-    <section class="chapter deep" id="memory">
-      <div class="wrap split shot">
-        <div class="graph-card reveal">
-          <div class="graph" aria-hidden="true">
-            <svg viewBox="0 0 520 340">
-              <g class="edges" fill="none" stroke="currentColor" stroke-width="1.25">
-                <path d="M260 78 L120 160"/>
-                <path class="soft" d="M260 78 L400 142"/>
-                <path d="M120 160 L260 268"/>
-                <path class="soft" d="M400 142 L260 268"/>
-              </g>
-            </svg>
-            <div class="gnode" style="left:50%;top:22%"><i></i><b>Avery</b><small>Seat</small></div>
-            <div class="gnode" style="left:23%;top:47%"><i></i><b>Vestry door</b><small>Open</small></div>
-            <div class="gnode desk" style="left:77%;top:42%"><i></i><b>Letter</b><small>Desk only</small></div>
-            <div class="gnode" style="left:50%;top:79%"><i></i><b>Mabel</b><small>Named, not met</small></div>
-          </div>
-          <div class="legend">
-            <span><i></i>On the seat</span>
-            <span><i class="soft"></i>Desk only, until play earns it</span>
-          </div>
-          <p class="resume"><strong>Closed Tuesday.</strong><span>Wednesday, the vestry door is still open.</span></p>
-        </div>
-        <div class="copy">
-          <p class="idx reveal">05 — Memory</p>
-          <h2 class="reveal" style="--d:70ms">Tomorrow, the campaign is still true.</h2>
-          <p class="lede reveal" style="--d:120ms">People, places, objects, and the lines between them stay in a graph the table can query. World truth and seat knowledge are separate records. Close the session. Resume it. The last consequence is still the last consequence.</p>
-          <ol class="steps-mini reveal" style="--d:180ms">
-            <li><strong>01</strong><span>What was rolled</span></li>
-            <li><strong>02</strong><span>Who holds the item</span></li>
-            <li><strong>03</strong><span>Which names a seat has actually heard</span></li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <section class="close bone" id="begin">
+    <section class="studio-sec" id="studio" aria-labelledby="studio-h">
       <div class="wrap">
-        <p class="kicker">Build worlds. Write rules. Playtest.</p>
-        <h2>Bring a world to the table.</h2>
-        <p class="lede">Studio for the author. An engine for the rolls. A seat for everyone in the room — and a voice that performs only what the book already holds.</p>
+        <header class="section-head">
+          <p class="kicker">03 · Enedi Studio</p>
+          <h2 id="studio-h">Here’s how the Slipway was made.</h2>
+          <p class="lede" id="film-cap">Watch a world come together in Enedi Studio. Connect locations, write encounters, design dice and build the rules that bring them to life.</p>
+        </header>
+        <figure class="film">
+          <button type="button" class="film-open" data-film aria-describedby="film-cap">
+            <picture>
+              <source media="(max-width: 700px)" srcset="assets/enedi/studio-poster-mobile.jpg" width="1200" height="900">
+              <img src="assets/enedi/studio-poster.jpg" width="1920" height="1080" loading="lazy" alt="Enedi Studio showing the Slipway as a board of connected places.">
+            </picture>
+            <span class="film-play" aria-hidden="true">▶</span>
+            <span class="film-length" aria-hidden="true">1 min 31 sec</span>
+            <span class="sr-only">Play the Studio walkthrough, 1 minute 31 seconds</span>
+          </button>
+        </figure>
+        <ul class="studio-links" aria-label="Try the tools yourself" data-strip>
+          <li><a class="link-go" href="#authoring" data-show="rules">Explore the rules →</a></li>
+          <li><a class="link-go" href="#authoring" data-show="places">Open the world board →</a></li>
+          <li><a class="link-go" href="#authoring" data-show="sound">Mix the audio →</a></li>
+          <li class="phone-only"><a class="link-go" href="#authoring" data-show="test">See a test run →</a></li>
+          <li class="phone-only"><a class="link-go" href="#authoring" data-show="live">See an edit →</a></li>
+        </ul>
+        <div class="playtest" aria-labelledby="playtest-h">
+          <div class="playtest-copy">
+            <h3 id="playtest-h">Playtest while you build.</h3>
+            <p>Send automated players through your adventure to see where it breaks.<span class="more"> Edit the world while a session is running and the campaign carries on.</span></p>
+          </div>
+          <ul class="playtest-points">
+            <li><b>Automated playtests.</b> <span class="more">Rule-driven test players, with an optional AI model for moves the rules cannot choose, on seeded or live dice. They report the places reached, how each run ended and where they got stuck.</span> <a class="link-go" href="#authoring" data-show="test">See a test run →</a></li>
+            <li><b>Live editing.</b> <span class="more">Change places, people, items and checks while a session is running. The saved change reaches the table without restarting the campaign.</span> <a class="link-go" href="#authoring" data-show="live">See an edit →</a></li>
+          </ul>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ink build" id="create" aria-labelledby="create-h">
+      <figure class="build-art" aria-hidden="true"><img src="assets/enedi/rules-ruin.svg" width="616" height="603" alt="" loading="lazy"></figure>
+      <div class="wrap build-grid">
+        <div class="build-copy">
+          <p class="kicker">04 · Build your own game</p>
+          <h2 id="create-h">Your game. Your rules.</h2>
+          <p class="lede">Design your own dice, character sheets, combat systems and skill checks. Decide what players can do, what it costs and how the game responds.</p>
+          <ul class="examples" aria-label="Things you can build" data-strip>
+            <li>
+              <span class="ex-art ex-dice" aria-hidden="true"><img src="assets/enedi/dice/brawn.svg" alt="" width="30" height="30"><img src="assets/enedi/dice/brawn.svg" alt="" width="30" height="30"><img src="assets/enedi/dice/finesse.svg" alt="" width="30" height="30"><img src="assets/enedi/dice/empty.svg" alt="" width="30" height="30"></span>
+              <span><b>Design a custom die.</b> Four faces: two Brawn, a Finesse and a blank.</span>
+            </li>
+            <li>
+              <span class="ex-art ex-cost" aria-hidden="true">Brawn 2</span>
+              <span><b>Define an ability and its cost.</b> Shoulder a locked door for two Brawn, against a difficulty you set.</span>
+            </li>
+            <li>
+              <span class="ex-art ex-card" aria-hidden="true">3 HP</span>
+              <span><b>Create an enemy card.</b> Hit points, armour and the attacks it can make.</span>
+            </li>
+            <li>
+              <span class="ex-art ex-test" aria-hidden="true">d20</span>
+              <span><b>Test the result immediately.</b> Change a number and see the odds move.</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="authoring" id="authoring">
+          <div class="auth-top">
+            <span class="mark" aria-hidden="true"></span>
+            <span class="auth-name">ENEDI</span>
+            <span class="tool-name" data-adventure>The Bell’s Red Requiem</span>
+          </div>
+          <div class="auth-tabs" role="tablist" aria-label="Studio views" id="auth-tabs">
+            <button type="button" role="tab" id="tab-places" aria-controls="pane-places" aria-selected="true" data-pane="places">World<span class="long"> building</span></button>
+            <button type="button" role="tab" id="tab-people" aria-controls="pane-people" aria-selected="false" tabindex="-1" data-pane="people">Dialogue</button>
+            <button type="button" role="tab" id="tab-sound" aria-controls="pane-sound" aria-selected="false" tabindex="-1" data-pane="sound">Audio</button>
+            <button type="button" role="tab" id="tab-rules" aria-controls="pane-rules" aria-selected="false" tabindex="-1" data-pane="rules">Rules</button>
+            <button type="button" role="tab" id="tab-test" aria-controls="pane-test" aria-selected="false" tabindex="-1" data-pane="test">Playtest<span class="long">ing</span></button>
+            <button type="button" role="tab" id="tab-live" aria-controls="pane-live" aria-selected="false" tabindex="-1" data-pane="live">Live<span class="long"> editing</span></button>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-places" aria-labelledby="tab-places">
+            <div class="pane-grid places">
+              <div id="minster-map" role="group" aria-label="Minster-on-Sea: five places and the paths between them">
+                <svg class="edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M15 24 38 54"/><path d="M38 54 70 26"/><path d="M38 54 38 86"/><path d="M70 26 85 62"/></svg>
+                <button type="button" data-place="the-dock" aria-pressed="true" style="--x:15%;--y:24%">
+                  <svg viewBox="0 0 84 56" aria-hidden="true"><path d="M4 25Q39 33 79 20L68 39 20 42Z M51 6l4 25h-3Z M11 16h7v32h-6Z"/><path class="cuts" d="M22 34q23 2 46-5m-42 9 29-3M14 18v18"/></svg>
+                  <span>The Slipway</span>
+                </button>
+                <button type="button" data-place="the-causeway" aria-pressed="false" style="--x:38%;--y:54%">
+                  <svg viewBox="0 0 84 56" aria-hidden="true"><path d="M5 46 7 29l10-3 1-15 15-5 4 6-8 8Q18 25 21 45ZM46 14l7-3 1-6 13 5 2 15 9 2 3 16-22 3Q63 23 46 14Z"/><path class="cuts" d="m22 15 6 4M17 24l7 2M10 35l9 1m34-17 9-5m-4 11 11-2m-9 10 13-2"/></svg>
+                  <span>The Causeway</span>
+                </button>
+                <button type="button" data-place="the-town-square" aria-pressed="false" style="--x:70%;--y:26%">
+                  <svg viewBox="0 0 84 56" aria-hidden="true"><path d="M16 43Q26 37 26 24C26 3 57 1 58 24Q58 36 69 42Q47 48 16 43ZM38 46h10q-5 14-10 0M38 10V3h8v7Z"/><path class="cuts" d="M24 40q20 2 37-1M31 23q1-9 9-10m-5 9-3 12m22-7 2 7"/></svg>
+                  <span>The Town Square</span>
+                </button>
+                <button type="button" data-place="the-kiosk" aria-pressed="false" style="--x:38%;--y:86%">
+                  <svg viewBox="0 0 84 56" aria-hidden="true"><path d="M8 19 25 5h32l18 16-8-1-3 29H17l-2-30Z"/><path class="cuts" d="M14 18h54M28 8l-6 8m11-9-3 9m9-9-1 9m9-9 3 9m4-9 5 9M23 37h36M22 23h35v11H22Zm12 0v11m14-11v11"/></svg>
+                  <span>The Kiosk</span>
+                </button>
+                <button type="button" data-place="minster-abbey" aria-pressed="false" style="--x:85%;--y:62%">
+                  <svg viewBox="0 0 84 56" aria-hidden="true"><path d="M6 49V29l27-12V5h6v5h5V4h6v6h5V5h5v20l17 8v15Z"/><path class="cuts" d="M11 30 33 20v26M36 14h21m-17 8v7m5-7v7m6-7v7M40 46v-7q5-10 11 0v7m-36-9v6m6-8v8m6-10v10m34-14v16m6-9v8"/></svg>
+                  <span>Minster Abbey</span>
+                </button>
+              </div>
+              <aside id="place-detail" aria-live="polite">
+                <p class="win-kicker" id="place-light"></p>
+                <h3 id="place-name">The Slipway</h3>
+                <p id="place-description"></p>
+                <dl>
+                  <dt>Features</dt><dd id="place-features"></dd>
+                  <dt>Exits</dt><dd id="place-exits"></dd>
+                </dl>
+                <p id="place-lock"></p>
+              </aside>
+            </div>
+            <details class="pane-cap mfold" open><summary>About this view</summary><p>Places are nodes and exits are the paths between them. Features, locks and hints are fields on each place. Select one to read what its author wrote.</p></details>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-people" aria-labelledby="tab-people" hidden>
+            <div class="pane-grid dialogue">
+              <div class="talk">
+                <p class="win-kicker"><span id="speaker"></span> · The Slipway</p>
+                <blockquote id="skiffman-line"></blockquote>
+                <p class="win-kicker pick-label" id="reply-label">Charles answers…</p>
+                <div class="picks" role="group" aria-labelledby="reply-label">
+                  <button type="button" data-talk="wait" aria-pressed="true">Ask him to wait</button>
+                  <button type="button" data-talk="knife" aria-pressed="false">Ask for his knife</button>
+                  <button type="button" data-talk="force" aria-pressed="false">Force it from him</button>
+                  <button type="button" data-talk="stay" aria-pressed="false">Tell him to go</button>
+                </div>
+                <div class="branches" id="talk-out" aria-live="polite"></div>
+              </div>
+              <aside class="npc" aria-label="What the author wrote about the skiffman">
+                <p class="win-kicker">The author’s notes</p>
+                <h3>The Skiffman</h3>
+                <dl>
+                  <dt>Knows</dt><dd>He ferried Inspector Jamerson to this slipway about three weeks ago and has not seen him since.</dd>
+                  <dt>Wants</dt><dd>To keep what he saw in the red water to himself, and to get off Minster-on-Sea.</dd>
+                  <dt>Will not</dt><dd>Invent news of the inspector, the bell or the abbey, or any town secret he has not lived.</dd>
+                </dl>
+              </aside>
+            </div>
+            <details class="pane-cap mfold" open><summary>About this view</summary><p>Every reply can carry a check. Each outcome has its own authored line, so characters answer from what they know. A reply can also wait on an earlier one: the knife is only on offer once the skiffman has brought it up.</p></details>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-sound" aria-labelledby="tab-sound" hidden>
+            <div class="dock-audio">
+              <h3>The Slipway</h3>
+              <p>Mix the layers of the opening scene. Nothing plays until you press play.</p>
+              <div id="tracks" class="mixer"></div>
+              <div class="mixer-bar">
+                <button type="button" class="btn btn-primary" id="mix-play" aria-pressed="false">▶ Play scene</button>
+                <button type="button" class="ink-link" id="mix-reset">Reset mix</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-rules" aria-labelledby="tab-rules" hidden>
+            <div class="pane-grid rules">
+              <div class="rule-edit">
+                <p class="win-kicker">Ability · Shoulder the kiosk door</p>
+                <div class="steppers" role="group" aria-label="Edit the ability">
+                  <div class="stepper" data-field="dc"><span class="st-label" id="st-dc">Difficulty</span><button type="button" aria-label="Lower the difficulty" data-step="-1">−</button><output aria-labelledby="st-dc" id="r-dc">12</output><button type="button" aria-label="Raise the difficulty" data-step="1">+</button></div>
+                  <div class="stepper" data-field="partial"><span class="st-label" id="st-partial">Near miss</span><button type="button" aria-label="Narrow the near-miss band" data-step="-1">−</button><output aria-labelledby="st-partial" id="r-partial">2</output><button type="button" aria-label="Widen the near-miss band" data-step="1">+</button></div>
+                  <div class="stepper" data-field="cost"><span class="st-label" id="st-cost">Brawn cost</span><button type="button" aria-label="Lower the Brawn cost" data-step="-1">−</button><output aria-labelledby="st-cost" id="r-cost">2</output><button type="button" aria-label="Raise the Brawn cost" data-step="1">+</button></div>
+                  <div class="stepper" data-field="bonus"><span class="st-label" id="st-bonus">Bonus</span><button type="button" aria-label="Lower the bonus" data-step="-1">−</button><output aria-labelledby="st-bonus" id="r-bonus">0</output><button type="button" aria-label="Raise the bonus" data-step="1">+</button></div>
+                </div>
+              </div>
+              <div class="rule-out" aria-live="polite">
+                <p class="rule-sentence" id="r-sentence"></p>
+                <div class="odds" id="r-bar" role="img" aria-label="The twenty faces of a d20, coloured by outcome"></div>
+                <ul class="outcomes" id="r-outcomes"></ul>
+              </div>
+            </div>
+            <details class="pane-cap mfold" open><summary>About this view</summary><p>Preview: nothing here is saved. It runs the same check the engine does: a d20 plus the bonus against the difficulty, with a near-miss band below it.</p></details>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-test" aria-labelledby="tab-test" hidden>
+            <div class="pane-grid test">
+              <div class="agent">
+                <p class="win-kicker">Illustration · a test player works through the opening</p>
+                <ol class="agent-log" id="agent-log"></ol>
+                <div class="agent-bar">
+                  <button type="button" class="btn btn-primary" id="agent-run">▶ Run the test</button>
+                  <button type="button" class="ink-link" id="agent-reset">Reset</button>
+                </div>
+              </div>
+              <aside class="score" aria-live="polite">
+                <p class="win-kicker">Scorecard</p>
+                <dl id="agent-score"></dl>
+              </aside>
+            </div>
+            <details class="pane-cap mfold" open><summary>About this view</summary><p>This replays recorded results from the demo above. In Studio, automated playtests run batches against your own scenario, with seeded or live dice, and report places reached, outcomes and blocked attempts.</p></details>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-live" aria-labelledby="tab-live" hidden>
+            <div class="pane-grid live" id="live-edit" data-state="before">
+              <div class="live-col">
+                <p class="win-kicker">The author edits the door’s lock</p>
+                <p class="live-field"><span>Forcing the door costs</span> <b id="live-cost">Brawn 2</b></p>
+                <button type="button" class="btn btn-primary" id="live-apply" aria-pressed="false">Save the change</button>
+                <p class="live-status" id="live-status" aria-live="polite">The table is open. This is what players have now.</p>
+              </div>
+              <div class="live-col live-phone">
+                <p class="win-kicker">What a player reads at the Causeway</p>
+                <p class="live-hint" id="live-hint">The kiosk door is locked. Shoulder it (Brawn 2) or find the booth key.</p>
+              </div>
+            </div>
+            <details class="pane-cap mfold" open><summary>About this view</summary><p>Illustration: a before-and-after of an edit made while a table is open. The in-play editor changes the current place, its features and checks, items, people, aims and journal. The saved change reaches the table without starting the campaign over.</p></details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="table-sec" id="table" aria-labelledby="table-h">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="kicker">05 · Play your way</p>
+          <h2 id="table-h">One table. A different view for everyone.</h2>
+          <p class="lede">Speak it or type it: say or do anything. Host the campaign on your computer, and players join from their phones, each with their own character sheet, inventory and secrets.</p>
+        </header>
+        <div class="picker">
+          <div>
+            <span class="seg-label" id="company-label">Who is playing</span>
+            <div class="seg" role="group" aria-labelledby="company-label">
+              <button type="button" data-set="company" data-value="solo" aria-pressed="true">Solo</button>
+              <button type="button" data-set="company" data-value="group" aria-pressed="false">Group</button>
+            </div>
+          </div>
+          <div>
+            <span class="seg-label" id="guide-label">Who runs it</span>
+            <div class="seg" role="group" aria-labelledby="guide-label">
+              <button type="button" data-set="guide" data-value="assisted" aria-pressed="true">Assisted</button>
+              <button type="button" data-set="guide" data-value="ai" aria-pressed="false">AI GM</button>
+              <button type="button" data-set="guide" data-value="human" aria-pressed="false">Human</button>
+            </div>
+          </div>
+        </div>
+        <p class="seat-line" id="seat-line" aria-live="polite"></p>
+
+        <div class="table-frame" id="table-frame" data-company="solo" data-guide="assisted" data-view="gm">
+          <p class="frame-cap">The same moment, seen two ways: Charles leans over the wax-sealed barrel.</p>
+          <div class="role-tabs" role="tablist" aria-label="Choose a view">
+            <button type="button" role="tab" id="role-gm" aria-controls="view-gm" aria-selected="true" data-view="gm">Game Master</button>
+            <button type="button" role="tab" id="role-player" aria-controls="view-player" aria-selected="false" tabindex="-1" data-view="player">Player</button>
+          </div>
+          <div class="views">
+            <div class="view view-gm" id="view-gm" role="tabpanel" aria-labelledby="role-gm">
+              <article class="device gm desk-card">
+                <header><span class="d-role">Game Master desk</span><span class="secret">Only you</span></header>
+                <h3 class="who">The Slipway</h3>
+                <img class="desk-art" src="assets/enedi/play/skiffman.webp" width="780" height="425" alt="" loading="lazy">
+                <dl class="desk-grid">
+                  <div class="hidden-line"><dt>Concealed</dt><dd>A crimson sigil is pressed into the wax of the barrel. The lid is still sealed.</dd></div>
+                  <div><dt>Approaching</dt><dd><ul id="dock-clock"></ul></dd></div>
+                  <div class="hidden-line"><dt>The skiffman keeps to himself</dt><dd>What he saw in the red water, and a debt to the harbourmaster he cannot name.</dd></div>
+                  <div><dt>Campaign state</dt><dd>Round 1 · The Slipway, lit · every seat saved</dd></div>
+                </dl>
+                <p class="suggest" id="suggest"><b>The model proposes</b> “Charles traces the impression in the wax. The lines are too deliberate to be an accident.” <span>You accept, edit or discard it.</span></p>
+              </article>
+              <article class="device gm narrator-card">
+                <header><span class="d-role">AI Game Master</span><span>Local model</span></header>
+                <h3 class="who">The narrator</h3>
+                <p class="engine-chip" data-engine-chip>Engine result · Examine the seal · 16 + 2 = 18 against 12 · Success</p>
+                <blockquote class="narration" data-narration>Charles leans over the barrel. He traces the impression in the crimson wax. The lines are too deliberate to be accidental. Someone pressed a seal into it before the wax cooled.</blockquote>
+                <p class="note">The narrator describes the result. It cannot change the roll.</p>
+              </article>
+            </div>
+            <div class="view view-player" id="view-player" role="tabpanel" aria-labelledby="role-player">
+              <article class="device phone seat seat-1">
+                <header><span class="d-role">Player phone</span><span>Investigator</span></header>
+                <img class="phone-art" src="assets/enedi/play/barrel.webp" width="780" height="427" alt="" loading="lazy">
+                <h3 class="who" data-player>Charles Mayhew</h3>
+                <ul>
+                  <li id="inventory"></li>
+                  <li>The lantern burns on the barrel, and fog gathers at the edge of its light.</li>
+                  <li id="player-clue"></li>
+                </ul>
+                <p class="knows"><b>Charles’s journal</b></p>
+                <ul class="journal-list">
+                  <li class="journal-empty">Nothing yet. Read the letter or question the skiffman in the demo above and it appears here.</li>
+                  <li id="player-letter" hidden>Jamerson is at the Harbour Inn, Room 3.</li>
+                  <li id="player-skiffman" hidden>The skiffman brought another inspector here weeks ago.</li>
+                </ul>
+              </article>
+              <article class="device phone seat seat-2 extra">
+                <header><span class="d-role">Player phone</span><span>Seat 2</span></header>
+                <h3 class="who">A second investigator</h3>
+                <ul>
+                  <li>The lantern burns on the barrel.</li>
+                  <li>The lid is sealed with wax.</li>
+                </ul>
+                <p class="knows"><b>Their journal</b></p>
+                <p class="swap">Only what they find themselves.</p>
+              </article>
+              <article class="device phone seat seat-3 extra">
+                <header><span class="d-role">Player phone</span><span>Seat 3</span></header>
+                <h3 class="who">Open seat</h3>
+                <p class="swap">A player scans the table’s code with their phone to take it.</p>
+              </article>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ink engine" id="engine" aria-labelledby="engine-h">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="kicker">06 · The engine</p>
+          <h2 id="engine-h">The dice decide. The storyteller follows.</h2>
+          <p class="lede">Enedi checks every action against the rules of your game and the campaign as it stands. It rolls the dice, records the consequences and gives the result to the narrator. Your AI Game Master can describe what happened. It cannot change the roll.</p>
+        </header>
+        <p class="turn-label" id="turn-label" aria-live="polite"><span id="turn-label-text">An example turn.</span> <span id="turn-label-note"><a href="#play">Play the demo</a> above and this will show your own turn.</span> <a id="turn-label-link" href="#play" hidden>Back to the demo</a></p>
+        <ol class="turn" aria-label="One turn in four stages" data-strip id="engine-turn">
+          <li class="stage">
+            <span class="stage-name">Spoken</span>
+            <p class="stage-text">“I examine the seal.”</p>
+          </li>
+          <li class="stage">
+            <span class="stage-name">Resolved</span>
+            <p class="stage-text" data-resolved>16 + 2 = 18, against 12. <b>Success.</b></p>
+          </li>
+          <li class="stage">
+            <span class="stage-name">Performed</span>
+            <p class="stage-text narr" data-performed>Charles traces the impression in the crimson wax. The lines are too deliberate to be accidental.</p>
+          </li>
+          <li class="stage">
+            <span class="stage-name">Recorded</span>
+            <p class="stage-text" data-recorded>Vision spent. The sigil discovered.</p>
+          </li>
+        </ol>
+        <div class="improv" aria-labelledby="improv-h">
+          <h3 id="improv-h">Say or do anything.</h3>
+          <p class="improv-lede">Speak it into your phone or type it. Enedi works out what you mean.</p>
+          <details class="improv-more mfold" open>
+            <summary>How Enedi understands you</summary>
+            <ul class="improv-grid">
+              <li><b>Written moments are exact.</b> Lines and outcomes the author scripted play as written. <span class="more">Ask the Skiffman to wait, or for his knife, and the answer is the author’s.</span></li>
+              <li><b>The rest is improvised from the world.</b> Ask the Skiffman anything else and the Game Master answers as him, from what he knows. <span class="more">Past that, he hedges or refuses.</span></li>
+              <li><b>Rules decide the outcome.</b> Checks, costs and changes to the world go through the engine, whichever way the scene is played.</li>
+            </ul>
+            <p class="improv-note">Open-ended talk needs a local model or a human Game Master. The demo above is a scripted excerpt; the full game takes voice and text.</p>
+          </details>
+        </div>
+        <div class="local">
+          <div class="local-copy">
+            <h3>Run it on your own machine.</h3>
+            <p>Enedi can run its voice, interpretation and narrative models on your own computer. The engine remains responsible for the rules, rolls and campaign state.</p>
+            <details class="req" id="system-requirements">
+              <summary>Hardware and requirements</summary>
+              <ul>
+                <li><b>Local models.</b> Narration and decisions run through Ollama on the host computer. The default setup pairs a small decision model (230 million parameters) with an 8-billion-parameter narration model.</li>
+                <li><b>Speech.</b> A player records on their phone and the host computer transcribes it with a local English speech model almost instantly once they stop speaking. The text fills the box so they can correct it before it is sent. The model is about 650 MB and downloads the first time it is used, and the host needs ffmpeg to prepare the audio. No audio goes to a cloud speech service.</li>
+                <li><b>No model.</b> Without a local model Enedi still plays: a human runs the table, or the scenario plays from what the author wrote. Open-ended talk and improvised answers need a model.</li>
+                <li><b>Platforms.</b> Available first on macOS. Windows coming soon. Players join from any phone browser on the same network.</li>
+                <li><b>Minimum hardware</b>, including whether the narration model needs a graphics card, is still being measured. Requirements will be published before launch.</li>
+              </ul>
+            </details>
+          </div>
+          <details class="caps-more mfold" open>
+            <summary>What the engine does</summary>
+            <ul class="caps" aria-label="What the engine does">
+              <li style="--i:url(assets/enedi/icons/dm-tome.svg)">Persistent campaign memory</li>
+              <li style="--i:url(assets/enedi/icons/face-resolve.svg)">Speak or type any action</li>
+              <li style="--i:url(assets/enedi/icons/journal-locations.svg)">Authored dialogue alongside generated narration</li>
+              <li style="--i:url(assets/enedi/icons/dm-gear.svg)">Human Game Master control</li>
+              <li style="--i:url(assets/enedi/icons/dm-map.svg)">Local hosting</li>
+              <li style="--i:url(assets/enedi/icons/rail-you.svg)">Solo play</li>
+              <li style="--i:url(assets/enedi/icons/dm-hourglass.svg)">Automated playtesting</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter library-sec" id="library" aria-labelledby="library-h">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="kicker">07 · Rulesets</p>
+          <h2 id="library-h">Different games. Different ways to play.</h2>
+          <p class="lede">Discover Enedi originals or build your own game using familiar tabletop mechanics, from d20 checks and percentile rolls to dice pools and diceless play.</p>
+        </header>
+        <div class="library-tools" role="group" aria-label="Filter the library">
+          <button type="button" class="is-on" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="original" aria-pressed="false">Enedi originals</button>
+          <button type="button" data-filter="mechanics" aria-pressed="false">Supported mechanics</button>
+        </div>
+      </div>
+      <div class="library-frame">
+        <div class="library" id="shelf" tabindex="-1">
+        <button type="button" class="cover is-lead is-on" data-kind="original" aria-pressed="true" data-note="Dicebound is an original Enedi game. Build investigations where four d4 are rolled each round, Vision and Insight are spent on checks, and sanity and conditions are tracked.">
+          <img src="assets/enedi/library/dicebound.webp" alt="">
+          <span>Dicebound</span>
+          <small>Enedi original</small>
+        </button>
+        <button type="button" class="cover is-lead" data-kind="original" aria-pressed="false" data-note="Quorum is an original Enedi game. Build tables where each round is a pulse and players spend Attention instead of rolling a pool.">
+          <img src="assets/enedi/library/quorum.webp" alt="">
+          <span>Quorum</span>
+          <small>Enedi original</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build games of aspects and stunts, where four Fudge dice and Fate points decide each roll and conditions are tracked.">
+          <img src="assets/enedi/library/fate.webp" alt="">
+          <span>Fate</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build games where a dice pool is rolled for each action and the highest die counts, with twelve actions, sanity and conditions.">
+          <img src="assets/enedi/library/forged-in-the-dark.webp" alt="">
+          <span>Forged in the Dark</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build dice-pool games with nine attributes, where the pool is rolled against the scene.">
+          <img src="assets/enedi/library/storyteller.webp" alt="">
+          <span>Storyteller</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build investigations where players spend points from an ability pool to get what they need, and stability tracks the strain.">
+          <img src="assets/enedi/library/gumshoe.webp" alt="">
+          <span>Gumshoe</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build games where three dice are rolled under a skill, across ST, DX, IQ and HT.">
+          <img src="assets/enedi/library/gurps.webp" alt="">
+          <span>GURPS</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build light games where d6s are rolled and hits are counted, with no attributes and a short character sheet.">
+          <img src="assets/enedi/library/tinyd6.webp" alt="">
+          <span>Tiny d6</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build diceless games where ranks in Psyche, Strength, Endurance and Warfare are compared.">
+          <img src="assets/enedi/library/amber-diceless.webp" alt="">
+          <span>Amber</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build percentile games, with checks against skills, eight characteristics, sanity and conditions.">
+          <img src="assets/enedi/library/basic-roleplaying.webp" alt="">
+          <span>Basic Roleplaying</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build old-school dungeon games with attacks and saves across six abilities, and conditions.">
+          <img src="assets/enedi/library/old-school.webp" alt="">
+          <span>Old School</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build dice-pool games on the Year Zero model, mapped by Enedi.">
+          <img src="assets/enedi/library/year-zero.webp" alt="">
+          <span>Year Zero</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build classic d20 games where a d20 plus modifiers beats a difficulty, across six abilities.">
+          <img src="assets/enedi/library/d20-system.webp" alt="">
+          <span>d20</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Ember-Lite is a d20 game mapped and developed by Enedi. Build fantasy tables with five abilities and conditions.">
+          <img src="assets/enedi/library/ember-lite.webp" alt="">
+          <span>Ember-Lite</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build percentile horror, with skill rolls, eight characteristics, sanity and conditions.">
+          <img src="assets/enedi/library/call-of-cthulhu.webp" alt="">
+          <span>Call of Cthulhu</span>
+          <small>Supported mechanics</small>
+        </button>
+        <button type="button" class="cover" data-kind="mechanics" aria-pressed="false" data-note="Build dice-pool games of the Storyteller family.">
+          <img src="assets/enedi/library/world-of-darkness.webp" alt="">
+          <span>World of Darkness</span>
+          <small>Supported mechanics</small>
+        </button>
+        </div>
+      </div>
+      <div class="wrap">
+        <div class="lib-controls">
+          <button type="button" class="lib-step" id="lib-back" aria-label="Previous game">←</button>
+          <p class="lib-count" id="lib-count" aria-live="polite">1 / 16</p>
+          <button type="button" class="lib-step" id="lib-fwd" aria-label="Next game">→</button>
+          <button type="button" class="ink-link lib-all" id="lib-all" aria-pressed="false" aria-controls="shelf">View all</button>
+        </div>
+        <p class="cover-note" id="cover-note">Dicebound is an original Enedi game. Build investigations where four d4 are rolled each round, Vision and Insight are spent on checks, and sanity and conditions are tracked.</p>
+        <p class="fine">Enedi supports these resolution mechanics. Published rulebooks, settings and adventures are available separately from their respective publishers.</p>
+      </div>
+    </section>
+
+    <section class="ink publish-sec" id="publish" aria-labelledby="publish-h">
+      <div class="wrap pub-grid">
+        <div class="pub-copy">
+          <p class="kicker">08 · Publish and sell</p>
+          <h2 id="publish-h">Publish your game. Find your players.</h2>
+          <p class="lede">Create a complete tabletop RPG, publish an adventure for an existing ruleset or share the assets other designers need to build their worlds.</p>
+          <ul class="pub-types" aria-label="What you can publish" data-strip>
+            <li><b>Games and rulesets</b><span>Complete original systems</span></li>
+            <li><b>Adventures</b><span>Scenarios, campaigns and encounters</span></li>
+            <li><b>Artwork</b><span>Characters, maps and illustrations</span></li>
+            <li><b>Audio</b><span>Music, ambience and sound effects</span></li>
+            <li><b>Creator resources</b><span>Cards, dice and reusable content</span></li>
+          </ul>
+        </div>
+        <aside class="model" aria-labelledby="model-h">
+          <p class="model-tag">Planned model — subject to change</p>
+          <h3 id="model-h">Play for free. Subscribe to create.</h3>
+          <p>Players can join and play for free. Choose a Studio subscription that suits how you create. Higher plans reduce the commission you pay on marketplace sales.</p>
+          <div class="compare" role="group" aria-label="Enedi Play compared with Enedi Studio">
+            <details class="plan" data-fold open>
+              <summary><h4>Enedi Play</h4><span class="plan-cost">Free</span></summary>
+              <ul>
+                <li>Play adventures</li>
+                <li>Join a table</li>
+                <li>Solo or multiplayer</li>
+                <li>Local AI support</li>
+              </ul>
+            </details>
+            <details class="plan plan-studio" data-fold open>
+              <summary><h4>Enedi Studio</h4><span class="plan-cost">Monthly subscription</span></summary>
+              <ul>
+                <li>Create adventures</li>
+                <li>Build rulesets</li>
+                <li>Design and playtest</li>
+                <li>Publish and sell</li>
+              </ul>
+            </details>
+          </div>
+          <a class="btn btn-primary" href="#begin" data-waitlist>Join the creator waitlist →</a>
+          <details class="how">
+            <summary>How publishing works</summary>
+            <ul>
+              <li>Designer, author, publisher and developer credits are kept as separate roles.</li>
+              <li>The built-in catalogue is read-only. To change one of its games, make a copy first.</li>
+              <li>A copy you make can be submitted, and someone reads it before another table can take it.</li>
+              <li>The marketplace is not open yet. Everything in this section is planned.</li>
+            </ul>
+          </details>
+        </aside>
+      </div>
+    </section>
+
+    <section class="close bone" id="begin" aria-labelledby="begin-h">
+      <div class="wrap">
+        <figure class="woodcut" aria-hidden="true">
+          <img src="assets/enedi/closing-stones.svg" width="661" height="631" alt="" loading="lazy">
+        </figure>
+        <h2 id="begin-h">Join the first tables.</h2>
+        <p class="lede">Be among the first to play, create and publish with Enedi Engine.</p>
         <div class="cta">
-          <a class="btn btn-fill" href="#engine">See a turn resolve</a>
-          <a class="btn btn-line" href="#studio">Look at Studio</a>
+          <button type="button" class="btn btn-primary" id="waitlist-open" data-waitlist aria-haspopup="dialog">Join the waitlist</button>
         </div>
-        <ul class="specs">
-          <li>Local host</li>
-          <li>Authoritative state</li>
-          <li>Campaign graph</li>
-          <li>Private seats</li>
-          <li>Composable kernels</li>
-          <li>Check, launch, resume</li>
-        </ul>
+        <p class="fine">Free to play. Studio for creators. Available first on macOS. Windows coming soon.</p>
+        <p class="second"><a class="link-go" href="slipway-starter.yaml" download>Download the Slipway starter ↓</a>
+          <button type="button" class="link-go" data-film>Watch the Studio walkthrough →</button></p>
       </div>
     </section>
   </main>
+  <dialog id="waitlist" aria-labelledby="wl-dialog-title">
+    <form id="wl-form" novalidate>
+      <header class="wl-head">
+        <div>
+          <p class="wl-brand" id="wl-dialog-title">Join the Enedi waitlist</p>
+          <p class="wl-progress" id="wl-progress"></p>
+        </div>
+        <button type="button" class="ink-link wl-close" data-wl-close>Close ×</button>
+      </header>
+      <div class="wl-bar" aria-hidden="true"><i id="wl-bar-fill"></i></div>
+      <div class="wl-body" id="wl-body" role="group"></div>
+      <p class="wl-status" id="wl-status" role="status" aria-live="polite"></p>
+      <footer class="wl-foot">
+        <div class="wl-foot-main">
+          <button type="button" class="btn btn-line" id="wl-back">← Back</button>
+          <button type="submit" class="btn btn-primary" id="wl-next">Join the waitlist</button>
+        </div>
+        <p class="wl-foot-skip" id="wl-skips" hidden>
+          <button type="button" class="link-go" id="wl-skip">Skip this step</button>
+          <button type="button" class="link-go" id="wl-rest">Skip the rest</button>
+        </p>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="evidence" aria-labelledby="evidence-heading">
+    <form method="dialog"><button class="link-go">Close ×</button></form>
+    <h2 id="evidence-heading"></h2>
+    <p id="evidence-copy"></p>
+    <p id="evidence-note"></p>
+    <form method="dialog"><button class="btn btn-primary" value="back">Back to the Slipway</button></form>
+  </dialog>
+  <dialog id="walkthrough" aria-labelledby="film-title">
+    <header>
+      <span id="film-title">The Slipway · Enedi Studio</span>
+      <form method="dialog"><button class="ink-link">Close ×</button></form>
+    </header>
+    <video controls playsinline muted preload="none" width="3840" height="2160" poster="assets/enedi/studio-poster.jpg" aria-describedby="film-summary" data-src-uhd="assets/enedi/slipway-studio.mp4" data-src-hd="assets/enedi/slipway-studio-1080.mp4"></video>
+    <p id="film-summary">Watch a location being added, connected and edited in Enedi Studio. Then see the asset library, the Dicebound engine and a dice check, the table layout, kit cards, world vocabulary and rule sets, ending on the Slipway starter, which you can download from this page.</p>
+    <details class="film-text"><summary>Read what happens</summary>
+      <ol>
+        <li>On the scenario board, add The Town Square, link it to The Causeway and write its description.</li>
+        <li>Open the asset library to see the pictures and sounds a scenario can use.</li>
+        <li>In the Dicebound engine, change a rule value and roll a sample check.</li>
+        <li>Lay out the table for the Game Master and players.</li>
+        <li>Edit kit cards, skim world vocabulary and browse the rule sets.</li>
+      </ol>
+    </details>
+  </dialog>
 
   <footer>
     <div class="wrap foot">
-      <div>
-        <a class="brand" href="#top" aria-label="Enedi Engine">
-          <svg class="mark" viewBox="0 0 132 118" width="28" height="25" aria-hidden="true"><use href="#enedi-mark"/></svg>
+      <div class="foot-brand">
+        <a class="brand" href="#top" aria-label="Enedi Engine, home">
+          <img class="mark" src="assets/enedi/mark.svg" alt="" width="28" height="28">
           <span class="lockup">
-            <span class="lockup-name">Enedi</span>
-            <span class="lockup-engine">Engine</span>
+            <span class="lockup-name">ENEDI</span>
           </span>
         </a>
-        <p>The tabletop game engine. The book of record sits under the performance.</p>
+        <p>Build, play and publish your own tabletop RPG.</p>
       </div>
-      <div>
-        <ul>
-          <li><a href="#engine">Engine</a></li>
-          <li><a href="#studio">Studio</a></li>
-          <li><a href="#rules">Rules</a></li>
-          <li><a href="#table">Table</a></li>
-          <li><a href="#memory">Memory</a></li>
+      <nav class="foot-nav" aria-label="Information">
+                <ul>
+          <li><a href="#publish">Creator information</a></li>
+          <li><a href="#system-requirements" data-open="system-requirements">System requirements</a></li>
+          <li><a href="faq.html">FAQ</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
         </ul>
-      </div>
-      <div>
-        <p class="provenance">𒂊𒉈𒁲<span>e-ne-di · Sumerian for game, or play</span></p>
-      </div>
+      </nav>
     </div>
     <div class="wrap">
-      <p class="colophon">Marketing mock, 2026. The feature set is the one in this repo: Studio, runnable procedure families, rules kernels, private seats, and campaign memory. Enedi is the name on the mark.</p>
+      <p class="colophon">© 2026 Enedi. All rights reserved. Referenced games and trademarks belong to their respective owners. Supported mechanics do not include licensed rulebooks or settings.</p>
     </div>
   </footer>
 
+  <script src="assets/enedi/vendor/dice.js"></script>
+  <script src="minster-data.js"></script>
+  <script src="minster.js"></script>
+  <script src="sections.js"></script>
+  <script src="waitlist.js" defer></script>
   <script>
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -1102,6 +2610,22 @@
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
+
+    // The hero carries the big wordmark; the header adds its own once the hero has scrolled away.
+    const heroEl = document.querySelector(".hero");
+    if (heroEl && "IntersectionObserver" in window) {
+      const navHeight = () => nav.offsetHeight || 60;
+      let wordObserver;
+      const watchHero = () => {
+        if (wordObserver) wordObserver.disconnect();
+        wordObserver = new IntersectionObserver(([entry]) => {
+          nav.classList.toggle("has-word", !entry.isIntersecting && entry.boundingClientRect.bottom <= navHeight());
+        }, { rootMargin: "-" + navHeight() + "px 0px 0px 0px" });
+        wordObserver.observe(heroEl);
+      };
+      watchHero();
+      window.addEventListener("resize", watchHero);
+    }
 
     const links = [...document.querySelectorAll(".nav-links a")];
     const spy = new IntersectionObserver((entries) => {
@@ -1125,142 +2649,22 @@
     }, { threshold: 0.18 });
     document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 
-    const steps = [...document.querySelectorAll("#theater .step")];
-    const pips = [...document.querySelectorAll("#theater .pips button")];
-    let frame = 0;
-    let timer = 0;
-    function setFrame(i) {
-      frame = i;
-      steps.forEach((step, n) => {
-        const on = n === i;
-        step.classList.toggle("is-on", on);
-        if (on) step.setAttribute("aria-current", "step");
-        else step.removeAttribute("aria-current");
-        const bar = step.querySelector(".meter span");
-        if (bar) {
-          bar.style.animation = "none";
-          if (on && !reduce) {
-            void bar.offsetWidth;
-            bar.style.animation = "";
-          }
-        }
+    const navToggle = document.querySelector(".nav-toggle");
+    if (navToggle) {
+      navToggle.addEventListener("click", () => {
+        const open = nav.classList.toggle("is-open");
+        navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+        navToggle.querySelector(".sr-only").textContent = open ? "Close" : "Menu";
       });
-      pips.forEach((pip, n) => {
-        pip.classList.toggle("is-on", n === i);
-        pip.setAttribute("aria-pressed", n === i ? "true" : "false");
-      });
-    }
-    function play() {
-      stop();
-      if (reduce) return;
-      timer = window.setInterval(() => setFrame((frame + 1) % steps.length), 2800);
-    }
-    function stop() { window.clearInterval(timer); }
-    const theater = document.getElementById("theater");
-    theater.addEventListener("mouseenter", stop);
-    theater.addEventListener("mouseleave", play);
-    theater.addEventListener("focusin", stop);
-    theater.addEventListener("focusout", (event) => {
-      if (!theater.contains(event.relatedTarget)) play();
-    });
-    pips.forEach((pip) => {
-      pip.addEventListener("click", () => {
-        setFrame(Number(pip.dataset.go));
-        play();
-      });
-    });
-    if (reduce) steps.forEach((step) => step.classList.add("is-on"));
-    else { setFrame(0); play(); }
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) stop();
-      else play();
-    });
-
-    const pipes = [...document.querySelectorAll("#pipeline li")];
-    let pipe = 0;
-    function setPipe(i) {
-      pipe = i;
-      pipes.forEach((el, n) => el.classList.toggle("is-on", n === i));
-    }
-    setPipe(0);
-    if (!reduce) {
-      window.setInterval(() => setPipe((pipe + 1) % pipes.length), 1600);
-    }
-
-    const BLURB = {
-      roll: "  roll: d20_gate",
-      pool: "  pool: refresh_on_round",
-      spend: "  spend: reject_underpay",
-      protocol: "  protocol: frame_ledger_seal",
-      struggle: "  struggle: icons_in_hand"
-    };
-    const ORDER = ["roll", "pool", "spend", "protocol", "struggle"];
-    const TITLES = {
-      "roll+pool+spend": "Dice pool",
-      "protocol": "Protocol",
-      "struggle": "Card struggle",
-      "roll": "Straight check",
-      "pool+spend": "A pool and its prices",
-      "protocol+roll": "Protocol, with a check",
-      "roll+struggle": "A struggle, plus a check"
-    };
-    const PROOF = {
-      spend: "A spend the pool cannot pay is refused before dice exist.",
-      protocol: "A seal with nothing cited does not close.",
-      struggle: "A card that is not in hand cannot be played.",
-      roll: "The check returns a result. It does not change the world by itself.",
-      pool: "The pool exists only after the refresh you declared."
-    };
-    const titleEl = document.getElementById("kernel-title");
-    const docEl = document.getElementById("kernel-doc");
-    const proofEl = document.getElementById("kernel-proof");
-    function renderKernels() {
-      const on = new Set(
-        [...document.querySelectorAll(".chip")]
-          .filter((chip) => chip.getAttribute("aria-pressed") === "true")
-          .map((chip) => chip.dataset.kernel)
-      );
-      const keys = ORDER.filter((key) => on.has(key));
-      const id = keys.join("+");
-      titleEl.textContent = TITLES[id] || (keys.length === 0 ? "Undeclared" : keys.length >= 4 ? "A composed table" : "Composed");
-      const lines = ["kernels:"];
-      keys.forEach((key) => lines.push(BLURB[key]));
-      if (!keys.length) lines.push("  # nothing declared — nothing runs");
-      docEl.textContent = lines.join("\n");
-      const proofKey = ["spend", "protocol", "struggle", "roll", "pool"].find((key) => on.has(key));
-      proofEl.textContent = proofKey ? PROOF[proofKey] : "Unpublished verbs never run.";
-    }
-    document.querySelectorAll(".chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        const pressed = chip.getAttribute("aria-pressed") === "true";
-        chip.setAttribute("aria-pressed", pressed ? "false" : "true");
-        renderKernels();
-      });
-    });
-    renderKernels();
-
-    const seatLine = document.getElementById("seat-line");
-    const seatCopy = {
-      "solo+ai": "A solo table. The AI runs the adventure on your machine, and the engine keeps the book.",
-      "group+ai": "A group in the room. Phones join as seats. The AI hosts. Each player sees only their own hand.",
-      "solo+human": "You run a scenario for yourself — a GM desk, a ruleset, and a world that will resume.",
-      "group+human": "You are the GM. Players take seats on their phones. Your desk keeps the secrets."
-    };
-    const seat = { company: "solo", guide: "ai" };
-    function renderSeat() {
-      seatLine.textContent = seatCopy[seat.company + "+" + seat.guide];
-    }
-    document.querySelectorAll(".seg button").forEach((button) => {
-      button.addEventListener("click", () => {
-        const group = button.dataset.set;
-        seat[group] = button.dataset.value;
-        document.querySelectorAll('.seg button[data-set="' + group + '"]').forEach((peer) => {
-          peer.setAttribute("aria-pressed", peer === button ? "true" : "false");
+      document.querySelectorAll(".nav-links a").forEach((link) => {
+        link.addEventListener("click", () => {
+          nav.classList.remove("is-open");
+          navToggle.setAttribute("aria-expanded", "false");
+          navToggle.querySelector(".sr-only").textContent = "Menu";
         });
-        renderSeat();
       });
-    });
-    renderSeat();
+    }
+
   </script>
 </body>
 </html>

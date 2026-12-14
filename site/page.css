@@ -1,0 +1,36 @@
+/* page.css: the plain information pages (privacy, FAQ). Same paper, ink and oxblood as the homepage. */
+:root { --paper: #F5E8D0; --ink: #181511; --red: #851F1B; --muted: #5C5348; --hair: rgba(24, 21, 17, .28); --nav-real: 72px; }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 88px; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1.2rem/1.55 "Alegreya", "Iowan Old Style", Palatino, serif;
+  overflow-x: clip;
+}
+a { color: inherit; }
+img { display: block; max-width: 100%; }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 72px; padding: 0 clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--ink); position: sticky; top: 0; z-index: 5; background: var(--paper); }
+.bar .brand { display: flex; align-items: center; min-height: 48px; }
+.bar .brand img { width: 34px; height: 34px; }
+.bar a.back { display: inline-flex; align-items: center; min-height: 48px; font: 1.08rem "IM Fell English SC", Palatino, serif; letter-spacing: .04em; text-decoration: none; }
+.bar a.back:hover { color: var(--red); }
+main { width: min(46rem, calc(100% - 2.5rem)); margin: 0 auto; padding: 2.5rem 0 3rem; }
+.kicker { margin: 0 0 .6rem; font: .85rem "IM Fell English SC", Palatino, serif; letter-spacing: .14em; color: var(--red); }
+h1, h2 { font-family: "IM Fell English", Palatino, serif; font-weight: 400; letter-spacing: 0; line-height: 1.12; }
+h1 { margin: 0 0 1rem; font-size: clamp(2.2rem, 5vw, 3.2rem); }
+h2 { margin: 2.2rem 0 .5rem; font-size: 1.75rem; }
+p, li { margin: 0 0 .9rem; }
+ul { padding-left: 1.2rem; }
+.note { padding: .8rem 1rem; border: 1px dashed var(--red); color: var(--ink); background: rgba(133, 31, 27, .05); }
+.lede { color: #3E3A34; font-size: 1.3rem; }
+details { border-top: 1px solid var(--hair); }
+details:last-of-type { border-bottom: 1px solid var(--hair); }
+summary { display: flex; align-items: center; min-height: 56px; padding: .4rem 0; font: 1.4rem/1.25 "IM Fell English", Palatino, serif; cursor: pointer; }
+details[open] summary { color: var(--red); }
+details p { margin-top: 0; }
+.foot { width: min(46rem, calc(100% - 2.5rem)); margin: 0 auto; padding: 1.2rem 0 2.5rem; border-top: 1px solid var(--ink); color: var(--muted); font-size: 1rem; }
+.foot a { display: inline-flex; align-items: center; min-height: 44px; margin-right: 1.2rem; }
+@media (max-width: 700px) { body { font-size: 1.12rem; } main { padding-top: 1.6rem; } }

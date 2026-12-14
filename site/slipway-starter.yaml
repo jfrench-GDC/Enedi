@@ -1,0 +1,210 @@
+id: slipway-starter
+title: The Slipway · Starter
+ruleset: dicebound
+designer: Justin French & James Buckle
+author: Justin French & James Buckle
+developer: Enedi
+setup: The journey across the waters was gruelling, as if the sea itself sought to
+  turn you back. Fog parts on the slipway. The docks lie empty, steeped in a silence
+  that presses the ears. Salt and rot cling to the air. Through it all, a bell tolls—faint,
+  mournful. The skiffman kills the lamp; one hand stays on the tiller, the other on
+  a blade. Jamerson's letter is why you came.
+starting_location: the-dock
+objectives:
+- name: Investigate the Slipway
+  description: Question the skiffman and study the seal before taking the causeway.
+locations:
+- id: the-dock
+  name: The Slipway
+  description: Weathered planks under a dock lamp, the hull knocking the pilings.
+    The air is brine and rotting fish. The lamp keeps the slipway lit — for now.
+  exits:
+  - the-causeway
+  environment: lit
+  features:
+  - id: barrel
+    name: Wax-sealed Barrel
+    text: A barrel set on the planks. The lid is sealed with wax. The dock lantern
+      sits on top — bare hands will not lift the lid while it burns there.
+    words:
+    - barrel
+    mark:
+      check:
+        ability: Vision
+        dc: 12
+        partial: 3
+        tag: perception
+      cost:
+        Vision: 1
+      prose:
+        miss: You lean over the wax. Whatever is scored there will not resolve. The
+          lid stays sealed.
+        seen: Pressed into the wax is a crimson sigil, a brand rather than a maker's
+          stamp. The lid stays sealed.
+  - id: boat
+    name: The Skiff
+    text: The skiff that brought you, still knocking the pilings.
+    words:
+    - boat
+    - skiff
+    - hull
+- id: the-causeway
+  name: The Causeway
+  exits:
+  - the-dock
+  environment: fog
+  description: Stone stairs up from the water, still in the red mist. A ruined kiosk,
+    coin binoculars, and a bin that has not been emptied.
+npcs:
+- id: the-captain
+  name: The Skiffman
+  location: the-dock
+  personality: anxious, superstitious, a man apart from his own craft
+  knowledge:
+  - The red fog is not natural
+  - A fisher's knife hangs at his belt; he keeps a hand on it, trusts nothing else
+    in this fog, and brings it up when questioned
+  - He ferried Inspector Jamerson to this slipway about three weeks ago
+  - He has not seen or heard of Jamerson since putting him ashore
+  - He does not know where Jamerson went, what he found, or why the town is wrong
+    — only that it feels wrong
+  - He will not invent news of the inspector, the bell, the abbey, or any town secret
+    he has not lived
+  - asked about the bell, the square, the abbey, a plague source, or what hides in
+    town, he hedges or refuses — he does not explain them
+  motivations: keep what he saw in the red water to himself; get off Minster-on-Sea
+  lines:
+    ask: He will not meet your eye. "The fog is not natural. I brought another man
+      like you in, weeks back — inspector — and never heard of him since. I brought
+      you in too, and I will not stay to see what this place is hiding. I suggest
+      you get back in the skiff." His hand never leaves the fisher's knife at his
+      belt. He holds it like the only thing he trusts in this fog.
+party:
+- ac: 10
+  dice:
+  - faces:
+    - Brawn: 1
+    - Brawn: 1
+    - Finesse: 1
+    - null
+    id: iron
+  - faces:
+    - Finesse: 1
+    - Vision: 1
+    - Vision: 1
+    - null
+    id: glass
+  - faces:
+    - Insight: 1
+    - Insight: 1
+    - null
+    - null
+    id: bone
+  - faces:
+    - Brawn: 1
+    - Brawn: 1
+    - null
+    - null
+    id: ash
+  hp: 15
+  id: pc
+  inventory:
+  - jamersons-letter
+  look: ''
+  max_hp: 15
+  max_sanity: 10
+  name: Charles Mayhew
+  sanity: 10
+  traits: []
+items:
+- name: Jamerson's Letter
+  kind: document
+  notes: Jamerson wrote a week after landing — two weeks before you arrived — asking
+    for help on a missing girl that already felt like the edge of a larger case.
+  found: The letter that brought you to Minster-on-Sea.
+  id: jamersons-letter
+  journal: Jamerson wrote a week after landing — two weeks before you arrived — asking
+    for help on a missing girl that already felt like the edge of a larger case.
+  template_id: jamersons-letter
+  text: 'Harbour Inn, Minster-on-Sea
+
+    One week after my arrival
+
+
+    Charles, my dearest friend —
+
+
+    I believe I may be over my head with this one, and I am quite sure I must be losing
+    my
+
+    mind among this mist and the strange goings-on. I need your quick wits and sense
+    of
+
+    direction.
+
+
+    A week past I was put on a case about a missing girl — the daughter of the innkeeper
+
+    here. That is why they sent me. But already I have a creeping sense that her vanishing
+
+    is only the door into something larger, and that this small town has gone terribly
+    wrong.
+
+
+    I feel hidden eyes upon me when I walk. I could do with a friendly face — and,
+    dare I
+
+    say, a co-investigator.
+
+
+    I am at the Harbour Inn, Room 3, upper floor. Please find me before this place
+    finishes
+
+    what it has started. We will get to the bottom of it together.
+
+
+    — Jamerson
+
+    '
+journal:
+- id: dock-arrival
+  text: 'The journey across the waters was gruelling, as if the sea itself sought
+    to turn me back. Fog parted, and there it was—Minster-on-Sea, perched upon the
+    edge of the world. The docks lay empty, steeped in a silence so complete it pressed
+    against my ears. Salt and rot settled on the skin like a shroud. Through it all,
+    the tolling of a bell—faint, mournful, as if each note lamented souls already
+    lost. Jamerson''s letter is warm in my coat. The town has been waiting longer
+    than he admits.
+
+    '
+  title: The Slipway
+  unlock:
+    'on': start
+- id: jamerson-letter
+  text: Jamerson writes of a missing girl, the innkeeper's daughter, and a feeling
+    that her vanishing is only the door into something larger. He says he is watched
+    when he walks. He is at the Harbour Inn, Room 3, and asks me to find him before
+    this place finishes what it has started.
+  title: The Inspector's Letter
+  unlock:
+    item: jamersons-letter
+    'on': read
+- id: skiffman-first
+  text: The skiffman will not meet my eye. He says the fog is not natural. Weeks ago
+    he brought another inspector here and has heard nothing since. His hand never
+    leaves the fisher's knife at his belt, the one thing he trusts in this fog. He
+    will not stay to see what the place is hiding, and he suggests I get back in the
+    skiff.
+  title: The Man Who Will Not Stay
+  unlock:
+    npc: the-captain
+    'on': talk
+    stage: 1
+- id: dock-barrel
+  text: A strange sigil, pressed into the crimson wax sealing the barrel. I have seen
+    that mark before, or dreamed I have. Somewhere in the margins of a case that never
+    made the papers.
+  title: The Red-Marked Barrel
+  unlock:
+    feature: barrel
+    'on': recall
