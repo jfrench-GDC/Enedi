@@ -23,6 +23,24 @@ pub(super) fn runtime_label(book: &Book) -> &'static str {
     }
 }
 
+/// What an authored ruleset's engine is, in the words of the family it runs on.
+fn authored_line(book: &Book) -> &'static str {
+    match book.family.as_str() {
+        "storyteller" => "Authored Storyteller. Tune difficulty and sheet lists below; Act rolls Attribute+Ability.",
+        "pool" => "Authored dice pool. Tune hit faces and sheet lists below; Act rolls Attribute+Skill.",
+        "brp" => "Runs the percentile engine: roll under, with hard and extreme successes. Tune the values below.",
+        "d20" | "fourth" | "fifth" => "Runs the d20 engine: roll, add the rating, beat the target. Tune difficulties and sheet lists below.",
+        "fate" => "Runs the Fate engine: four Fate dice plus the rating against opposition. Tune the values below.",
+        "osr" => "Runs the old-school engine: saves, chance rolls and reaction tables. Tune the values below.",
+        "gurps" => "Runs the 3d6 roll-under engine. Tune the values below.",
+        "fitd" | "ore" | "gumshoe" | "icrpg" | "tiny" | "amber" => {
+            "Runs this family's own dice engine at the table. Tune the values below."
+        }
+        "dicebound" => "Runs the Dicebound engine: a pool of dice is spent on a d20 check against the room. Tune the values below.",
+        _ => "Runs this family's own engine at the table. Tune the values below.",
+    }
+}
+
 pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col();
@@ -47,12 +65,8 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             "Built-in runtime. Tune the values below; open Table Designer for layout."
         } else if book.runtime_status == "invalid" {
             "Saved engine is invalid."
-        } else if book.runtime_status == "authored" {
-            if book.family == "storyteller" {
-                "Authored Storyteller. Tune difficulty and sheet lists below; Act rolls Attribute+Ability."
-            } else {
-                "Authored dice pool. Tune hit faces and sheet lists below; Act rolls Attribute+Skill."
-            }
+        } else if book.runtime_status == "authored" || book.runtime_status == "builtin" {
+            authored_line(book)
         } else if book.kernels.is_some() {
             "This engine can't be edited here."
         } else if !s.families.iter().any(|family| family.id == book.family) {
@@ -275,6 +289,9 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
         .child(shell::stack_title(k, "Sample"))
         .child(shell::prose(k, "Draft preview. Nothing is saved."));
     let Some(draft) = s.engine_draft() else {
+        if let Some(book) = s.open_book_doc().filter(|book| !book.mechanics.is_empty()) {
+            return shell::scrolling(values_sample(s, k, book));
+        }
         let note = s.open_book_doc().map(|book| {
             if book.built_in {
                 "Built-in. Open Screens for layout."
@@ -384,6 +401,55 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
         ));
     }
     shell::scrolling(panel)
+}
+
+/// What the engine values do at the table: the odds they give, and a sample roll. It is
+/// read from the values on every frame, so changing one changes these.
+fn values_sample(s: &Studio, k: &Kit, book: &Book) -> El {
+    let mut panel = col()
+        .key("engine-inspector")
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
+        .child(shell::stack_title(k, "At the table"))
+        .child(shell::prose(
+            k,
+            "Worked out from the values on the left. Change one and these follow.",
+        ));
+    let blocks = crate::odds::blocks(book);
+    if blocks.is_empty() {
+        panel = panel.child(shell::prose(
+            k,
+            "This engine has no single die to work odds from. Its rules are in the book.",
+        ));
+    }
+    for block in blocks {
+        panel = panel.child(shell::kicker(k, &block.title));
+        for line in block.lines {
+            panel = panel.child(shell::prose(k, &line));
+        }
+    }
+    let rolls = crate::odds::sample(book, 1).is_some();
+    if rolls {
+        panel = panel.child(
+            Button::new("Roll it")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| {
+                    let seed = web_time::SystemTime::now()
+                        .duration_since(web_time::UNIX_EPOCH)
+                        .map_or(7, |d| d.as_nanos() as u64);
+                    s.engine_sample = s.open_book_doc().and_then(|book| crate::odds::sample(book, seed));
+                })
+                .build(k)
+                .w_full()
+                .key("engine-roll-sample"),
+        );
+        if let Some(line) = &s.engine_sample {
+            panel = panel.child(shell::prose(k, line).key("engine-sample-result"));
+        }
+    }
+    panel
 }
 
 fn quorum_edit(s: &mut Studio) -> &mut DraftQuorum {

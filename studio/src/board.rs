@@ -1932,9 +1932,9 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
 
 fn shell_title(k: &Kit) -> rune::TextStyle {
     rune::TextStyle {
-        family: rune::Family::Named("Fraunces"),
+        family: rune::Family::Named("IM FELL English"),
         size: 15.0,
-        weight: 650.0,
+        weight: 400.0,
         ..k.ty.body_medium
     }
 }

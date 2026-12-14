@@ -983,34 +983,60 @@ fn cast(s: &Studio, k: &Kit, state: &Value) -> El {
             k,
             &id,
             &str_of(row_, "name"),
-            &str_of(row_, "concept"),
+            &preview_blurb(&str_of(row_, "concept"), &sheet),
             &glance(schema, &sheet),
             s.chargen.pick == id,
         ));
     }
+    let written_sheet = written_sheet(state);
     list = list.child(kicker(k, "THE SCENARIO'S CHARACTER").pt(6.0)).child(card(
         k,
         "written",
         &str_of(&written, "name"),
-        &str_of(&written, "concept"),
+        &preview_blurb(&str_of(&written, "concept"), &written_sheet),
         "As written, with the scenario's sheet",
         s.chargen.pick == "written",
     ));
     let (name, concept, sheet, _) = picked(s, state);
+    let blurb = preview_blurb(&concept, &sheet);
+    let mut heading = col().w_full().gap(2.0).child(display(k, &name, 22.0));
+    if !blurb.is_empty() {
+        heading = heading.child(lead(k, &blurb));
+    }
     let preview = col()
         .w_full()
         .gap(16.0)
         .padding(18.0)
         .pr(22.0)
-        .child(
-            col()
-                .w_full()
-                .gap(2.0)
-                .child(display(k, &name, 22.0))
-                .child(lead(k, &concept)),
-        )
+        .child(heading)
         .child(sheet_view(k, schema, &sheet, 3));
     two_pane(list, preview)
+}
+
+/// Short cast-card / preview line. Skip when it duplicates the sheet background.
+fn preview_blurb(concept: &str, sheet: &Value) -> String {
+    let concept = concept.trim();
+    if concept.is_empty() {
+        return String::new();
+    }
+    let background = str_of(sheet, "background");
+    if !background.is_empty() && same_prose(concept, &background) {
+        return String::new();
+    }
+    // Cards stay glanceable; essays belong in Background on the sheet.
+    if concept.chars().count() > 120 {
+        return String::new();
+    }
+    concept.to_string()
+}
+
+fn same_prose(a: &str, b: &str) -> bool {
+    let norm = |raw: &str| {
+        raw.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
+    };
+    let left = norm(a);
+    let right = norm(b);
+    !left.is_empty() && (left == right || left.contains(&right) || right.contains(&left))
 }
 
 fn two_pane(list: El, preview: El) -> El {
@@ -1174,15 +1200,21 @@ pub fn details_view(k: &Kit, schema: &Value, pc: &Value) -> Option<El> {
 }
 
 fn fields_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
+    let background = str_of(sheet, "background");
     let mut lines = Vec::new();
     for field in rows(section, "fields") {
         if !applies(field.get("when"), sheet) {
             continue;
         }
-        let raw = at(sheet, &str_of(field, "key")).cloned().unwrap_or(Value::Null);
+        let key = str_of(field, "key");
+        let raw = at(sheet, &key).cloned().unwrap_or(Value::Null);
         let mut value = shown(&raw);
         if let Some(option) = rows(field, "options").iter().find(|o| str_of(o, "id") == value) {
             value = str_of(option, "label");
+        }
+        // Don't print Concept when it is the same essay as Background.
+        if key == "concept" && !background.is_empty() && same_prose(&value, &background) {
+            continue;
         }
         if !value.is_empty() {
             lines.push((str_of(field, "label"), value));
@@ -1426,7 +1458,7 @@ fn table_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
 fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
     let dice = at(sheet, &str_of(section, "key")).and_then(Value::as_array).filter(|d| !d.is_empty())?;
     let mut out = col().w_full().gap(4.0);
-    for die in dice {
+    for (index, die) in dice.iter().enumerate() {
         let faces: Vec<String> = rows(die, "faces")
             .iter()
             .map(|face| match face {
@@ -1441,7 +1473,7 @@ fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
                 _ => "blank".into(),
             })
             .collect();
-        out = out.child(pair(k, &str_of(die, "id").to_uppercase(), &faces.join(" · ")));
+        out = out.child(pair(k, &format!("Die {}", index + 1), &faces.join(" · ")));
     }
     Some(out)
 }
@@ -2215,7 +2247,7 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
 
 fn display(k: &Kit, value: &str, size: f32) -> El {
     text(value.to_owned())
-        .font(TextStyle { family: Family::Named("Fraunces"), size, weight: 750.0, ..k.ty.body_medium })
+        .font(TextStyle { family: Family::Named("IM FELL English"), size, weight: 400.0, ..k.ty.body_medium })
         .color(shell::cream())
         .wrap()
         .w_full()
@@ -2428,5 +2460,15 @@ mod tests {
         assert!(open(&json!({"character_choice": {"premades": []}})));
         assert!(!open(&json!({"character_choice": null})));
         assert!(!open(&json!({})));
+    }
+
+    #[test]
+    fn the_cast_preview_does_not_reprint_the_background_essay() {
+        let background = "I stand as a man haunted, yet driven—a seeker of truths that most would flee from. I wear the weight of London's shadows upon me, an ever-growing burden of memories better left buried.\n\nIt began under the city.";
+        let sheet = json!({"name": "Charles Mayhew", "background": background});
+        assert!(preview_blurb(background, &sheet).is_empty());
+        assert!(preview_blurb(&background.replace('\n', " "), &sheet).is_empty());
+        assert_eq!(preview_blurb("Antiquarian", &sheet), "Antiquarian");
+        assert!(preview_blurb(&"word ".repeat(40), &sheet).is_empty());
     }
 }

@@ -34,14 +34,14 @@ pub fn face_from(system: &Value, kind: &str) -> CardFace {
         .unwrap_or_else(|| default_card_face(kind))
 }
 
-/// Darker brass that reads on bone paper.
+/// Red that reads on a bone card.
 fn gilt() -> rune::Color {
     shell::color("#8A6A2E")
 }
 
 fn ui(k: &Kit, size: f32, weight: f32) -> TextStyle {
     TextStyle {
-        family: Family::Named("Outfit"),
+        family: Family::Named("Alegreya"),
         size,
         weight,
         line_height: size * 1.28,
@@ -214,9 +214,9 @@ impl Fill<'_> {
             plate = plate.child(
                 text(mark)
                     .font(TextStyle {
-                        family: Family::Named("Fraunces"),
+                        family: Family::Named("IM FELL English"),
                         size: (self.h * 0.38).clamp(12.0, 64.0),
-                        weight: 560.0,
+                        weight: 400.0,
                         ..self.k.ty.body
                     })
                     .color(shell::brass().alpha(0.55)),
@@ -498,7 +498,7 @@ impl Fill<'_> {
                 .fold(self.string(bind), |value, alt| value.max_or(self.string(alt)))
         };
         text(value)
-            .font(TextStyle { family: Family::Named("Fraunces"), weight: 420.0, ..ui(self.k, size, 420.0) })
+            .font(TextStyle { family: Family::Named("IM FELL English"), weight: 400.0, ..ui(self.k, size, 420.0) })
             .color(shell::ink())
             .align(Align::Start)
             .max_lines(self.fit_lines(size))

@@ -422,7 +422,7 @@ mod tests {
         );
         assert!(
             filed.iter().any(|file| {
-                file.name == "dark-woods.png"
+                file.name == "dicebound.png"
                     && file.art
                     && file.file == LIBRARY
                     && file.scenario == "Rule Sets"
@@ -437,7 +437,7 @@ mod tests {
             .expect("library.art image");
         assert!(art.is_file());
         assert!(art.to_string_lossy().contains("library.art"));
-        let ruleset = crate::audio::picture_path(LIBRARY, "dark-woods.png")
+        let ruleset = crate::audio::picture_path(LIBRARY, "dicebound.png")
             .expect("library.art/rulesets image");
         assert!(ruleset.is_file());
         assert!(ruleset.to_string_lossy().contains("rulesets"));

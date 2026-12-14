@@ -29,7 +29,7 @@ fn submission(id: &str, title: &str, status: &str, risk: &str, owner: &str) -> S
         title: title.into(),
         summary: "A lamplighter owes a debt to the river spirits, and the town must decide whether to pay it.".into(),
         credits: Credits { designer: owner.into(), author: owner.into(), ..Credits::default() },
-        declarations: json!({ "owns_rights": true, "ai_use": "assisted", "ai_details": "Cover painted over an AI sketch.", "sources": "Font: Fraunces (OFL)." }),
+        declarations: json!({ "owns_rights": true, "ai_use": "assisted", "ai_details": "Cover painted over an AI sketch.", "sources": "Font: IM FELL English (OFL)." }),
         version: 1,
         status: status.into(),
         risk: risk.into(),

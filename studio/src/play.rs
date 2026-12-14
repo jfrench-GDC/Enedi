@@ -188,6 +188,37 @@ fn start_button(s: &Studio, k: &Kit) -> El {
 }
 
 fn table_options(s: &Studio, k: &Kit) -> El {
+    if crate::net::IN_BROWSER {
+        let on_gm = s.desk.as_ref().is_some_and(|desk| desk.is_gm_page());
+        let mut options = col()
+            .w_full()
+            .gap(10.0)
+            .key("table-options")
+            .child(shell::kicker(k, "This table"))
+            .child(shell::prose(
+                k,
+                if on_gm {
+                    "You're on the GM desk. Play switches this table's scenario. Company, guide \
+                     and model were set when the host started it."
+                } else {
+                    "You're at the table that served this page. Its company, guide and model were \
+                     set when the host started it. Play switches the scenario when this browser \
+                     is the host; a shared party invite needs the GM desk."
+                },
+            ));
+        if !on_gm {
+            options = options.child(
+                Button::new("Open GM desk")
+                    .variant(ButtonVariant::Outline)
+                    .help("Party tables switch scenarios from /gm")
+                    .on_press(|s: &mut Studio| s.open_gm_desk())
+                    .build(k)
+                    .w_full()
+                    .key("play-open-gm"),
+            );
+        }
+        return options;
+    }
     let company = match s.table.company {
         Some(Company::Group) => Some(1),
         Some(Company::Solo) => Some(0),

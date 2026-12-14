@@ -2,10 +2,15 @@
 //!
 //! A file with no places or no starting place stays off the shelf, the same way the library page skips it.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(not(target_arch = "wasm32"))]
+use std::process::Stdio;
 
 use serde::Deserialize;
 use serde_yaml::Value;
@@ -24,10 +29,24 @@ struct RulesFile {
     kernel_catalog: KernelCatalog,
 }
 
-/// A browser has no scenario folder; the table it joined is the only scenario.
+/// The browser reads the host's scenario folder through the table that served the page.
 #[cfg(target_arch = "wasm32")]
 pub fn scenarios() -> Vec<Scenario> {
-    Vec::new()
+    #[derive(Deserialize)]
+    struct File {
+        file: String,
+        text: String,
+    }
+    #[derive(Deserialize)]
+    struct Shelf {
+        files: Vec<File>,
+    }
+    let Ok(shelf) = crate::net::table_json::<Shelf>("GET", "/api/studio/scenarios", None) else {
+        return Vec::new();
+    };
+    shelved(
+        shelf.files.iter().filter_map(|file| parse_scenario(std::path::Path::new(&file.file), &file.text)).collect(),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,7 +66,10 @@ pub fn scenarios() -> Vec<Scenario> {
         })
         .collect();
     files.sort();
-    let mut scenarios: Vec<Scenario> = files.iter().filter_map(|path| read_scenario(path)).collect();
+    shelved(files.iter().filter_map(|path| read_scenario(path)).collect())
+}
+
+fn shelved(mut scenarios: Vec<Scenario>) -> Vec<Scenario> {
     scenarios.sort_by(|a, b| {
         a.title
             .to_lowercase()
@@ -89,65 +111,9 @@ pub fn preview_kernel(spec: &KernelSpec, action: &str, face: i64) -> Result<Kern
 }
 
 pub fn preview_quorum(spec: &QuorumKernel, action: &str, role: &str) -> Result<QuorumPreview, String> {
-    let payload = serde_json::json!({
+    studio_catalog(Some(("--preview-quorum", &serde_json::json!({
         "kernels": spec, "action": action, "role": role,
-    });
-    let mut command = crate::hold::python_command();
-    // The catalog's pool preview has no campaign. Give the real Quorum engine
-    // an isolated sample Pulse with the draft pinned directly onto it.
-    command.args(["-c", r#"
-import json
-import sys
-
-from dmcore.dice import Roller
-from dmcore.engine import Engine, EngineError
-from dmcore.engines.quorum import DEFAULT_ATTENTION, DEFAULT_TICKS, MOVES, ROLES
-from dmcore.state import Campaign, Entity, pin_declarative_runtime
-
-try:
-    draft = json.load(sys.stdin)
-    move, role = draft["action"], draft["role"]
-    if move not in MOVES or role not in ROLES:
-        raise ValueError("Choose a Quorum move and role to preview.")
-    campaign = Campaign("studio-preview", "studio-preview", "studio-quorum-preview",
-                        runtime=pin_declarative_runtime(draft["kernels"], "studio-preview"))
-    seat = Entity("sample", "pc", "Sample seat", {"role": role, "attention": DEFAULT_ATTENTION})
-    partner = Entity("partner", "pc", "Partner seat", {"role": "composer"})
-    fact = {"id": "signal", "text": "The relay is online."}
-    warrant = {"id": "relay", "text": "The relay answered.", "author": "partner",
-               "cites": ["signal"]}
-    state = {"frame": [warrant], "ledger": [fact], "ticks": DEFAULT_TICKS, "opacity": 1,
-             "cache": [{"id": "relay-log", "text": "The relay logged an arrival."}],
-             "acted_this_pulse": ["partner"]}
-    if move in ("cite", "revise"):
-        state["challenges"] = [{"warrant": "relay", "by": "partner", "due_pulse": 1}]
-    meta = Entity("__quorum__", "meta", "Quorum", state)
-    campaign.entities = {entity.id: entity for entity in (seat, partner, meta)}
-    engine = Engine(campaign, roller=Roller(seed=0), persist=False)
-
-    def snapshot():
-        view = engine.quorum_snapshot()
-        return {"attention": seat.data["attention"], "ticks": view["ticks"], "drift": view["drift"],
-                "seals": len(view["seals"]), "open_challenges": len(view["challenges"]),
-                "status": campaign.status}
-
-    before = snapshot()
-    blocked = None
-    fields = {
-        "propose": {"id": "arrival", "text": "An arrival was logged.", "cites": ["signal"]},
-        "challenge": {"warrant": "relay"},
-        "cite": {"warrant": "relay", "cites": ["signal"]},
-        "revise": {"warrant": "relay", "text": "The relay is online."},
-    }
-    try:
-        engine.quorum_move(seat.id, move, **fields.get(move, {}))
-    except EngineError as exc:
-        blocked = str(exc)
-    json.dump({"before": before, "after": snapshot(), "blocked": blocked}, sys.stdout)
-except ValueError as exc:
-    raise SystemExit(str(exc)) from None
-"#]);
-    run_author(&mut command, Some(payload.to_string().as_bytes()))
+    }))))
 }
 
 pub fn save_kernel(working: &Book, spec: &EngineSpec) -> Result<Book, String> {
@@ -183,6 +149,24 @@ fn studio_catalog<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     studio_catalog_with(studio_command(), payload)
 }
 
+/// In the browser the host runs `build_catalog.py` for the page; `command` is always [`studio_command`].
+#[cfg(target_arch = "wasm32")]
+fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
+    _command: Command,
+    payload: Option<(&str, &P)>,
+) -> Result<T, String> {
+    match payload {
+        None => crate::net::table_json("GET", "/api/studio/rules", None),
+        Some((action, body)) => {
+            let body = serde_json::to_value(body).map_err(|err| err.to_string())?;
+            crate::net::table_json("POST", "/api/studio/catalog", Some(&serde_json::json!({
+                "action": action, "payload": body,
+            })))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     mut command: Command,
     payload: Option<(&str, &P)>,
@@ -201,6 +185,20 @@ pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario,
         "title": title,
         "ruleset": ruleset,
     });
+    #[cfg(target_arch = "wasm32")]
+    let result: serde_json::Value = crate::net::table_json("POST", "/api/studio/create-scenario", Some(&payload))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let result = create_scenario_file(&payload)?;
+    let file = result
+        .get("file")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "create_scenario returned no file".to_string())?;
+    let path = crate::hold::scenarios_dir().join(file);
+    read_scenario(&path).ok_or_else(|| format!("Could not reload {file}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn create_scenario_file(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
     let mut command = crate::hold::python_command();
     command.args([
         "-c",
@@ -219,13 +217,7 @@ print(json.dumps({"ok": True, "path": str(path), "file": path.name, "id": path.s
 "#,
     ]);
     command.arg(crate::hold::scenarios_dir());
-    let result: serde_json::Value = run_author(&mut command, Some(payload.to_string().as_bytes()))?;
-    let file = result
-        .get("file")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "create_scenario returned no file".to_string())?;
-    let path = crate::hold::scenarios_dir().join(file);
-    read_scenario(&path).ok_or_else(|| format!("Could not reload {file}"))
+    run_author(&mut command, Some(payload.to_string().as_bytes()))
 }
 
 pub fn pack_scan(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -240,6 +232,14 @@ pub fn pack_save_queue(payload: &serde_json::Value) -> Result<serde_json::Value,
     pack_import_cmd("--save-queue", payload)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::net::table_json("POST", "/api/studio/pack", Some(&serde_json::json!({
+        "action": flag, "payload": payload,
+    })))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
     let mut command = crate::hold::python_command();
     command.args(["-m", "dmcore.pack_import", flag]);
@@ -263,11 +263,23 @@ pub(crate) fn apply_board_in(
         "file": scene.file, "source": scene.source_yaml, "before": base,
         "after": scene, "dry": dry,
     });
+    author(&body, root)
+}
+
+/// The host's scenario folder is the table's own in the browser, so `root` is the server's.
+#[cfg(target_arch = "wasm32")]
+fn author(body: &serde_json::Value, _root: &std::path::Path) -> Result<serde_json::Value, String> {
+    crate::net::table_json("POST", "/api/studio/author", Some(body))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn author(body: &serde_json::Value, root: &std::path::Path) -> Result<serde_json::Value, String> {
     let mut command = crate::hold::python_command();
     command.args(["-m", "dmcore.studio_author", "--root"]).arg(root);
     run_author(&mut command, Some(body.to_string().as_bytes()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_author<T: serde::de::DeserializeOwned>(
     command: &mut Command,
     payload: Option<&[u8]>,
@@ -298,6 +310,20 @@ fn run_author<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&output.stdout).map_err(|err| err.to_string())
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
+    #[derive(Deserialize)]
+    struct File {
+        text: String,
+    }
+    let name = path.file_name()?.to_str()?;
+    let file: File = crate::net::table_json(
+        "GET", &format!("/api/studio/scenario?file={}", crate::platform::encode(name)), None,
+    ).ok()?;
+    parse_scenario(path, &file.text)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
     let text = fs::read_to_string(path).ok()?;
     parse_scenario(path, &text)
@@ -490,10 +516,51 @@ fn features_of(value: Option<&Value>) -> Vec<Feature> {
                 open_sound: sound_at(sounds, "open"),
                 requires_item: field(map, "requires_item"),
                 blocked_by: field(map, "blocked_by"),
+                text_unblocked: field(map, "text_unblocked"),
                 wake_encounter: field(map, "wake_encounter"),
             })
         })
         .collect()
+}
+
+/// `knife: {ask: {ability, cost}, force: {ability, dc, cost, needs_refusal}}`.
+/// A cost is a number of points of the route's own ability, or `{Ability: n}`.
+fn knife_routes_of(value: Option<&Value>) -> crate::model::KnifeRoutes {
+    let route = |name: &str| {
+        value
+            .and_then(Value::as_mapping)
+            .and_then(|map| map.get(Value::String(name.into())))
+            .and_then(Value::as_mapping)
+    };
+    let cost = |map: Option<&serde_yaml::Mapping>| -> String {
+        match map.and_then(|row| row.get(Value::String("cost".into()))) {
+            Some(Value::Mapping(points)) => points
+                .values()
+                .next()
+                .map(scalar)
+                .unwrap_or_default(),
+            Some(other) => scalar(other),
+            None => String::new(),
+        }
+    };
+    let text = |map: Option<&serde_yaml::Mapping>, key: &str| -> String {
+        map.and_then(|row| row.get(Value::String(key.into())))
+            .map(scalar)
+            .unwrap_or_default()
+    };
+    let (ask, force) = (route("ask"), route("force"));
+    crate::model::KnifeRoutes {
+        revealed_by: value
+            .and_then(Value::as_mapping)
+            .map(|map| text(Some(map), "revealed_by"))
+            .unwrap_or_default(),
+        ask_ability: text(ask, "ability"),
+        ask_cost: cost(ask),
+        force_ability: text(force, "ability"),
+        force_dc: text(force, "dc"),
+        force_cost: cost(force),
+        force_needs_refusal: text(force, "needs_refusal") == "true",
+    }
 }
 
 fn people_of(value: Option<&Value>) -> Vec<Person> {
@@ -546,6 +613,7 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
                     .and_then(|row| row.get(Value::String("knife_dc".into())))
                     .map(scalar)
                     .unwrap_or_default(),
+                knife: knife_routes_of(map.get(Value::String("knife".into()))),
                 lines,
                 sounds: {
                     let sounds = map.get(Value::String("sounds".into())).and_then(Value::as_mapping);
@@ -583,6 +651,16 @@ fn items_of(value: Option<&Value>) -> Vec<Item> {
                     }
                 },
                 tucked: flag(map, "tucked"),
+                light: map
+                    .get(Value::String("light".into()))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0),
+                lit: map
+                    .get(Value::String("lit".into()))
+                    .and_then(Value::as_bool)
+                    .filter(|lit| !lit),
+                kindles: flag(map, "kindles"),
                 note: field(map, "found"),
                 text: field(map, "text"),
                 journal: field(map, "journal"),
@@ -1251,4 +1329,17 @@ fn shelf_lists_playable_scenario_files() {
     assert!(titles.iter().any(|t| t.contains("Ember")), "{titles:?}");
     // Non-archived playable files should remain visible in the library shelf.
     assert!(scenes.len() >= 3, "{titles:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn slipway_barrel_carries_its_unblocked_text() {
+    let scene = scenarios()
+        .into_iter()
+        .find(|s| s.id == "minster-requiem")
+        .expect("Bell's Red Requiem ships in the catalog");
+    let dock = scene.places.iter().find(|p| p.id == "the-dock").expect("the Slipway");
+    let barrel = dock.features.iter().find(|f| f.id == "barrel").expect("the barrel");
+    assert_eq!(barrel.blocked_by, "lantern");
+    assert!(barrel.text_unblocked.contains("where the lantern stood"), "{}", barrel.text_unblocked);
 }

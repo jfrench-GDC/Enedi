@@ -202,6 +202,52 @@ impl Section {
     }
 }
 
+/// The design tools in the sidebar's Design section. Each works on one ruleset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesignTool {
+    Table,
+    Kit,
+    Engine,
+    World,
+}
+
+impl DesignTool {
+    pub const ALL: [DesignTool; 4] = [
+        DesignTool::Table,
+        DesignTool::Kit,
+        DesignTool::Engine,
+        DesignTool::World,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DesignTool::Table => "Table Designer",
+            DesignTool::Kit => "Kit",
+            DesignTool::Engine => "Engine",
+            DesignTool::World => "World",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            DesignTool::Table => "nav-design-table",
+            DesignTool::Kit => "nav-design-kit",
+            DesignTool::Engine => "nav-design-engine",
+            DesignTool::World => "nav-design-world",
+        }
+    }
+
+    /// What the ruleset picker says while no ruleset is open in this tool.
+    pub fn pick_line(self) -> &'static str {
+        match self {
+            DesignTool::Table => "Pick a ruleset to lay out its player and GM screens, dice and waiting room.",
+            DesignTool::Kit => "Pick a ruleset to build its kit: items, people, enemies, puzzles and cards.",
+            DesignTool::Engine => "Pick a ruleset to set how it rolls, spends and resolves.",
+            DesignTool::World => "Pick a ruleset to write its climates, clocks and triggers.",
+        }
+    }
+}
+
 /// What the inspector is bound to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -267,6 +313,9 @@ pub struct Feature {
     /// Item that must be taken / cleared before the feature can open.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub blocked_by: String,
+    /// What a look shows once the `blocked_by` item has been taken.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text_unblocked: String,
     /// Encounter id to wake on a successful open.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wake_encounter: String,
@@ -379,10 +428,30 @@ pub const NPC_LINES: &[&str] = &[
     "plea_success",
     "plea_fail",
     "knife_resolve",
-    "knife_finesse",
+    "knife_force",
+    "knife_force_fail",
     "knife_hold",
     "knife_fail",
 ];
+
+/// How a person's item can be won: he mentions it when questioned
+/// (`revealed_by`), then an ask (a pool ability), then a force.
+/// Authored as `knife: {revealed_by, ask: {ability, cost}, force: {ability, dc, cost,
+/// needs_refusal}}`. All blank means the scenario keeps the engine's old pair
+/// (free Insight ask, Finesse take) and no `knife` block is written.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct KnifeRoutes {
+    /// The talk topic whose reply makes him mention the item (`ask` = the
+    /// question). Blank offers the routes from the start.
+    pub revealed_by: String,
+    pub ask_ability: String,
+    pub ask_cost: String,
+    pub force_ability: String,
+    pub force_dc: String,
+    pub force_cost: String,
+    /// The force route stays shut until the ask has been refused.
+    pub force_needs_refusal: bool,
+}
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Person {
@@ -400,6 +469,9 @@ pub struct Person {
     pub reacts_to: String,
     pub plea_dc: String,
     pub knife_dc: String,
+    /// The ask-then-force routes for the item this person carries.
+    #[serde(default)]
+    pub knife: KnifeRoutes,
     /// Spoken lines, including the standard keys and any the file adds.
     pub lines: Vec<(String, String)>,
     /// A sound for each line key. Empty file means silence.
@@ -420,6 +492,15 @@ pub struct Item {
     pub feature: String,
     pub kind: String,
     pub tucked: bool,
+    /// Light it gives while burning (0 when it is no light source).
+    #[serde(default, skip_serializing_if = "is_zero_light")]
+    pub light: i64,
+    /// `Some(false)` when the scenario has it start put out; lit otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lit: Option<bool>,
+    /// Matches, tinder: carrying it lets the player light a put-out flame.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kindles: bool,
     /// Where the party finds it, when the scenario says.
     pub note: String,
     pub text: String,
@@ -553,6 +634,8 @@ impl Default for KitKindSpec {
                 "effect".into(),
                 "abilities".into(),
                 "light".into(),
+                "lit".into(),
+                "kindles".into(),
                 "notes".into(),
                 "text".into(),
                 "art".into(),
@@ -820,7 +903,7 @@ fn slot(id: &str, label: &str, bind: &str, x: f32, y: f32, w: f32, h: f32) -> Ca
     }
 }
 
-fn parse_tag_map(raw: &str) -> serde_json::Map<String, serde_json::Value> {
+pub(crate) fn parse_tag_map(raw: &str) -> serde_json::Map<String, serde_json::Value> {
     let mut out = serde_json::Map::new();
     if raw.trim().is_empty() {
         return out;
@@ -911,7 +994,7 @@ fn patch_effect_list_field(
 }
 
 const KIT_EFFECT_SCALAR_KEYS: &[&str] = &[
-    "damage", "status", "status_rounds", "sanity", "heal", "journal",
+    "damage", "status", "status_rounds", "sanity", "heal", "journal", "condition",
 ];
 const KIT_EFFECT_EXTRA_KEYS: &[&str] = &["grant", "learn"];
 
@@ -1331,7 +1414,7 @@ pub struct Book {
     pub name: String,
     pub family: String,
     pub says: String,
-    /// Cover as `owner.yaml|file.jpg`. Empty keeps the built-in OGA plate when one exists.
+    /// Cover as `owner.yaml|file.jpg`. Empty keeps the built-in plate when one exists.
     #[serde(default)]
     pub art: String,
     /// Shop attribution roles (designer / author / publisher / developer).
@@ -2493,16 +2576,23 @@ pub struct Studio {
     pub world: bool,
     /// The open book is showing the Kit (reusable content templates).
     pub kit: bool,
+    /// A Design tool was chosen in the sidebar before any ruleset was open: the shelf
+    /// asks which ruleset to open it on.
+    pub design_pick: Option<DesignTool>,
     /// Active Kit subsection: items, npcs, enemies, puzzles, tokens.
     pub kit_kind: String,
     /// Substring filter for kit libraries and templates.
     pub kit_filter: TextEdit,
+    /// Number fields in the ruleset builder, by key (see `pickers::number`).
+    pub rules_numbers: HashMap<String, NumberFieldState>,
     /// Selected slot on the kit card face designer.
     pub card_slot: Option<String>,
     pub kernel_catalog: KernelCatalog,
     engine_drafts: HashMap<String, EngineDraft>,
     pub rules_rail_drafts: HashMap<String, TextEdit>,
     pub rules_value_drafts: HashMap<(bool, String), TextEdit>,
+    /// The last sample roll shown beside the Engine values.
+    pub engine_sample: Option<String>,
     pub rule_size_edit: NumberFieldState,
     /// Your Stuff → Rules, rather than the shop's rule sets.
     pub rules_mine: bool,
@@ -2845,13 +2935,16 @@ impl Studio {
             engine: false,
             world: false,
             kit: false,
+            design_pick: None,
             kit_kind: "items".into(),
             kit_filter: TextEdit::new(""),
+            rules_numbers: HashMap::new(),
             card_slot: None,
             kernel_catalog,
             engine_drafts: HashMap::new(),
             rules_rail_drafts: HashMap::new(),
             rules_value_drafts: HashMap::new(),
+            engine_sample: None,
             rule_size_edit: NumberFieldState::default(),
             rules_mine: false,
             asset: AssetKind::Shelf,
@@ -3302,8 +3395,97 @@ impl Studio {
         self.book = None;
         self.screens = false;
         self.engine = false;
+        self.world = false;
+        self.kit = false;
+        self.design_pick = None;
         self.selection = Selection::None;
         self.load_fields();
+    }
+
+    /// The Design tool on screen: the one open on a ruleset, or the one waiting for you
+    /// to pick a ruleset.
+    pub fn design_tool(&self) -> Option<DesignTool> {
+        if self.surface != Surface::Rules || !self.rules_mine {
+            return None;
+        }
+        if self.book.is_none() {
+            return self.design_pick;
+        }
+        if self.screens {
+            Some(DesignTool::Table)
+        } else if self.kit {
+            Some(DesignTool::Kit)
+        } else if self.engine {
+            Some(DesignTool::Engine)
+        } else if self.world {
+            Some(DesignTool::World)
+        } else {
+            None
+        }
+    }
+
+    /// Sidebar → Design. Keeps the ruleset that is open; otherwise the shelf asks which.
+    pub fn show_design(&mut self, tool: DesignTool) {
+        if self.book.is_none() {
+            if !self.keep_rules_draft() {
+                return;
+            }
+            self.stuff_open = true;
+            self.enter_surface(Surface::Rules);
+            self.rules_mine = true;
+            self.archived_view = false;
+            self.screens = false;
+            self.engine = false;
+            self.world = false;
+            self.kit = false;
+            self.design_pick = Some(tool);
+            self.selection = Selection::None;
+            self.load_fields();
+            return;
+        }
+        self.design_pick = None;
+        self.rules_mine = true;
+        self.open_design_tool(tool);
+    }
+
+    fn open_design_tool(&mut self, tool: DesignTool) {
+        match tool {
+            DesignTool::Table => self.show_screens(),
+            DesignTool::Kit => self.show_kit(),
+            DesignTool::Engine => self.show_engine(),
+            DesignTool::World => self.show_world(),
+        }
+    }
+
+    /// Back to the ruleset picker for the tool that is open.
+    pub fn change_design_ruleset(&mut self) {
+        let Some(tool) = self.design_tool() else { return };
+        if !self.keep_rules_draft() {
+            return;
+        }
+        self.book = None;
+        self.screens = false;
+        self.engine = false;
+        self.world = false;
+        self.kit = false;
+        self.design_pick = Some(tool);
+        self.selection = Selection::None;
+        self.load_fields();
+    }
+
+    /// Sidebar → Rules. From inside a Design tool this returns to the same ruleset's book;
+    /// otherwise it opens the shelf.
+    pub fn show_rules_book_or_shelf(&mut self) {
+        if self.surface == Surface::Rules && self.book.is_some() && self.design_tool().is_some() {
+            let chapter = self
+                .open_book_doc()
+                .and_then(|book| book.chapters.iter().find(|c| c.id == self.chapter).or(book.chapters.first()))
+                .map(|c| c.id.clone())
+                .unwrap_or_default();
+            self.open_chapter(&chapter);
+            return;
+        }
+        self.show_my_rules();
     }
 
     pub fn show_rule_editor(&mut self) {
@@ -3433,28 +3615,63 @@ impl Studio {
             } else {
                 DeskFace::Player
             };
-            let mut launch = self.account.launch();
-            launch.manual = guide == Guide::Human;
-            launch.lan = self.table.company == Some(Company::Group);
-            let reuse = self.desk.as_ref().is_some_and(|desk| desk.uses(&launch));
-            if reuse && !fresh && self.desk.as_ref().is_some_and(|desk| desk.scenario_id == id) {
-                self.desk_face = face;
-                self.reveal_desk();
-                return;
+            // The page's own table is the only one a browser can sit at; the host
+            // starts tables, and this one switches scenario in place. Shared-token
+            // party tables refuse /api/launch without the GM cookie, so Play hands
+            // the pick to /gm and finishes after the desk page loads.
+            #[cfg(target_arch = "wasm32")]
+            {
+                let desk = self.desk.get_or_insert_with(crate::table::page);
+                if fresh || desk.scenario_id != id {
+                    match desk.switch(&file, &id, fresh) {
+                        Ok(()) => {}
+                        Err(err) if crate::net::needs_gm_desk(&err) => {
+                            if let Err(store_err) =
+                                crate::net::stash_pending_switch(&file, &id, fresh)
+                            {
+                                self.status = store_err;
+                                return;
+                            }
+                            self.status =
+                                "Opening the GM desk to change this party table…".into();
+                            if let Err(nav_err) = crate::net::go_to("/gm") {
+                                self.status = nav_err;
+                            }
+                            return;
+                        }
+                        Err(err) => {
+                            self.status = err;
+                            return;
+                        }
+                    }
+                }
+                self.seat_desk(face, &title);
             }
-            if reuse {
-                if let Err(err) = self.desk.as_mut().unwrap().switch(&file, &id, fresh) {
-                    self.status = err;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut launch = self.account.launch();
+                launch.manual = guide == Guide::Human;
+                launch.lan = self.table.company == Some(Company::Group);
+                let reuse = self.desk.as_ref().is_some_and(|desk| desk.uses(&launch));
+                if reuse && !fresh && self.desk.as_ref().is_some_and(|desk| desk.scenario_id == id) {
+                    self.desk_face = face;
+                    self.reveal_desk();
                     return;
                 }
-            } else {
-                self.desk = None;
-                crate::table::start_in_background(&file, &id, &launch, fresh);
-                self.starting_table = Some((face, title.clone()));
-                self.status = format!("Starting {title}…");
-                return;
+                if reuse {
+                    if let Err(err) = self.desk.as_mut().unwrap().switch(&file, &id, fresh) {
+                        self.status = err;
+                        return;
+                    }
+                } else {
+                    self.desk = None;
+                    crate::table::start_in_background(&file, &id, &launch, fresh);
+                    self.starting_table = Some((face, title.clone()));
+                    self.status = format!("Starting {title}…");
+                    return;
+                }
+                self.seat_desk(face, &title);
             }
-            self.seat_desk(face, &title);
         }
     }
 
@@ -3535,6 +3752,24 @@ impl Studio {
     }
 
     pub fn join_desk(&mut self) {
+        // Another table is another page in the browser.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let invite = self.desk_invite.text.trim().to_string();
+            if !invite.starts_with("http://") && !invite.starts_with("https://") {
+                self.status = "Paste the invite link the host shared.".into();
+                return;
+            }
+            if let Err(error) = crate::net::go_to(&invite) {
+                self.status = error;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.join_local_desk();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn join_local_desk(&mut self) {
         if self.desk.is_some() {
             self.status = "Disconnect from the current table before joining another.".into();
             return;
@@ -3579,6 +3814,20 @@ impl Studio {
     }
 
     pub fn open_gm_desk(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.desk.as_ref().is_some_and(|desk| desk.is_guest()) {
+                self.status = "Only the host can open the GM desk.".into();
+                return;
+            }
+            // The GM cookie is set by the /gm page, not by flipping the desk face.
+            if !self.desk.as_ref().is_some_and(|desk| desk.is_gm_page()) {
+                if let Err(err) = crate::net::go_to("/gm") {
+                    self.status = err;
+                }
+                return;
+            }
+        }
         if self.desk.is_none() {
             self.play_table();
         }
@@ -5817,6 +6066,7 @@ impl Studio {
         self.enter_surface(Surface::Rules);
         self.rules_mine = false;
         self.book = None;
+        self.design_pick = None;
         self.shop_pick = None;
         self.screens = false;
         self.engine = false;
@@ -5907,7 +6157,7 @@ impl Studio {
     /// Open a bound entry's real editor: Engine values, or a Table settings tab.
     pub fn open_bound_editor(&mut self, destination: &str) {
         match destination {
-            "Dice" | "Mechanics" | "Cover" | "Tabs" | "Waiting" => {
+            "Dice" | "Mechanics" | "Cover" | "Tabs" | "Waiting" | "Characters" => {
                 self.show_screens();
                 self.drafts
                     .entry("@screens.settings_tab".into())
@@ -5944,75 +6194,8 @@ impl Studio {
         self.world = true;
         self.kit = false;
         self.selection = Selection::None;
-        self.seed_world_drafts();
         self.load_fields();
-    }
-
-    /// Pretty-JSON drafts for each top-level world catalog table.
-    pub fn seed_world_drafts(&mut self) {
-        let Some(book) = self.open_book_doc().cloned() else { return };
-        let world = if book.world.is_null() || book.world.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-            serde_json::json!({})
-        } else {
-            book.world.clone()
-        };
-        for key in [
-            "climates",
-            "surfaces",
-            "unlock_triggers",
-            "npc_line_keys",
-            "trigger_kinds",
-            "clock_types",
-            "clock_ops",
-        ] {
-            let value = world.get(key).cloned().unwrap_or(serde_json::Value::Null);
-            let text = match value {
-                serde_json::Value::Null => match key {
-                    "surfaces" | "unlock_triggers" | "npc_line_keys" => "[]".into(),
-                    _ => "{}".into(),
-                },
-                other => serde_json::to_string_pretty(&other).unwrap_or_else(|_| other.to_string()),
-            };
-            self.drafts
-                .entry(format!("@world.{key}"))
-                .or_insert_with(|| TextEdit::new(""))
-                .text = text;
-        }
-    }
-
-    pub fn commit_world_drafts(&mut self) -> Result<(), String> {
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
-            return Ok(());
-        };
-        if book.built_in {
-            return Err("Catalog ruleset — make a copy to edit.".into());
-        }
-        let mut world = serde_json::Map::new();
-        for key in [
-            "climates",
-            "surfaces",
-            "unlock_triggers",
-            "npc_line_keys",
-            "trigger_kinds",
-            "clock_types",
-            "clock_ops",
-        ] {
-            let draft = self
-                .drafts
-                .get(&format!("@world.{key}"))
-                .map(|d| d.text.clone())
-                .unwrap_or_default();
-            let trimmed = draft.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let value: serde_json::Value = serde_json::from_str(trimmed)
-                .map_err(|_| format!("World.{key} needs valid JSON."))?;
-            world.insert(key.into(), value);
-        }
-        book.world = serde_json::Value::Object(world);
-        self.dirty = true;
-        Ok(())
+        self.world_enter();
     }
 
     /// World catalog for the open ruleset, or the scenario's bound ruleset.
@@ -6051,6 +6234,7 @@ impl Studio {
                 ("dim", "Dim"),
                 ("fog", "Fog"),
                 ("darkness", "Darkness"),
+                ("pitch", "Pitch black"),
             ] {
                 rows.push((id.into(), label.into()));
             }
@@ -6220,6 +6404,27 @@ impl Studio {
         rows
     }
 
+    /// The open scenario's items by id. An authored id with no item stays listed
+    /// as missing so the author can see it and pick a real one.
+    pub fn item_id_choices(&self, current: &str) -> Vec<(String, String)> {
+        let mut rows = vec![("".into(), "None".into())];
+        if let Some(scene) = self.open_scenario() {
+            for item in &scene.items {
+                let label = if item.name.trim().is_empty() {
+                    item.id.clone()
+                } else {
+                    format!("{} · {}", item.name, item.id)
+                };
+                rows.push((item.id.clone(), label));
+            }
+        }
+        let current = current.trim();
+        if !current.is_empty() && !rows.iter().any(|(id, _)| id == current) {
+            rows.push((current.to_string(), format!("{current} (missing item)")));
+        }
+        rows
+    }
+
     pub fn place_id_choices(&self) -> Vec<(String, String)> {
         let mut rows = vec![("".into(), "Any".into())];
         if let Some(scene) = self.open_scenario() {
@@ -6235,16 +6440,23 @@ impl Studio {
         rows
     }
 
+    /// Conditions the bound ruleset's world defines (the defaults when it has none).
     pub fn status_choices(&self) -> Vec<(String, String)> {
-        vec![
-            ("".into(), "None".into()),
-            ("Bleeding".into(), "Bleeding".into()),
-            ("Confused".into(), "Confused".into()),
-            ("Frenzied".into(), "Frenzied".into()),
-            ("Knocked Down".into(), "Knocked Down".into()),
-            ("Exposed".into(), "Exposed".into()),
-            ("Hunted".into(), "Hunted".into()),
-        ]
+        let mut rows: Vec<(String, String)> = vec![("".into(), "None".into())];
+        let listed: Vec<String> = self
+            .bound_world()
+            .get("statuses")
+            .and_then(|v| v.as_array())
+            .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .filter(|items: &Vec<String>| !items.is_empty())
+            .unwrap_or_else(|| {
+                crate::world_edit::default_world()["statuses"]
+                    .as_array()
+                    .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default()
+            });
+        rows.extend(listed.into_iter().map(|name| (name.clone(), name)));
+        rows
     }
 
     pub fn chance_choices() -> Vec<(String, String)> {
@@ -6319,7 +6531,7 @@ impl Studio {
     pub fn can_start_engine_named(&self, name: &str) -> bool {
         self.open_book_doc().is_some_and(|book| {
             !book.built_in && book.kernels.is_none() && book.runtime_status != "invalid"
-                && book.runtime_status != "authored"
+                && book.runtime_status != "authored" && book.runtime_status != "builtin"
                 && self.families.iter().any(|family| family.id == book.family)
         }) && self.engine_template_named(name).is_some()
     }
@@ -6330,6 +6542,7 @@ impl Studio {
             !book.built_in
                 && book.kernels.is_none()
                 && book.runtime_status != "invalid"
+                && book.runtime_status != "builtin"
                 && book.family != "pool"
                 && self.families.iter().any(|family| family.id == "pool")
         })
@@ -6511,6 +6724,16 @@ impl Studio {
             }
             drafts
         }).unwrap_or_default();
+        self.seed_label_drafts();
+    }
+
+    /// Choose a die kind's engraving. Saved with the book like any other die look.
+    pub fn set_die_kind_pattern(&mut self, kind: &str, pattern: crate::dice::Pattern) {
+        self.rules_value_drafts.insert(
+            (false, format!("die_kinds.{kind}.pattern")),
+            TextEdit::new(pattern.key()),
+        );
+        self.write_die_kind_field(kind, "pattern");
     }
 
     pub fn write_die_kind_field(&mut self, kind: &str, field: &str) {
@@ -6540,7 +6763,17 @@ impl Studio {
                 }
                 serde_json::Value::from(text)
             }
-            "label" | "pattern" => {
+            "pattern" => {
+                // A pattern is one of the engravings the renderer knows, stored by key.
+                let known = crate::dice::Pattern::ALL
+                    .iter()
+                    .find(|pattern| pattern.key() == text.to_lowercase());
+                match known {
+                    Some(pattern) => serde_json::Value::from(pattern.key()),
+                    None => return,
+                }
+            }
+            "label" => {
                 if text.is_empty() || text.chars().count() > 40 {
                     return;
                 }
@@ -6868,6 +7101,9 @@ impl Studio {
             .and_then(|b| b.chapters.first().map(|c| c.id.clone()))
             .unwrap_or_default();
         self.open_chapter(&chapter);
+        if let Some(tool) = self.design_pick.take() {
+            self.open_design_tool(tool);
+        }
     }
 
     fn keep_rules_draft(&mut self) -> bool {
@@ -6976,6 +7212,44 @@ impl Studio {
         slot.y = (slot.y + dy).clamp(0.0, 0.95);
         slot.w = (slot.w + dw).clamp(0.08, 1.0 - slot.x);
         slot.h = (slot.h + dh).clamp(0.04, 1.0 - slot.y);
+        self.dirty = true;
+    }
+
+    /// Set one edge of the selected slot exactly, as a percentage of the card.
+    pub fn set_card_slot_geom(&mut self, field: &str, percent: i64) {
+        let kind = self.kit_kind.clone();
+        let Some(slot_id) = self.card_slot.clone() else { return };
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else { return };
+        let Some(slot) = face.slots.iter_mut().find(|slot| slot.id == slot_id) else { return };
+        let value = (percent as f32 / 100.0).clamp(0.0, 1.0);
+        match field {
+            "x" => slot.x = value.min(0.95),
+            "y" => slot.y = value.min(0.95),
+            "w" => slot.w = value.clamp(0.08, 1.0),
+            "h" => slot.h = value.clamp(0.04, 1.0),
+            _ => return,
+        }
+        slot.w = slot.w.min(1.0 - slot.x).max(0.08_f32.min(1.0 - slot.x));
+        slot.h = slot.h.min(1.0 - slot.y).max(0.04_f32.min(1.0 - slot.y));
+        self.dirty = true;
+    }
+
+    /// Resize the card the open kind is drawn on (design points).
+    pub fn set_card_face_size(&mut self, width: Option<i64>, height: Option<i64>) {
+        let kind = self.kit_kind.clone();
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else { return };
+        if let Some(w) = width {
+            face.w = w.clamp(120, 800) as f32;
+        }
+        if let Some(h) = height {
+            face.h = h.clamp(120, 1000) as f32;
+        }
         self.dirty = true;
     }
 
@@ -7114,8 +7388,13 @@ impl Studio {
         match editor.as_str() {
             "enemies" => {
                 row["hp"] = 8.into();
-                row["ac"] = 12.into();
-                row["damage"] = "1d6".into();
+                if book.family == "storyteller" {
+                    row["pool"] = 4.into();
+                    row["soak"] = 1.into();
+                } else {
+                    row["ac"] = 12.into();
+                    row["damage"] = "1d6".into();
+                }
             }
             "tokens" => {
                 row["type"] = "token".into();
@@ -7367,11 +7646,18 @@ impl Studio {
     pub fn add_kit_ability(&mut self) {
         let mut abilities = self.kit_abilities();
         let n = abilities.len() + 1;
-        abilities.push(serde_json::json!({
-            "name": format!("ability_{n}"),
-            "cost": {"Brawn": 1},
-            "effect": {"damage": "1d4"},
-        }));
+        if self.open_book_doc().is_some_and(|book| book.family == "storyteller") {
+            abilities.push(serde_json::json!({
+                "name": format!("ability_{n}"),
+                "check": {"ability": "Strength+Brawl"},
+            }));
+        } else {
+            abilities.push(serde_json::json!({
+                "name": format!("ability_{n}"),
+                "cost": {"Brawn": 1},
+                "effect": {"damage": "1d4"},
+            }));
+        }
         self.write_kit_abilities(abilities);
         self.seed_kit_ability_drafts();
         self.show_flash("Ability added.");
@@ -7434,7 +7720,7 @@ impl Studio {
                     entry.insert("check".into(), serde_json::Value::Object(check));
                 }
             }
-            "damage" | "status" | "status_rounds" | "sanity" | "heal" | "journal" => {
+            "damage" | "status" | "status_rounds" | "sanity" | "heal" | "journal" | "condition" => {
                 patch_effect_field(entry, "effect", field, trimmed);
             }
             "partial_damage" | "partial_status" | "partial_journal" => {
@@ -7475,7 +7761,7 @@ impl Studio {
         self.write_kit_abilities(abilities);
     }
 
-    fn kit_abilities(&self) -> Vec<serde_json::Value> {
+    pub(crate) fn kit_abilities(&self) -> Vec<serde_json::Value> {
         let raw = self
             .drafts
             .get("abilities")
@@ -7620,6 +7906,112 @@ impl Studio {
                 );
             }
         }
+    }
+
+    fn kit_plays(&self) -> Vec<serde_json::Value> {
+        let raw = self.drafts.get("plays").map(|edit| edit.text.as_str()).unwrap_or("[]");
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn write_kit_plays(&mut self, rows: Vec<serde_json::Value>) {
+        let text = if rows.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(&serde_json::Value::Array(rows)).unwrap_or_default()
+        };
+        self.drafts.insert("plays".into(), TextEdit::new(&text));
+        self.commit_selection();
+    }
+
+    /// A token's plays as one draft per field (`pl.0.name`, `pl.0.cost`, `pl.0.effect`).
+    pub fn seed_kit_play_drafts(&mut self) {
+        self.drafts.retain(|key, _| !key.starts_with("pl."));
+        for (index, row) in self.kit_plays().into_iter().enumerate() {
+            for field in ["name", "cost", "effect"] {
+                let value = row.get(field).and_then(|v| v.as_str()).unwrap_or("");
+                self.drafts.insert(format!("pl.{index}.{field}"), TextEdit::new(value));
+            }
+        }
+    }
+
+    pub fn add_kit_play(&mut self) {
+        let mut rows = self.kit_plays();
+        rows.push(serde_json::json!({"name": format!("Play {}", rows.len() + 1), "cost": "", "effect": ""}));
+        self.write_kit_plays(rows);
+        self.seed_kit_play_drafts();
+    }
+
+    pub fn remove_kit_play(&mut self, index: usize) {
+        let mut rows = self.kit_plays();
+        if index < rows.len() {
+            rows.remove(index);
+            self.write_kit_plays(rows);
+            self.seed_kit_play_drafts();
+        }
+    }
+
+    pub fn set_kit_play_field(&mut self, index: usize, field: &str, value: &str) {
+        if !matches!(field, "name" | "cost" | "effect") {
+            return;
+        }
+        let mut rows = self.kit_plays();
+        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
+        obj.insert(field.into(), value.trim().into());
+        self.write_kit_plays(rows);
+    }
+
+    /// The pickup effect of an item as one draft per field (`fx.damage`, `fx.heal`, ...).
+    fn seed_kit_effect_drafts(&mut self) {
+        self.drafts.retain(|key, _| !key.starts_with("fx."));
+        let effect = self
+            .drafts
+            .get("effect")
+            .and_then(|edit| serde_json::from_str::<serde_json::Value>(&edit.text).ok())
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        for field in KIT_EFFECT_SCALAR_KEYS {
+            let value = effect
+                .get(*field)
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            self.drafts.insert(format!("fx.{field}"), TextEdit::new(&value));
+        }
+        for field in KIT_EFFECT_EXTRA_KEYS {
+            let value = effect.get(*field).map(format_id_list).unwrap_or_default();
+            self.drafts.insert(format!("fx.{field}"), TextEdit::new(&value));
+        }
+    }
+
+    /// Set one field of the open item's pickup effect.
+    pub fn set_kit_effect_field(&mut self, field: &str, value: &str) {
+        let effect = self
+            .drafts
+            .get("effect")
+            .and_then(|edit| serde_json::from_str::<serde_json::Value>(&edit.text).ok())
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        let mut holder = serde_json::Map::new();
+        holder.insert("effect".into(), serde_json::Value::Object(effect));
+        let trimmed = value.trim();
+        match field {
+            "grant" | "learn" => patch_effect_list_field(&mut holder, "effect", field, trimmed),
+            f if KIT_EFFECT_SCALAR_KEYS.contains(&f) => {
+                patch_effect_field(&mut holder, "effect", field, trimmed)
+            }
+            _ => return,
+        }
+        let text = holder
+            .get("effect")
+            .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
+            .unwrap_or_default();
+        self.drafts.insert("effect".into(), TextEdit::new(&text));
+        self.commit_selection();
     }
 
     pub fn set_kit_tag_map_field(&mut self, field: &str, value: &str) {
@@ -7798,6 +8190,13 @@ impl Studio {
     fn seed_kit_enemy_drafts(&mut self) {
         self.drafts
             .retain(|key, _| !key.starts_with("at.") && !key.starts_with("wp."));
+        if self.open_book_doc().is_some_and(|book| book.family == "storyteller") {
+            for field in ["pool", "soak"] {
+                self.drafts
+                    .entry(field.to_string())
+                    .or_insert_with(|| TextEdit::new("0"));
+            }
+        }
         for field in ["resist", "vuln"] {
             let text = self
                 .drafts
@@ -8350,12 +8749,6 @@ impl Studio {
                 self.status = "Not written. Use an isolated rules profile to test saving.".into();
                 return;
             }
-            if self.world {
-                if let Err(error) = self.commit_world_drafts() {
-                    self.status = error;
-                    return;
-                }
-            }
             let Some(book) = self.open_book_doc() else {
                 self.status = "Choose a ruleset to save.".into();
                 return;
@@ -8529,8 +8922,10 @@ impl Studio {
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
+        // A new ruleset starts at the part that decides the rest: how it rolls.
+        self.show_design(DesignTool::Engine);
         self.dirty = true;
-        self.status = "Unsaved ruleset. The engine does not roll it yet.".into();
+        self.status = "Unsaved ruleset. It does not roll yet: start with how it rolls, then work down Build it.".into();
     }
 
     pub fn book_editable(&self) -> bool {
@@ -8889,7 +9284,7 @@ impl Studio {
         }
     }
 
-    fn load_fields(&mut self) {
+    pub(crate) fn load_fields(&mut self) {
         let (name, body) = self.fields_of();
         self.name_edit = TextEdit::new(name);
         self.body_edit = TextEdit::new(body);
@@ -8914,8 +9309,12 @@ impl Studio {
                 .unwrap_or_else(|| kind.clone());
             match editor.as_str() {
                 "puzzles" => self.seed_kit_puzzle_element_drafts(),
-                "items" => self.seed_kit_ability_drafts(),
+                "items" => {
+                    self.seed_kit_ability_drafts();
+                    self.seed_kit_effect_drafts();
+                }
                 "enemies" => self.seed_kit_enemy_drafts(),
+                "tokens" => self.seed_kit_play_drafts(),
                 _ => {}
             }
         }
@@ -9114,7 +9513,10 @@ impl Studio {
                 clock.remove("on_fill");
             }
         }
-        self.set_draft("enemies", &doc.to_string());
+        // Fold into the draft only. The caller is `commit_selection`; committing from here
+        // would call back into this function without end.
+        self.drafts
+            .insert("enemies".into(), TextEdit::new(&doc.to_string()));
     }
 
     fn seed_kit_kind_spec_drafts(&mut self) {
@@ -10437,7 +10839,7 @@ impl Studio {
                     .map(|book| book.kit.kind_fields(kind))
                     .unwrap_or_default();
                 let defaults: Vec<String> = match editor.as_str() {
-                    "items" => ["name", "notes", "art", "kind", "light", "effect", "abilities", "text"]
+                    "items" => ["name", "notes", "art", "kind", "light", "lit", "kindles", "effect", "abilities", "text"]
                         .into_iter()
                         .map(str::to_string)
                         .collect(),
@@ -10714,6 +11116,7 @@ impl Studio {
                     feature.open_sound = sound_from(&get, "open");
                     feature.requires_item = get("requires_item");
                     feature.blocked_by = get("blocked_by");
+                    feature.text_unblocked = get("text_unblocked");
                     feature.wake_encounter = get("wake_encounter");
                 }
             }
@@ -10737,6 +11140,15 @@ impl Studio {
                     person.reacts_to = get("reacts");
                     person.plea_dc = get("plea_dc");
                     person.knife_dc = get("knife_dc");
+                    person.knife = KnifeRoutes {
+                        revealed_by: get("knife.revealed_by"),
+                        ask_ability: get("knife.ask.ability"),
+                        ask_cost: get("knife.ask.cost"),
+                        force_ability: get("knife.force.ability"),
+                        force_dc: get("knife.force.dc"),
+                        force_cost: get("knife.force.cost"),
+                        force_needs_refusal: get("knife.force.needs_refusal") == "true",
+                    };
                     let mut keys = NPC_LINES
                         .iter()
                         .map(|key| (*key).to_string())
@@ -10803,6 +11215,9 @@ impl Studio {
                     item.at = get("at");
                     item.feature = get("feature");
                     item.tucked = get("tucked") == "true";
+                    item.light = get("light").trim().parse::<i64>().unwrap_or(0).max(0);
+                    item.lit = (get("lit") == "false").then_some(false);
+                    item.kindles = get("kindles") == "true";
                     item.note = get("found");
                     item.text = get("text");
                     item.journal = get("journal");
@@ -11006,6 +11421,8 @@ impl Studio {
                         || key.starts_with('_')
                         || key.starts_with("pe.")
                         || key.starts_with("ab.")
+                        || key.starts_with("fx.")
+                        || key.starts_with("pl.")
                         || key.starts_with("at.")
                         || key.starts_with("wp.")
                         || key.starts_with("er.")
@@ -11070,6 +11487,27 @@ impl Studio {
             .iter_mut()
             .find(|book| book.id == ruleset)
             .map(|book| &mut book.kit)
+    }
+
+    /// The selected item's Light: its draft, else its Kit template's.
+    pub fn selected_item_light(&self) -> i64 {
+        let Selection::Item(id) = &self.selection else { return 0 };
+        let own = self
+            .drafts
+            .get("light")
+            .and_then(|edit| edit.text.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if own > 0 {
+            return own;
+        }
+        let Some(item) = self.open_scenario().and_then(|s| s.items.iter().find(|i| &i.id == id)) else {
+            return 0;
+        };
+        self.scenario_kit()
+            .and_then(|kit| kit.table("items").get(&item.template_id))
+            .and_then(|row| row.get("light"))
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
     }
 
     pub fn kit_template_names(&self, kind: &str) -> Vec<(String, String)> {
@@ -11407,6 +11845,10 @@ fn kit_field_to_text(row: &serde_json::Value, key: &str) -> String {
     }
 }
 
+fn is_zero_light(value: &i64) -> bool {
+    *value == 0
+}
+
 fn bool_text(value: bool) -> String {
     if value { "true".into() } else { "false".into() }
 }
@@ -11598,6 +12040,7 @@ fn feature_pairs(pairs: &mut Vec<(String, String)>, feature: &Feature) {
     pairs.push(("prose.open".into(), feature.prose.open.clone()));
     pairs.push(("requires_item".into(), feature.requires_item.clone()));
     pairs.push(("blocked_by".into(), feature.blocked_by.clone()));
+    pairs.push(("text_unblocked".into(), feature.text_unblocked.clone()));
     pairs.push(("wake_encounter".into(), feature.wake_encounter.clone()));
     sound_pairs(pairs, "fail", &feature.fail_sound);
     sound_pairs(pairs, "partial", &feature.partial_sound);
@@ -11616,6 +12059,16 @@ fn person_pairs(pairs: &mut Vec<(String, String)>, person: &Person) {
     pairs.push(("reacts".into(), person.reacts_to.clone()));
     pairs.push(("plea_dc".into(), person.plea_dc.clone()));
     pairs.push(("knife_dc".into(), person.knife_dc.clone()));
+    pairs.push(("knife.revealed_by".into(), person.knife.revealed_by.clone()));
+    pairs.push(("knife.ask.ability".into(), person.knife.ask_ability.clone()));
+    pairs.push(("knife.ask.cost".into(), person.knife.ask_cost.clone()));
+    pairs.push(("knife.force.ability".into(), person.knife.force_ability.clone()));
+    pairs.push(("knife.force.dc".into(), person.knife.force_dc.clone()));
+    pairs.push(("knife.force.cost".into(), person.knife.force_cost.clone()));
+    pairs.push((
+        "knife.force.needs_refusal".into(),
+        bool_text(person.knife.force_needs_refusal),
+    ));
     let mut keys: Vec<String> = NPC_LINES.iter().map(|key| (*key).to_string()).collect();
     for (key, _) in &person.lines {
         if !keys.iter().any(|row| row == key) {
@@ -11649,6 +12102,9 @@ fn item_pairs(pairs: &mut Vec<(String, String)>, item: &Item) {
     pairs.push(("at".into(), item.at.clone()));
     pairs.push(("feature".into(), item.feature.clone()));
     pairs.push(("tucked".into(), bool_text(item.tucked)));
+    pairs.push(("light".into(), if item.light > 0 { item.light.to_string() } else { String::new() }));
+    pairs.push(("lit".into(), bool_text(item.lit != Some(false))));
+    pairs.push(("kindles".into(), bool_text(item.kindles)));
     pairs.push(("found".into(), item.note.clone()));
     pairs.push(("text".into(), item.text.clone()));
     pairs.push(("journal".into(), item.journal.clone()));
@@ -11993,6 +12449,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocked_by_picks_a_scenario_item_and_keeps_a_missing_one_visible() {
+        let mut studio = Studio::sample();
+        studio.scenario = Some("minster-requiem".into());
+        studio.select_feature("the-dock", "barrel");
+        assert_eq!(studio.drafts.get("blocked_by").map(|e| e.text.as_str()), Some("lantern"));
+        let choices = studio.item_id_choices("lantern");
+        assert_eq!(choices[0], ("".to_string(), "None".to_string()));
+        assert!(choices.iter().any(|(id, label)| id == "lantern" && label.contains("Dock Lantern")));
+        assert!(!choices.iter().any(|(_, label)| label.contains("missing")));
+
+        studio.set_draft("blocked_by", "crowbar");
+        studio.commit_selection();
+        let barrel = |s: &Studio| {
+            s.open_scenario().unwrap().places.iter().find(|p| p.id == "the-dock").unwrap()
+                .features.iter().find(|f| f.id == "barrel").unwrap().blocked_by.clone()
+        };
+        assert_eq!(barrel(&studio), "crowbar");
+
+        let ghost = studio.item_id_choices("ghost-lamp");
+        assert!(ghost.iter().any(|(id, label)| id == "ghost-lamp" && label == "ghost-lamp (missing item)"));
+        studio.set_draft("blocked_by", "");
+        studio.commit_selection();
+        assert_eq!(barrel(&studio), "");
+    }
+
+    #[test]
+    fn a_light_source_item_gets_a_starts_lit_toggle_that_saves_lit_false() {
+        let mut studio = Studio::sample();
+        studio.scenario = Some("minster-requiem".into());
+        studio.select_item("lantern");
+        assert_eq!(studio.drafts.get("light").map(|e| e.text.as_str()), Some("2"));
+        assert_eq!(studio.drafts.get("lit").map(|e| e.text.as_str()), Some("true"));
+        assert_eq!(studio.selected_item_light(), 2);
+        let lantern = |s: &Studio| {
+            s.open_scenario().unwrap().items.iter().find(|i| i.id == "lantern").unwrap().clone()
+        };
+        studio.set_draft("lit", "false");
+        studio.commit_selection();
+        assert_eq!(lantern(&studio).lit, Some(false));
+        assert_eq!(serde_json::to_value(lantern(&studio)).unwrap()["lit"], serde_json::json!(false));
+        studio.set_draft("lit", "true");
+        studio.commit_selection();
+        assert_eq!(lantern(&studio).lit, None);
+        let row = serde_json::to_value(lantern(&studio)).unwrap();
+        assert!(row.get("lit").is_none());
+        assert_eq!(row["light"], serde_json::json!(2));
+
+        studio.select_item("crowbar");
+        assert_eq!(studio.selected_item_light(), 0);
+    }
+
+    #[test]
+    fn the_matchbook_kindles_and_the_toggle_saves_it() {
+        let mut studio = Studio::sample();
+        studio.scenario = Some("minster-requiem".into());
+        studio.select_item("inn-matchbook");
+        assert_eq!(studio.drafts.get("kindles").map(|e| e.text.as_str()), Some("true"));
+        let matchbook = |s: &Studio| {
+            s.open_scenario().unwrap().items.iter().find(|i| i.id == "inn-matchbook").unwrap().clone()
+        };
+        studio.set_draft("kindles", "false");
+        studio.commit_selection();
+        assert!(!matchbook(&studio).kindles);
+        assert!(serde_json::to_value(matchbook(&studio)).unwrap().get("kindles").is_none());
+        studio.set_draft("kindles", "true");
+        studio.commit_selection();
+        assert_eq!(serde_json::to_value(matchbook(&studio)).unwrap()["kindles"], serde_json::json!(true));
+    }
+
+    #[test]
     fn credit_from_fork_keeps_designer_and_seeds_account() {
         let source = Credits::dicebound();
         let forked = Credits::from_fork(&source, "Ada");
@@ -12116,6 +12642,37 @@ mod tests {
         assert!(studio.engine_draft().unwrap().dirty());
         studio.discard_engine();
         assert!(studio.engine_draft().is_none());
+    }
+
+    #[test]
+    fn a_die_kind_pattern_is_chosen_from_the_known_engravings() {
+        let mut studio = Studio::sample();
+        let mut book = card_struggle();
+        book.mechanics.insert(
+            "die_kinds".into(),
+            serde_json::json!({"pool": {"sides": 4, "fill": "#E8DCC8", "pattern": "solid"}}),
+        );
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        let pattern = |s: &Studio| {
+            s.books
+                .iter()
+                .find(|b| b.id == "card-struggle")
+                .and_then(|b| b.mechanics.get("die_kinds"))
+                .and_then(|k| k.pointer("/pool/pattern"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        };
+        assert_eq!(pattern(&studio).as_deref(), Some("solid"));
+        studio.set_die_kind_pattern("pool", crate::dice::Pattern::Obsidian);
+        assert_eq!(pattern(&studio).as_deref(), Some("obsidian"));
+        // A typed word that isn't an engraving is refused rather than stored.
+        studio.rules_value_drafts.insert(
+            (false, "die_kinds.pool.pattern".into()),
+            TextEdit::new("sparkles"),
+        );
+        studio.write_die_kind_field("pool", "pattern");
+        assert_eq!(pattern(&studio).as_deref(), Some("obsidian"));
     }
 
     #[test]

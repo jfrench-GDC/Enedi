@@ -912,9 +912,9 @@ fn kpi_card(
         .child(
             text(primary.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 28.0,
-                    weight: 750.0,
+                    weight: 400.0,
                     ..k.ty.body_medium
                 })
                 .color(shell::cream()),

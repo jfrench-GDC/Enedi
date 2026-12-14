@@ -21,6 +21,7 @@ mod catalog;
 mod community;
 mod demo;
 mod design;
+mod dice;
 mod google;
 mod login;
 mod desk;
@@ -37,6 +38,12 @@ mod platform;
 mod pack_import;
 mod invite_qr;
 mod pictures;
+mod pickers;
+mod checks;
+mod engine_values;
+mod odds;
+mod kit_controls;
+mod world_edit;
 mod play;
 mod rules;
 mod shell;
@@ -327,15 +334,41 @@ fn start_state() -> Studio {
     Studio::sample()
 }
 
-/// In the browser, Studio is the table's own page: no sign-in, straight to the
-/// desk of the server that sent it (`/gm` opens the GM face).
+/// In the browser, Studio opens at the desk of the table that served the page
+/// (`/gm` opens the GM face), behind the same sign-in as the desktop app. The
+/// first-run sheet is skipped: it picks the GM for tables this computer starts,
+/// and the page's table already has the GM its host chose.
 #[cfg(target_arch = "wasm32")]
 fn start_state() -> Studio {
     let mut s = Studio::sample();
-    s.platform.gate = false;
     s.welcome = None;
-    let desk = crate::table::page();
+    let mut desk = crate::table::page();
     let gm = desk.is_gm_page();
+    let running = crate::table::running_file()
+        .and_then(|file| s.scenarios.iter().find(|scene| scene.file == file).map(|scene| scene.id.clone()));
+    if let Some(id) = running {
+        desk.scenario_id = id.clone();
+        s.table.scenario = Some(id);
+    }
+    // Play may have stashed a scenario switch that needs the GM cookie.
+    if gm {
+        if let Some((file, id, fresh)) = crate::net::take_pending_switch() {
+            let title = s
+                .scenarios
+                .iter()
+                .find(|scene| scene.id == id)
+                .map(|scene| scene.title.clone())
+                .unwrap_or_else(|| id.clone());
+            match desk.switch(&file, &id, fresh) {
+                Ok(()) => {
+                    s.table.scenario = Some(id);
+                    s.status = format!("{title} is on the table.");
+                }
+                Err(err) => s.status = err,
+            }
+        }
+    }
+    s.table.company = Some(model::Company::Group);
     s.desk = Some(desk);
     s.show_desk(if gm { model::DeskFace::Gm } else { model::DeskFace::Player });
     s
@@ -383,13 +416,15 @@ fn main() {
             ("gm-show", demo::gm_show),
             ("gm-player", demo::gm_player),
         ],
-        // Enedi brand faces (site) + Unifraktur for diegetic omen flourishes.
+        // Folk faces from the site, plus Unifraktur for omen flourishes.
         fonts: &[
-            include_bytes!("../assets/fonts/Fraunces.ttf"),
-            include_bytes!("../assets/fonts/Outfit.ttf"),
+            include_bytes!("../assets/fonts/IMFeENrm28P.ttf"),
+            include_bytes!("../assets/fonts/IMFeENsc28P.ttf"),
+            include_bytes!("../assets/fonts/Alegreya-Regular.ttf"),
+            include_bytes!("../assets/fonts/Alegreya-Medium.ttf"),
             include_bytes!("../assets/fonts/UnifrakturMaguntia-Book.ttf"),
         ],
-        families: ("Outfit", "ui-monospace"),
+        families: ("Alegreya", "ui-monospace"),
         on_key: Some(on_key),
         setup: Some(|s, wake| {
             s.stats_jobs.wake = Some(wake.clone());
@@ -404,6 +439,7 @@ fn main() {
     .on_quit_request(on_quit_request)
     .run();
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -1051,6 +1087,358 @@ mod tests {
         click(&mut rt, "chapter-sheet");
         assert_eq!(rt.state.chapter, "sheet");
         assert!(rt.find("entry-sheet").is_some());
+    }
+
+    #[test]
+    fn design_tools_have_their_own_sidebar_section() {
+        use model::DesignTool;
+        let mut rt = studio();
+        for tool in DesignTool::ALL {
+            assert!(rt.find(tool.key()).is_some(), "sidebar lacks {}", tool.label());
+        }
+        // With no ruleset open the tool asks which one to work on.
+        click(&mut rt, "nav-design-kit");
+        assert_eq!(rt.state.surface, model::Surface::Rules);
+        assert_eq!(rt.state.book, None);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
+        assert!(rt.find("design-pick-note").is_some());
+        click(&mut rt, "book-dicebound");
+        assert_eq!(rt.state.book.as_deref(), Some("dicebound"));
+        assert!(rt.state.kit, "the Kit opens on the ruleset that was picked");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
+        // The tool rail names the ruleset and offers the book; it does not repeat the tools.
+        assert!(rt.find("design-open-book").is_some());
+        assert!(rt.find("design-change").is_some());
+        for key in ["screens", "engine", "world", "kit"] {
+            assert!(rt.find(key).is_none(), "{key} is a sidebar tool now, not a book row");
+        }
+        // Another tool keeps the same ruleset.
+        click(&mut rt, "nav-design-table");
+        assert!(rt.state.screens && !rt.state.kit);
+        assert_eq!(rt.state.book.as_deref(), Some("dicebound"));
+        click(&mut rt, "nav-design-engine");
+        assert!(rt.state.engine && !rt.state.screens);
+        // Change ruleset goes back to the picker for the same tool.
+        click(&mut rt, "design-change");
+        assert_eq!(rt.state.book, None);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
+        click(&mut rt, "book-ember-lite");
+        assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
+        assert!(rt.state.engine);
+        // Rules in Your Stuff returns to that ruleset's book, then to the shelf.
+        click(&mut rt, "nav-my-rules");
+        assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
+        assert_eq!(rt.state.design_tool(), None);
+        assert!(rt.find("chapter-resolution").is_some());
+        click(&mut rt, "nav-my-rules");
+        assert_eq!(rt.state.book, None);
+        assert!(rt.find("book-ember-lite").is_some());
+        assert_eq!(rt.state.design_pick, None);
+    }
+
+    #[test]
+    fn the_world_screen_edits_with_typed_controls() {
+        let mut rt = studio();
+        click(&mut rt, "nav-design-world");
+        click(&mut rt, "book-dicebound");
+        // A catalog ruleset shows the world read-only.
+        assert!(rt.find("world-climates").is_some());
+        assert!(rt.find("world-climate-weather-fog").is_none());
+        click(&mut rt, "design-change");
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-world");
+        settle(&mut rt);
+        for key in [
+            "world-climate-weather-fog",
+            "world-climate-remove-fog",
+            "world-statuses-chip-0",
+            "world-trigger_kinds-status_tick-param-status",
+            "world-clock_types-place-attach-place",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        // No JSON boxes.
+        for section in ["climates", "surfaces", "trigger_kinds", "clock_ops"] {
+            assert!(rt.find(&format!("world-{section}-json")).is_none());
+        }
+        let before = rt.state.world_list("statuses").len();
+        click(&mut rt, "world-statuses-chip-0");
+        assert_eq!(rt.state.world_list("statuses").len(), before - 1);
+        click(&mut rt, "world-climate-weather-fog");
+        let weather = rt.state.open_book_doc().unwrap().world["climates"]["fog"].get("weather").cloned();
+        assert!(weather.is_none(), "fog started as weather; the switch turned it off");
+        click(&mut rt, "world-climate-remove-fog");
+        assert!(rt.state.open_book_doc().unwrap().world["climates"].get("fog").is_none());
+    }
+
+    #[test]
+    fn engine_values_are_typed_and_the_page_knows_it_has_an_engine() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-engine");
+        settle(&mut rt);
+        // A forked family runs its own engine: no starter to pick, no "No engine yet".
+        for key in ["engine-start-authored-pool", "engine-start", "engine-start-cards", "engine-start-quorum"] {
+            assert!(rt.find(key).is_none(), "{key} offered on an engine that already runs");
+        }
+        // Every value is a number box, a switch, a list or a table, never a JSON box.
+        for key in ["ev:die_count", "ev:prof_cap", "ev-switch-improvised", "ev-list-attributes-0"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.find("profile-false-attributes").is_none(), "attributes is still a JSON box");
+        assert!(rt.find("profile-false-labels").is_none());
+        // The odds sit beside the values and can roll once.
+        assert!(rt.find("engine-roll-sample").is_some());
+        click(&mut rt, "engine-roll-sample");
+        assert!(rt.state.engine_sample.as_deref().is_some_and(|line| line.starts_with("Rolled")));
+        // Editing goes straight to the book, keeping its type and mirrored flags.
+        click(&mut rt, "ev-switch-improvised");
+        let book = rt.state.open_book_doc().unwrap();
+        assert_eq!(book.mechanics["improvised"], serde_json::json!(false));
+        assert_eq!(book.flags.get("improvised"), Some(&false));
+        rt.state.mechanic_list_add("attributes", "Nerve");
+        assert!(rt.state.mechanic_list("attributes").contains(&"Nerve".to_string()));
+        rt.state.set_mechanic("prof_cap", serde_json::json!(2));
+        rt.state.set_mechanic("prof_cap", serde_json::json!("three"));
+        assert_eq!(rt.state.mechanic("prof_cap"), Some(serde_json::json!(2)), "a number stays a number");
+        let odds = odds::blocks(rt.state.open_book_doc().unwrap());
+        assert!(odds.iter().any(|block| block.lines.iter().any(|line| line.starts_with("Proficiency 2"))));
+        assert!(!odds.iter().any(|block| block.lines.iter().any(|line| line.starts_with("Proficiency 3"))));
+    }
+
+    #[test]
+    fn the_combat_lock_phases_are_bound_choices_not_text() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-engine");
+        settle(&mut rt);
+        // Every verb the lock knows is three chips (combat, not in combat, either).
+        for key in ["ev-phase-read-noncombat", "ev-phase-strike-combat", "ev-phase-look-either"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.find("profile-false-verb_phase").is_none(), "verb_phase is a JSON box");
+        let before = rt.state.mechanic("verb_phase").unwrap();
+        assert_eq!(before["read"], serde_json::json!("noncombat"));
+        click(&mut rt, "ev-phase-read-either");
+        let after = rt.state.mechanic("verb_phase").unwrap();
+        assert_eq!(after["read"], serde_json::json!("either"));
+        assert_eq!(after["talk"], before["talk"], "only the picked verb changes");
+        // An unknown phase never lands.
+        rt.state.set_mechanic_entry("verb_phase", "read", Some(serde_json::json!("noncombat")));
+        assert_eq!(rt.state.mechanic("verb_phase").unwrap()["read"], serde_json::json!("noncombat"));
+    }
+
+    #[test]
+    fn a_catalog_ruleset_refuses_engine_edits() {
+        let mut rt = studio();
+        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "book-dicebound");
+        let before = rt.state.mechanic("die_count");
+        rt.state.set_mechanic("die_count", serde_json::json!(9));
+        assert_eq!(rt.state.mechanic("die_count"), before);
+    }
+
+    #[test]
+    fn building_a_ruleset_has_an_order_and_says_where_you_are() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-engine");
+        settle(&mut rt);
+        let steps: Vec<_> = rt.state.build_steps().iter().map(|step| step.title).collect();
+        assert_eq!(steps, ["How it rolls", "The table", "Characters", "The world", "The kit", "The book"]);
+        for index in 0..6 {
+            assert!(rt.find(&format!("build-step-{index}")).is_some(), "step {index} is not in the rail");
+        }
+        click(&mut rt, "build-step-3");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::World));
+        click(&mut rt, "build-step-2");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Table));
+        assert!(rt.find("settings-tab-Characters").is_some());
+        click(&mut rt, "build-step-5");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), None);
+    }
+
+    #[test]
+    fn the_book_says_which_entries_are_the_engine_and_which_are_written() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "chapter-sheet");
+        settle(&mut rt);
+        assert!(rt.find("chapter-open-engine").is_some(), "the chapter does not explain its engine entries");
+        click(&mut rt, "chapter-play");
+        settle(&mut rt);
+        assert!(rt.find("chapter-open-engine").is_none(), "a written chapter shouldn't carry the engine note");
+    }
+
+    #[test]
+    fn table_settings_tabs_are_labelled_buttons() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-table");
+        settle(&mut rt);
+        for tab in ["Cover", "Tabs", "Dice", "Mechanics", "Waiting", "Characters"] {
+            click(&mut rt, &format!("settings-tab-{tab}"));
+            settle(&mut rt);
+            assert_eq!(rt.state.drafts.get("@screens.settings_tab").map(|e| e.text.as_str()), Some(tab));
+        }
+    }
+
+    #[test]
+    fn kit_templates_that_share_a_name_are_told_apart() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-kit");
+        settle(&mut rt);
+        let book = rt.state.open_book_doc().unwrap();
+        let twins: Vec<_> = book
+            .kit
+            .table("items")
+            .iter()
+            .filter(|(_, row)| row["name"] == "Chapel Gate Key")
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert!(twins.len() > 1, "fixture lost its duplicate names");
+        for id in twins {
+            assert!(rt.find(&format!("card-tpl-items-{id}")).is_some());
+        }
+        rt.state.open_kit_kind("puzzles");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("kit-add-first").is_some(), "an empty library says how to start it");
+    }
+
+    #[test]
+    #[ignore]
+    fn shoot_builder_screens() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        use model::Selection;
+        let gpu = Gpu::headless();
+        let (w, h) = (2800u32, 4400u32);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 2200.0), env);
+        rt.frame(0.0);
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, w, h);
+        let mut shoot = |rt: &mut Runtime<Studio>, name: &str| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+            let rgba = target.read(&gpu.device);
+            rune::render::write_png(std::path::Path::new(&format!("/tmp/shots/{name}.png")), w, h, &rgba)
+                .expect("png");
+        };
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-world");
+        shoot(&mut rt, "world");
+        click(&mut rt, "nav-design-kit");
+        rt.state.open_kit_kind("items");
+        rt.state.selection = Selection::KitEntry { kind: "items".into(), id: "knife".into() };
+        rt.state.load_fields();
+        rt.invalidate();
+        shoot(&mut rt, "kit-item");
+        rt.state.open_kit_kind("enemies");
+        rt.state.selection = Selection::KitEntry { kind: "enemies".into(), id: "writhing-mass".into() };
+        rt.state.load_fields();
+        rt.invalidate();
+        shoot(&mut rt, "kit-enemy");
+        click(&mut rt, "nav-design-table");
+        shoot(&mut rt, "table");
+    }
+
+    /// The Engine page for a few families, tall. `cargo test shoot_engine_values -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_engine_values() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        let (w, h) = (2800u32, 4400u32);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 2200.0), env);
+        rt.frame(0.0);
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, w, h);
+        std::fs::create_dir_all("/tmp/engine").ok();
+        for name in ["Dicebound", "Call of Cthulhu", "Ember-Lite", "Forged in the Dark", "GURPS"] {
+            let Some(id) = rt.state.books.iter().find(|b| b.name == name).map(|b| b.id.clone()) else { continue };
+            rt.state.duplicate_ruleset(&id);
+            rt.invalidate();
+            click(&mut rt, "nav-design-engine");
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            let rgba = target.read(&gpu.device);
+            rune::render::write_png(std::path::Path::new(&format!("/tmp/engine/{}.png", id)), w, h, &rgba).expect("png");
+        }
+    }
+
+    /// Every Rules page, for a hand review. `cargo test shoot_every_rules -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_every_rules_page() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        use model::Selection;
+        let gpu = Gpu::headless();
+        let (w, h) = (2800u32, 2000u32);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 1000.0), env);
+        rt.frame(0.0);
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, w, h);
+        let mut n = 0;
+        let mut shoot = |rt: &mut Runtime<Studio>, name: &str| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+            let rgba = target.read(&gpu.device);
+            n += 1;
+            rune::render::write_png(std::path::Path::new(&format!("/tmp/rules/{n:02}-{name}.png")), w, h, &rgba)
+                .expect("png");
+        };
+        click(&mut rt, "Your Stuff/section-header");
+        settle(&mut rt);
+        click(&mut rt, "nav-my-rules");
+        shoot(&mut rt, "shelf");
+        rt.state.duplicate_ruleset("dicebound");
+        rt.invalidate();
+        shoot(&mut rt, "book-cover");
+        let chapters: Vec<String> = rt.state.open_book_doc().unwrap().chapters.iter().map(|c| c.id.clone()).collect();
+        for id in chapters {
+            rt.state.open_chapter(&id);
+            let first = rt.state.open_book_doc().and_then(|b| {
+                b.chapters.iter().find(|c| c.id == id).and_then(|c| c.entries.first().map(|e| e.id.clone()))
+            });
+            if let (Some(book), Some(entry)) = (rt.state.book.clone(), first) {
+                rt.state.selection = Selection::Entry { book, chapter: id.clone(), id: entry };
+                rt.state.load_fields();
+            }
+            rt.invalidate();
+            shoot(&mut rt, &format!("chapter-{id}"));
+        }
+        click(&mut rt, "nav-design-table");
+        shoot(&mut rt, "table-designer");
+        for tab in ["Cover", "Tabs", "Dice", "Mechanics", "Waiting", "Characters"] {
+            rt.state.drafts.insert("@screens.settings_tab".into(), rune::TextEdit::new(tab));
+            rt.invalidate();
+            shoot(&mut rt, &format!("table-{tab}"));
+        }
+        click(&mut rt, "nav-design-kit");
+        for kind in ["items", "npcs", "enemies", "puzzles", "tokens"] {
+            rt.state.open_kit_kind(kind);
+            rt.invalidate();
+            shoot(&mut rt, &format!("kit-{kind}"));
+        }
+        click(&mut rt, "nav-design-engine");
+        shoot(&mut rt, "engine");
+        click(&mut rt, "nav-design-world");
+        shoot(&mut rt, "world");
     }
 
     #[test]
@@ -1812,6 +2200,9 @@ mod tests {
         assert_eq!(rt.state.desk_ability.as_ref().unwrap().extra, 3);
         assert_eq!(rt.state.desk_ability.as_ref().unwrap().target.as_deref(), Some("foe"));
         assert!(rt.find("ability-commit").is_some());
+        // The confirm row sits under the bottom bar until the desk is scrolled to it.
+        rt.wheel(986.0, 420.0, 300.0);
+        rt.frame(1.0 / 60.0);
         click(&mut rt, "ability-cancel");
         assert!(rt.state.desk_ability.is_none());
         click(&mut rt, "rail-hands");
@@ -1867,7 +2258,7 @@ mod tests {
         rt.state.surface = model::Surface::Desk;
         rt.state.table_state = Some(serde_json::json!({
             "scenario": "Nightmare",
-            "scenario_description": "A letter waits on the slipway.",
+            "scenario_description": "1920, Boston. A landlord named Mr. Knott has hired a small team of professional and amateur investigators to examine the Corbitt House in central Boston — an old, unsaleable house with a terrible reputation, where the Macario family met their end. The owner wants the mystery cleared and the house's name restored.",
             "intro": "You wake with the dice still warm.",
             "system": {"pool": true, "name": "Dicebound", "sheet": "dice"},
             "pc": {
@@ -1877,12 +2268,14 @@ mod tests {
                 "vitals_budget": 25,
                 "hp": 15,
                 "sanity": 10,
-                "background": "A clerk from Minster."
+                "background": "I stand as a man haunted, yet driven—a seeker of truths that most would flee from. I wear the weight of London's shadows upon me, an ever-growing burden of memories better left buried."
             }
         }));
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("create-case").is_some());
+        assert!(rt.find("create-case-synopsis").is_some());
+        assert!(rt.find("create-case-investigator").is_some());
         assert!(rt.find("forge-skip").is_some());
         assert!(rt.find("forge-go").is_some());
         assert!(rt.find("forge-chip-iron-0").is_some());
@@ -1958,6 +2351,8 @@ mod tests {
     fn audio_cards_keep_the_mixer_behind_edit() {
         let mut rt = studio();
         click(&mut rt, "Your Stuff/section-header");
+        // The section opens with a short animation; the rows below it (Design) move while it runs.
+        settle(&mut rt);
         click(&mut rt, "nav-assets");
         let audio = crate::assets::on_machine(&rt.state.scenarios)
             .into_iter()

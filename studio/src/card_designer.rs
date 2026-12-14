@@ -8,6 +8,7 @@ use crate::cards::{self, Look};
 use crate::model::{
     CardFace, CardSlot, Selection, Studio, card_slot_bind_options, card_slot_catalog,
 };
+use crate::pickers;
 use crate::shell;
 
 const CARD_SCALE: f32 = 1.15;
@@ -102,11 +103,17 @@ fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
     let table = book.kit.table(kind);
     let mut chips = row().w_full().gap(6.0).flex_wrap();
     let mut shown = 0usize;
+    let name_of = |id: &String, row: &serde_json::Value| -> String {
+        row.get("name").and_then(|v| v.as_str()).unwrap_or(id.as_str()).to_string()
+    };
     for (id, row) in table {
-        let name = row.get("name").and_then(|v| v.as_str()).unwrap_or(id.as_str());
-        if !s.kit_filter_matches(id, name) {
+        let name = name_of(id, row);
+        if !s.kit_filter_matches(id, &name) {
             continue;
         }
+        // Two templates can share a name; the id tells them apart.
+        let twins = table.iter().filter(|(other, r)| *other != id && name_of(other, r) == name).count();
+        let name = if twins > 0 { format!("{name} · {id}") } else { name };
         shown += 1;
         let selected = matches!(
             &s.selection,
@@ -124,7 +131,21 @@ fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
     }
     let mut column = col().w_full().gap(8.0).child(shell::kicker(k, &format!("{title} · {}", table.len()))).child(head);
     if table.is_empty() {
-        column = column.child(shell::prose(k, "No templates yet. Add one to preview real data on the card."));
+        column = column
+            .child(shell::prose(
+                k,
+                &format!(
+                    "No {} yet. The card below shows the layout with placeholder text; add one to see real data on it.",
+                    title.to_lowercase()
+                ),
+            ))
+            .child(
+                Button::new(format!("Add {}", title.trim_end_matches('s').to_lowercase()))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut Studio| s.add_kit_entry())
+                    .build(k)
+                    .key("kit-add-first"),
+            );
     } else if shown == 0 {
         column = column.child(shell::prose(k, "No templates match this filter."));
     } else {
@@ -161,7 +182,25 @@ fn slot_tools(s: &Studio, k: &Kit, layer: &mut Vec<El>, face: &CardFace) -> El {
         .open_book_doc()
         .map(|book| book.kit.kind_fields(s.kit_kind.as_str()))
         .unwrap_or_default();
-    let mut col_ = col().w_full().gap(8.0).child(shell::kicker(k, "Slots"));
+    let mut col_ = col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Card size (points)"))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .child(pickers::number(
+                    k, s, "card-face-w", "Width", face.w.round() as i64, 120..=800,
+                    |s, w| s.set_card_face_size(Some(w), None),
+                ))
+                .child(pickers::number(
+                    k, s, "card-face-h", "Height", face.h.round() as i64, 120..=1000,
+                    |s, h| s.set_card_face_size(None, Some(h)),
+                )),
+        )
+        .child(shell::kicker(k, "Slots"));
     let placed: Vec<&str> = face.slots.iter().map(|slot| slot.id.as_str()).collect();
     let available: Vec<(&'static str, String)> = card_slot_catalog()
         .into_iter()
@@ -190,7 +229,18 @@ fn slot_tools(s: &Studio, k: &Kit, layer: &mut Vec<El>, face: &CardFace) -> El {
             col_ = col_
                 .child(shell::kicker(k, &format!("{} slot", slot.label)))
                 .child(bind_picker(s, k, layer, &kind_fields, slot))
-                .child(shell::kicker(k, "Move"))
+                .child(shell::kicker(k, "Position and size (% of the card)"))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .child(geom(s, k, slot, "x", "Left", slot.x))
+                        .child(geom(s, k, slot, "y", "Top", slot.y))
+                        .child(geom(s, k, slot, "w", "Width", slot.w))
+                        .child(geom(s, k, slot, "h", "Height", slot.h)),
+                )
+                .child(shell::kicker(k, "Nudge"))
                 .child(
                     row()
                         .gap(6.0)
@@ -199,7 +249,6 @@ fn slot_tools(s: &Studio, k: &Kit, layer: &mut Vec<El>, face: &CardFace) -> El {
                         .child(nudge(k, "↑", "Move up", 0.0, -0.02, 0.0, 0.0))
                         .child(nudge(k, "↓", "Move down", 0.0, 0.02, 0.0, 0.0)),
                 )
-                .child(shell::kicker(k, "Size"))
                 .child(
                     row()
                         .gap(6.0)
@@ -330,6 +379,18 @@ fn bind_picker(
             }
         })
         .build(k, layer)
+}
+
+fn geom(s: &Studio, k: &Kit, slot: &CardSlot, field: &'static str, label: &str, value: f32) -> El {
+    pickers::number(
+        k,
+        s,
+        &format!("card-slot-{}-{field}", slot.id),
+        label,
+        (value * 100.0).round() as i64,
+        0..=100,
+        move |s, percent| s.set_card_slot_geom(field, percent),
+    )
 }
 
 fn nudge(k: &Kit, label: &str, help: &str, dx: f32, dy: f32, dw: f32, dh: f32) -> El {

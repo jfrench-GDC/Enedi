@@ -160,7 +160,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 .child(preview(s, k, book, face, &tabs, zone).grow(1.0).min_w(0.0))
                 .child(
                     palette(s, k, book, face, zone)
-                        .w(238.0)
+                        .w(184.0)
                         .min_w(133.0)
                         .shrink(),
                 ),

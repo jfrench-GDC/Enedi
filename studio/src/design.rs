@@ -42,7 +42,8 @@ const LINE_KEYS: &[&str] = &[
     "plea_success",
     "plea_fail",
     "knife_resolve",
-    "knife_finesse",
+    "knife_force",
+    "knife_force_fail",
     "knife_fail",
     "knife_hold",
 ];
@@ -126,9 +127,9 @@ fn header(k: &Kit, title: &str, open: bool) -> El {
         .child(
             text(title.to_owned())
                 .font(TextStyle {
-                    family: rune::Family::Named("Fraunces"),
+                    family: rune::Family::Named("IM FELL English"),
                     size: 16.0,
-                    weight: 700.0,
+                    weight: 400.0,
                     ..k.ty.body
                 })
                 .color(shell::cream())
@@ -704,9 +705,9 @@ fn section(k: &Kit, label: &str) -> El {
 fn card_title(k: &Kit, label: &str) -> El {
     text(label.to_owned())
         .font(TextStyle {
-            family: rune::Family::Named("Fraunces"),
+            family: rune::Family::Named("IM FELL English"),
             size: 14.0,
-            weight: 700.0,
+            weight: 400.0,
             ..k.ty.body
         })
         .color(shell::cream())

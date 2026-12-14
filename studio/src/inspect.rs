@@ -222,7 +222,11 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(area(k, s, "What a look shows", "text"))
             .child(line(k, s, "Words", "words"))
             .child(flag(k, s, "Hidden until they look", "hidden"))
-            .child(line(k, s, "Blocked by item", "blocked_by"))
+            .child({
+                let current = s.drafts.get("blocked_by").map(|edit| edit.text.clone()).unwrap_or_default();
+                draft_select(k, s, layer, "Blocked by item", "blocked_by", s.item_id_choices(&current))
+            })
+            .child(area(k, s, "What a look shows once it is taken", "text_unblocked"))
             .child(line(k, s, "Wake encounter", "wake_encounter")),
         (Selection::Feature { .. }, "Check") => {
             let mut abilities = vec![pair("", "None")];
@@ -257,31 +261,41 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(line(k, s, "Reacts to secrets", "reacts")),
         (Selection::Person(_), "Lines") => body
             .child(line(k, s, "Plea DC", "plea_dc"))
-            .child(line(k, s, "Knife DC", "knife_dc"))
+            .child(line(k, s, "Knife DC (the ask)", "knife_dc"))
+            .child(knife_routes(k, s, layer))
             .child(lines(s, k)),
         (Selection::Person(_), _) => body.child(line_sounds(k, s, layer)),
-        (Selection::Item(_), "Basics") => body
-            .child(line(k, s, "Name", "name"))
-            .child(draft_select(
-                k,
-                s,
-                layer,
-                "Kind",
-                "kind",
-                vec![
-                    pair("weapon", "Weapon"),
-                    pair("tool", "Tool"),
-                    pair("document", "Document"),
-                    pair("clue", "Clue"),
-                    pair("collectable", "Collectable"),
-                    pair("armor", "Armor"),
-                    pair("consumable", "Consumable"),
-                    pair("generic", "Generic"),
-                ],
-            ))
-            .child(place_choice(k, s, layer, "Location", "at"))
-            .child(feature_choice(k, s, layer))
-            .child(flag(k, s, "Tucked away until they look", "tucked")),
+        (Selection::Item(_), "Basics") => {
+            let basics = body
+                .child(line(k, s, "Name", "name"))
+                .child(draft_select(
+                    k,
+                    s,
+                    layer,
+                    "Kind",
+                    "kind",
+                    vec![
+                        pair("weapon", "Weapon"),
+                        pair("tool", "Tool"),
+                        pair("document", "Document"),
+                        pair("clue", "Clue"),
+                        pair("collectable", "Collectable"),
+                        pair("armor", "Armor"),
+                        pair("consumable", "Consumable"),
+                        pair("generic", "Generic"),
+                    ],
+                ))
+                .child(place_choice(k, s, layer, "Location", "at"))
+                .child(feature_choice(k, s, layer))
+                .child(flag(k, s, "Tucked away until they look", "tucked"))
+                .child(line(k, s, "Light (0–2, blank uses the Kit)", "light"))
+                .child(kindles_toggle(k, s));
+            if s.selected_item_light() > 0 {
+                basics.child(starts_lit(k, s))
+            } else {
+                basics
+            }
+        }
         (Selection::Item(_), "Text") => body
             .child(area(k, s, "When they can take it", "found"))
             .child(area(k, s, "What it says", "text"))
@@ -872,6 +886,85 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     column
+}
+
+/// Asking for the carried item, then forcing it. Each route names the ability
+/// that rolls and the pool points it spends (hit or miss). The force route can
+/// stay shut until the ask has been refused. Blank means the engine's old pair.
+fn knife_routes(k: &Kit, s: &Studio, layer: &mut Vec<El>) -> El {
+    let mut abilities = vec![pair("", "Default")];
+    abilities.extend(fields::ability_choices(s, false));
+    let force_pick = abilities.clone();
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::prose(
+            k,
+            "Asking for the item rolls the ask ability; a miss is his refusal. \
+             The force route then rolls its own ability and, when marked, only \
+             opens after that refusal. Leave blank to keep the old Insight ask \
+             and Finesse take.",
+        ))
+        .child(draft_select(
+            k,
+            s,
+            layer,
+            "He mentions it when",
+            "knife.revealed_by",
+            vec![
+                pair("", "Offered from the start"),
+                pair("ask", "You question him"),
+            ],
+        ))
+        .children(knife_mention_warning(s).map(|text| {
+            shell::prose(k, &text).key("inspect-knife-mention-warning")
+        }))
+        .child(draft_select(k, s, layer, "Ask with", "knife.ask.ability", abilities))
+        .child(line(k, s, "Ask costs (points)", "knife.ask.cost"))
+        .child(draft_select(k, s, layer, "Force with", "knife.force.ability", force_pick))
+        .child(line(k, s, "Force DC", "knife.force.dc"))
+        .child(line(k, s, "Force costs (points)", "knife.force.cost"))
+        .child(flag(k, s, "Force only after he refuses", "knife.force.needs_refusal"))
+}
+
+/// A knife route needs a reachable mention: the question has to be authored and
+/// has to actually bring the item up, or the route can never open (D-035).
+fn knife_mention_warning(s: &Studio) -> Option<String> {
+    let draft = |key: &str| {
+        s.drafts
+            .get(key)
+            .map(|edit| edit.text.trim().to_string())
+            .unwrap_or_default()
+    };
+    let has_routes = ["knife.ask.ability", "knife.force.ability"]
+        .iter()
+        .any(|key| !draft(key).is_empty());
+    let topic = draft("knife.revealed_by");
+    if topic.is_empty() {
+        return has_routes.then(|| {
+            "Warning: no mention is set, so the knife can be asked for before he \
+             ever brings it up."
+                .to_string()
+        });
+    }
+    let reply = draft(&format!("line.{topic}")).to_lowercase();
+    if reply.is_empty() {
+        return Some(format!(
+            "Warning: the '{topic}' line is empty, so he never mentions the knife \
+             and the routes can never open."
+        ));
+    }
+    let names_it = |word: &str| {
+        reply
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part == word)
+    };
+    (!names_it("knife") && !names_it("blade")).then(|| {
+        format!(
+            "Warning: the '{topic}' line never mentions the knife, so the routes \
+             open on a reply that does not bring it up."
+        )
+    })
 }
 
 fn lines(s: &Studio, k: &Kit) -> El {
@@ -1663,6 +1756,26 @@ fn flag_owned(k: &Kit, s: &Studio, label: &str, key: String) -> El {
         .build(k)
 }
 
+/// Matches or tinder: carrying the item lets the player relight a flame.
+pub(crate) fn kindles_toggle(k: &Kit, s: &Studio) -> El {
+    let on = s.drafts.get("kindles").is_some_and(|edit| edit.text == "true");
+    Button::new(if on { "Lights a flame: on" } else { "Lights a flame: off" })
+        .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+        .help("Matches, tinder: carrying it lets the player relight a put-out light")
+        .on_press(move |s: &mut Studio| s.set_draft("kindles", if on { "false" } else { "true" }))
+        .build(k)
+}
+
+/// A light source's "Starts lit" toggle; the draft reads `false` only when it starts put out.
+pub(crate) fn starts_lit(k: &Kit, s: &Studio) -> El {
+    let on = s.drafts.get("lit").is_none_or(|edit| edit.text != "false");
+    Button::new(if on { "Starts lit: on" } else { "Starts lit: off" })
+        .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+        .help("Off means the scenario starts with this light put out; the player can light it")
+        .on_press(move |s: &mut Studio| s.set_draft("lit", if on { "false" } else { "true" }))
+        .build(k)
+}
+
 fn line(k: &Kit, s: &Studio, label: &str, key: &'static str) -> El {
     line_owned(k, s, label, key.to_string())
 }
@@ -1890,5 +2003,160 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find("door-force-door.the-kiosk.force").is_some());
+    }
+
+    fn skiffman_runtime(editable: bool) -> Runtime<Studio> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prototype/scenarios/nightmare_dicebound.yaml");
+        let mut scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
+        scene.built_in = !editable;
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.select_person("the-captain");
+        let mut rt = Runtime::new(
+            s,
+            inspector,
+            (360.0, 2400.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn the_skiffman_lines_tab_shows_the_ask_then_force_knife_routes() {
+        let mut rt = skiffman_runtime(false);
+        let captain = rt
+            .state
+            .open_scenario()
+            .unwrap()
+            .people
+            .iter()
+            .find(|person| person.id == "the-captain")
+            .unwrap()
+            .clone();
+        // Authored: ask with Insight, force with Brawn once he has refused.
+        assert_eq!(captain.knife_dc, "12");
+        assert_eq!(captain.knife.revealed_by, "ask");
+        assert_eq!(captain.knife.ask_ability, "Insight");
+        assert_eq!(captain.knife.ask_cost, "1");
+        assert_eq!(captain.knife.force_ability, "Brawn");
+        assert_eq!(captain.knife.force_dc, "12");
+        assert_eq!(captain.knife.force_cost, "1");
+        assert!(captain.knife.force_needs_refusal);
+        for key in ["knife_resolve", "knife_force", "knife_force_fail", "knife_hold", "knife_fail"] {
+            assert!(
+                captain.lines.iter().any(|(row, text)| row == key && !text.is_empty()),
+                "{key} is authored"
+            );
+        }
+        press(&mut rt, "inspector-tab-Lines");
+        assert!(rt.find("inspector-page-Person-Lines").is_some());
+        // Bound ability pickers, not free text.
+        assert!(rt.find("inspect-select-knife.revealed_by-trigger").is_some());
+        assert!(rt.find("inspect-select-knife.ask.ability-trigger").is_some());
+        assert!(rt.find("inspect-select-knife.force.ability-trigger").is_some());
+        // The authored question mentions the knife: no warning.
+        assert!(rt.find("inspect-knife-mention-warning").is_none());
+        let drafts = &rt.state.drafts;
+        assert_eq!(drafts["knife.revealed_by"].text, "ask");
+        assert_eq!(drafts["knife.ask.ability"].text, "Insight");
+        assert_eq!(drafts["knife.force.ability"].text, "Brawn");
+        assert_eq!(drafts["knife.force.needs_refusal"].text, "true");
+        // The ability menu offers the ruleset's attributes.
+        press(&mut rt, "inspect-select-knife.force.ability-trigger");
+        assert!(rt.find("option1").is_some());
+        press(&mut rt, "option0");
+        assert_eq!(rt.state.drafts["knife.force.ability"].text, "");
+    }
+
+    #[test]
+    fn the_knife_mention_picker_commits_and_warns_when_unreachable() {
+        let mut rt = skiffman_runtime(true);
+        press(&mut rt, "inspector-tab-Lines");
+        // Bound menu: pick "Offered from the start" and the routes warn.
+        press(&mut rt, "inspect-select-knife.revealed_by-trigger");
+        press(&mut rt, "option0");
+        assert_eq!(rt.state.drafts["knife.revealed_by"].text, "");
+        assert!(rt.find("inspect-knife-mention-warning").is_some());
+        press(&mut rt, "inspect-select-knife.revealed_by-trigger");
+        press(&mut rt, "option1");
+        assert_eq!(rt.state.drafts["knife.revealed_by"].text, "ask");
+        assert!(rt.find("inspect-knife-mention-warning").is_none());
+        // A question that never names the knife warns too.
+        rt.state.set_draft("line.ask", "He tells you to get back in the skiff.");
+        assert!(super::knife_mention_warning(&rt.state)
+            .unwrap()
+            .contains("never mentions the knife"));
+        rt.state.set_draft("line.ask", "");
+        assert!(super::knife_mention_warning(&rt.state)
+            .unwrap()
+            .contains("is empty"));
+        rt.state.set_draft("line.ask", "His hand rests on the fisher's knife.");
+        assert!(super::knife_mention_warning(&rt.state).is_none());
+        rt.state.set_draft("knife.revealed_by", "");
+        rt.state.commit_selection();
+        let captain = rt
+            .state
+            .open_scenario()
+            .unwrap()
+            .people
+            .iter()
+            .find(|person| person.id == "the-captain")
+            .unwrap()
+            .clone();
+        assert_eq!(captain.knife.revealed_by, "");
+        assert_eq!(captain.knife.ask_ability, "Insight");
+    }
+
+    #[test]
+    fn the_skiffman_knife_routes_commit_and_clear_through_drafts() {
+        let mut rt = skiffman_runtime(true);
+        rt.state.set_draft("knife.force.ability", "Finesse");
+        rt.state.set_draft("knife.force.cost", "2");
+        rt.state.set_draft("knife.force.dc", "14");
+        rt.state.set_draft("knife.force.needs_refusal", "false");
+        rt.state.set_draft("knife.ask.cost", "2");
+        rt.state.set_draft("line.knife_force", "He lets go.");
+        rt.state.commit_selection();
+        let routes = |rt: &Runtime<Studio>| {
+            rt.state
+                .open_scenario()
+                .unwrap()
+                .people
+                .iter()
+                .find(|person| person.id == "the-captain")
+                .unwrap()
+                .clone()
+        };
+        let captain = routes(&rt);
+        assert_eq!(captain.knife.force_ability, "Finesse");
+        assert_eq!(captain.knife.force_cost, "2");
+        assert_eq!(captain.knife.force_dc, "14");
+        assert!(!captain.knife.force_needs_refusal);
+        assert_eq!(captain.knife.ask_cost, "2");
+        assert_eq!(captain.knife.ask_ability, "Insight");
+        assert!(captain
+            .lines
+            .iter()
+            .any(|(key, text)| key == "knife_force" && text == "He lets go."));
+        assert!(rt.state.dirty);
+        // Blank everything and the person keeps no knife block (the old pair).
+        for key in [
+            "knife.revealed_by",
+            "knife.ask.ability",
+            "knife.ask.cost",
+            "knife.force.ability",
+            "knife.force.dc",
+            "knife.force.cost",
+        ] {
+            rt.state.set_draft(key, "");
+        }
+        rt.state.commit_selection();
+        assert_eq!(routes(&rt).knife, crate::model::KnifeRoutes::default());
     }
 }

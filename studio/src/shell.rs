@@ -1,7 +1,8 @@
 //! Window chrome shared by the library, the scenario board, and the rules shelf.
 //!
-//! One theme: Enedi brand tokens matching `site/index.html` (ink / bone / brass,
-//! Fraunces + Outfit).
+//! One theme: the folk palette from `site/index.html` (ink `#181511`, bone
+//! `#F5E8D0`, red `#851F1B`). Headlines are IM FELL English, labels are IM FELL
+//! English SC, and body type is Alegreya. The app sits on ink; bone is the type.
 
 use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextEdit, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
@@ -9,7 +10,7 @@ use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
 use crate::icons;
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, Kit, PaletteFocus,
-    PaletteSeed, SidebarRow, TextArea, TextInput, glyphs,
+    PaletteSeed, Radius, SidebarRow, TextArea, TextInput, glyphs,
 };
 
 use crate::model::{AssetKind, Studio, Surface};
@@ -65,14 +66,17 @@ pub fn nudge_user_zoom(user: f32, direction: i8) -> f32 {
 }
 
 pub fn theme() -> Kit {
-    Kit::from_palette_focus(
+    let mut kit = Kit::from_palette_focus(
         PaletteSeed {
             bg: ink(),
             fg: bone(),
             accent: brass(),
         },
         PaletteFocus::Accent,
-    )
+    );
+    // Square cuts, matching the site's frames. A little radius only on the largest plates.
+    kit.radius = Radius { xs: 0.0, sm: 0.0, md: 0.0, lg: 2.0, xl: 2.0 };
+    kit
 }
 
 /// Drawn, branded tips (not AppKit). Snappy show; bone on ink-deep plate.
@@ -146,12 +150,8 @@ pub fn frame(
         );
     }
     let toolbar = Toolbar::new().leading(title).trailing(trailing);
-    let mut split = SplitView::new(page);
-    // The browser build is one table's page: no app navigation to open.
-    if !crate::net::IN_BROWSER {
-        split = split.sidebar(&s.sidebar, |s: &mut Studio| &mut s.sidebar, system_nav(s, k));
-    }
-    let mut split = split
+    let mut split = SplitView::new(page)
+        .sidebar(&s.sidebar, |s: &mut Studio| &mut s.sidebar, system_nav(s, k))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .toolbar_in_panel()
@@ -170,7 +170,8 @@ pub fn frame(
 
 fn system_nav(s: &Studio, k: &Kit) -> El {
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
-    let my_rules = s.surface == Surface::Rules && s.rules_mine;
+    let design = s.design_tool();
+    let my_rules = s.surface == Surface::Rules && s.rules_mine && design.is_none();
     let my_assets = s.surface == Surface::Assets && s.assets_mine;
     let community_count = |kind: &str| s.platform.store.listings.iter().filter(|row| row.kind == kind).count();
     let scenario_count = (crate::model::shop_offer_scenarios().len()
@@ -271,7 +272,7 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     "nav-my-rules",
                     0,
                     my_rules,
-                    |s, _| s.show_my_rules(),
+                    |s, _| s.show_rules_book_or_shelf(),
                 ))
                 .row(nav_row(
                     k,
@@ -292,6 +293,7 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     |s, _| s.show_pack_import(),
                 )),
         );
+    sidebar = sidebar.child(nav_divider(k, "nav-divider-design")).section(design_section(s, k, design));
     if s.platform.admin {
         let pending = s.platform.store.pending_count() + s.platform.store.open_reports();
         let mut review = SidebarRow::new("Store review")
@@ -323,6 +325,35 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
         })
         .build(k)
         .w(280.0)
+}
+
+/// Table Designer, Kit, Engine and World: the tools that build a ruleset, apart from the
+/// book that describes it. Each opens on the ruleset you pick.
+fn design_section(s: &Studio, k: &Kit, active: Option<crate::model::DesignTool>) -> SidebarSection {
+    use crate::model::DesignTool;
+    let icon_of = |tool: DesignTool| -> &'static Icon {
+        match tool {
+            DesignTool::Table => &icons::SCROLL,
+            DesignTool::Kit => &icons::CHEST,
+            DesignTool::Engine => &icons::GEAR,
+            DesignTool::World => &icons::DOOR,
+        }
+    };
+    let open_name = s.open_book_doc().map(|book| book.name.clone());
+    let mut section = SidebarSection::new("Design");
+    for tool in DesignTool::ALL {
+        let mut row = SidebarRow::new(tool.label())
+            .icon(icon_of(tool))
+            .selected(active == Some(tool))
+            .on_select(move |s: &mut Studio, _| s.show_design(tool));
+        if active == Some(tool) {
+            if let Some(name) = open_name.clone().filter(|_| s.book.is_some()) {
+                row = row.detail(name);
+            }
+        }
+        section = section.row(row.build(k).key(tool.key()));
+    }
+    section
 }
 
 fn nav_row(
@@ -541,12 +572,7 @@ fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
         )
         .child(
             text(cover_initials(title))
-                .font(TextStyle {
-                    family: Family::Named("Fraunces"),
-                    size: 32.0,
-                    weight: 650.0,
-                    ..k.ty.body_medium
-                })
+                .font(serif(k, 32.0))
                 .color(color("#C6A15A").alpha(0.88)),
         )
         .child(
@@ -841,59 +867,36 @@ pub fn kicker(k: &Kit, value: &str) -> El {
         .min_w(0.0)
 }
 
-/// Sidebar identity — balanced die-on-left lockup above Play (not a nav row).
-///
-/// Die height ≈ Enedi only; **bottom-left** of the die sits on Enedi’s baseline
-/// (the mark’s left foot is lower than its right tip — nudge up so that foot lands).
-/// ENGINE right-aligned under Enedi. Toolbar 16s stay for solitary chrome icons.
+/// Sidebar identity. Stone ink and the ENEDI capitals are the same height, then centered.
 fn sidebar_brand(k: &Kit) -> El {
-    // Site `.lockup-engine`: Outfit 0.58rem, weight 500, tracking 0.28em.
-    let engine = TextStyle {
-        family: Family::Named("Outfit"),
-        size: 9.0,
-        weight: 500.0,
-        tracking: 0.28 * 9.0,
-        ..k.ty.small
-    };
-    // Mark viewBox 132×118 → ~28×25. Icon el is square; size by height so it isn’t clipped.
-    const MARK_H: f32 = 25.0;
-    const MARK_W: f32 = MARK_H * 132.0 / 118.0;
+    // Engraved mark viewBox is 24; the stones run y 3.78–20.08.
+    const MARK: f32 = 28.0;
+    const STONE: f32 = MARK * (20.08 - 3.78) / 24.0;
+    // Drawn cap ink of IM FELL English “ENEDI”, measured against the em.
+    const CAP: f32 = 0.749;
+    let size = STONE / CAP;
     row()
         .key("enedi-sidebar-brand")
         .w_full()
-        .h(42.0)
+        .h(40.0)
         .pl(8.0)
         .pr(8.0)
         .gap(8.0)
-        .items_start() // die with Enedi; ENGINE hangs below
+        .center_y()
+        .child(icon(&icons::ENEDI, MARK).color(bone()).a11y_hidden())
         .child(
-            row()
-                .size(MARK_W, MARK_H)
-                .center()
-                // Left foot of the die is ~2pt below the right tip in the viewBox;
-                // raise so that left bottom meets Enedi’s baseline (not the right tip).
-                .mt(-2.0)
-                .child(icon(&icons::ENEDI, MARK_H).color(bone()).a11y_hidden()),
-        )
-        .child(
-            col()
-                .gap(0.0)
-                .items_end()
-                .shrink()
-                .min_w(0.0)
-                .child(
-                    text("Enedi".to_owned())
-                        .font(serif(k, 22.0))
-                        .color(bone())
-                        .key("enedi-name"),
-                )
-                .child(
-                    text("ENGINE".to_owned())
-                        .font(engine)
-                        .color(muted())
-                        .pt(3.0)
-                        .key("enedi-engine"),
-                ),
+            text("ENEDI".to_owned())
+                .font(TextStyle {
+                    family: Family::Named("IM FELL English"),
+                    size,
+                    weight: 400.0,
+                    line_height: STONE,
+                    tracking: 0.03 * size,
+                    ..k.ty.body
+                })
+                .color(bone())
+                .mt(STONE * 0.125)
+                .key("enedi-name"),
         )
         .label("Enedi Engine, home")
         .on_press(|s: &mut Studio| s.show_home())
@@ -1110,37 +1113,37 @@ fn shop_credit_value(k: &Kit, role: &str, name: &str, index: usize) -> El {
 
 /// Site `--ink`
 pub fn ink() -> rune::Color {
-    color("#1B2838")
+    color("#181511")
 }
 
-/// Site `--ink-deep`
+/// A step under ink, for plates that sit on the page.
 pub fn ink_deep() -> rune::Color {
-    color("#121A24")
+    color("#100E0C")
 }
 
-/// Site `--ink-raise`
+/// A step above ink, for borders and raised dark plates.
 pub fn ink_raise() -> rune::Color {
-    color("#243447")
+    color("#2A2622")
 }
 
 /// Site `--bone`
 pub fn bone() -> rune::Color {
-    color("#E8DCC8")
+    color("#F5E8D0")
 }
 
-/// Site `--bone-2`
+/// A lighter bone, for a card sitting on bone.
 pub fn bone_2() -> rune::Color {
-    color("#F4EBDD")
+    color("#FBF3E4")
 }
 
-/// Site `--brass`
+/// Site red. The name stays `brass` so existing call sites keep one accent.
 pub fn brass() -> rune::Color {
-    color("#C6A15A")
+    color("#851F1B")
 }
 
-/// Site `--muted`
+/// Secondary type on an ink plate.
 pub fn muted() -> rune::Color {
-    color("#C4B7A4")
+    color("#C9BBA8")
 }
 
 /// Alias — prefer [`bone`] for new call sites.
@@ -1148,24 +1151,35 @@ pub fn cream() -> rune::Color {
     bone()
 }
 
-/// Site Fraunces display / titles.
+/// Site headlines. IM FELL English has one weight; heavier requests faux-bold.
 pub fn serif(k: &Kit, size: f32) -> TextStyle {
     TextStyle {
-        family: Family::Named("Fraunces"),
+        family: Family::Named("IM FELL English"),
         size,
-        weight: 560.0,
-        tracking: -0.03 * size,
+        weight: 400.0,
+        tracking: 0.0,
         ..k.ty.body_medium
     }
 }
 
-/// Site Outfit UI / ENGINE tracking.
+/// Site body.
 #[allow(dead_code)]
 pub fn sans(k: &Kit, size: f32) -> TextStyle {
     TextStyle {
-        family: Family::Named("Outfit"),
+        family: Family::Named("Alegreya"),
         size,
         weight: 400.0,
+        ..k.ty.body
+    }
+}
+
+/// Site labels. The small-caps face draws the capitals; do not also uppercase the string.
+pub fn small_caps(k: &Kit, size: f32) -> TextStyle {
+    TextStyle {
+        family: Family::Named("IM FELL English SC"),
+        size,
+        weight: 400.0,
+        tracking: 0.04 * size,
         ..k.ty.body
     }
 }
@@ -1213,9 +1227,6 @@ fn actions(s: &Studio, k: &Kit) -> El {
         }
     }
     if s.surface == Surface::Desk {
-        if crate::net::IN_BROWSER {
-            return band;
-        }
         let open = s.editor_open;
         return band.child(
             Button::new("Edit")
@@ -1508,16 +1519,43 @@ pub fn status_color(status: &str) -> rune::Color {
 }
 
 fn label_style(k: &Kit) -> TextStyle {
-    TextStyle {
-        family: Family::Named("Outfit"),
-        weight: 500.0,
-        tracking: 0.12,
-        ..k.ty.small
+    small_caps(k, k.ty.small.size)
+}
+
+/// Older call sites still name the navy and gold hexes. Map them onto the folk palette
+/// so a plate painted `#1B2838` becomes ink and a `#C6A15A` mark becomes the red.
+fn folk_hex(hex: &str) -> &str {
+    let body = hex.trim().trim_start_matches('#');
+    if body.eq_ignore_ascii_case("1B2838") || body.eq_ignore_ascii_case("16202c") {
+        "#181511"
+    } else if body.eq_ignore_ascii_case("121A24") || body.eq_ignore_ascii_case("0c0a08") {
+        "#100E0C"
+    } else if body.eq_ignore_ascii_case("243447") || body.eq_ignore_ascii_case("1c2836") {
+        "#2A2622"
+    } else if body.eq_ignore_ascii_case("2E4055") {
+        "#3A342C"
+    } else if body.eq_ignore_ascii_case("E8DCC8") {
+        "#F5E8D0"
+    } else if body.eq_ignore_ascii_case("F4EBDD") {
+        "#FBF3E4"
+    } else if body.eq_ignore_ascii_case("C6A15A")
+        || body.eq_ignore_ascii_case("8A6A2E")
+        || body.eq_ignore_ascii_case("E4C878")
+    {
+        "#851F1B"
+    } else if body.eq_ignore_ascii_case("F6E2A8") {
+        "#E8C8C4"
+    } else if body.eq_ignore_ascii_case("5A4010") || body.eq_ignore_ascii_case("1a0a00") {
+        "#3A1412"
+    } else if body.eq_ignore_ascii_case("C4B7A4") || body.eq_ignore_ascii_case("B8B0A0") || body.eq_ignore_ascii_case("BBB0A0") {
+        "#C9BBA8"
+    } else {
+        hex
     }
 }
 
 pub fn color(hex: &str) -> rune::Color {
-    match rune::color::hex(hex) {
+    match rune::color::hex(folk_hex(hex)) {
         Some(color) => color,
         None => rune::oklch(0.2, 0.01, 50.0),
     }

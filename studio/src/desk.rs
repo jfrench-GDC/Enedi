@@ -5,12 +5,13 @@
 //! GM desk. Each block reads the table and sends the same actions as the desk client.
 
 use rune::{
-    Align, El, Family, LineCap, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text,
+    Align, El, Family, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text,
 };
 use rune_kit::{Button, ButtonVariant, Field, Kit, Slider, TextInput};
 use serde_json::Value;
 
 use crate::cards;
+use crate::dice;
 use crate::icons;
 use crate::model::{Book, DeskFace, ScreenBlock, Studio};
 use crate::shell;
@@ -181,23 +182,22 @@ pub(crate) fn create_case_panel(s: &Studio, k: &Kit, state: &Value) -> El {
         if named.is_empty() { "You".into() } else { named }
     };
     let title = case_title(&string(state, "scenario"));
-    let briefing = paras(&string(state, "scenario_description"));
-    let prologue = string(state, "intro");
-    let background = paras(&string(&pc, "background"));
-    let lede = briefing
-        .first()
-        .cloned()
-        .or_else(|| (!prologue.is_empty()).then_some(prologue))
-        .unwrap_or_default();
-    let inv_blurb = background.first().cloned().unwrap_or_default();
+    let (story, background) = case_panel_copy(state, &pc);
+    // Chargen already presents who you play; the case panel is the premise only.
+    let show_investigator = !crate::chargen::open(state);
     let mut body = col().w_full().min_w(0.0).gap(16.0).key("create-case");
     if !title.is_empty() {
         body = body.child(display(k, &title, 20.0));
     }
-    if !lede.is_empty() {
-        body = body.child(quote(k, &trim_words(&lede, 42)));
+    for (i, para) in story.iter().enumerate() {
+        let block = quote(k, para);
+        body = body.child(if i == 0 {
+            block.key("create-case-synopsis")
+        } else {
+            block
+        });
     }
-    if !name.is_empty() {
+    if show_investigator && !name.is_empty() {
         let mut inv = col()
             .w_full()
             .min_w(0.0)
@@ -205,8 +205,13 @@ pub(crate) fn create_case_panel(s: &Studio, k: &Kit, state: &Value) -> El {
             .pt(4.0)
             .child(kicker_line(k, "INVESTIGATOR"))
             .child(display(k, &name, 17.0));
-        if !inv_blurb.is_empty() {
-            inv = inv.child(lead(k, &trim_words(&inv_blurb, 28)));
+        for (i, para) in background.iter().enumerate() {
+            let block = lead(k, para);
+            inv = inv.child(if i == 0 {
+                block.key("create-case-investigator")
+            } else {
+                block
+            });
         }
         body = body.child(inv);
     }
@@ -225,12 +230,26 @@ pub(crate) fn create_case_panel(s: &Studio, k: &Kit, state: &Value) -> El {
         )
 }
 
-fn trim_words(raw: &str, max: usize) -> String {
-    let words: Vec<&str> = raw.split_whitespace().collect();
-    if words.len() <= max {
-        return raw.to_string();
-    }
-    format!("{}…", words[..max].join(" "))
+/// Full scenario synopsis and investigator background for the join/chargen case panel.
+/// Prefer the longer authored briefing between description and intro so a short
+/// teaser description does not hide a full intro (and vice versa). No word clamps.
+fn case_panel_copy(state: &Value, pc: &Value) -> (Vec<String>, Vec<String>) {
+    let briefing = paras(&string(state, "scenario_description"));
+    let prologue = paras(&string(state, "intro"));
+    let story = match (briefing.is_empty(), prologue.is_empty()) {
+        (true, _) => prologue,
+        (_, true) => briefing,
+        (false, false) => {
+            let brief_len: usize = briefing.iter().map(|p| p.chars().count()).sum();
+            let prologue_len: usize = prologue.iter().map(|p| p.chars().count()).sum();
+            if prologue_len > brief_len {
+                prologue
+            } else {
+                briefing
+            }
+        }
+    };
+    (story, paras(&string(pc, "background")))
 }
 
 fn create_vitals(s: &Studio, k: &Kit, labels: &Value, budget: i32) -> El {
@@ -318,9 +337,9 @@ fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool)
         .child(
             text(value.to_string())
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 16.0,
-                    weight: 700.0,
+                    weight: 400.0,
                     ..k.ty.body
                 })
                 .color(shell::color("#C6A15A"))
@@ -364,7 +383,7 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
                     .radius(6.0)
                     .fill(shell::color("#E8DCC8").alpha(0.04))
                     .border(1.0, shell::color("#E8DCC8").alpha(0.12))
-                    .child(die_row_label(k, &name, sides))
+                    .child(die_row_label(k, &format!("Die {}", die + 1), sides))
                     .child(faces),
             );
         }
@@ -381,11 +400,13 @@ fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
         .child(
             el()
                 .size(16.0, 16.0)
-                .shape(die_face_shape(
+                .shape(die_face_shape_dressed(
                     sides,
                     shell::color("#E8DCC8").alpha(0.12),
                     shell::color("#C6A15A").alpha(0.9),
                     1.0,
+                    1.75,
+                    &dice::Dressing::small(),
                 )),
         )
         .child(
@@ -519,9 +540,9 @@ fn create_actions(
 fn display(k: &Kit, value: &str, size: f32) -> El {
     text(value.to_owned())
         .font(TextStyle {
-            family: Family::Named("Fraunces"),
+            family: Family::Named("IM FELL English"),
             size,
-            weight: 750.0,
+            weight: 400.0,
             ..k.ty.body_medium
         })
         .color(shell::cream())
@@ -551,9 +572,9 @@ fn lead(k: &Kit, value: &str) -> El {
 fn quote(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle {
-            family: Family::Named("Fraunces"),
+            family: Family::Named("IM FELL English"),
             size: 16.0,
-            weight: 450.0,
+            weight: 400.0,
             ..k.ty.body
         })
         .color(shell::color("#C4B7A4"))
@@ -623,6 +644,27 @@ fn labeled(labels: &Value, key: &str, fallback: &str) -> String {
         .to_string()
 }
 
+/// The latest table line; when the table has gone away, a way to ask again.
+fn table_status(s: &Studio, k: &Kit) -> El {
+    if s.status != crate::net::UNREACHABLE {
+        return shell::prose(k, &s.status);
+    }
+    col()
+        .gap(8.0)
+        .items_center()
+        .key("desk-unreachable")
+        .child(shell::prose(k, &s.status))
+        .child(Button::new("Try again")
+            .variant(ButtonVariant::Outline)
+            .disabled(crate::table::busy())
+            .on_press(|s: &mut Studio| {
+                s.status.clear();
+                s.refresh_desk();
+            })
+            .build(k)
+            .key("desk-retry"))
+}
+
 pub(crate) fn story_page(s: &Studio, k: &Kit) -> El {
     story(s, k)
 }
@@ -643,7 +685,7 @@ fn story(s: &Studio, k: &Kit) -> El {
     if state.is_none() {
         page = page.child(shell::prose(k, "Opening the table."));
         if !s.status.is_empty() {
-            page = page.child(shell::prose(k, &s.status));
+            page = page.child(table_status(s, k));
         }
         return page.child(composer(s, k));
     }
@@ -682,7 +724,7 @@ fn story(s: &Studio, k: &Kit) -> El {
             .child(shell::stack_title(k, &string(state, "scenario")))
             .child(shell::prose(k, "Choose a seat."))
             .child(seats)
-            .child(shell::prose(k, &s.status));
+            .child(table_status(s, k));
     }
     let log = s.desk_story == "log";
     page = page.child(story_switch(k, log));
@@ -1099,6 +1141,92 @@ fn hard_wrapped_prose_flows_but_keeps_paragraphs_and_lists() {
     let flowed = shell::reflow(raw);
     assert_eq!(flowed, "The bell has not rung in years.\n\nYou may:\n- climb\n- wait");
     assert_eq!(flowed.chars().count(), raw.chars().count());
+}
+
+#[cfg(test)]
+#[test]
+fn the_case_panel_keeps_the_full_synopsis_and_investigator_background() {
+    let description = "1920, Boston. A landlord named Mr. Knott has hired a small team of professional and amateur investigators to examine the Corbitt House in central Boston — an old, unsaleable house with a terrible reputation, where the Macario family met their end. The owner wants the mystery cleared and the house's name restored. The investigators must learn the house's history and face whatever haunts it.";
+    let background = "I stand as a man haunted, yet driven—a seeker of truths that most would flee from. I wear the weight of London's shadows upon me, an ever-growing burden of memories better left buried.\n\nIt began under the city—bodies twisted by a red, hungry ichor.";
+    let state = serde_json::json!({
+        "scenario": "The Haunting",
+        "scenario_description": description,
+        "intro": "Rain on the window.",
+        "pc": {"name": "Graduate Student", "background": background}
+    });
+    let pc = state.get("pc").cloned().unwrap_or(Value::Null);
+    let (story, inv) = case_panel_copy(&state, &pc);
+    assert_eq!(story.len(), 1);
+    assert_eq!(story[0], description);
+    assert!(!story[0].contains('…'), "synopsis must not be ellipsis-trimmed");
+    assert!(story[0].contains("face whatever haunts it."));
+    assert_eq!(inv.len(), 2);
+    assert!(inv[0].contains("seeker of truths"));
+    assert!(inv[1].contains("red, hungry ichor"));
+    assert!(inv.iter().all(|para| !para.contains('…')));
+
+    let intro_only = serde_json::json!({
+        "scenario_description": "",
+        "intro": "You wake with the dice still warm.\n\nThe letter waits.",
+        "pc": {"background": ""}
+    });
+    let (fallback, empty_inv) = case_panel_copy(&intro_only, &intro_only["pc"]);
+    assert_eq!(fallback, vec!["You wake with the dice still warm.", "The letter waits."]);
+    assert!(empty_inv.is_empty());
+
+    let teaser = serde_json::json!({
+        "scenario_description": "Fog over Minster.",
+        "intro": "Fog parts on the slipway. Salt and rot cling to the air. Through it all, a bell tolls—faint, mournful.",
+        "pc": {"background": ""}
+    });
+    let (longer, _) = case_panel_copy(&teaser, &teaser["pc"]);
+    assert_eq!(longer.len(), 1);
+    assert!(longer[0].contains("a bell tolls"), "prefer the longer authored briefing");
+}
+
+#[cfg(test)]
+#[test]
+fn the_case_panel_hides_investigator_while_chargen_shows_the_pc() {
+    use rune::{Env, Runtime};
+
+    let description = "Fog clings to the alleys of Minster-on-Sea like a shroud, masking its secrets beneath a pall of silence. Charles Mayhew, ever the seeker of truth, steps into this forsaken town, summoned by a letter inked with dread. Inspector Jamerson, a man not easily shaken, has written with words that quiver as if drawn from the depths of some nameless terror. There is something in Minster, he warns—a dark tendril rooted in the same crimson blight that Charles encountered in the forgotten recesses of London. There, beneath the city, the red ichor twisted men into ghastly shapes, horrors that lurked just beyond the lantern's light. Now, it seems, that corruption has found new soil to fester in.";
+    let background = "I stand as a man haunted, yet driven—a seeker of truths that most would flee from. I wear the weight of London's shadows upon me, an ever-growing burden of memories better left buried.\n\nIt began under the city—bodies twisted by a red, hungry ichor.";
+    let mut studio = Studio::sample();
+    studio.surface = crate::model::Surface::Desk;
+    studio.desk_face = DeskFace::Player;
+    studio.table_state = Some(serde_json::json!({
+        "scenario": "The Bell's Red Requiem",
+        "scenario_description": description,
+        "intro": "Fog parts on the slipway.",
+        "system": {"pool": true, "name": "Dicebound", "sheet": "dice"},
+        "pc": {
+            "name": "Charles Mayhew",
+            "background": background,
+            "sheet_chosen": false
+        },
+        "character_choice": {
+            "ruleset": "dicebound",
+            "ruleset_name": "Dicebound",
+            "template": "dicebound",
+            "schema": {"title": "Bound character", "sections": []},
+            "premades": [],
+            "written": {"name": "Charles Mayhew", "concept": ""}
+        }
+    }));
+    crate::chargen::sync(&mut studio);
+    let mut rt = Runtime::new(studio, crate::view, (1200.0, 900.0), Env { system_dark: true, scale: 2.0 });
+    rt.invalidate();
+    rt.frame(0.0);
+    assert!(rt.find("create-case").is_some());
+    assert!(rt.find("create-case-synopsis").is_some());
+    let (story, _) = case_panel_copy(
+        rt.state.table_state.as_ref().unwrap(),
+        &rt.state.table_state.as_ref().unwrap()["pc"],
+    );
+    assert!(story.iter().any(|para| para.contains("corruption has found new soil")));
+    assert!(story.iter().all(|para| !para.contains('…')), "no mid-sentence ellipsis trim");
+    assert!(rt.find("create-case-investigator").is_none(), "chargen already shows the investigator");
+    assert!(rt.find("chargen-card-written").is_some());
 }
 
 #[cfg(test)]
@@ -1952,6 +2080,7 @@ fn play_notes(k: &Kit, state: &Value, reach: bool) -> Option<El> {
 /// The place's air, in words. `light` is a candle (1) or a lantern (2), not a score.
 fn scene_air(env: &str) -> String {
     match env.trim().to_ascii_lowercase().as_str() {
+        "pitch" => "Pitch black".to_string(),
         "darkness" => "Pitch dark".to_string(),
         "fog" => "Thick fog".to_string(),
         "dim" => "Dim".to_string(),
@@ -1975,6 +2104,52 @@ fn scene_light(env: &str, light: i64) -> String {
         1 => "Candle".to_string(),
         n if n >= 2 => "Lantern".to_string(),
         _ => String::new(),
+    }
+}
+
+/// The place's additive Light (D-018): "Pitch black · -3 (darkness -2, fog -1)".
+/// Each part the engine summed is listed; put-out and outshone sources add 0.
+fn scene_light_reading(reading: &Value) -> String {
+    let Some(total) = reading.get("light").and_then(Value::as_i64) else {
+        return String::new();
+    };
+    let level = string(reading, "level");
+    let mut name = match level.as_str() {
+        "pitch" => "Pitch black".to_string(),
+        "darkness" => "Darkness".to_string(),
+        "fog" => "Fog".to_string(),
+        "dim" => "Dim".to_string(),
+        "lit" => "Lit".to_string(),
+        other => scene_air(other),
+    };
+    if name.is_empty() {
+        name = "Light".to_string();
+    }
+    let parts: Vec<String> = reading
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|part| {
+                    let label = string(part, "label");
+                    match string(part, "note").as_str() {
+                        "unlit" => format!("{label} unlit"),
+                        "outshone" => format!("{label} outshone"),
+                        "smothered" => format!("{label}, smothered"),
+                        _ => format!(
+                            "{label} {:+}",
+                            part.get("light").and_then(Value::as_i64).unwrap_or(0)
+                        ),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let total = if total == 0 { "0".to_string() } else { format!("{total:+}") };
+    if parts.len() < 2 {
+        format!("{name} · {total}")
+    } else {
+        format!("{name} · {total} ({})", parts.join(", "))
     }
 }
 
@@ -2422,22 +2597,26 @@ fn scene_block(s: &Studio, k: &Kit, state: &Value) -> El {
     if !description.is_empty() {
         column = column.child(shell::prose(k, &description));
     }
+    let reading = place.get("light_reading").filter(|r| r.is_object());
     let env = {
         let effective = string(&place, "effective_environment");
-        if effective.is_empty() {
+        if effective.is_empty() || reading.is_some() {
             string(&place, "environment")
         } else {
             effective
         }
     };
-    let light = place.get("light").and_then(Value::as_i64).unwrap_or(0);
-    if let Some(facts) = scene_facts(s, k, &env, light, state.get("present")) {
+    let lamp = match reading {
+        Some(reading) => scene_light_reading(reading),
+        None => scene_light(&env, place.get("light").and_then(Value::as_i64).unwrap_or(0)),
+    };
+    if let Some(facts) = scene_facts(s, k, &env, &lamp, state.get("present")) {
         column = column.child(facts);
     }
     column
 }
 
-fn scene_facts(s: &Studio, k: &Kit, env: &str, light: i64, present: Option<&Value>) -> Option<El> {
+fn scene_facts(s: &Studio, k: &Kit, env: &str, lamp: &str, present: Option<&Value>) -> Option<El> {
     let mut row = row().w_full().gap(6.0).key("scene-facts");
     let mut any = false;
     let air = scene_air(env);
@@ -2445,10 +2624,9 @@ fn scene_facts(s: &Studio, k: &Kit, env: &str, light: i64, present: Option<&Valu
         any = true;
         row = row.child(scene_fact(k, "Air", &air).grow(1.0).min_w(0.0));
     }
-    let lamp = scene_light(env, light);
     if !lamp.is_empty() {
         any = true;
-        row = row.child(scene_fact(k, "Light", &lamp).grow(1.0).min_w(0.0));
+        row = row.child(scene_fact(k, "Light", lamp).grow(1.0).min_w(0.0));
     }
     let people = present.and_then(Value::as_array).cloned().unwrap_or_default();
     let names: Vec<String> = people.iter().map(|person| string(person, "name")).filter(|name| !name.is_empty()).collect();
@@ -2847,18 +3025,16 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
             let look_label = label_of(&system, "look", "Look harder");
-            let look_hint = if vision < 1 {
-                "Needs Vision 1"
+            let look = if vision < 1 {
+                // The server still refuses; the face just stops offering it.
+                play_face(k, &look_label, "Needs Vision 1", false)
+                    .help("Needs a Vision die this round")
             } else {
-                "Vision 1"
+                play_face(k, &look_label, "Vision 1", true).on_press(|s: &mut Studio| {
+                    s.desk_act("/api/look", serde_json::json!({}));
+                })
             };
-            column = column.child(
-                play_face(k, &look_label, look_hint, vision >= 1)
-                    .on_press(|s: &mut Studio| {
-                        s.desk_act("/api/look", serde_json::json!({}));
-                    })
-                    .key("desk-look-harder"),
-            );
+            column = column.child(look.key("desk-look-harder"));
             if state
                 .get("scene")
                 .and_then(|scene| scene.get("ask_wait"))
@@ -3910,13 +4086,10 @@ fn face_used(face: &Value) -> i64 {
         .min(DICE_FACE_CAP)
 }
 
-fn die_id(die: &Value, index: usize) -> String {
-    let named = string(die, "id");
-    if named.is_empty() {
-        format!("die {}", index + 1)
-    } else {
-        named
-    }
+/// Dice are told apart by position — "Die 1", "Die 2" — not by their stored id.
+/// The ids (iron, glass, …) are only keys the engine matches rolls and omens against.
+fn die_label(index: usize) -> String {
+    format!("Die {}", index + 1)
 }
 
 fn face_marks(face: &Value) -> Vec<(&'static str, i64)> {
@@ -4040,7 +4213,7 @@ fn die_map_panel(k: &Kit, dice: &[Value], unlocked: u64) -> El {
     for (di, die) in dice.iter().enumerate() {
         let locked = di as u64 >= unlocked;
         let faces = array(die, "faces");
-        let title = die_id(die, di).to_uppercase();
+        let title = die_label(di).to_uppercase();
         column = column.child(die_shell(k, &title, locked).child(face_grid(k, &faces, locked)));
     }
     column
@@ -4101,7 +4274,7 @@ fn face_spend_panel(k: &Kit, dice: &[Value], points: i64, unlocked: u64) -> El {
     let mut open = 0usize;
     for (di, die) in dice.iter().enumerate() {
         let locked = di as u64 >= unlocked;
-        let id = die_id(die, di);
+        let id = die_label(di);
         let title = id.to_uppercase();
         if locked {
             column = column.child(die_shell(k, &title, true).child(lead(k, "Locked.")));
@@ -4211,9 +4384,9 @@ fn stat_tile(k: &Kit, name: &str, score: &str) -> El {
         .child(
             text(score.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 22.0,
-                    weight: 750.0,
+                    weight: 400.0,
                     ..k.ty.body_medium
                 })
                 .color(shell::cream()),
@@ -4843,9 +5016,9 @@ fn omen_card(k: &Kit, card: &Value, pc: &Value) -> El {
     body = body.child(
             text(name)
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 16.0,
-                    weight: 650.0,
+                    weight: 400.0,
                     ..k.ty.body
                 })
                 .color(shell::cream())
@@ -5125,14 +5298,19 @@ fn pack_block(s: &Studio, k: &Kit, state: &Value) -> El {
             .child(
                 text(name.clone())
                     .font(TextStyle {
-                        family: Family::Named("Fraunces"),
+                        family: Family::Named("IM FELL English"),
                         size: 16.0,
-                        weight: 650.0,
+                        weight: 400.0,
                         ..k.ty.body
                     })
                     .color(shell::color("#1a1206"))
                     .wrap(),
             );
+        if let Some(toggle) = light_toggle(k, item) {
+            body = body.child(
+                kicker_line(k, &light_status(item).to_uppercase()).color(shell::color("#8a5a12")),
+            ).child(toggle);
+        }
         if readable {
             body = body.child(
                 text(if unread { "UNREAD — TAP TO READ" } else { "TAP TO READ" })
@@ -5355,6 +5533,53 @@ fn fourth_hands(k: &Kit, state: &Value) -> El {
     column.key("fourth-hands")
 }
 
+/// "Lit · Light +2" or "Put out" for a light source; empty for anything else.
+fn light_status(item: &Value) -> String {
+    let light = item.get("light").and_then(Value::as_i64).unwrap_or(0);
+    if light <= 0 {
+        String::new()
+    } else if item.get("lit").and_then(Value::as_bool).unwrap_or(true) {
+        format!("Lit · Light +{light}")
+    } else {
+        "Put out".to_string()
+    }
+}
+
+/// Put out / Light for a carried light source.
+/// Whether the light button is blocked, and its tooltip. Lighting needs matches,
+/// tinder, or another flame burning in hand or in the room.
+fn light_toggle_help(item: &Value) -> (bool, &'static str) {
+    if item.get("lit").and_then(Value::as_bool).unwrap_or(true) {
+        (false, "Put the flame out; it adds no Light")
+    } else if truth(item, "can_light") {
+        (false, "Light it again")
+    } else {
+        (true, "You have nothing to light it with: carry matches or tinder, or bring another flame")
+    }
+}
+
+fn light_toggle(k: &Kit, item: &Value) -> Option<El> {
+    let id = string(item, "id");
+    if id.is_empty() || item.get("light").and_then(Value::as_i64).unwrap_or(0) <= 0 {
+        return None;
+    }
+    let lit = item.get("lit").and_then(Value::as_bool).unwrap_or(true);
+    let (label, act) = if lit { ("Put out", "extinguish") } else { ("Light", "relight") };
+    let (blocked, help) = light_toggle_help(item);
+    let key = format!("{act}-{id}");
+    Some(
+        Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .disabled(blocked)
+            .help(help)
+            .on_press(move |s: &mut Studio| {
+                s.desk_act("/api/act", serde_json::json!({"type": act, "item": id}));
+            })
+            .build(k)
+            .key(key),
+    )
+}
+
 fn hands_block(k: &Kit, state: &Value) -> El {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let hands = array(&pc, "hands");
@@ -5406,13 +5631,23 @@ fn hands_block(k: &Kit, state: &Value) -> El {
             );
             let ready = if truth(hand, "ready") { "In hand" } else { "Next round" };
             let item = id.clone();
+            slot = slot.child(
+                text(ready.to_owned())
+                    .font(k.ty.small)
+                    .color(shell::muted())
+                    .align(Align::Center),
+            );
+            if let Some(toggle) = light_toggle(k, hand) {
+                slot = slot
+                    .child(
+                        text(light_status(hand))
+                            .font(k.ty.small)
+                            .color(shell::color("#C6A15A"))
+                            .align(Align::Center),
+                    )
+                    .child(toggle.w_full());
+            }
             slot = slot
-                .child(
-                    text(ready.to_owned())
-                        .font(k.ty.small)
-                        .color(shell::muted())
-                        .align(Align::Center),
-                )
                 .child(
                     Button::new("Stow")
                         .variant(ButtonVariant::Outline)
@@ -5545,10 +5780,13 @@ fn readouts_block(k: &Kit, state: &Value) -> El {
             if truth(attack, "would_hit") { "would hit" } else { "would miss" },
         )).key("gm-incoming"));
     }
+    let owned: Vec<String> = array(&pc, "dice").iter().map(|die| string(die, "id")).collect();
     let rolled = array(state, "last_shown").iter().map(|die| {
         let face = pairs(die.get("face")).into_iter()
             .map(|(name, value)| format!("{name} {value}")).collect::<Vec<_>>().join(" + ");
-        format!("{} → {}", string(die, "die"), if face.is_empty() { "blank" } else { &face })
+        let id = string(die, "die");
+        let name = owned.iter().position(|own| *own == id).map(die_label).unwrap_or(id);
+        format!("{name} → {}", if face.is_empty() { "blank" } else { &face })
     }).collect::<Vec<_>>();
     if !rolled.is_empty() {
         any = true;
@@ -5692,7 +5930,7 @@ fn faces(s: &Studio, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline).disabled(crate::table::busy())
                 .on_press(move |s: &mut Studio| s.desk_act("/api/seats/release", serde_json::json!({"seat":seat})))
                 .build(k).key("guest-release-seat"));
-        } else if !crate::net::IN_BROWSER {
+        } else {
             controls = controls.child(Button::new("Disconnect")
                 .variant(ButtonVariant::Outline).disabled(crate::table::busy())
                 .on_press(|s: &mut Studio| s.disconnect_guest())
@@ -6370,7 +6608,8 @@ pub fn advance_typewriter(s: &mut Studio) -> bool {
     }
     let next = rows.iter().find(|row| {
         let key = entry_key(row);
-        !s.desk_seen.iter().any(|seen| seen == &key) && string(row, "role") != "player"
+        let role = string(row, "role");
+        !s.desk_seen.iter().any(|seen| seen == &key) && role != "player" && role != "user"
     });
     let Some(row) = next else {
         if !s.desk_type_key.is_empty() {
@@ -6386,18 +6625,27 @@ pub fn advance_typewriter(s: &mut Studio) -> bool {
         return true;
     }
     let elapsed = s.desk_type_at.map(|at| at.elapsed().as_millis()).unwrap_or(0);
-    let body = string(row, "text");
-    let (_, done) = typed_prefix(body.trim(), elapsed);
-    if done {
+    let total: u128 = reveal_texts(row).iter().map(|part| typed_ms(part)).sum();
+    if elapsed >= total {
         s.desk_seen.push(s.desk_type_key.clone());
         s.desk_type_key.clear();
     }
     true
 }
 
+fn typed_ms(full: &str) -> u128 {
+    typed_walk(full, u128::MAX).2
+}
+
 fn typed_prefix(full: &str, elapsed_ms: u128) -> (usize, bool) {
+    let (count, done, _) = typed_walk(full, elapsed_ms);
+    (count, done)
+}
+
+/// Characters written within `elapsed_ms`, whether that is all of them, and the time spent.
+fn typed_walk(full: &str, elapsed_ms: u128) -> (usize, bool, u128) {
     if full.is_empty() {
-        return (0, true);
+        return (0, true, 0);
     }
     let chars: Vec<char> = full.chars().collect();
     let mut index = 0;
@@ -6422,10 +6670,10 @@ fn typed_prefix(full: &str, elapsed_ms: u128) -> (usize, bool) {
         };
         spent += pause;
         if spent > elapsed_ms {
-            return (index, false);
+            return (index, false, spent);
         }
     }
-    (chars.len(), true)
+    (chars.len(), true, spent)
 }
 
 fn is_stop(ch: char) -> bool {
@@ -6580,7 +6828,7 @@ fn letter_plate(k: &Kit, title: &str, body: &str) -> El {
         plate = plate.child(
             text(para)
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 16.0,
                     weight: 400.0,
                     ..k.ty.body
@@ -6872,7 +7120,7 @@ fn transcript(s: &Studio, k: &Kit) -> El {
             }
         }
     }
-    for row in &rows {
+    for (index, row) in rows.iter().enumerate() {
         let body = shell::reflow(string(row, "text").trim());
         let body = body.as_str();
         if body.is_empty() && page_text(row).is_empty() {
@@ -6881,12 +7129,22 @@ fn transcript(s: &Studio, k: &Kit) -> El {
         if !log && body == open_theater_band(s) {
             continue;
         }
-        shown = true;
         if log {
+            shown = true;
             lines = lines.child(log_line(k, row, body));
-        } else {
-            lines = lines.child(story_turn(s, k, row, body, &present));
+            continue;
         }
+        let reveal = reveal_of(s, row);
+        if reveal == Reveal::Pending {
+            continue;
+        }
+        shown = true;
+        let turn = story_turn(s, k, row, body, &present, reveal);
+        lines = lines.child(if matches!(reveal, Reveal::Left(_)) {
+            turn.on_press(finish_typing).help("Show the whole line").key("desk-typing")
+        } else {
+            turn.key(format!("desk-turn-{index}"))
+        });
     }
     if !shown {
         return col().w_full();
@@ -6909,7 +7167,7 @@ fn log_line(k: &Kit, row: &Value, body: &str) -> El {
     block
 }
 
-fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) -> El {
+fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String], mut reveal: Reveal) -> El {
     let role = string(row, "role");
     let kind = row
         .get("meta")
@@ -6956,13 +7214,16 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
         turn = turn.child(center_across(card));
     }
     if role == "player" || role == "user" {
-        return turn.child(speech_bubble(k, "You", body, true));
+        let (who, art) = player_identity(s, row);
+        return turn.child(speech_bubble(k, &who, body, true, art));
     }
     // A quote was peeled into role=npc. Narration stored the same way
     // (a plea, a knife grab) is prose, not the NPC speaking.
     if role == "npc" {
-        let spoken = shown_text(s, row, body);
-        let quoted = spoken.contains('"') || spoken.contains('“');
+        let quoted = body.contains('"') || body.contains('“');
+        let Some(spoken) = reveal.take(body) else {
+            return turn;
+        };
         if !quoted {
             return turn.child(narrative_block(k, &spoken, false));
         }
@@ -6972,7 +7233,7 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
         } else {
             who
         };
-        return turn.child(speech_bubble(k, &who, &spoken, false));
+        return turn.child(speech_bubble(k, &who, &spoken, false, None));
     }
     let page = page_text(row);
     if role == "gm" && (kind == "read" || kind == "clock") {
@@ -6990,8 +7251,8 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
             };
             turn = turn.child(letter_plate(k, &title, &page).key("letter-plate"));
         }
-        if !body.is_empty() {
-            turn = turn.child(narrative_block(k, &shown_text(s, row, body), false));
+        if let Some(shown) = reveal.take(body).filter(|shown| !shown.is_empty()) {
+            turn = turn.child(narrative_block(k, &shown, false));
         }
         return turn;
     }
@@ -6999,8 +7260,41 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
         return turn;
     }
     if role == "system" {
-        return turn.child(engine_line(k, &shown_text(s, row, body)));
+        return match reveal.take(body) {
+            Some(shown) => turn.child(engine_line(k, &shown)),
+            None => turn,
+        };
     }
+    // Each piece starts once the one above it has finished writing.
+    let mut said = 0;
+    for (voice, line) in turn_parts(row, body, present) {
+        let Some(shown) = reveal.take(&line) else {
+            break;
+        };
+        if shown.is_empty() {
+            continue;
+        }
+        turn = match voice {
+            Voice::Engine => turn.child(engine_line(k, &shown)),
+            Voice::Narrator => turn.child(narrative_block(k, &shown, false)),
+            Voice::Speaker(who) => {
+                said += 1;
+                turn.child(speech_bubble(k, &who, &shown, false, None).key(format!("said-{}", said - 1)))
+            }
+        };
+    }
+    turn
+}
+
+/// Who writes one piece of a GM turn.
+enum Voice {
+    Engine,
+    Narrator,
+    Speaker(String),
+}
+
+/// The authored engine line shown above a turn, when it says something the body does not.
+fn engine_beat(row: &Value, body: &str) -> Option<String> {
     let beat = row
         .get("meta")
         .and_then(|meta| meta.get("line"))
@@ -7008,19 +7302,19 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
         .unwrap_or("")
         .trim()
         .to_string();
-    if !beat.is_empty() && beat != body {
-        turn = turn.child(engine_line(k, &beat));
+    (!beat.is_empty() && beat != body).then_some(beat)
+}
+
+/// A GM turn in writing order: engine beat, narration, quotes lifted from it, then the
+/// server's dialogue bubbles.
+fn turn_parts(row: &Value, body: &str, present: &[String]) -> Vec<(Voice, String)> {
+    let mut parts = Vec::new();
+    if let Some(beat) = engine_beat(row, body) {
+        parts.push((Voice::Engine, beat));
     }
     let (prose, said) = lift_speech(body, present);
-    let prose = shown_text(s, row, &prose);
-    if !prose.is_empty() {
-        turn = turn.child(narrative_block(k, &prose, false));
-    }
-    for (who, line) in said {
-        let line = if prose.is_empty() { shown_text(s, row, &line) } else { line };
-        turn = turn.child(speech_bubble(k, &who, &line, false));
-    }
-    // GM turns also carry pre-split bubbles from the server (quotes already gone).
+    parts.push((Voice::Narrator, prose));
+    parts.extend(said.into_iter().map(|(who, line)| (Voice::Speaker(who), line)));
     for bubble in row.get("bubbles").and_then(Value::as_array).into_iter().flatten() {
         let line = string(bubble, "text");
         if line.is_empty() {
@@ -7032,9 +7326,96 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String]) 
         } else {
             who
         };
-        turn = turn.child(speech_bubble(k, &who, &line, false));
+        parts.push((Voice::Speaker(who), line));
     }
-    turn
+    parts
+}
+
+/// Every text the typewriter writes for one entry, in order.
+fn reveal_texts(row: &Value) -> Vec<String> {
+    let body = shell::reflow(string(row, "text").trim());
+    let role = string(row, "role");
+    let kind = row.get("meta").map(|meta| string(meta, "kind")).unwrap_or_default();
+    if role == "player" || role == "user" {
+        return Vec::new();
+    }
+    if role == "npc" || role == "system" || kind == "omen" || (role == "gm" && (kind == "read" || kind == "clock")) {
+        return vec![body];
+    }
+    turn_parts(row, &body, &[]).into_iter().map(|(_, line)| line).collect()
+}
+
+/// How much of one entry the typewriter has written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reveal {
+    /// Written in full: seen, the log, or the player's own line.
+    All,
+    /// Waits for an earlier entry to finish.
+    Pending,
+    /// Writing now, with this many milliseconds still to spend down the entry.
+    Left(u128),
+}
+
+impl Reveal {
+    /// The next piece as far as it is written; `None` while it has not started.
+    fn take(&mut self, full: &str) -> Option<String> {
+        match *self {
+            Reveal::All => Some(full.to_string()),
+            Reveal::Pending => None,
+            Reveal::Left(left) => {
+                let (count, done) = typed_prefix(full, left);
+                if done {
+                    *self = Reveal::Left(left.saturating_sub(typed_ms(full)));
+                    return Some(full.to_string());
+                }
+                *self = Reveal::Pending;
+                (count > 0).then(|| full.chars().take(count).collect())
+            }
+        }
+    }
+}
+
+fn reveal_of(s: &Studio, row: &Value) -> Reveal {
+    let role = string(row, "role");
+    if s.desk_story == "log" || !s.desk_typed_primed || role == "player" || role == "user" {
+        return Reveal::All;
+    }
+    let key = entry_key(row);
+    if s.desk_seen.iter().any(|seen| seen == &key) {
+        return Reveal::All;
+    }
+    if s.desk_type_key != key {
+        return Reveal::Pending;
+    }
+    Reveal::Left(s.desk_type_at.map(|at| at.elapsed().as_millis()).unwrap_or(0))
+}
+
+/// A press on the entry being written shows all of it.
+fn finish_typing(s: &mut Studio) {
+    if !s.desk_type_key.is_empty() {
+        let key = std::mem::take(&mut s.desk_type_key);
+        s.desk_seen.push(key);
+    }
+}
+
+/// The seated character speaking a player line, and their portrait if there is one.
+fn player_identity(s: &Studio, row: &Value) -> (String, Option<rune::Pixels>) {
+    let state = s.table_state.as_ref().cloned().unwrap_or(Value::Null);
+    let seat = string(row, "seat");
+    let pc = state.get("pc").cloned().unwrap_or(Value::Null);
+    let person = array(&state, "party")
+        .into_iter()
+        .find(|member| !seat.is_empty() && string(member, "id") == seat)
+        .or_else(|| (seat.is_empty() || string(&pc, "id") == seat || string(&pc, "id").is_empty()).then_some(pc))
+        .unwrap_or(Value::Null);
+    let mut who = string(row, "who");
+    if who.is_empty() {
+        who = string(&person, "name");
+    }
+    if who.is_empty() {
+        who = "You".into();
+    }
+    (who, portrait_art(s, &string(&person, "portrait")))
 }
 
 fn lift_speech(text: &str, present: &[String]) -> (String, Vec<(String, String)>) {
@@ -7099,9 +7480,9 @@ fn narrative_block(k: &Kit, body: &str, intro: bool) -> El {
         block = block.child(
             text(para.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 17.0,
-                    weight: 450.0,
+                    weight: 400.0,
                     ..k.ty.body
                 })
                 .color(if intro {
@@ -7115,10 +7496,11 @@ fn narrative_block(k: &Kit, body: &str, intro: bool) -> El {
     block
 }
 
-fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
+fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool, art: Option<rune::Pixels>) -> El {
     let mark = col()
         .size(40.0, 52.0)
         .radius(6.0)
+        .clip_soft(0.0)
         .fill(shell::color("#2c2116"))
         .border(
             1.0,
@@ -7127,14 +7509,16 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
             } else {
                 shell::color("#C6A15A")
             },
-        )
-        .center()
-        .child(
+        );
+    let mark = if let Some(pixels) = art {
+        mark.pixels_fit(&pixels, SurfaceFit::Fill)
+    } else {
+        mark.center().child(
             text(initials(who))
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 16.0,
-                    weight: 700.0,
+                    weight: 400.0,
                     ..k.ty.body
                 })
                 .color(if mine {
@@ -7142,7 +7526,8 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
                 } else {
                     shell::color("#C6A15A")
                 }),
-        );
+        )
+    };
     let copy = col()
         .gap(2.0)
         .child(
@@ -7161,36 +7546,34 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool) -> El {
         .child(
             text(line.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 16.0,
-                    weight: 450.0,
+                    weight: 400.0,
                     ..k.ty.body
                 })
-                .color(if mine {
-                    shell::color("#C4B7A4")
-                } else {
-                    shell::cream()
-                })
+                .color(shell::cream())
                 .wrap()
                 .w_full()
                 .min_w(0.0)
                 .align(if mine { Align::End } else { Align::Start }),
         );
-    // The player's own line already says YOU. The initial tile was a stuck "Y".
+    // The player's line mirrors an NPC's: same tile and label, on the right.
     if mine {
-        return copy.w_full().min_w(0.0);
+        return row().w_full().min_w(0.0).gap(10.0).items_start()
+            .child(copy.grow(1.0).min_w(0.0).items_end().key("speech-copy"))
+            .child(mark.key("speech-mark"));
     }
     row().w_full().min_w(0.0).gap(10.0).items_start()
-        .child(mark)
-        .child(copy.grow(1.0).min_w(0.0))
+        .child(mark.key("speech-mark"))
+        .child(copy.grow(1.0).min_w(0.0).key("speech-copy"))
 }
 
 fn engine_line(k: &Kit, body: &str) -> El {
     text(body.to_owned())
         .font(TextStyle {
-            family: Family::Named("Fraunces"),
+            family: Family::Named("IM FELL English"),
             size: 16.0,
-            weight: 450.0,
+            weight: 400.0,
             ..k.ty.body
         })
         .color(shell::color("#e7d3b0"))
@@ -7278,9 +7661,9 @@ fn result_card(
         omen_type(k, 20.0)
     } else {
         TextStyle {
-            family: Family::Named("Fraunces"),
+            family: Family::Named("IM FELL English"),
             size: 18.0,
-            weight: 650.0,
+            weight: 400.0,
             ..k.ty.body
         }
     };
@@ -7292,9 +7675,9 @@ fn result_card(
                 omen_type(k, 16.0)
             } else {
                 TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 16.0,
-                    weight: 450.0,
+                    weight: 400.0,
                     ..k.ty.body
                 }
             })
@@ -7427,6 +7810,7 @@ struct DieLook {
     ink: rune::Color,
     rim_width: f32,
     sides: usize,
+    pattern: dice::Pattern,
 }
 
 fn die_look(kinds: &Value, chrome: DieChrome) -> DieLook {
@@ -7463,6 +7847,7 @@ fn die_look(kinds: &Value, chrome: DieChrome) -> DieLook {
         ink: color_of("ink", defaults.2),
         rim_width,
         sides,
+        pattern: die_kind_pattern(kinds, die_chrome_key(chrome)),
     }
 }
 
@@ -7620,15 +8005,18 @@ fn hits_die_plate(
         .rotate(spin)
         .scale(zoom)
         .center()
-        .child(
+        .child(dice::on_reading_face(
             text(shown)
                 .font(TextStyle {
                     weight: 750.0,
-                    size: face_size,
+                    size: (face_size * dice::reading_scale(sides)).round(),
                     ..k.ty.body
                 })
                 .color(ink),
-        )
+            sides,
+            plant,
+            tile,
+        ))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -7830,9 +8218,9 @@ fn roll_tray(s: &Studio, k: &Kit, state: &Value) -> El {
                 words = words.child(
                     text(capitalized(&outcome))
                         .font(TextStyle {
-                            family: Family::Named("Fraunces"),
+                            family: Family::Named("IM FELL English"),
                             size: 17.0,
-                            weight: 650.0,
+                            weight: 400.0,
                             ..k.ty.body
                         })
                         .color(match outcome_tone(result) {
@@ -7947,15 +8335,18 @@ fn theater_die_plate(
         .rotate(spin)
         .scale(zoom)
         .center()
-        .child(
+        .child(dice::on_reading_face(
             text(shown)
                 .font(TextStyle {
                     weight: 750.0,
-                    size: size.round(),
+                    size: (size * dice::reading_scale(die.sides)).round(),
                     ..k.ty.body
                 })
                 .color(ink),
-        )
+            die.sides,
+            plant,
+            tile,
+        ))
 }
 
 pub(crate) fn d20_plate(
@@ -8001,26 +8392,30 @@ pub(crate) fn d20_plate(
     // Same silhouette + tumble motion as the pool dice.
     el()
         .size(88.0, 88.0)
-        .shape(die_face_shape_rim(
+        .shape(die_face_shape_dressed(
             look.sides.max(3),
             fill,
             rim,
             plant,
             look.rim_width,
+            &dice::Dressing { pattern: look.pattern, ..Default::default() },
         ))
         .offset(slide, -lift)
         .rotate(spin)
         .scale(zoom)
         .center()
-        .child(
+        .child(dice::on_reading_face(
             text(shown)
                 .font(TextStyle {
                     weight: 750.0,
-                    size: 28.0,
+                    size: (28.0 * dice::reading_scale(look.sides)).round(),
                     ..k.ty.body
                 })
                 .color(look.ink),
-        )
+            look.sides,
+            plant,
+            88.0,
+        ))
 }
 
 /// Length of the pool tumble. SFX schedule is derived from the same curve.
@@ -8038,7 +8433,7 @@ const DICE_SFX_LEAD_SECS: f32 = 0.05;
 /// Pool tumble kind vs theater d20 — same motion clock, different hit voice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiceSfxKind {
-    /// Iron/glass pool: several small dice, rattly cascade.
+    /// Pool: several small dice, rattly cascade.
     Pool,
     /// Action / enemy / omen / boss d20: one (or two) heavier hits.
     D20,
@@ -8360,6 +8755,7 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
     let pending = pending_die_spend(s, state);
     let uses = die_uses(&shown, &pool, &opened, &pending);
     let spent_out = pool_is_spent(&uses);
+    let damaged = face_damage(pc);
     let any_used = uses.iter().any(|die| die.state != DieUse::Open);
     let label = if shown.is_empty() {
         "No round yet".into()
@@ -8400,14 +8796,15 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
                 let index = row_index * per_row + col_index;
                 let sides = pool_die_sides(pc, die, book_sides);
                 let spend = uses.get(index).map(|die| die.state).unwrap_or(DieUse::Open);
-                dice = dice.child(pool_die(k, die, index, s.dice_until, sides, tile, spend));
+                let damage = face_at(&damaged, die);
+                dice = dice.child(pool_die(k, die, index, s.dice_until, sides, tile, spend, damage));
             }
             grid = grid.child(dice);
         }
         well = well.child(grid);
     }
     // The face list belongs under the dice that just landed, not at the top of Play.
-    well = well.child(die_chart(k, pc, &shown, &uses).w_full());
+    well = well.child(die_chart(pc, &shown, &uses).w_full());
     if !shown.is_empty() {
         let hint = if spent_out {
             "Pool spent. Roll to open the next round."
@@ -8469,6 +8866,38 @@ fn die_roll_energy(until: Option<web_time::Instant>, index: usize) -> (f32, f32)
     (energy, elapsed)
 }
 
+fn pool_face_mark(face: Option<&Value>) -> &'static str {
+    let Some(map) = face.and_then(Value::as_object) else {
+        return "empty";
+    };
+    for (key, mark) in [
+        ("Brawn", "brawn"),
+        ("Finesse", "finesse"),
+        ("Vision", "vision"),
+        ("Insight", "insight"),
+        ("Resolve", "insight"),
+    ] {
+        if map.get(key).and_then(Value::as_i64).unwrap_or(0) > 0 {
+            return mark;
+        }
+    }
+    "empty"
+}
+
+fn pool_face_state(spend: DieUse, wear: Option<dice::Wear>) -> &'static str {
+    match wear {
+        Some(dice::Wear::Cracked) => "cracked",
+        Some(dice::Wear::Dulled) => "dulled",
+        Some(dice::Wear::Cursed) => "cursed",
+        _ => match spend {
+            DieUse::Spent => "used",
+            DieUse::Partial => "part-used",
+            DieUse::Spending => "spending",
+            DieUse::Open => "open",
+        },
+    }
+}
+
 fn pool_die(
     k: &Kit,
     die: &Value,
@@ -8477,39 +8906,37 @@ fn pool_die(
     sides: usize,
     tile: f32,
     spend: DieUse,
+    damage: Option<&FaceDamage>,
 ) -> El {
     let id = {
         let name = string(die, "die");
         if name.is_empty() { "die".into() } else { name }
     };
-    let face = die.get("face");
+    // A cracked or dulled face is emptied in the state; show the face it lost.
+    let ghost = damage
+        .filter(|damage| damage.wear != dice::Wear::Cursed && face_is_blank(die.get("face")))
+        .and_then(|damage| damage.restored.as_ref());
+    let face = ghost.or_else(|| die.get("face"));
     let (energy, elapsed) = die_roll_energy(until, index);
     let spinning = energy > 0.14;
-    // 0 mid-air → 1 planted on a face (tetrahedron tip-up, base flat on the table).
     let plant = (1.0 - energy.min(1.0)).powi(2);
     let direction = if index % 2 == 0 { -1.0 } else { 1.0 };
     let wobble = (elapsed * 26.0 + index as f32 * 1.9).sin();
     let tumble = (elapsed * 19.0 + index as f32 * 2.4).cos();
     let compact = tile < 90.0;
-    let icon_size = if compact { 22.0 } else { 28.0 };
-    // Icons only on the die — no name or "Brawn 1" chrome over the silhouette.
-    let marks = if spinning {
-        let cycle = ["Brawn", "Finesse", "Vision", "Insight"];
-        let tick = ((elapsed * 12.0) as usize + index * 3) % cycle.len();
-        let (icon_ref, tint) = face_mark(cycle[tick]);
-        row()
-            .justify_center()
-            .child(icon(icon_ref, icon_size).color(tint.alpha(0.55 + energy.min(1.0) * 0.4)))
+    let mark = if spinning {
+        const CYCLE: [&str; 4] = ["brawn", "finesse", "vision", "insight"];
+        CYCLE[((elapsed * 12.0) as usize + index * 3) % CYCLE.len()]
     } else {
-        face_icons(face, icon_size)
+        pool_face_mark(face)
     };
-    // Slight left/right lean once planted — never a 120° spin, which puts the
-    // tetra on a vertex/edge in 2D. The reading face stays tip-up, base down.
-    let face_n = die
-        .get("value")
-        .and_then(Value::as_i64)
-        .unwrap_or(1)
-        .max(1);
+    let state = if spinning {
+        "open"
+    } else {
+        pool_face_state(spend, damage.map(|damage| damage.wear))
+    };
+    let art = dice::dicebound_face(mark, state);
+    let face_n = die.get("value").and_then(Value::as_i64).unwrap_or(1).max(1);
     let rest_angle = if sides == 4 {
         match face_n % 3 {
             1 => -0.12,
@@ -8519,56 +8946,16 @@ fn pool_die(
     } else {
         0.0
     };
-    // The tray sits under the pinned actions. A 92px hop paints over Look harder.
+    // Hop, slide, and spin. The picture is the supplied d4; the motion is the tumble.
     let lift = energy * if compact { 18.0 } else { 36.0 };
     let slide = direction * energy * (if compact { 10.0 } else { 18.0 } + 8.0 * wobble) * (1.0 - plant);
-    // Airborne tumble dies out into a face-aligned rest (base flat on the table).
     let spin = direction * energy * (8.6 + tumble * 1.8) * (1.0 - plant) + rest_angle * plant;
     let zoom = 1.0 + energy * 0.34 * (1.0 - plant);
-    // Sit the result icon on the reading face (yawed tetra), not the center ridge.
-    let (icon_dx, icon_dy) = if sides == 4 {
-        let (cx, cy) = d4_reading_face_center();
-        (
-            (cx - 50.0) / 100.0 * tile * plant,
-            (cy - 50.0) / 100.0 * tile * plant,
-        )
+    let (caption, caption_color) = if spinning {
+        ("", shell::cream())
     } else {
-        (0.0, 0.0)
-    };
-    let (fill, stroke, caption, caption_color) = if spinning {
-        (
-            shell::color("#E8DCC8").alpha(0.78 + energy.min(1.0) * 0.22),
-            shell::color("#C6A15A").alpha(0.25 + energy.min(1.0) * 0.45),
-            "",
-            shell::cream(),
-        )
-    } else {
-        match spend {
-            DieUse::Spent => (
-                shell::color("#B7AA9A"),
-                shell::color("#5c5146").alpha(0.75),
-                "Used",
-                shell::color("#8a8074"),
-            ),
-            DieUse::Spending => (
-                shell::color("#F3E6C8"),
-                shell::color("#C6A15A"),
-                "Spending",
-                shell::color("#C6A15A"),
-            ),
-            DieUse::Partial => (
-                shell::color("#D9CBB6"),
-                shell::color("#C6A15A").alpha(0.85),
-                "Part used",
-                shell::color("#C6A15A"),
-            ),
-            DieUse::Open => (
-                shell::color("#E8DCC8"),
-                shell::color("#1B2838").alpha(0.55),
-                "",
-                shell::cream(),
-            ),
-        }
+        let paint = spend.spend().paint();
+        (paint.caption, paint.caption_tint.color())
     };
     let mut tile_el = col()
         .gap(4.0)
@@ -8577,20 +8964,10 @@ fn pool_die(
         .child(
             el()
                 .size(tile, tile)
-                .shape(die_face_shape(sides, fill, stroke, plant))
                 .offset(slide, -lift)
                 .rotate(spin)
                 .scale(zoom)
-                .center()
-                .child(marks.offset(icon_dx, icon_dy).opacity(if spinning {
-                    1.0
-                } else {
-                    match spend {
-                        DieUse::Spent => 0.4,
-                        DieUse::Partial => 0.72,
-                        _ => 1.0,
-                    }
-                })),
+                .child(icon(art, tile)),
         );
     if !caption.is_empty() {
         tile_el = tile_el.child(
@@ -8608,38 +8985,16 @@ fn pool_die(
     tile_el
 }
 
-fn face_icons(face: Option<&Value>, icon_size: f32) -> El {
-    let mut marks = row().gap(5.0).justify_center();
-    let mut any = false;
-    if let Some(face) = face.and_then(Value::as_object) {
-        for (attr, value) in face {
-            if attr == "raw" || value.as_i64().unwrap_or(0) <= 0 {
-                continue;
-            }
-            let (icon_ref, tint) = face_mark(attr);
-            marks = marks.child(icon(icon_ref, icon_size).color(tint));
-            any = true;
-        }
-    }
-    if any {
-        marks
-    } else {
-        row()
-            .justify_center()
-            .child(icon(&icons::FACE_EMPTY, icon_size).color(shell::color("#5c5146").alpha(0.55)))
-    }
-}
 
-fn die_chart(k: &Kit, pc: &Value, shown: &[Value], uses: &[DieSpend]) -> El {
+fn die_chart(pc: &Value, shown: &[Value], uses: &[DieSpend]) -> El {
     let dice = array(pc, "dice");
     if dice.is_empty() {
         return col();
     }
-    // Four 4-face dice in one row are too tight for pips — wrap 2×2 and give
-    // each hull a bit more room so blanks and marks stay readable.
     let wrap = dice.len() >= 4;
     let per_row = if wrap { 2usize } else { dice.len().max(1) };
     let mut chart = col().w_full().gap(8.0);
+    let damaged = face_damage(pc);
     for chunk in dice.chunks(per_row) {
         let mut row_el = row().w_full().gap(8.0);
         for die in chunk {
@@ -8648,7 +9003,6 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value], uses: &[DieSpend]) -> El {
                 if name.is_empty() { "die".into() } else { name }
             };
             let faces = array(die, "faces");
-            let sides = faces.len().max(1);
             let up = shown.iter().enumerate().find_map(|(index, row)| {
                 if string(row, "die") == id {
                     let value = row.get("value").and_then(Value::as_i64);
@@ -8659,86 +9013,31 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value], uses: &[DieSpend]) -> El {
                 }
             });
             let (up_value, die_spend) = up.unwrap_or((None, DieUse::Open));
-            let mut face_row = row().gap(4.0).justify_center();
+            let mut face_row = row().gap(4.0).justify_center().flex_wrap();
             for (index, face) in faces.into_iter().enumerate() {
                 let live = up_value == Some(index as i64 + 1);
+                let hurt = damaged.get(&(id.clone(), index));
+                let lost = hurt
+                    .filter(|hurt| hurt.wear != dice::Wear::Cursed && face_is_blank(Some(&face)))
+                    .and_then(|hurt| hurt.restored.clone());
+                let shown_face = lost.as_ref().unwrap_or(&face);
                 let spend = if live { die_spend } else { DieUse::Open };
-                let (fill, stroke) = if !live {
-                    (
-                        shell::color("#E8DCC8").alpha(0.06),
-                        shell::color("#E8DCC8").alpha(0.16),
-                    )
-                } else {
-                    match spend {
-                        DieUse::Spent => (
-                            shell::color("#8a8074").alpha(0.28),
-                            shell::color("#8a8074"),
-                        ),
-                        DieUse::Spending => (
-                            shell::color("#C6A15A").alpha(0.42),
-                            shell::color("#C6A15A"),
-                        ),
-                        DieUse::Partial => (
-                            shell::color("#C6A15A").alpha(0.16),
-                            shell::color("#C6A15A").alpha(0.75),
-                        ),
-                        DieUse::Open => (
-                            shell::color("#C6A15A").alpha(0.22),
-                            shell::color("#C6A15A"),
-                        ),
-                    }
-                };
-                let pip = face_pip(&face, live, spend);
-                face_row = face_row.child(
-                    el()
-                        .h(if wrap { 26.0 } else { 20.0 })
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .aspect_ratio(1.0)
-                        .shape(die_face_shape(sides, fill, stroke, 1.0))
-                        .center()
-                        .child(pip),
+                let art = dice::dicebound_face(
+                    pool_face_mark(Some(shown_face)),
+                    pool_face_state(spend, hurt.map(|hurt| hurt.wear)),
                 );
+                face_row = face_row.child(el().size(32.0, 32.0).child(icon(art, 32.0)));
             }
-            let (title, title_color) = match die_spend {
-                DieUse::Spent => (
-                    format!("{} · d{sides} · used", id.to_uppercase()),
-                    shell::color("#8a8074"),
-                ),
-                DieUse::Partial => (
-                    format!("{} · d{sides} · part used", id.to_uppercase()),
-                    shell::color("#C6A15A"),
-                ),
-                DieUse::Spending => (
-                    format!("{} · d{sides} · spending", id.to_uppercase()),
-                    shell::color("#C6A15A"),
-                ),
-                DieUse::Open => (
-                    format!("{} · d{sides}", id.to_uppercase()),
-                    shell::color("#C4B7A4"),
-                ),
-            };
             row_el = row_el.child(
-                col()
+                row()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(6.0)
-                    .padding(10.0)
+                    .justify_center()
+                    .padding(6.0)
                     .radius(8.0)
                     .fill(shell::color("#E8DCC8").alpha(0.05))
                     .border(1.0, shell::color("#E8DCC8").alpha(0.16))
                     .key(format!("die-card-{id}-{}", die_use_key(die_spend)))
-                    .child(
-                        text(title)
-                            .font(TextStyle {
-                                weight: 700.0,
-                                size: 10.0,
-                                ..k.ty.small
-                            })
-                            .color(title_color)
-                            .align(Align::Center)
-                            .wrap(),
-                    )
                     .child(face_row),
             );
         }
@@ -8747,58 +9046,36 @@ fn die_chart(k: &Kit, pc: &Value, shown: &[Value], uses: &[DieSpend]) -> El {
     chart
 }
 
-/// Classic RPG silhouettes in a 100×100 view box, keyed by face count.
-fn die_poly(sides: usize) -> Vec<[f32; 2]> {
-    match sides {
-        // Outer hull of a tetrahedron (true d4). Internal faces are drawn in
-        // `die_face_shape` — a flat triangle alone is not a d4.
-        4 => vec![[50.0, 6.0], [94.0, 88.0], [6.0, 88.0]],
-        6 => vec![[14.0, 14.0], [86.0, 14.0], [86.0, 86.0], [14.0, 86.0]],
-        8 => vec![[50.0, 6.0], [94.0, 50.0], [50.0, 94.0], [6.0, 50.0]],
-        10 => vec![
-            [50.0, 5.0],
-            [88.0, 40.0],
-            [72.0, 94.0],
-            [28.0, 94.0],
-            [12.0, 40.0],
-        ],
-        12 => regular_poly(5, 50.0, 52.0, 42.0, -std::f32::consts::FRAC_PI_2),
-        20 => regular_poly(6, 50.0, 50.0, 44.0, 0.0),
-        n if n >= 3 => regular_poly(
-            n.min(24),
-            50.0,
-            50.0,
-            44.0,
-            -std::f32::consts::FRAC_PI_2,
-        ),
-        _ => die_poly(6),
-    }
-}
-
-fn regular_poly(n: usize, cx: f32, cy: f32, radius: f32, rot: f32) -> Vec<[f32; 2]> {
-    let n = n.max(3);
-    (0..n)
-        .map(|i| {
-            let angle = rot + (i as f32) * std::f32::consts::TAU / n as f32;
-            [cx + radius * angle.cos(), cy + radius * angle.sin()]
-        })
-        .collect()
-}
-
-/// Rules Settings preview helper — same hull as the live desk.
+/// Rules Settings preview helper — same body as the live desk.
 pub(crate) fn die_face_shape_for_rules(
     sides: usize,
     fill: rune::Color,
     stroke: rune::Color,
+    pattern: dice::Pattern,
 ) -> Shape {
-    die_face_shape_rim(sides, fill, stroke, 1.0, 1.75)
+    die_face_shape_dressed(
+        sides,
+        fill,
+        stroke,
+        1.0,
+        1.75,
+        &dice::Dressing { pattern, ..Default::default() },
+    )
+}
+
+/// The engraving a die kind asks for (`pattern`), `Solid` when it names none.
+pub(crate) fn die_kind_pattern(kinds: &Value, key: &str) -> dice::Pattern {
+    kinds
+        .get(key)
+        .and_then(|row| row.get("pattern"))
+        .and_then(Value::as_str)
+        .map(dice::Pattern::parse)
+        .unwrap_or_default()
 }
 
 /// `plant` 0 = airborne (vertex toward camera); 1 = resting on a face (tip up, base flat).
-fn die_face_shape(sides: usize, fill: rune::Color, stroke: rune::Color, plant: f32) -> Shape {
-    die_face_shape_rim(sides, fill, stroke, plant, 1.75)
-}
-
+/// Every die the desk rolls — d4 through d20, a coin, odd sizes borrowing the nearest solid.
+/// The bodies live in `dice`.
 fn die_face_shape_rim(
     sides: usize,
     fill: rune::Color,
@@ -8806,100 +9083,90 @@ fn die_face_shape_rim(
     plant: f32,
     rim: f32,
 ) -> Shape {
-    if sides == 4 {
-        return d4_tetrahedron(fill, stroke, plant.clamp(0.0, 1.0));
-    }
-    let pts = die_poly(sides);
-    Shape::new()
-        .view_box(100.0, 100.0)
-        .fill(pts.clone(), fill)
-        .stroke_with(pts, true, rim, LineCap::Round, stroke)
+    dice::shape(sides, fill, stroke, plant, rim)
 }
 
-fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+fn die_face_shape_dressed(
+    sides: usize,
+    fill: rune::Color,
+    stroke: rune::Color,
+    plant: f32,
+    rim: f32,
+    dressing: &dice::Dressing,
+) -> Shape {
+    dice::shape_dressed(sides, fill, stroke, plant, rim, dressing)
 }
 
-/// Centroid of the planted reading face (viewBox 100×100). Icon sits here.
-fn d4_reading_face_center() -> (f32, f32) {
-    let (tip, _, right, near) = d4_land_points();
-    (
-        (tip[0] + near[0] + right[0]) / 3.0,
-        (tip[1] + near[1] + right[1]) / 3.0,
-    )
+fn spend_red() -> rune::Color {
+    dice::spend_red()
 }
 
-/// Tip-up tetra on its base. `near` is shifted left so the right rising face
-/// is the broad reading face. Returns (tip, left base, right base, near).
-fn d4_land_points() -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
-    let tip = [50.0, 8.0];
-    let left = [8.0, 90.0];
-    let right = [92.0, 90.0];
-    let near = [34.0, 66.0];
-    (tip, left, right, near)
-}
-
-fn d4_tetrahedron(fill: rune::Color, stroke: rune::Color, plant: f32) -> Shape {
-    // Airborne: ridge toward camera. Landed: same topology, near vertex yawed
-    // onto the reading face — one solid tetra, never a detached bevel shard.
-    let air_tip = [50.0, 10.0];
-    let air_left = [8.0, 86.0];
-    let air_right = [92.0, 86.0];
-    let air_near = [50.0, 48.0];
-    let (land_tip, land_left, land_right, land_near) = d4_land_points();
-    let tip = lerp2(air_tip, land_tip, plant);
-    let left = lerp2(air_left, land_left, plant);
-    let right = lerp2(air_right, land_right, plant);
-    let near = lerp2(air_near, land_near, plant);
-    let edge = 1.7_f32;
-    let far = fill.alpha(0.68 + 0.08 * plant);
-    let reading = fill;
-    let base = fill.alpha(0.36 + 0.20 * plant);
-    let mut shape = Shape::new()
-        .view_box(100.0, 100.0)
-        .fill(vec![tip, left, near], far)
-        .fill(vec![tip, near, right], reading)
-        .fill(vec![near, left, right], base)
-        .stroke_with(vec![tip, right, left], true, edge, LineCap::Round, stroke)
-        .line(tip, near, edge, LineCap::Round, stroke)
-        .line(near, left, edge * (0.85 + 0.15 * plant), LineCap::Round, stroke)
-        .line(near, right, edge * (0.85 + 0.15 * plant), LineCap::Round, stroke);
-    if plant > 0.55 {
-        shape = shape.line(left, right, edge * 1.2, LineCap::Round, stroke.alpha(0.9));
-    }
-    shape
-}
-
-fn face_pip(face: &Value, live: bool, spend: DieUse) -> El {
-    let tint = if !live {
-        shell::color("#C4B7A4")
-    } else {
-        match spend {
-            DieUse::Spent => shell::color("#8a8074"),
-            DieUse::Spending | DieUse::Partial | DieUse::Open => shell::color("#C6A15A"),
+impl DieUse {
+    fn spend(self) -> dice::Spend {
+        match self {
+            DieUse::Open => dice::Spend::Open,
+            DieUse::Partial => dice::Spend::Partial,
+            DieUse::Spent => dice::Spend::Spent,
+            DieUse::Spending => dice::Spend::Spending,
         }
-    };
-    if face.as_str() == Some("blank") {
-        return icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55));
     }
-    let Some(map) = face.as_object() else {
-        return icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55));
-    };
-    let mut marks = row().gap(1.0).justify_center();
-    let mut any = false;
-    for (attr, value) in map {
-        if attr == "raw" || value.as_i64().unwrap_or(0) <= 0 {
+}
+
+/// What an omen has done to one face of a die.
+#[derive(Clone, Debug)]
+struct FaceDamage {
+    wear: dice::Wear,
+    /// The face as it was, for a cracked or dulled face the engine has emptied.
+    restored: Option<Value>,
+}
+
+/// Faces an omen has cracked, dulled or cursed, keyed by (die id, face index).
+fn face_damage(pc: &Value) -> std::collections::HashMap<(String, usize), FaceDamage> {
+    let mut out = std::collections::HashMap::new();
+    for ailment in array(pc, "ailments") {
+        let does = string(&ailment, "does");
+        let Some(undo) = ailment.get("undo").filter(|undo| undo.is_object()) else {
             continue;
+        };
+        let (Some(die), Some(index)) = (
+            undo.get("die").and_then(Value::as_str),
+            undo.get("index").and_then(Value::as_u64),
+        ) else {
+            continue;
+        };
+        let key = (die.to_string(), index as usize);
+        if does == "curse-blank" {
+            out.insert(key, FaceDamage { wear: dice::Wear::Cursed, restored: None });
+        } else if let Some(attrs) = does.strip_prefix("damage-face:") {
+            let dulled = ["Vision", "Resolve", "Insight"].iter().any(|name| attrs.contains(name));
+            out.insert(
+                key,
+                FaceDamage {
+                    wear: if dulled { dice::Wear::Dulled } else { dice::Wear::Cracked },
+                    restored: undo.get("face").filter(|face| face.is_object()).cloned(),
+                },
+            );
         }
-        let (icon_ref, attr_tint) = face_mark(attr);
-        marks = marks.child(icon(icon_ref, 10.0).color(if live { tint } else { attr_tint }));
-        any = true;
     }
-    if any {
-        marks
-    } else {
-        icon(&icons::FACE_EMPTY, 10.0).color(tint.alpha(0.55))
+    out
+}
+
+/// The damage on the face a rolled die landed on, if any.
+fn face_at<'a>(
+    damaged: &'a std::collections::HashMap<(String, usize), FaceDamage>,
+    shown: &Value,
+) -> Option<&'a FaceDamage> {
+    let id = string(shown, "die");
+    let value = shown.get("value").and_then(Value::as_i64)?;
+    if value < 1 {
+        return None;
     }
+    damaged.get(&(id, value as usize - 1))
+}
+
+/// A face with nothing on it.
+fn face_is_blank(face: Option<&Value>) -> bool {
+    face.map(|face| dice::FaceContent::from_value(face).is_blank()).unwrap_or(true)
 }
 
 fn face_mark(attr: &str) -> (&'static rune::Icon, rune::Color) {
@@ -9338,7 +9605,7 @@ fn journal_prose(k: &Kit, body: &str) -> El {
         block = block.child(
             text(para)
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 15.0,
                     weight: 400.0,
                     ..k.ty.body
@@ -9476,9 +9743,9 @@ fn score_card(k: &Kit, name: &str, score: &str) -> El {
         .child(
             text(score.to_owned())
                 .font(TextStyle {
-                    family: Family::Named("Fraunces"),
+                    family: Family::Named("IM FELL English"),
                     size: 18.0,
-                    weight: 750.0,
+                    weight: 400.0,
                     ..k.ty.body_medium
                 })
                 .color(shell::cream()),
@@ -9638,6 +9905,36 @@ mod die_spend_tests {
     }
 
     #[test]
+    fn omens_mark_the_faces_they_hurt() {
+        let pc = json!({"ailments": [
+            {"does": "damage-face:Brawn", "undo": {"die": "iron", "index": 2, "face": {"Brawn": 1}}},
+            {"does": "damage-face:Vision", "undo": {"die": "glass", "index": 0, "face": {"Vision": 1}}},
+            {"does": "curse-blank", "undo": {"die": "bone", "index": 3}},
+            {"does": "d20-1"},
+        ]});
+        let hurt = face_damage(&pc);
+        assert_eq!(hurt.len(), 3);
+        let iron = &hurt[&("iron".to_string(), 2)];
+        assert_eq!(iron.wear, dice::Wear::Cracked);
+        assert_eq!(iron.restored, Some(json!({"Brawn": 1})));
+        assert_eq!(hurt[&("glass".to_string(), 0)].wear, dice::Wear::Dulled);
+        let bone = &hurt[&("bone".to_string(), 3)];
+        assert_eq!(bone.wear, dice::Wear::Cursed);
+        assert!(bone.restored.is_none());
+        let landed = json!({"die": "iron", "value": 3});
+        assert!(face_at(&hurt, &landed).is_some(), "value 3 is face index 2");
+        assert!(face_at(&hurt, &json!({"die": "iron", "value": 1})).is_none());
+    }
+
+    #[test]
+    fn blank_faces_are_recognised() {
+        assert!(face_is_blank(None));
+        assert!(face_is_blank(Some(&json!({}))));
+        assert!(face_is_blank(Some(&json!({"Brawn": 0}))));
+        assert!(!face_is_blank(Some(&json!({"Brawn": 1}))));
+    }
+
+    #[test]
     fn unspent_dice_stay_open() {
         let shown = shown();
         let (pool, opened) = pools(json!({"Brawn": 3, "Vision": 1}));
@@ -9702,5 +9999,126 @@ mod scene_feel_tests {
         assert_eq!(scene_air("lit"), "Well lit");
         assert_eq!(scene_light("lit", 2), "");
         assert_eq!(scene_air(""), "");
+    }
+
+    #[test]
+    fn the_light_button_needs_a_means_to_light() {
+        use super::light_toggle_help;
+        use serde_json::json;
+        assert!(!light_toggle_help(&json!({"light": 2, "lit": true})).0);
+        assert!(!light_toggle_help(&json!({"light": 2, "lit": false, "can_light": true})).0);
+        let (blocked, help) = light_toggle_help(&json!({"light": 2, "lit": false, "can_light": false}));
+        assert!(blocked);
+        assert!(help.starts_with("You have nothing to light it with"));
+    }
+
+    #[test]
+    fn the_light_row_shows_the_sum_and_its_parts() {
+        use super::scene_light_reading;
+        use serde_json::json;
+        let part = |label: &str, light: i64| json!({"label": label, "light": light});
+        let fog_lantern = json!({"light": 1, "level": "dim",
+                                 "parts": [part("fog", -1), part("Dock Lantern", 2)]});
+        assert_eq!(scene_light_reading(&fog_lantern), "Dim · +1 (fog -1, Dock Lantern +2)");
+        let dark = json!({"light": -2, "level": "darkness", "parts": [part("darkness", -2)]});
+        assert_eq!(scene_light_reading(&dark), "Darkness · -2");
+        let pitch = json!({"light": -3, "level": "pitch",
+                           "parts": [part("darkness", -2), part("fog", -1)]});
+        assert_eq!(scene_light_reading(&pitch), "Pitch black · -3 (darkness -2, fog -1)");
+        let stacked = json!({"light": 0, "level": "dim", "parts": [
+            part("darkness", -2), part("fog", -1), part("Dock Lantern", 2), part("Candle", 1)]});
+        assert_eq!(scene_light_reading(&stacked),
+                   "Dim · 0 (darkness -2, fog -1, Dock Lantern +2, Candle +1)");
+        let put_out = json!({"light": -1, "level": "fog", "parts": [
+            {"label": "lit", "light": 0, "note": "smothered"}, part("fog", -1),
+            {"label": "Dock Lantern", "light": 0, "note": "unlit"}]});
+        assert_eq!(scene_light_reading(&put_out),
+                   "Fog · -1 (lit, smothered, fog -1, Dock Lantern unlit)");
+        assert_eq!(scene_light_reading(&json!({"light": null})), "");
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    fn desk() -> Runtime<Studio> {
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.table_state = Some(json!({
+            "seated": true,
+            "scenario": "The Bell's Red Requiem",
+            "system": {"rail": {"play": "Play", "you": "You"}, "layout": {"player": {"play": []}}},
+            "pc": {"id": "pc", "name": "Charles Mayhew"},
+            "present": [{"name": "The Skiffman"}],
+            "transcript": [
+                {"role": "player", "who": "Charles Mayhew", "seat": "pc", "text": "Anything to help me?"},
+                {"role": "gm", "text": "The Skiffman's hand tightens on the blade at his hip.",
+                 "bubbles": [{"who": "The Skiffman", "text": "Only this knife, and it stays with me."}]},
+                {"role": "npc", "who": "The Skiffman", "text": "\"Get back in the skiff.\""}
+            ]
+        }));
+        studio.desk_typed_primed = true;
+        let mut rt = Runtime::new(studio, crate::view, (1200.0, 900.0), Env { system_dark: true, scale: 2.0 });
+        advance_typewriter(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        rt
+    }
+
+    fn typed_for(rt: &mut Runtime<Studio>, ms: u128) {
+        let ago = std::time::Duration::from_millis(ms as u64);
+        rt.state.desk_type_at = web_time::Instant::now().checked_sub(ago);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_turn_writes_its_narration_before_its_dialogue_and_the_next_entry_waits() {
+        let mut rt = desk();
+        assert!(rt.find("desk-typing").is_some(), "the narration is being written");
+        assert!(rt.find("desk-typing/said-0").is_none(), "his line waits for the narration");
+        assert!(rt.find("desk-turn-2").is_none(), "the next entry waits for this one");
+
+        let prose = typed_ms("The Skiffman's hand tightens on the blade at his hip.");
+        typed_for(&mut rt, prose + 40);
+        assert!(rt.find("desk-typing/said-0").is_some(), "his line starts once the narration is done");
+        assert!(rt.find("desk-turn-2").is_none());
+        assert!(!rt.state.desk_type_key.is_empty(), "the turn is still writing his line");
+
+        let (x, y) = rt.find("desk-typing").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("desk-turn-1/said-0").is_some(), "a press finishes the turn");
+        assert!(rt.find("desk-turn-2").is_none(), "the next entry still writes in its turn");
+
+        advance_typewriter(&mut rt.state);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("desk-typing").is_some(), "then the next entry writes");
+    }
+
+    #[test]
+    fn the_players_line_mirrors_an_npc_with_their_tile_on_the_right() {
+        let mut rt = desk();
+        rt.state.desk_story = "narrative".into();
+        rt.state.desk_typed_primed = false;
+        rt.invalidate();
+        rt.frame(0.0);
+        let mark = rt.find("desk-turn-0/speech-mark").expect("player tile");
+        let copy = rt.find("desk-turn-0/speech-copy").expect("player line");
+        assert!(mark.0 > copy.0, "the player's tile sits right of their line");
+        let npc_mark = rt.find("desk-turn-1/said-0/speech-mark").expect("npc tile");
+        let npc_copy = rt.find("desk-turn-1/said-0/speech-copy").expect("npc line");
+        assert!(npc_mark.0 < npc_copy.0, "an NPC's tile sits left of theirs");
+        let row = rt.state.table_state.as_ref().unwrap()["transcript"][0].clone();
+        let (who, art) = player_identity(&rt.state, &row);
+        assert_eq!(who, "Charles Mayhew");
+        assert!(art.is_none(), "no picture falls back to initials");
+        assert_eq!(initials(&who), initials("Charles Mayhew"));
     }
 }

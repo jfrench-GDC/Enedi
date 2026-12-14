@@ -2,6 +2,7 @@ use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant, Field, Kit, NumberField, TextArea, TextInput};
 
 use crate::model::{Entry, EntryKind, LANDS_ON, RuleField, SHAPES, Studio};
+use crate::pickers;
 use crate::shell;
 
 pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
@@ -95,6 +96,7 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
             .child(shell::kicker(k, "Chapter"))
             .child(shell::stack_title(k, &chapter.title))
             .child(shell::prose(k, &chapter.about))
+            .child(engine_note(s, k, chapter))
             .child(tools)
             .child(entries)
             .child(shell::kicker(k, "Add entry"))
@@ -110,7 +112,7 @@ fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
     let id = entry.id.clone();
     let on = s.selected_rule_entry().is_some_and(|row| row.id == id);
     let status = if entry.locked {
-        "Protected"
+        "Run by the engine"
     } else if entry.runs {
         "Runs on this table"
     } else {
@@ -127,6 +129,9 @@ fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
         "bound" => "Bound",
         other => other,
     };
+    if entry.kind == "bound" {
+        return bound_row(k, entry, on);
+    }
     let mut block = col()
         .w_full()
         .gap(8.0)
@@ -158,6 +163,63 @@ fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
         })
         .help("Select to edit in the inspector")
         .key(format!("entry-{}", entry.id))
+}
+
+/// An entry that only points at engine values: one quiet line, not a card.
+fn bound_row(k: &Kit, entry: &Entry, on: bool) -> El {
+    let id = entry.id.clone();
+    let section = if entry.details.section.is_empty() {
+        "engine values".to_string()
+    } else {
+        entry.details.section.replace('_', " ")
+    };
+    row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .padding(10.0)
+        .radius(2.0)
+        .border(1.0, if on { shell::color("#C6A15A") } else { shell::cream().alpha(0.10) })
+        .child(shell::kicker_inline(k, "Engine"))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(shell::prose(k, &format!("{} · numbers in {section}", entry.display_title()))),
+        )
+        .on_press(move |s: &mut Studio| {
+            s.select_entry(&id);
+            s.inspector.set_open(true);
+        })
+        .help("Numbers for this rule are set under Engine")
+        .key(format!("entry-{}", entry.id))
+}
+
+/// Said once at the top of a chapter that has rules the engine runs.
+fn engine_note(s: &Studio, k: &Kit, chapter: &crate::model::Chapter) -> El {
+    let engine = chapter.entries.iter().filter(|e| e.locked || e.kind == "bound").count();
+    if engine == 0 {
+        return col();
+    }
+    let written = chapter.entries.len() - engine;
+    let line = if written == 0 {
+        "Every entry here describes a rule the engine runs. The wording is fixed; the numbers are under Engine."
+    } else {
+        "Entries marked Engine describe rules the engine runs: the wording is fixed and the numbers are under Engine. Written entries are yours to edit."
+    };
+    let _ = s;
+    col()
+        .w_full()
+        .max_w(720.0)
+        .gap(6.0)
+        .child(shell::prose(k, line))
+        .child(
+            Button::new("Open Engine values")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.open_bound_editor("Engine"))
+                .build(k)
+                .key("chapter-open-engine"),
+        )
 }
 
 fn entry_summary(k: &Kit, entry: &Entry) -> El {
@@ -296,7 +358,7 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(4.0)
                 .child(shell::kicker(
                     k,
-                    if locked { "Protected" } else { "Entry" },
+                    if locked { "Engine rule · read only" } else { "Entry" },
                 ))
                 .child(shell::stack_title(k, entry.display_title())),
         )
@@ -307,6 +369,21 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if locked {
         if !entry.text.trim().is_empty() {
             page = page.child(shell::prose(k, &entry.text));
+        }
+        if entry.kind != "bound" {
+            page = page
+                .child(shell::prose(
+                    k,
+                    "The engine runs this rule, so its wording is fixed. Change how it plays under Engine.",
+                ))
+                .child(
+                    Button::new("Open Engine values")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut Studio| s.open_bound_editor("Engine"))
+                        .build(k)
+                        .w_full()
+                        .key("entry-open-engine"),
+                );
         }
     } else {
         page = page
@@ -331,7 +408,7 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             };
             // Bound entries are profile mechanics — edited under Engine, not layout.
             content = content
-                .child(shell::kicker(k, "Bound reference"))
+                .child(shell::kicker(k, "Engine reference"))
                 .child(shell::prose(
                     k,
                     &format!("Linked to {section}. Tune the numbers under Engine."),
@@ -407,7 +484,18 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             });
         }
         "card" => {
-            content = content.child(field(CardType, "Card type", false));
+            content = content.child(if locked {
+                read_field(k, "Card type", &d.card_type)
+            } else {
+                let mut options: Vec<String> =
+                    CARD_TYPES.iter().map(|value| (*value).to_string()).collect();
+                if !d.card_type.is_empty() && !options.contains(&d.card_type) {
+                    options.push(d.card_type.clone());
+                }
+                select(s, k, "entry-card-type", "Card type", &d.card_type, options, |s, value| {
+                    write_text(s, RuleField::CardType, value)
+                })
+            });
             for i in 0..d.plays.len() {
                 content = content
                     .child(shell::kicker(k, &format!("Play {}", i + 1)))
@@ -423,7 +511,18 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
         }
         "table" => {
             content = content
-                .child(field(Die, "Die", false))
+                .child(if locked {
+                    read_field(k, "Die", &d.die)
+                } else {
+                    let mut options: Vec<String> =
+                        DICE.iter().map(|value| (*value).to_string()).collect();
+                    if !d.die.is_empty() && !options.contains(&d.die) {
+                        options.push(d.die.clone());
+                    }
+                    select(s, k, "entry-die", "Die", &d.die, options, |s, value| {
+                        write_text(s, RuleField::Die, value)
+                    })
+                })
                 .child(field(When, "When", false));
             if !locked {
                 content = content.child(button(
@@ -441,7 +540,7 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             for (i, result) in d.rows.iter().enumerate() {
                 content = content
                     .child(shell::kicker(k, &format!("Result {}", i + 1)))
-                    .child(field(Band(i), "Roll", false))
+                    .child(roll_band(s, k, i, &result.band, locked))
                     .child(field(Result(i), "Result", true));
                 if d.ailments {
                     content = content.child(if locked {
@@ -483,6 +582,50 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
         _ => {}
     }
     content
+}
+
+const CARD_TYPES: &[&str] = &["Item", "Ailment", "Spell", "Boon", "Curse"];
+const DICE: &[&str] = &["d4", "d6", "d8", "d10", "d12", "d20", "d100"];
+
+/// Set a field from a picked value, the same way typing it would.
+fn write_text(s: &mut Studio, field: RuleField, value: &str) {
+    s.drafts.insert(field.key(), rune::TextEdit::new(value));
+    s.write_rule_field(field);
+}
+
+/// A result row's roll: one number, or a span of numbers.
+fn roll_band(s: &Studio, k: &Kit, i: usize, band: &str, locked: bool) -> El {
+    if locked {
+        return read_field(k, "Roll", band);
+    }
+    let (low, high) = match band.trim().split_once('-') {
+        Some((a, b)) => (a.trim().parse::<i64>().ok(), b.trim().parse::<i64>().ok()),
+        None => {
+            let one = band.trim().parse::<i64>().ok();
+            (one, one)
+        }
+    };
+    let compose = |low: i64, high: i64| {
+        if low == high { low.to_string() } else { format!("{low}-{high}") }
+    };
+    row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .child(pickers::number_opt(
+            k, s, &format!("band-{i}-low"), "Roll from", low, 1..=100, false,
+            move |s, picked| {
+                let from = picked.unwrap_or(1);
+                write_text(s, RuleField::Band(i), &compose(from, high.unwrap_or(from).max(from)));
+            },
+        ))
+        .child(pickers::number_opt(
+            k, s, &format!("band-{i}-high"), "to", high, 1..=100, false,
+            move |s, picked| {
+                let to = picked.unwrap_or(1);
+                write_text(s, RuleField::Band(i), &compose(low.unwrap_or(to).min(to), to));
+            },
+        ))
 }
 
 fn button(
