@@ -102,9 +102,9 @@ _DICE = {
     "min_sanity": 1,
     "sanity": True,
     "conditions": True,
-    "env_severity": {"darkness": 2, "fog": 1, "dim": 0},
-    "env_vision": {"darkness": 2, "fog": 1, "dim": 0, "lit": 0},
-    "env_sanity": {"darkness": -2, "fog": -1, "dim": 0, "lit": 0},
+    "env_severity": {"pitch": 3, "darkness": 2, "fog": 1, "dim": 0},
+    "env_vision": {"pitch": 3, "darkness": 2, "fog": 1, "dim": 0, "lit": 0},
+    "env_sanity": {"pitch": -3, "darkness": -2, "fog": -1, "dim": 0, "lit": 0},
     "lit_entry_heal": 1,
     "die_kinds": copy.deepcopy(_DIE_KINDS),
     "labels": {
@@ -352,7 +352,7 @@ CATALOG = [
         "id": "world",
         "title": "World",
         "sheets": ["dice"],
-        "sentence": "Darkness, fog, and dim raise the Vision difficulty and drain Sanity each round. Carried light steps the severity down, and stops at dim. A lit room heals {lit_entry_heal} Sanity on entry.",
+        "sentence": "Every place has a Light: pitch -3, darkness -2, fog -1, dim 0, lit +1. Weather such as fog layers on top (darkness under fog is -3, pitch black) and smothers daylight. Each burning light in your hands adds its value (lantern +2 and candle +1 make +3); of the lights burning in the room only the strongest adds; a light in your pack or put out adds nothing. You can put a light out; lighting it again needs matches or tinder you carry, or another flame burning in your hand or the room. Below dim, the place raises the Vision difficulty and drains Sanity each round; -3 or lower plays as pitch black. Carried light lifts a place no higher than dim. A lit room heals {lit_entry_heal} Sanity on entry.",
         "fields": [
             {"key": "env_severity", "label": "Severity", "kind": "map"},
             {"key": "env_vision", "label": "Vision shift", "kind": "map"},

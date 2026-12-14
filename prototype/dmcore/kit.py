@@ -32,7 +32,7 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _MAX_PER_KIND = 200
 _MAX_KINDS = 32
 
-_ITEM_KEYS = ("kind", "effect", "abilities", "light", "notes", "text", "art")
+_ITEM_KEYS = ("kind", "effect", "abilities", "light", "lit", "kindles", "notes", "text", "art")
 _NPC_KEYS = (
     "personality", "motivations", "knowledge", "relationships", "reacts_to", "notes", "art",
 )
@@ -519,6 +519,10 @@ def _coerce(kind: str, field: str, value: Any) -> Any:
             return 0
     if field == "force":
         return bool(value)
+    if field == "lit":
+        return str(value).strip().lower() not in ("false", "0", "no", "off", "")
+    if field == "kindles":
+        return str(value).strip().lower() in ("true", "1", "yes", "on")
     if isinstance(value, str):
         return value[:500]
     return copy.deepcopy(value)

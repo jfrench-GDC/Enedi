@@ -235,6 +235,22 @@ class TestDeskPersistence(GmDeskCase):
         self.assertEqual(again.data["map"]["pos"]["the-dock"], [0.2, 0.3])
         self.assertEqual(again.data["calendar"]["minute"], 8 * 60 + 125)
 
+    def test_a_gm_shared_calendar_survives_but_an_old_default_share_does_not(self) -> None:
+        import json
+        self.act(op="calendar", share=True)
+        desk = self.app.gm_desk()
+        again = gm_desk.Desk(desk.campaign_id, desk.path, genre="gothic")
+        self.assertTrue(again.data["calendar"]["share"])
+        # A desk saved when sharing was on by default, with the fantasy months.
+        legacy = json.loads(desk.path.read_text(encoding="utf-8"))
+        legacy["calendar"] = {"day": 1, "minute": 480, "share": True,
+                              "months": list(gm_desk.CALENDAR_MONTHS)}
+        desk.path.write_text(json.dumps(legacy), encoding="utf-8")
+        old = gm_desk.Desk(desk.campaign_id, desk.path, genre="gothic")
+        self.assertFalse(old.data["calendar"]["share"])
+        self.assertEqual(old.data["calendar"]["months"][0], "January")
+        self.assertTrue(gm_desk.calendar_label(old.data["calendar"]).startswith("1 January"))
+
     def test_session_log_exports_the_transcript_and_notes(self) -> None:
         self.act(op="narrate", text="The fog lifts.")
         self.act(op="note_save", title="Hooks", body="The bell.")

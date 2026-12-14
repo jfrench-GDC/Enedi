@@ -21,7 +21,8 @@ _DEFAULT_CLIMATES = {
         "entry_heal": 1,
     },
     "dim": {"label": "Dim", "severity": 0, "vision": 0, "sanity": 0, "entry_heal": 0},
-    "fog": {"label": "Fog", "severity": 1, "vision": 1, "sanity": -1, "entry_heal": 0},
+    "fog": {"label": "Fog", "severity": 1, "vision": 1, "sanity": -1, "entry_heal": 0,
+            "weather": True},
     "darkness": {
         "label": "Darkness",
         "severity": 2,
@@ -29,9 +30,22 @@ _DEFAULT_CLIMATES = {
         "sanity": -2,
         "entry_heal": 0,
     },
+    "pitch": {"label": "Pitch black", "severity": 3, "vision": 3, "sanity": -3, "entry_heal": 0},
 }
 
 _DEFAULT_SURFACES = ["wood", "stone", "gravel", "leaves", "mud"]
+
+# Named conditions a play, a beat or a weak point can put on someone. The engine accepts any
+# name; this list is what the builder offers in its dropdowns.
+_DEFAULT_STATUSES = ["Bleeding", "Confused", "Frenzied", "Knocked Down", "Exposed", "Hunted"]
+
+# Labels a check or a blow can carry, and that a foe can resist or be weak to (what the
+# builder calls "tags"). The engine matches them by name; this list is what the builder offers
+# in its dropdowns.
+_DEFAULT_DAMAGE_TAGS = [
+    "cut", "pierce", "blunt", "smash", "throw", "puzzle", "perception", "fire", "cold",
+    "poison", "holy", "psychic",
+]
 
 _DEFAULT_UNLOCK = ["start", "read", "talk", "learn", "examine", "take", "arrive"]
 
@@ -111,6 +125,8 @@ def empty_world() -> dict[str, Any]:
     return {
         "climates": copy.deepcopy(_DEFAULT_CLIMATES),
         "surfaces": list(_DEFAULT_SURFACES),
+        "statuses": list(_DEFAULT_STATUSES),
+        "damage_tags": list(_DEFAULT_DAMAGE_TAGS),
         "unlock_triggers": list(_DEFAULT_UNLOCK),
         "npc_line_keys": list(_DEFAULT_NPC_LINES),
         "trigger_kinds": copy.deepcopy(_DEFAULT_TRIGGER_KINDS),
@@ -155,13 +171,16 @@ def _normalize_climate_row(key: str, raw: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         entry_heal = 0
     label = str(row.get("label") or key).strip()[:40] or key
-    return {
+    out = {
         "label": label,
         "severity": severity,
         "vision": vision,
         "sanity": sanity,
         "entry_heal": max(0, entry_heal),
     }
+    if row.get("weather"):
+        out["weather"] = True
+    return out
 
 
 def _normalize_labeled_map(raw: Any, *, default: dict, param_key: str = "params") -> dict:
@@ -215,6 +234,24 @@ def normalize_world(raw: Any = None) -> dict[str, Any]:
                 surfaces.append(name)
         if surfaces:
             out["surfaces"] = surfaces
+
+    if isinstance(raw.get("statuses"), list):
+        statuses = []
+        for item in raw["statuses"]:
+            name = str(item or "").strip()[:32]
+            if name and name.lower() not in [seen.lower() for seen in statuses]:
+                statuses.append(name)
+        if statuses:
+            out["statuses"] = statuses[:40]
+
+    if isinstance(raw.get("damage_tags"), list):
+        tags = []
+        for item in raw["damage_tags"]:
+            name = str(item or "").strip().lower().replace(" ", "_")[:24]
+            if name and name not in tags:
+                tags.append(name)
+        if tags:
+            out["damage_tags"] = tags[:30]
 
     if isinstance(raw.get("unlock_triggers"), list):
         unlocks = []
@@ -270,6 +307,13 @@ def climate_tables(world: dict | None = None) -> tuple[dict, dict, dict, dict]:
     if "lit" not in vision:
         vision["lit"] = 0
     return severity, vision, sanity, entry
+
+
+def weather_climates(world: dict | None = None) -> frozenset:
+    """Climate ids that layer on a place's base light instead of replacing it."""
+    catalog = normalize_world(world)
+    return frozenset(str(k) for k, row in (catalog.get("climates") or {}).items()
+                     if isinstance(row, dict) and row.get("weather"))
 
 
 def known_climate(world: dict | None, value: Any) -> bool:

@@ -291,6 +291,7 @@ class TestDiceboundRoundPreamble(BaseTest):
     def test_asking_for_the_knife_does_not_sail_away(self):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([15])
+        eng._resolve("pc").data["pool"] = {"Insight": 1}
         provider = ScriptedProvider([
             "You take the knife and stay.\n```json\n"
             '{"actions": [{"type": "depart"}]}\n```'
@@ -307,6 +308,7 @@ class TestDiceboundRoundPreamble(BaseTest):
     def test_convincing_him_does_not_require_naming_the_stat(self):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([15])
+        eng._resolve("pc").data["pool"] = {"Insight": 1}
         provider = ScriptedProvider(["He agrees.\n```json\n{\"actions\": []}\n```"])
         sess = Session(sc, eng, provider=provider, manual=False)
         tr = sess.turn("I convince him to give me the knife.")
@@ -319,6 +321,8 @@ class TestDiceboundRoundPreamble(BaseTest):
     def test_grabbing_the_knife_is_the_other_act(self):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([15])
+        pc = eng._resolve("pc")
+        pc.data["pool"] = {"Brawn": 1}
         provider = ScriptedProvider(["You have it.\n```json\n{\"actions\": []}\n```"])
         sess = Session(sc, eng, provider=provider, manual=False)
         tr = sess.turn("I grab the knife off his belt.")
@@ -370,6 +374,7 @@ class TestDiceboundRoundPreamble(BaseTest):
     def test_asking_while_looking_him_in_the_eye_does_not_cast_off(self):
         sc, eng, _ = make_campaign(DOCK)
         eng.roller = FakeRoller([15])
+        eng._resolve("pc").data["pool"] = {"Insight": 1}
         provider = ScriptedProvider([
             "You search the fog and he sails.\n```json\n"
             '{"actions": [{"type": "look", "actor": "pc"}, '

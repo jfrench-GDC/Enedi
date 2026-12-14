@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
@@ -231,14 +232,10 @@ class NPC:
         if self.relationships:
             lines.append("  relations: " + "; ".join(self.relationships))
         from .graph import npc_reference_beats
-        beats = npc_reference_beats(self.data or {})
+        beats = [] if self.knowledge else npc_reference_beats(self.data or {})
         if beats:
-            # Cap prompt size: first two long beats are enough as tone samples.
-            shown = beats[:2]
-            joined = " | ".join(shown)
             lines.append(
-                "  reference beats (paraphrase; answer the player; do not dump): "
-                + joined
+                "  voice sample (how they talk — do not reuse its words): " + beats[0]
             )
         lines.append(
             "  speech: answer what was said; HARD CEILING below is law; "

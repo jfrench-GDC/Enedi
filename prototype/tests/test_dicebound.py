@@ -1269,9 +1269,7 @@ class TestLingerClocks(BaseTest):
         eng.roll_round("pc")
         go(eng, "the-dock")
         eng.roll_round("pc")  # dock round 4 → climate fog
-        self.assertEqual(
-            eng.campaign.entities["the-dock"].data.get("environment"), "fog"
-        )
+        self.assertEqual(eng.campaign.entities["the-dock"].data.get("weather"), ["fog"])
         eng.roll_round("pc")  # dock round 5 → close_in, not another cast_off
         self.assertEqual(eng.captain_state("pc"), "left")
         dock_scene = eng._resolve("pc").data["scenes"]["the-dock"]

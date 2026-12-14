@@ -93,7 +93,30 @@ def _rating(ent, name: str):
 
 
 class EngineError(Exception):
-    """Base class for a rejected / illegal action."""
+    """Base class for a rejected / illegal action.
+
+    ``str(err)`` is the logged reason; :attr:`player_message` is what the table
+    shows the player.
+    """
+
+    @property
+    def player_message(self) -> str:
+        return _plain_sentence(str(self))
+
+
+def _plain_sentence(text: str) -> str:
+    text = str(text or "").strip()
+    if not text:
+        return "That can't be done right now."
+    text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?" else text + "."
+
+
+def player_rejection(error) -> str:
+    """The plain-language line for a refused action (an error or a logged reason)."""
+    if isinstance(error, EngineError):
+        return error.player_message
+    return _plain_sentence(str(error or ""))
 
 
 class EntityNotFoundError(EngineError):
@@ -165,6 +188,16 @@ class UnaffordableError(EngineError):
         self.item = item
         self.ability = ability
         self.missing = missing
+
+    @property
+    def player_message(self) -> str:
+        # Dice faces, not light: a lantern eases the DC but never adds a Vision die.
+        faces = " or ".join(str(m) for m in self.missing) or "the right face"
+        if self.ability == "look":
+            return (f"None of your dice show {faces} this round, so you can't look "
+                    f"harder yet. Roll the next round to try again.")
+        return (f"Your dice this round don't cover the {faces} that needs. "
+                f"Roll the next round to try again.")
 
 
 class ActorDownError(EngineError):
@@ -2734,46 +2767,77 @@ class Engine:
             return ""
         return str(here.data.get("environment") or "").strip().lower()
 
-    def _actor_light_tier(self, ent: Entity) -> int:
-        """Strongest light from a hand-held source or a burning light nearby.
+    def _environment_weather(self, place: Entity | None = None) -> list:
+        """Weather layered on a place's base light (fog rolling in, ...)."""
+        here = place or self.campaign.entities.get(self.campaign.current_location)
+        if here is None:
+            return []
+        return [str(w).strip().lower() for w in (here.data.get("weather") or []) if str(w).strip()]
 
-        Pack inventory does not count. A lantern/candle helps when it is readied
-        in a hand slot, or still burning in the room. An **open** light (not
-        ``tucked``) counts whether or not the player has looked — the flame is
-        already there. A tucked light waits until it is revealed. Features only
+    def _light_tables(self) -> tuple:
+        """``(severity, vision, sanity)`` from ruleset tuning, else its world climates."""
+        tuned = self._rules()
+        sev, vis, san, _heal = environment.tables_from_world(self._world_catalog())
+        pick = lambda key, fallback: tuned.get(key) if tuned.get(key) is not None else fallback
+        return pick("env_severity", sev), pick("env_vision", vis), pick("env_sanity", san)
+
+    def _actor_light_tier(self, ent: Entity) -> int:
+        """Light the actor's sources add (D-018): every lit source in a hand
+        stacks; of the lit sources burning in the room, only the strongest counts.
+
+        Pack inventory does not count. An **open** room light (not ``tucked``)
+        counts whether or not the player has looked — the flame is already
+        there. A tucked light waits until it is revealed. Features only
         contribute when authored with ``light``.
         """
-        best = 0
+        return environment.source_light(self._active_light_sources(ent))
+
+    def _active_light_sources(self, ent: Entity) -> list:
+        """Every light source in reach as ``{"id", "name", "light", "held", "lit"}``,
+        burning or not (see :meth:`_actor_light_tier`)."""
+        out = []
+
+        def add(ident, name, data, held: bool) -> None:
+            try:
+                value = max(0, int(data.get("light") or 0))
+            except (TypeError, ValueError):
+                value = 0
+            if value > 0:
+                out.append({"id": str(ident or ""), "name": str(name or ident or "light"),
+                            "light": value, "held": held, "lit": data.get("lit") is not False})
+
         for item_id in self._hands(ent):
             world = self.campaign.entities.get(item_id) or self._world_item(item_id)
             if world is not None:
-                best = max(best, environment.light_tier_of_item(world.data))
+                add(world.id, world.name, world.data, True)
         scene = self._scene(ent)
         revealed = {str(i) for i in (scene.get("revealed") or [])}
         for obj in self._here_objects():
             if obj.data.get("tucked") and obj.id not in revealed:
                 continue  # hidden flame — not found yet
-            best = max(best, environment.light_tier_of_item(obj.data))
+            add(obj.id, obj.name, obj.data, False)
         seen = {str(i) for i in (scene.get("features") or [])}
         for feat in self._here_features():
             fid = str(feat.get("id") or "")
             if fid and fid not in seen:
                 continue
-            best = max(best, environment.light_tier_of_item(feat))
-        return best
+            add(fid, feat.get("name"), feat, False)
+        return out
+
+    def light_reading(self, actor: str = "pc") -> dict:
+        """The current place's additive Light for ``actor`` (D-018), with its parts."""
+        ent = self.campaign.entity(actor)
+        sources = self._active_light_sources(ent) if ent is not None else []
+        severity, _vision, _sanity = self._light_tables()
+        return environment.light_reading(self._environment_status(), sources, severity,
+                                         weather=self._environment_weather())
 
     def _environment_vision_mod(self, actor_ent: Entity) -> int:
         """The place's Vision DC shift after the actor's light is folded in."""
-        tuned = self._rules()
-        severity = tuned.get("env_severity")
-        vision = tuned.get("env_vision")
-        if severity is None or vision is None:
-            sev, vis, _san, _heal = environment.tables_from_world(self._world_catalog())
-            severity = severity if severity is not None else sev
-            vision = vision if vision is not None else vis
+        severity, vision, _sanity = self._light_tables()
         return environment.vision_modifier(
             self._environment_status(), self._actor_light_tier(actor_ent),
-            severity=severity, vision=vision,
+            severity=severity, vision=vision, weather=self._environment_weather(),
         )
 
     def _world_catalog(self) -> dict:
@@ -3124,9 +3188,9 @@ class Engine:
             return  # already paid this round
         status = self._environment_status()
         tier = self._actor_light_tier(ent)
-        tuned = self._rules()
+        severity, _vision, sanity = self._light_tables()
         delta = environment.sanity_per_round(
-            status, tier, severity=tuned.get("env_severity"), sanity=tuned.get("env_sanity"),
+            status, tier, severity=severity, sanity=sanity, weather=self._environment_weather(),
         )
         ent.data["env_round"] = token  # mark paid even when the delta is 0
         if delta == 0:
@@ -3395,7 +3459,15 @@ class Engine:
             if place is None:
                 place = self.campaign.entities.get(self.campaign.current_location or "")
             if place is not None and climate:
-                place.data["environment"] = climate
+                # Weather layers on the place's light; a light level replaces it
+                # and clears the weather (the fog lifts when the lamp finds the planks).
+                if climate in worlds.weather_climates(self._world_catalog()):
+                    weather = self._environment_weather(place)
+                    if climate not in weather:
+                        place.data["weather"] = weather + [climate]
+                else:
+                    place.data["environment"] = climate
+                    place.data.pop("weather", None)
                 said = authored or f"The air shifts — {climate}."
                 self.record_event("climate", {"place": place.id, "climate": climate, "clock": True})
                 return said
@@ -3695,12 +3767,44 @@ class Engine:
         for feature in self._here_features():
             if str(feature.get("id") or "") not in seen:
                 continue
-            text = str(feature.get("text") or feature.get("name") or "").strip()
+            text = self.feature_text(feature)
             if text and text[-1] not in ".!?":
                 text += "."
             if text:
                 bits.append(text)
         return " ".join(bits)
+
+    def _blocker_still_on(self, ent: Entity | None, feature: dict) -> bool:
+        """Whether the feature's ``blocked_by`` item still sits on it.
+
+        Carried anywhere (hand or pack, by anyone) means it left the feature,
+        even though the item keeps its authored ``feature`` key.
+        """
+        blocked_by = str(feature.get("blocked_by") or "").strip()
+        if not blocked_by:
+            return False
+        blocker = self.campaign.entities.get(blocked_by) or self._world_item(blocked_by)
+        if blocker is None:
+            return False
+        feat_id = str(feature.get("id") or "")
+        if blocker.data.get("held_by") or (ent is not None and self._find_item(ent, blocker.id) is not None):
+            return False
+        if ent is not None and blocker.id in self._hands(ent):
+            return False
+        on_it = str(blocker.data.get("feature") or "") in ("", feat_id)
+        where = str(blocker.data.get("at") or blocker.data.get("location") or "")
+        if str(blocker.data.get("feature") or "") == feat_id and where in ("", self.campaign.current_location, feat_id):
+            return True
+        return on_it and any(obj.id == blocker.id for obj in self._here_objects())
+
+    def feature_text(self, feature: dict, actor: str = "pc") -> str:
+        """A feature's description; ``text_unblocked`` once its blocker is gone."""
+        text = str(feature.get("text") or feature.get("name") or "").strip()
+        unblocked = str(feature.get("text_unblocked") or "").strip()
+        if unblocked and feature.get("blocked_by"):
+            if not self._blocker_still_on(self.campaign.entity(actor), feature):
+                return unblocked
+        return text
 
     @staticmethod
     def _feature_line(feature: dict, key: str, fallback: str) -> str:
@@ -3878,6 +3982,8 @@ class Engine:
         heal = environment.lit_entry_heal(
             loc.data.get("environment") or "",
             amount=self._rules().get("lit_entry_heal"),
+            weather=self._environment_weather(loc),
+            severity=self._light_tables()[0],
         )
         if heal <= 0:
             return 0
@@ -4435,23 +4541,7 @@ class Engine:
         if not opened and blocked_by:
             # Item still sitting on this feature blocks the open (e.g. lantern on barrel).
             blocker = self.campaign.entities.get(blocked_by) or self._world_item(blocked_by)
-            still_here = False
-            if blocker is not None:
-                feat_id = str(match.get("id") or "")
-                still_here = (
-                    str(blocker.data.get("feature") or "") == feat_id
-                    and str(blocker.data.get("at") or blocker.data.get("location") or "")
-                    in ("", self.campaign.current_location, feat_id)
-                    and blocker.id not in self._hands(ent)
-                    and blocker.id not in [str(i) for i in (ent.data.get("inventory") or [])]
-                )
-                # Also block while the object is still on the ground at this place/feature.
-                if not still_here:
-                    for obj in self._here_objects():
-                        if obj.id == blocker.id and str(obj.data.get("feature") or "") in ("", feat_id):
-                            still_here = blocker.id not in self._hands(ent)
-                            break
-            if still_here:
+            if self._blocker_still_on(ent, match):
                 block_name = blocker.name if blocker is not None else blocked_by
                 reason = f"you need to take the {block_name} first"
                 self.record_event("blocked", {
@@ -5090,6 +5180,77 @@ class Engine:
         self._results.append(take_row)
         self._save()
         return card
+
+    def _light_source_in_reach(self, ent: Entity, item: str) -> Entity:
+        """A light source the actor carries or that lies (found) where they stand."""
+        world = self._world_item(item) or self.campaign.entities.get(item)
+        if world is None or world.kind != "object":
+            raise NotHereError(item)
+        carried = self._find_item(ent, world.id) is not None or world.id in self._hands(ent)
+        revealed = {str(i) for i in (self._scene(ent).get("revealed") or [])}
+        here = world.data.get("at") == self.campaign.current_location and (
+            not world.data.get("tucked") or world.id in revealed)
+        if not (carried or here):
+            raise NotHereError(item)
+        if environment.light_tier_of_item({"light": world.data.get("light")}) <= 0:
+            raise EngineError(f"{world.name} gives no light")
+        return world
+
+    def extinguish(self, actor: str, item: str) -> dict:
+        """Put a light source out. It adds no Light until it is lit again."""
+        ent = self._resolve(actor)
+        self._require_alive(ent)
+        world = self._light_source_in_reach(ent, item)
+        if world.data.get("lit") is False:
+            raise EngineError(f"{world.name} is already out")
+        world.data["lit"] = False
+        return self._light_changed(ent, world, "extinguish", f"You put out the {world.name}.")
+
+    def relight(self, actor: str, item: str) -> dict:
+        """Light a source again. It needs a means: a carried item that ``kindles``
+        (matches, tinder) or another flame burning in hand or in the room."""
+        ent = self._resolve(actor)
+        self._require_alive(ent)
+        world = self._light_source_in_reach(ent, item)
+        if world.data.get("lit") is not False:
+            raise EngineError(f"{world.name} is already burning")
+        means = self._kindling_for(ent, world.id)
+        if means is None:
+            raise EngineError("You have nothing to light it with")
+        world.data["lit"] = True
+        out = self._light_changed(ent, world, "relight",
+                                  f"You light the {world.name} from the {means['name']}.")
+        out["with"] = means["id"]
+        return out
+
+    def _kindling_for(self, ent: Entity, target: str) -> dict | None:
+        """What can light ``target``: a carried ``kindles`` item first, then any
+        other lit flame in hand or in the room. ``None`` when there is nothing."""
+        carried = list(self._hands(ent))
+        carried += [str(c.get("id") if isinstance(c, dict) else c) for c in ent.inventory]
+        for item_id in dict.fromkeys(carried):
+            world = self._world_item(item_id) or self.campaign.entities.get(item_id)
+            if world is not None and item_id != target and world.data.get("kindles"):
+                return {"id": world.id, "name": world.name}
+        for src in self._active_light_sources(ent):
+            if src["id"] != target and src.get("lit"):
+                return {"id": src["id"], "name": src["name"]}
+        return None
+
+    def can_relight(self, actor: str, item: str) -> bool:
+        """Whether ``actor`` has a means to light ``item`` (for the desk's Light button)."""
+        ent = self.campaign.entity(actor)
+        return ent is not None and self._kindling_for(ent, item) is not None
+
+    def _light_changed(self, ent: Entity, world: Entity, kind: str, note: str) -> dict:
+        reading = self.light_reading(ent.id)
+        out = {"kind": kind, "actor": ent.id, "item": world.id, "name": world.name,
+               "lit": world.data.get("lit") is not False, "note": note,
+               "light": reading.get("light"), "level": reading.get("level")}
+        self.record_event(kind, {k: out[k] for k in ("actor", "item", "lit", "light", "level")})
+        self._results.append(out)
+        self._save()
+        return out
 
     def set_vitals(self, actor: str, hp, sanity) -> dict:
         """Choose the level-1 HP/Sanity split (D-020). Invalid splits change nothing.

@@ -214,6 +214,11 @@ class TestDiceboundChoice(TestCharacterChoice):
         choice = self._state()["character_choice"]
         self.assertEqual(choice["template"], "dicebound")
         self.assertEqual(len(choice["premades"]), 3)
+        pc = self._state()["pc"]
+        # Background must not leak onto the cast card as "concept".
+        self.assertEqual(choice["written"]["name"], "Charles Mayhew")
+        self.assertNotEqual(choice["written"]["concept"], pc.get("background") or "")
+        self.assertLess(len(choice["written"]["concept"]), 120)
 
     def test_a_premade_replaces_the_sheet_and_keeps_the_run(self) -> None:
         row = self._state()["character_choice"]["premades"][0]

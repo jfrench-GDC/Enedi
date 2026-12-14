@@ -96,7 +96,7 @@ def _feature(row, before, after):
     special = {"check", "prose", "fail_sound", "partial_sound", "open_sound", "cost"}
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
-            _spec("id", "name", "text", "hidden", "requires_item", "blocked_by",
+            _spec("id", "name", "text", "hidden", "requires_item", "blocked_by", "text_unblocked",
                   "wake_encounter", words=("words", _csv)))
     for key, spec in [("check", _spec("ability", "tag", dc=("dc", _integer), partial=("partial", _integer))),
                       ("prose", _spec("fail", "partial", "open"))]:
@@ -372,7 +372,10 @@ def _item(row, before, after):
             {k: v for k, v in after.items() if k not in special},
             _spec("id", "name", "template_id", "at", "feature", "kind", "tucked", "text", "journal",
                   note=("found", None), discovers=("discovers", _csv), effect=("effect", json.loads),
-                  abilities=("abilities", json.loads)))
+                  abilities=("abilities", json.loads),
+                  light=("light", lambda v: _integer(v) or None),
+                  lit=("lit", lambda v: False if v is False else None),
+                  kindles=("kindles", lambda v: True if v is True else None)))
     if before.get("clocks") != after.get("clocks") and "clocks" in after:
         row["clocks"] = after.get("clocks") or []
         if not row["clocks"]:

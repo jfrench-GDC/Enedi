@@ -137,7 +137,8 @@
       "id": "inn-matchbook",
       "name": "Inn Matchbook",
       "kind": "clue",
-      "notes": "The matchbook points to the Inn as Jamerson's workroom."
+      "notes": "The matchbook points to the Inn as Jamerson's workroom.",
+      "kindles": true
     },
     "harbour-chart": {
       "id": "harbour-chart",

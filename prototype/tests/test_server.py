@@ -899,8 +899,8 @@ class TestServer(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(fogged["scene"]["captain"], "left")
         self.assertEqual(
-            self.app.engine.campaign.entities["the-dock"].data.get("environment"),
-            "fog",
+            self.app.engine.campaign.entities["the-dock"].data.get("weather"),
+            ["fog"],
         )
         self.assertFalse(fogged["scene"]["threat"])
         self.assertTrue(any("fog" in e["text"].lower() for e in fogged["transcript"]))
@@ -1382,7 +1382,9 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         lines = [b.get("text") for b in bubbles]
         self.assertEqual(bubbles[0]["who"], "The Skiffman")
         self.assertIn("rid of me", lines[0])
-        self.assertEqual([b.get("who") for b in bubbles], ["The Skiffman"] * 3)
+        self.assertEqual([b.get("who") for b in bubbles], ["The Skiffman"])
+        self.assertIn("still ringing", lines[0])
+        self.assertIn("Stay. For now.", lines[0])
         self.assertNotIn("rid of me", gm[-1]["text"])
 
     def test_a_quote_stays_his_when_the_line_starts_with_youd(self) -> None:
@@ -1413,6 +1415,8 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
     def test_an_engine_knife_line_becomes_his_card(self) -> None:
         app = self._app(ScriptedProvider(["He considers it."]))
         app.engine.roller = FakeRoller([18])
+        app.engine.talk("pc", "ask")
+        app.engine._resolve("pc").data["pool"] = {"Insight": 1}
         state = app.turn('I look him in the eye. "Please? Let me have the knife."')
         npc = [e for e in state["transcript"] if e["role"] == "npc"]
         self.assertTrue(npc, state["transcript"])
@@ -1482,9 +1486,10 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         gm = [e for e in state["transcript"] if e["role"] == "gm"][-1]
         bubbles = gm.get("bubbles") or []
         lines = [b.get("text") or "" for b in bubbles]
-        self.assertEqual([b.get("who") for b in bubbles], ["The Skiffman", "The Skiffman"])
+        # Both quotes are his, and one speaker's consecutive lines are one bubble.
+        self.assertEqual([b.get("who") for b in bubbles], ["The Skiffman"])
         self.assertIn("blade'll", lines[0])
-        self.assertIn("troubles elsewhere", lines[1])
+        self.assertIn("troubles elsewhere", lines[0])
         self.assertFalse(any(line.strip() == "Please?" for line in lines))
         self.assertIn("jaw tightens", gm["text"])
         self.assertIn("fingers dig", gm["text"])
@@ -1498,6 +1503,8 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
     def test_a_knife_refusal_quote_leaves_the_paragraph(self) -> None:
         app = self._app(ScriptedProvider(["The fog does not answer."]))
         app.engine.roller = FakeRoller([2])
+        app.engine.talk("pc", "ask")
+        app.engine._resolve("pc").data["pool"] = {"Insight": 1}
         state = app.turn("Please? I need the knife.")
         npc = [e for e in state["transcript"] if e["role"] == "npc"]
         self.assertTrue(npc, state["transcript"])
@@ -1782,7 +1789,9 @@ class TestLibraryAndRules(unittest.TestCase):
             }})
             self.assertEqual(code, 200, saved)
             self.assertEqual(saved["profile"]["name"], "Table scratch")
-            self.assertFalse(saved["profile"]["engine"])
+            # A percentile sheet is a family sheet: it runs on the percentile engine, but it
+            # is an authored ruleset, never one of the built-in profile ids.
+            self.assertEqual(saved["profile"]["runtime_status"], "authored")
             self.assertEqual(saved["profile"]["labels"]["look"], "Hunt")
             listed = host._get_json("/api/rulesets")
             ids = [row["id"] for row in listed["profiles"]]
@@ -1815,7 +1824,8 @@ class TestLibraryAndRules(unittest.TestCase):
             self.assertEqual(code, 200, made)
             profile = made["profile"]
             self.assertEqual(profile["id"], "server-scratch-book")
-            self.assertFalse(profile["engine"])
+            self.assertTrue(profile["engine"], "a gumshoe ruleset runs on the gumshoe engine")
+            self.assertEqual(profile["runtime_status"], "authored")
             self.assertEqual(len(profile["book"]["resolution"]), 2)
             profile["book"]["price"].append({
                 "kind": "card", "title": "Shaken", "type": "Ailment",

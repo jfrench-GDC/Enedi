@@ -126,7 +126,10 @@ def _consequence(results: list, rejections: list, *, voice: str | None = None) -
                     f"Perform {who}'s reply as a person answering what was said. "
                     f"Speak ONLY from their HARD CEILING in GAME STATE — invent nothing "
                     f"beyond it; do not dump every fact they know; if asked beyond the "
-                    f"ceiling, hedge or refuse. Do not emit depart or remain unless the "
+                    f"ceiling, hedge or refuse. Their reply is ONE line that answers "
+                    f"this question, not a recital of their voice sample. If they speak, "
+                    f"your narration must not say they stay silent or offer nothing. "
+                    f"Do not emit depart or remain unless the "
                     f"player asked to leave with them or sent them away."
                 )
             else:
@@ -322,6 +325,66 @@ def _player_asks_captain_lore(engine: Engine, text: str, actor: str | None = Non
         return True
     # "Captain, what's going on?" — named + question, not pure thanks.
     return bool(_CAPTAIN_NAME_RE.search(raw) and "?" in raw)
+
+
+_EXTINGUISH_RE = re.compile(r"\b(?:put out|blow out|snuff(?: out)?|extinguish|douse)\b", re.IGNORECASE)
+_RELIGHT_RE = re.compile(r"\b(?:relight|re-light|rekindle|light (?:the|my|it|up)|strike a match)\b",
+                         re.IGNORECASE)
+
+
+def _light_change_asked(engine: Engine, text: str, actor: str) -> tuple[str, str] | None:
+    """``("extinguish" | "relight", item_id)`` when the words put out or light a source in reach."""
+    raw = text or ""
+    verb = "extinguish" if _EXTINGUISH_RE.search(raw) else "relight" if _RELIGHT_RE.search(raw) else ""
+    if not verb:
+        return None
+    ent = engine.campaign.entity(actor)
+    if ent is None:
+        return None
+    sources = engine._active_light_sources(ent)
+    carried = [str(c.get("id")) for c in ent.inventory if isinstance(c, dict)]
+    for item_id in carried:
+        world = engine._world_item(item_id)
+        if world is not None and int(world.data.get("light") or 0) > 0 \
+                and not any(s["id"] == item_id for s in sources):
+            sources.append({"id": item_id, "name": world.name,
+                            "lit": world.data.get("lit") is not False})
+    wanted_lit = verb == "extinguish"
+    named = [s for s in sources if text_names_item(raw, s["id"], s["name"])]
+    pool = named or [s for s in sources if s.get("held")] or sources
+    for src in pool:
+        if bool(src.get("lit")) == wanted_lit and engine.campaign.entity(src["id"]) is not None:
+            return verb, src["id"]
+    return None
+
+
+_SPEECH_RE = re.compile(
+    r"\b(?:ask|asks|asking|tell|talk|speak|say|question|beg|plead|persuade|convince|"
+    r"greet|thank|chat|inquire|enquire)\b",
+    re.IGNORECASE,
+)
+_PRONOUN_RE = re.compile(r"\b(?:him|her|them)\b", re.IGNORECASE)
+
+
+def _addresses_npc(engine: Engine, text: str) -> bool:
+    """True when the player is speaking to someone, not searching the place.
+
+    Talking costs no Vision, so a social turn must not carry a ``look``.
+    """
+    raw = text or ""
+    if not _SPEECH_RE.search(raw):
+        return False
+    here = engine.campaign.current_location
+    for e in engine.campaign.entities.values():
+        if e.kind != "npc":
+            continue
+        if text_names_item(raw, e.id, e.name):
+            return True
+        if e.id == "the-captain" and _CAPTAIN_NAME_RE.search(raw):
+            return True
+        if _PRONOUN_RE.search(raw) and e.data.get("location") == here:
+            return True
+    return False
 
 
 def _knife_approach(text: str) -> str | None:
@@ -733,6 +796,12 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **r}
     if t == "unequip":  # dicebound: stow a hand item back into the pack
         r = engine.unequip(spec.get("actor", "pc"), spec["item"])
+        return {"ok": True, **r}
+    if t == "extinguish":  # put a light source out (D-018)
+        r = engine.extinguish(spec.get("actor", "pc"), spec.get("item", ""))
+        return {"ok": True, **r}
+    if t == "relight":  # light a source again
+        r = engine.relight(spec.get("actor", "pc"), spec.get("item", ""))
         return {"ok": True, **r}
     if t == "strike":  # dicebound: a bare-fisted attack, 1 Brawn or 1 Finesse
         r = engine.strike(spec.get("actor", "pc"), spec["target"],
@@ -1153,6 +1222,10 @@ class Session:
         # empty the room. Take and examine land when the player's own words ask.
         if not self.manual:
             actions = self._keep_asked_handling(player_text, actions, named)
+        if not self.manual and _addresses_npc(self.engine, player_text):
+            # Speaking to someone is not a search: no Vision spend, no pool roll.
+            actions = [a for a in actions if a.get("type") != "look"]
+            injected_look = False
         if not self.manual and _mentions_knife(player_text):
             # The words choose the act. A model that names the other stat, or
             # sails away, does not get to decide. Asking him is not a search:
@@ -1184,6 +1257,10 @@ class Session:
             item = _revealed_item_named(self.engine, player_text)
             if item:
                 actions.append({"type": "take", "actor": who, "item": item})
+        if not self.manual and not any(a.get("type") in ("extinguish", "relight") for a in actions):
+            flame = _light_change_asked(self.engine, player_text, who)
+            if flame:
+                actions.append({"type": flame[0], "actor": who, "item": flame[1]})
         if not self.manual:
             actions = _drop_unasked_departure(player_text, actions)
             # Journal section names and other invented verbs never reach the engine.
@@ -1262,7 +1339,8 @@ class Session:
                             results.append(extra)
                 except EngineError as e:
                     # Rejected action: the world is unchanged. Surface it for narration.
-                    rejections.append({"action": spec, "reason": str(e)})
+                    rejections.append({"action": spec, "reason": str(e),
+                                       "player": e.player_message})
                 except (KeyError, DiceError, ValueError, TypeError) as e:
                     # Bad amount/bonus (or other non-numeric LLM fields) must not
                     # crash the turn — treat like a rejected action.

@@ -176,7 +176,8 @@ class TestDesignModeEngineSfx(unittest.TestCase):
 
     def test_knife_fail_carries_authored_sfx(self):
         _, eng, _ = make_campaign(DOCK)
-        eng._resolve("pc").data["pool"] = {"Resolve": 1}
+        eng.talk("pc", "ask")
+        eng._resolve("pc").data["pool"] = {"Insight": 1}
         eng.roller = FakeRoller(faces=[1])
         out = eng.talk("pc", "knife", ability="Resolve")
         self.assertEqual(out.get("sfx", {}).get("file"), "sfx-knife-fail.mp3")

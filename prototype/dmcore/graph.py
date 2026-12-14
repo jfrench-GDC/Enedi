@@ -1201,31 +1201,22 @@ def describe(campaign, knower: str = "pc", mirror=None) -> list[str]:
                     else:
                         lines.append(f"  - {text}")
             pack = npc_ceiling_lines(campaign, other.id, mirror=mirror)
-            if not pack:
-                # Still surface reference beats when knowledge is empty.
-                beats = npc_reference_beats(other.data or {})
-                if beats:
-                    lines.append(
-                        f"Reference beats for {other.name} "
-                        f"(paraphrase; answer the player; do not dump):"
-                    )
-                    for text in beats[:2]:
-                        lines.append(f"  - {text}")
+            if pack:
+                lines.append(
+                    f"What {other.name} knows and may say "
+                    f"(HARD CEILING — invent nothing beyond this):"
+                )
+                for text in pack:
+                    lines.append(f"  - {text}")
+                # With a ceiling to answer from, an authored line only gets recited.
                 continue
-            lines.append(
-                f"What {other.name} knows and may say "
-                f"(HARD CEILING — invent nothing beyond this):"
-            )
-            for text in pack:
-                lines.append(f"  - {text}")
             beats = npc_reference_beats(other.data or {})
             if beats:
                 lines.append(
-                    f"Reference beats for {other.name} "
-                    f"(paraphrase in character; do not paste as a monologue):"
+                    f"How {other.name} talks (voice sample only — do not reuse its "
+                    f"words; answer what the player just said):"
                 )
-                for text in beats[:2]:
-                    lines.append(f"  - {text}")
+                lines.append(f"  - {beats[0]}")
     # P1: Quorum Frame/Ledger/seal slice + last-N protocol events.
     proto = protocol_pack(campaign, knower, mirror=mirror)
     if proto.get("lines"):
@@ -1353,19 +1344,36 @@ def ground_text(campaign, text: str, mirror=None) -> str:
     for knower in speakers(campaign):
         allowed |= evidence(campaign, knower, mirror=mirror)
     phrases, _tokens = _forbidden(campaign, allowed)
-    kept = []
-    for match in _SENTENCE.finditer(str(text)):
-        sentence = match.group(0)
-        if not sentence.strip():
-            continue
-        if any(p.search(sentence.lower()) for p in phrases):
-            continue
-        kept.append(sentence.strip())
-    return " ".join(kept).strip()
+    # Line breaks carry structure: ``Name: "line"`` dialogue sits on its own line,
+    # and the dialogue split downstream reads it per line.
+    out_lines = []
+    for line in str(text).split("\n"):
+        kept = []
+        for match in _SENTENCE.finditer(line):
+            sentence = match.group(0)
+            if not sentence.strip():
+                continue
+            if any(p.search(sentence.lower()) for p in phrases):
+                continue
+            kept.append(sentence)
+        out_lines.append(re.sub(r"[ \t]{2,}", " ", "".join(kept)).strip())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines)).strip()
 
 
-def npc_reference_beats(npc_data: dict | None) -> list[str]:
-    """Authored ``lines`` beats for tone/guidance — not forced speech."""
+# Authored lines the engine speaks for a resolved outcome (a failed knife grab, a
+# granted plea). They are not how the NPC answers an ordinary question.
+_OUTCOME_LINE = re.compile(
+    r"^(?:stay|plea_|knife_|wait_)|_(?:success|fail|again|hold|resolve|finesse|dc|sfx)$")
+
+
+def npc_reference_beats(npc_data: dict | None, outcomes: bool = False) -> list[str]:
+    """Authored ``lines`` beats for tone/guidance — not forced speech.
+
+    By default only conversational lines (``ask`` and other non-outcome keys),
+    reduced to their quoted speech: stage directions such as "He will not meet
+    your eye" were being copied into narration beside a reply. ``outcomes=True``
+    returns every authored line whole, for the grounding corpus.
+    """
     lines = (npc_data or {}).get("lines") or {}
     if not isinstance(lines, dict):
         return []
@@ -1373,9 +1381,16 @@ def npc_reference_beats(npc_data: dict | None) -> list[str]:
     for key, value in lines.items():
         if not isinstance(value, str):
             continue
+        key = str(key)
         if key.endswith("_dc") or key.endswith("_sfx"):
             continue
+        if not outcomes and _OUTCOME_LINE.search(key):
+            continue
         text = value.strip()
+        if not outcomes:
+            spoken = re.findall(r'["“]([^"“”]+)(?:["”]|$)', text)
+            if spoken:
+                text = " ".join(s.strip() for s in spoken if s.strip())
         if len(text) >= 24:
             beats.append(text)
     return beats
@@ -1416,7 +1431,7 @@ def _npc_forbidden_phrases(campaign, npc_id: str, ceiling: list[str],
             if data.get(key):
                 allowed_corpus += " " + str(data.get(key)).lower()
         allowed_corpus += " " + (ent.name or "").lower()
-    for beat in npc_reference_beats((ent.data if ent else None) or {}):
+    for beat in npc_reference_beats((ent.data if ent else None) or {}, outcomes=True):
         allowed_corpus += " " + beat.lower()
 
     phrases = []
@@ -1512,7 +1527,7 @@ def ground_npc_speech(campaign, text: str, npc_id: str, mirror=None) -> str:
     ent = campaign.entities.get(npc_id)
     if ent is not None:
         allowed_corpus += " " + (ent.name or "").lower()
-        for beat in npc_reference_beats(ent.data or {}):
+        for beat in npc_reference_beats(ent.data or {}, outcomes=True):
             allowed_corpus += " " + beat.lower()
 
     kept = []

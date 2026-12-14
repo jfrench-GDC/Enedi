@@ -76,8 +76,11 @@ class TestDockClimateAndBlocked(BaseTest):
         for _ in range(3):
             eng.roll_round("pc")
         self.assertEqual(eng.captain_state("pc"), "left")
-        eng.roll_round("pc")  # climate → fog
-        self.assertEqual(place.data.get("environment"), "fog")
+        eng.roll_round("pc")  # climate → fog, layered over the lit dock
+        self.assertEqual(place.data.get("environment"), "lit")
+        self.assertEqual(place.data.get("weather"), ["fog"])
+        reading = eng.light_reading("pc")
+        self.assertEqual((reading["place"], reading["light"], reading["level"]), (-1, 1, "dim"))
         rolled = next(r for r in reversed(eng._results) if r.get("kind") == "roll_round")
         self.assertIn("fog", (rolled.get("clock") or "").lower())
         clock_rows = [r for r in eng._results if r.get("kind") == "clock" and r.get("op") == "climate"]

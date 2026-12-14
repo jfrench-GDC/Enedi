@@ -32,6 +32,10 @@ CALENDAR_MONTHS = [
     "Deepwinter", "Thaw", "Seedtime", "Rains", "Bloom", "Highsun",
     "Harvest", "Gold", "Leaffall", "Mist", "Frost", "Longnight",
 ]
+CIVIL_MONTHS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
 DAY_MINUTES = 24 * 60
 DAYS_PER_MONTH = 30
 
@@ -159,13 +163,20 @@ def genre_for(ruleset: str) -> str:
 # --------------------------------------------------------------------------- #
 # Desk data (GM-only, persisted per campaign)
 # --------------------------------------------------------------------------- #
-def _default_desk() -> dict:
+def months_for(genre: str) -> list[str]:
+    """Invented fantasy months only for fantasy; period and modern play use civil months."""
+    return list(CALENDAR_MONTHS if genre == "fantasy" else CIVIL_MONTHS)
+
+
+def _default_desk(genre: str = "fantasy") -> dict:
     return {
         "notes": [],
         "stickies": [],
         "tables": [],
-        "calendar": {"day": 1, "minute": 8 * 60, "months": list(CALENDAR_MONTHS),
-                     "travel_minutes": 30, "share": True},
+        # The players see the date only once the GM shares it. An untouched
+        # default calendar is not the scenario's date.
+        "calendar": {"day": 1, "minute": 8 * 60, "months": months_for(genre),
+                     "travel_minutes": 30, "share": False, "share_set": False},
         "weather": {"label": "", "climate": ""},
         "map": {"pos": {}},
         "battle": {},
@@ -182,10 +193,10 @@ def _default_desk() -> dict:
 class Desk:
     """GM-only data for one campaign, saved as JSON beside the campaign store."""
 
-    def __init__(self, campaign_id: str, path: Path | None) -> None:
+    def __init__(self, campaign_id: str, path: Path | None, genre: str = "fantasy") -> None:
         self.campaign_id = campaign_id
         self.path = path
-        self.data = _default_desk()
+        self.data = _default_desk(genre)
         if path is not None and path.exists():
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -195,8 +206,14 @@ class Desk:
                 for key, value in loaded.items():
                     if key in self.data and isinstance(value, type(self.data[key])):
                         self.data[key] = value
-                for key, value in _default_desk()["calendar"].items():
-                    self.data["calendar"].setdefault(key, value)
+                cal = self.data["calendar"]
+                if "share_set" not in cal:
+                    # Saved before sharing was a GM choice: it was on by default.
+                    cal["share"] = False
+                if genre != "fantasy" and cal.get("months") == CALENDAR_MONTHS:
+                    cal["months"] = months_for(genre)
+                for key, value in _default_desk(genre)["calendar"].items():
+                    cal.setdefault(key, value)
 
     def save(self) -> None:
         if self.path is None:
@@ -1178,6 +1195,7 @@ def act(app, body: dict) -> dict:
             cal["months"] = [str(m) for m in body["months"] if str(m).strip()][:24] or CALENDAR_MONTHS
         if body.get("share") is not None:
             cal["share"] = bool(body["share"])
+            cal["share_set"] = True
         out["message"] = calendar_label(cal)
     elif op == "weather_roll":
         rows = WEATHER.get(genre, WEATHER["fantasy"])

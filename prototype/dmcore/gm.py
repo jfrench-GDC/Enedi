@@ -154,6 +154,9 @@ VOICE — THE PLAYER IS NOT YOU.
 - When an NPC speaks, put their speech on its own line, in double quotes, prefixed by
   their name:   Captain: "Cast off when you're ready."
   Keep your own narration separate from NPC speech, so each speaker can be told apart.
+- Narration and speech are one beat. If an NPC answers, do not also narrate that he
+  stays silent, refuses, or offers nothing. Give one reply that answers what the
+  player actually asked, in fresh words.
 """
 
 COC_SYSTEM = """You are the Keeper for a percentile horror game (Call of Cthulhu, 7th edition).
@@ -200,6 +203,9 @@ VOICE — THE PLAYER IS NOT YOU.
   their name:   Mr. Knott: "The house is yours to examine. Mind the basement."
   Keep your own narration on separate lines from any NPC speech, so each speaker can
   be told apart.
+- Narration and speech are one beat. If an NPC answers, do not also narrate that they
+  stay silent, refuse, or offer nothing. Give one reply that answers what the player
+  actually asked, in fresh words.
 """
 
 
@@ -383,13 +389,22 @@ class GM:
                 if l.modifies:
                     mods = ", ".join(f"{k} {v:+d}" for k, v in l.modifies.items())
                     lines.append(f"  environment shifts checks here: {mods}")
-                if l.environment:
+                status = self.engine._environment_status() or str(l.environment or "")
+                if status:
                     tier = self.engine._actor_light_tier(pc) if pc is not None else 0
-                    eff = environment.effective_status(l.environment, tier)
-                    drain = environment.sanity_per_round(l.environment, tier)
+                    weather = self.engine._environment_weather()
+                    eff = environment.effective_status(status, tier, weather=weather)
+                    drain = environment.sanity_per_round(status, tier, weather=weather)
+                    sky = f" + {', '.join(weather)}" if weather else ""
                     lines.append(
-                        f"  light: {l.environment} (active light tier {tier} → {eff}; "
+                        f"  light: {status}{sky} (active light +{tier} → {eff}; "
                         f"sanity {drain:+d} per round)")
+                    sources = (self.engine._active_light_sources(pc)
+                               if pc is not None and hasattr(self.engine, "_active_light_sources")
+                               else [])
+                    if sources:
+                        lines.append("  light comes from: " + ", ".join(
+                            str(src.get("name") or src.get("id")) for src in sources))
                 # The location graph. The engine only accepts a move through one of
                 # these doors, so the model must choose from this list, not invent a
                 # destination from prose.
@@ -439,6 +454,17 @@ class GM:
                 # A sealed object or a hidden place is a count, never a name.
                 mirror = getattr(getattr(self.engine, "store", None), "mirror", None)
                 lines.extend(describe(c, "pc", mirror=mirror))
+        if pc is not None:
+            held = [card.get("name") for card in (pc.data.get("inventory") or [])
+                    if isinstance(card, dict) and card.get("name")]
+            if held:
+                # Authored place text is written for the opening scene. Once the
+                # player picks something up, a line that still sets it down is stale.
+                lines.append(
+                    "The player is carrying now (authoritative): " + ", ".join(held) + ". "
+                    "These are in their hands or pack, not where they were found. If any "
+                    "place or object text above still puts one of them there, that text is "
+                    "out of date — do not repeat it.")
         captain = self.engine.captain_state(pc.id) if pc is not None else None
 
         def _npc_standing_here(ent) -> bool:

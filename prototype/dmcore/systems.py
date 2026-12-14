@@ -779,9 +779,28 @@ _SHEETS = {
     "under3d6", "fourth", "fifth", "fudge", "storyteller", "rank", "quorum",
     "pool",
 }
-# Overlays with these sheets get a live Act/check path without a PROFILES entry
-# when ``family`` matches the sheet (e.g. Year Zero pool, Vampire storyteller).
-_AUTHORED_SHEETS = {"pool", "storyteller"}
+# A custom ruleset made from one of these families runs on that family's own engine
+# (the same dice procedures the built-in uses) with the author's tuned rules, attributes,
+# labels, sheet and book, without a PROFILES entry. The value is the sheet the family
+# plays on. Dicebound and Ember keep their own table economy and Quorum is a declarative
+# host, so they are not here; a blank book has no dice at all.
+_AUTHORED_FAMILIES = {
+    "pool": "pool",
+    "storyteller": "storyteller",
+    "brp": "percentile",
+    "ore": "set",
+    "fitd": "highest",
+    "gumshoe": "spend",
+    "osr": "osr",
+    "tiny": "hits",
+    "icrpg": "icrpg",
+    "gurps": "under3d6",
+    "d20": "d20",
+    "fourth": "fourth",
+    "fifth": "fifth",
+    "fate": "fudge",
+    "amber": "rank",
+}
 _BOOL_KEYS = ("pool", "hands", "improvised", "reactions", "sanity", "conditions")
 _ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
@@ -1090,13 +1109,12 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     elif key not in PROFILES:
         family = (overlay or {}).get("family")
         base["family"] = family if family in books.family_ids() else books.family_for_sheet(base["sheet"])
-    # Authored overlays (pool, storyteller, …) run Act/check without PROFILES/kernels.
+    # Authored overlays run Act/check on their family's engine without PROFILES/kernels.
     if (
         not base.get("engine")
         and spec is None
         and not runtime_error
-        and base.get("sheet") in _AUTHORED_SHEETS
-        and base.get("family") == base.get("sheet")
+        and _AUTHORED_FAMILIES.get(base.get("family")) == base.get("sheet")
     ):
         base["engine"] = True
         base["runtime_status"] = "authored"
@@ -1691,7 +1709,11 @@ def _materialize_ruleset_ops(current: dict, ops: list) -> tuple[dict, list[str]]
 def _validate_ruleset_candidate(candidate: dict) -> list[str]:
     """Hard issues for a materialized profile (no write)."""
     issues: list[str] = []
-    if candidate.get("engine") and str(candidate.get("id") or "") not in PROFILES:
+    if (
+        candidate.get("engine")
+        and str(candidate.get("id") or "") not in PROFILES
+        and candidate.get("runtime_status") not in ("authored", "declarative")
+    ):
         issues.append("cannot invent engine:true for a custom ruleset id")
     book = candidate.get("book")
     if isinstance(book, dict):

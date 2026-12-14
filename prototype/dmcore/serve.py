@@ -68,8 +68,8 @@ from .author import (
     save_document,
 )
 from .dice import Roller, attribute_points, validate_character_dice
-from .engine import (Engine, EngineError, affordability_gaps, validate_vitals,
-                     VITALS_PER_LEVEL, vitals_budget)
+from .engine import (Engine, EngineError, affordability_gaps, player_rejection,
+                     validate_vitals, VITALS_PER_LEVEL, vitals_budget)
 from .provider import Provider, build_provider
 from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
@@ -210,6 +210,8 @@ def describe_result(r: dict) -> str:
         return f"Readied {r.get('item')}{replaced}. It becomes active next round."
     if kind == "unequip":
         return f"Stowed {r.get('item')}."
+    if kind in ("extinguish", "relight"):
+        return str(r.get("note") or "")
     if kind == "strike":
         return (f"Bare fist: d20 {r.get('d20')} vs AC {r.get('ac')} → "
                 f"{'hit' if r.get('hit') else 'miss'}"
@@ -466,6 +468,23 @@ def _cookie_flags(*, secure: bool = False) -> str:
     return flags
 
 
+def _written_concept(data: dict) -> str:
+    """Short cast-card tag for the scenario's written PC — not the background essay."""
+    concept = str(data.get("concept") or "").strip()
+    if concept:
+        return concept
+    background = str(data.get("background") or "").strip()
+    for key in ("occupation", "class", "playbook"):
+        value = str(data.get(key) or "").strip()
+        if not value:
+            continue
+        # Party load may copy background into occupation when occupation is blank.
+        if background and value == background:
+            continue
+        return value
+    return ""
+
+
 def _stamp_campaign_provenance(
     campaign, store: StateStore, scenario, *, seed: int | None,
     play_source: str = "human", deterministic: bool = True,
@@ -693,7 +712,7 @@ class App:
         desk = getattr(self, "_gm_desk", None)
         if desk is None or desk.campaign_id != cid:
             path = campaign_sidecar(getattr(self.store, "path", None), cid, "gm-desk.json")
-            desk = gm_desk.Desk(cid, path)
+            desk = gm_desk.Desk(cid, path, genre=gm_desk.genre_for(self.scenario.ruleset))
             self._gm_desk = desk
         return desk
 
@@ -991,6 +1010,10 @@ class App:
                 "readable": readable,
                 "unread": unread,
                 "abilities": _ability_rows(card.get("abilities")),
+                "light": int((world.data.get("light") if world is not None else 0) or 0),
+                "lit": bool(world is None or world.data.get("lit") is not False),
+                "can_light": bool(world is not None and world.data.get("lit") is False
+                                  and self.engine.can_relight(pc.id, world.id)),
             })
 
         # The two hands (D-019). An item readied this round is held but not yet
@@ -1007,6 +1030,10 @@ class App:
                 "name": world.name if world is not None else item_id,
                 "ready": token >= ready_at,
                 "ready_in": max(0, ready_at - token),
+                "light": int((world.data.get("light") if world is not None else 0) or 0),
+                "lit": bool(world is None or world.data.get("lit") is not False),
+                "can_light": bool(world is not None and world.data.get("lit") is False
+                                  and self.engine.can_relight(pc.id, world.id)),
             })
 
         scene = self.engine.scene(pc.id)
@@ -1043,7 +1070,7 @@ class App:
                 row = {
                     "id": fid,
                     "name": f.get("name") or fid,
-                    "text": f.get("text") or "",
+                    "text": self.engine.feature_text(f, pc.id),
                     "closer": fid not in examined,
                 }
                 row.update(self._place_open_cost(f, pc))
@@ -1054,7 +1081,7 @@ class App:
                 places.append({
                     "id": fid,
                     "name": f.get("name") or fid,
-                    "text": f.get("text") or "",
+                    "text": self.engine.feature_text(f, pc.id),
                     "closer": False,
                 })
         ground = []
@@ -1071,6 +1098,7 @@ class App:
                 "kind": e.data.get("kind"),
                 "found": e.data.get("found") or "",
                 "light": int(e.data.get("light", 0) or 0),
+                "lit": e.data.get("lit") is not False,
             })
 
         improvised = []
@@ -1210,8 +1238,11 @@ class App:
                     str((here.data.get("environment") if here is not None else None)
                         or loc.environment or "").strip().lower(),
                     light_tier,
+                    weather=self.engine._environment_weather(here),
                 ),
+                "weather": self.engine._environment_weather(here) if here is not None else [],
                 "light": light_tier,
+                "light_reading": self.engine.light_reading(pc.id),
                 "exits": [
                     {**{
                         "id": dest.id,
@@ -1510,6 +1541,11 @@ class App:
             r'^\s*([A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3})\s*:\s*["“](.+?)["”]\s*$')
         inline_re = re.compile(
             r'(?<=\.)\s*([A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3})\s*:\s*["“](.+?)["”]\s*$')
+        # Two labelled lines run together on one line would read as one quote
+        # spanning ``" The Skiffman: "``. Give each label its own line.
+        text = re.sub(
+            r'(?<=["”.!?])[ \t]+(?=[A-Z][\w.\'\-]+(?:\s+[A-Z][\w.\'\-]+){0,3}\s*:\s*["“])',
+            "\n", text)
         bubbles = []
         prose_lines = []
         for raw in text.split("\n"):
@@ -1539,8 +1575,37 @@ class App:
             prose, roster, pc_key, player_text=player_text, speaker_hint=hint,
             present=present)
         bubbles.extend(extra)
-        bubbles = self._ground_npc_bubbles(bubbles)
+        bubbles = self._merge_bubbles(self._ground_npc_bubbles(bubbles))
+        if bubbles:
+            prose = self._drop_silence_claims(prose)
         return prose, bubbles
+
+    @staticmethod
+    def _merge_bubbles(bubbles: list) -> list:
+        """One speaker's consecutive lines are one reply, not a stack of cards."""
+        out: list = []
+        for bubble in bubbles:
+            if out and out[-1].get("who") == bubble.get("who"):
+                out[-1] = {**out[-1], "text": f"{out[-1]['text']} {bubble['text']}".strip()}
+            else:
+                out.append(dict(bubble))
+        return out
+
+    @staticmethod
+    def _drop_silence_claims(prose: str) -> str:
+        """Prose that says the NPC is silent cannot sit above his spoken reply."""
+        silent = re.compile(
+            r"\b(?:says|said|offers|offered|gives|gave) nothing\b|"
+            r"\bnor does (?:he|she|they) (?:offer|say|speak|answer)\b|"
+            r"\b(?:does|did|will) not (?:answer|reply|respond|speak|say a word)\b|"
+            r"\boffers? no (?:answer|reply|more|word)\b|"
+            r"\bwithout a word\b",
+            re.IGNORECASE)
+        out = []
+        for para in (prose or "").split("\n"):
+            kept = [s for s in re.split(r"(?<=[.!?])\s+", para) if s and not silent.search(s)]
+            out.append(" ".join(kept))
+        return "\n".join(out).strip()
 
     def _npc_id_for_name(self, name: str) -> str | None:
         want = (name or "").strip().lower()
@@ -2213,6 +2278,8 @@ class App:
                 "retrieve": set(),
                 "seal": set(),
                 "pass": set(),
+                "extinguish": {"item"},
+                "relight": {"item"},
             }.get(act_type)
             if fields is None:
                 return False, "this move is unavailable to a guest", self.state_payload()
@@ -2280,7 +2347,7 @@ class App:
                 pc.data["fate_points"] = int(pc.data.get("fate_points") or 0) + invokes
                 self.engine._save()
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e), self.state_payload()
@@ -2374,7 +2441,7 @@ class App:
             r = self._enrich(r)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2393,7 +2460,7 @@ class App:
                                 "replace": replace}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2407,7 +2474,7 @@ class App:
                                self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2421,7 +2488,7 @@ class App:
                                 "attribute": attribute or None}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2442,7 +2509,7 @@ class App:
                                self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2459,7 +2526,7 @@ class App:
             r = execute_action({"type": "take", "actor": self._actor(), "item": item}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2475,7 +2542,7 @@ class App:
                 {"type": "study", "actor": self._actor(), "feature": feature}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2493,7 +2560,7 @@ class App:
                 {"type": "recall", "actor": self._actor(), "feature": feature}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2507,7 +2574,7 @@ class App:
             r = execute_action({"type": "look", "actor": self._actor()}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2524,7 +2591,7 @@ class App:
             r = execute_action({"type": "glance", "actor": self._actor()}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2539,7 +2606,7 @@ class App:
                 {"type": "examine", "actor": self._actor(), "feature": feature}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2566,7 +2633,7 @@ class App:
                 {"type": "read", "actor": self._actor(), "item": item}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2585,7 +2652,7 @@ class App:
                 {"type": "move", "actor": self._actor(), "location": location}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2605,7 +2672,7 @@ class App:
                 self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2624,7 +2691,7 @@ class App:
             r = execute_action({"type": "depart", "actor": self._actor()}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2634,7 +2701,7 @@ class App:
         return True, None
 
     def _knife_is_on_his_belt(self, pc) -> bool:
-        """The blade stays his until a Resolve or Finesse check talks it off him."""
+        """The blade stays his until an Insight ask (or a Brawn force) gets it off him."""
         if self.engine.captain_state(pc.id) != "here":
             return False
         if self.engine.has_item(pc.id, "knife"):
@@ -2650,7 +2717,7 @@ class App:
             r = execute_action(spec, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2755,8 +2822,10 @@ class App:
             "premades": cast,
             "written": {
                 "name": pc.name,
-                "concept": str(pc.data.get("occupation") or pc.data.get("class")
-                               or pc.data.get("playbook") or ""),
+                # A short tag for the cast card — never the full background essay.
+                # Party load may copy background into occupation when occupation is
+                # blank; that dump must not become the chargen "concept".
+                "concept": _written_concept(pc.data),
             },
             "draft": deepcopy(self.__dict__.get("_character_drafts", {}).get(pc.id)),
         }
@@ -2812,7 +2881,7 @@ class App:
                                self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -2834,7 +2903,7 @@ class App:
             r = execute_action({"type": "resolve", "actor": self._actor()}, self.engine)
         except EngineError as e:
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {e}",
+                "role": "system", "text": player_rejection(e),
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
@@ -3057,7 +3126,7 @@ class App:
             if "id from Ways out" in reason or "Ways out" in reason:
                 continue
             self.transcript.append({
-                "role": "system", "text": f"Rejected — {reason}",
+                "role": "system", "text": rej.get("player") or player_rejection(reason),
                 "meta": {"kind": "rejection", "reason": reason},
             })
         # Keep memory bounded; the engine's logs remain the durable record.
@@ -3647,6 +3716,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/studio": app._load_page("app.html"),
                 "/rules": app._load_page("rules.html"),
                 "/ui.js": app._load_page("ui.js"),
+                "/dice.js": app._load_page("dice.js"),
                 "/tokens.css": app._load_page("tokens.css"),
                 "/ui.css": app._load_page("ui.css"),
                 "/qr.js": app._load_page("qr.js"),
@@ -4047,7 +4117,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     elif path in _GM_MUTATIONS:
                         if not self._is_gm():
                             self._json(403, {
-                                "error": "open /gm (or /edit) to change the table",
+                                "error": "Open the GM desk (/gm) to change this party table.",
                             })
                             return
                         self._bind_ctx(gm=True)
