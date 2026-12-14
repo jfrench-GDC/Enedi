@@ -1,16 +1,4 @@
-# The Haunting — a Call of Cthulhu 7e one-shot (from the Quick-Start), authored
-# for the coc7 ruleset. The procedure is the engine's own (percentile checks,
-# flat-damage combat, sanity costs); the book's content is modelled here:
-# 1920s Boston, the Corbitt House, the Macario tragedy, the 1912 chapel raid,
-# and the Undead Fiend Walter Corbitt who haunts his own basement.
-#
-# CoC has no d20/AC economy, so this scenario never uses the d20 `attack` path.
-# Combat resolves with a `check` (Fighting/Firearms/Brawl) plus a flat `damage`
-# action — the keeper rolls the real dice (e.g. 1D3 + 1D4) and passes the total.
-# CoC sanity is modelled as a cost-free item ability whose `effect` carries a
-# `sanity` delta (read through use_ability), the way the dicebound scenarios
-# model their own horror.
-
+# Written by the scenario editor.
 id: the-haunting
 built_in: true
 title: The Haunting
@@ -20,450 +8,451 @@ author: Chaosium
 publisher: Chaosium
 developer: Enedi
 art: the_haunting.yaml|cover.jpg
-
-description: >
-  1920, Boston. A landlord named Mr. Knott has hired a small team of
-  professional and amateur investigators to examine the Corbitt House in central
-  Boston — an old, unsaleable house with a terrible reputation, where the Macario
-  family met their end. The owner wants the mystery cleared and the house's name
-  restored. The investigators must learn the house's history and face whatever
-  haunts it.
-
+description: |
+  1920, Boston. A landlord named Mr. Knott has hired a small team of professional and amateur investigators to examine the Corbitt House in central Boston — an old, unsaleable house with a terrible reputation, where the Macario family met their end. The owner wants the mystery cleared and the house's name restored. The investigators must learn the house's history and face whatever haunts it.
 starting_location: knott-office
-
-setup: >
-  Rain on the window of a small office above the chandlers', and Mr. Knott will
-  not look at you. He lays a brass key on the desk, then a slip with an address in
-  the heart of the city, then twenty dollars in bills worn thin. He has inherited
-  the house at that address and cannot sell it — the last families to live in it
-  are gone — and he wants the matter closed and his name back on the deed.
-  Outside, Boston of 1920 is already at its lamps and its shut doors. Knott watches
-  you close the key in your fist the way a man watches a door. He will not say what
-  waits at that address. Only that the Corbitt House has stood empty a long while
-  now, and that its windows have not been opened since.
-
-# --- the people ----------------------------------------------------------
+setup: |
+  Rain on the window of a small office above the chandlers', and Mr. Knott will not look at you. He lays a brass key on the desk, then a slip with an address in the heart of the city, then twenty dollars in bills worn thin. He has inherited the house at that address and cannot sell it — the last families to live in it are gone — and he wants the matter closed and his name back on the deed. Outside, Boston of 1920 is already at its lamps and its shut doors. Knott watches you close the key in your fist the way a man watches a door. He will not say what waits at that address. Only that the Corbitt House has stood empty a long while now, and that its windows have not been opened since.
 npcs:
-  - id: knott
-    template_id: knott
-    name: Mr. Steven Knott
-    personality: "recently inherited, anxious, wants the house sold"
-    motivations: "make a profit on the house; clear its terrible name"
-    knowledge:
-      - "he inherited the Corbitt House and cannot rent or sell it"
-      - "the Macario family fled under mysterious circumstances"
-    relationships:
-      - "employer of the investigators; pays twenty dollars a day"
-    location: knott-office
-    reacts_to: corbitt-disposed
-
-  - id: arty-wilmot
-    template_id: arty-wilmot
-    name: Arty Wilmot
-    personality: "a Boston Globe editor, pompous, guards his little power"
-    motivations: "keep the clippings files to himself"
-    knowledge:
-      - "the Globe's morgue of clippings is not open to the public"
-    relationships:
-      - "a Boston Globe editor"
-    location: the-globe
-
-  - id: ruth-blake
-    template_id: ruth-blake
-    name: Ruth Blake
-    personality: "a quiet records-keeper, more helpful than Arty"
-    motivations: "do the job; the files go back only to the 1878 fire"
-    knowledge:
-      - "the Globe's files begin in 1878; the Corbitt House predates them"
-    relationships:
-      - "the records-keeper in the Globe's basement morgue"
-    location: the-globe
-
-  - id: dooley
-    template_id: dooley
-    name: Mr. Dooley
-    personality: "a cigar-and-newspaper vendor, a salesman who talks"
-    motivations: "make a sale; exchange gossip"
-    knowledge:
-      - "the Macario family moved in a couple of years ago; the father went mad"
-      - "the old chapel a few blocks off was the Chapel of Contemplation"
-    relationships:
-      - "knows the neighbourhood"
-    location: the-neighborhood
-    reacts_to: chapel-raid-1912
-
-  - id: vittorio-macario
-    template_id: vittorio-macario
-    name: Vittorio Macario
-    personality: "broken, mad, clutches a Bible to his chest"
-    motivations: "nothing he can say is whole; he mumbles to himself"
-    knowledge:
-      - "by his own weapon is the devil worsted"
-    relationships:
-      - "the husband; head of the Macario family"
-    location: roxbury-sanitarium
-    reacts_to: own-weapon-clue
-
-  - id: gabriela-macario
-    template_id: gabriela-macario
-    name: Gabriela Macario
-    personality: "grieving, awake, knows an evil presence lives in the house"
-    motivations: "tell someone what it did to her"
-    knowledge:
-      - "at night it would lean over her; it hated her husband most of all"
-    relationships:
-      - "Vittorio's wife"
-    location: roxbury-sanitarium
-    reacts_to: macario-tragedy
-
-# --- the world -----------------------------------------------------------
+- id: knott
+  knowledge:
+  - he inherited the Corbitt House and cannot rent or sell it
+  - the Macario family fled under mysterious circumstances
+  location: knott-office
+  motivations: make a profit on the house; clear its terrible name
+  name: Mr. Steven Knott
+  personality: recently inherited, anxious, wants the house sold
+  reacts_to: corbitt-disposed
+  relationships:
+  - employer of the investigators; pays twenty dollars a day
+  template_id: knott
+- id: arty-wilmot
+  knowledge:
+  - the Globe's morgue of clippings is not open to the public
+  location: the-globe
+  motivations: keep the clippings files to himself
+  name: Arty Wilmot
+  personality: a Boston Globe editor, pompous, guards his little power
+  relationships:
+  - a Boston Globe editor
+  template_id: arty-wilmot
+- id: ruth-blake
+  knowledge:
+  - the Globe's files begin in 1878; the Corbitt House predates them
+  location: the-globe
+  motivations: do the job; the files go back only to the 1878 fire
+  name: Ruth Blake
+  personality: a quiet records-keeper, more helpful than Arty
+  relationships:
+  - the records-keeper in the Globe's basement morgue
+  template_id: ruth-blake
+- id: dooley
+  knowledge:
+  - the Macario family moved in a couple of years ago; the father went mad
+  - the old chapel a few blocks off was the Chapel of Contemplation
+  location: the-neighborhood
+  motivations: make a sale; exchange gossip
+  name: Mr. Dooley
+  personality: a cigar-and-newspaper vendor, a salesman who talks
+  reacts_to: chapel-raid-1912
+  relationships:
+  - knows the neighbourhood
+  template_id: dooley
+- id: vittorio-macario
+  knowledge:
+  - by his own weapon is the devil worsted
+  location: roxbury-sanitarium
+  motivations: nothing he can say is whole; he mumbles to himself
+  name: Vittorio Macario
+  personality: broken, mad, clutches a Bible to his chest
+  reacts_to: own-weapon-clue
+  relationships:
+  - the husband; head of the Macario family
+  template_id: vittorio-macario
+- id: gabriela-macario
+  knowledge:
+  - at night it would lean over her; it hated her husband most of all
+  location: roxbury-sanitarium
+  motivations: tell someone what it did to her
+  name: Gabriela Macario
+  personality: grieving, awake, knows an evil presence lives in the house
+  reacts_to: macario-tragedy
+  relationships:
+  - Vittorio's wife
+  template_id: gabriela-macario
 locations:
-  - id: knott-office
-    name: Mr. Knott's Office
-    description: >
-      A small office on the fourth floor of a chandler's building; rain has turned
-      the gas lamp to a wet glare and the room smells of wet wool and old smoke. On
-      the desk lie a brass key, a slip of paper with an address, and twenty dollars
-      in worn bills. Mr. Knott sits behind the desk and will not meet your eye.
-    exits: [the-globe, central-library, the-neighborhood]
-
-  - id: the-globe
-    name: The Boston Globe
-    description: >
-      The offices of a newspaper of good repute, with the smell and noise of the
-      printing presses. A basement morgue of clippings, not open to the public.
-    exits: [knott-office, central-library, the-neighborhood]
-
-  - id: central-library
-    name: The Central Library
-    description: "A worthy institution: a tall reading room of green-shaded lamps and stacked shelves, where the pages of ten thousand books breathe out dust and a faint smell of binding glue; the staff are patient, if slow, and will not tell you where to begin."
-    exits: [knott-office, the-globe, hall-records]
-
-  - id: hall-records
-    name: The Hall of Records
-    description: "A records office that smells of old ink and damp paper; the civil court files stand in long grey rows, and the register of churches, open and closed, year by year, is shelved between them, the clerk's own ledger open on the desk beside him."
-    exits: [central-library, the-higher-courts]
-
-  - id: the-higher-courts
-    name: The Higher Courts
-    description: "The county and commonwealth courts, and the Central Police Station across from them, behind a marble front that has outlived its polish; inside, clerks keep their files in locked iron cabinets and guard them like their own, and the record of the old Chapel raid is in there somewhere, in a drawer no one wants to open."
-    exits: [hall-records, the-neighborhood]
-
-  - id: the-neighborhood
-    name: The Neighbourhood
-    description: >
-      A block of new offices and businesses; the Corbitt House, with its overgrown
-      front yard, is the only private residence left. Mr. Dooley sells cigars here.
-    exits: [knott-office, roxbury-sanitarium, the-chapel, corbitt-house]
-
-  - id: roxbury-sanitarium
-    name: Roxbury Sanitarium
-    description: "Roxbury Sanitarium, a few miles out: white walls, high windows, and a smell of carbolic soap that follows you down the hall; the Macarios are kept here, the old man in one ward clutching a Bible to his chest and mumbling, and the old woman in another, quieter, who will speak to you if you sit close and ask the right question."
-    exits: [the-neighborhood]
-
-  - id: the-chapel
-    name: The Chapel of Contemplation
-    description: >
-      Ruins at the end of a crooked, dingy street, so overgrown that grey rubble
-      looks like natural stone. A slumping wall bears freshly swabbed symbols:
-      three Ys set in a triangle, with a staring eye painted in the centre.
-    exits: [the-neighborhood]
-
-  - id: corbitt-house
-    name: The Old Corbitt Place
-    description: >
-      A brick house flanked by taller offices; its windows are curtained and blank,
-      the front door locked, the ground-floor windows nailed shut from within.
-    exits: [the-neighborhood, house-ground]
-
-  - id: house-ground
-    name: Corbitt House — Ground Floor
-    description: >
-      The first floor is a house kept for storage and not for living: a mud room at
-      the door, a bathroom gone green with damp, and rooms stacked to the ceiling
-      with the last owner's things. At the end of one, a cupboard is nailed shut;
-      on the far wall of another the plaster is covered with boards, and the boards
-      are not solid, they give a little where something is behind them.
-    exits: [corbitt-house, house-upper, house-basement]
-    features:
-      - id: cupboard
-        name: The Boarded Cupboard
-        text: "A cupboard wrenched from its bolts; three bound books inside, written in English but phrased in a way that is not quite English — the diaries of a W. Corbitt."
-        words: [cupboard, diaries, books, bound]
-      - id: mud-room
-        name: The Mud Room
-        text: "A mud room: overcoats and galoshes on their hooks, a bin of coal gone cold, and a side door held by three bolts and two locks."
-        words: [mud, coats, coal, bolts]
-
-  - id: house-upper
-    name: Corbitt House — Upper Floor
-    description: >
-      Upstairs, the bedrooms the Macarios slept in, the children's room, and a fourth,
-      the old Corbitts', kept as it was. Its window rattles in a wind the others do
-      not feel, and in the dark the bed on it moves, as if something has just lain
-      down, or got up.
-    exits: [house-ground]
-    features:
-      - id: window
-        name: The Rattling Window
-        text: "A window that rattles of its own accord on a still night; the glass is fogged from a warmth that is on the inside of the room, not the outside."
-        words: [window, bed, rattling, glass]
-
-  - id: house-basement
-    name: Corbitt House — Basement
-    description: >
-      Down a perilous, ancient stair to the lowest floor: a dark storage room, an empty
-      coal bin whose door to the outside chute is nailed fast, and, behind the walls,
-      a crawl space where a nest of rats has made its home, and something older has
-      been using it with them.
-    exits: [house-ground]
-    features:
-      - id: cabinet
-        name: The Mouldering Cabinet
-        text: "A cabinet of moldering church records; under it, a tome in Latin — the Liber Ivonis."
-        words: [cabinet, records, tome, books]
-      - id: crawl-wall
-        name: The Hollow Wall
-        text: "Boards over the wall, hollow behind them; on the far side a nest of rats, and behind the rats a dark that goes on longer than the wall should."
-        words: [wall, boards, crawl, rats]
-
-# --- objects -------------------------------------------------------------
+- description: |
+    A small office on the fourth floor of a chandler's building; rain has turned the gas lamp to a wet glare and the room smells of wet wool and old smoke. On the desk lie a brass key, a slip of paper with an address, and twenty dollars in worn bills. Mr. Knott sits behind the desk and will not meet your eye.
+  exits:
+  - the-globe
+  - central-library
+  - the-neighborhood
+  id: knott-office
+  name: Mr. Knott's Office
+  surface: wood
+- description: |
+    The offices of a newspaper of good repute, with the smell and noise of the printing presses. A basement morgue of clippings, not open to the public.
+  exits:
+  - knott-office
+  - central-library
+  - the-neighborhood
+  id: the-globe
+  name: The Boston Globe
+- description: 'A worthy institution: a tall reading room of green-shaded lamps and stacked
+    shelves, where the pages of ten thousand books breathe out dust and a faint smell of binding
+    glue; the staff are patient, if slow, and will not tell you where to begin.'
+  exits:
+  - knott-office
+  - the-globe
+  - hall-records
+  id: central-library
+  name: The Central Library
+- description: A records office that smells of old ink and damp paper; the civil court files
+    stand in long grey rows, and the register of churches, open and closed, year by year,
+    is shelved between them, the clerk's own ledger open on the desk beside him.
+  exits:
+  - central-library
+  - the-higher-courts
+  id: hall-records
+  name: The Hall of Records
+- description: The county and commonwealth courts, and the Central Police Station across from
+    them, behind a marble front that has outlived its polish; inside, clerks keep their files
+    in locked iron cabinets and guard them like their own, and the record of the old Chapel
+    raid is in there somewhere, in a drawer no one wants to open.
+  exits:
+  - hall-records
+  - the-neighborhood
+  id: the-higher-courts
+  name: The Higher Courts
+- description: |
+    A block of new offices and businesses; the Corbitt House, with its overgrown front yard, is the only private residence left. Mr. Dooley sells cigars here.
+  exits:
+  - knott-office
+  - roxbury-sanitarium
+  - the-chapel
+  - corbitt-house
+  id: the-neighborhood
+  name: The Neighbourhood
+- description: 'Roxbury Sanitarium, a few miles out: white walls, high windows, and a smell
+    of carbolic soap that follows you down the hall; the Macarios are kept here, the old man
+    in one ward clutching a Bible to his chest and mumbling, and the old woman in another,
+    quieter, who will speak to you if you sit close and ask the right question.'
+  exits:
+  - the-neighborhood
+  id: roxbury-sanitarium
+  name: Roxbury Sanitarium
+- description: |
+    Ruins at the end of a crooked, dingy street, so overgrown that grey rubble looks like natural stone. A slumping wall bears freshly swabbed symbols: three Ys set in a triangle, with a staring eye painted in the centre.
+  exits:
+  - the-neighborhood
+  id: the-chapel
+  name: The Chapel of Contemplation
+- description: |
+    A brick house flanked by taller offices; its windows are curtained and blank, the front door locked, the ground-floor windows nailed shut from within.
+  exits:
+  - the-neighborhood
+  - house-ground
+  id: corbitt-house
+  name: The Old Corbitt Place
+- description: |
+    The first floor is a house kept for storage and not for living: a mud room at the door, a bathroom gone green with damp, and rooms stacked to the ceiling with the last owner's things. At the end of one, a cupboard is nailed shut; on the far wall of another the plaster is covered with boards, and the boards are not solid, they give a little where something is behind them.
+  exits:
+  - corbitt-house
+  - house-upper
+  - house-basement
+  features:
+  - id: cupboard
+    name: The Boarded Cupboard
+    text: A cupboard wrenched from its bolts; three bound books inside, written in English
+      but phrased in a way that is not quite English — the diaries of a W. Corbitt.
+    words:
+    - cupboard
+    - diaries
+    - books
+    - bound
+  - id: mud-room
+    name: The Mud Room
+    text: 'A mud room: overcoats and galoshes on their hooks, a bin of coal gone cold, and
+      a side door held by three bolts and two locks.'
+    words:
+    - mud
+    - coats
+    - coal
+    - bolts
+  id: house-ground
+  name: Corbitt House — Ground Floor
+- description: |
+    Upstairs, the bedrooms the Macarios slept in, the children's room, and a fourth, the old Corbitts', kept as it was. Its window rattles in a wind the others do not feel, and in the dark the bed on it moves, as if something has just lain down, or got up.
+  exits:
+  - house-ground
+  features:
+  - id: window
+    name: The Rattling Window
+    text: A window that rattles of its own accord on a still night; the glass is fogged from
+      a warmth that is on the inside of the room, not the outside.
+    words:
+    - window
+    - bed
+    - rattling
+    - glass
+  id: house-upper
+  name: Corbitt House — Upper Floor
+- description: |
+    Down a perilous, ancient stair to the lowest floor: a dark storage room, an empty coal bin whose door to the outside chute is nailed fast, and, behind the walls, a crawl space where a nest of rats has made its home, and something older has been using it with them.
+  exits:
+  - house-ground
+  features:
+  - id: cabinet
+    name: The Mouldering Cabinet
+    text: A cabinet of moldering church records; under it, a tome in Latin — the Liber Ivonis.
+    words:
+    - cabinet
+    - records
+    - tome
+    - books
+  - id: crawl-wall
+    name: The Hollow Wall
+    text: Boards over the wall, hollow behind them; on the far side a nest of rats, and behind
+      the rats a dark that goes on longer than the wall should.
+    words:
+    - wall
+    - boards
+    - crawl
+    - rats
+  id: house-basement
+  name: Corbitt House — Basement
 items:
-  - id: corbitt-diaries
-    template_id: corbitt-diaries
-    name: The Corbitt Diaries
-    kind: document
-    at: house-ground
-    feature: cupboard
-    tucked: false
-    found: "Three bound volumes, English but strangely phrased, in a boarded cupboard."
-    effect: null
-    abilities:
-      - name: study
-        # Two days to read: +4 Cthulhu Mythos, lose 1D4 Sanity (modelled as a
-        # cost-free -1; the keeper narrates the 1D4 and the Mythos gain).
-        effect:
-          sanity: -1
-          learn: [corbitt-buried]
-
-  - id: corbitts-dagger
-    template_id: corbitts-dagger
-    name: Corbitt's Dagger
-    kind: weapon
-    at: house-upper
-    feature: window
-    tucked: false
-    found: "An old knife, ornate hilt, blade caked with what looks like dried blood — it floats."
-    effect: null
-    abilities:
-      - name: wrest
-        # Holding the knife as it fights to stay in the air costs Sanity (1/1D4,
-        # modelled as a cost-free -1). By his own weapon the devil is worsted.
-        effect:
-          sanity: -1
-
-  - id: liber-ivonis
-    template_id: liber-ivonis
-    name: The Liber Ivonis
-    kind: relic
-    at: house-basement
-    feature: cabinet
-    tucked: true
-    found: "A huge, worm-eaten Latin volume — the Liber Ivonis — its pages so rotten that whole sections turn to dust at the turning."
-    effect: null
-
-# --- the party (the four ready-made investigators) -----------------------
-# CoC 7e: HP is CON/10, SAN 60. There is no AC; combat is a skill check plus
-# flat damage, so no ac/to_hit/damage are given. The first member is id "pc",
-# which the engine keys its GM context off.
+- abilities:
+  - effect:
+      learn:
+      - corbitt-buried
+      sanity: -1
+    name: study
+  at: house-ground
+  feature: cupboard
+  found: Three bound volumes, English but strangely phrased, in a boarded cupboard.
+  id: corbitt-diaries
+  kind: document
+  name: The Corbitt Diaries
+  notes: Three bound volumes, English but strangely phrased, in a boarded cupboard.
+  template_id: corbitt-diaries
+  tucked: false
+- abilities:
+  - effect:
+      sanity: -1
+    name: wrest
+  at: house-upper
+  feature: window
+  found: An old knife, ornate hilt, blade caked with what looks like dried blood — it floats.
+  id: corbitts-dagger
+  kind: weapon
+  name: Corbitt's Dagger
+  notes: An old knife, ornate hilt, blade caked with what looks like dried blood — it floats.
+  template_id: corbitts-dagger
+  tucked: false
+- at: house-basement
+  feature: cabinet
+  found: A huge, worm-eaten Latin volume — the Liber Ivonis — its pages so rotten that whole
+    sections turn to dust at the turning.
+  id: liber-ivonis
+  kind: relic
+  name: The Liber Ivonis
+  notes: A huge, worm-eaten Latin volume — the Liber Ivonis — its pages so rotten that whole
+    sections turn to dust at the turning.
+  template_id: liber-ivonis
+  tucked: true
 party:
-  - id: pc
-    name: Private Detective
-    hp: 6
-    max_hp: 6
-    sanity: 60
-    luck: 55
-    characteristics:
-      STR: 55
-      DEX: 60
-      CON: 60
-      APP: 50
-      INT: 60
-      POW: 55
-      EDU: 70
-    skills:
-      Brawl: 30
-      Fight: 25
-      Firearms: 15
-      Spot Hidden: 25
-      Listen: 20
-      Persuade: 30
-      Intimidate: 20
-      Library Use: 15
-      Law: 10
-      Read Latin: 5
-      Cthulhu Mythos: 0
-      Drive Auto: 40
-  - id: grad-student
-    name: Graduate Student
-    hp: 5
-    max_hp: 5
-    sanity: 60
-    luck: 50
-    characteristics:
-      STR: 45
-      DEX: 65
-      CON: 55
-      APP: 55
-      INT: 65
-      POW: 50
-      EDU: 75
-    skills:
-      Brawl: 20
-      Library Use: 35
-      Spot Hidden: 20
-      Cthulhu Mythos: 5
-  - id: academic
-    name: Open-minded Academic
-    hp: 6
-    max_hp: 6
-    sanity: 60
-    luck: 50
-    characteristics:
-      STR: 50
-      DEX: 50
-      CON: 60
-      APP: 50
-      INT: 65
-      POW: 50
-      EDU: 80
-    skills:
-      Brawl: 20
-      Library Use: 40
-      Law: 20
-      Persuade: 25
-  - id: author
-    name: Occultist Author
-    hp: 5
-    max_hp: 5
-    sanity: 60
-    luck: 55
-    characteristics:
-      STR: 40
-      DEX: 55
-      CON: 50
-      APP: 60
-      INT: 60
-      POW: 55
-      EDU: 70
-    skills:
-      Brawl: 20
-      Cthulhu Mythos: 10
-      Read Latin: 25
-      Persuade: 30
-
-# --- encounters ----------------------------------------------------------
-# Both happen in the basement. The full CoC 7e stat blocks (including the real
-# multi-die damage and the spells) live in each encounter's note; the enemy's
-# single `damage` die is only a placeholder the validator wants present, because
-# CoC combat resolves by check + flat damage, not the d20 attack path.
+- characteristics:
+    APP: 50
+    CON: 60
+    DEX: 60
+    EDU: 70
+    INT: 60
+    POW: 55
+    STR: 55
+  hp: 6
+  id: pc
+  luck: 55
+  max_hp: 6
+  name: Private Detective
+  sanity: 60
+  skills:
+    Brawl: 30
+    Cthulhu Mythos: 0
+    Drive Auto: 40
+    Fight: 25
+    Firearms: 15
+    Intimidate: 20
+    Law: 10
+    Library Use: 15
+    Listen: 20
+    Persuade: 30
+    Read Latin: 5
+    Spot Hidden: 25
+- characteristics:
+    APP: 55
+    CON: 55
+    DEX: 65
+    EDU: 75
+    INT: 65
+    POW: 50
+    STR: 45
+  hp: 5
+  id: grad-student
+  luck: 50
+  max_hp: 5
+  name: Graduate Student
+  sanity: 60
+  skills:
+    Brawl: 20
+    Cthulhu Mythos: 5
+    Library Use: 35
+    Spot Hidden: 20
+- characteristics:
+    APP: 50
+    CON: 60
+    DEX: 50
+    EDU: 80
+    INT: 65
+    POW: 50
+    STR: 50
+  hp: 6
+  id: academic
+  luck: 50
+  max_hp: 6
+  name: Open-minded Academic
+  sanity: 60
+  skills:
+    Brawl: 20
+    Law: 20
+    Library Use: 40
+    Persuade: 25
+- characteristics:
+    APP: 60
+    CON: 50
+    DEX: 55
+    EDU: 70
+    INT: 60
+    POW: 55
+    STR: 40
+  hp: 5
+  id: author
+  luck: 55
+  max_hp: 5
+  name: Occultist Author
+  sanity: 60
+  skills:
+    Brawl: 20
+    Cthulhu Mythos: 10
+    Persuade: 30
+    Read Latin: 25
 encounters:
-  - id: rat-pack
-    name: The Rat Pack
-    trigger: the investigators break through the basement wall, or disturb the nest
-    location: house-basement
-    enemies:
-      - id: rat-pack
-        name: Rat Pack
-        template_id: rat-pack
-        hp: 9
-        ac: 10
-        to_hit: 0
-        damage: 1d3
-    note: |
-      A pack of rats (ten to a pack). Not worth fighting alone, but a swarm is
-      daunting.
-      STR 35 · CON 55 · SIZ 35 · POW 50 · DEX 70
-      HP 9 · Damage bonus -1 · Build -1 · Move 9
-      Attacks/round: 1
-      Fighting 40% (Hard 20 / Extreme 8), damage 1D3
-      Overwhelm (fighting maneuver): 2D6, with a bonus die for the pack's numbers
-      Dodge 42% (Hard 21 / Extreme 8)
-      A successful investigator attack kills one or two rats and chases the rest
-      away; the rats flee once one is killed.
-    reward:
-      - the nest is cleared
-
-  - id: corbitt
-    name: The Undead Fiend
-    trigger: the investigators enter Corbitt's hiding place in the basement
-    location: house-basement
-    enemies:
-      - id: corbitt
-        name: Walter Corbitt, Undead Fiend
-        template_id: walter-corbitt
-        hp: 16
-        ac: 10
-        to_hit: 0
-        damage: 1d4
-    note: |
-      Walter Corbitt, Undead Fiend. (CoC has no AC; ac/to_hit are placeholders.)
-      STR 90 · CON 115 · SIZ 55 · INT 80 · POW 90 · DEX 35 · APP 05 · EDU 80
-      SAN 0 (ignore Sanity costs for his spells) · HP 16
-      Damage bonus +1D4 · Build 1 · Move 8 · Magic points 18 (recover 1 per hour)
-      Attacks/round: 1
-      Fighting 50% (Hard 25 / Extreme 10); damage 1D3 + 1D4 (damage bonus) + infection
-      Dodge 17% (Hard 8 / Extreme 3)
-      Skills: Cthulhu Mythos 17, Intimidate 64, Listen 60, Sleight of Hand 30, Stealth 72
-      Armor: Flesh Ward — 2D6 at first, reduced by 1 per point of damage it blocks (24h)
-      Spells: Dominate (variant), Flesh Ward, Summon/Bind a Dimensional Shambler
-      Weapon: the floating magical dagger — 1 MP per round to attack with it
-      Sanity loss: 1/1D8 to see him move
-      Corbitt is reluctant to move (2 MP for five rounds) unless threatened. By
-      spending Magic points he can cast Dominate on an investigator in the house
-      (opposed POW vs 90; a daze of 1D6+1 rounds). He is killed by his own dagger,
-      or reduced to 0 HP, when he crumbles to dust and never returns.
-    reward:
-      - Corbitt is put down; each investigator recovers 1D6 Sanity
-      - the landlord pays the fee plus a thirty-dollar bonus
-
-# --- objectives ----------------------------------------------------------
+- enemies:
+  - ac: 10
+    damage: 1d3
+    hp: 9
+    id: rat-pack
+    journal: Rats, ten to a pack. Not worth fighting alone, but a swarm is daunting. Kill
+      one and the rest flee.
+    name: Rat Pack
+    template_id: rat-pack
+    tier: minion
+    to_hit: 0
+  id: rat-pack
+  location: house-basement
+  name: The Rat Pack
+  note: |
+    A pack of rats (ten to a pack). Not worth fighting alone, but a swarm is
+    daunting.
+    STR 35 · CON 55 · SIZ 35 · POW 50 · DEX 70
+    HP 9 · Damage bonus -1 · Build -1 · Move 9
+    Attacks/round: 1
+    Fighting 40% (Hard 20 / Extreme 8), damage 1D3
+    Overwhelm (fighting maneuver): 2D6, with a bonus die for the pack's numbers
+    Dodge 42% (Hard 21 / Extreme 8)
+    A successful investigator attack kills one or two rats and chases the rest
+    away; the rats flee once one is killed.
+  reward:
+  - the nest is cleared
+  trigger: the investigators break through the basement wall, or disturb the nest
+- enemies:
+  - ac: 10
+    damage: 1d4
+    hp: 16
+    id: corbitt
+    journal: Walter Corbitt, buried under his own house in 1852 and not dead. He drives a
+      floating dagger and dominates the living. His own blade, or ruin of his body, puts him
+      down for good.
+    name: Walter Corbitt, Undead Fiend
+    template_id: walter-corbitt
+    tier: elite
+    to_hit: 0
+  id: corbitt
+  location: house-basement
+  name: The Undead Fiend
+  note: |
+    Walter Corbitt, Undead Fiend. (CoC has no AC; ac/to_hit are placeholders.)
+    STR 90 · CON 115 · SIZ 55 · INT 80 · POW 90 · DEX 35 · APP 05 · EDU 80
+    SAN 0 (ignore Sanity costs for his spells) · HP 16
+    Damage bonus +1D4 · Build 1 · Move 8 · Magic points 18 (recover 1 per hour)
+    Attacks/round: 1
+    Fighting 50% (Hard 25 / Extreme 10); damage 1D3 + 1D4 (damage bonus) + infection
+    Dodge 17% (Hard 8 / Extreme 3)
+    Skills: Cthulhu Mythos 17, Intimidate 64, Listen 60, Sleight of Hand 30, Stealth 72
+    Armor: Flesh Ward — 2D6 at first, reduced by 1 per point of damage it blocks (24h)
+    Spells: Dominate (variant), Flesh Ward, Summon/Bind a Dimensional Shambler
+    Weapon: the floating magical dagger — 1 MP per round to attack with it
+    Sanity loss: 1/1D8 to see him move
+    Corbitt is reluctant to move (2 MP for five rounds) unless threatened. By
+    spending Magic points he can cast Dominate on an investigator in the house
+    (opposed POW vs 90; a daze of 1D6+1 rounds). He is killed by his own dagger,
+    or reduced to 0 HP, when he crumbles to dust and never returns.
+  reward:
+  - Corbitt is put down; each investigator recovers 1D6 Sanity
+  - the landlord pays the fee plus a thirty-dollar bonus
+  trigger: the investigators enter Corbitt's hiding place in the basement
 objectives:
-  - name: Research the house's history
-    description: "Use the Globe, the Library, and the records to learn what happened at the Corbitt House."
-  - name: Reach and clear the Corbitt House
-    description: "Get into the house and deal with whatever haunts it."
-  - name: Dispose of Walter Corbitt
-    description: "Confront and destroy what Corbitt has become, so the house can rest."
-
-# --- facts / knowledge / secrets ----------------------------------------
+- description: Use the Globe, the Library, and the records to learn what happened at the Corbitt
+    House.
+  name: Research the house's history
+- description: Get into the house and deal with whatever haunts it.
+  name: Reach and clear the Corbitt House
+- description: Confront and destroy what Corbitt has become, so the house can rest.
+  name: Dispose of Walter Corbitt
 facts:
-  - id: corbitt-buried
-    kind: gm_secret
-    text: "The body of Walter Corbitt is buried in the basement of the Corbitt House; his mind still lives and haunts the place, animating his body and preying on its residents."
-    known_by: []
-
-  - id: macario-tragedy
-    kind: world
-    text: "The Macario family: the father fell ill and went violently mad, the mother followed, and the children were taken in by relatives in Baltimore."
-    known_by: [dooley, vittorio-macario, gabriela-macario]
-
-  - id: chapel-raid-1912
-    kind: world
-    text: "In 1912 the police raided the Chapel of Contemplation; three policemen and seventeen cult members died by gunfire or fire. Pastor Michael Thomas was convicted, then escaped in 1917."
-    known_by: [dooley]
-
-  - id: own-weapon-clue
-    kind: world
-    text: "Vittorio mumbles, 'By his own weapon is the devil worsted' — a clue that Corbitt can be killed with his own dagger."
-    known_by: [vittorio-macario]
-
-  - id: corbitt-disposed
-    kind: world
-    text: "Walter Corbitt has been put down and will not rise; the house can at last be sold."
-    known_by: [knott]
-
-  - id: corbitt-spells
-    kind: gm_secret
-    text: "Corbitt knows Dominate (a variant), Flesh Ward, and Summon/Bind a Dimensional Shambler; the last is written up in the diaries (2D6 weeks to learn)."
-    known_by: []
+- id: corbitt-buried
+  kind: gm_secret
+  known_by: []
+  text: The body of Walter Corbitt is buried in the basement of the Corbitt House; his mind
+    still lives and haunts the place, animating his body and preying on its residents.
+- id: macario-tragedy
+  kind: world
+  known_by:
+  - dooley
+  - vittorio-macario
+  - gabriela-macario
+  text: 'The Macario family: the father fell ill and went violently mad, the mother followed,
+    and the children were taken in by relatives in Baltimore.'
+- id: chapel-raid-1912
+  kind: world
+  known_by:
+  - dooley
+  text: In 1912 the police raided the Chapel of Contemplation; three policemen and seventeen
+    cult members died by gunfire or fire. Pastor Michael Thomas was convicted, then escaped
+    in 1917.
+- id: own-weapon-clue
+  kind: world
+  known_by:
+  - vittorio-macario
+  text: Vittorio mumbles, 'By his own weapon is the devil worsted' — a clue that Corbitt can
+    be killed with his own dagger.
+- id: corbitt-disposed
+  kind: world
+  known_by:
+  - knott
+  text: Walter Corbitt has been put down and will not rise; the house can at last be sold.
+- id: corbitt-spells
+  kind: gm_secret
+  known_by: []
+  text: Corbitt knows Dominate (a variant), Flesh Ward, and Summon/Bind a Dimensional Shambler;
+    the last is written up in the diaries (2D6 weeks to learn).
