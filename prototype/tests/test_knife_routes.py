@@ -285,6 +285,22 @@ class TestKnifeMention(BaseTest):
         lines = eng.campaign.entity("the-captain").data["lines"]
         self.assertIn("knife", lines["ask"].lower())
 
+    def test_a_fresh_dock_offers_no_knife_and_says_why(self):
+        eng = self._fresh()
+        state = eng.knife_state("pc")
+        self.assertFalse(state["mentioned"])
+        self.assertTrue(state["needs_mention"])
+        self.assertEqual(state["mention_topic"], "ask")
+        self.assertFalse(state["ask"])
+        self.assertFalse(state["force"])
+        self.assertFalse(state["closed"])
+        self.assertEqual(state["reason"], "The Skiffman hasn't mentioned a knife.")
+        view = eng.phase("pc")["knife"]
+        self.assertFalse(view["mentioned"])
+        self.assertEqual(view["ask"],
+                         {"allowed": False, "reason": "The Skiffman hasn't mentioned a knife."})
+        self.assertFalse(view["force"]["allowed"])
+        self.assertEqual(view["force"]["reason"], "The Skiffman hasn't mentioned a knife.")
 
     def test_asking_or_forcing_before_he_mentions_it_is_refused_and_free(self):
         eng = self._fresh()
@@ -301,6 +317,25 @@ class TestKnifeMention(BaseTest):
         self.assertEqual(eng.captain_state("pc"), "here")
         self.assertFalse(eng.knife_state("pc")["refused"])
 
+    def test_questioning_him_mentions_it_and_unlocks_the_ask(self):
+        eng = self._fresh()
+        out = eng.talk("pc", "ask")
+        self.assertTrue(out["knife_mentioned"])
+        self.assertTrue(out["knife_revealed"])
+        self.assertIn("knife", out["knife_mention"].lower())
+        state = eng.knife_state("pc")
+        self.assertTrue(state["mentioned"])
+        self.assertTrue(state["ask"])
+        self.assertFalse(state["force"])  # still needs his refusal
+        self.assertIsNone(state["reason"])
+        view = eng.phase("pc")["knife"]
+        self.assertEqual(view["ask"], {"allowed": True, "reason": None})
+        self.assertEqual(view["force"],
+                         {"allowed": False, "reason": "He has not refused you yet."})
+        # The reveal fires once; asking again keeps it mentioned.
+        again = eng.talk("pc", "ask")
+        self.assertTrue(again["knife_mentioned"])
+        self.assertNotIn("knife_revealed", again)
 
     def test_only_the_revealing_topic_sets_the_flag(self):
         eng = self._fresh()
@@ -342,6 +377,22 @@ class TestKnifeMention(BaseTest):
         self.assertTrue(talk["knife_mentioned"])
         self.assertTrue(talk["knife_revealed"])
 
+    def test_he_leaving_before_the_mention_closes_the_route(self):
+        eng = self._fresh()
+        eng._captain_leaves(eng._scene(eng._resolve("pc"), create=True), "left")
+        state = eng.knife_state("pc")
+        self.assertFalse(state["mentioned"])
+        self.assertTrue(state["closed"])
+        self.assertEqual(state["reason"], "The Skiffman is gone.")
+        self.assertFalse(state["ask"])
+        for ability in ("Insight", "Brawn"):
+            with self.assertRaises(EngineError):
+                eng.talk("pc", "knife", ability=ability)
+        with self.assertRaises(EngineError):
+            eng.talk("pc", "ask")  # he can no longer be questioned either
+        self.assertFalse(eng.knife_state("pc")["mentioned"])
+        view = eng.phase("pc")["knife"]
+        self.assertEqual(view["ask"], {"allowed": False, "reason": "The Skiffman is gone."})
 
     def test_the_cast_off_clock_closes_it_when_nobody_asked(self):
         eng = self._fresh()
@@ -364,6 +415,17 @@ class TestKnifeMention(BaseTest):
         eng.roller = FakeRoller([15])
         self.assertTrue(eng.talk("pc", "knife", ability="Insight")["granted"])
 
+    def test_the_mention_does_not_touch_the_combat_lock_or_the_ending(self):
+        eng = self._fresh()
+        phase = eng.phase("pc")
+        self.assertFalse(phase["in_combat"])
+        self.assertIn("talk", phase["allowed"])
+        before = (eng.campaign.status, tuple(sorted(phase["verbs"])))
+        eng.talk("pc", "ask")
+        after = eng.phase("pc")
+        self.assertEqual((eng.campaign.status, tuple(sorted(after["verbs"]))), before)
+        self.assertEqual(after["allowed"], phase["allowed"])
+        self.assertEqual(eng.campaign.status, "active")
 
     def test_scenario_validation_warns_when_the_mention_is_unreachable(self):
         from dmcore.scenario import load_scenario

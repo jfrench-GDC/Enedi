@@ -73,6 +73,37 @@ _DIE_KINDS = {
     },
 }
 
+# Dicebound verb phases (D-033). ``noncombat`` verbs are refused while the actor
+# is in combat; ``combat`` and ``either`` verbs are never refused by the lock.
+# Keys are engine method names (the session action ``type`` aliases are in
+# ``VERB_ALIASES``). Authored per system here and per scenario via ``verb_phase``.
+VERB_PHASES = ("combat", "noncombat", "either")
+VERB_ALIASES = {"study": "study_mark", "recall": "recall_mark", "resolve": "resolve_pending"}
+_VERB_PHASE = {
+    "strike": "combat", "use_ability": "combat", "improvise": "combat",
+    "react": "combat", "resolve_pending": "combat",
+    "equip": "combat", "unequip": "combat",
+    "roll_round": "either", "glance": "either", "look": "either", "examine": "either",
+    "read": "noncombat", "study_mark": "noncombat", "recall_mark": "noncombat",
+    "talk": "noncombat", "take": "noncombat",
+}
+VERB_PHASE_VERBS = frozenset(_VERB_PHASE)
+
+
+def normalize_verb_phase(table) -> dict:
+    """Keep only ``verb -> combat|noncombat|either`` rows; aliases fold to method names."""
+    out: dict = {}
+    if not isinstance(table, dict):
+        return out
+    for key, value in table.items():
+        verb = str(key or "").strip()
+        verb = VERB_ALIASES.get(verb, verb)
+        phase = str(value or "").strip().lower()
+        if verb and phase in VERB_PHASES:
+            out[verb] = phase
+    return out
+
+
 _DICE = {
     # Dock / D-028 shape: 4×d4, face_cap 1, Insight (alias Resolve) — matches
     # nightmare_dicebound example dice so forge and play share one book.
@@ -106,6 +137,7 @@ _DICE = {
     "env_vision": {"pitch": 3, "darkness": 2, "fog": 1, "dim": 0, "lit": 0},
     "env_sanity": {"pitch": -3, "darkness": -2, "fog": -1, "dim": 0, "lit": 0},
     "lit_entry_heal": 1,
+    "verb_phase": dict(_VERB_PHASE),
     "die_kinds": copy.deepcopy(_DIE_KINDS),
     "labels": {
         "pool": "Pool",
@@ -276,6 +308,15 @@ CATALOG = [
             {"key": "prof_divisor", "label": "Proficiency divisor", "kind": "int"},
             {"key": "prof_cap", "label": "Proficiency cap", "kind": "int"},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
+        ],
+    },
+    {
+        "id": "combat_lock",
+        "title": "Combat lock",
+        "sheets": ["dice"],
+        "sentence": "While a foe is on the actor, a verb tagged noncombat is refused. Combat and either verbs stay open. A scenario can retag a verb.",
+        "fields": [
+            {"key": "verb_phase", "label": "Verb phases", "kind": "verb_phase"},
         ],
     },
     {
@@ -614,6 +655,10 @@ def merge_rules(sheet: str, posted) -> dict:
         if key not in posted:
             continue
         base[key] = _coerce(sample, posted[key])
+    if isinstance(base.get("verb_phase"), dict):
+        merged = dict(_VERB_PHASE)
+        merged.update(normalize_verb_phase(base["verb_phase"]))
+        base["verb_phase"] = merged
     return base
 
 

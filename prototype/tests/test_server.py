@@ -551,6 +551,23 @@ class TestServer(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("not here", body.get("error") or "")
 
+    def test_a_non_combat_action_is_refused_while_the_townsman_is_on_you(self) -> None:
+        self._login()
+        calm = self._get_json("/api/state")["pc"]["phase"]
+        self.assertFalse(calm["in_combat"])
+        self.assertEqual(calm["blocked"], [])
+        self._wake()
+        held = signature(self.app.engine.campaign)
+        code, body = self._post("/api/talk", {"topic": "ask"})
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error"], "Not while the Red Townsman is on you")
+        self.assertEqual(signature(self.app.engine.campaign), held)
+        phase = self._get_json("/api/state")["pc"]["phase"]
+        self.assertEqual(phase["phase"], "combat")
+        self.assertIn("talk", phase["blocked"])
+        self.assertIn("strike", phase["allowed"])
+        self.assertEqual(phase["reason"], "Not while the Red Townsman is on you.")
+
     def test_react_without_a_pending_attack_is_rejected(self) -> None:
         self._login()
         before = signature(self.app.engine.campaign)

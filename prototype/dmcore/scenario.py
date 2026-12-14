@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
 from . import attacks as attacks_mod
+from .rulings import VERB_PHASE_VERBS, VERB_PHASES, VERB_ALIASES, normalize_verb_phase
 from .verbs import CLOCK_VERBS as PUBLISHED_CLOCK_VERBS
 
 if TYPE_CHECKING:
@@ -372,6 +373,9 @@ class Scenario:
     # Defence reactions offered while an enemy attack is pending (block/dodge/cover).
     # Each: {id, name, cost: {attribute: points}, defence: int, text}
     reactions: list = field(default_factory=list)
+    # Per-scenario overrides of the system's verb phases (D-033): verb -> combat |
+    # noncombat | either. Empty means the system defaults stand.
+    verb_phase: dict = field(default_factory=dict)
     # Authored Charles journal passages: {id, title?, text, unlock, expands?}.
     journal: list = field(default_factory=list)
     raw: dict = field(default_factory=dict)
@@ -425,6 +429,7 @@ class Scenario:
         if self.ruleset == "dicebound":
             issues.extend(self._validate_dice())
         issues.extend(self._validate_reactions())
+        issues.extend(self._validate_verb_phase())
         issues.extend(self._validate_knife_mentions())
         if not self.objectives:
             issues.append("warning: no objectives defined")
@@ -529,6 +534,23 @@ class Scenario:
             if loc.draws and loc.draws not in self.encounters:
                 issues.append(
                     f"location {loc.name!r} draws unknown encounter {loc.draws!r}"
+                )
+        return issues
+
+    def _validate_verb_phase(self) -> list[str]:
+        """A retagged verb must name a real verb and one of the three phases."""
+        if not self.verb_phase:
+            return []
+        if not isinstance(self.verb_phase, dict):
+            return ["verb_phase must map verb names to combat, noncombat, or either"]
+        issues: list[str] = []
+        for verb, phase in self.verb_phase.items():
+            name = VERB_ALIASES.get(str(verb), str(verb))
+            if name not in VERB_PHASE_VERBS:
+                issues.append(f"verb_phase names unknown verb {verb!r}")
+            if str(phase or "").strip().lower() not in VERB_PHASES:
+                issues.append(
+                    f"verb_phase {verb!r} must be one of {', '.join(VERB_PHASES)}"
                 )
         return issues
 
@@ -794,6 +816,8 @@ class Scenario:
                     # Data-driven (see the scenario's top-level `reactions`), so a
                     # different setting can offer different ways to spend leftover dice.
                     "reactions": [dict(r) for r in self.reactions],
+                    # Scenario retags of verb phases (D-033); the system table is the base.
+                    "verb_phase": normalize_verb_phase(self.verb_phase),
                     # Places whose names the player has earned: the start, anywhere
                     # they have walked, and anywhere a scene has named aloud.
                     "known_places": [c.current_location] if c.current_location else [],
@@ -1123,6 +1147,7 @@ class Scenario:
             objectives=data.get("objectives", []), facts=data.get("facts", []),
             party=data.get("party", []),
             reactions=data.get("reactions", []),
+            verb_phase=data.get("verb_phase") or {},
             journal=journal,
             raw=data,
         )

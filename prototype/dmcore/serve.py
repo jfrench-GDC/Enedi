@@ -1344,6 +1344,8 @@ class App:
                 # Dicebound ready-slots; other hands panels read family fields below.
                 "hands": hands,
                 "in_combat": in_combat,
+                # D-033: what the table may do now (verb phases, blocked verbs, reason).
+                "phase": self.engine.phase(pc.id) if c.ruleset == "dicebound" else None,
                 "round": token,
                 "combat_round": (
                     self.engine.combat_round(pc.id) if in_combat else 0

@@ -13,6 +13,7 @@ by the language model. The model can suggest; only the engine can commit.
 """
 from __future__ import annotations
 
+import functools
 import re
 from copy import deepcopy
 from dataclasses import replace
@@ -30,7 +31,7 @@ from . import environment
 from . import kernels
 from . import rules
 from . import world as worlds
-from .rulings import die_kind
+from .rulings import VERB_ALIASES, die_kind, normalize_verb_phase
 from .scenario import sound_from_map
 from .state import (
     Campaign, StateStore, Entity, RollRecord, EventRecord, KERNEL_ACTOR_KINDS, new_id, now,
@@ -226,12 +227,47 @@ class PendingAttackError(EngineError):
         self.actor = actor
 
 
+class CombatLockError(EngineError):
+    """A non-combat verb was tried while a foe is on the actor (D-033)."""
+
+    def __init__(self, actor: str, verb: str, foes: list) -> None:
+        names = [str(n) for n in foes if str(n)]
+        if not names:
+            who = "the fight is on"
+        else:
+            shown = [n if n.lower().startswith("the ") else "the " + n for n in names]
+            if len(shown) == 1:
+                who = f"{shown[0]} is on you"
+            else:
+                who = f"{', '.join(shown[:-1])} and {shown[-1]} are on you"
+        if not _you(actor):
+            who = who.replace(" on you", f" on {actor!r}")
+        super().__init__(f"Not while {who}")
+        self.actor = actor
+        self.verb = verb
+        self.foes = names
+
+
 class KnifeNotMentionedError(EngineError):
     """The knife was asked for (or forced) before the skiffman ever mentioned it (D-035)."""
 
     def __init__(self, who: str = "The Skiffman") -> None:
         super().__init__(f"{who} hasn't mentioned a knife")
         self.who = who
+
+
+def _phased(verb: str):
+    """Tag an engine verb with its phase name. Refused if the table says ``noncombat``
+    and the actor is in combat. Verbs the table does not list stay open."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(self, *args, **kwargs):
+            actor = args[0] if args else kwargs.get("actor", "pc")
+            self._require_phase(actor, verb)
+            return fn(self, *args, **kwargs)
+        wrapper.phase_verb = verb
+        return wrapper
+    return deco
 
 
 class NoPendingAttackError(EngineError):
@@ -1539,6 +1575,7 @@ class Engine:
         gate = self._build_gate(ent, pending.get("attacker"), check, cost, excess=excess)
         return self._resolve_gate(ent, gate, f"{label} against {who}")
 
+    @_phased("react")
     def react(self, actor: str, reaction_id: str) -> dict:
         """Spend one reaction, then roll the player's action die against the blow.
 
@@ -1638,6 +1675,7 @@ class Engine:
         self._save()
         return pending
 
+    @_phased("resolve_pending")
     def resolve_pending(self, actor: str) -> dict:
         """Commit the staged attack: hit/miss against the final AC, then damage.
 
@@ -1751,6 +1789,7 @@ class Engine:
         return new
 
     # -- dicebound economy (decision D-013) --------------------------------
+    @_phased("roll_round")
     def roll_round(self, actor: str = "pc", purpose: str | None = None,
                    tick_clock: bool = True) -> dict:
         """Dicebound: roll the actor's dice into a fresh attribute-point pool.
@@ -1871,6 +1910,86 @@ class Engine:
             return True
         return bool(self._scene(ent).get("threat"))
 
+    # -- combat lock (D-033) -----------------------------------------------------
+    def verb_phase_table(self, actor: str = "pc") -> dict:
+        """Every verb's phase for ``actor``: system table, then the scenario's retags."""
+        ent = actor if isinstance(actor, Entity) else self._resolve(actor)
+        table = normalize_verb_phase(self._rules().get("verb_phase"))
+        table.update(normalize_verb_phase(ent.data.get("verb_phase")))
+        return table
+
+    def verb_phase(self, verb: str, actor: str = "pc") -> str:
+        """``combat``, ``noncombat`` or ``either`` for one verb (unlisted: ``either``)."""
+        name = VERB_ALIASES.get(str(verb), str(verb))
+        return self.verb_phase_table(actor).get(name, "either")
+
+    def combat_foes(self, actor: str = "pc") -> list:
+        """The foes that put ``actor`` in combat, as ``[{"id", "name"}]``; empty when free.
+
+        In combat means a blow is staged against the actor (``pending_attack``), or the
+        scene's threat has woken (a foe has noticed the party) and a living enemy still
+        stands in this place. A woken flag with nobody left standing is a spent fight:
+        it does not hold the lock. Read-only; it never settles or awards.
+        """
+        ent = actor if isinstance(actor, Entity) else self._resolve(actor)
+        pending = ent.data.get("pending_attack")
+        if isinstance(pending, dict) and pending:
+            return [{"id": str(pending.get("attacker") or ""),
+                     "name": str(pending.get("attacker_name") or "a foe")}]
+        if not self._scene(ent).get("threat"):
+            return []
+        return [{"id": e.id, "name": e.name} for e in self._living_enemies_here()]
+
+    def _require_phase(self, actor, verb: str) -> None:
+        """Refuse a ``noncombat`` verb while the actor is in combat."""
+        ent = actor if isinstance(actor, Entity) else self.campaign.entity(actor)
+        if ent is None or ent.kind != "pc":
+            return
+        if self.verb_phase(verb, ent) != "noncombat":
+            return
+        foes = self.combat_foes(ent)
+        if foes:
+            raise CombatLockError(ent.id if not _you(ent.id) else "pc", verb,
+                                  [f["name"] for f in foes])
+
+    def phase(self, actor: str = "pc") -> dict:
+        """What the table may do right now (read-only, safe for the site and the phone).
+
+        ``phase`` is ``combat`` or ``exploration``. ``verbs`` maps every tagged verb to
+        ``{"phase": tag, "allowed": bool}``; ``allowed``/``blocked`` list the names.
+        ``reason`` is the refusal line a blocked verb gets, or ``None`` out of combat.
+        """
+        ent = self._resolve(actor)
+        foes = self.combat_foes(ent)
+        table = self.verb_phase_table(ent)
+        verbs = {}
+        for name, tag in sorted(table.items()):
+            verbs[name] = {"phase": tag, "allowed": not (foes and tag == "noncombat")}
+        reason = None
+        if foes:
+            reason = CombatLockError(ent.id, "", [f["name"] for f in foes]).player_message
+        knife = self.knife_state(ent.id)
+        knife_view = {
+            "present": knife["present"],
+            "mentioned": knife["mentioned"],
+            "ask": {"allowed": bool(knife["ask"]),
+                    "reason": None if knife["ask"] else knife["reason"]},
+            "force": {"allowed": bool(knife["force"]),
+                      "reason": None if knife["force"] else knife["force_reason"]},
+        }
+        return {
+            "knife": knife_view,
+            "phase": "combat" if foes else "exploration",
+            "in_combat": bool(foes),
+            "round": self.combat_round(ent.id),
+            "pending_attack": bool(ent.data.get("pending_attack")),
+            "foes": foes,
+            "verbs": verbs,
+            "allowed": [n for n, row in verbs.items() if row["allowed"]],
+            "blocked": [n for n, row in verbs.items() if not row["allowed"]],
+            "reason": reason,
+        }
+
     def _living_enemies_here(self, loc: str | None = None) -> list:
         """Living enemies standing in ``loc`` (default: the party's current place)."""
         here = loc if loc is not None else self.campaign.current_location
@@ -1926,6 +2045,7 @@ class Engine:
         for pc in [e for e in self.campaign.entities.values() if e.kind == "pc"]:
             self._journal_see_enemies_here(pc)
 
+    @_phased("equip")
     def equip(self, actor: str, item: str, replace: str | None = None) -> dict:
         """Ready an item into one of the two hands. It becomes active next round.
 
@@ -1974,6 +2094,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("unequip")
     def unequip(self, actor: str, item: str) -> dict:
         """Stow a hand item back into the pack. Free — but the next equip costs a round."""
         ent = self._resolve(actor)
@@ -2036,6 +2157,7 @@ class Engine:
         self._results.append({"kind": "equip", **payload})
         return payload
 
+    @_phased("use_ability")
     def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
                     purpose: str | None = None, spend: dict | None = None):
         """Play a card: spend its ability's dice-cost from the actor's pool and apply
@@ -2231,6 +2353,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("strike")
     def strike(self, actor: str, target: str, attribute: str | None = None,
                purpose: str | None = None) -> dict:
         """A bare-fisted attack: 1 Brawn or 1 Finesse, no bonus, no critical.
@@ -2310,6 +2433,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("improvise")
     def improvise(self, actor: str, item: str, ability: str | None = None,
                   target: str | None = None, purpose: str | None = None,
                   spend: dict | None = None) -> dict:
@@ -4010,6 +4134,7 @@ class Engine:
             return True
         return False
 
+    @_phased("glance")
     def glance(self, actor: str = "pc") -> dict:
         """Look around. No roll, no pool: just what is already lying in the open."""
         ent = self._resolve(actor)
@@ -4056,6 +4181,7 @@ class Engine:
         self._apply_sanity(ent, heal, "lit room")
         return heal
 
+    @_phased("look")
     def look(self, actor: str = "pc") -> dict:
         """Spend one Vision to look harder: find what the place (or foe) is hiding.
 
@@ -4193,6 +4319,7 @@ class Engine:
                 return row
         return None
 
+    @_phased("study_mark")
     def study_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
         """Spend 1 Vision to read a mark the glance does not show.
 
@@ -4270,6 +4397,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("recall_mark")
     def recall_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
         """Spend 1 Insight, once the mark has been seen, and write the journal clue.
 
@@ -4400,6 +4528,7 @@ class Engine:
             self._codex_touch(ent, f"evidence:{world.id}")
         return {"note": note, "learned": learned, "places": places}
 
+    @_phased("read")
     def read(self, actor: str = "pc", item: str = "") -> dict:
         """Read a page the actor is holding or can already see.
 
@@ -4562,6 +4691,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("examine")
     def examine(self, actor: str = "pc", feature: str = "") -> dict:
         """Look at one place the player can already see.
 
@@ -4798,6 +4928,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("talk")
     def talk(self, actor: str = "pc", topic: str = "ask", ability: str | None = None) -> dict:
         """Speak with the captain on the slipway, Quilp, or any present town NPC.
 
@@ -5370,6 +5501,7 @@ class Engine:
         self._save()
         return out
 
+    @_phased("take")
     def take(self, actor: str, item: str) -> dict:
         """Pick up an object that is lying in the actor's current location.
 
