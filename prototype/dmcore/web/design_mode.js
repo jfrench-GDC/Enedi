@@ -252,7 +252,29 @@
       + `<p class="prose"><a class="lib" href="/edit" target="_blank" rel="noopener">Open full Scenario Builder</a></p>`;
   }
 
-  const UNLOCK_ONS = ["start", "read", "talk", "learn", "examine", "take", "arrive"];
+  // The triggers the engine's journal hook runs (Engine._journal_trigger_matches).
+  const UNLOCK_ONS = ["start", "enter", "read", "talk", "learn", "examine", "recall", "see_enemy", "defeat"];
+  // Bound menus for what a trigger points at: ids from the open document, never typed free.
+  function unlockChoices() {
+    const ids = (rows) => (Array.isArray(rows) ? rows : []).map((r) => String((r && r.id) || "")).filter(Boolean);
+    const features = [];
+    (Array.isArray(doc.locations) ? doc.locations : []).forEach((loc) => {
+      (Array.isArray(loc && loc.features) ? loc.features : []).forEach((f) => {
+        if (f && f.id && !features.includes(String(f.id))) features.push(String(f.id));
+      });
+    });
+    return {
+      location: ids(doc.locations), item: ids(doc.items), fact: ids(doc.facts),
+      feature: features, npc: ids(doc.npcs), enemy: ids(doc.encounters),
+    };
+  }
+  function unlockSelect(i, key, label, current, options) {
+    const have = String(current || "");
+    const list = have && !options.includes(have) ? [have, ...options] : options;
+    return `<label>${esc(label)}<select data-journal-bind="${i}:unlock.${key}"><option value="">None</option>`
+      + list.map((v) => `<option value="${esc(v)}" ${v === have ? "selected" : ""}>${esc(v)}</option>`).join("")
+      + `</select></label>`;
+  }
 
   function paintAims() {
     if (!Array.isArray(doc.objectives)) doc.objectives = [];
@@ -288,6 +310,7 @@
       const on = String(unlock.on || "start");
       const ons = UNLOCK_ONS.slice();
       if (on && !ons.includes(on)) ons.unshift(on);
+      const pick = unlockChoices();
       return `<div class="card" data-journal="${i}">`
         + `<h3>${esc((e && (e.title || e.id)) || `Entry ${i + 1}`)}</h3>`
         + `<div class="row-2">`
@@ -299,13 +322,17 @@
         + `<div class="row-2">`
         + `<label>Unlock on<select data-journal-bind="${i}:unlock.on">${ons.map((v) =>
           `<option value="${esc(v)}" ${v === on ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`
-        + `<label>Unlock item<input data-journal-bind="${i}:unlock.item" type="text" value="${esc(unlock.item || "")}"></label>`
+        + unlockSelect(i, "item", "Unlock item", unlock.item, pick.item)
         + `</div>`
         + `<div class="row-2">`
-        + `<label>Unlock fact<input data-journal-bind="${i}:unlock.fact" type="text" value="${esc(unlock.fact || "")}"></label>`
-        + `<label>Unlock feature<input data-journal-bind="${i}:unlock.feature" type="text" value="${esc(unlock.feature || "")}"></label>`
+        + unlockSelect(i, "fact", "Unlock fact", unlock.fact, pick.fact)
+        + unlockSelect(i, "feature", "Unlock feature", unlock.feature, pick.feature)
         + `</div>`
-        + `<label>Unlock npc<input data-journal-bind="${i}:unlock.npc" type="text" value="${esc(unlock.npc || "")}"></label>`
+        + `<div class="row-2">`
+        + unlockSelect(i, "location", "Unlock location", unlock.location, pick.location)
+        + unlockSelect(i, "npc", "Unlock npc", unlock.npc, pick.npc)
+        + `</div>`
+        + unlockSelect(i, "enemy", "Unlock enemy", unlock.enemy, pick.enemy)
         + `<div class="actions"><button type="button" data-journal-remove="${i}">Remove</button></div>`
         + `</div>`;
     }).join("");

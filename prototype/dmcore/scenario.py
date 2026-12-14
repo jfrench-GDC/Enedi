@@ -464,8 +464,72 @@ class Scenario:
         issues.extend(self._validate_verb_phase())
         issues.extend(self._validate_knife_mentions())
         issues.extend(self._validate_objective_updates())
+        issues.extend(self._validate_journal())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    def _validate_journal(self) -> list[str]:
+        """Journal entries: unique ids, a valid trigger, and a trigger that points at something real (D-037)."""
+        issues: list[str] = []
+        seen: set[str] = set()
+        features = {str(f.get("id")) for loc in self.locations.values()
+                    for f in (getattr(loc, "features", None) or []) if isinstance(f, dict)}
+        fact_ids = {str(f.get("id")) for f in self.facts if isinstance(f, dict) and f.get("id")}
+        foes = {str(enc.id) for enc in self.encounters.values()}
+        for enc in self.encounters.values():
+            for foe in enc.enemies:
+                for key in ("id", "name", "template_id"):
+                    if foe.get(key):
+                        foes.add(str(foe[key]))
+                        foes.add(str(foe[key]).lower().replace(" ", "-"))
+        needs = {"enter": ("location", self.locations), "read": ("item", self.items),
+                 "talk": ("npc", self.npcs)}
+        known = {"start", "enter", "read", "talk", "examine", "recall", "learn", "see_enemy", "defeat"}
+        for entry in self.journal:
+            if not isinstance(entry, dict):
+                continue
+            eid = str(entry.get("id") or "").strip()
+            if not eid:
+                issues.append("journal entry without an id")
+                continue
+            if eid in seen:
+                issues.append(f"journal entry {eid!r} is authored twice")
+            seen.add(eid)
+            if not str(entry.get("text") or "").strip():
+                issues.append(f"journal entry {eid!r} has no text")
+            unlock = entry.get("unlock")
+            if not isinstance(unlock, dict) or not unlock:
+                issues.append(f"journal entry {eid!r} has no unlock trigger")
+                continue
+            on = str(unlock.get("on", unlock.get(True)) or "").strip()
+            if on not in known:
+                issues.append(f"journal entry {eid!r} has unknown trigger {on!r}")
+                continue
+            if on in needs:
+                key, table = needs[on]
+                ref = str(unlock.get(key) or "").strip()
+                if not ref or self.lookup(table, ref) is None:
+                    issues.append(f"journal entry {eid!r} {on} trigger names unknown {key} {ref!r}")
+            elif on in ("examine", "recall"):
+                ref = str(unlock.get("feature") or "").strip()
+                if ref not in features:
+                    issues.append(f"journal entry {eid!r} {on} trigger names unknown feature {ref!r}")
+            elif on == "learn":
+                ref = str(unlock.get("fact") or "").strip()
+                if ref not in fact_ids:
+                    issues.append(f"journal entry {eid!r} learn trigger names unknown fact {ref!r}")
+            elif on in ("see_enemy", "defeat"):
+                ref = str(unlock.get("enemy") or "").strip()
+                if not ref:
+                    issues.append(f"journal entry {eid!r} {on} trigger names no enemy")
+                elif ref not in foes:
+                    issues.append(f"warning: journal entry {eid!r} {on} trigger names enemy {ref!r}, "
+                                  "which no encounter holds")
+        for entry in self.journal:
+            parent = str((entry or {}).get("expands") or "").strip() if isinstance(entry, dict) else ""
+            if parent and parent not in seen:
+                issues.append(f"journal entry {entry.get('id')!r} expands unknown entry {parent!r}")
         return issues
 
     def _validate_objective_updates(self) -> list[str]:

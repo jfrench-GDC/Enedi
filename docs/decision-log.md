@@ -442,6 +442,16 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Links:** D-034, D-035; `prototype/tests/test_objective_updates.py`; Studio tests `the_lodgings_aim_*` and `the_aim_reword_*` in `studio/src/inspect.rs`.
 - **Not done:** the inn matchbook's ground card and the harbour chart still name the Harbour Inn (separate clues, not Jamerson's lodging); the browser design editor does not edit `updates`.
 
+### D-037 — The Red Townsman gets his own journal entry; "The Crimson Procession" moves to the Abbey Gate
+- **Status:** accepted (2026-12-14)
+- **Finding:** "The Crimson Procession" (`red-procession`, in `minster_journal.yaml`) was authored with `unlock: {on: see_enemy, enemy: red-procession}`, the Red Townsman's own encounter id, so the engine (not the homepage) opened it whenever the Townsman came into view. No Abbey Gate trigger existed for it.
+- **Decision:** the Crimson Procession text and title are unchanged and now open when Charles examines `chapel-gate` (the iron gate toward the abbey in the Town Square), next to "Iron Between Square and Faith". A new entry, **`townsman-first` · "The Man in the Fog"**, opens on `see_enemy: red-procession` (the Townsman's first appearance, on the Slipway or in the square): *"A man came out of the fog, his eyes bloodshot, his lips moving through a passage of scripture. He looked straight at me and kept walking, as if I were weather. I have seen drunks, and fevered men, and men who had lost their reason. This was none of those. Something has been done to the people here. Jamerson wrote that he felt watched. I find I am asking whether he is still alive to be found."* It never names the inn or the room.
+- **Validation:** scenario validation now checks the journal: ids unique, text present, trigger one of `start enter read talk examine recall learn see_enemy defeat`, and the trigger's location / item / npc / feature / fact exists (error); an enemy no encounter holds warns; `expands` must name an entry.
+- **Editor:** the browser design editor's Journal card now lists every engine trigger (it offered `take` and `arrive`, which the engine never runs, and lacked `enter`, `recall`, `see_enemy`, `defeat`) and picks location, item, fact, feature, npc and enemy from menus built from the open document instead of free text. The native Studio has no journal editor yet.
+- **Homepage:** the demo's journal tracks `townsman-first` instead of `red-procession` (`minster_run.TRACKED`, `build_minster.JOURNAL_ORDER`, `minster.js` `ORDER`); the text comes from the scenario.
+- **Links:** D-036; `prototype/tests/test_townsman_journal.py`.
+- **Not done:** the Abbey Gate moment is the gate examine in the square; there is no separate "view of the abbey from its gate" location, and the passage still says "the Red Procession" in its second sentence.
+
 ---
 
 ## Open / unresolved (tracked in `open-questions.md`)

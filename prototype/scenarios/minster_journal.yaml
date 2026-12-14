@@ -179,13 +179,20 @@ journal:
   unlock:
     location: the-back-alley
     'on': enter
+- id: townsman-first
+  text: |
+    A man came out of the fog, his eyes bloodshot, his lips moving through a passage of scripture. He looked straight at me and kept walking, as if I were weather. I have seen drunks, and fevered men, and men who had lost their reason. This was none of those. Something has been done to the people here. Jamerson wrote that he felt watched. I find I am asking whether he is still alive to be found.
+  title: The Man in the Fog
+  unlock:
+    enemy: red-procession
+    'on': see_enemy
 - id: red-procession
   text: |
     They came from the fog with the patience of parishioners late to service—townsfolk in outline only, skin gone wrong, eyes bright with a light that is not life. The Red Procession does not march so much as seep. I have written about riots and funerals. This is neither. This is the plague learning to walk in formation.
   title: The Crimson Procession
   unlock:
-    enemy: red-procession
-    'on': see_enemy
+    feature: chapel-gate
+    'on': examine
 - id: garden
   text: |
     Overgrown beds behind the inn, a green door set in the far wall like a promise or a joke. The forest beyond is ordinary mist—or pretends to be. The town must already be coming apart before that door will open. I note it. I do not trust it yet.
