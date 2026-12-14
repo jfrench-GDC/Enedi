@@ -24,6 +24,7 @@ from .dice import (
     dice_shape, allowed_attributes, canonical_attribute,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
+from . import attacks as attacks_mod
 from . import clocks as clocklib
 from . import environment
 from . import kernels
@@ -497,6 +498,48 @@ class Engine:
             if isinstance(row, dict) and self._band_holds(row.get("band"), total):
                 return dict(row)
         return None
+
+    def _choose_enemy_attack(self, foe: Entity) -> "tuple[dict, dict | None] | None":
+        """Pick which authored attack a foe uses for the blow it is staging.
+
+        Enemies with ``attacks`` + ``attack_choice`` roll the choice die through
+        the engine roller (seeded, in the roll log) and play the row whose range
+        holds the face. One authored attack with no rule is simply used. Foes
+        with no ``attacks`` return None and keep their single ``damage`` line.
+        Returns ``(attack, info)``; ``info`` is the logged selection (die, face,
+        row, attack id/name/damage) or None when nothing was rolled.
+        """
+        attacks = foe.data.get("attacks")
+        if not isinstance(attacks, list) or not attacks:
+            return None
+        rule = foe.data.get("attack_choice")
+        sides = attacks_mod.choice_sides(foe.data) if isinstance(rule, dict) else None
+        if sides is None:
+            first = next((a for a in attacks if isinstance(a, dict)), None)
+            return (first, None) if len(attacks) == 1 and first else None
+        rec = self.roll(f"1d{sides}", actor=foe.id,
+                        purpose=f"{foe.name} chooses an attack")
+        face = int(rec.dice[0]) if rec.dice else int(rec.total)
+        picked = attacks_mod.pick(foe.data, face)
+        if picked is None:
+            rec.outcome = "no attack"
+            return None
+        attack, row_index = picked
+        rec.outcome = str(attack.get("name") or attack.get("id") or "")
+        row = rule["table"][row_index]
+        span = attacks_mod.parse_range(row.get("range")) or (face, face)
+        return attack, {
+            "die": attacks_mod.die_label(sides),
+            "sides": sides,
+            "face": face,
+            "dice": [face],
+            "row": row_index,
+            "range": [span[0], span[1]],
+            "attack_id": str(attack.get("id") or ""),
+            "attack_name": str(attack.get("name") or attack.get("id") or ""),
+            "damage": attack.get("damage"),
+            "roll_id": rec.id,
+        }
 
     def _body_shot_glances(self, foe: Entity) -> bool:
         """True when unmarked hits against this foe are authored to glance."""
@@ -1398,6 +1441,19 @@ class Engine:
                 attack_line = str(row.get("line") or "").strip()
                 if row.get("sanity") is not None:
                     attack_extra["sanity"] = int(row.get("sanity") or 0)
+        attack_id = None
+        attack_pick: dict | None = None
+        chosen = self._choose_enemy_attack(foe)
+        if chosen is not None:
+            attack, attack_pick = chosen
+            attack_id = str(attack.get("id") or "") or None
+            if attack.get("damage"):
+                damage = attack.get("damage")
+            attack_name = str(attack.get("name") or attack_id or "").strip()
+            attack_line = str(attack.get("line") or "").strip()
+            attack_extra = {}
+            if attack.get("sanity") is not None:
+                attack_extra["sanity"] = int(attack.get("sanity") or 0)
         pending = {
             "id": new_id("atk"),
             "attacker": foe.id,
@@ -1417,9 +1473,11 @@ class Engine:
             "would_hit": attack_hits(natural, to_hit, ac),
             "used": [],
             "damage": damage,
+            "attack_id": attack_id,
             "attack_name": attack_name or None,
             "attack_line": attack_line or None,
             "attack_extra": attack_extra or None,
+            "attack_choice": attack_pick,
             "reactions": [dict(r) for r in (actor_ent.data.get("reactions") or [])],
         }
         # Being attacked is the fight, even if threat was not raised yet.

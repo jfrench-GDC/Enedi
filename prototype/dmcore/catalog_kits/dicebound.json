@@ -7,6 +7,37 @@
       "ac": 8,
       "to_hit": 0,
       "damage": "1d4",
+      "attacks": [
+        {
+          "id": "strike",
+          "name": "Strike",
+          "damage": "1d4"
+        },
+        {
+          "id": "heavy-blow",
+          "name": "Heavy Blow",
+          "damage": "1d6+1"
+        }
+      ],
+      "attack_choice": {
+        "die": "d6",
+        "table": [
+          {
+            "range": [
+              1,
+              5
+            ],
+            "attack": "strike"
+          },
+          {
+            "range": [
+              6,
+              6
+            ],
+            "attack": "heavy-blow"
+          }
+        ]
+      },
       "resist": {
         "cut": 1
       },

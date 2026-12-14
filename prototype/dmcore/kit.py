@@ -10,6 +10,8 @@ import copy
 import re
 from typing import Any
 
+from . import attacks as attacks_mod
+
 # Scenario-linked built-ins (stamp / resolve). Rulesets may declare more.
 BUILTIN_KINDS = ("items", "npcs", "enemies", "puzzles", "tokens")
 KINDS = BUILTIN_KINDS  # backward-compatible alias
@@ -38,7 +40,8 @@ _NPC_KEYS = (
 )
 _ENEMY_KEYS = (
     "hp", "max_hp", "ac", "to_hit", "damage", "resist", "vuln", "notes", "attack",
-    "attack_table", "weak_points", "body_shot", "tier", "journal", "art",
+    "attack_table", "attacks", "attack_choice", "weak_points", "body_shot", "tier",
+    "journal", "art",
 )
 _PUZZLE_KEYS = (
     "opens_with", "opens_with_feature", "requires_fact", "hint", "force",
@@ -507,6 +510,10 @@ def _coerce(kind: str, field: str, value: Any) -> Any:
         return _normalize_tag_map(value)
     if field == "attack_table":
         return _normalize_attack_table(value)
+    if field == "attacks":
+        return attacks_mod.normalize_attacks(value)
+    if field == "attack_choice":
+        return attacks_mod.normalize_choice(value)
     if field == "weak_points":
         return _normalize_weak_points(value)
     if field == "body_shot":

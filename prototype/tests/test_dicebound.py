@@ -685,8 +685,8 @@ class TestCombatLoop(BaseTest):
         _, eng, _ = dock()
         self._wake_fight(eng)
         eng._resolve("pc").data["pool"] = {"Brawn": 1}
-        # d20 15 hits AC 10; the Red Townsman's 1d4 then rolls a 3.
-        eng.roller = FakeRoller(faces=[15, 3])
+        # d20 15 hits AC 10; the attack die (2 -> Strike), then the Townsman's 1d4 rolls a 3.
+        eng.roller = FakeRoller(faces=[15, 2, 3])
         eng.begin_pending_attack(eng._resolve("pc"), "red townsman")
         before = eng._resolve("pc").hp
         res = eng.resolve_pending("pc")

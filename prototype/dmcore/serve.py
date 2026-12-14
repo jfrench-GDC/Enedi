@@ -271,6 +271,9 @@ def describe_result(r: dict) -> str:
         who = r.get("attacker_name") or "An enemy"
         named = str(r.get("attack_name") or "").strip()
         verb = f"{who} · {named}" if named else f"{who} strikes"
+        pick = r.get("attack_choice") if isinstance(r.get("attack_choice"), dict) else None
+        if pick and named:
+            verb = f"{verb} ({pick.get('die')} {pick.get('face')})"
         faces = r.get("dice") or [r.get("d20")]
         shown = " · ".join(str(d) for d in faces if d is not None)
         line = str(r.get("attack_line") or "").strip()
@@ -1143,6 +1146,13 @@ class App:
                         {"band": a.get("band"), "name": a.get("name"), "damage": a.get("damage")}
                         for a in table if isinstance(a, dict)
                     ]
+                if isinstance(e.data.get("attacks"), list) and e.data["attacks"]:
+                    row["attacks"] = [
+                        {"id": a.get("id"), "name": a.get("name"), "damage": a.get("damage")}
+                        for a in e.data["attacks"] if isinstance(a, dict)
+                    ]
+                    if isinstance(e.data.get("attack_choice"), dict):
+                        row["attack_choice"] = e.data["attack_choice"]
                 authored = e.data.get("weak_points") or []
                 seen = {
                     str(x) for x in (known_marks.get(e.id) or [])

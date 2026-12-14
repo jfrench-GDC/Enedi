@@ -1737,6 +1737,24 @@ encounters:
         stat: hp
         value: 1
         who: self
+    attack_choice:
+      die: d6
+      table:
+      - attack: strike
+        range:
+        - 1
+        - 5
+      - attack: heavy-blow
+        range:
+        - 6
+        - 6
+    attacks:
+    - damage: 1d4
+      id: strike
+      name: Strike
+    - damage: 1d6+1
+      id: heavy-blow
+      name: Heavy Blow
     damage: 1d4
     hp: 3
     journal: Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock

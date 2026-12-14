@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
+from . import attacks as attacks_mod
 from .verbs import CLOCK_VERBS as PUBLISHED_CLOCK_VERBS
 
 if TYPE_CHECKING:
@@ -611,7 +612,11 @@ class Scenario:
             for req in ("name", "hp", "ac"):
                 if req not in e:
                     issues.append(f"enemy in {enc.name!r} ({e.get('name', '?')}) missing {req!r}")
-            if e.get("damage") is None and "damage" not in e:
+            multi = bool(e.get("attacks")) or bool(e.get("attack_choice"))
+            if multi:
+                for problem in attacks_mod.validate(e):
+                    issues.append(f"enemy {e.get('name', '?')} in {enc.name!r}: {problem}")
+            elif e.get("damage") is None and "damage" not in e:
                 # an enemy without a damage line just can't deal damage — warn, don't block
                 issues.append(f"enemy {e.get('name', '?')} in {enc.name!r} has no damage formula")
         return issues
@@ -842,6 +847,17 @@ class Scenario:
                 table = enemy.get("attack_table")
                 if isinstance(table, list) and table:
                     data["attack_table"] = [dict(row) for row in table if isinstance(row, dict)]
+                if isinstance(enemy.get("attacks"), list) and enemy["attacks"]:
+                    # Authored multi-attack enemy: the engine rolls attack_choice.die
+                    # each time a blow is staged and plays the matching attack.
+                    data["attacks"] = [dict(row) for row in enemy["attacks"] if isinstance(row, dict)]
+                    pick_rule = enemy.get("attack_choice")
+                    if isinstance(pick_rule, dict):
+                        data["attack_choice"] = {
+                            "die": str(pick_rule.get("die") or ""),
+                            "table": [dict(row) for row in pick_rule.get("table") or []
+                                      if isinstance(row, dict)],
+                        }
                 points = enemy.get("weak_points")
                 if isinstance(points, list) and points:
                     # Dicebound marks: Look/Examine unlocks; aim applies ac_mod /

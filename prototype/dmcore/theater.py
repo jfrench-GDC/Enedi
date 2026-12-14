@@ -358,15 +358,25 @@ def from_incoming(pending: dict, *, family: str | None = None, pool: dict | None
         "effective_dc": ac,
         "bands": bands,
         "note": f"d20 {note_faces}" + (f" {to_hit:+d}" if to_hit else "")
-                + f" vs AC {ac}{table_bit}",
+                + f" vs AC {ac}{table_bit}{_choice_bit(pending)}",
         "incoming": True,
         "enemy": True,
         "tier": tier or None,
         "die": die,
         "die_label": pending.get("die_label") or ("Boss Die" if boss else "Enemy Die"),
+        "attack_id": pending.get("attack_id") or None,
         "attack_name": attack_name or None,
         "attack_line": pending.get("attack_line") or None,
+        "attack_choice": pending.get("attack_choice") or None,
     }
+
+
+def _choice_bit(blow: dict) -> str:
+    """`` · d6 6 → Heavy Blow`` when the foe's attack was picked by its selection die."""
+    pick = blow.get("attack_choice")
+    if not isinstance(pick, dict) or pick.get("face") is None:
+        return ""
+    return f" · {pick.get('die')} {pick.get('face')} → {pick.get('attack_name') or pick.get('attack_id')}"
 
 
 def from_enemy_attack(result: dict, *, family: str | None = None) -> dict | None:
@@ -416,8 +426,10 @@ def from_enemy_attack(result: dict, *, family: str | None = None) -> dict | None
         "tier": tier or None,
         "die": "boss" if boss else "enemy",
         "die_label": result.get("die_label") or ("Boss Die" if boss else "Enemy Die"),
+        "attack_id": result.get("attack_id") or None,
         "attack_name": attack_name or None,
         "attack_line": attack_line or None,
+        "attack_choice": result.get("attack_choice") or None,
         # The attack die was rolled when the blow was staged. Resolving it
         # shows that face; it does not tumble a second enemy d20.
         "tumble": False,

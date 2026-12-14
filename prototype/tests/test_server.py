@@ -520,7 +520,8 @@ class TestServer(unittest.TestCase):
     def test_resolving_a_dodged_blow_deals_no_damage_and_clears_the_window(self) -> None:
         self._login()
         self._armed_fight([1, 1, 1, 1])
-        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10])
+        # Four pool faces, the Townsman's d20 (10), then his attack die (1 -> Strike).
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10, 1])
         self._post("/api/round", {})
         self._post("/api/react", {"reaction": "block"})     # AC 10 -> 12, now dodged
         code, state = self._post("/api/resolve", {})
@@ -536,7 +537,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual(resolve_theater.get("outcome"), "fail")
         self.assertIs(resolve_theater.get("tumble"), False)
         told = next(t["text"] for t in reversed(state["transcript"]) if t["role"] == "system")
-        self.assertIn("strikes:", told)
+        self.assertIn("Red Townsman · Strike (d6 1): d20 10", told)
         self.assertNotIn("{", told)
 
     def test_cannot_slash_a_foe_in_another_place(self) -> None:

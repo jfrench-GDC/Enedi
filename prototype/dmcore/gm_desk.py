@@ -451,6 +451,10 @@ def world(app) -> dict:
             "clocks": _clock_rows(e),
             "generated": bool(e.data.get("gm_made")),
         })
+        if e.data.get("attacks"):
+            enemies[-1]["attacks"] = [dict(r) for r in e.data["attacks"] if isinstance(r, dict)]
+            if isinstance(e.data.get("attack_choice"), dict):
+                enemies[-1]["attack_choice"] = deepcopy(e.data["attack_choice"])
 
     encounters = []
     for enc in scenario.encounters.values():
@@ -840,7 +844,7 @@ def _spawn_from(eng, template: dict, location: str, *, name: str = "", template_
         "resist": resist, "location": location, "gm_made": True,
         "tier": str(template.get("tier") or ""),
     }
-    for key in ("journal", "art", "attack_table", "weak_points", "body_shot"):
+    for key in ("journal", "art", "attack_table", "attacks", "attack_choice", "weak_points", "body_shot"):
         if template.get(key):
             data[key] = deepcopy(template[key])
     if template_id:
