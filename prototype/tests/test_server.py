@@ -568,6 +568,61 @@ class TestServer(unittest.TestCase):
         self.assertIn("strike", phase["allowed"])
         self.assertEqual(phase["reason"], "Not while the Red Townsman is on you.")
 
+    def test_a_failed_counter_lands_the_blow_over_http(self) -> None:
+        """D-038: a failed counter lands the hit in the same call; there is nothing to take."""
+        self._login()
+        self._armed_fight([1, 1, 1, 1])
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 4, 1])
+        _code, state = self._post("/api/round", {})
+        reaction = state["pc"]["phase"]["reaction"]
+        self.assertTrue(reaction["allowed"])
+        self.assertEqual((reaction["used"], reaction["limit"]), (0, 1))
+        self.assertEqual([o["id"] for o in reaction["options"]], ["block", "dodge", "cover"])
+        hp = state["pc"]["hp"]
+        for r in self.app.engine._resolve("pc").data["pending_attack"]["reactions"]:
+            r["check"] = {"ability": "Brawn", "dc": 18}   # a counter the die cannot meet
+        self.app.engine.roller = FakeRoller([1, 3])       # the player's die, then the damage
+        code, state = self._post("/api/react", {"reaction": "block"})
+        self.assertEqual(code, 200)
+        self.assertIsNone(state["pc"]["pending_attack"])
+        self.assertTrue(state["last_attack"]["hit"])      # even a 4 against AC 10 lands now
+        self.assertGreater(state["last_attack"]["damage"], 0)
+        self.assertEqual(state["pc"]["hp"], hp - state["last_attack"]["damage"])
+        self.assertIsNone(state.get("last_incoming"))
+        theater = state.get("last_theater") or {}
+        self.assertEqual(theater.get("kind"), "react")    # the counter's die stays the theater
+        self.assertEqual(theater["bands"]["fail"], "You failed to block — the blow lands.")
+        lines = [t["text"] for t in state["transcript"] if t["role"] == "system"]
+        self.assertIn("You failed to block — the blow lands.", lines[-2])
+        self.assertNotIn("stands", lines[-2])
+        self.assertIn("Red Townsman", lines[-1])
+        self.assertIn("damage", lines[-1])
+        reaction = state["pc"]["phase"]["reaction"]
+        self.assertFalse(reaction["allowed"])
+        self.assertEqual(reaction["used"], 1)
+        # No blow is left to counter or to take.
+        held = signature(self.app.engine.campaign)
+        for path, body in (("/api/react", {"reaction": "dodge"}), ("/api/resolve", {})):
+            code, err = self._post(path, body)
+            self.assertEqual(code, 400)
+            self.assertIn("incoming attack", err["error"])
+        self.assertEqual(signature(self.app.engine.campaign), held)
+
+    def test_a_held_counter_spends_the_round_over_http(self) -> None:
+        self._login()
+        self._armed_fight([1, 1, 1, 1])
+        self.app.engine.roller = FakeRoller([1, 1, 1, 1, 10])
+        self._post("/api/round", {})
+        self._post("/api/react", {"reaction": "block"})
+        state = self._get_json("/api/state")
+        reaction = state["pc"]["phase"]["reaction"]
+        self.assertFalse(reaction["allowed"])
+        self.assertEqual(reaction["code"], "spent")
+        self.assertEqual(reaction["reason"], "You have already reacted this round.")
+        code, body = self._post("/api/react", {"reaction": "dodge"})
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error"], "You have already reacted this round.")
+
     def test_react_without_a_pending_attack_is_rejected(self) -> None:
         self._login()
         before = signature(self.app.engine.campaign)

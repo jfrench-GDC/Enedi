@@ -3806,6 +3806,12 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
     let face = int_of(&pending, "d20");
     let to_hit = int_of(&pending, "to_hit");
     let ac = int_of(&pending, "effective_ac");
+    // D-038: the engine says whether a counter may still be tried this round. A spent
+    // round, or a failed counter (the hit lands), offers no reaction buttons at all.
+    let counter = pc.pointer("/phase/reaction").cloned().unwrap_or(Value::Null);
+    let counter_open = counter.get("allowed").and_then(Value::as_bool).unwrap_or(true);
+    let counter_reason = string(&counter, "reason");
+    let lands = truth(&pending, "hit_lands");
     if pending.is_object() {
         let who = string(&pending, "attacker_name");
         column = column.child(
@@ -3826,11 +3832,22 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
                     let faces = theater_d20_faces(&pending, face);
                     d20_plates(k, &faces, chrome, &die_kinds_wire(Some(state)), None)
                 })
-                .child(shell::prose(k, if hit {
-                    if defence > 0 { "Still hits — spend more or take it" } else { "Would hit" }
-                } else if defence > 0 { "You slip it" } else { "Would miss" }))
+                .child(shell::prose(k, &if lands {
+                    // The engine's own line: "You failed to dodge — the blow lands."
+                    let told = string(&pending, "hit_text");
+                    if told.is_empty() { counter_reason.clone() } else { told }
+                } else if hit {
+                    match (defence > 0, counter_open) {
+                        (true, true) => "Still hits — spend more or take it".to_string(),
+                        (true, false) => "Still hits — take the blow".to_string(),
+                        (false, _) => "Would hit".to_string(),
+                    }
+                } else if defence > 0 { "You slip it".to_string() } else { "Would miss".to_string() }))
                 .child(shell::prose(k, &format!("d20 {face} {} vs AC {ac}", signed_num(to_hit)))),
         );
+        if !counter_open && !lands && !counter_reason.is_empty() {
+            column = column.child(shell::prose(k, &counter_reason).key("reaction-spent"));
+        }
         column = column.child(
             Button::new(if hit { "Take the blow" } else { "Let it miss" })
                 .variant(ButtonVariant::Outline)
@@ -3843,7 +3860,9 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
                 .key("resolve-blow"),
         );
     }
-    let reactions = if pending.get("reactions").is_some_and(Value::is_array) {
+    let reactions = if !counter_open {
+        Vec::new()
+    } else if pending.get("reactions").is_some_and(Value::is_array) {
         array(&pending, "reactions")
     } else { array(&pc, "reactions") };
     if pending.is_null() {

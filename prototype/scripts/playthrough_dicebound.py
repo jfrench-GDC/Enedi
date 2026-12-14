@@ -88,6 +88,20 @@ class Play:
             raise AssertionError("failed counter still applied defence")
         if "Finesse" in (pc.data.get("pool") or {}):
             raise AssertionError("failed dodge did not spend its cost")
+        # D-038: the failed counter is final and lands its blow in the same call.
+        if not (missed.get("hit_lands") and missed.get("resolved") and missed.get("hit")):
+            raise AssertionError("failed counter did not land the blow")
+        try:
+            eng.react("pc", "block")
+        except EngineError:
+            pass
+        else:
+            raise AssertionError("a second counter was allowed in one round")
+        # Next round: the allowance is back, and a fresh blow opens.
+        eng._reset_reactions(pc)
+        pc.data["pool"] = {"Brawn": 1}
+        eng.roller = FakeRoller(faces=[10])
+        pending = eng.begin_pending_attack(pc, foe.id)
         eng.roller = FakeRoller(faces=[16])
         held = eng.react("pc", "block")
         if held["d20"] != 10 or held["dice"] != [10]:

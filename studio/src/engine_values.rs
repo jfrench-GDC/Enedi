@@ -26,6 +26,12 @@ const LABEL_NAMES: &[(&str, &str)] = &[
 const DIE_SIDES: &[i64] = &[4, 6, 8, 10, 12, 20, 100];
 
 fn label_name(key: &str) -> String {
+    // Lines the table says, not words it renames (D-038).
+    match key {
+        "reaction_failed" => return "When a counter fails ({action} is its name)".into(),
+        "reaction_spent" => return "When no counter is left this round".into(),
+        _ => {}
+    }
     LABEL_NAMES
         .iter()
         .find(|(id, _)| *id == key)
@@ -47,6 +53,7 @@ fn int_range(key: &str) -> std::ops::RangeInclusive<i64> {
         "difficulty" => 2..=10,
         "again" => 0..=10,
         "marginal_at" | "complete_at" | "exceptional_at" | "willpower_gain" => 0..=10,
+        "reactions_per_round" => 1..=9,
         "die_count" | "die_sides" | "face_cap" | "point_budget" | "prof_divisor"
         | "hard_divisor" | "extreme_divisor" | "crit_multiplier" | "dice" => 1..=1000,
         _ => 0..=1000,

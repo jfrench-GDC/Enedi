@@ -234,6 +234,24 @@ class TestStudioRules(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Only built-in"):
                 reset_studio_book(result, {})
 
+    def test_the_reaction_limit_is_a_typed_engine_value_that_round_trips(self):
+        """D-038: Studio's Engine number box saves `reactions_per_round` like any other."""
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            saved_copy()
+            draft = project(systems.profile_for("bell-copy", book=True), {})
+            self.assertEqual(draft["mechanics"]["reactions_per_round"], 1)
+            self.assertIs(draft["mechanics"]["failed_counter_resolves"], True)
+            self.assertIn("reaction_failed", draft["mechanics"]["labels"])
+            draft["mechanics"] = {**draft["mechanics"], "reactions_per_round": "2"}
+            with self.assertRaisesRegex(ValueError, "incorrectly typed"):
+                save_studio_book(draft, {})
+            draft["mechanics"]["reactions_per_round"] = 2
+            draft["mechanics"]["failed_counter_resolves"] = False
+            result = save_studio_book(draft, {})
+            self.assertIs(systems.profile_for("bell-copy")["rules"]["failed_counter_resolves"], False)
+            self.assertEqual(systems.profile_for("bell-copy")["rules"]["reactions_per_round"], 2)
+            self.assertEqual(result["mechanics"]["reactions_per_round"], 2)
+
     def test_catalog_rulesets_are_read_only_and_every_copy_saves(self):
         from dmcore import creation
 

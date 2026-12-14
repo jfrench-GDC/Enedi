@@ -18,7 +18,7 @@ from dmcore.dice import (Die, face_points, normalise_face, FACE_CAP,
 from dmcore.gate import Gate, modifier_for
 from dmcore.engine import (Engine, EngineError, ActorDownError, ItemNotFoundError,
                           AbilityNotFoundError, UnaffordableError, PendingAttackError,
-                          NoPendingAttackError, ReactionError, NotHereError, NotInHandError,
+                          NoPendingAttackError, ReactionError, ReactionSpentError, NotHereError, NotInHandError,
                           HandNotReadyError)
 from dmcore.scenario import load_scenario, member_dice, dice_attributes
 from ._util import make_campaign, FakeRoller, signature, BaseTest
@@ -595,16 +595,19 @@ class TestCombatLoop(BaseTest):
         self.assertEqual(p["last_counter"]["d20"], 4)
         self.assertNotIn("Brawn", eng._resolve("pc").data["pool"])
         fresh = eng.campaign.roll_log[before:]
-        self.assertEqual(len(fresh), 1)
+        # The player's die, then the damage die (and any omen it draws): the failed counter
+        # lands the blow (D-038).
+        self.assertGreaterEqual(len(fresh), 2)
         self.assertEqual(fresh[0].actor, "pc")
         self.assertEqual(p["last_counter"]["ability"], "Brawn")
         self.assertEqual(p["last_counter"]["proficiency"], 4)
-        # A second reaction can still be tried; the miss did not reroll the foe.
+        self.assertTrue(p["resolved"])
+        self.assertTrue(p["hit"])
+        self.assertIsNone(eng._resolve("pc").data.get("pending_attack"))
+        # No second try: there is no blow left to counter.
         eng.roller = FakeRoller(faces=[19])
-        p2 = eng.react("pc", "dodge")
-        self.assertEqual(p2["d20"], 14)
-        self.assertTrue(p2["last_counter"]["success"])
-        self.assertEqual(p2["defence"], 2)
+        with self.assertRaises(NoPendingAttackError):
+            eng.react("pc", "dodge")
 
     def test_attribute_bonus_is_proficiency_not_defence(self):
         _, eng, _ = dock()

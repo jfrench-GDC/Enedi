@@ -1230,6 +1230,52 @@ mod tests {
     }
 
     #[test]
+    fn the_reaction_limit_is_a_bound_number_not_text() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-engine");
+        settle(&mut rt);
+        // One counter action a round is a number box, never a JSON box.
+        assert!(rt.find("ev:reactions_per_round").is_some(), "missing the counter-action number");
+        assert!(rt.find("profile-false-reactions_per_round").is_none(), "it is a JSON box");
+        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(1)));
+        // A failed counter landing its blow at once is a bound switch, on by default.
+        assert!(rt.find("ev-switch-failed_counter_resolves").is_some(), "missing the auto-resolve switch");
+        assert!(rt.find("profile-false-failed_counter_resolves").is_none());
+        assert_eq!(rt.state.mechanic("failed_counter_resolves"), Some(serde_json::json!(true)));
+        click(&mut rt, "ev-switch-failed_counter_resolves");
+        assert_eq!(rt.state.mechanic("failed_counter_resolves"), Some(serde_json::json!(false)));
+        click(&mut rt, "ev-switch-failed_counter_resolves");
+        assert_eq!(rt.state.mechanic("failed_counter_resolves"), Some(serde_json::json!(true)));
+        // The two lines the table says are word boxes, in the labels table.
+        assert!(rt.find("ev-word-reaction_failed").is_some());
+        assert!(rt.find("ev-word-reaction_spent").is_some());
+        // Typed edit: it stays a number, and the book the engine reads follows.
+        rt.state.set_mechanic("reactions_per_round", serde_json::json!(2));
+        rt.state.set_mechanic("reactions_per_round", serde_json::json!("two"));
+        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(2)));
+        let book = rt.state.open_book_doc().unwrap();
+        assert_eq!(book.mechanics["reactions_per_round"], serde_json::json!(2));
+        assert!(rt.state.dirty, "the edit is a draft to save");
+        // Wording edits round-trip through the labels table.
+        rt.state.set_mechanic_entry(
+            "labels", "reaction_failed", Some(serde_json::json!("Too slow to {action}.")));
+        assert_eq!(
+            rt.state.mechanic("labels").unwrap()["reaction_failed"],
+            serde_json::json!("Too slow to {action}."));
+        // The ruleset's own guide lists it as a number and states the failure rule.
+        let section = rt.state.open_book_doc().unwrap().ruling_sections.iter()
+            .find(|section| section.id == "reaction_limit")
+            .expect("the Engine guide has a counter-actions section")
+            .clone();
+        assert!(section.sentence.contains("the hit lands"), "{}", section.sentence);
+        assert_eq!(section.fields[0].key, "reactions_per_round");
+        assert_eq!(section.fields[0].kind, "int");
+        assert_eq!((section.fields[1].key.as_str(), section.fields[1].kind.as_str()),
+                   ("failed_counter_resolves", "bool"));
+    }
+
+    #[test]
     fn a_catalog_ruleset_refuses_engine_edits() {
         let mut rt = studio();
         click(&mut rt, "nav-design-engine");
@@ -2285,6 +2331,82 @@ mod tests {
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("theater-continue").is_some());
+    }
+
+    #[test]
+    fn a_spent_or_failed_counter_offers_no_second_try() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        let blow = |extra: serde_json::Value| {
+            let mut pending = serde_json::json!({
+                "attacker_name": "Foe", "d20": 14, "to_hit": 0, "ac": 10, "effective_ac": 10,
+                "would_hit": true, "defence": 0, "used": [],
+                "reactions": [
+                    {"id": "dodge", "name": "Dodge", "defence": 2, "cost": {"Finesse": 1}},
+                    {"id": "block", "name": "Block", "defence": 2, "cost": {"Brawn": 1}}
+                ]
+            });
+            if let (Some(base), Some(more)) = (pending.as_object_mut(), extra.as_object()) {
+                base.extend(more.clone());
+            }
+            pending
+        };
+        let state = |pending: serde_json::Value, reaction: serde_json::Value| serde_json::json!({
+            "system": {"id": "dicebound-test", "sheet": "dice", "pool": true, "hands": true,
+                "improvised": true, "layout": {"player": {
+                    "play": ["actions", "improvised", "reactions"], "hands": ["hands"], "hero": ["sheet"]}},
+                "rail": {"play": "Play", "hands": "Hands", "you": "You"}},
+            "pc": {"in_combat": true, "pool": {"Finesse": 1, "Brawn": 1}, "hp": 10, "max_hp": 10,
+                "pending_attack": pending, "phase": {"reaction": reaction}},
+            "hand": [], "enemies": [{"id": "foe", "name": "Foe", "hp": 2}],
+            "scene": {"needs_glance": false}
+        });
+        // Open round: every affordable counter is offered, and the blow can be taken.
+        rt.state.table_state = Some(state(blow(serde_json::json!({})), serde_json::json!({
+            "allowed": true, "reason": null, "code": null, "used": 0, "limit": 1, "remaining": 1})));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("react-dodge").is_some() && rt.find("react-block").is_some());
+        assert!(rt.find("reaction-spent").is_none());
+        // Held once: the round is spent. No counter buttons, the reason is said, the blow can be taken.
+        rt.state.table_state = Some(state(
+            blow(serde_json::json!({"defence": 2, "effective_ac": 12, "used": ["block"]})),
+            serde_json::json!({"allowed": false, "reason": "You have already reacted this round.",
+                "code": "spent", "used": 1, "limit": 1, "remaining": 0, "spent": true})));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("react-dodge").is_none() && rt.find("react-block").is_none());
+        assert!(rt.find("reaction-spent").is_some());
+        assert!(rt.find("resolve-blow").is_some());
+        // Failed: the engine's line, no counter buttons, and nothing that hints at another try.
+        rt.state.table_state = Some(state(
+            blow(serde_json::json!({"hit_lands": true, "hit_text": "You failed to dodge — the blow lands.",
+                "used": ["dodge"]})),
+            serde_json::json!({"allowed": false, "reason": "You failed to dodge — the blow lands.",
+                "code": "failed", "used": 1, "limit": 1, "remaining": 0, "spent": true})));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("react-dodge").is_none() && rt.find("react-block").is_none());
+        assert!(rt.find("reaction-spent").is_none(), "the failed line is the verdict, not a second note");
+        assert!(rt.find("resolve-blow").is_some());
+        assert!(rt.state.desk_reaction.is_none());
+        // Switched on (the default) a failed counter lands its blow in the same call, so the
+        // table comes back with no pending blow: no counter buttons and no "Take the blow".
+        let landed = {
+            let mut table = state(serde_json::Value::Null, serde_json::json!({
+                "allowed": false, "reason": "You have no incoming attack.", "code": "none_incoming",
+                "used": 1, "limit": 1, "remaining": 0, "spent": true,
+                "last": {"reaction": "dodge", "success": false,
+                         "text": "You failed to dodge — the blow lands."}}));
+            table["last_attack"] = serde_json::json!({"hit": true, "damage": 3, "attacker_name": "Foe"});
+            table
+        };
+        rt.state.table_state = Some(landed);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("resolve-blow").is_none(), "nothing is left to take after a failed counter");
+        assert!(rt.find("react-dodge").is_none() && rt.find("react-block").is_none());
     }
 
     #[test]

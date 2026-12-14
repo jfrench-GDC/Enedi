@@ -62,10 +62,14 @@ def heuristic_choose(
     # Defence reaction while a blow is pending.
     pending = pc.data.get("pending_attack")
     if pending and ("reactions" in panels or engine.campaign.ruleset == "dicebound"):
+        # D-038: once the round's counter is spent (or failed) only taking the blow is left.
+        reaction_open = True
+        if hasattr(engine, "reaction_state") and engine.reaction_limit() is not None:
+            reaction_open = bool(engine.reaction_state(pc.id).get("allowed"))
         reactions = list(pc.data.get("reactions") or [])
         if not reactions:
             reactions = ["block", "dodge", "cover"]
-        for rid in reactions:
+        for rid in (reactions if reaction_open else []):
             name = rid if isinstance(rid, str) else str((rid or {}).get("id") or "")
             if name:
                 picked = _emit({"type": "react", "actor": pc.id, "reaction": name})

@@ -381,6 +381,14 @@ class GM:
                 lines.append("Foes still up: " + "; ".join(foe_bits) + ".")
             if pc.data.get("pending_attack"):
                 lines.append("An enemy blow is pending — resolve or react before a new attack.")
+                try:
+                    counter = self.engine.reaction_state(pc.id)
+                except Exception:
+                    counter = None
+                if counter and counter.get("reason") and counter.get("code") in ("spent", "failed"):
+                    lines.append(
+                        f"No counter action is left: {counter['reason']} "
+                        "The only move is to take the blow.")
         loc = c.current_location
         if loc:
             l = self.scenario.location(loc)

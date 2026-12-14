@@ -4480,7 +4480,11 @@
   function reactionHtml(s, pending) {
     const newAc = pending.effective_ac;
     const hitNow = pending.would_hit;
-    const reactions = (pending.reactions || (s.pc.reactions || [])).filter((r) => {
+    // D-038: the engine says whether a counter may still be tried this round. A spent
+    // round, or a failed counter (the hit lands), offers no reaction buttons at all.
+    const counter = (s.pc.phase && s.pc.phase.reaction) || null;
+    const canReact = !counter || counter.allowed !== false;
+    const reactions = !canReact ? [] : (pending.reactions || (s.pc.reactions || [])).filter((r) => {
       const short = gaps(s.pc.pool, r.cost);
       const used = (pending.used || []).includes(r.id);
       return !short.length && !used;
@@ -4500,13 +4504,18 @@
       const cost = Object.entries(r.cost || {}).map(([k, v]) => `${k} ${v}`).join(", ") || "Free";
       return `${r.name} · ${cost}`;
     });
-    const verdict = hitNow
+    const landing = !!pending.hit_lands;
+    const verdict = landing
+      ? (pending.hit_text || (counter && counter.reason) || "The blow lands")
+      : hitNow
       ? (pending.defence
-        ? "Still hits — spend more or take it"
+        ? (offer.length ? "Still hits — spend more or take it" : "Still hits — take the blow")
         : (offer.length
           ? `Would hit — ${offer.join(", ")}, or take the blow`
           : "Would hit — take the blow"))
       : (pending.defence ? "You slip it" : "Would miss");
+    const spentNote = (!canReact && !landing && counter && counter.reason)
+      ? `<div class="hint reaction-spent">${esc(counter.reason)}</div>` : "";
     const boss = String(pending.die || "") === "boss"
       || String(pending.tier || "").toLowerCase() === "boss";
     const dieClass = boss ? "boss-die" : "enemy-die";
@@ -4530,6 +4539,7 @@
         <div class="hint">d20 ${esc(faceHint)}${pending.to_hit ? ` ${signed(pending.to_hit)}` : ""}
           vs AC ${esc(pending.effective_ac)}${pending.defence ? ` (base ${esc(pending.ac)} +${esc(pending.defence)})` : ""}</div>
       </div>
+      ${spentNote}
       <div class="hand">${btns}
         <button id="take-blow" class="xl" ${fastBusy ? "disabled" : ""}>${hitNow ? "Take the blow" : "Let it miss"}</button>
       </div>`;
@@ -5325,6 +5335,8 @@
 
   function openReactConfirm(reactionId) {
     const pending = state.pc.pending_attack;
+    const counter = state.pc.phase && state.pc.phase.reaction;
+    if (counter && counter.allowed === false) return;   // D-038: spent, or the hit lands
     const r = (pending.reactions || state.pc.reactions || []).find((x) => x.id === reactionId);
     if (!r) return;
     openConfirm(

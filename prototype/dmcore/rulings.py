@@ -89,6 +89,9 @@ _VERB_PHASE = {
 }
 VERB_PHASE_VERBS = frozenset(_VERB_PHASE)
 
+# The most counter actions a round may allow (Studio's number box stops here too).
+REACTIONS_PER_ROUND_MAX = 9
+
 
 def normalize_verb_phase(table) -> dict:
     """Keep only ``verb -> combat|noncombat|either`` rows; aliases fold to method names."""
@@ -119,6 +122,8 @@ _DICE = {
     "improvised": True,
     "improvised_uses": 1,
     "reactions": True,
+    "reactions_per_round": 1,
+    "failed_counter_resolves": True,
     "fist_cost": 1,
     "fist_attributes": ["Brawn", "Finesse"],
     "fist_damage": 1,
@@ -147,6 +152,10 @@ _DICE = {
         "hands": "Hands",
         "improvised": "Within reach",
         "sanity": "Sanity",
+        # D-038: the lines a failed or spent reaction shows. {action} is the
+        # reaction's name in lower case ("block", "dodge", "cover").
+        "reaction_failed": "You failed to {action} — the blow lands.",
+        "reaction_spent": "You have already reacted this round.",
     },
 }
 
@@ -365,6 +374,16 @@ CATALOG = [
         "sentence": "While a foe is on the actor, a verb tagged noncombat is refused. Combat and either verbs stay open. A scenario can retag a verb.",
         "fields": [
             {"key": "verb_phase", "label": "Verb phases", "kind": "verb_phase"},
+        ],
+    },
+    {
+        "id": "reaction_limit",
+        "title": "Counter actions",
+        "sheets": ["dice"],
+        "sentence": "Counter actions the player may try each round, across every blow that round: {reactions_per_round}. A counter that fails does not retry: the hit lands. Once the round's tries are spent, block, dodge and cover are refused until the next round. A failed counter lands its blow automatically: {failed_counter_resolves}.",
+        "fields": [
+            {"key": "reactions_per_round", "label": "Counter actions per round", "kind": "int"},
+            {"key": "failed_counter_resolves", "label": "A failed counter lands the blow at once", "kind": "bool"},
         ],
     },
     {
@@ -764,6 +783,9 @@ def merge_rules(sheet: str, posted) -> dict:
         merged = dict(_VERB_PHASE)
         merged.update(normalize_verb_phase(base["verb_phase"]))
         base["verb_phase"] = merged
+    if "reactions_per_round" in base:
+        base["reactions_per_round"] = max(1, min(REACTIONS_PER_ROUND_MAX,
+                                                 int(base["reactions_per_round"])))
     return base
 
 

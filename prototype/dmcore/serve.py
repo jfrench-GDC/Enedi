@@ -250,8 +250,10 @@ def describe_result(r: dict) -> str:
             landed = "you slip it" if not p.get("would_hit") else "it still hits"
             return (f"You {r.get('reaction')}{rolled}: {landed}. "
                     f"Effective AC {p.get('effective_ac')}.")
-        return (f"You {r.get('reaction')}{rolled}: it fails. "
-                f"The blow stands ({'would hit' if p.get('would_hit') else 'would miss'}).")
+        # D-038: a failed counter is final, and the engine words it ("You failed to
+        # dodge — the blow lands."), so no second try is hinted at.
+        lands = str(c.get("text") or c.get("note") or "").strip() or "The counter fails — the blow lands."
+        return f"{lands} (d20 {face})" if face is not None else lands
     if kind == "omen":
         return r.get("line") or r.get("effect") or "An omen takes hold."
     if kind == "death":
@@ -2916,6 +2918,18 @@ class App:
                 "counter": counter,
             })
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+        resolution = r.get("resolution") if isinstance(r, dict) else None
+        if isinstance(resolution, dict):
+            # D-038: the failed counter has already landed its blow. The counter's own
+            # die stays the theater; the blow's damage is last_attack and the next line.
+            self.last_attack = resolution
+            nxt = resolution.get("next_pending")
+            if not isinstance(nxt, dict):
+                nxt = self._pc().data.get("pending_attack")
+            self._remember_incoming(nxt if isinstance(nxt, dict) else None)
+            self.transcript.append({
+                "role": "system", "text": describe_result(resolution), "meta": resolution})
+            self._append_omens()
         return True, None
 
     def resolve_attack(self) -> tuple[bool, str | None]:

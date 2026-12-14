@@ -883,8 +883,15 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "react":  # dicebound: spend a reaction die against the pending attack
         pending = engine.react(spec.get("actor", "pc"), spec.get("reaction", ""))
         counter = pending.get("last_counter") if isinstance(pending, dict) else None
-        return {"ok": True, "kind": "react", "reaction": spec.get("reaction"),
-                "pending_attack": pending, "counter": counter}
+        out = {"ok": True, "kind": "react", "reaction": spec.get("reaction"),
+               "pending_attack": pending, "counter": counter}
+        if isinstance(pending, dict) and pending.get("resolved"):
+            # D-038: a failed counter lands its blow in the same call. The blow's
+            # resolution (hit, damage, next_pending) rides along as an enemy_attack.
+            out["resolved"] = True
+            out["pending_attack"] = None
+            out["resolution"] = {"kind": "enemy_attack", **pending}
+        return out
     if t == "resolve":  # dicebound: commit the pending enemy attack
         r = engine.resolve_pending(spec.get("actor", "pc"))
         return {"ok": True, "kind": "enemy_attack", **r}

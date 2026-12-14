@@ -332,6 +332,22 @@ class ReactionError(EngineError):
     """An unknown, already-used, or malformed defence reaction."""
 
 
+class ReactionSpentError(ReactionError):
+    """No reaction may be tried: the round's allowance is spent, or the last one failed (D-038).
+
+    ``kind`` is ``"spent"`` (the per-round limit is reached) or ``"failed"`` (this
+    blow is already landing because the reaction against it failed). A refusal costs
+    nothing and changes nothing.
+    """
+
+    def __init__(self, actor: str, limit: "int | None", message: str,
+                 kind: str = "spent") -> None:
+        super().__init__(message)
+        self.actor = actor
+        self.limit = limit
+        self.kind = kind
+
+
 class NotInHandError(EngineError):
     """In combat, the card is in the pack — not in a hand the actor can reach."""
 
@@ -1725,18 +1741,120 @@ class Engine:
         gate = self._build_gate(ent, pending.get("attacker"), check, cost, excess=excess)
         return self._resolve_gate(ent, gate, f"{label} against {who}")
 
+    # -- one counter action per round (D-038) -----------------------------------
+    def reaction_limit(self) -> "int | None":
+        """Reactions the player may try each round; ``None`` when the ruleset sets no cap.
+
+        Dicebound authors it as the ``reactions_per_round`` engine value (default 1).
+        Rulesets that do not carry the value keep their old, uncapped behaviour.
+        """
+        raw = self._rules().get("reactions_per_round")
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            return max(1, int(raw))
+        except (TypeError, ValueError):
+            return None
+
+    def _reaction_text(self, key: str, default: str, **fill: str) -> str:
+        """A reaction line from the ruleset's wording (``labels``), with ``{x}`` filled."""
+        labels = self._rules().get("labels")
+        text = ""
+        if isinstance(labels, dict):
+            text = str(labels.get(key) or "").strip()
+        text = text or default
+        for name, value in fill.items():
+            text = text.replace("{" + name + "}", value)
+        return text
+
+    def _reaction_failed_line(self, name: str) -> str:
+        return self._reaction_text(
+            "reaction_failed", "You failed to {action} — the blow lands.",
+            action=str(name or "react").strip().lower())
+
+    def _reaction_spent_line(self) -> str:
+        return self._reaction_text("reaction_spent", "You have already reacted this round.")
+
+    def _reset_reactions(self, ent: Entity) -> None:
+        """A new round (or a finished fight) gives the allowance back."""
+        ent.data["reactions_used"] = 0
+        ent.data.pop("reaction_last", None)
+
+    def reaction_state(self, actor: str = "pc") -> dict:
+        """Whether a reaction may be tried now, and why not (read-only).
+
+        ``allowed`` is true only with a blow staged, the round's allowance not spent
+        and no failed reaction already on this blow. ``used`` counts this round's
+        tries, ``limit`` is the ruleset's cap (``None`` = uncapped), ``remaining`` what
+        is left. ``code`` is ``none_incoming``, ``spent``, ``failed`` or ``None``.
+        ``options`` lists the reactions that could still be tried against this blow.
+        """
+        ent = actor if isinstance(actor, Entity) else self._resolve(actor)
+        limit = self.reaction_limit()
+        used = int(ent.data.get("reactions_used") or 0)
+        pending = ent.data.get("pending_attack")
+        pending = pending if isinstance(pending, dict) and pending else None
+        last = ent.data.get("reaction_last")
+        last = dict(last) if isinstance(last, dict) else None
+        code = None
+        reason = None
+        if pending is None:
+            code = "none_incoming"
+            reason = NoPendingAttackError(ent.id if not _you(ent.id) else "pc").player_message
+        elif pending.get("hit_lands"):
+            code = "failed"
+            reason = str(pending.get("hit_text") or "") or self._reaction_failed_line(
+                str((last or {}).get("name") or "react"))
+        elif limit is not None and used >= limit:
+            code = "spent"
+            reason = self._reaction_spent_line()
+        options: list = []
+        if code is None and pending is not None:
+            taken = {str(x) for x in (pending.get("used") or [])}
+            pool = dict(ent.data.get("pool") or {})
+            for r in pending.get("reactions") or []:
+                rid = str(r.get("id") or "")
+                if not rid or rid in taken:
+                    continue
+                cost = {str(k): int(v) for k, v in (r.get("cost") or {}).items()}
+                options.append({
+                    "id": rid, "name": str(r.get("name") or rid),
+                    "affordable": not affordability_gaps(pool, cost),
+                })
+        return {
+            "allowed": code is None,
+            "reason": reason,
+            "code": code,
+            "used": used,
+            "limit": limit,
+            "remaining": None if limit is None else max(0, limit - used),
+            "spent": bool(limit is not None and used >= limit),
+            "last": last,
+            "options": options,
+        }
+
+    def _require_reaction(self, ent: Entity, actor: str, pending: dict) -> None:
+        """Refuse a reaction once the round's allowance is spent or the blow is landing."""
+        state = self.reaction_state(ent)
+        if state["code"] in ("spent", "failed"):
+            raise ReactionSpentError(actor, state["limit"], str(state["reason"]),
+                                     kind=str(state["code"]))
+
     @_phased("react")
     def react(self, actor: str, reaction_id: str) -> dict:
         """Spend one reaction, then roll the player's action die against the blow.
 
         The enemy d20 is already on the table and does not roll again. The cost
-        is spent either way. A success applies that reaction's defence; a failure
-        leaves the original hit or miss.
+        is spent either way. A success applies that reaction's defence. A failure is
+        final: the blow lands (``hit_lands``), with no retry and no second reaction
+        against it. Only ``reactions_per_round`` tries are allowed each round, across
+        every blow that round; after that :class:`ReactionSpentError` (D-038).
         """
         ent = self._resolve(actor)
         pending = ent.data.get("pending_attack")
         if not pending:
             raise NoPendingAttackError(actor)
+        self._require_reaction(ent, actor, pending)
         reaction = next((r for r in pending.get("reactions") or []
                          if str(r.get("id")) == str(reaction_id)), None)
         if reaction is None:
@@ -1756,6 +1874,8 @@ class Engine:
         ent.data["pool"] = pool
         used.append(reaction_id)
         pending["used"] = used
+        # One more try is spent this round, whatever the die says (D-038).
+        ent.data["reactions_used"] = int(ent.data.get("reactions_used") or 0) + 1
         name = str(reaction.get("name") or reaction_id)
         enemy_face = int(pending["d20"])
         enemy_dice = list(pending.get("dice") or [enemy_face])
@@ -1788,7 +1908,15 @@ class Engine:
         elif success:
             band = f"{name} holds. Armour {pending.get('effective_ac')}, and the blow still lands."
         else:
-            band = f"{name} fails. The blow stands."
+            # A failed reaction is final: the hit lands, whatever the enemy die said.
+            band = self._reaction_failed_line(name)
+            pending["hit_lands"] = True
+            pending["would_hit"] = True
+            pending["hit_text"] = band
+        ent.data["reaction_last"] = {
+            "reaction": reaction_id, "name": name, "success": bool(success),
+            "attack": pending.get("id"), "text": band,
+        }
         counter = {
             "reaction": reaction_id,
             "name": name,
@@ -1808,6 +1936,8 @@ class Engine:
             "die_label": str(look.get("label") or "Action Die"),
             "cost": cost,
             "note": band,
+            "text": band,
+            "blow_lands": not success,
         }
         pending["last_counter"] = counter
         ent.data["pending_attack"] = pending
@@ -1823,7 +1953,17 @@ class Engine:
             "pending_attack": pending,
         })
         self._save()
+        if not success and self.failed_counter_resolves():
+            # D-038: the player takes the hit automatically. The blow resolves here, by
+            # the same path "take the blow" uses; the result carries last_counter too.
+            landed = self.resolve_pending(actor)
+            landed["auto_resolved"] = True
+            return landed
         return pending
+
+    def failed_counter_resolves(self) -> bool:
+        """Whether a failed counter lands its blow at once (no manual "take the blow")."""
+        return bool(self._rules().get("failed_counter_resolves", False))
 
     @_phased("resolve_pending")
     def resolve_pending(self, actor: str) -> dict:
@@ -1840,7 +1980,8 @@ class Engine:
         to_hit = int(pending["to_hit"])
         ac = int(pending.get("effective_ac", pending.get("ac", 10)))
         crit, fumble, mult = self._hit_bounds()
-        hit = attack_hits(natural, to_hit, ac, crit=crit, fumble=fumble)
+        hit = bool(pending.get("hit_lands")) or attack_hits(
+            natural, to_hit, ac, crit=crit, fumble=fumble)
         damage = 0
         damage_dice: list = []
         if hit:
@@ -1979,6 +2120,8 @@ class Engine:
             for attr, pts in face.items():
                 pool[attr] = pool.get(attr, 0) + pts
         ent.data["pool"] = dict(pool)
+        # A fresh pool is a fresh round: the reaction allowance comes back (D-038).
+        self._reset_reactions(ent)
         # Snapshot so the phone can show what this round opened vs what remains.
         ent.data["pool_at_roll"] = dict(pool)
         hurt = {(str(h.get("die")), int(h.get("index", -1)))
@@ -2118,6 +2261,7 @@ class Engine:
         reason = None
         if foes:
             reason = CombatLockError(ent.id, "", [f["name"] for f in foes]).player_message
+        reaction = self.reaction_state(ent)
         knife = self.knife_state(ent.id)
         knife_view = {
             "present": knife["present"],
@@ -2129,6 +2273,8 @@ class Engine:
         }
         return {
             "knife": knife_view,
+            # D-038: may a reaction be tried now, and how many are left this round.
+            "reaction": reaction,
             "phase": "combat" if foes else "exploration",
             "in_combat": bool(foes),
             "round": self.combat_round(ent.id),
@@ -6863,6 +7009,7 @@ class Engine:
         if not living:
             scene["threat"] = False
             scene.pop("combat_round", None)
+            self._reset_reactions(pc)
             if self.campaign.ruleset == "dicebound":
                 award = self._combat_clear_award(here)
                 self._award_face_points(pc, award, reason="combat")
@@ -7239,6 +7386,7 @@ class Engine:
         scene["threat"] = False
         scene.pop("combat_round", None)
         pc.data.pop("pending_attack", None)
+        self._reset_reactions(pc)
         square = here or self.campaign.current_location
         for foe in self.campaign.entities.values():
             if (foe.kind == "enemy" and foe.alive()

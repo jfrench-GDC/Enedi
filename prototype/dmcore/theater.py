@@ -447,15 +447,17 @@ def from_reaction(result: dict, *, family: str | None = None) -> dict | None:
     success = bool(roll.get("success"))
     name = str(roll.get("name") or result.get("reaction") or "React")
     note = str(roll.get("note") or "")
+    # D-038: a failed counter is final, so no band hints at another try.
+    lands = str(roll.get("text") or "") or f"You failed to {name.lower()} — the blow lands."
     if success and roll.get("slipped"):
         ok = note or f"{name} holds. You slip the blow."
-        bad = f"{name} fails. The blow stands."
+        bad = lands
     elif success:
         ok = note or f"{name} holds."
-        bad = f"{name} fails. The blow stands."
+        bad = lands
     else:
         ok = f"{name} holds. You slip the blow."
-        bad = note or f"{name} fails. The blow stands."
+        bad = note or lands
     prof = int(roll.get("proficiency") or 0)
     return {
         "family": family or "dicebound",
