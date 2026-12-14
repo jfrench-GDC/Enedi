@@ -537,6 +537,11 @@ pub struct Aim {
     pub description: String,
     /// `start` or `noticed`.
     pub when: String,
+    /// A fact the player must know before the aim shows (blank = no gate).
+    pub requires_fact: String,
+    /// The fact that rewords the aim, and the wording it then shows (D-036).
+    pub update_fact: String,
+    pub update_text: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -10791,6 +10796,9 @@ impl Studio {
                             aim.when.clone()
                         }
                     }));
+                    pairs.push(("requires_fact".into(), aim.requires_fact.clone()));
+                    pairs.push(("update.fact".into(), aim.update_fact.clone()));
+                    pairs.push(("update.text".into(), aim.update_text.clone()));
                 }
             }
             Selection::Threat(id) => {
@@ -11341,6 +11349,9 @@ impl Studio {
                     aim.name = get("name");
                     aim.description = get("description");
                     aim.when = get("when");
+                    aim.requires_fact = get("requires_fact");
+                    aim.update_fact = get("update.fact");
+                    aim.update_text = get("update.text");
                 }
             }
             Selection::Threat(id) => {

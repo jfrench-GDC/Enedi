@@ -692,6 +692,16 @@ fn facts_of(value: Option<&Value>) -> Vec<Fact> {
         .collect()
 }
 
+/// `updates: [{requires_fact, description}]` on an objective: one field of the first row.
+fn first_update(map: &serde_yaml::Mapping, key: &str) -> String {
+    map.get(Value::String("updates".into()))
+        .and_then(Value::as_sequence)
+        .and_then(|rows| rows.first())
+        .and_then(Value::as_mapping)
+        .map(|row| field(row, key))
+        .unwrap_or_default()
+}
+
 fn aims_of(value: Option<&Value>) -> Vec<crate::model::Aim> {
     value.and_then(Value::as_sequence).into_iter().flatten().enumerate()
         .filter_map(|(origin, row)| row.as_mapping().map(|map| (origin, map)))
@@ -703,6 +713,10 @@ fn aims_of(value: Option<&Value>) -> Vec<crate::model::Aim> {
                 let when = field(map, "when");
                 if when.is_empty() { "start".into() } else { when }
             },
+            requires_fact: field(map, "requires_fact"),
+            // Studio authors the first reword; later ones stay in the source.
+            update_fact: first_update(map, "requires_fact"),
+            update_text: first_update(map, "description"),
         })
         .filter(|aim| !aim.name.is_empty())
         .collect()

@@ -49,9 +49,9 @@ class TestEvidenceWalk(BaseTest):
         # Unread letter body is banned even while the page is in hand.
         said = ground_text(
             self.eng.campaign,
-            "I am at the Harbour Inn, Room 3, upper floor. "
+            "Please find me on the island before this place finishes what it has started. "
             "The barrel is still sealed.")
-        self.assertNotIn("harbour inn", said.lower())
+        self.assertNotIn("find me on the island", said.lower())
         self.assertIn("barrel", said.lower())
         self.assertFalse(any(f.id == "clue-jamersons-letter"
                              for f in self.eng.campaign.facts))

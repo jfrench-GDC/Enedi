@@ -6881,8 +6881,34 @@ class Engine:
         (typically self-damage). An item/fact/puzzle branch that already opens
         the door does not need this call — ``set_location`` just works.
         """
+    def _reword_objectives(self, fact_ids: list) -> list:
+        """Reword open aims whose authored ``updates`` wait on a fact just learned (D-036).
+
+        An aim reads its first wording until the fact is known, then the update's
+        text. A finished aim keeps what it said. The new wording lives in the
+        campaign's objectives, so it saves, loads and replays with the rest.
+        """
+        learned = {str(f) for f in fact_ids or []}
+        changed = []
+        for name, meta in list(self.campaign.objectives.items()):
+            if not isinstance(meta, dict) or self._objective_status(name) == "complete":
+                continue
+            for step in meta.get("updates") or []:
+                text = str((step or {}).get("description") or "").strip()
+                if str((step or {}).get("requires_fact") or "") not in learned or not text:
+                    continue
+                if meta.get("description") != text:
+                    previous = str(meta.get("description") or "")
+                    meta["description"] = text
+                    payload = {"name": name, "description": text, "previous": previous}
+                    self.record_event("objective_update", payload)
+                    self._results.append({"kind": "objective_update", **payload})
+                    changed.append(name)
+        return changed
+
         ent = self._resolve(actor)
         self._require_alive(ent)
+        self._reword_objectives(fact_ids)
         if ent.data.get("pending_attack"):
             raise PendingAttackError(actor)
         if self._foes_block_exit(ent):

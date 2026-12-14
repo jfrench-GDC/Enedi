@@ -287,7 +287,7 @@
   },
   "objectives": [
    {
-    "description": "Track him to the Harbour Inn, Room 3 ",
+    "description": "Find out where Jamerson was staying.",
     "name": "Find Jamerson's Lodgings",
     "status": "open"
    }
@@ -4067,6 +4067,13 @@
     "text": "Clues point to where Jamerson lodged."
    },
    {
+    "id": "lodging-address",
+    "kind": "world",
+    "known_by": [],
+    "secret": false,
+    "text": "Jamerson took Room 3, upper floor, at the Harbour Inn."
+   },
+   {
     "id": "lodging-found",
     "kind": "world",
     "known_by": [],
@@ -6667,9 +6674,15 @@
   ],
   "objectives": [
    {
-    "description": "Track him to the Harbour Inn, Room 3 ",
+    "description": "Find out where Jamerson was staying.",
     "name": "Find Jamerson's Lodgings",
     "status": "open",
+    "updates": [
+     {
+      "description": "Find Inspector Jamerson at the Harbour Inn, Room 3.",
+      "requires_fact": "lodging-address"
+     }
+    ],
     "when": "start"
    },
    {

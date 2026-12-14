@@ -254,3 +254,41 @@ def test_board_refuses_a_knife_cost_that_is_not_a_number():
     bad = {**_BLANK_KNIFE, "force_cost": "lots"}
     with pytest.raises(ValueError, match="whole number"):
         board_changes(current, _person_board(dict(_BLANK_KNIFE)), _person_board(bad))
+
+
+def _aim(**extra):
+    return {"origin": 0, "name": "Find Lodgings", "description": "Find out where he stayed.",
+            "when": "start", "requires_fact": "", "update_fact": "", "update_text": "", **extra}
+
+
+def test_an_aim_reword_writes_updates_and_clears_again():
+    from dmcore.studio_author import _aims
+    raw = [{"name": "Find Lodgings", "description": "Find out where he stayed."}]
+    before = [_aim()]
+    after = [_aim(update_fact="lodging-address", update_text="Go to  the Inn, Room 3.")]
+    written = _aims(raw, before, after)
+    assert written[0]["updates"] == [
+        {"requires_fact": "lodging-address", "description": "Go to the Inn, Room 3."}]
+    assert written[0]["description"] == "Find out where he stayed."
+    cleared = _aims(written, after, [_aim()])
+    assert "updates" not in cleared[0]
+
+
+def test_an_aim_gate_fact_round_trips_and_extra_updates_survive():
+    from dmcore.studio_author import _aims
+    raw = [{"name": "A", "description": "x", "updates": [
+        {"requires_fact": "f1", "description": "one"},
+        {"requires_fact": "f2", "description": "two"}]}]
+    before = [_aim(name="A", description="x", update_fact="f1", update_text="one")]
+    after = [_aim(name="A", description="x", requires_fact="notes", update_fact="f3",
+                  update_text="three")]
+    written = _aims(raw, before, after)[0]
+    assert written["requires_fact"] == "notes"
+    assert [u["requires_fact"] for u in written["updates"]] == ["f3", "f2"]
+
+
+def test_half_an_aim_reword_is_refused():
+    from dmcore.studio_author import _aims
+    with pytest.raises(ValueError):
+        _aims([{"name": "Find Lodgings", "description": "d"}], [_aim()],
+              [_aim(update_fact="lodging-address")])

@@ -2333,7 +2333,7 @@ mod tests {
                 "role": "gm",
                 "text": "You unfold the letter.",
                 "page_name": "Jamerson's Letter",
-                "page": "Harbour Inn, Minster-on-Sea\n\nCharles, my dearest friend —\n\n— Jamerson",
+                "page": "Minster-on-Sea\n\nCharles, my dearest friend —\n\n— Jamerson",
                 "meta": {"kind": "read"}
             }]
         }));

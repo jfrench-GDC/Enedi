@@ -319,6 +319,29 @@ def _sequence(raw, before, after, apply):
             for i, edit in enumerate(after)]
 
 
+def _aim(row, before, after):
+    """One objective: its wording, when it shows, the fact that gates it, and
+    the single reword Studio authors (``updates[0]``). Further authored
+    updates in the source stay where they are."""
+    special = {"update_fact", "update_text"}
+    row = dict(row or {})
+    _fields(row, {k: v for k, v in before.items() if k not in special},
+            {k: v for k, v in after.items() if k not in special},
+            _spec("name", "description", "when", "requires_fact"))
+    if any(before.get(k) != after.get(k) for k in special):
+        fact = str(after.get("update_fact") or "").strip()
+        text = " ".join(str(after.get("update_text") or "").split())
+        if bool(fact) != bool(text):
+            raise ValueError("A reworded aim needs both the fact it waits on and its new wording.")
+        rest = [u for u in (row.get("updates") or []) if isinstance(u, dict)][1:]
+        head = [{"requires_fact": fact, "description": text}] if fact else []
+        if head or rest:
+            row["updates"] = head + rest
+        else:
+            row.pop("updates", None)
+    return row
+
+
 def _aims(raw, before, after):
     if raw is not None and not isinstance(raw, list):
         raise ValueError("This objective collection cannot be edited on the Board.")
@@ -332,7 +355,7 @@ def _aims(raw, before, after):
     retained = [row["origin"] for row in after if row.get("origin") is not None]
     if len(set(retained)) != len(retained) or any(index not in originals for index in retained):
         raise ValueError("The draft has an unknown or duplicate objective.")
-    apply = _plain(_spec("name", "description", "when"))
+    apply = _aim
     pending = iter(apply(raw[index] if index is not None else {}, originals.get(index, {}), row)
                    for row in after for index in [row.get("origin")])
     revised = []

@@ -210,6 +210,38 @@ def dice_attributes(dice: "list") -> "set":
     return attrs
 
 
+def _objective_updates(raw) -> list:
+    """An aim's reworded text: ``[{requires_fact, description}]``, in authored order."""
+    steps = []
+    for step in raw if isinstance(raw, list) else []:
+        if not isinstance(step, dict):
+            continue
+        fact = str(step.get("requires_fact") or "").strip()
+        text = " ".join(str(step.get("description") or "").split())
+        if fact and text:
+            steps.append({"requires_fact": fact, "description": text})
+    return steps
+
+
+def _collect_learned(node, out: set, depth: int = 0) -> None:
+    """Every fact id an authored ``learn`` list names, anywhere under ``node``."""
+    if depth > 12:
+        return
+    if not isinstance(node, (dict, list)):
+        node = getattr(node, "__dict__", None)
+        if not isinstance(node, dict):
+            return
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "learn":
+                out.update(str(i) for i in (value if isinstance(value, list) else [value]))
+            else:
+                _collect_learned(value, out, depth + 1)
+    else:
+        for value in node:
+            _collect_learned(value, out, depth + 1)
+
+
 @dataclass
 class NPC:
     id: str
@@ -431,8 +463,40 @@ class Scenario:
         issues.extend(self._validate_reactions())
         issues.extend(self._validate_verb_phase())
         issues.extend(self._validate_knife_mentions())
+        issues.extend(self._validate_objective_updates())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    def _validate_objective_updates(self) -> list[str]:
+        """An aim's reworded text (``updates``) must name a real fact something teaches (D-036)."""
+        issues: list[str] = []
+        fact_ids = {str(f.get("id")) for f in self.facts if isinstance(f, dict) and f.get("id")}
+        taught: set[str] = set()
+        for source in (self.items.values(), self.locations.values(), self.npcs.values(),
+                       self.encounters.values()):
+            for row in source:
+                _collect_learned(row, taught)
+        for obj in self.objectives:
+            if not isinstance(obj, dict) or not obj.get("updates"):
+                continue
+            name = str(obj.get("name") or "?")
+            raw = obj.get("updates")
+            if not isinstance(raw, list):
+                issues.append(f"aim {name!r} updates must be a list of "
+                              "{requires_fact, description}")
+                continue
+            for step in raw:
+                fid = str(step.get("requires_fact") or "").strip() if isinstance(step, dict) else ""
+                text = str(step.get("description") or "").strip() if isinstance(step, dict) else ""
+                if not fid or not text:
+                    issues.append(f"aim {name!r} has an update missing its fact or wording")
+                elif fid not in fact_ids:
+                    issues.append(f"aim {name!r} update waits on unknown fact {fid!r}")
+                elif fid not in taught:
+                    issues.append(
+                        f"warning: aim {name!r} update waits on fact {fid!r}, "
+                        "which no item teaches; the wording never changes")
         return issues
 
     def _validate_knife_mentions(self) -> list[str]:
@@ -769,6 +833,9 @@ class Scenario:
             c.facts.append(Fact(id=f.get("id", __import__("uuid").uuid4().hex[:12]),
                                kind=kind, text=text, known_by=list(known_by)))
         # Party (default player characters), expanding inventory refs to items.
+            steps = _objective_updates(obj.get("updates") if isinstance(obj, dict) else None)
+            if steps:
+                meta["updates"] = steps
         from .systems import profile_for
         from .dice import proficiency_from_dice, conform_dice, dice_shape
         tuned = {} if snapshot else (profile_for(self.ruleset).get("rules") or {})

@@ -578,6 +578,8 @@ def _event_text(c, kind: str, payload: dict) -> str:
         return f"Fact recorded: {str(payload.get('text') or '')[:60]}"
     if kind == "objective":
         return f"Objective {payload.get('name')}: {payload.get('status')}"
+    if kind == "objective_update":
+        return f"Objective {payload.get('name')}: {payload.get('description')}"
     if kind.startswith("gm_"):
         return str(payload.get("text") or kind.replace("_", " "))
     return kind.replace("_", " ")

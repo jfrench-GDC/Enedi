@@ -348,6 +348,8 @@ def describe_result(r: dict) -> str:
         if status == "complete":
             return f"{name} — complete."
         return f"Objective {name}: {status}."
+    if kind == "objective_update":
+        return f"Objective: {r.get('description') or r.get('name') or 'aim'}"
     if kind == "condition":
         return "Condition changed."
     if kind == "fact":
@@ -2432,7 +2434,8 @@ class App:
         """
         for result in self.engine._results:
             kind = result.get("kind")
-            if kind not in ("omen", "death", "victory", "rout", "objective") or result.get("_shown"):
+            if kind not in ("omen", "death", "victory", "rout", "objective",
+                            "objective_update") or result.get("_shown"):
                 continue
             result["_shown"] = True
             if kind == "omen":

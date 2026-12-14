@@ -497,9 +497,9 @@ class TestDiceboundRoundPreamble(BaseTest):
         self.assertNotIn("No word has followed", sess.gm.context_block())
         said = ground_text(
             eng.campaign,
-            "I am at the Harbour Inn, Room 3, upper floor. "
+            "Please find me on the island before this place finishes what it has started. "
             "The fog still sits on the slipway.")
-        self.assertNotIn("harbour inn", said.lower())
+        self.assertNotIn("find me on the island", said.lower())
         self.assertIn("fog", said.lower())
 
     def test_saying_you_read_the_letter_reads_it_and_does_not_roll(self):
@@ -529,10 +529,13 @@ class TestDiceboundRoundPreamble(BaseTest):
         fact = next(f for f in eng.campaign.facts if f.id == "clue-jamersons-letter")
         self.assertEqual(fact.known_by, ["pc"])
         self.assertIn("missing girl", fact.text)
-        self.assertIn("Harbour Inn", fact.text)
+        # The letter never says where he is staying (D-036).
+        self.assertNotIn("Harbour Inn", fact.text)
+        self.assertNotIn("Room 3", fact.text)
+        self.assertIn("find me on the island", fact.text)
         block = sess.gm.context_block()
         self.assertIn("missing girl", block)
-        self.assertIn("Harbour Inn", block)
+        self.assertNotIn("Harbour Inn", block)
         again = sess.turn("I examine the letter.")
         self.assertEqual([r.get("kind") for r in again.results], ["read"])
         self.assertEqual(again.results[0]["learned"], [])

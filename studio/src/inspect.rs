@@ -318,20 +318,43 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(flag(k, s, "GM only", "gm"))
             .child(line(k, s, "Known by", "known")),
         (Selection::Aim(_), "Basics") => {
+            let facts = fact_options(s, "Never");
             body.child(line(k, s, "Name", "name"))
                 .child(area(k, s, "Description", "description"))
+                .child(shell::kicker(k, "Reworded when"))
+                .child(draft_select(
+                    k,
+                    s,
+                    layer,
+                    "They learn",
+                    "update.fact",
+                    facts,
+                ))
+                .child(area(k, s, "Then it reads", "update.text"))
+                .children(aim_update_warning(s).map(|text| {
+                    shell::prose(k, &text).key("inspect-aim-update-warning")
+                }))
         }
-        (Selection::Aim(_), _) => body.child(draft_select(
-            k,
-            s,
-            layer,
-            "Shown",
-            "when",
-            vec![
-                pair("start", "From the start"),
-                pair("noticed", "After they notice something"),
-            ],
-        )),
+        (Selection::Aim(_), _) => body
+            .child(draft_select(
+                k,
+                s,
+                layer,
+                "Shown",
+                "when",
+                vec![
+                    pair("start", "From the start"),
+                    pair("noticed", "After they notice something"),
+                ],
+            ))
+            .child(draft_select(
+                k,
+                s,
+                layer,
+                "Only once they know",
+                "requires_fact",
+                fact_options(s, "Nothing in particular"),
+            )),
         (Selection::Sheet(_), "Basics") => body.child(line(k, s, "Name", "name")),
         (Selection::Sheet(_), _) => body.child(sheet_fields(s, k)),
         (_, "Opening") => body
@@ -965,6 +988,38 @@ fn knife_mention_warning(s: &Studio) -> Option<String> {
              open on a reply that does not bring it up."
         )
     })
+}
+
+/// The scenario's facts as a bound menu: a blank first row, then each fact by id.
+fn fact_options(s: &Studio, blank: &str) -> Vec<(String, String)> {
+    let mut options = vec![pair("", blank)];
+    if let Some(scene) = s.open_scenario() {
+        for fact in &scene.facts {
+            let text: String = fact.text.chars().take(52).collect();
+            options.push(reference(&fact.id, text.trim()));
+        }
+    }
+    options
+}
+
+/// An aim's reword needs both halves: the fact it waits on and the new wording.
+fn aim_update_warning(s: &Studio) -> Option<String> {
+    let draft = |key: &str| {
+        s.drafts
+            .get(key)
+            .map(|edit| edit.text.trim().to_string())
+            .unwrap_or_default()
+    };
+    let (fact, text) = (draft("update.fact"), draft("update.text"));
+    match (fact.is_empty(), text.is_empty()) {
+        (true, false) => Some(
+            "Warning: pick the fact that rewords this aim, or clear the new wording.".into(),
+        ),
+        (false, true) => Some(
+            "Warning: the new wording is empty, so the aim never changes.".into(),
+        ),
+        _ => None,
+    }
 }
 
 fn lines(s: &Studio, k: &Kit) -> El {
@@ -2025,6 +2080,85 @@ mod tests {
         );
         rt.frame(0.0);
         rt
+    }
+
+    fn aim_runtime(editable: bool) -> Runtime<Studio> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../prototype/scenarios/nightmare_dicebound.yaml");
+        let mut scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
+        scene.built_in = !editable;
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.select_aim(0);
+        let mut rt = Runtime::new(
+            s,
+            inspector,
+            (360.0, 2400.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn the_lodgings_aim_shows_both_wordings_and_the_fact_that_swaps_them() {
+        let mut rt = aim_runtime(false);
+        let aim = rt.state.open_scenario().unwrap().aims[0].clone();
+        assert_eq!(aim.name, "Find Jamerson's Lodgings");
+        assert_eq!(aim.description, "Find out where Jamerson was staying.");
+        assert_eq!(aim.update_fact, "lodging-address");
+        assert_eq!(
+            aim.update_text,
+            "Find Inspector Jamerson at the Harbour Inn, Room 3."
+        );
+        // Bound picker for the fact, typed text for the wording; no warning.
+        assert!(rt.find("inspect-select-update.fact-trigger").is_some());
+        assert!(rt.find("inspect-aim-update-warning").is_none());
+        assert_eq!(rt.state.drafts["update.fact"].text, "lodging-address");
+        // The picker offers the scenario's facts (blank row first).
+        press(&mut rt, "inspect-select-update.fact-trigger");
+        assert!(rt.find("option1").is_some());
+        // The visibility tab gates the aim on a bound fact too.
+        press(&mut rt, "option0");
+        press(&mut rt, "inspector-tab-Visibility");
+        assert!(rt.find("inspect-select-requires_fact-trigger").is_some());
+    }
+
+    #[test]
+    fn the_aim_reword_commits_clears_and_warns_through_drafts() {
+        let mut rt = aim_runtime(true);
+        rt.state.set_draft("update.fact", "lodging-found");
+        rt.state.set_draft("update.text", "Search the room.");
+        rt.state.set_draft("requires_fact", "lodging-trail");
+        rt.state.commit_selection();
+        let aim = rt.state.open_scenario().unwrap().aims[0].clone();
+        assert_eq!(aim.update_fact, "lodging-found");
+        assert_eq!(aim.update_text, "Search the room.");
+        assert_eq!(aim.requires_fact, "lodging-trail");
+        assert_eq!(aim.description, "Find out where Jamerson was staying.");
+        assert!(rt.state.dirty);
+        // Half a reword warns, in the inspector and in the helper.
+        rt.state.set_draft("update.fact", "");
+        assert!(super::aim_update_warning(&rt.state)
+            .unwrap()
+            .contains("pick the fact"));
+        rt.state.set_draft("update.fact", "lodging-found");
+        rt.state.set_draft("update.text", "");
+        assert!(super::aim_update_warning(&rt.state)
+            .unwrap()
+            .contains("never changes"));
+        rt.state.set_draft("update.text", "Search the room.");
+        assert!(super::aim_update_warning(&rt.state).is_none());
+        // Clearing both removes the reword.
+        rt.state.set_draft("update.fact", "");
+        rt.state.set_draft("update.text", "");
+        rt.state.commit_selection();
+        let aim = rt.state.open_scenario().unwrap().aims[0].clone();
+        assert!(aim.update_fact.is_empty() && aim.update_text.is_empty());
     }
 
     #[test]

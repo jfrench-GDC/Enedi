@@ -1120,8 +1120,9 @@ items:
   effect:
     learn:
     - lodging-trail
+    - lodging-address
   feature: rubbish-bin
-  found: Crumpled in the refuse, initialed J. "Room 3, upper floor — Harbour Inn."
+  found: Crumpled in the refuse, initialed J.
   id: lodging-receipt
   journal: Jamerson rented Room 3 at the Harbour Inn.
   kind: clue
@@ -1207,7 +1208,7 @@ items:
     read: sfx-paper-read.mp3
   template_id: jamersons-letter
   text: |
-    Harbour Inn, Minster-on-Sea
+    Minster-on-Sea
     One week after my arrival
 
     Charles, my dearest friend —
@@ -1216,15 +1217,15 @@ items:
     mind among this mist and the strange goings-on. I need your quick wits and sense of
     direction.
 
-    A week past I was put on a case about a missing girl — the daughter of the innkeeper
-    here. That is why they sent me. But already I have a creeping sense that her vanishing
+    A week past I was put on a case about a missing girl — the daughter of a family here.
+    That is why they sent me. But already I have a creeping sense that her vanishing
     is only the door into something larger, and that this small town has gone terribly wrong.
 
     I feel hidden eyes upon me when I walk. I could do with a friendly face — and, dare I
     say, a co-investigator.
 
-    I am at the Harbour Inn, Room 3, upper floor. Please find me before this place finishes
-    what it has started. We will get to the bottom of it together.
+    Please find me on the island before this place finishes what it has started. We will get
+    to the bottom of it together.
 
     — Jamerson
 - at: the-smugglers-tunnels
@@ -1905,8 +1906,11 @@ encounters:
   - the mass is burned down, or it is not
   trigger: the red slick on the tunnel floor moves
 objectives:
-- description: 'Track him to the Harbour Inn, Room 3 '
+- description: Find out where Jamerson was staying.
   name: Find Jamerson's Lodgings
+  updates:
+  - description: Find Inspector Jamerson at the Harbour Inn, Room 3.
+    requires_fact: lodging-address
 - description: Piece together his working notes and torn journal pages for the cellar, tunnels,
     and preacher's seal.
   name: Decipher Jamerson's Messages
@@ -1934,6 +1938,10 @@ facts:
   kind: world
   known_by: []
   text: Clues point to where Jamerson lodged.
+- id: lodging-address
+  kind: world
+  known_by: []
+  text: Jamerson took Room 3, upper floor, at the Harbour Inn.
 - id: lodging-found
   kind: world
   known_by: []

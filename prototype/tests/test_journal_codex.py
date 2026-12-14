@@ -51,7 +51,8 @@ class TestJournalCodex(unittest.TestCase):
             if e["id"] == "scenario:jamerson-letter"
         )
         self.assertEqual(row["page_name"], "Jamerson's Letter")
-        self.assertIn("Harbour Inn", row["page"])
+        self.assertNotIn("Harbour Inn", row["page"])
+        self.assertIn("find me on the island", row["page"])
         self.assertIn("warm from my coat", row["text"])
 
     def test_taking_the_lantern_adds_gear(self) -> None:
