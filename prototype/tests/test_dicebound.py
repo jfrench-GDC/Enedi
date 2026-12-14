@@ -1213,7 +1213,7 @@ class TestLingerClocks(BaseTest):
         clock = next(
             r for r in reversed(eng._results) if r.get("kind") == "roll_round"
         ).get("clock")
-        self.assertIn("casts off", clock or "")
+        self.assertIn("pushes away", clock or "")
 
     def test_causeway_note_fires_after_three_rolls(self):
         _, eng, _ = dock(armed=True)

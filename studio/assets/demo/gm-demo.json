@@ -3051,7 +3051,7 @@
      {
       "after": 3,
       "op": "cast_off",
-      "text": "The skiffman casts off without you. The gap where the hull was goes dark."
+      "text": "The skiffman pushes away from the landing. The gap where his boat had been goes dark."
      },
      {
       "after": 4,
@@ -6088,7 +6088,7 @@
        {
         "after": 3,
         "op": "cast_off",
-        "text": "The skiffman casts off without you. The gap where the hull was goes dark."
+        "text": "The skiffman pushes away from the landing. The gap where his boat had been goes dark."
        },
        {
         "after": 4,

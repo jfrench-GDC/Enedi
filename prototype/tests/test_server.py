@@ -890,7 +890,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual(first["scene"]["captain"], "here")
         self.assertEqual([p["name"] for p in first["present"]], ["The Skiffman"])
         self.assertFalse(first["scene"]["threat"])
-        self.assertFalse(any("casts off" in e["text"] for e in first["transcript"]))
+        self.assertFalse(any("pushes away" in e["text"] for e in first["transcript"]))
         # Round 2: he warns he will not stay. The skiff is still here.
         self.app.engine.roller = FakeRoller([1, 1])
         code, warned = self._post("/api/round", {})
@@ -898,7 +898,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual(warned["scene"]["captain"], "here")
         self.assertEqual([p["name"] for p in warned["present"]], ["The Skiffman"])
         self.assertTrue(any("will not stay" in e["text"].lower() for e in warned["transcript"]))
-        self.assertFalse(any("casts off" in e["text"] for e in warned["transcript"]))
+        self.assertFalse(any("pushes away" in e["text"] for e in warned["transcript"]))
         # Round 3: cast_off.
         self.app.engine.roller = FakeRoller([1, 1])
         code, state = self._post("/api/round", {})
@@ -910,7 +910,7 @@ class TestServer(unittest.TestCase):
             "gone")
         self.assertFalse(state["scene"]["threat"])
         self.assertEqual(state["enemies"], [])
-        self.assertTrue(any("casts off" in e["text"] for e in state["transcript"]))
+        self.assertTrue(any("pushes away" in e["text"] for e in state["transcript"]))
         # Round 4: climate fog over the gap. Threat has not closed in yet.
         self.app.engine.roller = FakeRoller([1, 1])
         code, fogged = self._post("/api/round", {})
