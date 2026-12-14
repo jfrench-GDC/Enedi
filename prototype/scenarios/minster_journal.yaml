@@ -111,7 +111,7 @@ journal:
     'on': examine
 - id: square-first
   text: |
-    The open heart of Minster-on-Sea is a held breath. At its center the old Town Bell stands draped, roped, and silent—a monument that refuses to be only metal. Quilp's stall crouches in a recess as if the square itself were trying to hide it. Fog threads the paving. The town is quiet until it is not.
+    The open heart of Minster-on-Sea is a held breath. At its centre the old Town Bell stands draped, roped, and silent—a monument that refuses to be only metal. Quilp's stall crouches in a recess as if the square itself were trying to hide it. Fog threads the paving.
   title: The Heart of Minster
   unlock:
     location: the-town-square
@@ -153,7 +153,7 @@ journal:
     'on': enter
 - id: market-matchbook
   text: |
-    An inn matchbook, wedged in a crack as if dropped in flight. Harbour Inn. Room enough of a trail for a journalist who has followed thinner leads into worse dens. Jamerson was here—or someone who wanted him found here.
+    An inn matchbook, wedged in a crack as if dropped in flight. Harbour Inn. Room enough of a trail for an investigative journalist who has followed thinner leads into worse dens. Jamerson was here—or someone who wanted him found here.
   title: Matches and a Room Number
   unlock:
     item: inn-matchbook

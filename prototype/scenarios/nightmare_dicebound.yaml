@@ -11,7 +11,7 @@ voice: |
   Victorian gothic horror. Charles Mayhew on the Isle of Sheppey: fog, salt, crimson
   corruption, abbey bell, Jamerson's trail. Second person as you. Vivid, paced for reading aloud.
 description: |
-  Fog clings to the alleys of Minster-on-Sea like a shroud, masking its secrets beneath a pall of silence. Charles Mayhew, ever the seeker of truth, steps into this forsaken town, summoned by a letter inked with dread. Inspector Jamerson, a man not easily shaken, has written with words that quiver as if drawn from the depths of some nameless terror. There is something in Minster, he warns—a dark tendril rooted in the same crimson blight that Charles encountered in the forgotten recesses of London. There, beneath the city, the red ichor twisted men into ghastly shapes, horrors that lurked just beyond the lantern's light. Now, it seems, that corruption has found new soil to fester in.
+  Fog clings to the alleys of Minster-on-Sea like a shroud, masking its secrets beneath a pall of silence. Charles Mayhew, an investigative journalist and ever the seeker of truth, steps into this forsaken town, summoned by a letter inked with dread. Inspector Jamerson, a man not easily shaken, has written with words that quiver as if drawn from the depths of some nameless terror. There is something in Minster, he warns—a dark tendril rooted in the same crimson blight that Charles encountered in the forgotten recesses of London. There, beneath the city, the red ichor twisted men into ghastly shapes, horrors that lurked just beyond the lantern's light. Now, it seems, that corruption has found new soil to fester in.
 
   Jamerson's plea is clear, though his words are veiled in secrecy: come at once, speak of this to no one. Minster-on-Sea is not as it was, he warns. The townsfolk have grown silent, and something unnatural stirs beneath the waves and in the shadows of the crumbling abbey. The bell tolls though no hand pulls its rope, and the streets are empty but for the shuffling forms that dwell within the mist. Something awaits here, a mystery that Charles must unravel before the creeping corruption
   spreads beyond the island's shores, carrying with it horrors that defy reason.
@@ -440,9 +440,9 @@ locations:
   - after_round: 4
     do: note
     text: Mortimer Quilp's smile finds you across the paving.
-  description: The open heart of Minster-on-Sea. At its center the old Town Bell stands as
+  description: The open heart of Minster-on-Sea. At its centre the old Town Bell stands as
     a monument — draped, roped, and silent. A weathered sign points to the fish market and
-    a side street. Quilp's stall crouches in a recess. The square is quiet — until it is not.
+    a side street. Quilp's stall crouches in a recess.
   draws: red-procession
   environment: fog
   exit_locks:
@@ -461,7 +461,7 @@ locations:
       note: A low humming rises from under the cloth — not metal settling, not wind. It crawls
         the bones behind your eyes. Something in you slips.
       sanity: -1
-    text: The old Town Bell at the center of the square — a monument to a time before. Dark
+    text: The old Town Bell at the centre of the square — a monument to a time before. Dark
       cloth is lashed over the bronze; ropes stake it to the paving. Something in it is not
       still.
     words:
@@ -2040,7 +2040,7 @@ party:
     weight of London's shadows upon me, an ever-growing burden of memories better left buried. My
     hands, ink-stained and trembling, betray the restless compulsion that drives me ever forward,
     chasing the spectres of horror down darkened alleys and into the fog-bound streets of this
-    forsaken town. I am an investigator, yes, but also a fool, compelled by curiosity that borders
+    forsaken town. I am an investigative journalist, yes, but also a fool, compelled by curiosity that borders
     on madness. Each line etched upon my face tells the tale of things seen that should not have
     been, things that twist and taint the soul. I cannot turn away now, not when so many have fallen
     to this crimson blight. I am Charles Mayhew, and I fear that this pursuit will leave little of me
