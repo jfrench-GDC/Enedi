@@ -38,6 +38,7 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
+base64 = "0.22"
 web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
 
 # Cargo does not inherit patches from a git dependency. Keep this list and rev

@@ -1,10 +1,14 @@
-//! The browser build's stand-in for the OS keychain. Secrets (the model API key,
-//! the Enedi session) live only in the desktop app's keychain, so in the browser
-//! nothing is ever stored: reads find no entry and writes are refused.
+//! The browser build's stand-in for the OS keychain. Only the Enedi session is
+//! kept, in the page's `localStorage`. The model API key belongs to the table's
+//! host and is never stored in a browser: reads find no entry, writes are refused.
 
 use std::fmt;
 
-pub struct Entry;
+const SESSION: &str = "enedi-session";
+
+pub struct Entry {
+    key: Option<String>,
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -16,25 +20,28 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NoEntry => f.write_str("no entry"),
-            Error::NoStorageAccess => f.write_str("the browser has no keychain"),
+            Error::NoStorageAccess => f.write_str("the browser keeps only your Enedi session"),
         }
     }
 }
 
 impl Entry {
-    pub fn new(_service: &str, _account: &str) -> Result<Self, Error> {
-        Ok(Self)
+    pub fn new(service: &str, account: &str) -> Result<Self, Error> {
+        Ok(Self { key: (account == SESSION).then(|| format!("{service}.{account}")) })
     }
 
     pub fn get_password(&self) -> Result<String, Error> {
-        Err(Error::NoEntry)
+        let key = self.key.as_deref().ok_or(Error::NoEntry)?;
+        crate::net::stored(key).ok_or(Error::NoEntry)
     }
 
-    pub fn set_password(&self, _: &str) -> Result<(), Error> {
-        Err(Error::NoStorageAccess)
+    pub fn set_password(&self, value: &str) -> Result<(), Error> {
+        let key = self.key.as_deref().ok_or(Error::NoStorageAccess)?;
+        crate::net::store(key, Some(value)).map_err(|_| Error::NoStorageAccess)
     }
 
     pub fn delete_credential(&self) -> Result<(), Error> {
-        Err(Error::NoEntry)
+        let key = self.key.as_deref().ok_or(Error::NoEntry)?;
+        crate::net::store(key, None).map_err(|_| Error::NoStorageAccess)
     }
 }
