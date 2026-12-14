@@ -2076,6 +2076,48 @@
   .gm-shown .kicker { font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--gold); font-weight: 700; }
   .gm-shown svg { width: 100%; height: auto; display: block; border-radius: var(--radius-md); background: #0e141c; }
   .gm-shown .curtain { text-align: center; color: var(--text-secondary); }
+  /* Dice drawn by dice.js: the svg is the die; the old tile / hexagon paint steps aside. */
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .dsolid { position: relative; }
+  .dsolid > svg.dsolid-body {
+    position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+    pointer-events: none;
+    filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .32));
+  }
+  .die.dsolid {
+    width: 104px; height: 104px; margin-bottom: 20px;
+    background: none !important; box-shadow: none !important;
+    filter: none !important; opacity: 1 !important;
+  }
+  html.phone .die.dsolid { width: 88px; height: 88px; }
+  .die.dsolid .die-id { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .die.dsolid.spent::after, .die.dsolid.partial::after { bottom: -18px; }
+  .die.dsolid.spent::after { color: #8a8074; }
+  .die.dsolid.partial::after { color: #D2685A; }
+  .d20.dsolid {
+    background: none !important; clip-path: none !important;
+    box-shadow: none !important; filter: none !important;
+  }
+  .hits-well .hits-die.dsolid, .theater-dice .hits-die.dsolid {
+    width: 72px; height: 72px; background: none; box-shadow: none;
+  }
+  .hits-die.dsolid .die-id { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .face-cell.dcell {
+    flex: none; width: 34px; height: 34px; min-height: 0; padding: 0; margin: 0 auto;
+    background: none !important; border: none !important; box-shadow: none !important;
+    outline: none !important; filter: none !important;
+  }
+  .face-cell.dcell > svg.dsolid-body { filter: none; }
+  .forge-die-icon {
+    display: inline-block; width: 22px; height: 22px; vertical-align: -5px; margin-right: 8px;
+  }
+  .forge-die-icon > svg.dsolid-body { filter: none; }
+  .cg-die-faces { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cg-die-face { display: inline-block; width: 30px; height: 30px; }
+  .cg-die-face svg { display: block; width: 100%; height: 100%; overflow: visible; }
 </style>
 </head>
 <body>
@@ -2316,7 +2358,7 @@
             <div id="vital-budget" class="budget ok">25 / 25</div>
           </section>
           <section class="create-section">
-            <h2 id="create-dice-label">Iron and Glass</h2>
+            <h2 id="create-dice-label">Four dice</h2>
             <p class="lead" id="create-dice-lead">Ten points across two dice. Three icon slots per face — mix stats. Icons are the points.</p>
             <div id="forge" class="create-dice-row"></div>
             <div id="budget" class="budget bad">0 / 10</div>
@@ -2333,6 +2375,7 @@
 
 <div id="chargen" class="create chargen hidden" aria-label="Choose your character"></div>
 
+<script src="/dice.js"></script>
 <script src="/ui.js"></script>
 <script src="/panels.js"></script>
 <script src="/chargen.js"></script>
@@ -2481,6 +2524,62 @@
   ));
   const signed = (n) => (Number(n) >= 0 ? "+" : "") + Number(n);
 
+  // ---- dice: every die on this page is drawn by dice.js, the renderer Studio's roll tray,
+  // die chart, forge, sheet and rules editor share. The engine settles the result first;
+  // the page only turns the die toward it. ----
+  const DIE_DEFAULTS = {
+    player: { fill: "#c4922e", rim: "#6d4c14", ink: "#1a1206", rim_width: 2, sides: 20 },
+    enemy: { fill: "#121218", rim: "#a0121c", ink: "#f0c8c4", rim_width: 3, sides: 20 },
+    boss: { fill: "#0c0c10", rim: "#C6A15A", ink: "#f6e2a8", rim_width: 4, sides: 20 },
+    omen: { fill: "#c23a2e", rim: "#5a1210", ink: "#2a0c0a", rim_width: 2, sides: 20 },
+  };
+  function dieKinds() {
+    return (((state || {}).system || {}).rules || {}).die_kinds || {};
+  }
+  function dieKind(key) {
+    const row = dieKinds()[key] || {};
+    const base = DIE_DEFAULTS[key] || DIE_DEFAULTS.player;
+    const hex = (k) => (typeof row[k] === "string" && row[k].startsWith("#") && row[k].length >= 7)
+      ? row[k] : base[k];
+    return {
+      fill: hex("fill"), rim: hex("rim"), ink: hex("ink"),
+      rimWidth: Number(row.rim_width) > 0 ? Number(row.rim_width) : base.rim_width,
+      sides: Number(row.sides) >= 3 ? Number(row.sides) : base.sides,
+      pattern: DMDice.parsePattern(row.pattern),
+    };
+  }
+  const solidCss = (c) => DMDice.color.css(c);
+  // A die as markup. `at` is how it is drawn now; `rest` is how it looks once the roll lands
+  // (the roll animation turns it from one to the other).
+  function solidHtml(cls, rest, at, extra, attrs) {
+    return `<div class="${cls} dsolid"${attrs || ""} data-solid="${esc(JSON.stringify(rest))}">${DMDice.svg(at || rest)}${extra || ""}</div>`;
+  }
+  // Paint a die that is already in the page (the theater dice) in one of the die kinds.
+  function paintDie(el, key, text) {
+    if (!el) return;
+    const k = dieKind(key);
+    const o = {
+      sides: k.sides, fill: k.fill, rim: k.rim, rimWidth: k.rimWidth, pattern: k.pattern,
+      ink: k.ink, plant: 1, content: { kind: "text", text: String(text == null ? "·" : text) },
+    };
+    el._solid = o;
+    el.classList.add("dsolid");
+    el.innerHTML = DMDice.svg(o);
+  }
+  // The text on a die's face, wherever the die keeps it.
+  function dieFaceEl(el) {
+    return el && el.querySelector ? el.querySelector("svg .face") : null;
+  }
+  function setDieText(el, text) {
+    const face = dieFaceEl(el);
+    if (face && face.tagName.toLowerCase() === "text") face.textContent = text;
+    else if (el) el.textContent = text;
+  }
+  function getDieText(el) {
+    const face = dieFaceEl(el);
+    return face ? (face.dataset.final || face.textContent) : (el ? el.textContent : "");
+  }
+
   function faceLabel(face) {
     if (!face || typeof face !== "object") return "—";
     const parts = Object.entries(face).filter(([k, v]) => k !== "raw" && Number(v) > 0);
@@ -2576,30 +2675,47 @@
     });
   }
 
+  // Dice are told apart by position ("Die 2"); their stored ids are only engine keys.
+  function dieName(pc, id) {
+    const at = ((pc && pc.dice) || []).findIndex((die) => String(die.id) === String(id));
+    return at >= 0 ? `Die ${at + 1}` : "Die";
+  }
+
   function omenDieChart(pc, shown, uses) {
     const dice = (pc && pc.dice) || [];
     if (!dice.length) return "";
     const marks = omenMarks(pc);
     const up = new Map((shown || []).map((d) => [String(d.die), Number(d.value) - 1]));
-    const chart = `<div class="omen-dice" aria-label="Die faces">${dice.map((die) => {
+    const chart = `<div class="omen-dice" aria-label="Die faces">${dice.map((die, dieIndex) => {
       const id = die.id || "die";
       const faces = die.faces || [];
       return `<div class="omen-die" data-die="${esc(id)}">
-        <div class="omen-die-id">${esc(id)}</div>
+        <div class="omen-die-id">Die ${dieIndex + 1}</div>
         <div class="omen-faces">${faces.map((face, index) => {
           const mark = marks.faces.get(`${id}:${index}`);
           const live = faceLabel(face);
-          const label = mark && mark.restored ? faceLabel(mark.restored) : live;
-          const kind = mark ? mark.kind : (live !== "—" ? "live" : "");
+          const ghost = !!(mark && mark.restored);
+          const label = ghost ? faceLabel(mark.restored) : live;
           const shownIndex = (shown || []).findIndex((d) => String(d.die) === String(id));
-          const use = shownIndex >= 0 && up.get(id) === index ? ((uses || [])[shownIndex] || "open") : "open";
-          const upFace = up.has(id) && up.get(id) === index ? " up" : "";
-          const useCls = use === "spent" ? " used" : (use === "partial" ? " partial" : "");
+          const isUp = up.has(id) && up.get(id) === index;
+          const use = shownIndex >= 0 && isUp ? ((uses || [])[shownIndex] || "open") : "open";
           const tip = mark ? mark.name : (label === "—" ? "Blank" : label);
-          const markLine = mark
-            ? `<span class="mark">${esc(mark.kind === "cursed" ? "Dark" : mark.kind)}</span>`
-            : "";
-          return `<span class="face-cell ${kind}${upFace}${useCls}" title="${esc(tip)}">${esc(label)}${markLine}</span>`;
+          // Same small solid Studio's die chart draws: the die's own shape, one per face.
+          const swatch = !isUp
+            ? ["rgba(232,220,200,.06)", "rgba(232,220,200,.16)"]
+            : (use === "spent" ? ["rgba(138,128,116,.28)", "#8a8074"]
+              : (use === "partial" ? ["rgba(198,161,90,.16)", "rgba(198,161,90,.75)"]
+                : ["rgba(198,161,90,.22)", "#C6A15A"]));
+          const look = {
+            sides: Math.max(1, faces.length), fill: swatch[0], rim: swatch[1], rimWidth: 1.75,
+            small: true, plant: 1, ink: isUp ? "#E8DCC8" : "#C4B7A4",
+            wear: mark ? mark.kind : "none",
+            content: DMDice.faceContent(ghost ? mark.restored : face),
+            opacity: ghost ? 0.4 : (use === "spent" ? 0.4 : 1),
+          };
+          return solidHtml(`face-cell dcell${mark ? " " + mark.kind : ""}${isUp ? " up" : ""}`, look, look,
+            `<span class="sr-only">${esc(label === "—" ? "Blank" : label)}${mark ? `, ${esc(mark.kind === "cursed" ? "Dark" : mark.kind)}` : ""}</span>`,
+            ` title="${esc(tip)}"`);
         }).join("")}</div>
       </div>`;
     }).join("")}</div>`;
@@ -4100,23 +4216,35 @@
     const shown = s.last_shown || [];
     const uses = dieUses(shown, pool, poolAtRoll);
     const spin = rollDice ? " rolling" : "";
+    const poolPattern = DMDice.parsePattern((dieKinds().pool || {}).pattern);
     const dice = shown.length ? `<div class="dice">${shown.map((d, i) => {
       const faceMark = marks.faces.get(`${d.die}:${Number(d.value) - 1}`);
       const live = faceLabel(d.face);
       // Cracked/dulled faces are emptied in state; show the lost face so the mark reads.
-      const face = (faceMark && faceMark.restored && live === "—")
-        ? faceLabel(faceMark.restored) : live;
+      const ghost = !!(faceMark && faceMark.restored && live === "—");
+      const faceObj = ghost ? faceMark.restored : d.face;
+      const face = ghost ? faceLabel(faceMark.restored) : live;
       const blank = live === "—" && !faceMark;
-      const shownFace = spin ? "·" : face;
       const markCls = faceMark ? ` ${faceMark.kind}` : (blank ? " blank" : "");
-      const use = uses[i] || "open";
+      const use = spin ? "open" : (uses[i] || "open");
       const spentCls = spin ? "" : (use === "spent" ? " spent" : (use === "partial" ? " partial" : ""));
       const title = faceMark
         ? faceMark.name
         : (use === "spent" ? "Used this round" : (use === "partial" ? "Part used" : ""));
-      return `<div class="die${markCls}${spentCls}${spin}"${title ? ` title="${esc(title)}"` : ""}>
-        <div class="die-id">${esc(d.die || "die")}</div>
-        <div class="face" data-final="${esc(face)}">${esc(shownFace)}</div></div>`;
+      const dieDef = ((pc.dice || []).find((x) => String(x.id) === String(d.die)) || {});
+      const paint = DMDice.paint(use);
+      const rest = {
+        sides: Math.max(1, (dieDef.faces || []).length || 4),
+        fill: solidCss(paint.fill), rim: solidCss(paint.rim), rimWidth: 1.75,
+        pattern: poolPattern, wear: faceMark ? faceMark.kind : "none",
+        ink: "#1B2838", plant: 1, content: DMDice.faceContent(faceObj),
+        opacity: ghost ? 0.4 : paint.content_opacity,
+      };
+      const flying = Object.assign({}, rest, { plant: 0, content: null, wear: "none" });
+      const name = dieName(pc, d.die);
+      return solidHtml(`die${markCls}${spentCls}${spin}`, rest, spin ? flying : rest,
+        `<span class="die-id">${esc(name)}</span>`,
+        ` role="img" aria-label="${esc(`${name}: ${face}`)}"${title ? ` title="${esc(title)}"` : ""}`);
     }).join("")}</div>` : "";
     const dieChart = poolRules ? omenDieChart(pc, shown, uses) : "";
     const d20Badges = omenD20Badges(marks);
@@ -4388,8 +4516,12 @@
       if (faces.length === 1) faces = [faces[0], faces[0]];
       if (faces.length > 2) faces = faces.slice(0, 2);
     }
-    const diceHtml = faces.map((n) =>
-      `<div class="d20 ${dieClass}">${esc(n)}</div>`).join("");
+    const enemyDie = dieKind(boss ? "boss" : "enemy");
+    const diceHtml = faces.map((n) => solidHtml(`d20 ${dieClass}`, {
+      sides: enemyDie.sides, fill: enemyDie.fill, rim: enemyDie.rim, rimWidth: enemyDie.rimWidth,
+      pattern: enemyDie.pattern, ink: enemyDie.ink, plant: 1,
+      content: { kind: "text", text: String(n) },
+    })).join("");
     const faceHint = faces.length > 1 ? faces.join(" · ") : pending.d20;
     return `<div class="oncoming">
         <div class="who">${esc(pending.attacker_name || "Something")} strikes</div>
@@ -4460,10 +4592,15 @@
     const outcome = g.outcome || "";
     const dice = faces.map((face) => {
       const hit = Number(face) >= threshold;
-      return `<div class="hits-die die${hit ? " hit" : ""}">`
-        + `<div class="die-id">d${esc(sides)}</div>`
-        + `<div class="face" data-final="${esc(String(face))}">${esc(String(face))}</div>`
-        + `</div>`;
+      const look = {
+        sides, plant: 1, pattern: "solid", rimWidth: hit ? 3 : 2,
+        fill: hit ? "#E4C878" : "#E8DCC8",
+        rim: hit ? "rgba(198,161,90,.95)" : "rgba(27,40,56,.55)",
+        ink: hit ? "#5A4010" : "#16202c",
+        content: { kind: "text", text: String(face) },
+      };
+      return solidHtml(`hits-die die${hit ? " hit" : ""}`, look, look,
+        `<span class="die-id">d${esc(sides)}</span>`);
     }).join("");
     return `<div class="hits-well" data-hits-well="1">`
       + `<div class="who">${esc(action)}</div>`
@@ -5037,7 +5174,7 @@
       if (blow) {
         blow.classList.add("rolling");
         diceSfx.d20();
-        tumbleFace(blow, blow.textContent, { ms: 1300, frames: D20_FRAMES });
+        tumbleFace(blow, getDieText(blow), { ms: 1300, frames: D20_FRAMES });
       }
     }
     if (flags.freshHits) {
@@ -5969,10 +6106,14 @@
     const ms = (opts && opts.ms) || 1500;
     const delay = (opts && opts.delay) || 0;
     if (!el) return;
+    // The die keeps its text on an svg <text> face; the roll also turns the solid toward it.
+    const host = el.classList.contains("dsolid") ? el : (el.closest ? el.closest(".dsolid") : null);
+    const target = (el.classList.contains("dsolid") && dieFaceEl(el)) || el;
     if (!motionOk()) {
-      el.textContent = finalText;
+      target.textContent = finalText;
       return;
     }
+    if (host && host._solid) DMDice.roll(host, ms, delay);
     const born = performance.now();
     let last = -Infinity;
     const step = (now) => {
@@ -5982,12 +6123,12 @@
       if (t < ms) {
         const pace = 80 + (t / ms) * (t / ms) * 200;
         if (now - last >= pace) {
-          el.textContent = frames[Math.floor(Math.random() * frames.length)];
+          target.textContent = frames[Math.floor(Math.random() * frames.length)];
           last = now;
         }
         requestAnimationFrame(step);
       } else {
-        el.textContent = finalText;
+        target.textContent = finalText;
         const die = el.classList.contains("d20") ? el : el.closest(".die");
         if (die) {
           die.classList.remove("rolling");
@@ -5996,18 +6137,25 @@
         if (opts && opts.onDone) opts.onDone();
       }
     };
-    el.textContent = "·";
+    target.textContent = "·";
     requestAnimationFrame(step);
   }
 
   function tumblePoolDice() {
-    const faces = document.querySelectorAll(".die.rolling .face");
-    if (!faces.length) return;
+    const dice = document.querySelectorAll(".die.rolling.dsolid");
+    if (!dice.length) return;
     diceSfx.pool();
-    faces.forEach((face, i) => {
-      tumbleFace(face, face.dataset.final || face.textContent, {
-        delay: i * 220, ms: 1450 + i * 180, frames: POOL_FRAMES,
-      });
+    dice.forEach((die, i) => {
+      const settle = () => {
+        die.classList.remove("rolling");
+        die.classList.add("settled");
+      };
+      if (!motionOk()) {
+        if (die._solid) DMDice.draw(die, die._solid);
+        settle();
+        return;
+      }
+      DMDice.roll(die, 1450 + i * 180, i * 220, { reveal: 0.6, done: settle });
     });
   }
 
@@ -6017,6 +6165,9 @@
     const die = $("theater-die");
     const dieB = $("theater-die-b");
     const label = $("theater-die-label");
+    const chrome = kind === "red" ? "omen" : (kind === "enemy" ? "enemy" : (kind === "boss" ? "boss" : "player"));
+    paintDie(die, chrome, "·");
+    paintDie(dieB, chrome, "·");
     if (die) {
       die.classList.toggle("red-die", kind === "red");
       die.classList.toggle("enemy-die", kind === "enemy");
@@ -6159,10 +6310,11 @@
     const dieB = $("theater-die-b");
     const panel = $("theater");
     const marks = omenMarks(state && state.pc);
+    const mode = theaterMode(g);
     const enemy = isEnemyTheater(g);
     const boss = isBossTheater(g);
     setTheaterDieMode(theaterDieKind(g));
-    die.textContent = "·";
+    setDieText(die, "·");
     die.classList.remove("settled", "omen-short", "omen-worse", "hidden");
     // Enemy / boss chrome stays visually distinct — don't muddle with omen marks.
     die.classList.toggle("omen-short", !enemy && !!marks.shortThrow);
@@ -6177,7 +6329,7 @@
     }
     const faceB = boss && faces && faces.length > 1 ? String(faces[1]) : "";
     if (dieB) {
-      dieB.textContent = "·";
+      setDieText(dieB, "·");
       dieB.classList.remove("settled", "omen-short", "omen-worse", "rolling");
     }
     const omenHost = $("theater-omen");
@@ -6188,18 +6340,18 @@
     if (mode === "protocol") {
       die.classList.remove("rolling");
       die.classList.add("settled");
-      die.textContent = face;
+      setDieText(die, face);
       $("theater-read").innerHTML = gateHtml(g, marks);
       return;
     }
     const reveal = () => {
       die.classList.remove("rolling");
       die.classList.add("settled");
-      die.textContent = boss && faces && faces.length ? String(faces[0]) : face;
+      setDieText(die, boss && faces && faces.length ? String(faces[0]) : face);
       if (dieB && faceB) {
         dieB.classList.remove("rolling");
         dieB.classList.add("settled");
-        dieB.textContent = faceB;
+        setDieText(dieB, faceB);
       }
       $("theater-read").innerHTML = gateHtml(g, marks);
     };
@@ -6238,7 +6390,7 @@
     const faces = (o.dice && o.dice.length) ? o.dice : [o.d20];
     const shown = faces.filter((n) => n != null && n !== "").map(String);
     setTheaterDieMode(true);
-    die.textContent = "·";
+    setDieText(die, "·");
     die.classList.remove("settled", "omen-short", "omen-worse");
     die.classList.toggle("omen-short", !!marks.shortThrow);
     die.classList.toggle("omen-worse", !!marks.worseRoll);
@@ -6259,7 +6411,7 @@
     const reveal = () => {
       die.classList.remove("rolling");
       die.classList.add("settled");
-      die.textContent = face;
+      setDieText(die, face);
     };
     if (!motionOk()) { reveal(); return; }
     tumbleFace(die, face, { ms: 1600, frames: D20_FRAMES });
@@ -6337,11 +6489,18 @@
       .map(([attr, n]) => (n > 1 ? `${attr}×${n}` : attr))
       .join(" · ");
   }
+  // A small die of the right shape beside each forged die's name.
+  function forgeIcon(die) {
+    return {
+      sides: Math.max(1, (die.faces || []).length || 4), small: true, plant: 1, pattern: "solid",
+      fill: "rgba(232,220,200,.12)", rim: "rgba(198,161,90,.9)", rimWidth: 1.75,
+    };
+  }
   function renderForge() {
     const box = $("forge");
     if (!box) return;
     box.innerHTML = forge.map((die, di) => `
-      <div class="create-die"><h3>${esc(die.id)}</h3>
+      <div class="create-die"><h3>${solidHtml("forge-die-icon", forgeIcon(die), forgeIcon(die))}Die ${di + 1}</h3>
       <div class="face-grid">
       ${die.faces.map((f, fi) => {
         const slots = faceSlots(f);
@@ -6349,13 +6508,13 @@
         const lab = forgeFaceLab(f);
         return `
         <div class="face-cell ${set ? "is-set" : "is-blank"}"
-             aria-label="${esc(die.id)} face ${fi + 1}: ${esc(lab)}">
+             aria-label="Die ${di + 1} face ${fi + 1}: ${esc(lab)}">
           <div class="face-tri">
           ${slots.map((attr, si) => `
             <button type="button" class="face-slot ${attr ? "is-set" : ""}"
                     data-die="${di}" data-face="${fi}" data-slot="${si}"
                     data-attr="${esc(attr || "")}"
-                    aria-label="${esc(die.id)} face ${fi + 1} slot ${si + 1}: ${esc(attr || "empty")}. Click to change.">
+                    aria-label="Die ${di + 1} face ${fi + 1} slot ${si + 1}: ${esc(attr || "empty")}. Click to change.">
               <span class="face-ico">${attrIcon(attr || "")}</span>
             </button>`).join("")}
           </div>
@@ -6459,7 +6618,7 @@
     setText("create-body-label", labels.create_body || "Body and Sanity");
     setText("create-body-lead", labels.create_body_lead
       || "Twenty-five points, split between HP and Sanity. You choose the balance.");
-    setText("create-dice-label", labels.create_dice || "Iron and Glass");
+    setText("create-dice-label", labels.create_dice || "Four dice");
     setText("create-dice-lead", labels.create_dice_lead
       || "Ten points across two dice. Three icon slots per face — mix stats. Icons are the points.");
     const sanityWord = labels.sanity || "Sanity";

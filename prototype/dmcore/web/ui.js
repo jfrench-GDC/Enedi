@@ -72,7 +72,7 @@
       const faces = die.faces || [];
       const slotLocked = di >= unlocked;
       return `<div class="progress-die${slotLocked ? " locked" : ""}">
-        <div class="progress-die-id">${esc(id)}${slotLocked ? " · locked" : ""}</div>
+        <div class="progress-die-id">Die ${di + 1}${slotLocked ? " · locked" : ""}</div>
         <div class="progress-faces">${faces.map((face, fi) => {
           const pts = facePts(face);
           const room = Math.max(0, 3 - pts);

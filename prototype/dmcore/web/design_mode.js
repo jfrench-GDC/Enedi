@@ -229,7 +229,7 @@
       const idx = doc.npcs.indexOf(n);
       const lines = n.lines || {};
       const lineKeys = Object.keys(lines).filter((k) => typeof lines[k] === "string");
-      const defaults = ["ask", "stay", "plea_success", "plea_fail", "knife_resolve", "knife_finesse", "knife_fail", "knife_hold"];
+      const defaults = ["ask", "stay", "plea_success", "plea_fail", "knife_resolve", "knife_force", "knife_force_fail", "knife_fail", "knife_hold"];
       const keys = [...new Set(defaults.concat(lineKeys))];
       const lineFields = keys.map((key) =>
         `<label>${esc(key)}<textarea data-npc-line="${idx}:${esc(key)}">${esc(lines[key] || "")}</textarea></label>`
@@ -728,7 +728,7 @@
       const n = doc.npcs[Number(idx)];
       if (!n) return;
       const keys = Object.keys(n.lines || {}).concat(
-        ["ask", "stay", "plea_success", "plea_fail", "knife_resolve", "knife_finesse", "knife_fail", "knife_hold"]
+        ["ask", "stay", "plea_success", "plea_fail", "knife_resolve", "knife_force", "knife_force_fail", "knife_fail", "knife_hold"]
       );
       writeSoundsFromDom(n, `npc:${idx}`, [...new Set(keys)].filter((k) => !/dc$/i.test(k)));
     }

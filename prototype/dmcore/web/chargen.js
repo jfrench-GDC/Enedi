@@ -266,10 +266,26 @@
         const dice = at(sheet, section.key);
         if (Array.isArray(dice) && dice.length) {
           body = h("dl", "cg-pairs");
-          dice.forEach((die) => {
-            const faces = rows(die, "faces").map((face) => (face && typeof face === "object" && Object.keys(face).length
+          dice.forEach((die, index) => {
+            const list = rows(die, "faces");
+            const faces = list.map((face) => (face && typeof face === "object" && Object.keys(face).length
               ? Object.entries(face).map(([a, n]) => (n > 1 ? `${a}×${n}` : a)).join("+") : "blank"));
-            kids(body, h("dt", "", String(die.id || "").toUpperCase()), h("dd", "", faces.join(" · ")));
+            const dd = h("dd", "cg-die-faces");
+            dd.setAttribute("aria-label", faces.join(", "));
+            // One small die per face, drawn by the same renderer the table uses.
+            if (window.DMDice) {
+              list.forEach((face, at) => {
+                const cell = h("span", "cg-die-face");
+                cell.title = faces[at];
+                cell.innerHTML = DMDice.svg({
+                  sides: Math.max(1, list.length), small: true, plant: 1, rimWidth: 1.75,
+                  fill: "rgba(232,220,200,.14)", rim: "rgba(198,161,90,.9)", ink: "#E8DCC8",
+                  content: DMDice.faceContent(face),
+                });
+                dd.appendChild(cell);
+              });
+            } else dd.textContent = faces.join(" · ");
+            kids(body, h("dt", "", `Die ${index + 1}`), dd);
           });
         }
       }
