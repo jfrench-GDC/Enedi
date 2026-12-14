@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import email.message
 import gzip
 import http.cookiejar
+import io
+import json
 import os
 import tempfile
 import threading
@@ -13,6 +17,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
+from dmcore import studio_web
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
 
@@ -93,6 +98,188 @@ class TestStudioWeb(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertNotEqual(body.decode(), INDEX)
         self.assertEqual(self.get(f"/classic/gm?k={TOKEN}")[0], 200)
+
+
+    def post(self, path: str, body: dict) -> tuple[int, dict]:
+        request = urllib.request.Request(
+            self.base + path, data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json"})
+        try:
+            with self.opener.open(request) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def test_studio_reads_the_hosts_scenarios_and_pictures(self) -> None:
+        self.assertEqual(self.get("/api/studio/scenarios")[0], 403)
+        self.get(f"/play?k={TOKEN}")
+        code, _, body = self.get("/api/studio/scenarios")
+        self.assertEqual(code, 200)
+        files = {row["file"]: row["text"] for row in json.loads(body)["files"]}
+        self.assertIn("id: the-haunting", files["the_haunting.yaml"])
+        code, _, body = self.get("/api/studio/scenario?file=the_haunting.yaml")
+        self.assertEqual((code, json.loads(body)["file"]), (200, "the_haunting.yaml"))
+        self.assertEqual(self.get("/api/studio/scenario?file=../dmcore/serve.py")[0], 400)
+
+        code, mime, body = self.get("/api/studio/picture?owner=library.yaml&name=join-table.png")
+        self.assertEqual((code, mime, body[:4]), (200, "image/png", b"\x89PNG"))
+        art = [*Path(SCENARIOS, "library.art").glob("*.jpg")][0].name
+        self.assertEqual(self.get(f"/api/studio/picture?path=library.art/{art}")[1], "image/jpeg")
+        for bad in ("owner=library.yaml&name=../the_haunting.yaml", "path=the_haunting.yaml",
+                    "path=../dmcore/serve.py", "path=library.art/../the_haunting.yaml"):
+            self.assertEqual(self.get(f"/api/studio/picture?{bad}")[0], 404, bad)
+
+    def test_play_cannot_launch_a_shared_party_table_but_gm_can(self) -> None:
+        """Shared-token multi-seat: /play clears dm_gm, so /api/launch needs /gm."""
+        self.get(f"/play?k={TOKEN}")
+        code, body = self.post("/api/launch", {"file": "nightmare_dicebound.yaml", "fresh": False})
+        self.assertEqual(code, 403, body)
+        self.assertIn("/gm", body.get("error", ""))
+        self.get(f"/gm?k={TOKEN}")
+        code, body = self.post("/api/launch", {"file": "nightmare_dicebound.yaml", "fresh": False})
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body.get("running_file"), "nightmare_dicebound.yaml")
+        code, body = self.post("/api/launch", {"file": "the_haunting.yaml", "fresh": False})
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body.get("running_file"), "the_haunting.yaml")
+
+    def test_studio_tools_run_on_the_host_and_writes_need_the_gm_page(self) -> None:
+        ran = []
+
+        def run(args, payload=None):
+            ran.append((args, payload))
+            return {"ok": True}
+
+        with patch.object(studio_web, "_run", run):
+            self.assertEqual(self.post("/api/studio/catalog", {"action": "--check-kernels"})[0], 403)
+            self.get(f"/play?k={TOKEN}")
+            self.assertEqual(self.post("/api/studio/catalog", {
+                "action": "--check-kernels", "payload": {"kernels": {}}}), (200, {"ok": True}))
+            self.assertTrue(ran[-1][0][0].endswith("build_catalog.py"))
+            self.assertEqual(ran[-1][0][1:], ["--check-kernels"])
+            self.assertEqual(ran[-1][1], {"kernels": {}})
+            self.assertEqual(self.post("/api/studio/catalog", {"action": "--evil"})[0], 400)
+            # The Haunting seats four; the shared link changes no host files.
+            self.assertEqual(self.post("/api/studio/catalog", {"action": "--save", "payload": {}})[0], 403)
+            self.assertEqual(self.post("/api/studio/author", {"dry": False})[0], 403)
+            self.assertEqual(self.post("/api/studio/author", {"dry": True})[0], 200)
+            self.assertEqual(ran[-1][0][:3], ["-m", "dmcore.studio_author", "--root"])
+            self.assertEqual(self.post("/api/studio/pack", {"action": "--scan"})[0], 403)
+
+            self.get(f"/gm?k={TOKEN}")
+            self.assertEqual(self.post("/api/studio/catalog", {"action": "--save", "payload": {"id": "x"}})[0], 200)
+            self.assertEqual(ran[-1][0][1:], ["--save"])
+            self.assertEqual(self.post("/api/studio/pack", {"action": "--rm"})[0], 400)
+            code, _, body = self.get("/api/studio/rules")
+            self.assertEqual((code, json.loads(body)), (200, {"ok": True}))
+
+    def test_platform_relay_reaches_only_the_platform(self) -> None:
+        auth = studio_web.platform_bases()[0]
+        self.assertTrue(studio_web.relay_allowed(f"{auth}/get-session"))
+        self.assertTrue(studio_web.relay_allowed(studio_web.platform_bases()[2]))
+        for url in ("https://example.com/", f"{auth}/../../other", f"{auth}/%2e%2e/x",
+                    auth.replace("https://", "https://user@"), auth + "x/get-session",
+                    "file:///etc/passwd", auth.replace("https://", "http://")):
+            self.assertFalse(studio_web.relay_allowed(url), url)
+
+        self.assertEqual(self.post("/api/platform", {"url": f"{auth}/get-session"})[0], 403)
+        self.get(f"/play?k={TOKEN}")
+        self.assertEqual(self.post("/api/platform", {"method": "GET", "url": "https://example.com/"})[0], 403)
+
+        sent = []
+
+        class Reply(io.BytesIO):
+            status = 200
+
+            def __init__(self) -> None:
+                super().__init__(b'{"ok":true}')
+                self.headers = email.message.Message()
+                self.headers["Set-Cookie"] = "__Secure-neon-auth.session_token=abc; Path=/"
+                self.headers["Set-Cookie"] = "other=1"
+                self.headers["set-auth-jwt"] = "jwt"
+
+        def open_(request, timeout=None):
+            sent.append(request)
+            return Reply()
+
+        with patch.object(studio_web._OPENER, "open", open_):
+            code, reply = self.post("/api/platform", {
+                "method": "POST", "url": f"{auth}/sign-in/email",
+                "headers": [["Origin", "http://localhost"], ["Host", "evil"], ["Cookie", "a=b"]],
+                "body": base64.b64encode(b'{"email":"x"}').decode()})
+        self.assertEqual(code, 200)
+        self.assertEqual(reply["status"], 200)
+        self.assertEqual(base64.b64decode(reply["body"]), b'{"ok":true}')
+        cookies = [value for name, value in reply["headers"] if name.lower() == "set-cookie"]
+        self.assertEqual(len(cookies), 2)
+        request = sent[0]
+        self.assertEqual((request.get_method(), request.data), ("POST", b'{"email":"x"}'))
+        self.assertEqual(request.get_header("Origin"), "http://localhost")
+        self.assertEqual(request.get_header("Cookie"), "a=b")
+        self.assertIsNone(request.get_header("Host"))
+
+
+class TestRoleScopedLaunch(unittest.TestCase):
+    """Host credential alone may switch scenarios from /play when invites are scoped."""
+
+    def setUp(self) -> None:
+        self.build = tempfile.TemporaryDirectory()
+        root = Path(self.build.name)
+        (root / "index.html").write_text(INDEX)
+        (root / "app.js").write_text("export default async function init() {}")
+        (root / "app_bg.wasm").write_bytes(b"\0asm\1\0\0\0")
+        self.env = patch.dict(os.environ, {"DM_STUDIO_WEB": str(root)})
+        self.env.start()
+        self.host = "host-scoped-token"
+        self.guest = "guest-scoped-token"
+        self.app = build_app(
+            os.path.join(SCENARIOS, "the_haunting.yaml"), db=":memory:", campaign_id="scoped",
+            provider=ScriptedProvider(["."]), seed=1, token=self.host, guest_token=self.guest)
+        self.httpd = make_server(self.app, "127.0.0.1", 0)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.app.store.close()
+        self.env.stop()
+        self.build.cleanup()
+
+    def _opener(self):
+        return urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def _get(self, opener, path: str) -> int:
+        with opener.open(self.base + path) as reply:
+            return reply.status
+
+    def _post(self, opener, path: str, body: dict) -> tuple[int, dict]:
+        request = urllib.request.Request(
+            self.base + path, data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json"})
+        try:
+            with opener.open(request) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def test_host_play_launches_and_guest_cannot(self) -> None:
+        host = self._opener()
+        self.assertEqual(self._get(host, f"/play?k={self.host}"), 200)
+        code, body = self._post(host, "/api/launch", {
+            "file": "nightmare_dicebound.yaml", "fresh": False,
+        })
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body.get("running_file"), "nightmare_dicebound.yaml")
+
+        guest = self._opener()
+        self.assertEqual(self._get(guest, f"/join?k={self.guest}"), 200)
+        code, body = self._post(guest, "/api/launch", {
+            "file": "the_haunting.yaml", "fresh": False,
+        })
+        self.assertEqual(code, 403, body)
+        self.assertIn("gm", body.get("error", "").lower())
 
 
 if __name__ == "__main__":

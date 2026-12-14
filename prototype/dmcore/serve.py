@@ -56,7 +56,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import creation, environment, gm_desk, kernels
+from . import creation, environment, gm_desk, kernels, studio_web
 from . import paths
 from .audio import content_type, list_loops, resolve_loop, store_loop
 from .author import (
@@ -3505,6 +3505,87 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             except json.JSONDecodeError:
                 return {}
 
+        def _studio_reader(self) -> bool:
+            """Studio's host reads: like /api/library, any host token; on a
+            role-scoped table, only the host."""
+            return self._token_ok() and (not app.guest_token or self._is_gm())
+
+        def _studio_body(self) -> dict | None:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length > studio_web.RELAY_LIMIT:
+                return None
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                body = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                return None
+            return body if isinstance(body, dict) else None
+
+        def _studio_get(self, route: str, query: dict) -> None:
+            if not self._studio_reader():
+                self._json(403, {"error": "the host's library is for the host"})
+                return
+            first = lambda key: (query.get(key) or [""])[0]
+            try:
+                if route == "scenarios":
+                    self._json(200, studio_web.scenario_files())
+                elif route == "scenario":
+                    self._json(200, studio_web.scenario_file(first("file")))
+                elif route == "rules":
+                    self._json(200, studio_web.rules_catalog())
+                elif route == "picture":
+                    found = studio_web.picture(first("owner"), first("name"), first("path"))
+                    if found is None:
+                        self._json(404, {"error": "no such picture"})
+                    else:
+                        self._send(200, found.read_bytes(), studio_web.picture_type(found),
+                                   {"Cache-Control": "private, max-age=300"})
+                else:
+                    self._json(404, {"error": "not found"})
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+
+        def _studio_post(self, route: str) -> None:
+            body = self._studio_body()
+            if body is None:
+                self._json(400, {"error": "send one JSON object"})
+                return
+            if route == "platform":
+                try:
+                    self._json(200, studio_web.relay(body))
+                except studio_web.Refused as exc:
+                    self._json(403, {"error": str(exc)})
+                except OSError:
+                    self._json(502, {"error": "the Enedi platform did not answer"})
+                return
+            if not self._studio_reader():
+                self._json(403, {"error": "the host's library is for the host"})
+                return
+            if studio_web.writes(route, body) and not self._is_gm():
+                self._json(403, {"error": "open the table's /gm page to change the host's files"})
+                return
+            payload = body.get("payload")
+            try:
+                if route == "catalog":
+                    result = studio_web.catalog(str(body.get("action") or ""), payload)
+                elif route == "author":
+                    result = studio_web.author(body)
+                elif route == "pack":
+                    result = studio_web.pack(str(body.get("action") or ""), payload)
+                elif route == "create-scenario":
+                    result = studio_web.create_scenario(body)
+                else:
+                    self._json(404, {"error": "not found"})
+                    return
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+
         def _send_studio_file(self, root: Path, path: str) -> bool:
             """Studio's browser code and fonts: static, so served without the table token.
             Browsers revalidate by ETag and get the wasm gzipped when they accept it."""
@@ -3799,6 +3880,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     return
                 self._json(200, app.transcriber.status())
                 return
+            if parsed.path.startswith("/api/studio/"):
+                self._studio_get(parsed.path.removeprefix("/api/studio/"), parse_qs(parsed.query))
+                return
             self._json(404, {"error": "not found"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -3806,6 +3890,11 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 self._json(403, {"error": "unauthorized"})
                 return
             path = urlparse(self.path).path
+            # Studio's browser build: host tools and the platform relay run
+            # outside the engine lock, like uploads.
+            if path == "/api/platform" or path.startswith("/api/studio/"):
+                self._studio_post(path.removeprefix("/api/studio/").removeprefix("/api/"))
+                return
             # Voice and place-loops are raw audio, not JSON, and stay outside the
             # engine lock so a long upload never stalls a roll.
             if path == "/api/audio":
