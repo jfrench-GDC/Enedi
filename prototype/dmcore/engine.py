@@ -41,6 +41,52 @@ from .state import (
 # --------------------------------------------------------------------------- #
 # Errors — each is a *rejected* action, surfaced to the GM so they can narrate it
 # --------------------------------------------------------------------------- #
+def _storyteller_spec(tuned: dict) -> dict:
+    """The authored Storyteller knobs, with classic defaults when a key is absent."""
+    again = tuned.get("again")
+    again = int(again) if again not in (None, "", False, 0) else None
+    if again is not None:
+        again = max(2, min(10, again))
+    if "ones_cancel" in tuned:
+        ones_cancel = bool(tuned.get("ones_cancel"))
+    else:
+        ones_cancel = again is None
+    if "botch" in tuned:
+        botch = bool(tuned.get("botch"))
+    else:
+        botch = bool(ones_cancel) and again is None
+    health = tuned.get("health") if isinstance(tuned.get("health"), list) else None
+    return {
+        "difficulty": int(tuned.get("difficulty", 6) or 6),
+        "again": again,
+        "ones_cancel": ones_cancel,
+        "botch": botch,
+        "marginal_at": int(tuned.get("marginal_at", 1) or 1),
+        "complete_at": int(tuned.get("complete_at", 3) or 3),
+        "exceptional_at": int(tuned.get("exceptional_at", 5) or 5),
+        "willpower_gain": max(0, int(tuned.get("willpower_gain", 1) or 0)),
+        "health": health,
+        "soak": str(tuned.get("soak") or "Stamina"),
+        "attack_attribute": str(tuned.get("attack_attribute") or "Strength"),
+        "attack_ability": str(tuned.get("attack_ability") or "Brawl"),
+    }
+
+
+def _storyteller_faces(engine, pool_n: int, again) -> list[int]:
+    """Roll a d10 pool, exploding each face at or over ``again``."""
+    faces: list[int] = []
+    remaining = max(0, int(pool_n))
+    guard = 0
+    while remaining > 0 and guard < 80:
+        face = int(engine.roller.roll("1d10").dice[0])
+        faces.append(face)
+        remaining -= 1
+        guard += 1
+        if again is not None and face >= again:
+            remaining += 1
+    return faces
+
+
 def _rating(ent, name: str):
     """A named rating on an actor: skill, characteristic, action, attribute, pool, or rank."""
     key = str(name or "").strip().lower()
@@ -987,7 +1033,11 @@ class Engine:
                 for name in engines.fitd.ATTRIBUTE_ACTIONS
             )
         )
-        if value is None and family not in ("tiny", "amber") and not paired_pool and not fitd_attr:
+        storyteller_initiative = (
+            family == "storyteller"
+            and str(ability or "").strip().lower() == "initiative"
+        )
+        if value is None and family not in ("tiny", "amber") and not paired_pool and not fitd_attr and not storyteller_initiative:
             # Tiny tests traits by fiction; Amber compares ranks.
             raise EngineError(f"{ent.name} has no rating for {ability}")
         value = 0 if value is None else int(value)
@@ -1245,40 +1295,48 @@ class Engine:
                 outcome = engines.fate.resolve(
                     dice_faces, value, opposition, invokes=0)
         elif family == "storyteller":
-            # Pool: explicit ``pool``, or ``Attribute+Ability``, or a single rating.
-            if pool is not None:
-                pool_n = max(0, int(pool))
-            elif "+" in str(ability or ""):
-                left, _, right = str(ability).partition("+")
-                a = _rating(ent, left.strip()) or 0
-                b = _rating(ent, right.strip()) or 0
-                pool_n = engines.storyteller.pool_size(a, b)
-            else:
-                pool_n = max(0, int(value))
-            marked = ent.data.get("health_marked")
-            if marked is not None and str(marked).strip() != "":
-                pen = engines.storyteller.health_penalty(int(marked))
-                if pen is None:
-                    raise EngineError(f"{ent.name} is incapacitated and cannot act")
-                pool_n = max(0, pool_n + int(pen))
-            if pool_n <= 0 and int(spend or 0) <= 0:
-                raise EngineError(f"{ent.name} has an empty dice pool for {ability}")
-            diff = int(dc if dc is not None else tuned.get("difficulty", 6))
-            again = tuned.get("again")
-            again = int(again) if again not in (None, "", False) else None
-            dice_faces = []
-            remaining = pool_n
-            # 10-again (CoD): each face at/over ``again`` adds one more die.
-            while remaining > 0:
+            asked = str(ability or purpose or "").strip().lower()
+            if asked == "initiative":
+                names = tuned.get("initiative") or ["Dexterity", "Wits"]
+                if not isinstance(names, list) or not names:
+                    names = ["Dexterity", "Wits"]
+                bonus = sum(int(_rating(ent, n) or 0) for n in names)
                 face = int(self.roller.roll("1d10").dice[0])
-                dice_faces.append(face)
-                remaining -= 1
-                if again is not None and face >= again:
-                    remaining += 1
-            outcome = engines.storyteller.roll(dice_faces, difficulty=diff, again=again)
-            if int(spend or 0) > 0:
-                outcome = engines.storyteller.apply_willpower(
-                    outcome, spent=int(spend))
+                dice_faces = [face]
+                outcome = engines.storyteller.initiative_result(face, bonus, names)
+            else:
+                spec = _storyteller_spec(tuned)
+                # Pool: explicit ``pool``, or ``Attribute+Ability``, or a single rating.
+                if pool is not None:
+                    pool_n = max(0, int(pool))
+                elif "+" in str(ability or ""):
+                    left, _, right = str(ability).partition("+")
+                    a = _rating(ent, left.strip()) or 0
+                    b = _rating(ent, right.strip()) or 0
+                    pool_n = engines.storyteller.pool_size(a, b)
+                else:
+                    pool_n = max(0, int(value))
+                marked = ent.data.get("health_marked")
+                if marked is not None and str(marked).strip() != "":
+                    pen = engines.storyteller.health_penalty(int(marked), spec["health"])
+                    if pen is None:
+                        raise EngineError(f"{ent.name} is incapacitated and cannot act")
+                    pool_n = max(0, pool_n + int(pen))
+                if pool_n <= 0 and int(spend or 0) <= 0:
+                    raise EngineError(f"{ent.name} has an empty dice pool for {ability}")
+                diff = int(dc if dc is not None else spec["difficulty"])
+                dice_faces = _storyteller_faces(self, pool_n, spec["again"])
+                outcome = engines.storyteller.roll(
+                    dice_faces, difficulty=diff, again=spec["again"],
+                    ones_cancel=spec["ones_cancel"], botch_on_ones=spec["botch"],
+                    marginal_at=spec["marginal_at"], complete_at=spec["complete_at"],
+                    exceptional_at=spec["exceptional_at"])
+                gained = int(spend or 0) * spec["willpower_gain"]
+                if gained > 0:
+                    outcome = engines.storyteller.apply_willpower(
+                        outcome, spent=gained, marginal_at=spec["marginal_at"],
+                        complete_at=spec["complete_at"],
+                        exceptional_at=spec["exceptional_at"])
         elif family == "pool":
             # Authored success pool: explicit size, Attribute+Skill, or one rating.
             if pool is not None:
@@ -1371,6 +1429,96 @@ class Engine:
         )
 
     # -- combat --
+    def _storyteller_family(self) -> bool:
+        from .engines import family_for
+        return family_for(getattr(self.campaign, "ruleset", "") or "") == "storyteller"
+
+    def _storyteller_pool_size(self, ent, spec: dict) -> int:
+        """Dice in a blow: an authored pool, else the attack attribute + ability, else NdM's count."""
+        from . import engines
+        raw = ent.data.get("pool")
+        if isinstance(raw, bool):
+            raw = None
+        if isinstance(raw, int):
+            return max(0, raw)
+        if isinstance(raw, str) and raw.strip().isdigit():
+            return max(0, int(raw.strip()))
+        attr = _rating(ent, spec["attack_attribute"]) or 0
+        ability = _rating(ent, spec["attack_ability"]) or 0
+        if attr or ability:
+            return engines.storyteller.pool_size(attr, ability)
+        damage = str(ent.data.get("damage") or "")
+        count, _, rest = damage.partition("d")
+        if count.strip().isdigit() and rest.strip():
+            return int(count.strip())
+        return 0
+
+    def _storyteller_soak_size(self, ent, spec: dict) -> int:
+        raw = ent.data.get("soak")
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            return max(0, raw)
+        return max(0, int(_rating(ent, spec["soak"]) or 0))
+
+    def _storyteller_blow(self, atk, tgt, purpose: str | None, spec: dict):
+        """One Storyteller blow: attack pool, soak pool, remaining successes as damage."""
+        from . import engines
+        pool_n = self._storyteller_pool_size(atk, spec)
+        marked = atk.data.get("health_marked")
+        if marked is not None and str(marked).strip() != "":
+            pen = engines.storyteller.health_penalty(int(marked), spec["health"])
+            if pen is None:
+                raise EngineError(f"{atk.name} is incapacitated and cannot act")
+            pool_n = max(0, pool_n + int(pen))
+        if pool_n <= 0:
+            raise EngineError(f"{atk.name} has an empty dice pool")
+        faces = _storyteller_faces(self, pool_n, spec["again"])
+        rolled = engines.storyteller.roll(
+            faces, difficulty=spec["difficulty"], again=spec["again"],
+            ones_cancel=spec["ones_cancel"], botch_on_ones=spec["botch"],
+            marginal_at=spec["marginal_at"], complete_at=spec["complete_at"],
+            exceptional_at=spec["exceptional_at"])
+        soak_n = self._storyteller_soak_size(tgt, spec)
+        soak_faces = _storyteller_faces(self, soak_n, spec["again"]) if soak_n else []
+        soaked = engines.storyteller.roll(
+            soak_faces, difficulty=spec["difficulty"], again=spec["again"],
+            ones_cancel=spec["ones_cancel"], botch_on_ones=spec["botch"],
+            marginal_at=1, complete_at=spec["complete_at"],
+            exceptional_at=spec["exceptional_at"]) if soak_faces else None
+        soak_successes = int(soaked.total) if soaked is not None and soaked.level != "botch" else 0
+        net = 0 if rolled.level == "botch" else max(0, int(rolled.total) - soak_successes)
+        if net:
+            tgt.data["health_marked"] = int(tgt.data.get("health_marked") or 0) + net
+            self.apply_damage(tgt.id, net, source=f"{atk.name}'s attack")
+        outcome = rules.AttackOutcome(
+            natural=int(rolled.total), to_hit=0, ac=soak_successes, hit=net > 0,
+            critical=rolled.level == "exceptional", fumble=rolled.level == "botch",
+            damage=net, damage_formula="d10 pool")
+        self._results.append({
+            "kind": "attack", "attacker": atk.id, "target": tgt.id,
+            "result": outcome.to_dict(),
+            "storyteller": {
+                "dice": list(rolled.detail.get("dice") or []),
+                "successes": int(rolled.total),
+                "soak": soak_successes,
+                "soak_dice": list((soaked.detail or {}).get("dice") or []) if soaked else [],
+                "level": rolled.level,
+            },
+        })
+        return outcome
+
+    def _storyteller_attack(self, atk, tgt, purpose: str | None):
+        spec = _storyteller_spec(self._rules())
+        outcome = self._storyteller_blow(atk, tgt, purpose, spec)
+        if atk.kind == "pc" and tgt.kind == "enemy" and tgt.alive() and outcome.hit:
+            self._ensure_fight(atk)
+            self._storyteller_blow(tgt, atk, f"{tgt.name} answers", spec)
+        elif atk.kind == "pc" and tgt.kind == "enemy" and tgt.alive():
+            self._ensure_fight(atk)
+        clock = self._advance_round(atk)
+        if clock and self._results:
+            self._results[-1]["clock"] = clock
+        return outcome
+
     def attack(self, attacker: str, target: str, damage_formula: str | None = None,
                purpose: str | None = None):
         """Resolve one attack: to-hit vs AC, then (on a hit) apply damage.
@@ -1388,6 +1536,8 @@ class Engine:
             tgt = self._require_hostile_here(atk, target)
         elif not tgt.alive():
             raise TargetDownError(f"{tgt.name!r} is already down")
+        if self._storyteller_family():
+            return self._storyteller_attack(atk, tgt, purpose)
         to_hit = atk.data.get("to_hit", (atk.data.get("modifiers") or {}).get("attack", 0))
         roll_formula = "1d20" + (f"+{to_hit}" if to_hit > 0 else (f"{to_hit}" if to_hit < 0 else ""))
         rec = self.roll(roll_formula, actor=attacker, purpose=purpose or f"attack {tgt.name}")

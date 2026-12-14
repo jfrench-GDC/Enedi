@@ -59,11 +59,8 @@
         "abilities": [
           {
             "name": "Impale",
-            "cost": {
-              "Brawn": 1
-            },
-            "effect": {
-              "damage": "1d4"
+            "check": {
+              "ability": "Strength+Melee"
             }
           }
         ],
@@ -82,13 +79,13 @@
       "hunter-cell": {
         "id": "hunter-cell",
         "name": "Hunter Cell",
-        "ac": 6,
         "book-credit-author": "Mark Rein·Hagen",
         "book-credit-designer": "Mark Rein·Hagen",
         "book-credit-developer": "Enedi",
         "book-credit-publisher": "White Wolf",
-        "damage": "2d6",
         "hp": 10,
+        "pool": 6,
+        "soak": 2,
         "notes": "Two mortals; stakes + shotgun. Threat.",
         "scenario-credit-developer": "Enedi",
         "tier": "elite"

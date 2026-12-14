@@ -18,6 +18,41 @@ import re
 from . import Result, as_int, check_choice, creation_rules, field, need_name, option, ratings, text_list
 
 ID = "storyteller"
+_KINDRED_ONLY = {"Domain", "Generation", "Herd"}
+
+
+def _names(profile: dict, key: str, fallback: list[str]) -> list[str]:
+    """Names the engine page authored, or the classic list when it has not."""
+    rules = profile.get("rules") if isinstance(profile.get("rules"), dict) else {}
+    raw = rules.get(key) if isinstance(rules, dict) else None
+    if isinstance(raw, list):
+        names = [str(item).strip() for item in raw if str(item).strip()]
+        if names:
+            return names
+    return list(fallback)
+
+
+def _bucket(names: list[str], groups: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Keep classic groups for names they own. Anything the engine added is Other."""
+    known = {name: group for group, members in groups.items() for name in members}
+    out = {group: [] for group in groups}
+    other = []
+    for name in names:
+        group = known.get(name)
+        if group:
+            out[group].append(name)
+        else:
+            other.append(name)
+    if other:
+        out["Other"] = other
+    return {group: members for group, members in out.items() if members}
+
+
+def _backgrounds(profile: dict, vampire: bool) -> list[str]:
+    names = _names(profile, "backgrounds", BACKGROUNDS)
+    if vampire:
+        return names
+    return [name for name in names if name not in _KINDRED_ONLY]
 
 GROUPS = {
     "Physical": ["Strength", "Dexterity", "Stamina"],
@@ -88,7 +123,12 @@ def _costed(lines: list[str]) -> list[tuple[str, int]]:
 def schema(profile: dict) -> dict:
     vampire = _vampire(profile)
     nums = _numbers(vampire, creation_rules(profile))
-    a, b = nums["attributes"], nums["abilities"]
+    attr_groups = _bucket(_names(profile, "attributes", [n for g in GROUPS.values() for n in g]), GROUPS)
+    ability_groups = _bucket(
+        _names(profile, "abilities", [n for g in ABILITY_GROUPS.values() for n in g]), ABILITY_GROUPS)
+    a = list(nums["attributes"]) + [0] * max(0, len(attr_groups) - len(nums["attributes"]))
+    b = list(nums["abilities"]) + [0] * max(0, len(ability_groups) - len(nums["abilities"]))
+    a, b = a[:len(attr_groups)], b[:len(ability_groups)]
     identity = [field("name", "Name"), field("concept", "Concept"),
                 field("nature", "Nature", "choice", options=[option(x) for x in ARCHETYPES]),
                 field("demeanor", "Demeanor", "choice", options=[option(x) for x in ARCHETYPES])]
@@ -102,23 +142,25 @@ def schema(profile: dict) -> dict:
     identity += [field("background", "Background", "longtext"), field("look", "Look", "longtext")]
     sections = [
         {"id": "identity", "title": "Kindred" if vampire else "Mortal", "kind": "fields", "fields": identity},
-        {"id": "attributes", "title": f"Attributes ({a[0]}/{a[1]}/{a[2]})", "kind": "ratings", "key": "attributes",
-         "dots": True, "groups": GROUPS, "priorities": a,
-         "items": [{"name": n, "min": 0, "max": 5, "step": 1, "base": 1} for g in GROUPS.values() for n in g]},
-        {"id": "skills", "title": f"Abilities ({b[0]}/{b[1]}/{b[2]})", "kind": "ratings", "key": "skills",
-         "dots": True, "groups": ABILITY_GROUPS, "priorities": b,
-         "items": [{"name": n, "min": 0, "max": 5, "step": 1} for g in ABILITY_GROUPS.values() for n in g]},
+        {"id": "attributes", "title": "Attributes (" + "/".join(str(n) for n in a) + ")", "kind": "ratings", "key": "attributes",
+         "dots": True, "groups": attr_groups, "priorities": a,
+         "items": [{"name": n, "min": 0, "max": 5, "step": 1, "base": 1} for g in attr_groups.values() for n in g]},
+        {"id": "skills", "title": "Abilities (" + "/".join(str(n) for n in b) + ")", "kind": "ratings", "key": "skills",
+         "dots": True, "groups": ability_groups, "priorities": b,
+         "items": [{"name": n, "min": 0, "max": 5, "step": 1} for g in ability_groups.values() for n in g]},
     ]
     if vampire:
+        disciplines = _names(profile, "disciplines", ALL_DISCIPLINES)
         sections.append({"id": "disciplines", "title": f"Disciplines ({nums['disciplines']})", "kind": "ratings",
                          "key": "disciplines", "dots": True, "open": True,
-                         "items": [{"name": d, "min": 0, "max": 5, "step": 1} for d in ALL_DISCIPLINES]})
+                         "items": [{"name": d, "min": 0, "max": 5, "step": 1} for d in disciplines]})
     sections += [
         {"id": "backgrounds", "title": f"Backgrounds ({nums['backgrounds']})", "kind": "ratings", "key": "backgrounds",
          "dots": True, "items": [{"name": n, "min": 0, "max": 5, "step": 1}
-                                 for n in (BACKGROUNDS if vampire else MORTAL_BACKGROUNDS)]},
+                                 for n in _backgrounds(profile, vampire)]},
         {"id": "virtues", "title": f"Virtues ({nums['virtues']})", "kind": "ratings", "key": "virtues", "dots": True,
-         "items": [{"name": v, "min": 1, "max": 5, "step": 1, "base": 1} for v in VIRTUES]},
+         "items": [{"name": v, "min": 1, "max": 5, "step": 1, "base": 1}
+                   for v in _names(profile, "virtues", VIRTUES)]},
         {"id": "bonus", "title": "Freebie extras", "kind": "fields", "fields": [
             field("humanity_bonus", "Extra Humanity dots", "number", min=0, max=5),
             field("willpower_bonus", "Extra Willpower dots", "number", min=0, max=5)]},
@@ -172,10 +214,18 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
         if check_choice(result, "clan", [option(c) for c in CLANS], "Clan"):
             clan = str(sheet.get("clan"))
 
+    attr_groups = _bucket(_names(profile, "attributes", [n for g in GROUPS.values() for n in g]), GROUPS)
+    ability_groups = _bucket(
+        _names(profile, "abilities", [n for g in ABILITY_GROUPS.values() for n in g]), ABILITY_GROUPS)
+    attr_priorities = list(nums["attributes"]) + [0] * max(0, len(attr_groups) - len(nums["attributes"]))
+    ability_priorities = list(nums["abilities"]) + [0] * max(0, len(ability_groups) - len(nums["abilities"]))
+    attr_priorities = attr_priorities[:len(attr_groups)]
+    ability_priorities = ability_priorities[:len(ability_groups)]
+
     # Attributes.
     rated = ratings(sheet, "attributes")
     attrs, spends = {}, {}
-    for group, names in GROUPS.items():
+    for group, names in attr_groups.items():
         spend = 0
         for name in names:
             base = 0 if (name == "Appearance" and clan == "Nosferatu") else 1
@@ -190,13 +240,13 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
     for name in rated:
         if name not in attrs:
             result.issue(f"{name} is not an Attribute.")
-    freebies += _priority_spend(result, spends, list(nums["attributes"]), "Attributes", FREEBIE_COST["attribute"])
+    freebies += _priority_spend(result, spends, attr_priorities, "Attributes", FREEBIE_COST["attribute"])
     sheet["attributes"] = attrs
 
     # Abilities (stored as skills, the key checks read).
     rated = ratings(sheet, "skills")
     abilities, spends, over = {}, {}, 0
-    for group, names in ABILITY_GROUPS.items():
+    for group, names in ability_groups.items():
         spend = 0
         for name in names:
             value = rated.get(name, 0)
@@ -209,9 +259,9 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
             spend += min(value, 3)
         spends[group] = spend
     for name in rated:
-        if not any(name in names for names in ABILITY_GROUPS.values()):
+        if not any(name in names for names in ability_groups.values()):
             result.issue(f"{name} is not an Ability.")
-    freebies += _priority_spend(result, spends, list(nums["abilities"]), "Abilities", FREEBIE_COST["ability"])
+    freebies += _priority_spend(result, spends, ability_priorities, "Abilities", FREEBIE_COST["ability"])
     freebies += over * FREEBIE_COST["ability"]
     sheet["skills"] = abilities
 
@@ -222,7 +272,7 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
         for name in disc:
             if allowed and name not in allowed:
                 result.issue(f"{name} is not a {clan} clan Discipline; buy out-of-clan powers with experience.")
-            if name not in ALL_DISCIPLINES:
+            if name not in _names(profile, "disciplines", ALL_DISCIPLINES):
                 result.issue(f"{name} is not a Discipline.")
         total = sum(disc.values())
         result.budget("Disciplines", min(total, nums["disciplines"]), nums["disciplines"], section="disciplines")
@@ -231,7 +281,7 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
 
     # Backgrounds.
     bgs = {k: v for k, v in ratings(sheet, "backgrounds").items() if v}
-    allowed_bg = BACKGROUNDS if vampire else MORTAL_BACKGROUNDS
+    allowed_bg = _backgrounds(profile, vampire)
     for name, value in bgs.items():
         if name not in allowed_bg:
             result.issue(f"{name} is not a Background{' for mortals' if not vampire else ''}.")
@@ -244,7 +294,8 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
 
     # Virtues.
     raw = ratings(sheet, "virtues")
-    virtues = {v: raw.get(v, 1) for v in VIRTUES}
+    virtue_names = _names(profile, "virtues", VIRTUES)
+    virtues = {v: raw.get(v, 1) for v in virtue_names}
     for v, value in virtues.items():
         if not 1 <= value <= 5:
             result.issue(f"{v} must be 1–5.")
@@ -255,8 +306,10 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
 
     humanity_bonus = max(0, as_int(sheet.get("humanity_bonus")))
     willpower_bonus = max(0, as_int(sheet.get("willpower_bonus")))
-    humanity = min(10, virtues["Conscience"] + virtues["Self-Control"] + humanity_bonus)
-    willpower = min(10, virtues["Courage"] + willpower_bonus)
+    humanity_from = _names(profile, "humanity_from", ["Conscience", "Self-Control"])
+    willpower_from = _names(profile, "willpower_from", ["Courage"])
+    humanity = min(10, sum(virtues.get(name, 0) for name in humanity_from) + humanity_bonus)
+    willpower = min(10, sum(virtues.get(name, 0) for name in willpower_from) + willpower_bonus)
     freebies += humanity_bonus * FREEBIE_COST["humanity"] + willpower_bonus * FREEBIE_COST["willpower"]
 
     merits = _costed(text_list(sheet, "merits"))

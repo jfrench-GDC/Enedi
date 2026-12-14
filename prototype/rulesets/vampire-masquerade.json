@@ -76,7 +76,10 @@
         "name": "Wooden Stake",
         "abilities": [
           {
-            "name": "Impale"
+            "name": "Impale",
+            "check": {
+              "ability": "Strength+Melee"
+            }
           }
         ],
         "art": "",
@@ -108,6 +111,8 @@
         ],
         "hp": 10,
         "max_hp": 10,
+        "pool": 6,
+        "soak": 2,
         "notes": "Two mortals with stakes and a shotgun.",
         "tier": "threat"
       }

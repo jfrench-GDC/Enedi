@@ -728,14 +728,23 @@ class Scenario:
             issues.append(f"encounter {enc.name!r} references unknown location {enc.location!r}")
         if not enc.enemies and not enc.trigger:
             issues.append(f"encounter {enc.name!r} has no enemies and no trigger")
+        from .engines import family_for
+        storyteller = family_for(getattr(self, "ruleset", "") or "") == "storyteller"
         for e in enc.enemies:
-            for req in ("name", "hp", "ac"):
+            required = ("name", "hp") if storyteller else ("name", "hp", "ac")
+            for req in required:
                 if req not in e:
                     issues.append(f"enemy in {enc.name!r} ({e.get('name', '?')}) missing {req!r}")
             multi = bool(e.get("attacks")) or bool(e.get("attack_choice"))
             if multi:
                 for problem in attacks_mod.validate(e):
                     issues.append(f"enemy {e.get('name', '?')} in {enc.name!r}: {problem}")
+            elif storyteller:
+                has_pool = e.get("pool") not in (None, "")
+                has_dice = e.get("damage") not in (None, "")
+                if not has_pool and not has_dice:
+                    issues.append(
+                        f"enemy {e.get('name', '?')} in {enc.name!r} has no dice pool")
             elif e.get("damage") is None and "damage" not in e:
                 # an enemy without a damage line just can't deal damage — warn, don't block
                 issues.append(f"enemy {e.get('name', '?')} in {enc.name!r} has no damage formula")
@@ -959,6 +968,8 @@ class Scenario:
                     "ac": enemy.get("ac", 10),
                     "to_hit": enemy.get("to_hit", 0),
                     "damage": enemy.get("damage"),
+                    **({"pool": int(enemy["pool"])} if enemy.get("pool") not in (None, "") else {}),
+                    **({"soak": int(enemy["soak"])} if enemy.get("soak") not in (None, "") else {}),
                     "resist": resist,
                     "location": enc.location,
                     "encounter": enc.id,

@@ -79,6 +79,16 @@ class TestStorytellerPure(unittest.TestCase):
         self.assertEqual(engines.storyteller.pool_size(3, 2), 5)
         self.assertEqual(engines.storyteller.initiative(7, 2, 3), 12)
 
+    def test_authored_health_table_and_explicit_ones(self):
+        table = [[1, 0, "Bruised", 0], [2, -3, "Hurt", 0], [3, -99, "Incapacitated", 0]]
+        self.assertEqual(engines.storyteller.health_penalty(2, table), -3)
+        self.assertIsNone(engines.storyteller.health_penalty(3, table))
+        # Exploding tens still cancel when the engine says ones cancel.
+        out = engines.storyteller.roll(
+            [1, 10, 8], difficulty=6, again=10, ones_cancel=True, botch_on_ones=True)
+        self.assertEqual(out.total, 1)
+        self.assertNotEqual(out.level, "botch")
+
 
 class TestStorytellerDispatch(unittest.TestCase):
     def _eng(self, party=None, roller=None, *, health_marked=None):
@@ -172,3 +182,44 @@ class TestStorytellerDispatch(unittest.TestCase):
         out = eng.system_check("pc", "Strength+Athletics")
         self.assertTrue(out.success)
         self.assertGreaterEqual(out.total, 1)
+
+    def test_initiative_adds_authored_ratings(self):
+        eng = self._eng(roller=[4])
+        out = eng.system_check("pc", "initiative")
+        # d10 4 + Dexterity 3 + Wits 2
+        self.assertEqual(out.total, 9)
+        self.assertEqual(out.level, "initiative")
+
+    def test_attack_is_pool_versus_soak(self):
+        raw = {
+            "id": "t", "ruleset": "storyteller", "starting_location": "room",
+            "locations": [{"id": "room", "name": "Room"}],
+            "objectives": [{"name": "Try"}],
+            "party": [{
+                "id": "pc", "name": "Alex",
+                "attributes": {"Strength": 3, "Dexterity": 2, "Stamina": 2, "Wits": 1},
+                "skills": {"Brawl": 2},
+                "hp": 7, "max_hp": 7,
+            }],
+            "encounters": [{
+                "id": "fight", "name": "Fight", "location": "room",
+                "enemies": [{"id": "hunter", "name": "Hunter", "hp": 10, "pool": 3, "soak": 2}],
+            }],
+        }
+        sc = Scenario.from_dict(raw)
+        self.assertEqual(sc.validate(), [], sc.validate())
+        eng = Engine(sc.build_campaign("c"))
+        # Five attack dice (4 successes), two soak dice (1 success) → 3 damage.
+        # The hunter answers with three 1s (a botch) and Alex soaks two blanks.
+        eng.roller = FakeRoller([8, 8, 8, 8, 2, 6, 2, 1, 1, 1, 2, 3])
+        before = eng._resolve("hunter").hp
+        out = eng.attack("pc", "hunter")
+        self.assertTrue(out.hit)
+        self.assertEqual(out.damage, 3)
+        self.assertEqual(out.ac, 1)
+        self.assertEqual(eng._resolve("hunter").hp, before - 3)
+        self.assertEqual(eng._resolve("hunter").data["health_marked"], 3)
+        self.assertFalse(any(
+            row.get("kind") == "attack" and row.get("attacker") == "pc" and row["result"].get("fumble")
+            for row in eng._results
+        ))

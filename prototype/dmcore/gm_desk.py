@@ -849,6 +849,9 @@ def _spawn_from(eng, template: dict, location: str, *, name: str = "", template_
     for key in ("journal", "art", "attack_table", "attacks", "attack_choice", "weak_points", "body_shot"):
         if template.get(key):
             data[key] = deepcopy(template[key])
+    for key in ("pool", "soak"):
+        if template.get(key) not in (None, ""):
+            data[key] = template[key]
     if template_id:
         data["template"] = template_id
     ent = Entity(id=new_id(kits.slug(template_id or name or "foe") or "foe"), kind="enemy",

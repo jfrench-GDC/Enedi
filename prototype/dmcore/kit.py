@@ -71,6 +71,31 @@ def empty_kit() -> dict[str, Any]:
     }
 
 
+_STORYTELLER_FIELDS = {
+    "items": ("kind", "effect", "abilities", "notes", "text", "art"),
+    "enemies": (
+        "hp", "max_hp", "pool", "soak", "damage", "attacks", "attack_choice",
+        "notes", "tier", "journal", "art",
+    ),
+}
+
+
+def apply_engine_sheet(kit: dict[str, Any] | None, sheet: str | None) -> dict[str, Any]:
+    """Kit field lists follow the engine. Storyteller has no light, AC, or to-hit."""
+    if not isinstance(kit, dict):
+        return empty_kit()
+    fields = _STORYTELLER_FIELDS if sheet == "storyteller" else None
+    if not fields:
+        return kit
+    kinds = []
+    for row in kit.get("kinds") or []:
+        if isinstance(row, dict) and row.get("id") in fields:
+            kinds.append({**row, "fields": list(fields[row["id"]])})
+        else:
+            kinds.append(row)
+    return {**kit, "kinds": kinds}
+
+
 def default_kinds() -> list[dict[str, Any]]:
     return [
         {
@@ -519,7 +544,7 @@ def _coerce(kind: str, field: str, value: Any) -> Any:
     if field == "body_shot":
         text = str(value or "").strip().lower()
         return text if text in ("glance", "full") else ""
-    if field in ("hp", "max_hp", "ac", "to_hit", "light"):
+    if field in ("hp", "max_hp", "ac", "to_hit", "light", "pool", "soak"):
         try:
             return int(value)
         except (TypeError, ValueError):

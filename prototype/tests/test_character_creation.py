@@ -100,6 +100,38 @@ class TestCreationRules(unittest.TestCase):
         keys = lambda shape: {s.get("key") for s in shape["sections"]}
         self.assertIn("disciplines", keys(vampire))
         self.assertNotIn("disciplines", keys(mortal))
+        mortal_backgrounds = next(
+            s["items"] for s in mortal["sections"] if s.get("key") == "backgrounds")
+        self.assertNotIn("Generation", [item["name"] for item in mortal_backgrounds])
+
+    def test_storyteller_creation_follows_engine_lists(self) -> None:
+        from dmcore.systems import profile_for
+        profile = profile_for("world-of-darkness")
+        rules = dict(profile["rules"])
+        rules["abilities"] = list(rules.get("abilities") or []) + ["Parkour"]
+        profile = {**profile, "rules": rules}
+        shape = creation.schema("world-of-darkness", profile)
+        skills = next(s for s in shape["sections"] if s.get("key") == "skills")
+        names = [item["name"] for item in skills["items"]]
+        self.assertIn("Parkour", names)
+        self.assertIn("Athletics", names)
+        self.assertIn("Parkour", skills["groups"]["Other"])
+        enemy_fields = next(
+            row["fields"] for row in profile["kit"]["kinds"] if row["id"] == "enemies")
+        self.assertIn("pool", enemy_fields)
+        self.assertNotIn("ac", enemy_fields)
+        rejected = creation.check(
+            "world-of-darkness",
+            {"name": "Ada", "skills": {"NotAThing": 1}},
+            profile=profile,
+        )
+        self.assertTrue(any("not an Ability" in issue for issue in rejected["issues"]))
+        accepted = creation.check(
+            "world-of-darkness",
+            {"name": "Ada", "skills": {"Parkour": 1}},
+            profile=profile,
+        )
+        self.assertFalse(any("Parkour is not an Ability" in issue for issue in accepted["issues"]))
 
 
 class TestCharacterChoice(unittest.TestCase):

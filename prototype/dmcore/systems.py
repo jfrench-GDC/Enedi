@@ -1125,7 +1125,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
         "attributes": list(base.get("attributes") or []),
         "labels": dict(base.get("labels") or {}),
         "wait": dict(base.get("wait") or {}),
-        "kit": kits.normalize_kit(base.get("kit")),
+        "kit": kits.apply_engine_sheet(
+            kits.normalize_kit(base.get("kit")), base.get("sheet")),
         "world": worlds.normalize_world(base.get("world")),
     }
     merged["rules"] = _sync_authored_rules(

@@ -251,13 +251,61 @@ _FUDGE = {
     "sanity": False, "conditions": True, "hand_slots": 1,
     "labels": {"look": "Notice", "hands": "Fate points", "pool": "Fate points"},
 }
+_STORYTELLER_ATTRIBUTES = [
+    "Strength", "Dexterity", "Stamina", "Charisma", "Manipulation",
+    "Appearance", "Perception", "Intelligence", "Wits",
+]
+_STORYTELLER_ABILITIES = [
+    "Alertness", "Athletics", "Awareness", "Brawl", "Empathy", "Expression",
+    "Intimidation", "Leadership", "Streetwise", "Subterfuge",
+    "Animal Ken", "Crafts", "Drive", "Etiquette", "Firearms", "Larceny",
+    "Melee", "Performance", "Stealth", "Survival",
+    "Academics", "Computer", "Finance", "Investigation", "Law", "Medicine",
+    "Occult", "Politics", "Science", "Technology",
+]
+_STORYTELLER_DISCIPLINES = [
+    "Animalism", "Auspex", "Celerity", "Chimerstry", "Dementation", "Dominate",
+    "Fortitude", "Necromancy", "Obfuscate", "Obtenebration", "Potence", "Presence",
+    "Protean", "Quietus", "Serpentis", "Thaumaturgy", "Vicissitude",
+]
+_STORYTELLER_BACKGROUNDS = [
+    "Allies", "Alternate Identity", "Contacts", "Domain", "Fame", "Generation",
+    "Herd", "Influence", "Mentor", "Resources", "Retainers", "Status",
+]
+_STORYTELLER_VIRTUES = ["Conscience", "Self-Control", "Courage"]
+# [level, die penalty, name, unused]. -99 or the name Incapacitated: cannot act.
+_STORYTELLER_HEALTH = [
+    [1, 0, "Bruised", 0],
+    [2, -1, "Hurt", 0],
+    [3, -1, "Injured", 0],
+    [4, -2, "Wounded", 0],
+    [5, -2, "Mauled", 0],
+    [6, -5, "Crippled", 0],
+    [7, -99, "Incapacitated", 0],
+]
 _STORYTELLER = {
-    "difficulty": 6, "again": None,
-    "attributes": [
-        "Strength", "Dexterity", "Stamina", "Charisma", "Manipulation",
-        "Appearance", "Perception", "Intelligence", "Wits",
-    ],
-    "sanity": False, "conditions": True,
+    "difficulty": 6,
+    "again": 0,
+    "ones_cancel": True,
+    "botch": True,
+    "marginal_at": 1,
+    "complete_at": 3,
+    "exceptional_at": 5,
+    "attributes": list(_STORYTELLER_ATTRIBUTES),
+    "abilities": list(_STORYTELLER_ABILITIES),
+    "disciplines": list(_STORYTELLER_DISCIPLINES),
+    "backgrounds": list(_STORYTELLER_BACKGROUNDS),
+    "virtues": list(_STORYTELLER_VIRTUES),
+    "humanity_from": ["Conscience", "Self-Control"],
+    "willpower_from": ["Courage"],
+    "willpower_gain": 1,
+    "health": [list(row) for row in _STORYTELLER_HEALTH],
+    "soak": "Stamina",
+    "attack_attribute": "Strength",
+    "attack_ability": "Brawl",
+    "initiative": ["Dexterity", "Wits"],
+    "sanity": False,
+    "conditions": True,
     "labels": {"look": "Perception", "pool": "Dice pool"},
 }
 _RANK = {
@@ -566,15 +614,72 @@ CATALOG = [
     },
     {
         "id": "storyteller",
-        "title": "Dice pool",
+        "title": "The pool",
         "sheets": ["storyteller"],
-        "sentence": "Roll a pool of d10s. Faces of {difficulty}+ succeed. Tens explode again when again is set.",
+        "sentence": "Roll Attribute + Ability in d10s. A face of {difficulty}+ is a success. Again {again} (0 is off) explodes. Ones cancel when that switch is on, and a cancelled roll with a 1 is a botch. {marginal_at} is marginal, {complete_at} is complete, {exceptional_at} is exceptional.",
         "fields": [
             {"key": "difficulty", "label": "Difficulty", "kind": "int"},
-            {"key": "again", "label": "Again (explode)", "kind": "text"},
+            {"key": "again", "label": "Again (0 off)", "kind": "int"},
+            {"key": "ones_cancel", "label": "Ones cancel a success", "kind": "bool"},
+            {"key": "botch", "label": "Botch when none remain", "kind": "bool"},
+            {"key": "marginal_at", "label": "Marginal at", "kind": "int"},
+            {"key": "complete_at", "label": "Complete at", "kind": "int"},
+            {"key": "exceptional_at", "label": "Exceptional at", "kind": "int"},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
+            {"key": "abilities", "label": "Abilities", "kind": "lines"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
             {"key": "conditions", "label": "Conditions", "kind": "bool"},
+        ],
+    },
+    {
+        "id": "storyteller_sheet",
+        "title": "Sheet lists",
+        "sheets": ["storyteller"],
+        "sentence": "Character creation, the sheet, and kit checks offer these names and no others.",
+        "fields": [
+            {"key": "disciplines", "label": "Disciplines", "kind": "lines"},
+            {"key": "backgrounds", "label": "Backgrounds", "kind": "lines"},
+            {"key": "virtues", "label": "Virtues", "kind": "lines"},
+            {"key": "humanity_from", "label": "Humanity is the sum of", "kind": "lines"},
+            {"key": "willpower_from", "label": "Willpower is the sum of", "kind": "lines"},
+        ],
+    },
+    {
+        "id": "storyteller_health",
+        "title": "Health",
+        "sheets": ["storyteller"],
+        "sentence": "The deepest marked level sets the die penalty before the pool is rolled. Incapacitated cannot act.",
+        "fields": [
+            {"key": "health", "label": "Health levels", "kind": "levels"},
+        ],
+    },
+    {
+        "id": "storyteller_will",
+        "title": "Willpower",
+        "sheets": ["storyteller"],
+        "sentence": "Spending a point adds {willpower_gain} automatic success to the roll that is already in front of you.",
+        "fields": [
+            {"key": "willpower_gain", "label": "Successes per point", "kind": "int"},
+        ],
+    },
+    {
+        "id": "storyteller_fight",
+        "title": "Attack and soak",
+        "sheets": ["storyteller"],
+        "sentence": "A blow rolls {attack_attribute} + {attack_ability} in d10s at the pool's difficulty. The target rolls {soak} and cancels successes. What remains is damage. Kit enemies offer a dice pool and a soak, not armor class.",
+        "fields": [
+            {"key": "attack_attribute", "label": "Attack attribute", "kind": "attr"},
+            {"key": "attack_ability", "label": "Attack ability", "kind": "ability"},
+            {"key": "soak", "label": "Soak with", "kind": "attr"},
+        ],
+    },
+    {
+        "id": "storyteller_initiative",
+        "title": "Initiative",
+        "sheets": ["storyteller"],
+        "sentence": "Initiative is 1d10 plus these ratings.",
+        "fields": [
+            {"key": "initiative", "label": "Added to the d10", "kind": "lines"},
         ],
     },
     {
@@ -706,7 +811,7 @@ def _coerce(sample, value):
     if isinstance(sample, list):
         if not isinstance(value, list):
             return list(sample)
-        return [str(item).strip()[:24] for item in value if str(item).strip()][:12] or list(sample)
+        return [str(item).strip()[:40] for item in value if str(item).strip()][:64] or list(sample)
     if isinstance(sample, dict):
         if not isinstance(value, dict):
             return copy.deepcopy(sample)
