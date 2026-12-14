@@ -1,7 +1,7 @@
 //! Edits to a ruleset's world catalog (climates, statuses, surfaces, trigger kinds, clock
 //! types and ops) as data, one change at a time. The World screen reads and writes the same
 //! catalog the engine reads, so there is no JSON to type. Defaults mirror
-//! `prototype/dmcore/world.py`.
+//! `engine/dmcore/world.py`.
 
 use rune_kit::NumberFieldState;
 use serde_json::{Map, Value, json};
@@ -311,6 +311,7 @@ impl Studio {
         }
         map.insert(id, row);
         self.dirty = true;
+        self.world_test_refresh();
     }
 
     pub fn world_row_remove(&mut self, section: &str, id: &str) {
@@ -320,6 +321,7 @@ impl Studio {
             self.dirty = true;
         }
         self.rules_numbers.retain(|key, _| !key.starts_with(&format!("world.{section}.{id}.")));
+        self.world_test_refresh();
     }
 
     pub fn world_row_set(&mut self, section: &str, id: &str, field: &str, value: Value) {
@@ -339,6 +341,7 @@ impl Studio {
             row.insert(field.into(), value);
         }
         self.dirty = true;
+        self.world_test_refresh();
     }
 
     /// Turn one item in a row's list (`params`, `attach`) on or off.
@@ -410,7 +413,141 @@ impl Studio {
         self.rules_numbers.retain(|key, _| !key.starts_with("world."));
         self.world_seed_defaults();
         self.world_seed_label_drafts();
+        self.world_test_refresh();
     }
+
+    /// The data family the World page shows.
+    pub fn world_family(&self) -> String {
+        let chosen = self.drafts.get(WORLD_FAMILY).map(|edit| edit.text.as_str()).unwrap_or("");
+        WORLD_FAMILIES
+            .iter()
+            .find(|(id, _)| *id == chosen)
+            .map_or("climates", |(id, _)| *id)
+            .to_string()
+    }
+
+    /// The place being tried: its own climate, a weather layer over it, and a held light.
+    /// Never mutates the ruleset or a scenario.
+    pub fn world_test(&self) -> (String, String, i64) {
+        let text = |key: &str| self.drafts.get(key).map(|edit| edit.text.clone()).unwrap_or_default();
+        let world = self.world_view();
+        let climates = world.get("climates").and_then(Value::as_object);
+        let mut status = text(TEST_STATUS);
+        if climates.is_none_or(|map| !map.contains_key(&status)) {
+            status = climates
+                .map(|map| if map.contains_key("darkness") { "darkness".to_string() } else { map.keys().next().cloned().unwrap_or_default() })
+                .unwrap_or_default();
+        }
+        let weather = text(TEST_WEATHER);
+        let weather = if climates.and_then(|map| map.get(&weather)).is_some_and(is_weather) { weather } else { String::new() };
+        let held = text(TEST_HELD).parse::<i64>().unwrap_or(0).clamp(0, 9);
+        (status, weather, held)
+    }
+
+    /// Change one input of the test and read the place again.
+    pub fn world_test_set(&mut self, field: &str, value: &str) {
+        let key = match field {
+            "status" => TEST_STATUS,
+            "weather" => TEST_WEATHER,
+            _ => TEST_HELD,
+        };
+        self.set_draft(key, value);
+        self.world_test_refresh();
+    }
+
+    /// Ask the engine what the place plays at. Runs when an input or the catalogue changes,
+    /// never while drawing.
+    pub fn world_test_refresh(&mut self) {
+        if self.open_book_doc().is_none() {
+            return;
+        }
+        let (status, weather, held) = self.world_test();
+        if status.is_empty() {
+            self.drafts.remove(TEST_READING);
+            return;
+        }
+        let request = json!({
+            "world": self.world_view(),
+            "status": status,
+            "weather": if weather.is_empty() { json!([]) } else { json!([weather]) },
+            "held": held,
+        });
+        self.world_light.request(request, |request| crate::catalog::light_reading(&request));
+    }
+
+    /// Take the engine's answer when it lands (called from the app's poll). True when the
+    /// page has something new to draw.
+    pub fn world_test_poll(&mut self) -> bool {
+        let Some(answer) = self.world_light.take() else { return false };
+        let stored = match answer {
+            Ok(reading) => json!({ "ok": reading }),
+            Err(error) => json!({ "error": error }),
+        };
+        self.drafts.insert(TEST_READING.into(), rune::TextEdit::new(&stored.to_string()));
+        true
+    }
+
+    /// Wait for the newest request (tests, and anything that needs the answer now).
+    #[cfg(test)]
+    pub fn world_test_settle(&mut self) {
+        for _ in 0..400 {
+            if !self.world_light.is_pending() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.world_test_poll();
+    }
+
+    /// The engine's last reading of the test place, or its refusal.
+    pub fn world_test_reading(&self) -> Option<Result<Value, String>> {
+        let stored: Value = serde_json::from_str(&self.drafts.get(TEST_READING)?.text).ok()?;
+        match stored.get("ok") {
+            Some(reading) => Some(Ok(reading.clone())),
+            None => Some(Err(stored.get("error").and_then(Value::as_str).unwrap_or("The engine could not read this place.").to_string())),
+        }
+    }
+
+    /// Where a climate is used: each scenario on this ruleset, with the places that sit in it.
+    pub fn climate_uses(&self, climate: &str) -> Vec<(String, String, Vec<String>)> {
+        let Some(book) = self.book.as_deref() else { return Vec::new() };
+        self.scenarios
+            .iter()
+            .filter(|scene| scene.ruleset == book)
+            .filter_map(|scene| {
+                let places: Vec<String> = scene
+                    .places
+                    .iter()
+                    .filter(|place| place.climate == climate)
+                    .map(|place| if place.name.is_empty() { place.id.clone() } else { place.name.clone() })
+                    .collect();
+                (!places.is_empty()).then(|| (scene.id.clone(), scene.title.clone(), places))
+            })
+            .collect()
+    }
+}
+
+/// The data families of the World page, in reading order: the rows a scenario draws on.
+pub const WORLD_FAMILIES: &[(&str, &str)] = &[
+    ("climates", "Climates"),
+    ("statuses", "Conditions"),
+    ("damage_tags", "Tags"),
+    ("surfaces", "Surfaces"),
+    ("unlock_triggers", "Unlocks"),
+    ("npc_line_keys", "Dialogue"),
+    ("trigger_kinds", "Events"),
+    ("clock_types", "Clock types"),
+    ("clock_ops", "Operations"),
+];
+
+pub(crate) const WORLD_FAMILY: &str = "@world.family";
+const TEST_STATUS: &str = "@world.test.status";
+const TEST_WEATHER: &str = "@world.test.weather";
+const TEST_HELD: &str = "@world.test.held";
+const TEST_READING: &str = "@world.test.reading";
+
+fn is_weather(row: &Value) -> bool {
+    row.get("weather").and_then(Value::as_bool).unwrap_or(false)
 }
 
 #[cfg(test)]

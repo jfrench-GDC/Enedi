@@ -18,10 +18,10 @@ Inventory taken from the machine used for dual-write tests (`pip show` / import 
 
 | Package | Version seen | Declared licence | Imported by DM? | Notes |
 | --- | --- | --- | --- | --- |
-| `mnestic` | 0.20.0 | **MPL-2.0** (`License: MPL-2.0`; classifier *Mozilla Public License 2.0*) | **Yes** — `from mnestic import CozoDbPy` in `prototype/dmcore/mnestic_store.py` | PyPI / GitHub describe it as a maintained CozoDB fork for agentic memory. Wheel ships a native `mnestic.abi3.so`; no separate LICENSE file was present next to the package modules in site-packages (metadata only). |
+| `mnestic` | 0.20.0 | **MPL-2.0** (`License: MPL-2.0`; classifier *Mozilla Public License 2.0*) | **Yes** — `from mnestic import CozoDbPy` in `engine/dmcore/mnestic_store.py` | PyPI / GitHub describe it as a maintained CozoDB fork for agentic memory. Wheel ships a native `mnestic.abi3.so`; no separate LICENSE file was present next to the package modules in site-packages (metadata only). |
 | `cozo` / `pycozo` / `cozo-embedded` | — | — | **No** | Not installed / not importable in the eval env. DM does not depend on the upstream Cozo Python packages by name. |
 
-`mnestic` declares **no** `Requires-Dist` Python dependencies. Runtime surface used by the prototype is the in-process binding (`CozoDbPy` engines `"mem"` / `"sqlite"`). Soft no-op when the import fails.
+`mnestic` declares **no** `Requires-Dist` Python dependencies. Runtime surface used by the engine is the in-process binding (`CozoDbPy` engines `"mem"` / `"sqlite"`). Soft no-op when the import fails.
 
 Upstream CozoDB is also historically MPL-2.0; Mnestic’s README states it is **not** the official CozoDB and points at the fork repo for provenance. Treat that as attribution context, not a second dependency line item until counsel maps fork → product obligations.
 

@@ -55,9 +55,14 @@ pub fn asset_key(scenario_file: &str, name: &str) -> String {
     format!("{scenario_file}|{name}")
 }
 
+/// `DM_ENGINE_DIR`, or `DM_PROTOTYPE`, the name it had before the folder was renamed.
+fn engine_dir_override() -> Option<String> {
+    std::env::var("DM_ENGINE_DIR").or_else(|_| std::env::var("DM_PROTOTYPE")).ok()
+}
+
 /// Source tree or packaged Resources folder that holds scenarios, rules, and audio.
-pub fn prototype_root() -> PathBuf {
-    if let Ok(path) = std::env::var("DM_PROTOTYPE") {
+pub fn engine_root() -> PathBuf {
+    if let Some(path) = engine_dir_override() {
         let path = PathBuf::from(path);
         if path.is_dir() {
             return path;
@@ -65,9 +70,9 @@ pub fn prototype_root() -> PathBuf {
     }
     if let Ok(exe) = std::env::current_exe() {
         for path in [
-            exe.parent().map(|dir| dir.join("prototype")),
-            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("Resources/prototype")),
-            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("prototype")),
+            exe.parent().map(|dir| dir.join("engine")),
+            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("Resources/engine")),
+            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("engine")),
         ]
         .into_iter()
         .flatten()
@@ -77,7 +82,7 @@ pub fn prototype_root() -> PathBuf {
             }
         }
     }
-    source_tree().join("../prototype")
+    source_tree().join("../engine")
 }
 
 /// This crate's folder in the source checkout. A browser build carries no build-machine path.
@@ -88,7 +93,7 @@ pub fn source_tree() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// A binary that is not running out of the source tree, and has no `DM_PROTOTYPE` override.
+/// A binary that is not running out of the source tree, and has no `DM_ENGINE_DIR` override.
 fn packaged() -> bool {
     is_packaged()
 }
@@ -101,20 +106,20 @@ pub fn is_packaged() -> bool {
     std::env::current_exe()
         .ok()
         .is_some_and(|exe| !exe.starts_with(&source))
-        && std::env::var_os("DM_PROTOTYPE").is_none()
+        && engine_dir_override().is_none()
 }
 
-/// A Studio-side Python script: bundled beside the prototype, or in `studio/` in a checkout.
+/// A Studio-side Python script: bundled beside the engine, or in `studio/` in a checkout.
 pub fn studio_script(name: &str) -> PathBuf {
-    let prototype = prototype_root();
-    let bundled = prototype.join(name);
+    let engine_dir = engine_root();
+    let bundled = engine_dir.join(name);
     if bundled.is_file() {
         return bundled;
     }
-    prototype.join("..").join("studio").join(name)
+    engine_dir.join("..").join("studio").join(name)
 }
 
-/// Writable studio data (settings, archive, campaign db). Defaults beside prototype.
+/// Writable studio data (settings, archive, campaign db). Defaults beside the engine.
 pub fn data_root() -> PathBuf {
     if let Ok(path) = std::env::var("DM_DATA") {
         let path = PathBuf::from(path);
@@ -122,7 +127,7 @@ pub fn data_root() -> PathBuf {
         return path;
     }
     // Packaged binaries keep saves in the user profile. A `cargo run` from
-    // the source tree keeps them beside the prototype instead.
+    // the source tree keeps them beside the engine instead.
     if packaged() {
         if let Some(dir) = user_data_dir() {
             let _ = fs::create_dir_all(&dir);
@@ -131,13 +136,13 @@ pub fn data_root() -> PathBuf {
             }
         }
     }
-    let path = prototype_root().join("data");
+    let path = engine_root().join("data");
     let _ = fs::create_dir_all(&path);
     path
 }
 
 /// Writable scenarios and rulesets. A packaged build keeps them in the user profile, seeded
-/// from the read-only bundle by [`seed_content`]; a source checkout edits the prototype in place.
+/// from the read-only bundle by [`seed_content`]; a source checkout edits the engine in place.
 pub fn content_root() -> PathBuf {
     if let Ok(path) = std::env::var("DM_CONTENT") {
         let path = PathBuf::from(path);
@@ -152,7 +157,7 @@ pub fn content_root() -> PathBuf {
             }
         }
     }
-    prototype_root()
+    engine_root()
 }
 
 const SEEDED: &[&str] = &["scenarios", "rulesets"];
@@ -237,7 +242,7 @@ pub fn seed_content_into(bundle: &Path, content: &Path) -> usize {
 
 /// Seed the user content folder from the bundle. Does nothing from a source checkout.
 pub fn seed_content() -> usize {
-    seed_content_into(&prototype_root(), &content_root())
+    seed_content_into(&engine_root(), &content_root())
 }
 
 /// Settings folder for a binary that is not running out of the source tree.
@@ -287,13 +292,13 @@ fn python_program() -> String {
 }
 
 /// Interpreters to try, best first: an explicit `DM_PYTHON`, the runtime bundled beside the
-/// prototype, the usual install locations (a Finder launch does not see the shell `PATH`), then `PATH`.
+/// engine folder, the usual install locations (a Finder launch does not see the shell `PATH`), then `PATH`.
 fn python_candidates() -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(path) = std::env::var("DM_PYTHON") {
         out.push(path);
     }
-    let bundled = prototype_root().join("..").join("python");
+    let bundled = engine_root().join("..").join("python");
     for rel in ["bin/python3", "python.exe", "python3.exe"] {
         let path = bundled.join(rel);
         if path.is_file() {
@@ -349,7 +354,7 @@ pub fn python_ready() -> bool {
 
 fn archive_path() -> PathBuf {
     let path = data_root().join("archive.json");
-    let legacy = prototype_root().join("archive.json");
+    let legacy = engine_root().join("archive.json");
     if !path.is_file() && legacy.is_file() {
         let _ = fs::copy(&legacy, &path);
     }

@@ -286,6 +286,10 @@ pub fn card(k: &Kit, title: &str, key: &str) -> El {
         .gap(8.0)
         .padding(12.0)
         .radius(4.0)
-        .border(1.0, shell::cream().alpha(0.10))
-        .child(text(title.to_string()).font(k.ty.body_medium).color(shell::bone()))
+        .border(1.0, shell::edge(k))
+        .child(
+            text(title.to_string())
+                .font(k.ty.body_medium)
+                .color(if k.dark { shell::bone() } else { crate::paper::ink() }),
+        )
 }

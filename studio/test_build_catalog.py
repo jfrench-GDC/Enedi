@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from dmcore import book, kernels, systems
 from studio.build_catalog import (
-    preview_quorum, project, project_chapters, reset_studio_book, save_studio_book,
+    light_reading, preview_quorum, project, project_chapters, reset_studio_book, save_studio_book,
 )
 
 
@@ -17,6 +17,35 @@ def saved_copy(source: str = "dicebound", copy: str = "bell-copy") -> dict:
     draft = {**project(systems.profile_for(source, book=True), {}), "id": copy,
              "name": f"{source} copy", "revision": "", "built_in": False, "forked_from": source}
     return save_studio_book(draft, {})
+
+
+class TestLightReading(unittest.TestCase):
+    """The World page's test panel asks the engine; Studio carries no fog arithmetic."""
+
+    def world(self):
+        return systems.profile_for("dicebound", book=True).get("world") or {}
+
+    def test_weather_over_darkness_is_pitch_black_and_a_held_light_lifts_it(self):
+        world = self.world()
+        bare = light_reading({"world": world, "status": "darkness", "weather": ["fog"]})
+        self.assertEqual(bare["level"], "pitch")
+        self.assertEqual(bare["place"], -3)
+        self.assertEqual(bare["raw"]["vision"], 2)
+        self.assertEqual(bare["effective"]["vision"], 3)
+        lit = light_reading({"world": world, "status": "darkness", "weather": ["fog"], "held": 2})
+        self.assertEqual(lit["level"], "fog")
+        self.assertEqual(lit["added"], 2)
+        self.assertEqual([p["label"] for p in lit["parts"]], ["darkness", "fog", "Held light"])
+
+    def test_the_raw_climate_is_reported_apart_from_the_effective_one(self):
+        reading = light_reading({"world": self.world(), "status": "lit", "weather": ["fog"]})
+        self.assertEqual(reading["raw"]["entry_heal"], 1)
+        self.assertEqual(reading["level"], "fog")
+        self.assertEqual(reading["effective"]["entry_heal"], 0)
+
+    def test_an_unknown_climate_is_refused_by_name(self):
+        with self.assertRaisesRegex(ValueError, "Choose a climate"):
+            light_reading({"world": self.world(), "status": "mist"})
 
 
 class TestStudioRules(unittest.TestCase):
@@ -230,9 +259,62 @@ class TestStudioRules(unittest.TestCase):
             live = systems.profile_for("bell-copy")
             self.assertEqual(live["rules"]["prof_divisor"], 4)
             self.assertEqual(live["wait"][wait_key], "Listening for the bell.")
-            self.assertEqual(result["mechanics"], live["rules"])
+            knobs = {key: value for key, value in result["mechanics"].items() if key != "procedures"}
+            self.assertEqual(knobs, live["rules"])
+            self.assertEqual(result["mechanics"]["procedures"]["revision"], live["procedures"]["revision"])
             with self.assertRaisesRegex(ValueError, "Only built-in"):
                 reset_studio_book(result, {})
+
+    def test_authored_procedures_survive_a_second_unchanged_save(self):
+        """TDD p.6/43: the first save stores the document; saving again must not drop it."""
+        fixture = {
+            "version": 1, "revision": "sample-1",
+            "procedures": [
+                {"id": "pair", "label": "Read a pair",
+                 "outputs": [{"name": "high", "type": "number"}, {"name": "sum", "type": "number"}],
+                 "steps": [
+                     {"op": "roll", "as": "dice", "count": {"lit": 2}, "sides": 20},
+                     {"op": "set", "name": "high", "type": "number",
+                      "value": {"read": "dice", "reading": "highest"}},
+                     {"op": "set", "name": "sum", "type": "number",
+                      "value": {"read": "dice", "reading": "sum"}},
+                 ]},
+                {"id": "gap", "label": "Read the gap",
+                 "inputs": [{"name": "left", "type": "number"}, {"name": "right", "type": "number"}],
+                 "outputs": [{"name": "difference", "type": "number"}],
+                 "steps": [
+                     {"op": "set", "name": "difference", "type": "number",
+                      "value": {"calc": "sub", "of": [{"ref": "input.left"}, {"ref": "input.right"}]}},
+                 ]},
+            ],
+        }
+        for source in ("blank", "dicebound"):
+            with self.subTest(source=source), TemporaryDirectory() as directory, \
+                    patch.object(systems, "OVERLAY_DIR", Path(directory)):
+                if source == "blank":
+                    draft = project(systems.save_profile({"name": "Test book", "family": "blank"}), {})
+                else:
+                    draft = saved_copy()
+                draft["mechanics"] = {**draft["mechanics"], "procedures": fixture}
+                for attempt in (1, 2, 3):
+                    draft = save_studio_book(draft, {})
+                    stored = json.loads((Path(directory) / f"{draft['id']}.json").read_text("utf-8"))
+                    self.assertEqual(stored.get("procedures"), fixture, (source, attempt))
+                    self.assertEqual(draft["mechanics"]["procedures"], fixture, (source, attempt))
+                    self.assertEqual(systems.resolve_runtime(draft["id"])["kind"], "procedures")
+                # Changing only a chapter does not touch the authored rules either.
+                draft["chapters"][0]["title"] = draft["chapters"][0].get("title", "") + " "
+                draft = save_studio_book(draft, {})
+                stored = json.loads((Path(directory) / f"{draft['id']}.json").read_text("utf-8"))
+                self.assertEqual(stored.get("procedures"), fixture)
+
+    def test_an_untouched_generated_book_stays_book_only_across_saves(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            profile = systems.save_profile({"name": "Preview", "family": "dicebound"})
+            saved = systems.save_profile(profile)
+            stored = json.loads((Path(directory) / f"{saved['id']}.json").read_text("utf-8"))
+            self.assertNotIn("procedures", stored)
+            self.assertEqual(saved["runtime_status"], "book_only")
 
     def test_the_reaction_limit_is_a_typed_engine_value_that_round_trips(self):
         """D-038: Studio's Engine number box saves `reactions_per_round` like any other."""

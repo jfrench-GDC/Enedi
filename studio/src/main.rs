@@ -34,12 +34,15 @@ mod library;
 mod model;
 mod news;
 mod pages;
+mod paper;
 mod platform;
 mod pack_import;
 mod invite_qr;
 mod pictures;
 mod pickers;
 mod checks;
+mod find;
+mod procedure_ui;
 mod engine_values;
 mod odds;
 mod kit_controls;
@@ -120,6 +123,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if let Some(sheet) = community::report_sheet(s, &k, cx.window_size()) {
         layer.push(sheet);
     }
+    if let Some(panel) = find::overlay(s, &k, cx.window_size()) {
+        layer.push(panel);
+    }
     if let Some(pill) = shell::flash_pill(s, &k, cx.window_size().0) {
         layer.push(pill);
     }
@@ -175,6 +181,9 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && s.desk_recording.is_some()
     {
         s.cancel_recording();
+        return true;
+    }
+    if find::on_key(s, ev, tx) || find::on_slash(s, ev, tx) {
         return true;
     }
     if rune_kit::shell::is_sidebar_toggle(ev) {
@@ -315,7 +324,9 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         tx.wake_after(std::time::Duration::from_millis(60));
     }
     let stats = crate::stats::poll(s);
+    let world = s.world_test_poll();
     playing
+        || world
         || desk
         || checking
         || models
@@ -429,6 +440,7 @@ fn main() {
         on_key: Some(on_key),
         setup: Some(|s, wake| {
             s.stats_jobs.wake = Some(wake.clone());
+            s.world_light.set_waker(wake.clone());
             crate::wave::set_waker(wake.clone());
             crate::pictures::set_waker(wake);
         }),
@@ -468,11 +480,26 @@ mod tests {
                 return;
             }
             let dy = if y >= 752.0 { -480.0 } else { 480.0 };
-            rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+            // A row in the sidebar scrolls the sidebar; anything else scrolls the page.
+            let at = if x < 240.0 { x } else { x.clamp(360.0, 860.0) };
+            rt.wheel(at, 420.0, dy);
             rt.frame(1.0 / 60.0);
         }
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
         panic!("{key} stayed off screen at {x},{y}");
+    }
+
+    /// The ruleset nav runs past the account row. Wheel the sidebar until `key` sits above it.
+    fn scroll_sidebar(rt: &mut Runtime<Studio>, key: &str) {
+        for _ in 0..12 {
+            let Some((x, y)) = rt.find(key) else { return };
+            let account_y = rt.find("nav-account").map(|(_, y)| y).unwrap_or(700.0);
+            if y + 18.0 < account_y && (8.0..account_y).contains(&y) {
+                return;
+            }
+            rt.wheel(x.clamp(40.0, 200.0), 420.0, -360.0);
+            rt.frame(1.0 / 60.0);
+        }
     }
 
     fn settle(rt: &mut Runtime<Studio>) {
@@ -1107,8 +1134,7 @@ mod tests {
         assert_eq!(rt.state.book.as_deref(), Some("dicebound"));
         assert!(rt.state.kit, "the Kit opens on the ruleset that was picked");
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
-        // The tool rail names the ruleset and offers the book; it does not repeat the tools.
-        assert!(rt.find("design-open-book").is_some());
+        // The toolbar names the ruleset and changes it; the sidebar is the only list of tools.
         assert!(rt.find("design-change").is_some());
         for key in ["screens", "engine", "world", "kit"] {
             assert!(rt.find(key).is_none(), "{key} is a sidebar tool now, not a book row");
@@ -1138,6 +1164,58 @@ mod tests {
     }
 
     #[test]
+    fn design_nav_opens_the_ruleset_map() {
+        use model::DesignTool;
+        let mut rt = studio();
+        for tool in [
+            DesignTool::Overview,
+            DesignTool::Engine,
+            DesignTool::Values,
+            DesignTool::Characters,
+            DesignTool::Kit,
+            DesignTool::World,
+            DesignTool::Table,
+            DesignTool::Book,
+            DesignTool::Scenario,
+            DesignTool::TryIt,
+            DesignTool::Review,
+        ] {
+            assert!(rt.find(tool.key()).is_some(), "sidebar lacks {}", tool.label());
+        }
+        click(&mut rt, "nav-design-overview");
+        click(&mut rt, "book-dicebound");
+        assert!(rt.state.overview);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Overview));
+        assert!(rt.find("overview-map").is_some());
+        click(&mut rt, "nav-design-values");
+        assert!(rt.state.engine && !rt.state.overview);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Values));
+        click(&mut rt, "nav-design-engine");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
+        click(&mut rt, "nav-design-characters");
+        assert!(rt.state.screens);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Characters));
+        scroll_sidebar(&mut rt, "nav-design-book");
+        click(&mut rt, "nav-design-book");
+        assert_eq!(rt.state.design_tool(), None, "the book is the written rules, not a tool mode");
+        let chapter = rt.state.chapter.clone();
+        assert!(!chapter.is_empty());
+        assert!(rt.find(&format!("chapter-{chapter}")).is_some());
+        scroll_sidebar(&mut rt, "nav-design-review");
+        click(&mut rt, "nav-design-review");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Review));
+        assert!(rt.find("rules-review").is_some());
+        scroll_sidebar(&mut rt, "nav-design-scenario");
+        click(&mut rt, "nav-design-scenario");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Scenario));
+        assert!(rt.find("rules-scenarios").is_some());
+        scroll_sidebar(&mut rt, "nav-design-try");
+        click(&mut rt, "nav-design-try");
+        assert!(rt.state.engine);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::TryIt));
+    }
+
+    #[test]
     fn the_world_screen_edits_with_typed_controls() {
         let mut rt = studio();
         click(&mut rt, "nav-design-world");
@@ -1149,22 +1227,28 @@ mod tests {
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-world");
         settle(&mut rt);
-        for key in [
-            "world-climate-weather-fog",
-            "world-climate-remove-fog",
-            "world-statuses-chip-0",
-            "world-trigger_kinds-status_tick-param-status",
-            "world-clock_types-place-attach-place",
+        for (family, key) in [
+            ("climates", "world-climate-weather-fog"),
+            ("climates", "world-climate-remove-fog"),
+            ("statuses", "world-statuses-chip-0"),
+            ("trigger_kinds", "world-trigger_kinds-status_tick-param-status"),
+            ("clock_types", "world-clock_types-place-attach-place"),
         ] {
+            click(&mut rt, &format!("world-family-{family}"));
+            settle(&mut rt);
             assert!(rt.find(key).is_some(), "missing {key}");
         }
         // No JSON boxes.
         for section in ["climates", "surfaces", "trigger_kinds", "clock_ops"] {
             assert!(rt.find(&format!("world-{section}-json")).is_none());
         }
+        click(&mut rt, "world-family-statuses");
+        settle(&mut rt);
         let before = rt.state.world_list("statuses").len();
         click(&mut rt, "world-statuses-chip-0");
         assert_eq!(rt.state.world_list("statuses").len(), before - 1);
+        click(&mut rt, "world-family-climates");
+        settle(&mut rt);
         click(&mut rt, "world-climate-weather-fog");
         let weather = rt.state.open_book_doc().unwrap().world["climates"]["fog"].get("weather").cloned();
         assert!(weather.is_none(), "fog started as weather; the switch turned it off");
@@ -1173,10 +1257,157 @@ mod tests {
     }
 
     #[test]
+    fn the_world_test_panel_asks_the_engine_and_keeps_its_inputs() {
+        let mut rt = studio();
+        click(&mut rt, "nav-design-world");
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        // The nine families are one switch; Climates is first and carries the test panel.
+        assert!(rt.find("world-family-climates").is_some());
+        assert!(rt.find("world-test").is_some());
+        click(&mut rt, "world-climate-row-darkness");
+        click(&mut rt, "world-test-weather-fog");
+        rt.state.world_test_settle();
+        let reading = rt.state.world_test_reading().expect("a reading").expect("the engine answered");
+        // Fog over darkness is pitch black: the engine says so, Studio does not compute it.
+        assert_eq!(reading["level"], "pitch");
+        assert_eq!(reading["raw"]["vision"], 2);
+        assert_eq!(reading["effective"]["vision"], 3);
+        click(&mut rt, "world-test-held-2");
+        rt.state.world_test_settle();
+        rt.invalidate();
+        let lit = rt.state.world_test_reading().unwrap().unwrap();
+        assert_eq!(lit["level"], "fog");
+        settle(&mut rt);
+        assert!(rt.find("world-test-part-2").is_some(), "the held light is a line of the sum");
+        // Leave for another page and come back: the family and the test survive.
+        click(&mut rt, "world-family-surfaces");
+        click(&mut rt, "nav-design-overview");
+        click(&mut rt, "nav-design-world");
+        settle(&mut rt);
+        assert_eq!(rt.state.world_family(), "surfaces");
+        assert_eq!(rt.state.world_test(), ("darkness".to_string(), "fog".to_string(), 2));
+        // Testing never touches the ruleset.
+        assert!(rt.state.open_book_doc().unwrap().built_in);
+    }
+
+    fn type_into(rt: &mut Runtime<Studio>, words: &str) {
+        for ch in words.chars() {
+            rt.key(KeyEvent {
+                key: rune::Key::Text(ch.to_string()),
+                mods: rune::Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn press(rt: &mut Runtime<Studio>, key: rune::Key) {
+        rt.key(KeyEvent { key, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn search_opens_the_record_and_back_returns_to_where_it_began() {
+        let mut rt = studio();
+        rt.on_key = Some(on_key);
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-overview");
+        // Search is on the toolbar of every ruleset page, and it starts empty.
+        // A 1200-wide test window with the inspector open crowds the toolbar band.
+        rt.state.inspector.set_open(false);
+        settle(&mut rt);
+        click(&mut rt, "find");
+        settle(&mut rt);
+        assert!(rt.find("find-panel").is_some());
+        assert!(rt.find("find-hit-0").is_none(), "an empty query lists nothing");
+        // Typing goes straight into the focused field: no click needed first.
+        type_into(&mut rt, "bottle");
+        let titles: Vec<String> = find::results(&rt.state).into_iter().map(|doc| doc.title).collect();
+        assert_eq!(titles.first().map(String::as_str), Some("Rinsed Bottle"), "{titles:?}");
+        assert!(rt.find("find-hit-0").is_some());
+        click(&mut rt, "find-hit-0");
+        settle(&mut rt);
+        // The Kit opens on that template, the panel is gone, and Back offers the way home.
+        assert!(rt.find("find-panel").is_none());
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Kit));
+        assert_eq!(
+            rt.state.selection,
+            model::Selection::KitEntry { kind: "items".into(), id: "bottle".into() }
+        );
+        assert!(rt.find("find-back").is_some());
+        // A second jump keeps the first place, not the page in between.
+        click(&mut rt, "find");
+        type_into(&mut rt, "darkness");
+        press(&mut rt, rune::Key::Enter);
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::World));
+        assert_eq!(rt.state.world_test().0, "darkness");
+        click(&mut rt, "find-back");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Overview));
+        assert!(rt.find("find-back").is_none(), "Back is spent once it has returned");
+    }
+
+    #[test]
+    fn search_opens_a_procedure_and_the_keys_drive_the_panel() {
+        let mut rt = studio();
+        rt.on_key = Some(on_key);
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-values");
+        settle(&mut rt);
+        // The slash key opens it outside a field; Escape closes it and keeps the page.
+        press(&mut rt, rune::Key::Text("/".into()));
+        assert!(find::is_open(&rt.state));
+        press(&mut rt, rune::Key::Escape);
+        assert!(!find::is_open(&rt.state));
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Values));
+        // A click outside the panel closes it too.
+        press(&mut rt, rune::Key::Text("/".into()));
+        assert!(find::is_open(&rt.state));
+        rt.pointer_down(20.0, 700.0);
+        rt.pointer_up(20.0, 700.0);
+        rt.frame(1.0 / 60.0);
+        assert!(!find::is_open(&rt.state));
+        // Words with no match say so, and name what was asked.
+        press(&mut rt, rune::Key::Text("/".into()));
+        type_into(&mut rt, "zzzzqx");
+        assert!(rt.find("find-empty").is_some());
+        // Narrowing to one area drops the others.
+        for _ in 0..6 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "pool");
+        let all = find::results(&rt.state);
+        assert!(all.iter().any(|doc| doc.kind == "Procedure"));
+        click(&mut rt, "find-area-world");
+        assert!(find::results(&rt.state).iter().all(|doc| doc.area == "World"));
+        click(&mut rt, "find-area-all");
+        // Down moves the highlight; Enter opens it.
+        // An entry whose ID is the word ranks above a procedure that merely contains it.
+        let docs = find::results(&rt.state);
+        assert_eq!(docs[0].kind, "Entry");
+        assert_eq!(docs[1].title, "Open the pool");
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(find::at(&rt.state), 1);
+        press(&mut rt, rune::Key::Up);
+        assert_eq!(find::at(&rt.state), 0);
+        press(&mut rt, rune::Key::Down);
+        press(&mut rt, rune::Key::Enter);
+        settle(&mut rt);
+        assert!(!find::is_open(&rt.state));
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Engine));
+        assert_eq!(procedure_ui::hero_title(&rt.state).1, "Open the pool");
+        // Back returns to the Values page the search began from.
+        click(&mut rt, "find-back");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Values));
+    }
+
+    #[test]
     fn engine_values_are_typed_and_the_page_knows_it_has_an_engine() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "nav-design-values");
         settle(&mut rt);
         // A forked family runs its own engine: no starter to pick, no "No engine yet".
         for key in ["engine-start-authored-pool", "engine-start", "engine-start-cards", "engine-start-quorum"] {
@@ -1211,7 +1442,7 @@ mod tests {
     fn the_combat_lock_phases_are_bound_choices_not_text() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "nav-design-values");
         settle(&mut rt);
         // Every verb the lock knows is three chips (combat, not in combat, either).
         for key in ["ev-phase-read-noncombat", "ev-phase-strike-combat", "ev-phase-look-either"] {
@@ -1233,7 +1464,7 @@ mod tests {
     fn the_reaction_limit_is_a_bound_number_not_text() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "nav-design-values");
         settle(&mut rt);
         // One counter action a round is a number box, never a JSON box.
         assert!(rt.find("ev:reactions_per_round").is_some(), "missing the counter-action number");
@@ -1286,10 +1517,56 @@ mod tests {
     }
 
     #[test]
+    fn overview_leads_through_a_group_and_a_procedure_and_back() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        // The overview is built from the document: counts, a first turn, and the groups.
+        assert!(rt.find("summary-procedures").is_some());
+        assert!(rt.find("overview-start-steps").is_some());
+        assert!(rt.find("overview-group-1").is_some(), "the second group is on the map");
+        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(7));
+        // A group opens the Engine at that group.
+        click(&mut rt, "overview-group-1");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
+        assert!(rt.find("procedure-attack").is_some(), "Combat lists its rules");
+        assert!(rt.find("procedure-check").is_none(), "other groups stay out of the list");
+        // Into a procedure, select a step, change tab and come back: the step is kept.
+        click(&mut rt, "procedure-counter");
+        settle(&mut rt);
+        assert!(rt.find("engine-steps").is_some());
+        click(&mut rt, "engine-step-1");
+        settle(&mut rt);
+        assert_eq!(rt.state.drafts.get("@engine.step").map(|e| e.text.as_str()), Some("1"));
+        assert!(rt.find("engine-inspector-step").is_some(), "the inspector shows the selected step");
+        click(&mut rt, "engine-tab-connections");
+        click(&mut rt, "engine-tab-steps");
+        assert_eq!(rt.state.drafts.get("@engine.step").map(|e| e.text.as_str()), Some("1"));
+        // Back returns to the same group, not the first one.
+        click(&mut rt, "engine-proc-back");
+        settle(&mut rt);
+        assert!(rt.find("procedure-attack").is_some() && rt.find("procedure-check").is_none());
+        // The Overview start row opens the first rule's steps.
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-start-steps");
+        settle(&mut rt);
+        assert!(rt.find("engine-steps").is_some());
+        assert_eq!(rt.state.drafts.get("@engine.group").map(|e| e.text.as_str()), Some("Rounds and resolution"));
+    }
+
+    #[test]
     fn building_a_ruleset_has_an_order_and_says_where_you_are() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        click(&mut rt, "nav-design-engine");
+        // The build guide is on Review: the sidebar is the only list of tools.
+        scroll_sidebar(&mut rt, "nav-design-review");
+        click(&mut rt, "nav-design-review");
         settle(&mut rt);
         let steps: Vec<_> = rt.state.build_steps().iter().map(|step| step.title).collect();
         assert_eq!(steps, ["How it rolls", "The table", "Characters", "The world", "The kit", "The book"]);
@@ -1299,10 +1576,15 @@ mod tests {
         click(&mut rt, "build-step-3");
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), Some(model::DesignTool::World));
+        rt.state.show_rules_review();
+        rt.invalidate();
+        settle(&mut rt);
         click(&mut rt, "build-step-2");
         settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Table));
-        assert!(rt.find("settings-tab-Characters").is_some());
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Characters));
+        rt.state.show_rules_review();
+        rt.invalidate();
+        settle(&mut rt);
         click(&mut rt, "build-step-5");
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), None);
@@ -1430,6 +1712,55 @@ mod tests {
         shoot(&mut rt, "kit-enemy");
         click(&mut rt, "nav-design-table");
         shoot(&mut rt, "table");
+    }
+
+    /// Every ruleset-nav page on Dicebound, for comparing with the studio map.
+    /// `cargo test shoot_ruleset_nav -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_ruleset_nav() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        let (w, h) = (2560u32, 1600u32);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(Studio::sample(), view, (1280.0, 800.0), env);
+        rt.frame(0.0);
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, w, h);
+        std::fs::create_dir_all("/tmp/nav").ok();
+        let mut n = 0;
+        let mut shoot = |rt: &mut Runtime<Studio>, name: &str| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+            let rgba = target.read(&gpu.device);
+            n += 1;
+            rune::render::write_png(std::path::Path::new(&format!("/tmp/nav/{n:02}-{name}.png")), w, h, &rgba)
+                .expect("png");
+        };
+        rt.state.show_design(model::DesignTool::Overview);
+        rt.state.open_rules_book("dicebound");
+        rt.invalidate();
+        shoot(&mut rt, "overview");
+        for (tool, name) in [
+            (model::DesignTool::Engine, "engine"),
+            (model::DesignTool::Values, "values"),
+            (model::DesignTool::Scenario, "scenario"),
+            (model::DesignTool::Review, "review"),
+            (model::DesignTool::Characters, "characters"),
+            (model::DesignTool::Kit, "kit"),
+            (model::DesignTool::World, "world"),
+        ] {
+            rt.state.show_design(tool);
+            rt.invalidate();
+            shoot(&mut rt, name);
+            if name == "engine" {
+                rt.state.open_named_procedure("counter");
+                rt.invalidate();
+                shoot(&mut rt, "procedure");
+            }
+        }
     }
 
     /// The Engine page for a few families, tall. `cargo test shoot_engine_values -- --ignored`.
@@ -2548,7 +2879,7 @@ mod tests {
 
     fn scenario_disk() -> Vec<(String, Vec<u8>)> {
         let root =
-            crate::hold::source_tree().join("../prototype/scenarios");
+            crate::hold::source_tree().join("../engine/scenarios");
         let mut found = Vec::new();
         fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, Vec<u8>)>) {
             let mut entries: Vec<_> = std::fs::read_dir(dir)

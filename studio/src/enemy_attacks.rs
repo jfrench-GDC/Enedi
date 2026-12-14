@@ -1,7 +1,7 @@
 //! Multi-attack enemies: several named attacks and a die that picks which one a blow uses.
 //!
 //! The authored shape (kit templates and scenario encounter rows, JSON in Studio, YAML on
-//! disk; identical to what `prototype/dmcore/attacks.py` reads)::
+//! disk; identical to what `engine/dmcore/attacks.py` reads)::
 //!
 //! ```yaml
 //! attacks:
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn the_shipped_townsman_matches_what_the_editor_builds_and_round_trips_yaml() {
-        let yaml = include_str!("../../prototype/scenarios/nightmare_dicebound.yaml");
+        let yaml = include_str!("../../engine/scenarios/nightmare_dicebound.yaml");
         let doc: serde_yaml::Value = serde_yaml::from_str(yaml).expect("scenario parses");
         let as_json: Value = serde_json::to_value(&doc).expect("to json");
         let shipped = as_json["encounters"]

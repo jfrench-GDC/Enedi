@@ -11,16 +11,16 @@ use std::thread;
 pub type Result = std::result::Result<Value, String>;
 
 fn command() -> Command {
-    let prototype = crate::hold::prototype_root();
+    let engine_dir = crate::hold::engine_root();
     let mut command = crate::hold::python_command();
     command
         .args(["-u", "-m", "dmcore.playtest_stats", "--db"])
         .arg(crate::hold::data_root().join("studio.sqlite"))
         .arg("--root")
         .arg(crate::hold::scenarios_dir())
-        .env("PYTHONPATH", &prototype)
+        .env("PYTHONPATH", &engine_dir)
         .env("PYTHONDONTWRITEBYTECODE", "1")
-        .current_dir(prototype);
+        .current_dir(engine_dir);
     command
 }
 

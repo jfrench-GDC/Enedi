@@ -1,10 +1,10 @@
 # DungeonMaster — Concept
 
 > **Status:** Personal / side / new-company project (outside GameDataCore’s product roadmap).
-> Working Studio + engine prototype; architecture and commercial bets are still being proven in the build.
+> Studio and engine; architecture and commercial bets are still being proven in the build.
 >
 > Running decisions and open items are tracked in `decision-log.md` and `open-questions.md`.
-> The first concrete test is in `experiment-a.md`. The verifiable core is in `../prototype`; authoring lives in `../studio`.
+> The first concrete test is in `experiment-a.md`. The verifiable core is in `../engine`; authoring lives in `../studio`.
 
 ---
 
@@ -422,7 +422,7 @@ tests for rolls, combat and save/resume before building.
 
 - **Local host:** Start with a player's computer running the session, model, game engine and state, with text
   output read aloud by a participant. Phone hosting remains an explicit goal to investigate; initial computer
-  hosting is a prototype choice, not a launch decision.
+  hosting here is a development choice, not a launch decision.
 - **Game engine and state:** Own rolls, health, inventory, rules and persistent consequences. The AI requests
   actions; the engine validates and records the results. The AI narrates the game but does not silently own its
   state.
@@ -432,7 +432,7 @@ tests for rolls, combat and save/resume before building.
   Start with a lightweight interface before committing to native apps; validate what local-device capabilities it
   can actually support.
 
-Evaluate Mnestic as the leading game-state candidate against a simple SQLite implementation using the prototype's
+Evaluate Mnestic as the leading game-state candidate against a simple SQLite implementation using the engine's
 real workload. Compare integration effort, reliability, memory and latency on target devices rather than
 relying on unrelated vendor benchmarks.
 

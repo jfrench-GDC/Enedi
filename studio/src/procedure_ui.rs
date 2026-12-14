@@ -1,0 +1,1074 @@
+//! The Engine procedure catalog.
+//!
+//! A ruleset opens as a list of procedures. One procedure is read four ways:
+//! the steps, the procedures it calls, the runner operations it uses, and the
+//! values it reads. Try It resolves the open procedure. Profile values live on
+//! their own list and name the procedures that mention them.
+
+use std::io::Write;
+use std::process::Stdio;
+use std::sync::Mutex;
+
+use rune::{El, col, row};
+use rune_kit::{Button, ButtonVariant, Kit};
+use serde_json::{Value, json};
+
+use crate::model::Studio;
+use crate::shell;
+
+const PANE: &str = "@engine.pane";
+const OPEN: &str = "@engine.proc";
+const TAB: &str = "@engine.tab";
+const GROUP: &str = "@engine.group";
+const STEP: &str = "@engine.step";
+
+static TRANSCRIPT: Mutex<String> = Mutex::new(String::new());
+
+const OPS: &[&str] = &[
+    "roll", "read", "compare", "set", "adjust", "condition", "choice", "wait", "call", "repeat",
+    "branch", "commit", "cancel", "draw", "shuffle", "move", "reveal", "search", "exchange",
+    "exhaust", "ready", "token_draw", "token_transfer", "token_face", "token_return", "effect",
+    "emit", "end", "advance", "unlock", "target", "reroll",
+];
+
+pub fn pane(s: &Studio) -> String {
+    if let Some(edit) = s.drafts.get(PANE) {
+        if matches!(edit.text.as_str(), "procedures" | "values" | "starter") {
+            return edit.text.clone();
+        }
+    }
+    if procedures(s).is_empty() {
+        "starter".into()
+    } else {
+        "procedures".into()
+    }
+}
+
+/// The Procedures and Starter switch is for authors starting an engine. A reader of a
+/// finished ruleset goes straight to its procedures.
+pub fn shows_switch(s: &Studio) -> bool {
+    open_id(s).is_empty() && (s.book_editable() || procedures(s).is_empty())
+}
+
+pub fn pane_switch(s: &Studio, k: &Kit) -> El {
+    let current = pane(s);
+    let mut rail = row()
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .role("tablist")
+        .label("Engine");
+    for (id, label, help) in [
+        ("procedures", "Procedures", "When the ruleset runs, what it costs, and what it passes on"),
+        ("starter", "Starter", "Pool, cards, or a protocol draft"),
+    ] {
+        let on = current == id;
+        rail = rail.child(
+            Button::new(label)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| remember(studio, PANE, id))
+                .build(k)
+                .key(format!("engine-pane-{id}"))
+                .role("tab")
+                .label(label)
+                .checked(on)
+                .help(help),
+        );
+    }
+    rail
+}
+
+/// The rows of the open ruleset, filed by group in the order the document gives them.
+pub fn grouped(rows: &[Value]) -> Vec<(String, Vec<Value>)> {
+    let mut out: Vec<(String, Vec<Value>)> = Vec::new();
+    for row in rows {
+        let name = group_name(row);
+        match out.iter_mut().find(|(have, _)| *have == name) {
+            Some((_, list)) => list.push(row.clone()),
+            None => out.push((name, vec![row.clone()])),
+        }
+    }
+    out
+}
+
+pub(crate) fn group_name(row: &Value) -> String {
+    row.get("group")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Procedures")
+        .to_string()
+}
+
+/// Which group is showing: the one the author last picked or came from, else the first.
+fn selected_group(s: &Studio, groups: &[(String, Vec<Value>)]) -> usize {
+    let wanted = s.drafts.get(GROUP).map(|edit| edit.text.as_str()).unwrap_or("");
+    groups.iter().position(|(name, _)| name == wanted).unwrap_or(0)
+}
+
+/// Opens the list at a group. Going into a procedure and back returns here.
+pub fn show_group(s: &mut Studio, name: &str) {
+    remember(s, PANE, "procedures");
+    remember(s, GROUP, name);
+    remember(s, OPEN, "");
+}
+
+/// The page header: where the author is, and the name of what is open.
+pub fn hero_title(s: &Studio) -> (String, String) {
+    let rows = procedures(s);
+    let open = open_id(s);
+    if let Some(proc) = rows.iter().find(|row| pid(row) == open) {
+        return (format!("Engine / {}", group_name(proc)), label_of(proc));
+    }
+    let groups = grouped(&rows);
+    match groups.get(selected_group(s, &groups)) {
+        Some((name, _)) => ("Engine / Procedures".into(), name.clone()),
+        None => ("Engine / Procedures".into(), "Procedures".into()),
+    }
+}
+
+pub fn catalog(s: &Studio, k: &Kit) -> El {
+    let rows = procedures(s);
+    let open = open_id(s);
+    if let Some(proc) = rows.iter().find(|row| pid(row) == open) {
+        return reading(s, k, &rows, proc);
+    }
+    let mut page = col().w_full().gap(12.0).key("engine-procedures");
+    if rows.is_empty() {
+        page = page.child(shell::prose(
+            k,
+            "No procedures on this ruleset yet. A check starts from a roll. Resolve Fear is a published procedure a copy can begin from.",
+        ));
+    } else {
+        let groups = grouped(&rows);
+        let index = selected_group(s, &groups);
+        let options = groups
+            .iter()
+            .enumerate()
+            .map(|(at, (name, _))| (name.clone(), name.clone(), at == index))
+            .collect();
+        page = page.child(crate::paper::option_pills(k, "engine-group", options, |studio, name| {
+            show_group(studio, name);
+        }));
+        let (name, list) = &groups[index];
+        page = page
+            .child(crate::paper::label(k, &format!("Procedure group · {name} · {} rules", list.len())))
+            .child(crate::paper::hairline());
+        for (at, row) in list.iter().enumerate() {
+            let id = pid(row);
+            let key_id = id.clone();
+            page = page.child(crate::paper::entry(
+                k,
+                format!("procedure-{key_id}"),
+                &format!("{}", at + 1),
+                &label_of(row),
+                &when_line(row),
+                "",
+                false,
+                move |studio| note_open(studio, &id),
+            ));
+        }
+    }
+    if s.book_editable() {
+        let mut actions = row().w_full().gap(8.0).flex_wrap();
+        actions = actions.child(press(k, "New check", "procedure-new", false, |studio| add_check(studio)));
+        if rows.is_empty() {
+            actions = actions.child(press(k, "Resolve Fear", "procedure-fear", false, |studio| {
+                insert_template(studio, "fear");
+            }));
+        }
+        page = page.child(actions);
+    }
+    page
+}
+
+/// A link row for the dark inspector.
+fn follow(k: &Kit, key: String, label: &str, open: impl Fn(&mut Studio) + 'static) -> El {
+    Button::new(label.to_string())
+        .variant(ButtonVariant::Outline)
+        .on_press(move |studio: &mut Studio| open(studio))
+        .build(k)
+        .w_full()
+        .key(key)
+}
+
+pub fn inspector(s: &Studio, k: &Kit) -> El {
+    let rows = procedures(s);
+    let open = open_id(s);
+    let mut panel = col()
+        .key("engine-inspector")
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0);
+    let Some(proc) = rows.iter().find(|row| pid(row) == open) else {
+        let groups = grouped(&rows);
+        let index = selected_group(s, &groups);
+        panel = panel.child(shell::stack_title(k, "Select a procedure")).child(shell::prose(
+            k,
+            "Read the steps, then follow related rules or open the values and sources behind them.",
+        ));
+        if let Some((_, list)) = groups.get(index) {
+            if let Some(first) = list.first() {
+                let ruleset = s.book.clone().unwrap_or_default();
+                let id = pid(first);
+                panel = panel.child(press(k, &format!("Try {}", label_of(first)), "procedure-try-first", true, move |studio| {
+                    try_it(studio, &ruleset, &id);
+                }));
+            }
+        }
+        panel = panel.child(shell::kicker(k, "Also in this example")).child(follow(
+            k,
+            "engine-side-values".into(),
+            "Engine values",
+            |studio| studio.show_engine_values(),
+        ));
+        panel = panel.child(shell::kicker(k, "Browse groups"));
+        for (at, (name, list)) in groups.iter().enumerate() {
+            let jump = name.clone();
+            panel = panel.child(follow(
+                k,
+                format!("engine-side-group-{at}"),
+                &format!("{name} · {}", list.len()),
+                move |studio| show_group(studio, &jump),
+            ));
+        }
+        return shell::scrolling(panel);
+    };
+    let id = pid(proc);
+    let ruleset = s.book.clone().unwrap_or_default();
+    let procedure = id.clone();
+    panel = panel
+        .child(shell::kicker(k, "Procedure"))
+        .child(shell::stack_title(k, &group_name(proc)))
+        .child(shell::prose(k, &when_line(proc)))
+        .child(press(k, "Try it", "procedure-try", true, move |studio| {
+            try_it(studio, &ruleset, &procedure);
+        }));
+    if let Some(step) = selected_step(s, proc) {
+        panel = panel
+            .child(shell::kicker(k, &format!("Step {}", step.0 + 1)))
+            .child(shell::prose(k, &step_sentence(&step.1)))
+            .key("engine-inspector-step");
+    }
+    let calls = calls_of(proc);
+    let callers: Vec<&Value> = rows
+        .iter()
+        .filter(|row| pid(row) != id && calls_of(row).iter().any(|callee| callee == &id))
+        .collect();
+    if !calls.is_empty() || !callers.is_empty() {
+        panel = panel.child(shell::kicker(k, "Follow a connection"));
+        for callee in calls {
+            if let Some(other) = rows.iter().find(|row| pid(row) == callee) {
+                let jump = callee.clone();
+                panel = panel.child(follow(k, format!("engine-side-{callee}"), &label_of(other), move |studio| {
+                    note_open(studio, &jump)
+                }));
+            }
+        }
+        for other in callers {
+            let jump = pid(other);
+            panel = panel.child(follow(k, format!("engine-side-by-{jump}"), &label_of(other), move |studio| {
+                note_open(studio, &jump)
+            }));
+        }
+    }
+    panel = panel.child(shell::kicker(k, "Inspect"));
+    let group = group_name(proc);
+    panel = panel.child(follow(k, "engine-inspector-back".into(), &format!("{group} group"), move |studio| {
+        show_group(studio, &group)
+    }));
+    panel = panel.child(follow(k, "engine-side-values".into(), "Profile settings", |studio| {
+        studio.show_engine_values()
+    }));
+    panel = panel.child(follow(k, "engine-side-sources".into(), "Implementation", |studio| {
+        remember(studio, TAB, "sources")
+    }));
+    let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
+    if !transcript.is_empty() {
+        panel = panel.child(shell::kicker(k, "Last try"));
+        for (index, line) in transcript.lines().take(16).enumerate() {
+            let owned = line.to_string();
+            panel = panel.child(press(k, line, format!("procedure-line-{index}"), false, move |studio| {
+                open_control(studio, &owned);
+            }));
+        }
+    }
+    shell::scrolling(panel)
+}
+
+/// The step the author selected in the open procedure, if it still exists.
+fn selected_step(s: &Studio, proc: &Value) -> Option<(usize, Value)> {
+    let at: usize = s.drafts.get(STEP)?.text.parse().ok()?;
+    let step = proc.get("steps")?.as_array()?.get(at)?.clone();
+    Some((at, step))
+}
+
+/// Procedures whose text names this profile value.
+pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
+    if key == "procedures" || key.is_empty() {
+        return None;
+    }
+    let hits: Vec<Value> = procedures(s).into_iter().filter(|row| mentions(row, key)).collect();
+    if hits.is_empty() {
+        return None;
+    }
+    let mut line = row()
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .items_start()
+        .child(shell::kicker_inline(k, "Read by"));
+    for row in hits {
+        let id = pid(&row);
+        let key_id = id.clone();
+        let label = label_of(&row);
+        line = line.child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .on_press(move |studio: &mut Studio| {
+                    note_open(studio, &id);
+                    remember(studio, TAB, "sources");
+                })
+                .build(k)
+                .key(format!("engine-read-{key}-{key_id}")),
+        );
+    }
+    Some(line)
+}
+
+fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
+    let id = pid(proc);
+    let mode = tab(s);
+    let mut page = col()
+        .w_full()
+        .gap(12.0)
+        .key(format!("engine-procedure-{id}"))
+        .child(press(k, &format!("‹ {}", group_name(proc)), "engine-proc-back", false, |studio| {
+            remember(studio, OPEN, "");
+        }))
+        .child(tabs(k, mode));
+    page = match mode {
+        "connections" => page.child(connections(k, rows, proc)),
+        "runner" => page.child(runner(k, proc)),
+        "sources" => page.child(sources(k, proc)),
+        _ => page.child(steps(s, k, proc)),
+    };
+    page
+}
+
+fn tabs(k: &Kit, mode: &str) -> El {
+    let mut rail = row()
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .role("tablist")
+        .label("Procedure");
+    for (id, label) in [
+        ("steps", "Steps"),
+        ("connections", "Connections"),
+        ("runner", "Runner"),
+        ("sources", "Sources"),
+    ] {
+        let on = mode == id;
+        rail = rail.child(
+            Button::new(label)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| remember(studio, TAB, id))
+                .build(k)
+                .key(format!("engine-tab-{id}"))
+                .role("tab")
+                .label(label)
+                .checked(on),
+        );
+    }
+    rail
+}
+
+fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let mut page = col()
+        .w_full()
+        .gap(8.0)
+        .key("engine-steps")
+        .child(shell::kicker(k, "When"))
+        .child(shell::prose(k, &when_line(proc)))
+        .child(shell::kicker(k, "Who"))
+        .child(shell::prose(k, &who_line(proc)))
+        .child(shell::kicker(k, "Cost"))
+        .child(shell::prose(k, &cost_line(proc)))
+        .child(shell::kicker(k, "Steps"));
+    let list = proc.get("steps").and_then(Value::as_array);
+    if let Some(list) = list {
+        for (index, step) in list.iter().enumerate() {
+            page = page.child(step_row(s, k, index, step));
+        }
+    } else {
+        page = page.child(shell::prose(k, "This procedure has no steps yet."));
+    }
+    page = page
+        .child(shell::kicker(k, "Outputs"))
+        .child(shell::prose(k, &join_names(proc.get("outputs"), "name", "Nothing is passed on.")));
+    if s.book_editable() {
+        let mut actions = row().w_full().gap(8.0).flex_wrap();
+        actions = actions
+            .child(press(k, "Add a roll", "procedure-add-roll", false, |studio| {
+                add_step(studio, json!({"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 20}));
+            }))
+            .child(press(k, "Add a choice", "procedure-add-choice", false, |studio| {
+                add_step(studio, json!({
+                    "op": "choice", "as": "answer", "type": "boolean",
+                    "options": [{"id": "accept", "value": true}, {"id": "refuse", "value": false}]
+                }));
+            }))
+            .child(press(k, "Add a call", "procedure-add-call", false, |studio| add_call(studio)))
+            .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)));
+        page = page.child(actions);
+    }
+    page
+}
+
+fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
+    let on = s.drafts.get(STEP).is_some_and(|edit| edit.text == index.to_string());
+    let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
+    let mut sentence = step_sentence(step);
+    if op == "branch" {
+        let then_n = step.get("then").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+        let else_n = step.get("else").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+        sentence = format!("{sentence} Then {then_n} steps. Else {else_n} steps.");
+    }
+    crate::paper::entry(
+        k,
+        format!("engine-step-{index}"),
+        &format!("{}", index + 1),
+        &sentence,
+        "",
+        &pretty(op),
+        on,
+        move |studio| remember(studio, STEP, &index.to_string()),
+    )
+}
+
+fn connections(k: &Kit, rows: &[Value], proc: &Value) -> El {
+    let id = pid(proc);
+    let mut page = col()
+        .w_full()
+        .gap(8.0)
+        .key("engine-connections")
+        .child(shell::kicker(k, "Calls"));
+    let calls = calls_of(proc);
+    if calls.is_empty() {
+        page = page.child(shell::prose(k, "This procedure calls no other procedure."));
+    }
+    for callee in &calls {
+        if let Some(other) = rows.iter().find(|row| pid(row) == *callee) {
+            let jump = callee.clone();
+            page = page.child(
+                Button::new(label_of(other))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |studio: &mut Studio| note_open(studio, &jump))
+                    .build(k)
+                    .w_full()
+                    .key(format!("engine-jump-{callee}")),
+            );
+        } else {
+            page = page.child(shell::prose(k, &format!("{callee} is named, and it is not in this ruleset.")));
+        }
+    }
+    page = page.child(shell::kicker(k, "Called by"));
+    let callers: Vec<&Value> = rows.iter().filter(|row| pid(row) != id && calls_of(row).iter().any(|callee| callee == &id)).collect();
+    if callers.is_empty() {
+        page = page.child(shell::prose(k, "No other procedure in this ruleset calls it."));
+    }
+    for other in callers {
+        let jump = pid(other);
+        let key_id = jump.clone();
+        page = page.child(
+            Button::new(label_of(other))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |studio: &mut Studio| note_open(studio, &jump))
+                .build(k)
+                .w_full()
+                .key(format!("engine-caller-{key_id}")),
+        );
+    }
+    page
+}
+
+fn runner(k: &Kit, proc: &Value) -> El {
+    let mut used = Vec::new();
+    let mut unknown = Vec::new();
+    if let Some(list) = proc.get("steps").and_then(Value::as_array) {
+        walk_steps(list, &mut |step| {
+            let Some(op) = step.get("op").and_then(Value::as_str) else {
+                return;
+            };
+            if !used.iter().any(|have: &String| have == op) {
+                used.push(op.to_string());
+            }
+            if !OPS.contains(&op) && !unknown.iter().any(|have: &String| have == op) {
+                unknown.push(op.to_string());
+            }
+        });
+    }
+    let ops_line = if used.is_empty() {
+        "This procedure has no steps yet.".to_string()
+    } else {
+        used.iter().map(|op| pretty(op)).collect::<Vec<_>>().join("  ·  ")
+    };
+    let mut page = col()
+        .w_full()
+        .gap(8.0)
+        .key("engine-runner")
+        .child(shell::kicker(k, "Operations"))
+        .child(shell::prose(k, &ops_line));
+    if unknown.is_empty() {
+        page = page.child(shell::prose(
+            k,
+            "Each of these is a runner operation. Try It resolves the open procedure and keeps the result beside it.",
+        ));
+    } else {
+        page = page.child(shell::prose(
+            k,
+            &format!(
+                "The runner has no operation for {}.",
+                unknown.iter().map(|op| pretty(op)).collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+    let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
+    if !transcript.is_empty() {
+        page = page.child(shell::kicker(k, "Last try"));
+        page = page.child(shell::prose(k, &transcript));
+    }
+    page
+}
+
+fn sources(k: &Kit, proc: &Value) -> El {
+    let page = col()
+        .w_full()
+        .gap(8.0)
+        .key("engine-sources")
+        .child(shell::kicker(k, "Inputs"))
+        .child(shell::prose(k, &join_names(proc.get("inputs"), "name", "No inputs.")))
+        .child(shell::kicker(k, "Captures it reads"))
+        .child(shell::prose(k, &reads_line(proc)))
+        .child(shell::kicker(k, "Resources and tracks"))
+        .child(shell::prose(k, &stores_line(proc)))
+        .child(shell::prose(
+            k,
+            "A value named here is listed under Values, with this procedure beside it.",
+        ));
+    page
+}
+
+fn press(
+    k: &Kit,
+    label: &str,
+    key: impl Into<String>,
+    selected: bool,
+    on_press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    Button::new(label)
+        .variant(if selected { ButtonVariant::Submit } else { ButtonVariant::Outline })
+        .on_press(on_press)
+        .build(k)
+        .key(key.into())
+}
+
+/// The procedures of the open ruleset, in document order.
+pub fn rows(s: &Studio) -> Vec<Value> {
+    procedures(s)
+}
+
+pub fn label_text(row: &Value) -> String {
+    label_of(row)
+}
+
+pub fn when_text(row: &Value) -> String {
+    when_line(row)
+}
+
+pub(crate) fn procedures(s: &Studio) -> Vec<Value> {
+    s.mechanic("procedures")
+        .and_then(|doc| doc.get("procedures")?.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.get("id").and_then(Value::as_str).is_some())
+        .collect()
+}
+
+fn pid(row: &Value) -> String {
+    row.get("id").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn label_of(row: &Value) -> String {
+    row.get("label")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or(&pid(row))
+        .to_string()
+}
+
+fn open_id(s: &Studio) -> String {
+    s.drafts.get(OPEN).map(|edit| edit.text.clone()).unwrap_or_default()
+}
+
+fn tab(s: &Studio) -> &'static str {
+    match s.drafts.get(TAB).map(|edit| edit.text.as_str()) {
+        Some("connections") => "connections",
+        Some("runner") => "runner",
+        Some("sources") => "sources",
+        _ => "steps",
+    }
+}
+
+fn remember(s: &mut Studio, key: &str, value: &str) {
+    s.draft_mut(key).text = value.to_string();
+}
+
+/// Opens one procedure, remembering its group so Back returns to the list it came from.
+pub fn open_procedure(s: &mut Studio, id: &str) {
+    note_open(s, id);
+}
+
+fn note_open(s: &mut Studio, id: &str) {
+    let group = procedures(s).iter().find(|row| pid(row) == id).map(group_name);
+    remember(s, PANE, "procedures");
+    if let Some(group) = group {
+        remember(s, GROUP, &group);
+    }
+    remember(s, OPEN, id);
+    remember(s, TAB, "steps");
+    remember(s, STEP, "");
+    s.inspector.set_open(true);
+}
+
+fn current_id(s: &Studio) -> Option<String> {
+    let id = open_id(s);
+    procedures(s).iter().any(|row| pid(row) == id).then_some(id)
+}
+
+fn when_line(proc: &Value) -> String {
+    if let Some(when) = proc.get("when").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+        return when.to_string();
+    }
+    if let Some(available) = proc.get("available") {
+        return available_line(available);
+    }
+    let cost = cost_line(proc);
+    if cost != "None" {
+        return format!("Spends {cost} when it runs.");
+    }
+    "When it is called.".into()
+}
+
+fn who_line(proc: &Value) -> String {
+    proc.get("actor")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(|actor| pretty(actor))
+        .unwrap_or_else(|| "Whoever starts it.".into())
+}
+
+fn cost_line(proc: &Value) -> String {
+    let Some(costs) = proc.get("cost").and_then(Value::as_array) else {
+        return "None".into();
+    };
+    if costs.is_empty() {
+        return "None".into();
+    }
+    costs
+        .iter()
+        .map(|cost| {
+            let amount = cost.get("amount").and_then(Value::as_i64).unwrap_or(1);
+            let resource = cost.get("resource").and_then(Value::as_str).unwrap_or("resource");
+            format!("{amount} {resource}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn available_line(node: &Value) -> String {
+    if let Some(text) = node.as_str() {
+        return text.to_string();
+    }
+    if let Some(fact) = node.get("fact").and_then(Value::as_str) {
+        return format!("When {fact} holds.");
+    }
+    if node.get("not").is_some() {
+        return "When its condition is clear.".into();
+    }
+    "When the procedure says it is available.".into()
+}
+
+fn step_sentence(step: &Value) -> String {
+    let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
+    let named = step.get("as").or_else(|| step.get("name")).and_then(Value::as_str).unwrap_or("");
+    match op {
+        "roll" => {
+            let count = value_brief(step.get("count"));
+            let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(0);
+            let tail = if named.is_empty() { String::new() } else { format!(", kept as {named}") };
+            format!("Roll {count}d{sides}{tail}")
+        }
+        "set" => format!("Set {}", step.get("name").and_then(Value::as_str).unwrap_or("a value")),
+        "call" => format!("Call {}", step.get("procedure").and_then(Value::as_str).unwrap_or("a procedure")),
+        "wait" => {
+            let kind = step.get("kind").and_then(Value::as_str).unwrap_or("a reply");
+            let extra = step
+                .get("procedure")
+                .and_then(Value::as_str)
+                .map(|id| format!(" · {id}"))
+                .unwrap_or_default();
+            format!("Wait for a {kind}{extra}")
+        }
+        "choice" => "Offer a choice".into(),
+        "branch" => "Branch on a result already held".into(),
+        "compare" => {
+            if named.is_empty() {
+                "Compare two values".into()
+            } else {
+                format!("Compare two values, kept as {named}")
+            }
+        }
+        "adjust" => format!(
+            "Adjust {}",
+            step.get("resource").and_then(Value::as_str).unwrap_or("a resource")
+        ),
+        "reroll" => format!("Reroll {}", step.get("roll").and_then(Value::as_str).unwrap_or("the roll")),
+        "condition" => format!("Apply {}", step.get("id").and_then(Value::as_str).unwrap_or("a condition")),
+        "emit" => format!("Publish {}", step.get("event").and_then(Value::as_str).unwrap_or("an event")),
+        "read" => format!("Read {}", step.get("roll").and_then(Value::as_str).unwrap_or("a result")),
+        "commit" => "Commit what this procedure has staged".into(),
+        "cancel" => "Cancel and refund the named group".into(),
+        "repeat" => "Repeat a bound number of times".into(),
+        "target" => format!("Choose {}", step.get("who").and_then(Value::as_str).unwrap_or("a target")),
+        "end" => "End the procedure".into(),
+        "advance" => format!("Advance {}", step.get("track").and_then(Value::as_str).unwrap_or("a track")),
+        "draw" => "Draw cards".into(),
+        "shuffle" => "Shuffle a zone".into(),
+        "move" => "Move a card".into(),
+        "reveal" => "Reveal a card".into(),
+        "search" => "Search a zone".into(),
+        "exchange" => "Exchange two cards".into(),
+        "exhaust" => "Exhaust a card".into(),
+        "ready" => "Ready a card".into(),
+        "token_draw" => "Draw a token".into(),
+        "token_transfer" => "Transfer a token".into(),
+        "token_face" => "Turn a token".into(),
+        "token_return" => "Return a token".into(),
+        "effect" => "Keep an effect for later procedures".into(),
+        "unlock" => "Unlock an ability".into(),
+        other => pretty(other),
+    }
+}
+
+fn value_brief(node: Option<&Value>) -> String {
+    let Some(node) = node else {
+        return "1".into();
+    };
+    if let Some(n) = node.get("lit").and_then(Value::as_i64) {
+        return n.to_string();
+    }
+    if let Some(name) = node.get("ref").and_then(Value::as_str) {
+        return name.trim_start_matches("input.").to_string();
+    }
+    if node.as_i64().is_some() {
+        return node.to_string();
+    }
+    "a count".into()
+}
+
+fn join_names(node: Option<&Value>, field: &str, empty: &str) -> String {
+    let Some(rows) = node.and_then(Value::as_array) else {
+        return empty.into();
+    };
+    let names: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.get(field).and_then(Value::as_str))
+        .filter(|name| !name.is_empty())
+        .map(|name| name.to_string())
+        .collect();
+    if names.is_empty() { empty.into() } else { names.join("  ·  ") }
+}
+
+fn reads_line(proc: &Value) -> String {
+    let Some(rows) = proc.get("reads").and_then(Value::as_array) else {
+        return "It reads only what its own steps capture.".into();
+    };
+    if rows.is_empty() {
+        return "It reads only what its own steps capture.".into();
+    }
+    rows.iter()
+        .filter_map(|row| {
+            let name = row.get("name").and_then(Value::as_str)?;
+            let scope = row.get("scope").and_then(Value::as_str).unwrap_or("procedure");
+            Some(format!("{name} ({scope})"))
+        })
+        .collect::<Vec<_>>()
+        .join("  ·  ")
+}
+
+fn stores_line(proc: &Value) -> String {
+    let mut names = Vec::new();
+    if let Some(costs) = proc.get("cost").and_then(Value::as_array) {
+        for cost in costs {
+            if let Some(resource) = cost.get("resource").and_then(Value::as_str) {
+                push_unique(&mut names, resource);
+            }
+        }
+    }
+    if let Some(list) = proc.get("steps").and_then(Value::as_array) {
+        walk_steps(list, &mut |step| {
+            for key in ["resource", "track"] {
+                if let Some(name) = step.get(key).and_then(Value::as_str) {
+                    push_unique(&mut names, name);
+                }
+            }
+        });
+    }
+    if names.is_empty() {
+        "None named.".into()
+    } else {
+        names.join("  ·  ")
+    }
+}
+
+fn calls_of(proc: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(list) = proc.get("steps").and_then(Value::as_array) {
+        walk_steps(list, &mut |step| {
+            if !matches!(step.get("op").and_then(Value::as_str), Some("call") | Some("wait")) {
+                return;
+            }
+            if let Some(id) = step.get("procedure").and_then(Value::as_str) {
+                push_unique(&mut ids, id);
+            }
+        });
+    }
+    ids
+}
+
+fn walk_steps(steps: &[Value], visit: &mut impl FnMut(&Value)) {
+    for step in steps {
+        visit(step);
+        for key in ["steps", "then", "else"] {
+            if let Some(nested) = step.get(key).and_then(Value::as_array) {
+                walk_steps(nested, visit);
+            }
+        }
+    }
+}
+
+fn push_unique(names: &mut Vec<String>, name: &str) {
+    if !name.is_empty() && !names.iter().any(|have| have == name) {
+        names.push(name.to_string());
+    }
+}
+
+fn mentions(value: &Value, key: &str) -> bool {
+    match value {
+        Value::String(text) => text == key,
+        Value::Array(rows) => rows.iter().any(|row| mentions(row, key)),
+        Value::Object(map) => map.values().any(|row| mentions(row, key)),
+        _ => false,
+    }
+}
+
+fn pretty(text: &str) -> String {
+    let spaced = text.replace('_', " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn document_map(s: &Studio) -> serde_json::Map<String, Value> {
+    s.mechanic("procedures")
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_else(|| {
+            json!({"version": 1, "revision": "1", "procedures": []})
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        })
+}
+
+fn save_document(s: &mut Studio, doc: serde_json::Map<String, Value>) {
+    s.set_mechanic("procedures", Value::Object(doc));
+}
+
+fn add_check(s: &mut Studio) {
+    let mut doc = document_map(s);
+    let rows = doc.entry("procedures").or_insert_with(|| json!([]));
+    let list = rows.as_array_mut().expect("procedures are a list");
+    let id = format!("check-{}", list.len() + 1);
+    list.push(json!({
+        "id": id,
+        "label": "Check",
+        "inputs": [{"name": "actor", "type": "entity"}],
+        "outputs": [{"name": "success", "type": "boolean"}],
+        "steps": [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 20, "against": {"lit": 12}, "source": "Character"},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"calc": "gte", "of": [{"read": "roll", "reading": "margin"}, {"lit": 0}]}}
+        ]
+    }));
+    note_open(s, &id);
+    save_document(s, doc);
+}
+
+fn duplicate_selected(s: &mut Studio) {
+    let mut doc = document_map(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let Some(rows) = doc.get("procedures").and_then(|value| value.as_array()).cloned() else {
+        return;
+    };
+    let Some(mut copy) = rows.into_iter().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) else {
+        return;
+    };
+    let id = format!("{current}-copy");
+    if let Some(object) = copy.as_object_mut() {
+        object.insert("id".into(), json!(id));
+        object.insert("label".into(), json!(format!("{current} copy")));
+    }
+    doc.get_mut("procedures").and_then(Value::as_array_mut).map(|list| list.push(copy));
+    note_open(s, &id);
+    save_document(s, doc);
+}
+
+fn add_step(s: &mut Studio, step: Value) {
+    let mut doc = document_map(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) {
+        let steps = proc.as_object_mut().and_then(|object| object.get_mut("steps")).and_then(Value::as_array_mut);
+        if let Some(steps) = steps {
+            steps.push(step);
+        }
+    }
+    save_document(s, doc);
+}
+
+fn add_call(s: &mut Studio) {
+    let rows = procedures(s);
+    let current = current_id(s);
+    let other = rows.iter().map(pid).find(|id| Some(id) != current.as_ref());
+    let Some(procedure) = other.or(current) else {
+        return;
+    };
+    add_step(s, json!({"op": "call", "procedure": procedure, "max_depth": 4}));
+}
+
+fn insert_template(s: &mut Studio, template: &str) {
+    match ask(&json!({"command": "template", "template": template})) {
+        Ok(doc) => {
+            if let Some(object) = doc.as_object().cloned() {
+                save_document(s, object);
+                if let Some(row) = procedures(s).into_iter().next() {
+                    note_open(s, &pid(&row));
+                }
+            }
+        }
+        Err(error) => note(&error),
+    }
+}
+
+pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
+    let owned = s.mechanic("procedures");
+    let payload = if owned
+        .as_ref()
+        .and_then(|doc| doc.get("procedures"))
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        json!({"command": "sample", "ruleset": ruleset, "document": owned, "procedure": procedure})
+    } else {
+        json!({"command": "sample", "ruleset": ruleset, "procedure": procedure})
+    };
+    match ask(&payload) {
+        Ok(body) => note(&render_sample(&body)),
+        Err(error) => note(&error),
+    }
+}
+
+fn render_sample(body: &Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(rows) = body.get("diagnostics").and_then(Value::as_array) {
+        for row in rows {
+            let path = row.get("path").and_then(Value::as_str).unwrap_or("procedures");
+            let message = row.get("message").and_then(Value::as_str).unwrap_or("invalid");
+            lines.push(format!("{path}  {message}"));
+        }
+    }
+    if let Some(result) = body.get("result") {
+        if let Some(status) = result.get("status").and_then(Value::as_str) {
+            lines.push(format!("status  {status}"));
+        }
+        if let Some(outputs) = result.get("outputs") {
+            lines.push(format!("outputs  {outputs}"));
+        }
+        if let Some(rows) = result.get("explanation").and_then(Value::as_array) {
+            for row in rows {
+                let text = row.get("text").and_then(Value::as_str).unwrap_or("");
+                let source = row.get("source").and_then(Value::as_str).unwrap_or("");
+                lines.push(format!("{text}  {source}"));
+            }
+        }
+    }
+    if lines.is_empty() {
+        lines.push("Nothing to resolve.".into());
+    }
+    lines.join("\n")
+}
+
+fn open_control(s: &mut Studio, line: &str) {
+    let path = line.split_whitespace().next().unwrap_or("");
+    if let Some(id) = path.strip_prefix("procedures.") {
+        let id = id.split('.').next().unwrap_or(id);
+        if !id.is_empty() && procedures(s).iter().any(|row| pid(row) == id) {
+            note_open(s, id);
+        }
+    }
+    s.status = line.to_string();
+}
+
+fn note(text: &str) {
+    if let Ok(mut slot) = TRANSCRIPT.lock() {
+        *slot = text.to_string();
+    }
+}
+
+fn ask(payload: &Value) -> Result<Value, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = payload;
+        return Err("Try It runs in the desktop app.".into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let root = crate::hold::engine_root();
+        let mut command = crate::hold::python_command();
+        command.arg("-m").arg("dmcore.procedures");
+        command.current_dir(&root);
+        command.env("PYTHONPATH", &root);
+        command.env("PYTHONIOENCODING", "utf-8");
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(&serde_json::to_vec(payload).unwrap_or_default()).ok();
+        }
+        let output = child.wait_with_output().map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
+    }
+}

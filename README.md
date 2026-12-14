@@ -1,12 +1,11 @@
 # Enedi Engine
 
 **Status:**
-Working Studio + engine prototype; architecture and commercial bets are still being proven in the build.
+Studio and engine; architecture and commercial bets are still being proven in the build.
 
-> **Where we are now:** `prototype/` is a **runnable vertical slice** (engine, authoritative state, scenarios,
-> text-out AI DM, solo phone client) with a large automated test suite. `studio/` is a native authoring and
-> play shell (scenario board, doors, desks, rules). Docs still hold the concept and open questions; this is
-> no longer a paper-only exploration.
+> **Where we are now:** `engine/` is the rules engine (authoritative state, scenarios, text-out AI DM, phone
+> client) with a large automated test suite. `studio/` is the native authoring and play shell (scenario board,
+> doors, desks, rules). Docs hold the concept, decisions, and open questions.
 
 A tabletop role-play platform that can run adventures with a **fully AI Dungeon Master** or a **human GM**,
 for play in the same room or solo, using phones as private game spaces. The point of departure is a real
@@ -29,7 +28,7 @@ character performance, and adaptive storytelling could make it memorable.* These
 | `docs/experiment-a.md` | The first, decisive test (the **gate**): the **hybrid capture** model — a *commit button* for actions + on-device ambient signals for adaptation. |
 | `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-014). |
 | `docs/open-questions.md` | Open decisions, with status, owner, and the answer needed by (O-001…O-019). |
-| `prototype/` | Engine + state + scenarios + text-out DM + phone client. **Built; see `prototype/README.md`.** |
+| `engine/` | Engine + state + scenarios + text-out DM + phone client. **See `engine/README.md`.** |
 | `studio/` | Native Studio shell: scenario board, inspector, desks, rules authoring. |
 
 ## The one principle that governs everything
@@ -39,19 +38,19 @@ State-changing actions (rolls, damage, item transfer, objective changes) must pa
 validates and records them, rather than relying on the language model's conversational memory. The AI requests
 actions and narrates the result; it does not silently mutate the world.
 
-## The first slice (what we are actually building first)
+## What the engine does
 
-A minimal, **runnable** vertical slice in `prototype/`:
+`engine/` provides:
 
 - a **rules engine + authoritative state** (SQLite) that owns rolls, health, inventory, and consequences, with
   save/resume;
-- one small **original scenario** (a mystery + a combat encounter, solo or 2–3 players);
+- **scenarios** (the original Ember Hollow mystery plus the bundled library), solo or with a table;
 - an **AI DM** that interprets player intent, queries state, requests game actions through the engine, and
   produces **text** narration for a participant to read aloud (voices are deferred);
 - **acceptance tests** for rolls, combat, and save/resume — defined before building, per the concept.
 
 The AI DM responds in **text** that a participant reads aloud. Generated GM/NPC voices and vocal-expression
-analysis are later work. The slice is built to be **testable without a live model** (a deterministic scripted
+analysis are later work. The engine is built to be **testable without a live model** (a deterministic scripted
 provider), so the verifiable core (engine, state, scenario, save/resume) never depends on a model being up.
 
 ## What we deliberately do *not* build yet
@@ -70,10 +69,10 @@ The "adaptive experience" idea leans on GameDataCore's existing analysis. The ac
 is streaming, spoken, and in-character, where "I'm terrified" may be a performance. See `docs/decision-log.md`
 D-004.
 
-## Run the prototype
+## Run the engine
 
 ```bash
-cd prototype
+cd engine
 pip install -r requirements.txt                       # PyYAML (optional; JSON works without it)
 
 python3 -m pytest -q                                  # ~600 tests (deterministic, no model needed)
@@ -91,6 +90,6 @@ python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
 ```
 
 The `serve` command prints a tokenised URL such as `http://192.168.1.23:8000/?k=…`; open it on a phone on
-the same Wi-Fi. See `prototype/README.md` for details, including how the typed `@`-commands stand in for the
+the same Wi-Fi. See `engine/README.md` for details, including how the typed `@`-commands stand in for the
 phone *commit button* (D-010), how the demo demonstrates "the engine is the source of truth" live, and what
 the solo phone client deliberately leaves out (private multi-phone views, streaming, remote play).

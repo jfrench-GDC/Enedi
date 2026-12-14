@@ -1,12 +1,12 @@
 // Loads fingerprints of the shipped catalog into catalog_fingerprints so the
 // store flags uploads that copy built-in scenarios, rule sets or art.
-//   DATABASE_URL=<owner connection string> node fingerprint-catalog.mjs [prototype dir]
+//   DATABASE_URL=<owner connection string> node fingerprint-catalog.mjs [engine dir]
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
 import { ALLOWED, fingerprint } from './checks.mjs';
 
-const root = resolve(process.argv[2] ?? new URL('../../../prototype', import.meta.url).pathname);
+const root = resolve(process.argv[2] ?? new URL('../../../engine', import.meta.url).pathname);
 const scenarios = join(root, 'scenarios');
 const rulesets = join(root, 'rulesets');
 const ext = (p) => (p.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase();

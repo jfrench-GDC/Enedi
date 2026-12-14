@@ -31,9 +31,9 @@ Invariant (same spirit as the AI GM): **propose → validate → commit**. The m
 
 | Surface | Path | Role |
 |--------|------|------|
-| Scenario editor | `prototype/dmcore/web/editor.html` | Graph board for locations/exits; inspectors for NPCs, items, facts, objectives, encounters, setup, starting place, scenario `voice` |
-| Rules editor | `prototype/dmcore/web/rules.html` | Rulebook shelf/chapters; cards, tables, resolutions, rails, profile `voice`; saves JSON overlays |
-| Author API | `prototype/dmcore/author.py` | Load / merge `EDITABLE` fields / `check_document` / `save_document` |
+| Scenario editor | `engine/dmcore/web/editor.html` | Graph board for locations/exits; inspectors for NPCs, items, facts, objectives, encounters, setup, starting place, scenario `voice` |
+| Rules editor | `engine/dmcore/web/rules.html` | Rulebook shelf/chapters; cards, tables, resolutions, rails, profile `voice`; saves JSON overlays |
+| Author API | `engine/dmcore/author.py` | Load / merge `EDITABLE` fields / `check_document` / `save_document` |
 | Optional chat-assist | (new, editor-adjacent) | Natural-language briefs (“add a sealed letter in the vestry known only to Mabel”) that emit patch ops; never a separate save path |
 
 Chat-assist is a **proposal channel**. Apply still goes through the same merge + validate + write path the Save buttons use (`/api` scenario check/save; `/api/ruleset` for profiles). The live GM (`gm.py`) stays session-only and must not share this write path.
@@ -174,14 +174,14 @@ Stopship for assist: any apply that writes without showing a diff, any accept th
 
 | Artifact | Path |
 |----------|------|
-| Scenario merge / validate / save | [`prototype/dmcore/author.py`](../prototype/dmcore/author.py) |
-| Scenario editor UI | [`prototype/dmcore/web/editor.html`](../prototype/dmcore/web/editor.html) |
-| Rules book UI | [`prototype/dmcore/web/rules.html`](../prototype/dmcore/web/rules.html) |
-| Scenario schema + `validate` / `CLOCK_VERBS` | [`prototype/dmcore/scenario.py`](../prototype/dmcore/scenario.py) |
-| Profile merge, overlays, `PROFILES` | [`prototype/dmcore/systems.py`](../prototype/dmcore/systems.py) |
-| Book compose / overlay store | [`prototype/dmcore/book.py`](../prototype/dmcore/book.py) |
-| Graph index + evidence | [`prototype/dmcore/graph.py`](../prototype/dmcore/graph.py) |
-| AI GM (play-time; not this write path) | [`prototype/dmcore/gm.py`](../prototype/dmcore/gm.py), [`prototype/dmcore/session.py`](../prototype/dmcore/session.py) |
+| Scenario merge / validate / save | [`engine/dmcore/author.py`](../engine/dmcore/author.py) |
+| Scenario editor UI | [`engine/dmcore/web/editor.html`](../engine/dmcore/web/editor.html) |
+| Rules book UI | [`engine/dmcore/web/rules.html`](../engine/dmcore/web/rules.html) |
+| Scenario schema + `validate` / `CLOCK_VERBS` | [`engine/dmcore/scenario.py`](../engine/dmcore/scenario.py) |
+| Profile merge, overlays, `PROFILES` | [`engine/dmcore/systems.py`](../engine/dmcore/systems.py) |
+| Book compose / overlay store | [`engine/dmcore/book.py`](../engine/dmcore/book.py) |
+| Graph index + evidence | [`engine/dmcore/graph.py`](../engine/dmcore/graph.py) |
+| AI GM (play-time; not this write path) | [`engine/dmcore/gm.py`](../engine/dmcore/gm.py), [`engine/dmcore/session.py`](../engine/dmcore/session.py) |
 | Kernel / verb publication (sibling) | [`docs/design-rules-kernels.md`](./design-rules-kernels.md) |
 | Product framing | [`docs/concept.md`](./concept.md) (AI-assisted scenario creation) |
 | Voice + ruleset decisions | [`docs/decision-log.md`](./decision-log.md) (D-021–D-023) |

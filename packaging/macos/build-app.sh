@@ -20,7 +20,7 @@ trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/Enedi.app"
 CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
-PROTO="$RESOURCES/prototype"
+ENGINE_BUNDLE="$RESOURCES/engine"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/studio/Cargo.toml" | head -1)"
 BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
@@ -29,7 +29,7 @@ echo "==> Building Studio $VERSION ($BUILD)"
 echo "==> Building Studio for browsers (the table's player and GM pages)"
 (cd "$ROOT/studio" && ./web/build.sh $(command -v wasm-opt >/dev/null && echo --opt))
 
-mkdir -p "$DIST" "$CONTENTS/MacOS" "$PROTO"
+mkdir -p "$DIST" "$CONTENTS/MacOS" "$ENGINE_BUNDLE"
 cp "$ROOT/studio/target/release/studio" "$CONTENTS/MacOS/Enedi"
 
 echo "==> Info.plist"
@@ -61,11 +61,11 @@ iconutil -c icns "$ICONSET" -o "$RESOURCES/Enedi.icns"
 rm -rf "$ICONSET"
 
 echo "==> Engine and content"
-rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/prototype/dmcore" "$PROTO/"
-cp "$ROOT/prototype/requirements.txt" "$PROTO/"
-cp "$ROOT/studio/build_catalog.py" "$PROTO/"
-rsync -a --delete --exclude '.next' "$ROOT/studio/target/web/" "$PROTO/studio-web/"
-python3 - "$ROOT/prototype" "$PROTO" "$ROOT/packaging/content-allowlist.txt" <<'PY'
+rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/engine/dmcore" "$ENGINE_BUNDLE/"
+cp "$ROOT/engine/requirements.txt" "$ENGINE_BUNDLE/"
+cp "$ROOT/studio/build_catalog.py" "$ENGINE_BUNDLE/"
+rsync -a --delete --exclude '.next' "$ROOT/studio/target/web/" "$ENGINE_BUNDLE/studio-web/"
+python3 - "$ROOT/engine" "$ENGINE_BUNDLE" "$ROOT/packaging/content-allowlist.txt" <<'PY'
 import shutil, sys
 from fnmatch import fnmatch
 from pathlib import Path
@@ -96,7 +96,7 @@ if [[ -n "${PYTHON_STANDALONE:-}" ]]; then
     echo "==> Bundled Python"
     tar -xzf "$PYTHON_STANDALONE" -C "$RESOURCES"
     "$RESOURCES/python/bin/python3" -m pip install --quiet --no-warn-script-location \
-        -r "$PROTO/requirements.txt"
+        -r "$ENGINE_BUNDLE/requirements.txt"
     find "$RESOURCES/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 else
     echo "==> No PYTHON_STANDALONE: the app will use the Python 3 it finds on the machine"

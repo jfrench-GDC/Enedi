@@ -625,8 +625,8 @@ mod tests {
 
     // ---- parity with the web player -----------------------------------------------------
     //
-    // `prototype/dmcore/web/dice.js` draws the same dice. Both are held to one fixture,
-    // `prototype/tests/fixtures/dice-golden.json`, so a change to either side fails until
+    // `engine/dmcore/web/dice.js` draws the same dice. Both are held to one fixture,
+    // `engine/tests/fixtures/dice-golden.json`, so a change to either side fails until
     // the other agrees. Regenerate with `DICE_GOLDEN_WRITE=1 cargo test dice_golden`.
 
     fn r2(x: f32) -> f64 {
@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn dice_golden() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../prototype/tests/fixtures/dice-golden.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/dice-golden.json");
         let now = golden();
         if std::env::var("DICE_GOLDEN_WRITE").is_ok() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -24,7 +24,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 
 ### D-002 — SQLite first; defer Mnestic to a post-workload spike
 - **Status:** superseded (2026-12-01)
-- **Decision:** The prototype's world graph is a **SQLite** store (entities + edges + logs + a visibility field).
+- **Decision:** The engine's world graph is a **SQLite** store (entities + edges + logs + a visibility field).
   **Mnestic** (the CozoDB fork) is **deferred to a spike *after* a real campaign workload exists.**
 - **Rationale:** A graph engine (Rust crate, unproven mobile bindings, MPL-2.0) is high surface area for a
   6–8 week discovery sprint. The concept itself says to "evaluate against a simple SQLite implementation";
@@ -74,8 +74,8 @@ see `docs/open-questions.md` O-007 for the staffing question.
   host feasibility, which is the single biggest unknown (O-010).
 - **Links:** O-010, O-008
 
-### D-006 — Original minimal ruleset for the prototype
-- **Status:** accepted (for the prototype only)
+### D-006 — Original minimal ruleset for the engine
+- **Status:** accepted (for the engine only)
 - **Decision:** The thin slice uses an **original, minimal d20-based ruleset** (internal name: *Ember-Lite*),
   not D&D, to avoid D&D/3rd-party licensing questions during a discovery test.
 - **Rationale:** The concept flags that "do not assume a D&D-branded product or all rules content can be used
@@ -121,7 +121,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Net effect on Experiment A:** moves the make-or-break from "can we attribute/overlap/echo in a noisy room"
   (very hard) to "does a button-driven session feel good and is the DM good" (much easier, more likely to
   pass). The hard research moves into an *optional* ambient-capture sub-experiment, not the gate.
-- **No impact on the prototype build:** the prototype's typed input already stands in for the button; the button
+- **No impact on the engine build:** the engine's typed input already stands in for the button; the button
   is the phone-UI realisation of the same "commit an action" gesture.
 - **Links:** O-015, O-011, Experiment A
 
@@ -139,7 +139,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Re-scope risk (tracked):** if opt-in adoption is too low to yield usable signal, A2 cannot learn and the
   hybrid's "adapt from words" half is untested — the experiment would fall back to proving the button (A1)
   only. That is an acceptable, honest outcome for a discovery test, but it must be measured, not assumed.
-- **No impact on the prototype build:** the prototype already keeps everything local and authoritative; A2
+- **No impact on the engine build:** the engine already keeps everything local and authoritative; A2
   on-device capture is a phone/ML concern (O-013) outside this slice.
 - **Links:** O-016, D-010, O-009, O-013, Experiment A
 
@@ -168,7 +168,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
   commit), **not** the **Forjego** tool/platform. (The precise meaning of "Forjego" is a platform/tool the
   owner is steering this project away from; record the canonical remote/repo when one is chosen.)
 - **Rationale:** Owner decision, 2026-11-29 — "This is going on Git, not Forjego." A local `git init` + first
-  commit preserves the docs and the verified prototype; the `.gitignore` already excludes `.env` and runtime
+  commit preserves the docs and the verified engine; the `.gitignore` already excludes `.env` and runtime
   SQLite stores, so no secrets or generated state are committed.
 - **Open:** the *destination* (which remote/repo, and whether to push) is not yet decided — only that the
   tool is Git.
@@ -179,8 +179,8 @@ see `docs/open-questions.md` O-007 for the staffing question.
 ## Dicebound / playable slice
 
 ### D-013 — Dicebound: Nightmare content on an attribute-dice economy
-- **Status:** accepted (implementation: `prototype/dmcore/dice.py`, `gate.py`, `engine.py`;
-  content: `prototype/scenarios/nightmare_dicebound.yaml`)
+- **Status:** accepted (implementation: `engine/dmcore/dice.py`, `gate.py`, `engine.py`;
+  content: `engine/scenarios/nightmare_dicebound.yaml`)
 - **Decision:** Run Nightmare: Dicebound's **content** (the Dock) on an Escape-the-Dark-Castle-style
   economy, not Nightmare's unfinished dice-pool. Four attributes on die faces — **Brawn / Finesse /
   Vision / Sanity**; faces are a **stable character property** (fixed between rounds); each round rolls
@@ -205,7 +205,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
   rewrite.
 - **Open:** O-017 (point budget), O-018 (together-vs-separate spending), O-019 (gate sub-forks:
   proficiency, all-abilities vs skill-only, partial width).
-- **Links:** O-017, O-018, O-019; `prototype/tests/test_dicebound.py` (`TestGate`,
+- **Links:** O-017, O-018, O-019; `engine/tests/test_dicebound.py` (`TestGate`,
   `TestSituationalGate`)
 
 ### D-014 — The first phone test is solo, PC-hosted, same Wi-Fi
@@ -267,7 +267,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
   proved the model ignores it); and the session already holds the same power — it injects a
   missing `look` when the player's words ask for one. This is the same "thin harness around a
   non-deterministic model" boundary the AI-only-proposes rule rests on.
-- **Pinned by:** `prototype/tests/test_session.py` (`TestDiceboundRoundPreamble`: look and card
+- **Pinned by:** `engine/tests/test_session.py` (`TestDiceboundRoundPreamble`: look and card
   play roll the round first; a live pool is never re-rolled; a pending attack bars the roll).
 - **Links:** D-013, D-015, D-016; `dmcore/session.py`, `dmcore/gm.py` (prompt now states the
   roll-first rule as well — belt for the suspenders)
@@ -284,28 +284,28 @@ see `docs/open-questions.md` O-007 for the staffing question.
   - **Relighting needs a means.** Either the player carries an item with `kindles: true` (matches, tinder; Studio "Lights a flame"), or another lit flame is burning in hand or in the room. A carried kindling item is checked first. Without a means, the engine refuses with "You have nothing to light it with." and the desk's Light button is disabled with that reason. Lighting from matches spends nothing: kit items have no uses mechanic (only improvised objects count uses), so we didn't invent one. The Dicebound kit's and Nightmare's **Inn Matchbook** now `kindles`.
   - **Signed off (2026-12-10):** the Pitch black rung (−3 or lower), fog smothering daylight, and "strongest room light + every in-hand light" were confirmed by the user. One roll is one round; in combat the round advances after an attack or a bare-fist strike. Environment modifiers bend Vision gates.
 - **Seeing:** stepping into a place reveals its open features, open objects, and NPCs for free. That replaces a gated look as the only way to see. A feature marked hidden still needs a look ("look harder"). A failed look finds nothing new and does not blank what is already in sight. A partial look finds the first hidden feature; a success finds all of them. Tucked items still need an examine.
-- **Links:** D-013, D-016; `dmcore/environment.py`, `prototype/tests/test_dicebound.py` (`TestEnvironment`)
+- **Links:** D-013, D-016; `dmcore/environment.py`, `engine/tests/test_dicebound.py` (`TestEnvironment`)
 
 ### D-019 — Two hands in combat; the room can be grabbed now
 - **Status:** accepted (2026-11-30; built)
 - **Decision:** Dicebound combat has two active hands. Only an item in an active hand can be played. The rest of the pack is out of reach until combat ends. Equipping into a hand, or swapping a hand item, holds the item at once and makes it active next round. A bare fist spends 1 Brawn or 1 Finesse, deals a flat 1 damage, adds no bonus, and cannot crit. Objects marked improvised can be grabbed and used in the same round — a quick action that spends an attribute (Finesse to throw a bottle, Brawn to lift a chair). They are not inventory, they do not need a free hand, and they break after their uses run out. Improvised plays and card plays do not themselves open a new round. `roll_round`, an attack, and a bare-fist strike do. This hand model applies only when `campaign.ruleset == "dicebound"`. Call of Cthulhu keeps using pack items freely.
-- **Links:** D-013, D-015, D-018; `prototype/tests/test_dicebound.py` (`TestHands`, `TestImprovised`)
+- **Links:** D-013, D-015, D-018; `engine/tests/test_dicebound.py` (`TestHands`, `TestImprovised`)
 
 ### D-020 — Level 1 splits 25 points between HP and Sanity
 - **Status:** accepted (2026-11-30; built)
 - **Decision:** A level-1 dicebound character splits **25** points between HP and Sanity at session start. Each level grants **5** more to split the same way. Sanity heals stop at `max_sanity`. The example investigator on the Minster scenario is 15 HP and 10 Sanity, and the phone still asks for the split before play. An illegal split changes nothing.
-- **Links:** D-016, D-018; `prototype/tests/test_dicebound.py` (`TestVitals`)
+- **Links:** D-016, D-018; `engine/tests/test_dicebound.py` (`TestVitals`)
 
 ### D-021 — A ruleset is a book, and saving one does not make an engine
 - **Status:** superseded (2026-12-02) by D-022 for engine coverage; the book editor shape stands
 - **Decision:** The rules editor shows a ruleset as a book of eight chapters: Sheet, Resolution, Reading, Price, Turn, Other clocks, Growth, Scene. A chapter a game does not use is absent. A page holds entries of eight kinds: rule, resolution (with a shape, such as roll over or spend then roll), stats, track, clock, card (with plays, each a cost and an effect, and a cure when it is an ailment), table (rows with a band, a result, and, for ailments, where it lands and its cure), and a bound entry whose numbers the engine reads. A ruleset can hold several resolutions. New starts from a name and one of seventeen families (the fourteen studied, Dicebound, plain d20, blank); the family fills the book. For a built-in ruleset, an entry the engine runs is fixed and stored by reference; everything else is the author's text. `engine` is true for ids in `PROFILES`. Dicebound's Physical and Sanity omen tables are in its book as written tables. The engine does not roll them.
 - **Open:** the Physical omen bands overlap at 16 as first described ("16–20 no effect", "1–16 effects"). The book has 16–20 as no effect and leaves the other bands blank.
-- **Links:** D-013, D-019, D-022; `dmcore/book.py`, `dmcore/systems.py`, `dmcore/web/rules.html`, `prototype/tests/test_book.py`
+- **Links:** D-013, D-019, D-022; `dmcore/book.py`, `dmcore/systems.py`, `dmcore/web/rules.html`, `engine/tests/test_book.py`
 
 ### D-022 — Every studied family is a full engine with its own RHSP
 - **Status:** accepted (2026-12-02; built)
 - **Decision:** The fourteen studied families plus Dicebound and Ember-Lite are runnable engines in `dmcore/engines` and entries in `systems.PROFILES`. A scenario may name any of them (`SUPPORTED_RULESETS` follows `PROFILES`). Each profile publishes a customized desk RHSP (`rail`: Play / You / Pack / Journal / Hands labels and Hands visibility) and a sheet model for the You panel. Resolution stays pure functions; `Engine.system_check` dispatches by family. Procedures follow the published dice math of each design (percentile levels, FitD position/effect, ORE width×height, Fate shifts, GURPS 3d6, etc.). Saving a *custom* overlay still does not invent a new engine — only ids in `PROFILES` run. Blank remains a book-only starting point. Rights for commercial packaging of named systems stay under O-006; this decision is about mechanical completeness inside the prototype.
-- **Links:** D-006, D-021, O-006; `dmcore/engines/`, `dmcore/systems.py`, `dmcore/engine.py`, `prototype/tests/test_engines.py`
+- **Links:** D-006, D-021, O-006; `dmcore/engines/`, `dmcore/systems.py`, `dmcore/engine.py`, `engine/tests/test_engines.py`
 
 ### D-023 — Narration voice lives on the ruleset; a scenario may overwrite it
 - **Status:** accepted (2026-12-02; built)
@@ -342,7 +342,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Open:** O-020 (interpreter vs native modules), O-022 (patch API),
   O-023 (card/LCG vocabulary).
 - **Resolved:** O-021 (2026-12-03) — graph speech/event ontology frozen in
-  `prototype/dmcore/ontology.py`; see design-graph-memory §2 Frozen.
+  `engine/dmcore/ontology.py`; see design-graph-memory §2 Frozen.
 - **Links:** [design-rules-kernels.md](./design-rules-kernels.md),
   [design-graph-memory.md](./design-graph-memory.md),
   [design-ai-authoring.md](./design-ai-authoring.md),
@@ -367,7 +367,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 
 ### D-028 — Dicebound + Nightmare is the commercial proving ground
 - **Status:** accepted (2026-12-04)
-- **Decision:** Until a **cold author** and a **cold player** session both succeed without facilitator debugging, treat **Dicebound + Nightmare Dock** (`prototype/scenarios/nightmare_dicebound.yaml`) as the sole commercial proving ground for D-027 step 1 (creator product). Sequence: stabilize the automated baseline → Studio author Check→Save→Launch→Play→Close→Resume → cold creators then cold players on real devices → fix highest friction and repeat. Park rules-family breadth, new mechanics, and marketplace work. Quorum U1/U3 cold LAN dry-runs remain secondary platform checks, not the commercial gate. **O-024** (content compatibility) starts only after this proving ground exits.
+- **Decision:** Until a **cold author** and a **cold player** session both succeed without facilitator debugging, treat **Dicebound + Nightmare Dock** (`engine/scenarios/nightmare_dicebound.yaml`) as the sole commercial proving ground for D-027 step 1 (creator product). Sequence: stabilize the automated baseline → Studio author Check→Save→Launch→Play→Close→Resume → cold creators then cold players on real devices → fix highest friction and repeat. Park rules-family breadth, new mechanics, and marketplace work. Quorum U1/U3 cold LAN dry-runs remain secondary platform checks, not the commercial gate. **O-024** (content compatibility) starts only after this proving ground exits.
 - **Why:** Willingness to pay is learned from one polished original ruleset/scenario working cold, not from another partially verified system.
 - **Links:** D-013, D-014, D-027, O-004, O-024; [roadmap-platform.md](./roadmap-platform.md) §5; [studio-parity.md](./studio-parity.md)
 
@@ -376,13 +376,13 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Status:** accepted (2026-12-12)
 - **Decision:** Studio's sidebar gains a **Design** section (Table Designer, Kit, Engine, World). Each tool works on one ruleset: it keeps the one open, or the shelf asks which. The open ruleset's rail no longer lists the tools; it names the ruleset, offers *Open the book* and *Change ruleset*, and (for Kit) the kit kinds. *Rules* in Your Stuff returns to the book. Separately, a custom ruleset made from any studied family with its own engine (pool, Storyteller, BRP, ORE, FitD, GUMSHOE, OSR, Tiny, ICRPG, GURPS, d20, 4e, 5e, Fate, Amber) is an **authored** engine: it runs the family's procedures with the author's own rules, labels, sheet and book. Dicebound and Ember keep their own economies, Quorum stays a declarative host, and blank stays a book.
 - **Why:** Authors could pick a family but only dice-pool and Storyteller books ran; everything else was "Book only", so a full ruleset could not be built. The tools were also buried as tabs beside chapters.
-- **Links:** D-021, D-022, D-028 (this widens rules-family breadth at the author's explicit request; the proving-ground ruleset is unchanged); `prototype/tests/test_authored_families.py`.
+- **Links:** D-021, D-022, D-028 (this widens rules-family breadth at the author's explicit request; the proving-ground ruleset is unchanged); `engine/tests/test_authored_families.py`.
 
 ### D-030 — Builder controls are bound to catalogs; the World catalog is the vocabulary
 - **Status:** accepted (2026-12-12)
 - **Decision:** In the Rules, Design and Kit screens an author never types JSON or a name the engine must match. Numbers are number fields, flags are switches, fixed sets are dropdowns, lists are chips with a picker or an add row, dice damage is count / sides / bonus. The vocabulary those dropdowns offer lives in the ruleset's **World** catalog: climates, conditions (`statuses`), tags (`damage_tags`), surfaces, journal unlock moments, trigger kinds, clock types and clock ops. Built-in ids cannot be removed; a trigger kind or op an author adds is offered to authors but does not fire until the engine learns it, and the screen says so. A **Ready to play?** list on every Design rail reads the ruleset (engine, credits, kit references, World vocabulary, premade characters) and opens the tool that fixes each line.
 - **Why:** Free text where the engine needs an exact value made editing guesswork and let a typo silently disable an effect.
-- **Links:** D-026, D-029; `studio/src/pickers.rs`, `kit_controls.rs`, `world_edit.rs`, `checks.rs`; `prototype/dmcore/world.py`.
+- **Links:** D-026, D-029; `studio/src/pickers.rs`, `kit_controls.rs`, `world_edit.rs`, `checks.rs`; `engine/dmcore/world.py`.
 - **Not done:** the character-sheet schema is still authored outside Studio; engine values are a read-only guide in the book; custom engine ops and trigger kinds have no runtime.
 
 ### D-031 — Building a ruleset has an order, and engine values show their effect
@@ -396,7 +396,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Status:** accepted (2026-12-14)
 - **Decision:** An enemy (kit template or encounter row) may list `attacks` and an `attack_choice` rule. Each attack is `{id, name, damage, line?, sanity?}`; the rule is `{die: d6, table: [{range: [1, 5], attack: strike}, {range: [6, 6], attack: heavy-blow}]}`. When a foe stages a blow the engine rolls the choice die through its own roller (seeded, in the roll log, after the d20) and plays the attack whose range holds the face. The staged and resolved blow carry `attack_id`, `attack_name`, `damage` and `attack_choice {die, sides, face, row, range, attack_id, attack_name, damage, roll_id}`. The die is one of d4/d6/d8/d10/d12/d20/d100; ranges must cover every face exactly once and name defined attacks, checked at scenario validation and on every Studio save (`dmcore/attacks.py`, `studio/src/enemy_attacks.rs`, same messages). One authored attack needs no rule and no roll; enemies without `attacks` and the 2d20 boss `attack_table` are unchanged (an enemy may not carry both rules). The Red Townsman is the first user: D1-5 Strike (1d4, his old single attack), D6 Heavy Blow (1d6+1, the knife's quick-slash / hard-stab step). Studio authors it in the Kit enemy inspector and the Board's threat Enemies inspector with a die select, a range table whose rows pick from the enemy's own attacks, and inline coverage errors.
 - **Why:** One damage line per enemy could not express a minion that usually jabs and sometimes lands a heavy blow, and the choice has to be a visible, reproducible roll rather than narration.
-- **Links:** D-015, D-030; `prototype/tests/test_enemy_attacks.py`.
+- **Links:** D-015, D-030; `engine/tests/test_enemy_attacks.py`.
 - **Not done:** attacks do not yet carry their own to-hit, tags or statuses; the boss 2d20 table is still its own mechanism.
 
 ### D-033 — Non-combat verbs are refused while a foe is on you; Charles's pool is four d4
@@ -404,7 +404,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision (pool):** Charles rolls four d4 every round, and it was already so: the Dicebound system table says `die_count` 4 / `die_sides` 4 / `face_cap` 1, and Charles's authored sheet in the Bell's Red Requiem holds four dice of four faces each (Brawn, Finesse, Vision, Insight or blank). Size and shape are system rules (Rules → Engine, bound number and chip controls); which faces sit on which die is per character (character designer). No data changed; `tests/test_combat_lock.py::TestCharlesPool` pins it. Face marks need no new mapping: a d4 face is one of the four attributes or blank, as before.
 - **Decision (lock):** Every gameplay verb has a phase: `combat`, `noncombat` or `either`. While the actor is *in combat*, a verb tagged `noncombat` is refused with `CombatLockError` ("Not while the Red Townsman is on you."), through the same refusal path as every other rule. Defaults (the Dicebound `verb_phase` table): noncombat = `read`, `study_mark`, `recall_mark`, `talk`, `take`; combat = `strike`, `use_ability`, `improvise`, `react`, `resolve_pending`, `equip`, `unequip`; either = `roll_round`, `glance`, `look`, `examine`. Unlisted verbs are `either`; rulesets without the table (every non-Dicebound family) are untouched. A scenario retags a verb with a top-level `verb_phase: {read: either}` (session names `study`, `recall`, `resolve` are accepted as aliases); validation refuses unknown verbs and phases. *In combat* means a blow is staged against the actor (`pending_attack`), or the scene's `threat` has woken and a living enemy still stands in the place (so the stand-off before his first swing counts, and a dead or departed foe lifts the lock). Existing refusals (`PendingAttackError`, no target) are unchanged. `Engine.phase(actor)` reports `phase`, `in_combat`, `round`, `pending_attack`, `foes`, `verbs {name: {phase, allowed}}`, `allowed`, `blocked` and `reason`.
 - **Why:** The engine let the player read a letter or study a mark with a blade in the air; the site had to fake the rule with its own tags.
-- **Links:** D-015, D-019, D-032; `prototype/tests/test_combat_lock.py`; Studio Rules → Engine → Combat lock.
+- **Links:** D-015, D-019, D-032; `engine/tests/test_combat_lock.py`; Studio Rules → Engine → Combat lock.
 - **Not done:** verbs outside the table (set-up and GM verbs, movement) keep their own guards; `either` and `combat` behave alike for the lock and differ only for display.
 
 ### D-034 — The skiffman's knife: ask with Insight; once he refuses, force it with Brawn
@@ -412,14 +412,14 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision:** An NPC may author `knife: {ask: {ability, cost}, force: {ability, dc, cost, needs_refusal}}` (a cost is points of the route's own ability, or `{Ability: n}`; the ask DC stays `lines.knife_dc`). The Bell's Red Requiem skiffman: ask = **Insight**, cost Insight 1, DC 12 (as before); force = **Brawn**, cost Brawn 1, DC 12, `needs_refusal: true`. Both checks use the partial width 3 the old routes used. Each try spends its pool points, hit or miss, like asking him to wait; no pool, no try (`UnaffordableError`, and no refusal is recorded). A **miss or near miss on the ask is his refusal** (`scene.knife_refused`). Brawn before that rolls nothing, spends nothing, and returns his `knife_hold` line; after it, Brawn rolls. A forced success is the old take: the knife goes to Charles's pack, he goes overboard (`captain: overboard`), −1 Sanity, the skiff stays. A forced miss leaves him standing and the force may be retried (each try costs Brawn 1). A cast-off skiffman (round-3 `cast_off`) ends both routes (`EngineError`). The old Finesse take is retired for this scenario; an NPC with **no** `knife` block keeps the old pair (free Insight/Resolve ask, Finesse take, no refusal gate). Talk takes route words `ask` / `force` as well as stat names; free text maps ask/convince/please/insight → `ask`, force/brawn/grab/snatch/take → `force`. Lines: `knife_force` replaces `knife_finesse` (still read as a fallback, sound too); `knife_force_fail` is new (falls back to `knife_fail`). Studio: Person → Lines has ability pickers (ruleset attributes), typed DC and costs, and a "force only after he refuses" toggle, round-tripped through `studio_author._person`.
 - **Why:** The request was Insight to ask, Brawn to force when he will not give it. Nothing authored a gate between the two, and Brawn was not a route at all (Finesse took it).
 - **Values chosen (not specified by the user):** costs of 1 point each (same as the wait and the barrel force), DC 12 for both (every analogous authored check is 12), Sanity −1 and overboard on a forced success (unchanged from the Finesse take), a miss on the ask or force costs nothing beyond the points.
-- **Links:** D-013, D-033; `prototype/tests/test_knife_routes.py`; Studio inspector tests `skiffman_*` in `studio/src/inspect.rs`. Website: `engine.knife_state()` and the talk event's `knife_route` / `knife_refused` / `knife_force_open` / `knife_spent`.
+- **Links:** D-013, D-033; `engine/tests/test_knife_routes.py`; Studio inspector tests `skiffman_*` in `studio/src/inspect.rs`. Website: `engine.knife_state()` and the talk event's `knife_route` / `knife_refused` / `knife_force_open` / `knife_spent`.
 - **Not done:** a player with no Insight in the pool cannot be refused and so cannot reach the Brawn route (open question: should "cannot ask" count as a refusal?); the browser design editors only list the new line keys, they have no knife-route controls.
 
 ### D-035 — The knife can only be asked for after the skiffman has mentioned it
 - **Status:** accepted (2026-12-14)
 - **Decision:** `knife.revealed_by: <talk topic>` on the NPC names the question whose reply makes him bring the knife up. The Bell's skiffman: `revealed_by: ask` (the existing GM-performed question), and his authored `lines.ask` now ends on the knife ("His hand never leaves the fisher's knife at his belt…"), plus a knowledge entry so the live reply mentions it. Running that topic sets `scene.knife_mentioned` (engine, saved with the scene, so it survives save/load/replay; the talk event carries `knife_mentioned`, and on the first time `knife_revealed: true` and `knife_mention: <line text>`). Only the revealing topic sets it. Before it, `talk(topic="knife")` (either route) raises `KnifeNotMentionedError` ("The Skiffman hasn't mentioned a knife"), costs nothing and records no refusal. `knife_state()` gains `mentioned`, `needs_mention`, `mention_topic`, `closed`, `reason`, `force_reason`, `present`; `phase()["knife"]` reports `{present, mentioned, ask:{allowed,reason}, force:{allowed,reason}}`; `/api/state` `scene.ask_knife` / `force_knife` are false until mentioned and `scene.knife` is the full state. He casting off first closes the route (`closed`, "The Skiffman is gone."). Defeat/victory, the combat lock and the old no-`revealed_by` scenario shape (routes offered from the start) are unchanged. The GM prompt only lets the knife be asked for once mentioned, and tells him to bring it up when answered the question. Scenario validation soft-warns when a knife block has no mention, a non-`ask` topic, or a line that never names the knife. Studio: Person → Lines has a bound "He mentions it when" picker (Offered from the start / You question him) with an inline warning, round-tripped through `studio_author._knife_block`.
 - **Why:** The route was available from the first turn, before the player had any reason to know there was a knife.
-- **Links:** D-034; `prototype/tests/test_knife_routes.py` (`TestKnifeMention`); Studio tests `the_knife_mention_picker_commits_and_warns_when_unreachable`.
+- **Links:** D-034; `engine/tests/test_knife_routes.py` (`TestKnifeMention`); Studio tests `the_knife_mention_picker_commits_and_warns_when_unreachable`.
 - **Not done:** only `ask` can reveal; a per-line keyword check (not the live reply) decides the warning.
 
 ### D-036 — The lodgings aim reads "Find out where Jamerson was staying" until the receipt is read
@@ -429,7 +429,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision (Studio):** the aim inspector has a bound fact picker ("They learn") and a "Then it reads" text, a warning when only one half is filled, and a "Only once they know" fact picker (`requires_fact`) on the Visibility tab. They round-trip through `studio_author._aim` as `updates[0]` / `requires_fact`; further authored updates in the source are kept.
 - **Decision (homepage):** the demo takes the objective line from the engine (`minster_run._objective_line`) rather than a hand-written copy, and the build fails if anything within reach of the Slipway teaches the rewording fact. The 7-beat route never leaves the Slipway, so the page shows "Find out where Jamerson was staying." throughout.
 - **Why:** the letter and the opening aim told the player the destination before any play had earned it.
-- **Links:** D-034, D-035; `prototype/tests/test_objective_updates.py`; Studio tests `the_lodgings_aim_*` and `the_aim_reword_*` in `studio/src/inspect.rs`.
+- **Links:** D-034, D-035; `engine/tests/test_objective_updates.py`; Studio tests `the_lodgings_aim_*` and `the_aim_reword_*` in `studio/src/inspect.rs`.
 - **Not done:** the inn matchbook's ground card and the harbour chart still name the Harbour Inn (separate clues, not Jamerson's lodging); the browser design editor does not edit `updates`.
 
 ### D-036 — The lodgings aim reads "Find out where Jamerson was staying" until the receipt is read
@@ -439,7 +439,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision (Studio):** the aim inspector has a bound fact picker ("They learn") and a "Then it reads" text, a warning when only one half is filled, and a "Only once they know" fact picker (`requires_fact`) on the Visibility tab. They round-trip through `studio_author._aim` as `updates[0]` / `requires_fact`; further authored updates in the source are kept.
 - **Decision (homepage):** the demo takes the objective line from the engine (`minster_run._objective_line`) rather than a hand-written copy, and the build fails if anything within reach of the Slipway teaches the rewording fact. The 7-beat route never leaves the Slipway, so the page shows "Find out where Jamerson was staying." throughout.
 - **Why:** the letter and the opening aim told the player the destination before any play had earned it.
-- **Links:** D-034, D-035; `prototype/tests/test_objective_updates.py`; Studio tests `the_lodgings_aim_*` and `the_aim_reword_*` in `studio/src/inspect.rs`.
+- **Links:** D-034, D-035; `engine/tests/test_objective_updates.py`; Studio tests `the_lodgings_aim_*` and `the_aim_reword_*` in `studio/src/inspect.rs`.
 - **Not done:** the inn matchbook's ground card and the harbour chart still name the Harbour Inn (separate clues, not Jamerson's lodging); the browser design editor does not edit `updates`.
 
 ### D-037 — The Red Townsman gets his own journal entry; "The Crimson Procession" moves to the Abbey Gate
@@ -449,7 +449,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Validation:** scenario validation now checks the journal: ids unique, text present, trigger one of `start enter read talk examine recall learn see_enemy defeat`, and the trigger's location / item / npc / feature / fact exists (error); an enemy no encounter holds warns; `expands` must name an entry.
 - **Editor:** the browser design editor's Journal card now lists every engine trigger (it offered `take` and `arrive`, which the engine never runs, and lacked `enter`, `recall`, `see_enemy`, `defeat`) and picks location, item, fact, feature, npc and enemy from menus built from the open document instead of free text. The native Studio has no journal editor yet.
 - **Homepage:** the demo's journal tracks `townsman-first` instead of `red-procession` (`minster_run.TRACKED`, `build_minster.JOURNAL_ORDER`, `minster.js` `ORDER`); the text comes from the scenario.
-- **Links:** D-036; `prototype/tests/test_townsman_journal.py`.
+- **Links:** D-036; `engine/tests/test_townsman_journal.py`.
 - **Not done:** the Abbey Gate moment is the gate examine in the square; there is no separate "view of the abbey from its gate" location, and the passage still says "the Red Procession" in its second sentence.
 
 ### D-038 — One counter action per round; a failed counter means the hit lands
@@ -462,7 +462,7 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision (state):** `Engine.phase(actor)["reaction"]` = `{allowed, reason, code, used, limit, remaining, spent, last, options}`; `code` is `none_incoming`, `spent`, `failed` or null; `options` lists the counters still open against this blow with `affordable`. `/api/state` `pc.phase.reaction` carries it. It is saved with the entity (`reactions_used`, `reaction_last`, and `hit_lands`/`hit_text` on the pending blow), so it survives save/load and replay.
 - **Decision (Studio and web):** Rules → Engine has a **Counter actions** section with a bound number (1–9), a switch for the automatic landing and the two lines in the labels table; a catalog ruleset shows it read-only. The table's reaction block and the web client hide every counter button once `phase.reaction.allowed` is false, say the reason (or the engine's failed line) and keep only "Take the blow" (a blow only waits there when the switch is off; with it on a failure leaves nothing to take); "spend more or take it" shows only while a counter is still allowed.
 - **Why:** the player gets one considered defensive choice per round, and a failed gamble costs the blow instead of buying another attempt.
-- **Links:** D-015, D-033; `prototype/tests/test_reaction_limit.py`, `test_dicebound.py` (`test_failed_counter_spends_and_leaves_the_blow`), `test_server.py` (`test_one_counter_per_round_over_http`); Studio tests `the_reaction_limit_is_a_bound_number_not_text`, `a_spent_or_failed_counter_offers_no_second_try`, `test_build_catalog.py`.
+- **Links:** D-015, D-033; `engine/tests/test_reaction_limit.py`, `test_dicebound.py` (`test_failed_counter_spends_and_leaves_the_blow`), `test_server.py` (`test_one_counter_per_round_over_http`); Studio tests `the_reaction_limit_is_a_bound_number_not_text`, `a_spent_or_failed_counter_offers_no_second_try`, `test_build_catalog.py`.
 - **Not done:** the value is per ruleset, not per scenario or per enemy; a scenario cannot grant an extra counter for one fight; the failed line has no per-reaction override (`fail_line`).
 
 ---

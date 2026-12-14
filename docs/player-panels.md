@@ -16,8 +16,8 @@ Rules → **Screens** edits the live panels for a ruleset (not abstract columns)
 
 ## Architecture
 
-- `prototype/dmcore/web/panels.js` — registry + helpers (`DMPanels`).
-- `prototype/dmcore/web/panels/<family>.js` — one file per family id
+- `engine/dmcore/web/panels.js` — registry + helpers (`DMPanels`).
+- `engine/dmcore/web/panels/<family>.js` — one file per family id
   (`dicebound`, `brp`, `ember`, `ore`, `fitd`, `gumshoe`, `osr`, `tiny`,
   `icrpg`, `gurps`, `d20`, `fourth`, `fifth`, `fate`, `storyteller`, `amber`).
 - `index.html` / `ui.js` call into `DMPanels`; they must not grow per-family
@@ -57,7 +57,7 @@ Play chips:
    slots (Fate points, Gumshoe pools, 4e surges, Dicebound slots).
 5. **Play** offers family action chips (skills/actions/spends/ranks/powers) for
    non-pool rulesets; pool rulesets keep Roll + card plays.
-6. Status note: `prototype/dmcore/engines/status/panel-<family>.md`.
+6. Status note: `engine/dmcore/engines/status/panel-<family>.md`.
 7. Rights: procedures and desk chrome only (O-006) — no copyrighted prose.
 
 ## File ownership

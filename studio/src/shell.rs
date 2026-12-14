@@ -65,6 +65,21 @@ pub fn nudge_user_zoom(user: f32, direction: i8) -> f32 {
     ((next * 100.0).round() / 100.0).clamp(UI_ZOOM_USER_MIN, UI_ZOOM_USER_MAX)
 }
 
+/// The same Kit drawn for a bone page: dark ink on paper, the red for the active mark.
+/// Pass it to anything that sits on paper and its buttons, fields and tabs follow.
+pub fn paper_kit() -> Kit {
+    let mut kit = Kit::from_palette_focus(
+        PaletteSeed {
+            bg: crate::paper::paper(),
+            fg: crate::paper::ink(),
+            accent: brass(),
+        },
+        PaletteFocus::Accent,
+    );
+    kit.radius = Radius { xs: 0.0, sm: 0.0, md: 0.0, lg: 2.0, xl: 2.0 };
+    kit
+}
+
 pub fn theme() -> Kit {
     let mut kit = Kit::from_palette_focus(
         PaletteSeed {
@@ -127,12 +142,36 @@ pub fn frame(
         page = page.child(sidebar);
     }
     let page = page.child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
-    let title = text(s.toolbar_title())
-        .font(serif(k, 18.0))
-        .color(bone())
-        .min_w(0.0)
-        .truncate_fade()
-        .selection_enabled(false);
+    let title = match s.ruleset_crumb() {
+        Some((ruleset, page)) => row()
+            .gap(8.0)
+            .center_y()
+            .min_w(0.0)
+            .child(
+                text(format!("‹ {ruleset}"))
+                    .font(serif(k, 18.0))
+                    .color(bone())
+                    .min_w(0.0)
+                    .truncate_fade()
+                    .selection_enabled(false)
+                    .role("button")
+                    .label("Change ruleset")
+                    .key("design-change")
+                    .on_press(|s: &mut Studio| s.change_design_ruleset()),
+            )
+            .child(
+                text(format!("/ {page}"))
+                    .font(serif(k, 18.0))
+                    .color(muted())
+                    .selection_enabled(false),
+            ),
+        None => text(s.toolbar_title())
+            .font(serif(k, 18.0))
+            .color(bone())
+            .min_w(0.0)
+            .truncate_fade()
+            .selection_enabled(false),
+    };
     let mut trailing = actions(s, k);
     if phone && attach_inspector {
         let (label, help) = if s.phone_side {
@@ -171,7 +210,7 @@ pub fn frame(
 fn system_nav(s: &Studio, k: &Kit) -> El {
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
     let design = s.design_tool();
-    let my_rules = s.surface == Surface::Rules && s.rules_mine && design.is_none();
+    let my_rules = s.surface == Surface::Rules && s.rules_mine && s.book.is_none() && design.is_none();
     let my_assets = s.surface == Surface::Assets && s.assets_mine;
     let community_count = |kind: &str| s.platform.store.listings.iter().filter(|row| row.kind == kind).count();
     let scenario_count = (crate::model::shop_offer_scenarios().len()
@@ -293,7 +332,13 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     |s, _| s.show_pack_import(),
                 )),
         );
-    sidebar = sidebar.child(nav_divider(k, "nav-divider-design")).section(design_section(s, k, design));
+    let [ruleset, design_group, material, verify] = ruleset_nav(s, k);
+    sidebar = sidebar
+        .child(nav_divider(k, "nav-divider-design"))
+        .section(ruleset)
+        .section(design_group)
+        .section(material)
+        .section(verify);
     if s.platform.admin {
         let pending = s.platform.store.pending_count() + s.platform.store.open_reports();
         let mut review = SidebarRow::new("Store review")
@@ -327,33 +372,64 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
         .w(280.0)
 }
 
-/// Table Designer, Kit, Engine and World: the tools that build a ruleset, apart from the
-/// book that describes it. Each opens on the ruleset you pick.
-fn design_section(s: &Studio, k: &Kit, active: Option<crate::model::DesignTool>) -> SidebarSection {
+/// The ruleset nav from the studio map: four groups in place of the old Design list.
+/// The written book is its own row, selected when no other row owns the open ruleset.
+fn ruleset_nav(s: &Studio, k: &Kit) -> [SidebarSection; 4] {
     use crate::model::DesignTool;
-    let icon_of = |tool: DesignTool| -> &'static Icon {
-        match tool {
-            DesignTool::Table => &icons::SCROLL,
-            DesignTool::Kit => &icons::CHEST,
-            DesignTool::Engine => &icons::GEAR,
-            DesignTool::World => &icons::DOOR,
-        }
-    };
-    let open_name = s.open_book_doc().map(|book| book.name.clone());
-    let mut section = SidebarSection::new("Design");
-    for tool in DesignTool::ALL {
-        let mut row = SidebarRow::new(tool.label())
-            .icon(icon_of(tool))
-            .selected(active == Some(tool))
-            .on_select(move |s: &mut Studio, _| s.show_design(tool));
-        if active == Some(tool) {
-            if let Some(name) = open_name.clone().filter(|_| s.book.is_some()) {
-                row = row.detail(name);
+    let active = s.design_tool();
+    let book_page = s.surface == Surface::Rules && s.rules_mine && s.book.is_some() && active.is_none();
+    let group = |title: &str, tools: &[DesignTool]| {
+        let mut section = SidebarSection::new(title);
+        for tool in tools {
+            let tool = *tool;
+            let on = if tool == DesignTool::Book {
+                book_page || active == Some(DesignTool::Book)
+            } else {
+                active == Some(tool)
+            };
+            let mut row = SidebarRow::new(tool.label())
+                .icon(ruleset_icon(tool))
+                .selected(on)
+                .on_select(move |s: &mut Studio, _| s.show_design(tool));
+            if let Some(count) = s.design_count(tool) {
+                row = row.detail(count.to_string());
             }
+            section = section.row(row.build(k).key(tool.key()));
         }
-        section = section.row(row.build(k).key(tool.key()));
+        section
+    };
+    [
+        group("Ruleset", &[DesignTool::Overview, DesignTool::Engine, DesignTool::Values]),
+        group(
+            "Design",
+            &[
+                DesignTool::Characters,
+                DesignTool::Kit,
+                DesignTool::World,
+                DesignTool::Table,
+                DesignTool::Book,
+            ],
+        ),
+        group("GM material", &[DesignTool::Scenario]),
+        group("Verification", &[DesignTool::TryIt, DesignTool::Review]),
+    ]
+}
+
+fn ruleset_icon(tool: crate::model::DesignTool) -> &'static Icon {
+    use crate::model::DesignTool;
+    match tool {
+        DesignTool::Overview => &icons::MAP,
+        DesignTool::Engine => &icons::GEAR,
+        DesignTool::Values => &icons::OUTCOMES,
+        DesignTool::Characters => &icons::RAIL_YOU,
+        DesignTool::Kit => &icons::CHEST,
+        DesignTool::World => &icons::DOOR,
+        DesignTool::Table => &icons::SCROLL,
+        DesignTool::Book => &icons::CHAINED_TOME,
+        DesignTool::Scenario => &icons::JOURNAL_SCENARIO,
+        DesignTool::TryIt => &icons::LANTERN,
+        DesignTool::Review => &icons::QUILL_SEAL,
     }
-    section
 }
 
 fn nav_row(
@@ -852,7 +928,7 @@ pub fn reflow(value: &str) -> String {
 pub fn prose(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.body)
-        .color(muted())
+        .color(if k.dark { muted() } else { crate::paper::soft() })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -913,7 +989,7 @@ pub fn kicker_inline(k: &Kit, value: &str) -> El {
 pub fn stack_title(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(serif(k, 18.0))
-        .color(bone())
+        .color(if k.dark { bone() } else { crate::paper::ink() })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -1116,6 +1192,11 @@ pub fn ink() -> rune::Color {
     color("#181511")
 }
 
+/// A fine border that suits the surface the Kit is drawn for.
+pub fn edge(k: &Kit) -> rune::Color {
+    if k.dark { cream().alpha(0.10) } else { crate::paper::ink().alpha(0.18) }
+}
+
 /// A step under ink, for plates that sit on the page.
 pub fn ink_deep() -> rune::Color {
     color("#100E0C")
@@ -1225,6 +1306,26 @@ fn actions(s: &Studio, k: &Kit) -> El {
                     .key("toolbar-status"),
             );
         }
+    }
+    if let Some(from) = s.find_return.as_ref().filter(|_| matches!(s.surface, Surface::Rules | Surface::Board)) {
+        band = band.child(
+            Button::new("Back")
+                .variant(ButtonVariant::Outline)
+                .help(format!("Back to {}, where you searched from", from.label))
+                .on_press(|s: &mut Studio| crate::find::back(s))
+                .build(k)
+                .key("find-back"),
+        );
+    }
+    if crate::find::available(s) {
+        band = band.child(
+            Button::new("Find")
+                .variant(ButtonVariant::Outline)
+                .help("Search this ruleset (press /)")
+                .on_press(|s: &mut Studio| crate::find::open(s))
+                .build(k)
+                .key("find"),
+        );
     }
     if s.surface == Surface::Desk {
         let open = s.editor_open;

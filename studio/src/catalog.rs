@@ -1,4 +1,4 @@
-//! The scenario files in `prototype/scenarios` and the rules books the editor already has.
+//! The scenario files in `engine/scenarios` and the rules books the editor already has.
 //!
 //! A file with no places or no starting place stays off the shelf, the same way the library page skips it.
 
@@ -98,6 +98,12 @@ pub fn reset_rules(book: &Book) -> Result<Book, String> {
 /// Run a ruleset's creation rules over a builder draft (`{id, sheet, roll?, rev}`).
 pub fn check_character(request: &serde_json::Value) -> Result<serde_json::Value, String> {
     studio_catalog(Some(("--check-character", request)))
+}
+
+/// What a place plays at under a climate, weather and a held light, by the engine's own rules
+/// (`{world, status, weather, held}`).
+pub fn light_reading(request: &serde_json::Value) -> Result<serde_json::Value, String> {
+    studio_catalog(Some(("--light-reading", request)))
 }
 
 pub fn check_kernel(spec: &EngineSpec) -> Result<EngineSpec, String> {
@@ -284,11 +290,11 @@ fn run_author<T: serde::de::DeserializeOwned>(
     command: &mut Command,
     payload: Option<&[u8]>,
 ) -> Result<T, String> {
-    let prototype = crate::hold::prototype_root();
+    let engine_dir = crate::hold::engine_root();
     command
-        .env("PYTHONPATH", &prototype)
+        .env("PYTHONPATH", &engine_dir)
         .env("PYTHONDONTWRITEBYTECODE", "1")
-        .current_dir(&prototype)
+        .current_dir(&engine_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if payload.is_some() {

@@ -121,7 +121,7 @@ precedence. There is an **opt-out** for A2 and for adaptation in general.
 1. **Pre-session (timed):** consent forms (with the separate opt-ins), device setup, button + mic check,
    2-min warm-up. Record setup friction.
 2. **Session (30–45 min, refine after):** a short original scenario with a clear situation, a few NPCs, and
-   meaningful choices — the prototype's `scenarios/ember_hollow.yaml` is the draft. The DM (AI, read aloud)
+   meaningful choices — the engine's `scenarios/ember_hollow.yaml` is the draft. The DM (AI, read aloud)
    runs it; participants talk freely, and press the commit button when they take an in-game action.
 3. **During:** log every committed action, its on-device transcription, any correction; log each adaptation
    proposed (A1-choice and/or A2-ambient) and applied; note player reactions (live note-taker or post-hoc
@@ -226,10 +226,10 @@ After 3–5 sessions (a handful is enough to *learn*, not to *prove* a market):
 | Setup friction | Time it; one-fail-drop-out is a real result. |
 | Local host can't keep up | Pre-set a cloud fallback for *this* question only ("is it fun"), with cost/consent tracked separately (D-007). |
 
-## 13. Link to the prototype
+## 13. Link to the engine
 
-The prototype (`../prototype`) provides the **engine, state, scenario, and a text-out DM** so §6's adaptations
-and §7's session can actually run. The prototype's **typed input is the stand-in for the commit button** — the
+The engine (`../engine`) provides the **engine, state, scenario, and a text-out DM** so §6's adaptations
+and §7's session can actually run. The engine's **typed input is the stand-in for the commit button** — the
 same "commit an action" gesture, which the phone UI realises as the button. The on-device ambient-capture path
-(A2) is a phone/ML concern tracked in O-013/O-016; the prototype models the *action* path and the *adaptation
+(A2) is a phone/ML concern tracked in O-013/O-016; the engine models the *action* path and the *adaptation
 interface* (an inspectable signal the DM may or may not use), not the on-device capture itself.

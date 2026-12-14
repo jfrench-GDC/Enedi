@@ -295,7 +295,11 @@ impl Studio {
         match go {
             Where::Tool(tool) => self.design_tool() == Some(tool)
                 && !(tool == DesignTool::Table && self.settings_tab_is("Characters")),
-            Where::Tab(tab) => self.design_tool() == Some(DesignTool::Table) && self.settings_tab_is(tab),
+            Where::Tab(tab) => {
+                self.settings_tab_is(tab)
+                    && (self.design_tool() == Some(DesignTool::Table)
+                        || (tab == "Characters" && self.design_tool() == Some(DesignTool::Characters)))
+            }
             Where::Book => self.design_tool().is_none() && self.open_book_doc().is_some(),
         }
     }

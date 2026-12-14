@@ -235,7 +235,7 @@ fn private_token() -> Result<String, String> {
 }
 
 fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str, seed: Option<u32>) -> Result<Desk, String> {
-    let prototype = crate::hold::prototype_root();
+    let engine_dir = crate::hold::engine_root();
     let scenario = crate::hold::scenarios_dir().join(file);
     if !scenario.is_file() {
         return Err(format!("{file} is not in the scenario folder."));
@@ -249,7 +249,7 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
     }
     child
         .args(args)
-        .current_dir(&prototype);
+        .current_dir(&engine_dir);
     if fresh {
         child.arg("--reset");
     }
@@ -908,7 +908,7 @@ mod live_tests {
     }
 
     #[test]
-    #[ignore = "requires Python with the prototype dependencies installed"]
+    #[ignore = "requires Python with the engine dependencies installed"]
     fn dicebound_transport_switch_and_resume() {
         struct Workspace(std::path::PathBuf);
         impl Drop for Workspace {
@@ -928,7 +928,7 @@ mod live_tests {
             ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: false,
         };
         let file = "nightmare_dicebound.yaml";
-        let scenarios = crate::hold::source_tree().join("../prototype/scenarios");
+        let scenarios = crate::hold::source_tree().join("../engine/scenarios");
         let fixture = root.0.join(file);
         std::fs::copy(scenarios.join(file), &fixture).unwrap();
         std::fs::copy(scenarios.join("minster_journal.yaml"), root.0.join("minster_journal.yaml")).unwrap();

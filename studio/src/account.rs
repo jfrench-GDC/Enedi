@@ -1,6 +1,6 @@
 //! Who sits at this machine, and which model the next table asks.
 //!
-//! The choice is kept in `prototype/data/studio-settings.json`, beside the other
+//! The choice is kept in `engine/data/studio-settings.json`, beside the other
 //! studio data, and is passed when a table starts. It is not written into a scenario.
 
 use std::fs;
@@ -467,13 +467,13 @@ pub fn voice_checking() -> bool {
 }
 
 fn voice_detail() -> String {
-    let prototype = crate::hold::prototype_root();
+    let engine_dir = crate::hold::engine_root();
     let output = crate::hold::python_command()
         .args([
             "-c",
             "from dmcore.voice import get_transcriber; print(get_transcriber().status().get('detail',''))",
         ])
-        .current_dir(&prototype)
+        .current_dir(&engine_dir)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output();
     match output {

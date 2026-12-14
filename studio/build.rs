@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let prototype = manifest.join("../prototype");
+    let engine_dir = manifest.join("../engine");
     let script = manifest.join("build_catalog.py");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("rules.json");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -12,17 +12,19 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", manifest.join("Info.plist").display());
     }
     println!("cargo:rerun-if-changed=build_catalog.py");
-    println!("cargo:rerun-if-changed=../prototype/dmcore/book.py");
-    println!("cargo:rerun-if-changed=../prototype/dmcore/systems.py");
-    println!("cargo:rerun-if-changed=../prototype/dmcore/kit.py");
-    println!("cargo:rerun-if-changed=../prototype/dmcore/guides.py");
-    println!("cargo:rerun-if-changed=../prototype/dmcore/rulings.py");
-    println!("cargo:rerun-if-changed=../prototype/rulesets");
+    println!("cargo:rerun-if-changed=../engine/dmcore/book.py");
+    println!("cargo:rerun-if-changed=../engine/dmcore/systems.py");
+    println!("cargo:rerun-if-changed=../engine/dmcore/kit.py");
+    println!("cargo:rerun-if-changed=../engine/dmcore/guides.py");
+    println!("cargo:rerun-if-changed=../engine/dmcore/rulings.py");
+    println!("cargo:rerun-if-changed=../engine/dmcore/procedures.py");
+    println!("cargo:rerun-if-changed=../engine/dmcore/procedure_sets.py");
+    println!("cargo:rerun-if-changed=../engine/rulesets");
 
     let python = python_program();
     let output = Command::new(&python)
         .arg(&script)
-        .env("PYTHONPATH", &prototype)
+        .env("PYTHONPATH", &engine_dir)
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .output()

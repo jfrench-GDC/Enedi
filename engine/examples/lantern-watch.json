@@ -1,0 +1,118 @@
+{
+  "id": "lantern-watch",
+  "name": "Lantern Watch",
+  "family": "blank",
+  "sheet": "written",
+  "notes": "Spend Hope, then see if the lantern is enough.",
+  "credit": {
+    "developer": "Enedi"
+  },
+  "procedures": {
+    "version": 1,
+    "revision": "lantern-1",
+    "procedures": [
+      {
+        "id": "look",
+        "label": "Raise the lantern",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "glance",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "against": {
+              "lit": 4
+            },
+            "modifiers": [
+              {
+                "label": "Lantern",
+                "value": {
+                  "lit": 0
+                },
+                "source": "lantern"
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "glance",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "read": "glance",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            }
+          },
+          {
+            "op": "emit",
+            "event": "lantern_raised",
+            "for": "narrative"
+          }
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "cost": [
+          {
+            "resource": "hope",
+            "amount": 1
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "id": "hope",
+        "label": "Hope",
+        "min": 0,
+        "max": 5,
+        "initial": 3,
+        "owner": "personal"
+      }
+    ],
+    "presents": {
+      "kit_action": [
+        "look"
+      ],
+      "resource": [
+        "hope"
+      ]
+    }
+  }
+}

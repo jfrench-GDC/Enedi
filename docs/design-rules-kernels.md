@@ -161,7 +161,7 @@ AI assist fills the same fields ([design-ai-authoring.md](./design-ai-authoring.
 
 ## 7. Quorum as first protocol config migration
 
-**Today:** `prototype/dmcore/engines/quorum.py` + profile row in `systems.PROFILES`; showcase `scenarios/signal_accord.yaml`; state on `__quorum__` ([D-024](decision-log.md)).
+**Today:** `engine/dmcore/engines/quorum.py` + profile row in `systems.PROFILES`; showcase `scenarios/signal_accord.yaml`; state on `__quorum__` ([D-024](decision-log.md)).
 
 **Migration steps:**
 
@@ -213,11 +213,11 @@ Stopship: any path that executes unknown verbs, marks a book-only overlay as `en
 | Engine completeness contract | [engine-completeness.md](./engine-completeness.md) |
 | Decisions (book, engines, Quorum, this direction) | [decision-log.md](./decision-log.md) (D-021–D-025) |
 | Open: interpreter vs modules; LCG vocab | [open-questions.md](./open-questions.md) (O-020, O-023) |
-| Profiles / overlays | [`prototype/dmcore/systems.py`](../prototype/dmcore/systems.py) |
-| Book compose / entry kinds | [`prototype/dmcore/book.py`](../prototype/dmcore/book.py) |
-| Native engines | [`prototype/dmcore/engines/`](../prototype/dmcore/engines/) |
-| Quorum module | [`prototype/dmcore/engines/quorum.py`](../prototype/dmcore/engines/quorum.py) |
-| Rules editor | [`prototype/dmcore/web/rules.html`](../prototype/dmcore/web/rules.html) |
+| Profiles / overlays | [`engine/dmcore/systems.py`](../engine/dmcore/systems.py) |
+| Book compose / entry kinds | [`engine/dmcore/book.py`](../engine/dmcore/book.py) |
+| Native engines | [`engine/dmcore/engines/`](../engine/dmcore/engines/) |
+| Quorum module | [`engine/dmcore/engines/quorum.py`](../engine/dmcore/engines/quorum.py) |
+| Rules editor | [`engine/dmcore/web/rules.html`](../engine/dmcore/web/rules.html) |
 | AI authoring (patches into kernels) | [design-ai-authoring.md](./design-ai-authoring.md) |
 | Graph memory (procedures / events) | [design-graph-memory.md](./design-graph-memory.md) |
 | Platform roadmap + usability | [roadmap-platform.md](./roadmap-platform.md) |

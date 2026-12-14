@@ -1,7 +1,7 @@
 # Engine completeness contract (D-022)
 
 Each studied family must be a **full, scenario-ready engine**: exact to the family's
-published dice procedures (as already stated in `prototype/dmcore/book.py`), usable
+published dice procedures (as already stated in `engine/dmcore/book.py`), usable
 to author scenarios, with a customized RHSP.
 
 ## Done means all of these
@@ -10,7 +10,7 @@ to author scenarios, with a customized RHSP.
    `turn` rule in that family's `book.py` entry has a pure function (or explicit
    `runs=False` deferral with a one-line reason in the module docstring). Prefer
    implementing over deferring.
-2. **Engine module** — `prototype/dmcore/engines/<family>.py` (BRP may keep using
+2. **Engine module** — `engine/dmcore/engines/<family>.py` (BRP may keep using
    `coc.py` via `brp.py`). Public functions; no campaign mutation.
 3. **Dispatch** — `Engine.system_check` (and attack/damage helpers if the family
    needs them) can exercise the procedures. Extend only your family's branch.
@@ -21,14 +21,14 @@ to author scenarios, with a customized RHSP.
    Customize further if the You/Pack/Journal/Hands labels are still generic.
 5b. **Play/run help** — `guides.GUIDES[<family>]` has full How to play / How to run
    chapters (also injected into the book and `profile["help"]`).
-6. **Tests** — `prototype/tests/test_engine_<id>.py` covers every public procedure
+6. **Tests** — `engine/tests/test_engine_<id>.py` covers every public procedure
    (pure) and at least one live `Engine.system_check` (or attack) path with
    `FakeRoller`.
-7. **Fixture** — `prototype/scenarios/fixtures/<id>_minimal.yaml` is a tiny valid
+7. **Fixture** — `engine/scenarios/fixtures/<id>_minimal.yaml` is a tiny valid
    scenario (`ruleset`, one room, one PC with a real sheet, one objective) that
    `Scenario.validate()` accepts and can roll one check.
 8. **Status file** — when finished, write
-   `prototype/dmcore/engines/status/<id>.md` with:
+   `engine/dmcore/engines/status/<id>.md` with:
    - `status: complete | blocked`
    - checklist of book entries → function names
    - deferred items (if any) with reason

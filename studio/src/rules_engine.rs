@@ -26,18 +26,18 @@ pub(super) fn runtime_label(book: &Book) -> &'static str {
 /// What an authored ruleset's engine is, in the words of the family it runs on.
 fn authored_line(book: &Book) -> &'static str {
     match book.family.as_str() {
-        "storyteller" => "Authored Storyteller. Tune difficulty and sheet lists below; Act rolls Attribute+Ability.",
-        "pool" => "Authored dice pool. Tune hit faces and sheet lists below; Act rolls Attribute+Skill.",
-        "brp" => "Runs the percentile engine: roll under, with hard and extreme successes. Tune the values below.",
-        "d20" | "fourth" | "fifth" => "Runs the d20 engine: roll, add the rating, beat the target. Tune difficulties and sheet lists below.",
-        "fate" => "Runs the Fate engine: four Fate dice plus the rating against opposition. Tune the values below.",
-        "osr" => "Runs the old-school engine: saves, chance rolls and reaction tables. Tune the values below.",
-        "gurps" => "Runs the 3d6 roll-under engine. Tune the values below.",
+        "storyteller" => "Authored Storyteller. Difficulty and sheet lists are on Values. Act rolls Attribute+Ability.",
+        "pool" => "Authored dice pool. Hit faces and sheet lists are on Values. Act rolls Attribute+Skill.",
+        "brp" => "Runs the percentile engine: roll under, with hard and extreme successes. Profile values are on Values.",
+        "d20" | "fourth" | "fifth" => "Runs the d20 engine: roll, add the rating, beat the target. Difficulties and sheet lists are on Values.",
+        "fate" => "Runs the Fate engine: four Fate dice plus the rating against opposition. Profile values are on Values.",
+        "osr" => "Runs the old-school engine: saves, chance rolls and reaction tables. Profile values are on Values.",
+        "gurps" => "Runs the 3d6 roll-under engine. Profile values are on Values.",
         "fitd" | "ore" | "gumshoe" | "icrpg" | "tiny" | "amber" => {
-            "Runs this family's own dice engine at the table. Tune the values below."
+            "Runs this family's own dice engine at the table. Profile values are on Values."
         }
-        "dicebound" => "Runs the Dicebound engine: a pool of dice is spent on a d20 check against the room. Tune the values below.",
-        _ => "Runs this family's own engine at the table. Tune the values below.",
+        "dicebound" => "Runs the Dicebound engine: a pool of dice is spent on a d20 check against the room. Profile values are on Values.",
+        _ => "Runs this family's own engine at the table. Profile values are on Values.",
     }
 }
 
@@ -45,8 +45,47 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col();
     };
-    let values = super::profile_fields(s, k, book, false);
-    let waiting = super::profile_fields(s, k, book, true);
+    let pane = crate::procedure_ui::pane(s);
+    let heading = match pane.as_str() {
+        "procedures" => "Procedures",
+        "values" => "Values",
+        _ => "Engine",
+    };
+    let paper_k = shell::paper_kit();
+    if pane == "procedures" {
+        let (kicker, title) = crate::procedure_ui::hero_title(s);
+        let mut body = col().w_full().min_w(0.0).gap(14.0).key(format!("engine-{}", book.id));
+        if crate::procedure_ui::shows_switch(s) {
+            body = body.child(crate::procedure_ui::pane_switch(s, &paper_k));
+        }
+        return crate::paper::page(
+            &paper_k,
+            "engine-scroll",
+            &kicker,
+            &title,
+            body.child(crate::procedure_ui::catalog(s, &paper_k)),
+        );
+    }
+    if pane == "values" {
+        let count = book.mechanics.keys().filter(|key| key.as_str() != "procedures").count();
+        return crate::paper::page(
+            &paper_k,
+            "engine-values-scroll",
+            &format!("Profile / {count} settings"),
+            "Engine values",
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(14.0)
+                .key(format!("engine-{}", book.id))
+                .child(crate::paper::lead(
+                    &paper_k,
+                    "Choose a setting to see which procedures read it. A value changed here applies to every procedure that reads it.",
+                ))
+                .child(super::profile_fields(s, &paper_k, book, false))
+                .child(super::profile_fields(s, &paper_k, book, true)),
+        );
+    }
     let page = col()
         .key(format!("engine-{}", book.id))
         .w_full()
@@ -54,15 +93,16 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         .padding(24.0)
         .pl(shell::PAGE_INSET)
         .gap(14.0)
-        .child(shell::stack_title(k, "Engine"))
-        .child(shell::kicker(k, runtime_label(book)));
+        .child(shell::stack_title(k, heading))
+        .child(shell::kicker(k, runtime_label(book)))
+        .child(crate::procedure_ui::pane_switch(s, k));
     let Some(draft) = s.engine_draft() else {
         let pool = s.can_start_engine();
         let cards = s.can_start_engine_named(KernelSpec::CARD_TEMPLATE);
         let quorum = s.can_start_engine_named(EngineSpec::QUORUM);
         let authored = s.can_enable_authored_pool();
         let explanation = if book.built_in {
-            "Built-in runtime. Tune the values below; open Table Designer for layout."
+            "Built-in runtime. Procedures and values are the Ruleset rows. Table Designer sets the layout."
         } else if book.runtime_status == "invalid" {
             "Saved engine is invalid."
         } else if book.runtime_status == "authored" || book.runtime_status == "builtin" {
@@ -117,12 +157,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 |s| s.start_engine_named(EngineSpec::QUORUM),
             ));
         }
-        return shell::scrolling(
-            page.child(shell::prose(k, explanation))
-                .child(starters)
-                .child(values)
-                .child(waiting),
-        );
+        return shell::scrolling(page.child(shell::prose(k, explanation)).child(starters));
     };
 
     let dirty = draft.dirty();
@@ -175,11 +210,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 "Saving this starter changes the ruleset to the Quorum family and enables its protocol screens.",
             ));
         }
-        return shell::scrolling(
-            page.child(quorum_editor(s, k, draft, quorum))
-                .child(values)
-                .child(waiting),
-        );
+        return shell::scrolling(page.child(quorum_editor(s, k, draft, quorum)));
     }
 
     let mut choices = buttons();
@@ -268,13 +299,14 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     ));
     shell::scrolling(
         page.child(track_editor(s, k, draft))
-            .child(struggle_editor(s, k, draft))
-            .child(values)
-            .child(waiting),
+            .child(struggle_editor(s, k, draft)),
     )
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
+    if crate::procedure_ui::pane(s) == "procedures" {
+        return crate::procedure_ui::inspector(s, k);
+    }
     if let Some(draft) = s.engine_draft() {
         if let Some(quorum) = &draft.quorum {
             return quorum_inspector(k, draft, quorum);
@@ -1669,5 +1701,87 @@ mod tests {
         assert!(rt.find("quorum-max-challenges").is_some());
         click(&mut rt, "engine-discard");
         assert!(rt.state.engine_draft().is_none());
+    }
+
+    #[test]
+    fn procedure_catalog_reads_steps_connections_and_values() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Studio Procedure Catalog");
+        studio.write_ruleset();
+        studio.show_engine();
+        studio.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "revision": "ui-1",
+                "procedures": [
+                    {
+                        "id": "opening",
+                        "label": "Roll the pool",
+                        "outputs": [{"name": "pool", "type": "number"}],
+                        "steps": [{"op": "roll", "as": "dice", "count": {"lit": 4}, "sides": 4}]
+                    },
+                    {
+                        "id": "strike",
+                        "label": "Strike",
+                        "cost": [{"resource": "pool", "amount": 1}],
+                        "reads": [{"name": "blow", "type": "roll", "scope": "procedure"}],
+                        "outputs": [{"name": "hit", "type": "boolean"}],
+                        "steps": [
+                            {"op": "roll", "as": "blow", "count": {"lit": 1}, "sides": 20},
+                            {"op": "call", "procedure": "riposte", "max_depth": 4}
+                        ]
+                    },
+                    {
+                        "id": "riposte",
+                        "label": "Riposte",
+                        "steps": [{"op": "reroll", "roll": "blow", "count": 1}]
+                    }
+                ]
+            }),
+        );
+        studio.set_mechanic("pool", serde_json::json!(4));
+        let env = Env { system_dark: true, scale: 1.0 };
+        let panes = |s: &Studio, _: &mut Cx<Studio>| {
+            col()
+                .child(workspace(s, &shell::theme()))
+                .child(inspector(s, &shell::theme()))
+        };
+        let mut rt = Runtime::new(studio, panes, (900.0, 1600.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        assert!(rt.find("procedure-opening").is_some());
+        assert!(rt.find("procedure-strike").is_some());
+        click(&mut rt, "procedure-strike");
+        assert!(rt.find("engine-steps").is_some());
+        assert!(rt.find("procedure-try").is_some());
+        click(&mut rt, "engine-tab-connections");
+        assert!(rt.find("engine-jump-riposte").is_some());
+        click(&mut rt, "engine-jump-riposte");
+        assert!(rt.find("engine-procedure-riposte").is_some());
+        click(&mut rt, "engine-tab-runner");
+        assert!(rt.find("engine-runner").is_some());
+        click(&mut rt, "engine-tab-sources");
+        assert!(rt.find("engine-sources").is_some());
+        click(&mut rt, "engine-proc-back");
+        assert!(rt.find("procedure-opening").is_some());
+        // Values is its own page now; each value names the procedures that read it.
+        rt.state.show_engine_values();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("engine-read-pool-strike").is_some());
+        click(&mut rt, "engine-read-pool-strike");
+        assert!(rt.find("engine-sources").is_some());
+        // The back link names the group it returns to, and the starter stays reachable.
+        click(&mut rt, "engine-proc-back");
+        assert!(rt.find("engine-group-Procedures").is_some(), "the group pills show");
+        click(&mut rt, "engine-pane-starter");
+        assert!(rt.find("engine-start").is_some());
     }
 }

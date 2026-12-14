@@ -125,7 +125,10 @@ def project(profile: dict, says: dict) -> dict:
         "component_catalog": components,
         "revision": revision(profile),
         "flags": sync_capability_flags(profile),
-        "mechanics": profile.get("rules") or {},
+        "mechanics": {
+            **(profile.get("rules") or {}),
+            **({"procedures": profile["procedures"]} if isinstance(profile.get("procedures"), dict) else {}),
+        },
         "wait_lines": profile.get("wait") or {},
         "ruling_sections": rules_catalog(str(profile.get("sheet") or family_sheet(family) or "d20")),
         "kernels": profile.get("kernels"),
@@ -161,6 +164,37 @@ def check_character(request: dict) -> dict:
                                          profile=profile)
     return {"rev": int(request.get("rev") or 0), "rolled": bool(roll), "sheet": draft,
             "result": result}
+
+
+def light_reading(request: dict) -> dict:
+    """What a place plays at, for the World page's test panel.
+
+    The rules are the engine's (``dmcore.environment``); Studio only supplies the ruleset's
+    world catalogue and the situation: a base climate, weather layers and a held light.
+    """
+    from dmcore import environment, world as worlds
+
+    world = request.get("world") if isinstance(request.get("world"), dict) else {}
+    severity, vision, sanity, entry = worlds.climate_tables(world)
+    status = str(request.get("status") or "").strip().lower()
+    if status not in (world.get("climates") or {}) and not environment.known_status(status):
+        raise ValueError("Choose a climate from this ruleset's World.")
+    weather = [str(w).strip().lower() for w in request.get("weather") or [] if str(w).strip()]
+    try:
+        held = max(0, int(request.get("held") or 0))
+    except (TypeError, ValueError):
+        held = 0
+    sources = [{"name": "Held light", "light": held, "held": True, "lit": True}] if held else []
+    reading = environment.light_reading(status, sources, severity, weather)
+    level = reading["level"]
+    return {
+        **reading,
+        "raw": {"vision": int(vision.get(status, 0)), "sanity": int(sanity.get(status, 0)),
+                "entry_heal": int(entry.get(status, 0))},
+        "effective": {"vision": int(vision.get(level, 0)), "sanity": int(sanity.get(level, 0)),
+                      "entry_heal": environment.lit_entry_heal(status, entry.get(status), weather,
+                                                               severity)},
+    }
 
 
 def sync_capability_flags(profile: dict) -> dict:
@@ -331,9 +365,11 @@ def save_studio_book(draft: dict, says: dict) -> dict:
     for field, target in (("mechanics", "rules"), ("wait_lines", "wait")):
         if field not in draft:
             continue
-        values = draft[field]
-        if not isinstance(values, dict):
+        if not isinstance(draft[field], dict):
             raise ValueError(f"{field} must be a mapping.")
+        values = dict(draft[field])
+        if field == "mechanics" and isinstance(values.get("procedures"), dict):
+            profile["procedures"] = values.pop("procedures")
         defaults = dict((current_or_source or {}).get(target) or {})
         # Allow die_kinds when the sheet's ruling defaults include them (Dicebound).
         if field == "mechanics" and "die_kinds" not in defaults:
@@ -394,11 +430,13 @@ def main() -> None:
     ]
     says = {row["id"]: row["says"] for row in families}
     if sys.argv[1:] in (["--save"], ["--reset"], ["--check-kernels"], ["--preview-kernels"],
-                        ["--preview-quorum"], ["--check-character"]):
+                        ["--preview-quorum"], ["--check-character"], ["--light-reading"]):
         try:
             draft = json.load(sys.stdin)
             if sys.argv[1] == "--check-character":
                 result = check_character(draft)
+            elif sys.argv[1] == "--light-reading":
+                result = light_reading(draft)
             elif sys.argv[1] == "--check-kernels":
                 result = kernels.validate(draft.get("kernels"))
             elif sys.argv[1] == "--preview-kernels":

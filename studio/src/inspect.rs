@@ -2019,7 +2019,7 @@ mod tests {
     #[test]
     fn doors_tab_renders_causeway_kiosk_force_lock() {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../prototype/scenarios/nightmare_dicebound.yaml");
+            .join("../engine/scenarios/nightmare_dicebound.yaml");
         let scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
         let door = scene
             .places
@@ -2062,7 +2062,7 @@ mod tests {
 
     fn skiffman_runtime(editable: bool) -> Runtime<Studio> {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../prototype/scenarios/nightmare_dicebound.yaml");
+            .join("../engine/scenarios/nightmare_dicebound.yaml");
         let mut scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
         scene.built_in = !editable;
         let mut s = Studio::sample();
@@ -2084,7 +2084,7 @@ mod tests {
 
     fn aim_runtime(editable: bool) -> Runtime<Studio> {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../prototype/scenarios/nightmare_dicebound.yaml");
+            .join("../engine/scenarios/nightmare_dicebound.yaml");
         let mut scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
         scene.built_in = !editable;
         let mut s = Studio::sample();

@@ -202,13 +202,22 @@ impl Section {
     }
 }
 
-/// The design tools in the sidebar's Design section. Each works on one ruleset.
+/// One row of the ruleset nav. The four groups (Ruleset, Design, GM material,
+/// Verification) replace the old single Design list. `ALL` is the original four
+/// tools the shelf and the build guide still treat as the working set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesignTool {
-    Table,
-    Kit,
+    Overview,
     Engine,
+    Values,
+    Characters,
+    Kit,
     World,
+    Table,
+    Book,
+    Scenario,
+    TryIt,
+    Review,
 }
 
 impl DesignTool {
@@ -221,29 +230,50 @@ impl DesignTool {
 
     pub fn label(self) -> &'static str {
         match self {
-            DesignTool::Table => "Table Designer",
-            DesignTool::Kit => "Kit",
+            DesignTool::Overview => "Overview",
             DesignTool::Engine => "Engine",
+            DesignTool::Values => "Engine values",
+            DesignTool::Characters => "Characters",
+            DesignTool::Kit => "Kit",
             DesignTool::World => "World",
+            DesignTool::Table => "Table Designer",
+            DesignTool::Book => "Book",
+            DesignTool::Scenario => "Scenario",
+            DesignTool::TryIt => "Try it",
+            DesignTool::Review => "Review",
         }
     }
 
     pub fn key(self) -> &'static str {
         match self {
-            DesignTool::Table => "nav-design-table",
-            DesignTool::Kit => "nav-design-kit",
+            DesignTool::Overview => "nav-design-overview",
             DesignTool::Engine => "nav-design-engine",
+            DesignTool::Values => "nav-design-values",
+            DesignTool::Characters => "nav-design-characters",
+            DesignTool::Kit => "nav-design-kit",
             DesignTool::World => "nav-design-world",
+            DesignTool::Table => "nav-design-table",
+            DesignTool::Book => "nav-design-book",
+            DesignTool::Scenario => "nav-design-scenario",
+            DesignTool::TryIt => "nav-design-try",
+            DesignTool::Review => "nav-design-review",
         }
     }
 
     /// What the ruleset picker says while no ruleset is open in this tool.
     pub fn pick_line(self) -> &'static str {
         match self {
-            DesignTool::Table => "Pick a ruleset to lay out its player and GM screens, dice and waiting room.",
+            DesignTool::Overview => "Pick a ruleset to see its map: what it runs, and where each part lives.",
+            DesignTool::Engine => "Pick a ruleset to read the procedures it runs.",
+            DesignTool::Values => "Pick a ruleset to read the numbers and switches its procedures use.",
+            DesignTool::Characters => "Pick a ruleset to bind the characters it ships.",
             DesignTool::Kit => "Pick a ruleset to build its kit: items, people, enemies, puzzles and cards.",
-            DesignTool::Engine => "Pick a ruleset to set how it rolls, spends and resolves.",
             DesignTool::World => "Pick a ruleset to write its climates, clocks and triggers.",
+            DesignTool::Table => "Pick a ruleset to lay out its player and GM screens, dice and waiting room.",
+            DesignTool::Book => "Pick a ruleset to read the book a player uses at the table.",
+            DesignTool::Scenario => "Pick a ruleset to see the scenarios that run on it.",
+            DesignTool::TryIt => "Pick a ruleset to run one of its procedures.",
+            DesignTool::Review => "Pick a ruleset to see what is ready and what is still missing.",
         }
     }
 }
@@ -1249,7 +1279,7 @@ pub struct Scenario {
     pub id: String,
     pub title: String,
     pub ruleset: String,
-    /// Basename under `prototype/scenarios`, when this scenario is a file.
+    /// Basename under `engine/scenarios`, when this scenario is a file.
     pub file: String,
     #[serde(skip)]
     pub source_yaml: String,
@@ -2565,6 +2595,10 @@ pub struct Studio {
     pub stats_dashboard: Option<serde_json::Value>,
     pub stats_dossier: Option<serde_json::Value>,
     pub(crate) stats_jobs: crate::stats::Jobs,
+    /// The engine's reading of the World page's test place; the newest request wins.
+    pub(crate) world_light: rune::Latest<Result<serde_json::Value, String>>,
+    /// Where a ruleset search began, so Back returns there after a jump.
+    pub(crate) find_return: Option<crate::find::Return>,
     pub stats_n_det: i32,
     pub stats_n_live: i32,
     pub stats_use_llm: bool,
@@ -2581,6 +2615,8 @@ pub struct Studio {
     pub world: bool,
     /// The open book is showing the Kit (reusable content templates).
     pub kit: bool,
+    /// The open book is showing its map: counts, procedures, and the scenario that runs it.
+    pub overview: bool,
     /// A Design tool was chosen in the sidebar before any ruleset was open: the shelf
     /// asks which ruleset to open it on.
     pub design_pick: Option<DesignTool>,
@@ -2928,6 +2964,8 @@ impl Studio {
             stats_dashboard: None,
             stats_dossier: None,
             stats_jobs: crate::stats::Jobs::default(),
+            world_light: rune::Latest::default(),
+            find_return: None,
             stats_n_det: 5,
             stats_n_live: 5,
             stats_use_llm: false,
@@ -2940,6 +2978,7 @@ impl Studio {
             engine: false,
             world: false,
             kit: false,
+            overview: false,
             design_pick: None,
             kit_kind: "items".into(),
             kit_filter: TextEdit::new(""),
@@ -3090,9 +3129,9 @@ impl Studio {
             display_fit: false,
             phone: std::cell::Cell::new(false),
             phone_side: false,
-            sidebar: PaneState::new(280.0).range(200.0, 480.0),
+            sidebar: PaneState::new(240.0).range(200.0, 480.0),
             // The player and GM rail starts at the wide end of its range.
-            inspector: PaneState::new(480.0).range(260.0, 480.0),
+            inspector: PaneState::new(360.0).range(260.0, 480.0),
             inspector_before_desk: None,
             nav_before_desk: None,
             graph_zoom: 1.0,
@@ -3402,13 +3441,14 @@ impl Studio {
         self.engine = false;
         self.world = false;
         self.kit = false;
+        self.overview = false;
         self.design_pick = None;
         self.selection = Selection::None;
         self.load_fields();
     }
 
-    /// The Design tool on screen: the one open on a ruleset, or the one waiting for you
-    /// to pick a ruleset.
+    /// The ruleset-nav row on screen: the one open on a ruleset, or the one waiting
+    /// for you to pick a ruleset. The written book is none of these rows.
     pub fn design_tool(&self) -> Option<DesignTool> {
         if self.surface != Surface::Rules || !self.rules_mine {
             return None;
@@ -3417,19 +3457,50 @@ impl Studio {
             return self.design_pick;
         }
         if self.screens {
-            Some(DesignTool::Table)
-        } else if self.kit {
-            Some(DesignTool::Kit)
-        } else if self.engine {
-            Some(DesignTool::Engine)
-        } else if self.world {
-            Some(DesignTool::World)
-        } else {
-            None
+            if self.drafts.get("@screens.settings_tab").is_some_and(|edit| edit.text == "Characters") {
+                return Some(DesignTool::Characters);
+            }
+            return Some(DesignTool::Table);
+        }
+        if self.kit {
+            return Some(DesignTool::Kit);
+        }
+        if self.engine {
+            let pane = self.drafts.get("@engine.pane").map(|edit| edit.text.as_str()).unwrap_or("");
+            if pane == "values" {
+                return Some(DesignTool::Values);
+            }
+            if self.rules_focus() == "try" {
+                return Some(DesignTool::TryIt);
+            }
+            return Some(DesignTool::Engine);
+        }
+        if self.world {
+            return Some(DesignTool::World);
+        }
+        if self.overview {
+            return Some(DesignTool::Overview);
+        }
+        match self.rules_focus() {
+            "scenario" => Some(DesignTool::Scenario),
+            "review" => Some(DesignTool::Review),
+            _ => None,
         }
     }
 
-    /// Sidebar → Design. Keeps the ruleset that is open; otherwise the shelf asks which.
+    fn rules_focus(&self) -> &str {
+        self.drafts.get("@rules.focus").map(|edit| edit.text.as_str()).unwrap_or("")
+    }
+
+    /// Drop the map and any nav focus so a tool or the book can take the page.
+    fn rest_rules_nav(&mut self) {
+        self.overview = false;
+        if let Some(edit) = self.drafts.get_mut("@rules.focus") {
+            edit.text.clear();
+        }
+    }
+
+    /// Sidebar → a ruleset-nav row. Keeps the ruleset that is open; otherwise the shelf asks which.
     pub fn show_design(&mut self, tool: DesignTool) {
         if self.book.is_none() {
             if !self.keep_rules_draft() {
@@ -3443,6 +3514,7 @@ impl Studio {
             self.engine = false;
             self.world = false;
             self.kit = false;
+            self.overview = false;
             self.design_pick = Some(tool);
             self.selection = Selection::None;
             self.load_fields();
@@ -3450,16 +3522,155 @@ impl Studio {
         }
         self.design_pick = None;
         self.rules_mine = true;
+        // Coming into a ruleset from elsewhere, the sidebar's own groups need the room.
+        // Moving between its pages never changes what the author left open.
+        if self.design_tool().is_none() {
+            self.community_open = false;
+        }
         self.open_design_tool(tool);
     }
 
-    fn open_design_tool(&mut self, tool: DesignTool) {
+    /// How many records a design page holds, read from the open ruleset. The sidebar
+    /// shows it beside the page name.
+    pub fn design_count(&self, tool: DesignTool) -> Option<usize> {
+        let book = self.open_book_doc()?;
+        let procedures = book
+            .mechanics
+            .get("procedures")
+            .and_then(|doc| doc.get("procedures"))
+            .and_then(|value| value.as_array())
+            .map_or(0, Vec::len);
+        let count = match tool {
+            DesignTool::Engine | DesignTool::TryIt => procedures,
+            DesignTool::Values => book.mechanics.keys().filter(|key| key.as_str() != "procedures").count(),
+            DesignTool::Characters => {
+                book.characters.len()
+                    + book
+                        .character_library
+                        .get("shipped")
+                        .and_then(|value| value.as_array())
+                        .map_or(0, Vec::len)
+            }
+            DesignTool::Kit => ["items", "npcs", "enemies", "puzzles", "tokens"]
+                .iter()
+                .map(|kind| book.kit.table(kind).len())
+                .sum(),
+            DesignTool::World => book.world.as_object().map_or(0, |map| map.len()),
+            DesignTool::Book => book.chapters.iter().map(|chapter| chapter.entries.len()).sum(),
+            _ => 0,
+        };
+        (count > 0).then_some(count)
+    }
+
+    /// The toolbar trail on a ruleset page: the ruleset, then where in it.
+    pub fn ruleset_crumb(&self) -> Option<(String, String)> {
+        let tool = self.design_tool()?;
+        let book = self.open_book_doc()?;
+        Some((book.name.clone(), tool.label().to_string()))
+    }
+
+    pub(crate) fn open_design_tool(&mut self, tool: DesignTool) {
         match tool {
-            DesignTool::Table => self.show_screens(),
+            DesignTool::Table => self.show_table_designer(),
             DesignTool::Kit => self.show_kit(),
-            DesignTool::Engine => self.show_engine(),
+            DesignTool::Engine => self.show_engine_procedures(),
             DesignTool::World => self.show_world(),
+            DesignTool::Overview => self.show_overview(),
+            DesignTool::Values => self.show_engine_values(),
+            DesignTool::Characters => self.show_characters(),
+            DesignTool::Book => self.show_book_nav(),
+            DesignTool::Scenario => self.show_ruleset_scenario(),
+            DesignTool::TryIt => self.show_try_it(),
+            DesignTool::Review => self.show_rules_review(),
         }
+    }
+
+    pub fn show_overview(&mut self) {
+        self.enter_surface(Surface::Rules);
+        self.rest_rules_nav();
+        self.screens = false;
+        self.engine = false;
+        self.world = false;
+        self.kit = false;
+        self.overview = true;
+        self.selection = Selection::None;
+    }
+
+    pub fn show_engine_procedures(&mut self) {
+        self.show_engine();
+        self.draft_mut("@engine.pane").text = "procedures".into();
+        self.draft_mut("@rules.focus").text.clear();
+    }
+
+    pub fn show_engine_values(&mut self) {
+        self.show_engine();
+        self.draft_mut("@engine.pane").text = "values".into();
+        self.draft_mut("@rules.focus").text.clear();
+    }
+
+    pub fn show_characters(&mut self) {
+        self.show_screens();
+        self.draft_mut("@screens.settings_tab").text = "Characters".into();
+    }
+
+    pub fn show_table_designer(&mut self) {
+        self.show_screens();
+        if self.drafts.get("@screens.settings_tab").is_some_and(|edit| edit.text == "Characters") {
+            self.draft_mut("@screens.settings_tab").text = "Cover".into();
+        }
+    }
+
+    /// The written book. This is not a design-tool mode: `design_tool` stays empty.
+    pub fn show_book_nav(&mut self) {
+        let chapter = if self.open_book_doc().is_some_and(|book| book.chapters.iter().any(|c| c.id == self.chapter)) {
+            self.chapter.clone()
+        } else {
+            self.open_book_doc()
+                .and_then(|book| book.chapters.first().map(|c| c.id.clone()))
+                .unwrap_or_default()
+        };
+        self.open_chapter(&chapter);
+    }
+
+    pub fn show_ruleset_scenario(&mut self) {
+        self.enter_surface(Surface::Rules);
+        self.screens = false;
+        self.engine = false;
+        self.world = false;
+        self.kit = false;
+        self.overview = false;
+        self.selection = Selection::None;
+        self.draft_mut("@rules.focus").text = "scenario".into();
+    }
+
+    pub fn show_try_it(&mut self) {
+        let id = self.open_book_doc().and_then(|book| {
+            book.mechanics
+                .get("procedures")
+                .and_then(|doc| doc.get("procedures"))
+                .and_then(|value| value.as_array())
+                .and_then(|rows| rows.first())
+                .and_then(|row| row.get("id"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        });
+        self.show_engine_procedures();
+        self.draft_mut("@rules.focus").text = "try".into();
+        if let Some(id) = id {
+            self.draft_mut("@engine.proc").text = id;
+            self.draft_mut("@engine.tab").text = "steps".into();
+        }
+    }
+
+    pub fn show_rules_review(&mut self) {
+        self.show_book_nav();
+        self.draft_mut("@rules.focus").text = "review".into();
+    }
+
+    /// Open one procedure on the Engine page, the way the overview map does.
+    pub fn open_named_procedure(&mut self, id: &str) {
+        self.show_engine_procedures();
+        crate::procedure_ui::open_procedure(self, id);
     }
 
     /// Back to the ruleset picker for the tool that is open.
@@ -3473,6 +3684,7 @@ impl Studio {
         self.engine = false;
         self.world = false;
         self.kit = false;
+        self.overview = false;
         self.design_pick = Some(tool);
         self.selection = Selection::None;
         self.load_fields();
@@ -3500,6 +3712,7 @@ impl Studio {
         if self.book.is_none() {
             self.screens = false;
             self.engine = false;
+            self.overview = false;
             self.selection = Selection::None;
             self.load_fields();
         }
@@ -6077,6 +6290,7 @@ impl Studio {
         self.engine = false;
         self.world = false;
         self.kit = false;
+        self.overview = false;
         self.selection = Selection::None;
         self.load_fields();
     }
@@ -6090,6 +6304,7 @@ impl Studio {
         self.engine = false;
         self.world = false;
         self.kit = false;
+        self.overview = false;
         self.selection = Selection::None;
         self.pick_shop(&format!("ruleset:{id}"));
     }
@@ -6149,6 +6364,7 @@ impl Studio {
 
     pub fn show_screens(&mut self) {
         self.enter_surface(Surface::Rules);
+        self.rest_rules_nav();
         self.screens = true;
         self.engine = false;
         self.world = false;
@@ -6175,6 +6391,7 @@ impl Studio {
 
     pub fn show_engine(&mut self) {
         self.enter_surface(Surface::Rules);
+        self.rest_rules_nav();
         self.screens = false;
         self.engine = true;
         self.world = false;
@@ -6194,6 +6411,7 @@ impl Studio {
 
     pub fn show_world(&mut self) {
         self.enter_surface(Surface::Rules);
+        self.rest_rules_nav();
         self.screens = false;
         self.engine = false;
         self.world = true;
@@ -7126,6 +7344,7 @@ impl Studio {
 
     pub fn show_kit(&mut self) {
         self.enter_surface(Surface::Rules);
+        self.rest_rules_nav();
         self.screens = false;
         self.engine = false;
         self.world = false;
@@ -7152,6 +7371,7 @@ impl Studio {
         self.screens = false;
         self.engine = false;
         self.world = false;
+        self.overview = false;
         self.kit_kind = kind.into();
         self.card_slot = None;
         self.ensure_kit_face(kind);
@@ -8269,6 +8489,7 @@ impl Studio {
             self.pending_delete = None;
         }
         self.editor_menu.clear();
+        self.rest_rules_nav();
         self.screens = false;
         self.engine = false;
         self.world = false;
@@ -8303,6 +8524,7 @@ impl Studio {
     }
 
     pub fn select_screen_block(&mut self, face: DeskFace, id: &str) {
+        self.overview = false;
         self.screens = true;
         self.engine = false;
         self.selection = Selection::ScreenBlock {
@@ -13088,7 +13310,7 @@ mod tests {
         let mut studio = Studio::sample();
         let file = studio.open_scenario().expect("scenario").file.clone();
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../prototype/scenarios")
+            .join("../engine/scenarios")
             .join(&file);
         let before = std::fs::read(&path).expect("scenario file");
 

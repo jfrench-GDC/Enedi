@@ -267,7 +267,7 @@ pub fn fight_journal(s: &mut Studio) {
     s.open_journal_entry("enemies", "enemy:sealed-abomata");
 }
 
-/// A GM session played by the engine (`prototype/tools/gm_demo_fixture.py`).
+/// A GM session played by the engine (`engine/tools/gm_demo_fixture.py`).
 pub fn gm_fixture() -> serde_json::Value {
     serde_json::from_str(include_str!("../assets/demo/gm-demo.json")).expect("gm demo fixture")
 }

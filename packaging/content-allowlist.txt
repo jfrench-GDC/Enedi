@@ -1,4 +1,4 @@
-# Content shipped in the distribution build, relative to prototype/.
+# Content shipped in the distribution build, relative to engine/.
 # One glob per line. Anything not listed stays out of the bundle.
 #
 # Held back until rights are cleared (docs/release-readiness.md P0-9):

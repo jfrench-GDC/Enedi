@@ -1,8 +1,8 @@
 # Design: Graph Memory (Mnestic dual-write)
 
-**Status:** design + tech plan (prototype in progress)  
+**Status:** design + tech plan (in progress)  
 **Scope:** durable graph memory for world, rules/procedures, scenario content, play events, and speech — queried for AI GM evidence packs without replacing the engine store.  
-**Code today:** `prototype/dmcore/mnestic_store.py`, `prototype/dmcore/graph.py`, `prototype/dmcore/state.py` (dual-write on save), `prototype/tests/test_mnestic_parity.py`  
+**Code today:** `engine/dmcore/mnestic_store.py`, `engine/dmcore/graph.py`, `engine/dmcore/state.py` (dual-write on save), `engine/tests/test_mnestic_parity.py`  
 **Related:** [concept.md § graph-first](concept.md#game-state-and-memory-graph-first-approach), [decision-log D-002b](decision-log.md), [open-questions O-012](open-questions.md), [mnestic-licence.md](mnestic-licence.md) (eng note; not legal clearance)
 
 ---
@@ -35,7 +35,7 @@ Kinds are logical; physical Mnestic relations may denormalize fields (as today: 
 
 ### Frozen (P3+) — O-021 resolved 2026-12-03
 
-**Single source of truth:** [`prototype/dmcore/ontology.py`](../prototype/dmcore/ontology.py).
+**Single source of truth:** [`engine/dmcore/ontology.py`](../engine/dmcore/ontology.py).
 
 P0–P3 landed the emit shapes; they are now pinned so packs/tests do not thrash:
 
@@ -237,11 +237,11 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 
 ## Implementation anchors
 
-- Ontology freeze (O-021): `prototype/dmcore/ontology.py`  
-- Ontology walk + grounding: `prototype/dmcore/graph.py`  
-- Mnestic schema + Datalog: `prototype/dmcore/mnestic_store.py`  
-- Dual-write hook: `prototype/dmcore/state.py` (`StateStore._mirror`)  
-- Quorum SoT: `prototype/dmcore/engine.py` (`_quorum_state`, `quorum_move`)  
-- Parity tests: `prototype/tests/test_mnestic_parity.py`  
-- Incremental sync tests: `prototype/tests/test_mnestic_incremental.py`  
-- Ontology guard: `prototype/tests/test_ontology.py`
+- Ontology freeze (O-021): `engine/dmcore/ontology.py`  
+- Ontology walk + grounding: `engine/dmcore/graph.py`  
+- Mnestic schema + Datalog: `engine/dmcore/mnestic_store.py`  
+- Dual-write hook: `engine/dmcore/state.py` (`StateStore._mirror`)  
+- Quorum SoT: `engine/dmcore/engine.py` (`_quorum_state`, `quorum_move`)  
+- Parity tests: `engine/tests/test_mnestic_parity.py`  
+- Incremental sync tests: `engine/tests/test_mnestic_incremental.py`  
+- Ontology guard: `engine/tests/test_ontology.py`
