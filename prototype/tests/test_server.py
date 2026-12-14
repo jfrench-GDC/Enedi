@@ -918,21 +918,43 @@ class TestServer(unittest.TestCase):
     def test_the_knife_stays_on_his_belt_until_he_is_convinced(self) -> None:
         self._login()
         state = self._get_json("/api/state")
+        # He has not mentioned it yet: nothing is offered, and asking is refused.
+        self.assertFalse(state["scene"]["ask_knife"])
+        self.assertFalse(state["scene"]["knife"]["mentioned"])
+        self.assertEqual(state["scene"]["knife"]["reason"],
+                         "The Skiffman hasn't mentioned a knife.")
+        code, early_ask = self._post("/api/talk", {"topic": "knife", "ability": "Insight"})
+        self.assertEqual(code, 400)
+        self.assertIn("hasn't mentioned a knife", early_ask["error"])
+        self.app.engine.talk("pc", "ask")  # questioning him brings the knife up
+        state = self._get_json("/api/state")
         self.assertTrue(state["scene"]["ask_knife"])
+        self.assertTrue(state["scene"]["knife"]["mentioned"])
         self.assertNotIn("knife", [h["id"] for h in state["hand"]])
         code, refused = self._post("/api/take", {"item": "knife"})
         self.assertEqual(code, 400)
         self.assertIn("belt", refused["error"])
-        self.app.engine.roller = FakeRoller([2])  # 2 + Finesse 1 = 3 vs DC 12
-        code, missed = self._post("/api/talk", {"topic": "knife", "ability": "Finesse"})
+        self.assertFalse(state["scene"]["force_knife"])
+        self.app.engine._resolve("pc").data["pool"] = {"Insight": 2, "Brawn": 1}
+        # Brawn is not on the table until he has refused: nothing rolls.
+        code, early = self._post("/api/talk", {"topic": "knife", "ability": "Brawn"})
+        self.assertEqual(code, 200)
+        self.assertIsNone(early.get("last_gate"))
+        self.assertEqual(self.app.engine._resolve("pc").data["pool"],
+                         {"Insight": 2, "Brawn": 1})
+        self.app.engine.roller = FakeRoller([2])  # 2 + Insight < DC 12
+        code, missed = self._post("/api/talk", {"topic": "knife", "ability": "Insight"})
         self.assertEqual(code, 200)
         self.assertEqual(missed["last_gate"]["outcome"], "fail")
         self.assertNotIn("knife", [h["id"] for h in missed["hand"]])
         self.assertEqual(missed["scene"]["captain"], "here")
         self.assertEqual([p["name"] for p in missed["present"]], ["The Skiffman"])
         self.assertTrue(missed["scene"]["ask_knife"])
-        self.app.engine.roller = FakeRoller([15])  # 15 + Resolve 0 = 15 vs DC 12
-        code, won = self._post("/api/talk", {"topic": "knife", "ability": "Resolve"})
+        # His refusal opens the Brawn route.
+        self.assertTrue(missed["scene"]["force_knife"])
+        self.assertTrue(missed["scene"]["knife"]["refused"])
+        self.app.engine.roller = FakeRoller([15])  # 15 + Insight 0 = 15 vs DC 12
+        code, won = self._post("/api/talk", {"topic": "knife", "ability": "Insight"})
         self.assertEqual(code, 200)
         self.assertEqual(won["last_gate"]["outcome"], "success")
         self.assertIn("knife", [h["id"] for h in won["hand"]])
@@ -946,10 +968,15 @@ class TestServer(unittest.TestCase):
             "the-dock")
         self.assertEqual(won["pc"]["sanity"], 10)
 
-    def test_taking_the_knife_puts_him_overboard_and_costs_sanity(self) -> None:
+    def test_forcing_the_knife_puts_him_overboard_and_costs_sanity(self) -> None:
         self._login()
-        self.app.engine.roller = FakeRoller([15])  # 15 + Finesse 1 = 16 vs DC 12
-        code, state = self._post("/api/talk", {"topic": "knife", "ability": "Finesse"})
+        self.app.engine.talk("pc", "ask")
+        self.app.engine._resolve("pc").data["pool"] = {"Insight": 1, "Brawn": 1}
+        self.app.engine.roller = FakeRoller([2, 15])  # refused, then Brawn 15 vs DC 12
+        code, refused = self._post("/api/talk", {"topic": "knife", "ability": "Insight"})
+        self.assertEqual(code, 200)
+        self.assertTrue(refused["scene"]["force_knife"])
+        code, state = self._post("/api/talk", {"topic": "knife", "ability": "Brawn"})
         self.assertEqual(code, 200)
         self.assertEqual(state["last_gate"]["outcome"], "success")
         self.assertIn("knife", [h["id"] for h in state["hand"]])
@@ -1440,6 +1467,11 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         # Round inland (no dock lantern): four pool faces, then Red Die 3 = Spawn Maggot.
         # Warp so the fog toll is only the inland roll, not a walk.
         app.engine.roller = FakeRoller([18, 18, 1, 1, 1, 1, 3])
+        # Brawn forces the knife only after he has refused the ask.
+        app.engine.talk("pc", "ask")
+        pc_ent = app.engine._resolve("pc")
+        pc_ent.data["pool"] = {"Brawn": 1}
+        app.engine._scene(pc_ent, create=True)["knife_refused"] = True
         state = app.turn("I snatch the knife off his belt.")
         signs = [e for e in state["transcript"] if "only the quiet" in (e.get("text") or "")]
         self.assertEqual(len(signs), 1, [e.get("text") for e in state["transcript"]])
@@ -1610,6 +1642,70 @@ class TestItemCalloutAndDialogue(unittest.TestCase):
         # Personality stays on the NPC card; knowledge is not duplicated there.
         self.assertIn("The Skiffman", block)
         self.assertNotIn("knows (HARD CEILING — invent nothing beyond this):", block)
+
+    def test_gm_context_never_feeds_outcome_lines_as_his_voice(self) -> None:
+        """The failed-knife line is not how he answers an ordinary question."""
+        app = self._app(ScriptedProvider(["The fog holds."]))
+        block = app.session.gm.context_block()
+        self.assertNotIn("Find your own", block)
+        self.assertNotIn("pushes off without you", block)
+        self.assertNotIn("He will not meet your eye", block)
+        # He has a knowledge ceiling, so no authored line is offered to recite.
+        self.assertNotIn("I suggest you get back in the skiff", block)
+        self.assertNotIn("voice sample", block)
+
+    def test_npc_card_offers_a_voice_sample_only_without_a_ceiling(self) -> None:
+        import dataclasses
+        app = self._app(ScriptedProvider(["The fog holds."]))
+        skiffman = app.scenario.npcs["the-captain"]
+        self.assertNotIn("voice sample", skiffman.context())
+        bare = dataclasses.replace(skiffman, knowledge=[])
+        card = bare.context()
+        self.assertIn("voice sample", card)
+        self.assertIn("fog is not natural", card)
+        self.assertNotIn("Find your own", card)
+
+    def test_narrator_knows_what_the_player_carries_and_what_lights_the_scene(self) -> None:
+        app = self._app(ScriptedProvider(["The fog shifts."]))
+        self._reveal(app, "lantern")
+        ok, err = app.take("lantern")
+        self.assertTrue(ok, err)
+        block = app.session.gm.context_block()
+        carrying = next(line for line in block.splitlines()
+                        if line.startswith("The player is carrying now"))
+        self.assertIn("Dock Lantern", carrying)
+        self.assertIn("out of date", carrying)
+        self.assertIn("light comes from: Dock Lantern", block)
+
+    def test_two_labelled_lines_on_one_line_are_one_reply_and_prose_agrees(self) -> None:
+        """The screenshot turn: silent prose, then two cards from the same man."""
+        reply = (
+            "The Skiffman's hand tightens on the blade at his hip. "
+            "He does not meet your eye, nor does he offer more than that. "
+            "The lantern's glow sways between you.\n"
+            'The Skiffman: "I brought another man like you in, weeks back. Never heard of him since." '
+            'The Skiffman: "The fog is not natural."'
+        )
+        app = self._app(ScriptedProvider([reply, reply]))
+        state = app.turn("Ask the Skiffman if he has anything to help with my investigation")
+        gm = [e for e in state["transcript"] if e["role"] == "gm"][-1]
+        bubbles = gm.get("bubbles") or []
+        self.assertEqual([b["who"] for b in bubbles], ["The Skiffman"], bubbles)
+        self.assertIn("weeks back", bubbles[0]["text"])
+        self.assertIn("fog is not natural", bubbles[0]["text"])
+        self.assertNotIn("The Skiffman:", bubbles[0]["text"])
+        self.assertNotIn("offer more than that", gm["text"])
+        self.assertIn("lantern's glow", gm["text"])
+
+    def test_players_do_not_see_a_default_fantasy_calendar(self) -> None:
+        app = self._app(ScriptedProvider(["The fog holds."]))
+        shown = app.state_payload()["shown"]
+        self.assertNotIn("clock", shown)
+        cal = app.gm_desk().data["calendar"]
+        self.assertNotIn("Deepwinter", cal["months"])
+        app.commit_action(App.gm_act, {"op": "calendar", "share": True})
+        clock = app.state_payload()["shown"]["clock"]
+        self.assertTrue(clock.startswith("1 January"), clock)
 
 
 class FakeTranscriber:

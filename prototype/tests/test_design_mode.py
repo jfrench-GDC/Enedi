@@ -179,7 +179,7 @@ class TestDesignModeEngineSfx(unittest.TestCase):
         eng.talk("pc", "ask")
         eng._resolve("pc").data["pool"] = {"Insight": 1}
         eng.roller = FakeRoller(faces=[1])
-        out = eng.talk("pc", "knife", ability="Resolve")
+        out = eng.talk("pc", "knife", ability="Insight")
         self.assertEqual(out.get("sfx", {}).get("file"), "sfx-knife-fail.mp3")
 
 

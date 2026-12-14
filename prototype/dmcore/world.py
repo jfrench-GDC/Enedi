@@ -55,7 +55,8 @@ _DEFAULT_NPC_LINES = [
     "plea_success",
     "plea_fail",
     "knife_resolve",
-    "knife_finesse",
+    "knife_force",
+    "knife_force_fail",
     "knife_hold",
     "knife_fail",
 ]

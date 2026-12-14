@@ -40,9 +40,22 @@ case_variants:
     chapel_key_feature: desk
 npcs:
 - id: the-captain
-  template_id: the-captain
+  knife:
+    ask:
+      ability: Insight
+      cost:
+        Insight: 1
+    force:
+      ability: Brawn
+      cost:
+        Brawn: 1
+      dc: 12
+      needs_refusal: true
+    revealed_by: ask
   knowledge:
   - The red fog is not natural
+  - A fisher's knife hangs at his belt; he keeps a hand on it, trusts nothing else in this
+    fog, and brings it up when questioned
   - He ferried Inspector Jamerson to this slipway about three weeks ago
   - He has not seen or heard of Jamerson since putting him ashore
   - He does not know where Jamerson went, what he found, or why the town is wrong — only that
@@ -54,12 +67,16 @@ npcs:
   lines:
     ask: He will not meet your eye. "The fog is not natural. I brought another man like you
       in, weeks back — inspector — and never heard of him since. I brought you in too, and
-      I will not stay to see what this place is hiding. I suggest you get back in the skiff.
+      I will not stay to see what this place is hiding. I suggest you get back in the skiff."
+      His hand never leaves the fisher's knife at his belt. He holds it like the only thing
+      he trusts in this fog.
     knife_dc: 12
     knife_fail: His hand stays on the blade. "This is the only thing I trust in this fog.
       Find your own."
-    knife_finesse: You take the knife off his belt. The skiff kicks as he goes over the side,
+    knife_force: You take the knife off his belt. The skiff kicks as he goes over the side,
       and the red water closes over him. The handle is in your hand. Something in you slips.
+    knife_force_fail: You wrench at the blade and he holds it, knuckles white on the handle.
+      The knife stays on his belt.
     knife_hold: His hand stays on the blade. He has not offered it.
     knife_resolve: You speak to the fear in him, and it is enough. His hand leaves the blade.
       He turns it and sets the handle in your palm. "Bring it back if the fog lets you."
@@ -86,7 +103,7 @@ npcs:
   - owes the harbormaster a debt he cannot name
   sounds:
     knife_fail: sfx-knife-fail.mp3
-    knife_finesse: sfx-knife-finesse.mp3
+    knife_force: sfx-knife-finesse.mp3
     knife_resolve: sfx-knife-resolve.mp3
   template_id: the-captain
 - id: the-inn-keeper
@@ -1045,9 +1062,10 @@ items:
   found: On the skiffman's belt. He has not offered it.
   held_by: the-captain
   id: knife
-  template_id: knife
   kind: weapon
   name: Fisher's Knife
+  notes: On the skiffman's belt. He has not offered it.
+  template_id: knife
 - abilities:
   - cost:
       Brawn: 1

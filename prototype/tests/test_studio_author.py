@@ -215,3 +215,42 @@ def test_board_doors_rewrite_exit_locks():
     unlocked["places"][0]["doors"] = []
     cleared = board_changes(changed, after, unlocked)
     assert "exit_locks" not in cleared["locations"][0]
+
+
+def _person_board(knife):
+    row = {"id": "the-captain", "name": "The Skiffman", "lines": [], "sounds": [],
+           "plea_dc": "", "knife_dc": "", "knife": knife}
+    return {"title": "Test", "starting": "dock", "ruleset": "dicebound",
+            "description": "", "setup": "", "voice": "", "places": [], "items": [],
+            "facts": [], "threats": [], "sheets": [], "aims": [], "people": [row]}
+
+
+_BLANK_KNIFE = {"ask_ability": "", "ask_cost": "", "force_ability": "", "force_dc": "",
+                "force_cost": "", "force_needs_refusal": False}
+
+
+def test_board_writes_the_skiffman_knife_routes_and_clears_them():
+    current = {"npcs": [{"id": "the-captain", "name": "The Skiffman",
+                         "lines": {"knife_dc": 12}}]}
+    before = _person_board(dict(_BLANK_KNIFE))
+    authored = {"ask_ability": "Insight", "ask_cost": "1", "force_ability": "Brawn",
+                "force_dc": "12", "force_cost": "1", "force_needs_refusal": True}
+    changed = board_changes(current, before, _person_board(authored))
+    npc = changed["npcs"][0]
+    assert npc["knife"] == {
+        "ask": {"ability": "Insight", "cost": {"Insight": 1}},
+        "force": {"ability": "Brawn", "cost": {"Brawn": 1}, "dc": 12, "needs_refusal": True},
+    }
+    # The ask DC stays where the engine reads it.
+    assert npc["lines"] == {"knife_dc": 12}
+    # An unchanged block is not rewritten at all.
+    assert board_changes(current, _person_board(authored), _person_board(authored)) == {}
+    cleared = board_changes({"npcs": [npc]}, _person_board(authored), _person_board(dict(_BLANK_KNIFE)))
+    assert "knife" not in cleared["npcs"][0]
+
+
+def test_board_refuses_a_knife_cost_that_is_not_a_number():
+    current = {"npcs": [{"id": "the-captain", "name": "The Skiffman"}]}
+    bad = {**_BLANK_KNIFE, "force_cost": "lots"}
+    with pytest.raises(ValueError, match="whole number"):
+        board_changes(current, _person_board(dict(_BLANK_KNIFE)), _person_board(bad))

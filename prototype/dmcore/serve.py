@@ -1408,7 +1408,13 @@ class App:
                 "threat": threat,
                 "needs_glance": self.engine.needs_glance(pc.id),
                 "exit_locked": self.engine._foes_block_exit(pc),
-                "ask_knife": self._knife_is_on_his_belt(pc),
+                # Offered only once he has brought the knife up (when the
+                # scenario gates it) and while it is still on his belt.
+                "ask_knife": bool(self.engine.knife_state(pc.id)["ask"]),
+                # The Brawn route: open only after he has refused the ask
+                # (when the scenario gates it). ``knife`` carries the routes.
+                "force_knife": bool(self.engine.knife_state(pc.id)["force"]),
+                "knife": self.engine.knife_state(pc.id),
                 "ask_wait": (
                     self.engine.campaign.current_location == "the-dock"
                     and self.engine.captain_state(pc.id) == "here"

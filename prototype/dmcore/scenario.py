@@ -425,8 +425,42 @@ class Scenario:
         if self.ruleset == "dicebound":
             issues.extend(self._validate_dice())
         issues.extend(self._validate_reactions())
+        issues.extend(self._validate_knife_mentions())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    def _validate_knife_mentions(self) -> list[str]:
+        """A knife route should have a reachable mention (D-035). Soft warnings only.
+
+        ``knife.revealed_by`` names the talk topic whose reply brings the knife
+        up. It must be a topic the engine can run (``ask``), have an authored
+        line, and that line should actually mention the knife.
+        """
+        issues: list[str] = []
+        for npc in self.npcs.values():
+            block = npc.data.get("knife")
+            if not isinstance(block, dict) or not block:
+                continue
+            who = npc.name or npc.id
+            topic = str(block.get("revealed_by") or "").strip().lower()
+            if not topic:
+                issues.append(
+                    f"warning: {who!r} has knife routes but no mention (knife.revealed_by); "
+                    "the knife can be asked for from the start")
+                continue
+            lines = npc.data.get("lines") if isinstance(npc.data.get("lines"), dict) else {}
+            text = str(lines.get(topic) or "").strip()
+            if topic != "ask":
+                issues.append(
+                    f"warning: {who!r} knife.revealed_by {topic!r} is not a question topic; "
+                    "only 'ask' reveals the knife")
+            elif not text:
+                issues.append(
+                    f"warning: {who!r} knife.revealed_by {topic!r} has no authored line")
+            elif not re.search(r"\b(knife|blade)\b", text, re.IGNORECASE):
+                issues.append(
+                    f"warning: {who!r} line {topic!r} never mentions the knife")
         return issues
 
     # Clock verbs the engine can run (dmcore.verbs.CLOCK_VERBS).

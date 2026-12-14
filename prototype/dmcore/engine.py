@@ -226,6 +226,14 @@ class PendingAttackError(EngineError):
         self.actor = actor
 
 
+class KnifeNotMentionedError(EngineError):
+    """The knife was asked for (or forced) before the skiffman ever mentioned it (D-035)."""
+
+    def __init__(self, who: str = "The Skiffman") -> None:
+        super().__init__(f"{who} hasn't mentioned a knife")
+        self.who = who
+
+
 class NoPendingAttackError(EngineError):
     """There is no incoming attack to react to or resolve."""
 
@@ -4819,6 +4827,7 @@ class Engine:
         gate = None
         granted = None
         sfx = None
+        knife_info = None
         captain_sounds = (captain.data.get("sounds") if captain is not None else None) or {}
         perform = False
         if topic == "ask":
@@ -4839,7 +4848,8 @@ class Engine:
             if gate and gate.get("outcome") in ("success", "crit"):
                 self._award_check_points(ent, gate["outcome"], reason="talk")
         elif topic == "knife":
-            text, gate, granted, sfx = self._ask_for_the_knife(ent, lines, ability)
+            text, gate, granted, sfx, knife_info = self._ask_for_the_knife(
+                ent, lines, ability)
             if gate and gate.get("outcome") in ("success", "crit"):
                 self._award_check_points(ent, gate["outcome"], reason="talk")
         elif topic == "plea":
@@ -4880,6 +4890,14 @@ class Engine:
             )
         else:
             raise EngineError(f"no such conversation: {topic!r}")
+        # The authored mention (``knife.revealed_by``): the reply to this topic
+        # is where he brings the knife up. Only that topic sets the flag.
+        mention = self.knife_routes(captain)["mention"]
+        knife_revealed = False
+        if mention["required"] and topic == mention["topic"]:
+            was = bool(scene.get("knife_mentioned"))
+            scene["knife_mentioned"] = True
+            knife_revealed = not was
         if text:
             self.record_fact("character", text, [ent.id])
         stage = self._bump_journal_talk(ent, "the-captain")
@@ -4895,6 +4913,17 @@ class Engine:
         if granted:
             payload["granted"] = granted["id"]
             payload["item"] = granted["name"]
+        if knife_info:
+            # Website / UI read these: which route ran, whether he has refused,
+            # and whether the Brawn route is now on the table.
+            payload.update(knife_info)
+        elif mention["required"]:
+            # Any other captain topic reports where the mention stands.
+            payload["knife_mentioned"] = bool(scene.get("knife_mentioned"))
+        if knife_revealed:
+            payload["knife_revealed"] = True
+            # The authored line that brings the knife up (the site shows this).
+            payload["knife_mention"] = str(lines.get(topic) or "")
         if sfx:
             payload["sfx"] = sfx
         self.record_event("talk", payload)
@@ -4993,10 +5022,13 @@ class Engine:
     def _ask_for_the_knife(self, ent: Entity, lines: dict, ability: str | None):
         """Two different acts, not two names for one plea.
 
-        Resolve convinces him. He stays at the tiller and puts the knife in
-        your hand. Finesse takes it: he goes overboard, and the snatch costs
-        1 Sanity. A miss, either way, leaves the knife on his belt and leaves
-        him where he stands.
+        Asking (Insight) convinces him. He stays at the tiller and puts the
+        knife in your hand. A miss on the ask is his refusal. Forcing (Brawn
+        in the Bell's Red Requiem) takes it: he goes overboard, and the snatch
+        costs 1 Sanity. Where the scenario sets ``knife.force.needs_refusal``
+        the force route is closed until he has refused the ask. A miss on the
+        force leaves the knife on his belt and him where he stands. Each try
+        spends the route's authored pool cost, hit or miss.
         """
         world = self._world_item("knife")
         if world is None:
@@ -5006,24 +5038,46 @@ class Engine:
         if captain is not None and isinstance(captain.data.get("sounds"), dict):
             sounds = captain.data.get("sounds") or {}
         if self._find_item(ent, "knife") is not None:
-            return ("The knife is already yours.", None, None, None)
+            return ("The knife is already yours.", None, None, None, None)
         holder = str(world.data.get("held_by") or "")
         if not holder or holder in (ent.id, "pc"):
             if world.data.get("at") != self.campaign.current_location:
                 raise EngineError("the knife is not his to give")
-        chosen = str(ability or "").strip().capitalize()
-        # Insight is the live face; Resolve remains the authored talk tag / alias.
-        persuade = chosen in ("Resolve", "Insight")
-        if not persuade and chosen != "Finesse":
+        scene = self._scene(ent, create=True)
+        routes = self.knife_routes(captain)
+        if routes["mention"]["required"] and not scene.get("knife_mentioned"):
+            # He has not brought it up: there is nothing to ask for yet, and
+            # nothing rolls or is spent.
+            raise KnifeNotMentionedError(captain.name if captain is not None else "The Skiffman")
+        route = self._knife_route_for(ability, routes)
+        refused = bool(scene.get("knife_refused"))
+        if route == "force" and routes["force"]["needs_refusal"] and not refused:
+            # Not yet: he has not said no. Nothing rolls and nothing is spent.
+            route = ""
+        if not route:
             text = lines.get("knife_hold") or (
                 "His hand stays on the blade. He has not offered it.")
-            return text, None, None, self._line_sound(sounds, "knife_hold")
-        dc = int(lines.get("knife_dc", 12) or 12)
-        check_ability = canonical_attribute(chosen, self._rules()) if persuade else "Finesse"
-        check = {"ability": check_ability, "dc": dc,
-                 "tag": "persuade" if persuade else "steal",
+            info = self._knife_info("", refused, routes)
+            return text, None, None, self._line_sound(sounds, "knife_hold"), info
+        spec = routes[route]
+        persuade = route == "ask"
+        check_ability = spec["ability"]
+        cost = dict(spec["cost"])
+        # Pool points are committed before the dice, hit or miss (like the wait).
+        if cost:
+            pool = dict(ent.data.get("pool") or {})
+            missing = affordability_gaps(pool, cost)
+            if missing:
+                raise UnaffordableError(ent.id, "the skiffman", "knife", missing)
+            for attr, n in cost.items():
+                pool[attr] = pool.get(attr, 0) - n
+                if pool[attr] <= 0:
+                    del pool[attr]
+            ent.data["pool"] = pool
+        check = {"ability": check_ability, "dc": spec["dc"],
+                 "tag": "persuade" if persuade else str(spec.get("tag") or "force"),
                  "partial": 3}
-        built = self._build_gate(ent, None, check, {})
+        built = self._build_gate(ent, None, check, cost)
         natural, built, res, rec = self._resolve_gate(
             ent, built,
             "convince him to give you the knife" if persuade
@@ -5034,14 +5088,21 @@ class Engine:
                 "He puts the knife in your hand and stays at the tiller.")
             action = "Asking for the knife"
             near = "He hesitates. The knife stays on his belt."
+            win_key = "knife_resolve"
+            lose = lines.get("knife_fail") or (
+                "His hand stays on the blade. This is the only thing he trusts in the fog.")
+            lose_key = "knife_fail"
         else:
-            win = lines.get("knife_finesse") or (
+            win = lines.get("knife_force") or lines.get("knife_finesse") or (
                 "You take the knife. He goes over the side, and it costs you.")
-            action = "Taking the knife"
+            action = "Forcing the knife from him" if spec.get("authored") else "Taking the knife"
             near = "Your hand misses. The knife stays on his belt."
-        lose = lines.get("knife_fail") or (
-            "His hand stays on the blade. This is the only thing he trusts in the fog.")
-        win_key = "knife_resolve" if persuade else "knife_finesse"
+            win_key = "knife_force" if (
+                self._line_sound(sounds, "knife_force")
+                or not self._line_sound(sounds, "knife_finesse")) else "knife_finesse"
+            lose_key = "knife_force_fail" if lines.get("knife_force_fail") else "knife_fail"
+            lose = lines.get(lose_key) or (
+                "His hand stays on the blade. This is the only thing he trusts in the fog.")
         gate = self._decorate_gate(
             built.breakdown(natural),
             action=action,
@@ -5050,20 +5111,153 @@ class Engine:
             fail=lose,
             success_sfx=self._line_sound(sounds, win_key),
             partial_sfx=self._line_sound(sounds, "knife_hold"),
-            fail_sfx=self._line_sound(sounds, "knife_fail"),
+            fail_sfx=self._line_sound(sounds, lose_key)
+            or self._line_sound(sounds, "knife_fail"),
         )
         if res.outcome not in ("success", "crit"):
-            return lose, gate, None, self._line_sound(sounds, "knife_fail")
+            if persuade:
+                # A miss on the ask is his refusal. Only now may the other
+                # route open (when the scenario gates it that way).
+                scene["knife_refused"] = True
+                refused = True
+            info = self._knife_info(route, refused, routes, spent=cost)
+            return (lose, gate, None,
+                    self._line_sound(sounds, lose_key) or self._line_sound(sounds, "knife_fail"),
+                    info)
         card = self._hand_over(ent, world)
-        if chosen == "Finesse":
-            scene = self._scene(ent, create=True)
+        if not persuade:
             # He goes into the red water. The skiff stays knocking the pilings.
             self._captain_leaves(scene, "overboard")
             self._apply_sanity(ent, -1, "the skiffman goes overboard")
-            text = win
-        else:
-            text = win
-        return text, gate, card, self._line_sound(sounds, win_key)
+        info = self._knife_info(route, refused, routes, spent=cost)
+        return win, gate, card, self._line_sound(sounds, win_key), info
+
+    # -- the knife: ask (Insight), then force (Brawn) --------------------------
+    #
+    # Authored on the skiffman as ``knife: {ask: {ability, cost}, force:
+    # {ability, dc, cost, needs_refusal}}`` (``cost`` is a number of points of
+    # that route's own ability, or ``{Ability: n}``). The ask DC stays on
+    # ``lines.knife_dc``. An NPC with no ``knife`` block keeps the old pair:
+    # Insight/Resolve asks for free, Finesse takes it, no refusal gate.
+
+    def knife_routes(self, captain: Entity | None = None) -> dict:
+        """The two ways to get the skiffman's knife, as the engine will run them."""
+        if captain is None:
+            captain = self.campaign.entity("the-captain")
+        data = captain.data if captain is not None else {}
+        lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
+        block = data.get("knife") if isinstance(data.get("knife"), dict) else {}
+        rules = self._rules()
+        ask_raw = block.get("ask") if isinstance(block.get("ask"), dict) else {}
+        force_raw = block.get("force") if isinstance(block.get("force"), dict) else {}
+        ask_dc = int(lines.get("knife_dc", 12) or 12)
+
+        def _cost(raw, ability: str) -> dict:
+            value = raw.get("cost")
+            if isinstance(value, dict):
+                return {canonical_attribute(k, rules): int(v)
+                        for k, v in value.items() if int(v or 0) > 0}
+            n = int(value or 0)
+            return {ability: n} if n > 0 else {}
+
+        ask_ability = canonical_attribute(str(ask_raw.get("ability") or "Insight"), rules)
+        authored_force = bool(force_raw)
+        force_ability = canonical_attribute(
+            str(force_raw.get("ability") or "Finesse"), rules)
+        revealed_by = str(block.get("revealed_by") or "").strip().lower()
+        return {
+            # ``revealed_by`` names the talk topic whose reply brings the knife
+            # up (``ask`` is the question). Authored => the routes stay shut
+            # until it has been delivered; absent => offered from the start.
+            "mention": {"topic": revealed_by, "required": bool(revealed_by)},
+            "ask": {
+                "ability": ask_ability,
+                "dc": int(ask_raw.get("dc") or ask_dc),
+                "cost": _cost(ask_raw, ask_ability),
+                "tag": "persuade",
+                "authored": bool(ask_raw),
+            },
+            "force": {
+                "ability": force_ability,
+                "dc": int(force_raw.get("dc") or ask_dc),
+                "cost": _cost(force_raw, force_ability),
+                "tag": str(force_raw.get("tag") or ("force" if authored_force else "steal")),
+                "needs_refusal": bool(force_raw.get("needs_refusal")),
+                "authored": authored_force,
+            },
+        }
+
+    def _knife_route_for(self, ability: str | None, routes: dict) -> str:
+        """``ask`` / ``force`` / ``""`` for the stat or route word the player named."""
+        word = str(ability or "").strip()
+        if not word:
+            return ""
+        low = word.lower()
+        if low in ("ask", "insight", "resolve", "persuade", "convince"):
+            return "ask"
+        if low in ("force", "take", "snatch"):
+            return "force"
+        stat = canonical_attribute(word, self._rules())
+        if stat == routes["ask"]["ability"]:
+            return "ask"
+        if stat == routes["force"]["ability"]:
+            return "force"
+        return ""
+
+    def _knife_info(self, route: str, refused: bool, routes: dict, spent=None) -> dict:
+        force = routes["force"]
+        return {
+            "knife_route": route,
+            "knife_mentioned": True,
+            "knife_refused": bool(refused),
+            "knife_force_open": bool(refused or not force["needs_refusal"]),
+            "knife_spent": dict(spent or {}),
+        }
+
+    def knife_state(self, actor: str = "pc") -> dict:
+        """What the player may try for the knife right now (UI / website read this)."""
+        ent = self._resolve(actor)
+        world = self._world_item("knife")
+        on_belt = bool(
+            world is not None and world.data.get("held_by") == "the-captain"
+            and self.captain_state(actor) == "here"
+            and self._find_item(ent, "knife") is None)
+        routes = self.knife_routes()
+        scene = self._scene(ent)
+        refused = bool(scene.get("knife_refused"))
+        needs_mention = bool(routes["mention"]["required"])
+        mentioned = bool(scene.get("knife_mentioned")) or not needs_mention
+        force_open = bool(refused or not routes["force"]["needs_refusal"])
+        has_knife = self._find_item(ent, "knife") is not None
+        status = self.captain_state(actor) if world is not None else ""
+        reason = None
+        if world is not None and not has_knife:
+            if status != "here":
+                reason = "The Skiffman is gone."
+            elif not mentioned:
+                who = self.campaign.entity("the-captain")
+                reason = f"{who.name if who is not None else 'The Skiffman'} hasn't mentioned a knife."
+        force_reason = reason
+        if force_reason is None and on_belt and not (mentioned and force_open):
+            force_reason = "He has not refused you yet."
+        if force_reason is None and not on_belt and world is not None:
+            force_reason = "The knife is already yours." if has_knife else reason
+        return {
+            "present": world is not None,
+            "on_belt": on_belt,
+            "force_reason": force_reason,
+            "mentioned": mentioned,
+            "needs_mention": needs_mention,
+            "mention_topic": routes["mention"]["topic"],
+            "closed": bool(world is not None and not has_knife and status != "here"),
+            "reason": reason,
+            "ask": on_belt and mentioned,
+            "force": on_belt and mentioned and force_open,
+            "refused": refused,
+            "ask_route": {k: routes["ask"][k] for k in ("ability", "dc", "cost")},
+            "force_route": {k: routes["force"][k]
+                            for k in ("ability", "dc", "cost", "needs_refusal")},
+        }
 
     def _ask_him_to_wait(self, ent: Entity, scene: dict, lines: dict):
         """Spend 1 Insight to ask the skiffman to stay. One success delays cast-off.

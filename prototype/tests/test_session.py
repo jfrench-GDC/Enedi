@@ -290,6 +290,7 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_asking_for_the_knife_does_not_sail_away(self):
         sc, eng, _ = make_campaign(DOCK)
+        eng.talk("pc", "ask")  # he brings the knife up first
         eng.roller = FakeRoller([15])
         eng._resolve("pc").data["pool"] = {"Insight": 1}
         provider = ScriptedProvider([
@@ -297,7 +298,7 @@ class TestDiceboundRoundPreamble(BaseTest):
             '{"actions": [{"type": "depart"}]}\n```'
         ])
         sess = Session(sc, eng, provider=provider, manual=False)
-        tr = sess.turn("I use Resolve to convince him to hand me the knife.")
+        tr = sess.turn("I use Insight to convince him to hand me the knife.")
         kinds = [r.get("kind") for r in tr.results]
         self.assertIn("talk", kinds)
         self.assertNotIn("depart", kinds)
@@ -307,6 +308,7 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_convincing_him_does_not_require_naming_the_stat(self):
         sc, eng, _ = make_campaign(DOCK)
+        eng.talk("pc", "ask")  # he brings the knife up first
         eng.roller = FakeRoller([15])
         eng._resolve("pc").data["pool"] = {"Insight": 1}
         provider = ScriptedProvider(["He agrees.\n```json\n{\"actions\": []}\n```"])
@@ -320,11 +322,20 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_grabbing_the_knife_is_the_other_act(self):
         sc, eng, _ = make_campaign(DOCK)
+        eng.talk("pc", "ask")  # he brings the knife up first
         eng.roller = FakeRoller([15])
         pc = eng._resolve("pc")
         pc.data["pool"] = {"Brawn": 1}
         provider = ScriptedProvider(["You have it.\n```json\n{\"actions\": []}\n```"])
         sess = Session(sc, eng, provider=provider, manual=False)
+        # He has not refused yet: the grab is not on the table, nothing rolls.
+        tr = sess.turn("I grab the knife off his belt.")
+        self.assertIn("talk", [r.get("kind") for r in tr.results])
+        self.assertEqual(eng.captain_state("pc"), "here")
+        self.assertFalse(eng.has_item("pc", "knife"))
+        self.assertEqual(pc.data["pool"], {"Brawn": 1})
+        # After his refusal, the words take it by force.
+        eng._scene(pc, create=True)["knife_refused"] = True
         tr = sess.turn("I grab the knife off his belt.")
         self.assertIn("talk", [r.get("kind") for r in tr.results])
         self.assertEqual(eng.captain_state("pc"), "overboard")
@@ -373,6 +384,7 @@ class TestDiceboundRoundPreamble(BaseTest):
 
     def test_asking_while_looking_him_in_the_eye_does_not_cast_off(self):
         sc, eng, _ = make_campaign(DOCK)
+        eng.talk("pc", "ask")  # he brings the knife up first
         eng.roller = FakeRoller([15])
         eng._resolve("pc").data["pool"] = {"Insight": 1}
         provider = ScriptedProvider([
@@ -392,8 +404,26 @@ class TestDiceboundRoundPreamble(BaseTest):
         self.assertEqual(eng._resolve("pc").data.get("sanity"), 10)
         self.assertFalse(tr.rejections)
 
+    def test_the_knife_is_refused_until_he_has_mentioned_it(self):
+        sc, eng, _ = make_campaign(DOCK)
+        eng._resolve("pc").data["pool"] = {"Insight": 1}
+        eng.roller = FakeRoller([15])
+        provider = ScriptedProvider(["He considers it.\n```json\n{\"actions\": []}\n```"])
+        sess = Session(sc, eng, provider=provider, manual=False)
+        tr = sess.turn("I convince him to give me the knife.")
+        self.assertTrue(any("hasn't mentioned a knife" in rj["reason"] for rj in tr.rejections),
+                        tr.rejections)
+        self.assertFalse(eng.has_item("pc", "knife"))
+        self.assertEqual(eng._resolve("pc").data["pool"], {"Insight": 1})
+        # Questioning him brings it up; now the same words work.
+        eng.talk("pc", "ask")
+        tr = sess.turn("I convince him to give me the knife.")
+        self.assertFalse(tr.rejections)
+        self.assertTrue(eng.has_item("pc", "knife"))
+
     def test_wanting_the_knife_does_not_roll(self):
         sc, eng, _ = make_campaign(DOCK)
+        eng.talk("pc", "ask")  # he brings the knife up first
         provider = ScriptedProvider(["His hand is on it.\n```json\n{\"actions\": []}\n```"])
         sess = Session(sc, eng, provider=provider, manual=False)
         tr = sess.turn("I want the knife.")

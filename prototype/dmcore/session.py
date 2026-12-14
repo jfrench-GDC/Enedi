@@ -266,12 +266,12 @@ _MOVE_STOP = {
 
 
 _KNIFE_SOCIAL_RE = re.compile(
-    r"\b(convince|persuade|ask|beg|reason|plead|resolve|talk|give|borrow|hand|please)\b"
+    r"\b(convince|persuade|ask|beg|reason|plead|resolve|insight|talk|give|borrow|hand|please)\b"
     r"|\blet me\b|\bmay i\b|\bcould i\b|\bwould you\b",
     re.IGNORECASE,
 )
 _KNIFE_SNATCH_RE = re.compile(
-    r"\b(finesse|snatch|grab|steal|yank|wrest|pull)\b",
+    r"\b(finesse|brawn|force|wrench|snatch|grab|steal|yank|wrest|pull)\b",
     re.IGNORECASE,
 )
 
@@ -398,16 +398,18 @@ def _knife_approach(text: str) -> str | None:
     social = _KNIFE_SOCIAL_RE.search(text or "")
     snatch = _KNIFE_SNATCH_RE.search(text or "")
     take = re.search(r"\btake\b", text or "", re.IGNORECASE)
+    # Route words, not stats: the engine maps ``ask`` / ``force`` onto the
+    # scenario's authored abilities (Insight / Brawn in the Bell's Red Requiem).
     if snatch and not social:
-        return "Finesse"
+        return "force"
     if social and not snatch:
-        return "Resolve"
+        return "ask"
     if snatch and social:
-        return "Finesse"
+        return "force"
     if take and not social:
-        return "Finesse"
+        return "force"
     if take and social:
-        return "Resolve"
+        return "ask"
     return None
 
 

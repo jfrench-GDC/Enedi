@@ -2166,10 +2166,13 @@ class TestCaseEnding(BaseTest):
 
     def test_boat_escape_needs_the_skiffman_overboard(self):
         _, eng, _ = dock()
-        # Finesse-take the knife: he goes into the red water; the skiff stays.
-        eng._resolve("pc").data["pool"] = {"Finesse": 2}
-        eng.roller = FakeRoller(faces=[20])
-        eng.talk("pc", "knife", ability="Finesse")
+        # He refuses the ask, then Brawn forces the knife: he goes into the
+        # red water; the skiff stays.
+        eng.talk("pc", "ask")  # he mentions the knife
+        eng._resolve("pc").data["pool"] = {"Insight": 1, "Brawn": 1}
+        eng.roller = FakeRoller(faces=[1, 20])
+        eng.talk("pc", "knife", ability="Insight")
+        eng.talk("pc", "knife", ability="Brawn")
         self.assertEqual(eng.captain_state("pc"), "overboard")
         self.assertFalse(eng.campaign.entity("the-captain").alive())
         self._find_jamerson(eng)

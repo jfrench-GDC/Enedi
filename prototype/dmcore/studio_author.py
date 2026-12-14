@@ -384,8 +384,63 @@ def _item(row, before, after):
     return row
 
 
+def _knife_block(after):
+    """``knife: {revealed_by, ask: {ability, cost}, force: {ability, dc, cost, needs_refusal}}``.
+
+    ``revealed_by`` is the talk topic whose reply makes him mention the knife;
+    the ask and force routes stay shut until it has run (D-035).
+
+    Costs are points of the route's own ability, written ``{Ability: n}`` like
+    every other authored pool cost. Everything blank drops the block, which
+    leaves the engine's old pair (free Insight ask, Finesse take).
+    """
+    def whole(value):
+        text = str(value or "").strip()
+        if not text:
+            return 0
+        try:
+            return max(0, int(text))
+        except ValueError:
+            raise ValueError(f"{text!r} is not a whole number.") from None
+
+    def route(raw, default):
+        ability = str(raw.get("ability") or "").strip()
+        out = {}
+        if ability:
+            out["ability"] = ability
+        cost = whole(raw.get("cost"))
+        if cost:
+            out["cost"] = {ability or default: cost}
+        dc = whole(raw.get("dc"))
+        if dc:
+            out["dc"] = dc
+        if raw.get("needs_refusal"):
+            out["needs_refusal"] = True
+        return out
+
+    ask = route({"ability": after.get("ask_ability"), "cost": after.get("ask_cost")}, "Insight")
+    force = route({"ability": after.get("force_ability"), "cost": after.get("force_cost"),
+                   "dc": after.get("force_dc"),
+                   "needs_refusal": after.get("force_needs_refusal")}, "Finesse")
+    block = {}
+    revealed_by = str(after.get("revealed_by") or "").strip().lower()
+    if revealed_by:
+        block["revealed_by"] = revealed_by
+    if ask:
+        block["ask"] = ask
+    if force:
+        block["force"] = force
+    return block
+
+
 def _person(row, before, after):
-    special = {"lines", "sounds", "plea_dc", "knife_dc", "clocks"}
+    special = {"lines", "sounds", "plea_dc", "knife_dc", "clocks", "knife"}
+    if before.get("knife") != after.get("knife") and isinstance(after.get("knife"), dict):
+        block = _knife_block(after["knife"])
+        if block:
+            row["knife"] = block
+        else:
+            row.pop("knife", None)
     _fields(row, {k: v for k, v in before.items() if k not in special},
             {k: v for k, v in after.items() if k not in special},
             _spec("id", "name", "template_id", "personality", "motivations", "portrait", place=("location", None),

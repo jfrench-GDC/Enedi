@@ -154,6 +154,15 @@ class TestSpeechGroundingCeilings(BaseTest):
         self.assertTrue(any("fog is not natural" in b.lower() for b in beats), beats)
         # Authored ask line informs the model; it is guidance, not the only speech.
         self.assertTrue(any("inspector" in b.lower() for b in beats), beats)
+        # Outcome lines (a failed knife grab) and stage directions are not voice.
+        self.assertFalse(any("find your own" in b.lower() for b in beats), beats)
+        self.assertFalse(any("meet your eye" in b.lower() for b in beats), beats)
+        whole = npc_reference_beats(captain.data or {}, outcomes=True)
+        self.assertTrue(any("find your own" in b.lower() for b in whole), whole)
+
+    def test_ground_text_keeps_dialogue_lines_apart(self):
+        raw = 'The fog holds.\nThe Skiffman: "Go back."\nThe Skiffman: "Now."'
+        self.assertEqual(ground_text(self.camp, raw), raw)
 
     def test_ground_npc_speech_strips_invented_lore(self):
         raw = (

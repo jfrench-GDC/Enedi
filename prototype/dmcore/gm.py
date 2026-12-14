@@ -603,13 +603,24 @@ class GM:
             )
             knife = self.engine._world_item("knife")
             if (knife is not None and knife.data.get("held_by") == "the-captain"
+                    and pc is not None and not self.engine.has_item(pc.id, "knife")
+                    and not self.engine.knife_state(pc.id)["mentioned"]):
+                lines.append("The skiffman keeps a knife on his belt, but he has not brought it "
+                             "up yet and the player does not know of it. When he answers the "
+                             "player's question (talk topic ask), he mentions it in his own "
+                             "words: his hand stays on it; it is the only thing he trusts in "
+                             "the fog. Do not emit a knife talk until he has said so. Do not "
+                             "emit take for it.")
+            elif (knife is not None and knife.data.get("held_by") == "the-captain"
                     and pc is not None and not self.engine.has_item(pc.id, "knife")):
                 lines.append("Fisher's Knife is on the skiffman's belt, not in the skiff. "
                              "If their words ask, convince, or talk him into giving it, emit "
-                             "{\"type\": \"talk\", \"topic\": \"knife\", \"ability\": \"Resolve\"}. "
-                             "He stays. If their words take, grab, or snatch it, emit "
-                             "ability \"Finesse\": he goes overboard and the player loses "
-                             "1 Sanity. Do not name either ability, or that cost, in the "
+                             "{\"type\": \"talk\", \"topic\": \"knife\", \"ability\": \"ask\"}. "
+                             "He stays. Only after he has refused (the engine records it), if "
+                             "their words force, take, grab, or snatch it, emit "
+                             "ability \"force\": he goes overboard and the player loses "
+                             "1 Sanity. Before he has refused, force does nothing. Do not "
+                             "name either ability, or that cost, in the "
                              "narration. Do not emit take for it.")
         noticed = [e.name for e in c.entities.values()
                    if e.kind == "object" and e.id in set(revealed)
