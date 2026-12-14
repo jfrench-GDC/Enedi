@@ -174,7 +174,7 @@
   const marks = ["brawn", "finesse", "vision", "insight", "empty"];
   const NUMBER = ["no", "one", "two", "three", "four", "five", "six"];
   const entries = minster.journal;
-  const ORDER = ["jamerson-letter", "skiffman-first", "skiffman-gone", "dock-barrel", "red-procession"];
+  const ORDER = ["jamerson-letter", "skiffman-first", "skiffman-gone", "dock-barrel", "townsman-first"];
   // A beat's name is read out (and shown in the label) only once it is reached; the two that name the fight wait until then.
   // "Into the fog" is the one beat the single wait carries Charles through (the rounds in which the fog comes in).
   const BEATS = ["The Slipway", "The warning", "Cast off", "Into the fog", "Out of the fog", "The fight", "Resolved"];
@@ -240,7 +240,7 @@
   const place = minster.places["the-dock"];
   const WHO = "You are Charles Mayhew, an investigative journalist summoned to Minster-on-Sea by a letter from Inspector Jamerson.";
   const skiffmanLine = byId("skiffman-line").textContent;
-  // The campaign objective (the site words the scenario's two halves as one goal; see minster_run.SITE_OBJECTIVE).
+  // The campaign objective (the engine's opening wording for the aim; see minster_run._objective_line).
   byId("objective").textContent = curly(run.objective.line);
   // What Charles is doing right now, from the dock's own clock: the skiffman leaves on roll `run.gone`.
   const taskNow = n => S.ended ? "" : n.f !== undefined ? `Fight off the ${run.foe.name}.`

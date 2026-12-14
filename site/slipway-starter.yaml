@@ -126,7 +126,7 @@ items:
   journal: Jamerson wrote a week after landing — two weeks before you arrived — asking
     for help on a missing girl that already felt like the edge of a larger case.
   template_id: jamersons-letter
-  text: 'Harbour Inn, Minster-on-Sea
+  text: 'Minster-on-Sea
 
     One week after my arrival
 
@@ -143,9 +143,10 @@ items:
     direction.
 
 
-    A week past I was put on a case about a missing girl — the daughter of the innkeeper
+    A week past I was put on a case about a missing girl — the daughter of a family
+    here.
 
-    here. That is why they sent me. But already I have a creeping sense that her vanishing
+    That is why they sent me. But already I have a creeping sense that her vanishing
 
     is only the door into something larger, and that this small town has gone terribly
     wrong.
@@ -157,10 +158,10 @@ items:
     say, a co-investigator.
 
 
-    I am at the Harbour Inn, Room 3, upper floor. Please find me before this place
-    finishes
+    Please find me on the island before this place finishes what it has started. We
+    will get
 
-    what it has started. We will get to the bottom of it together.
+    to the bottom of it together.
 
 
     — Jamerson
@@ -181,10 +182,9 @@ journal:
   unlock:
     'on': start
 - id: jamerson-letter
-  text: Jamerson writes of a missing girl, the innkeeper's daughter, and a feeling
-    that her vanishing is only the door into something larger. He says he is watched
-    when he walks. He is at the Harbour Inn, Room 3, and asks me to find him before
-    this place finishes what it has started.
+  text: Jamerson writes of a missing girl and a feeling that her vanishing is only
+    the door into something larger. He says he is watched when he walks. He asks me
+    to find him on the island before this place finishes what it has started.
   title: The Inspector's Letter
   unlock:
     item: jamersons-letter

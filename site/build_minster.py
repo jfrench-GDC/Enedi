@@ -30,10 +30,9 @@ import minster_run
 SITE_JOURNAL = {
     "jamerson-letter": (
         "The Inspector's Letter",
-        "Jamerson writes of a missing girl, the innkeeper's daughter, and a feeling that her "
-        "vanishing is only the door into something larger. He says he is watched when he walks. "
-        "He is at the Harbour Inn, Room 3, and asks me to find him before this place finishes "
-        "what it has started.",
+        "Jamerson writes of a missing girl and a feeling that her vanishing is only the door "
+        "into something larger. He says he is watched when he walks. He asks me to find him on "
+        "the island before this place finishes what it has started.",
     ),
     "skiffman-first": (
         "The Man Who Will Not Stay",
@@ -89,7 +88,7 @@ def play(sc, face):
 
 # The entries the run can open, in the order Charles would meet them. The first three carry the
 # page's own wording (see SITE_JOURNAL); the last two are the scenario's own words, unchanged.
-JOURNAL_ORDER = ("jamerson-letter", "skiffman-first", "skiffman-gone", "dock-barrel", "red-procession")
+JOURNAL_ORDER = ("jamerson-letter", "skiffman-first", "skiffman-gone", "dock-barrel", "townsman-first")
 
 
 def journal_entries(sc):

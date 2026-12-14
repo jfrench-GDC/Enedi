@@ -200,10 +200,20 @@ ENTRANCE_LINE = ("The fog parts like a curtain. Red Townsman is here, in the fog
 ENTRANCE_TEXT = ("A man steps out of the fog. His eyes are bloodshot, his lips moving through a passage of "
                  "scripture. He looks straight at Charles and keeps walking.")
 
-# The campaign objective, as the page words it: the scenario's two halves ("Find Jamerson's Lodgings" /
-# "Track him to the Harbour Inn, Room 3") read as two goals. Jamerson's letter (SITE_JOURNAL) says he is at
-# the Harbour Inn, Room 3, and asks Charles to find him: that is the one goal.
-SITE_OBJECTIVE = "Find Inspector Jamerson at the Harbour Inn, Room 3."
+# The campaign objective is the engine's own text for the aim when the game opens (D-036): "Find out where
+# Jamerson was staying." It reads that way until the player reads the lodging receipt, which lies in the
+# causeway bin. The demo never leaves the Slipway, so the page can show the opening wording the whole way;
+# `_objective_line` fails the build if that stops being true.
+def _objective_line(scenario, sim, name):
+    line = " ".join(str(sim.engine.campaign.objectives[name]["description"]).split())
+    fact = next(step["requires_fact"] for step in sim.engine.campaign.objectives[name]["updates"])
+    # Nothing in reach of the Slipway may teach the fact that rewords the aim.
+    for item in scenario.items.values():
+        learns = (item.data.get("effect") or {}).get("learn") or []
+        if fact in ([learns] if isinstance(learns, str) else learns):
+            if item.data.get("at") == scenario.starting_location or item.id in sim.items():
+                raise AssertionError(f"{item.id} teaches {fact!r} on the Slipway; the page's objective would be stale")
+    return line
 
 # Authored lines, moved from "you" to Charles. Recorded so the page can say so.
 KNIFE_TEXT = {
@@ -387,7 +397,7 @@ def _clock_lines(rows, eng):
 
 
 # ---- what each outcome says and does ------------------------------------------------
-TRACKED = {"dock-barrel", "red-procession"}
+TRACKED = {"dock-barrel", "townsman-first"}
 ITEM_NAME = {"knife": "Fisher’s Knife", "jamersons-letter": "Jamerson’s Letter"}
 
 
@@ -1208,7 +1218,7 @@ def build(scenario, check=True):
         "foe": foe_card(sim.foe), "def": graph.defence,
         "first": sim.first_clock, "dice": looks,
         "objective": {"name": objective["name"], "text": " ".join(str(objective["description"]).split()),
-                      "line": SITE_OBJECTIVE},
+                      "line": _objective_line(scenario, sim, objective["name"])},
         "gone": gone,
         "prof": {name: int(prof[name]) for name in POOL_ORDER},
         "fist": [str(a) for a in (rules.get("fist_attributes") or ["Brawn", "Finesse"])],
