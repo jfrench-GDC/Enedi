@@ -60,6 +60,9 @@ def restore_document() -> dict:
         ],
         cost=[{"resource": "actions", "amount": 1}],
     )
+    # TA-01: the active archivist starts Restore. Saying so on the procedure keeps
+    # its bytes the same whether a book, a room or this fixture publishes it.
+    restore["player_action"] = True
     return document(
         [restore],
         revision="ta-01",
