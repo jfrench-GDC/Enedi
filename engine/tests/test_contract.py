@@ -15,8 +15,10 @@ from dmcore.contract import (
     digest_of,
     duplicate_definition,
     executable_document,
+    aggregate,
     halve_of_sum,
     halve_then_add,
+    select_values,
     make_definition,
     make_instance,
     make_type,
@@ -310,6 +312,43 @@ class TestExpressions(unittest.TestCase):
                   "value": {"calc": "mul", "of": [{"lit": 2**62}, {"lit": 4}]}}],
             )], revision="overflow"), "play", {})
         self.assertIn("overflow", str(overflow.exception))
+
+    def test_nearest_sends_a_tie_away_from_zero_and_a_boolean_is_not_a_number(self):
+        from dmcore.procedures import _calc
+        self.assertEqual(_calc("div", [5, 2], "nearest"), 3)
+        self.assertEqual(_calc("div", [-5, 2], "nearest"), -3)
+        self.assertEqual(_calc("div", [-7, 2], "zero"), -3)
+        self.assertEqual(_calc("div", [-7, 2], "floor"), -4)
+        with self.assertRaises(ProcedureError) as refused:
+            _calc("add", [True, 1], "floor")
+        self.assertIn("boolean", str(refused.exception))
+
+    def test_selection_sorts_by_the_key_then_the_instance_and_an_empty_set_is_a_path(self):
+        rows = [
+            {"id": "b", "owner": "mara", "zone": "hand", "order": 2, "tags": ["focus"],
+             "location": {"place": "listening"}, "icons": ["focus"], "points": 2},
+            {"id": "a", "owner": "mara", "zone": "hand", "order": 2, "tags": ["focus"],
+             "location": {"place": "listening"}, "icons": ["focus", "focus"], "points": 1},
+            {"id": "c", "owner": "ivo", "zone": "hand", "order": 1, "tags": ["travel"],
+             "location": {"place": "hall"}, "icons": [], "points": 4},
+        ]
+        picked = select_values(rows, owner="mara", zone="hand", place="listening", tag="focus", key="order")
+        self.assertEqual([row["id"] for row in picked["taken"]], ["a", "b"])
+        self.assertIsNone(picked["empty"])
+        self.assertEqual(select_values(rows, owner="ada", empty="pass")["empty"], "pass")
+        asked = select_values(rows, owner="mara", take="ask")
+        self.assertEqual(asked["ask"], ["a", "b"])
+        self.assertEqual(select_values(rows, take="random", chooser=lambda count: count - 1)["taken"][0]["id"], "c")
+        self.assertEqual(aggregate([], "count")["value"], 0)
+        self.assertEqual(aggregate([], "sum", field="points")["value"], 0)
+        self.assertEqual(aggregate(rows, "sum", field="points")["value"], 7)
+        self.assertEqual(aggregate(rows, "distinct", field="owner")["value"], 2)
+        self.assertEqual(aggregate(rows, "symbols", symbol="focus")["value"], 3)
+        self.assertEqual(aggregate(rows, "min", field="points")["value"], 1)
+        with self.assertRaises(ProcedureError) as empty:
+            aggregate([], "max", field="points")
+        self.assertIn("fallback", str(empty.exception))
+        self.assertEqual(aggregate([], "max", field="points", fallback=0)["value"], 0)
 
 
 class TestIdentity(unittest.TestCase):

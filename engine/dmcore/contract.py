@@ -736,6 +736,73 @@ def halve_of_sum(total: int, bonus: int, rounding: str = "floor") -> int:
     return _calc("half", [_calc("add", [total, bonus], rounding)], rounding)
 
 
+def select_values(rows: list, *, owner=None, zone=None, place=None, tag=None,
+                  key: str = "id", take: str = "all", empty: str = "none", chooser=None) -> dict:
+    """Filter, then sort by the declared key and the instance id."""
+    chosen = []
+    for row in rows:
+        if owner is not None and row.get("owner") != owner:
+            continue
+        if zone is not None and row.get("zone") != zone:
+            continue
+        if place is not None and (row.get("location") or {}).get("place") != place:
+            continue
+        if tag is not None and tag not in (row.get("tags") or []):
+            continue
+        chosen.append(row)
+    chosen.sort(key=lambda row: (row.get(key), row.get("id")))
+    if not chosen:
+        return {"taken": [], "empty": empty}
+    if take == "first":
+        taken = chosen[:1]
+    elif take == "all":
+        taken = list(chosen)
+    elif take == "ask":
+        return {"taken": [], "empty": empty, "ask": [row["id"] for row in chosen]}
+    elif take == "random":
+        if chooser is None:
+            raise ProcedureError("random needs a chooser")
+        taken = [chosen[chooser(len(chosen))]]
+    else:
+        raise ProcedureError(f"unknown selection {take}")
+    return {"taken": taken, "empty": None}
+
+
+def aggregate(rows: list, how: str, *, field: str | None = None, fallback=None,
+              symbol: str | None = None, group: str | None = None) -> dict:
+    """Empty count and sum are zero. Empty minimum and maximum need a fallback."""
+    if how == "count":
+        return {"value": len(rows)}
+    if how == "sum":
+        total = 0
+        for row in rows:
+            amount = row.get(field) if field else 0
+            if isinstance(amount, bool) or not isinstance(amount, int):
+                raise ProcedureError("a boolean is not a number")
+            total += amount
+        return {"value": total}
+    if how == "distinct":
+        return {"value": len({row.get(field) for row in rows})}
+    if how in ("min", "max"):
+        values = [row[field] for row in rows if field in row and row[field] is not None]
+        if not values:
+            if fallback is None:
+                raise ProcedureError("empty aggregate needs a fallback")
+            return {"value": fallback}
+        return {"value": min(values) if how == "min" else max(values)}
+    if how == "symbols":
+        count = 0
+        for row in rows:
+            count += sum(1 for icon in row.get("icons") or [] if icon == symbol)
+        return {"value": count}
+    if how == "group":
+        groups: dict = {}
+        for row in rows:
+            groups.setdefault(row.get(group), []).append(row["id"])
+        return {"value": groups}
+    raise ProcedureError(f"unknown aggregate {how}")
+
+
 def make_type(type_id: str, fields: list) -> dict:
     return {"record": "type", "id": type_id, "fields": copy.deepcopy(fields)}
 

@@ -40,7 +40,7 @@ OPS = (
     "advance", "unlock", "target", "reroll",
 )
 MODES = ("sum", "highest", "lowest", "successes", "pool")
-ROUNDS = ("floor", "ceil", "nearest")
+ROUNDS = ("floor", "ceil", "nearest", "zero")
 CALCS = ("add", "sub", "mul", "div", "half", "cap", "min", "max", "eq", "gt", "lt", "gte", "lte")
 READINGS = ("highest", "lowest", "sum", "difference", "count", "successes", "margin", "faces", "hit")
 
@@ -239,7 +239,7 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
                     diags.append(_diag(f"{path}.of.{index}", "arithmetic takes numbers"))
         rounding = node.get("round")
         if rounding is not None and rounding not in ROUNDS:
-            diags.append(_diag(path + ".round", "rounding is floor, ceil, or nearest"))
+            diags.append(_diag(path + ".round", "rounding is floor, ceil, nearest, or zero"))
         if op in ("eq", "gt", "lt", "gte", "lte"):
             return "boolean"
         return "number"
@@ -1023,12 +1023,16 @@ _INT64_MAX = 2**63 - 1
 
 
 def _round(value: float, mode: str) -> int:
-    if mode == "ceil":
-        import math
-        return int(math.ceil(value))
-    if mode == "nearest":
-        return int(round(value))
+    """Nearest sends a tie away from zero. Zero drops the fraction toward zero."""
     import math
+    if mode == "ceil":
+        return int(math.ceil(value))
+    if mode == "zero":
+        return int(value)
+    if mode == "nearest":
+        if value >= 0:
+            return int(math.floor(value + 0.5))
+        return int(math.ceil(value - 0.5))
     return int(math.floor(value))
 
 
@@ -2449,6 +2453,9 @@ def _calc(op: str, args: list, rounding: str):
         if op == "gte":
             return left >= right
         return left <= right
+    for arg in numbers:
+        if isinstance(arg, bool):
+            raise ProcedureError("a boolean is not a number")
     vals = [int(arg) for arg in numbers]
     if op == "add":
         return _fit(sum(vals))
