@@ -751,7 +751,8 @@ def make_definition(definition_id: str, type_id: str, *, label: str, fields=None
     }
 
 
-def make_instance(instance_id: str, definition_id: str, *, owner: str, controller: str | None = None, fields=None) -> dict:
+def make_instance(instance_id: str, definition_id: str, *, owner: str, controller: str | None = None,
+                  fields=None, uses=None, location=None, effects=None) -> dict:
     return {
         "record": "instance",
         "id": instance_id,
@@ -759,7 +760,22 @@ def make_instance(instance_id: str, definition_id: str, *, owner: str, controlle
         "owner": owner,
         "controller": controller if controller is not None else owner,
         "fields": copy.deepcopy(fields or {}),
+        "uses": uses,
+        "location": copy.deepcopy(location),
+        "effects": copy.deepcopy(effects or []),
         "zone": None,
+    }
+
+
+def seat_bindings(*, actor, source, owner, controller, target, seat) -> dict:
+    """The six seats of a check. Writing one does not write the others."""
+    return {
+        "actor": actor,
+        "source": source,
+        "owner": owner,
+        "controller": controller,
+        "target": target,
+        "seat": seat,
     }
 
 
@@ -828,6 +844,32 @@ class World:
         self.instances: dict[str, dict] = {}
         self.zones: dict[str, dict] = {}
         self.relations: list[dict] = []
+        self.places: dict[str, str] = {}
+        self.pinned: set[str] = set()
+
+    def save(self) -> dict:
+        """Owner, uses, place, and effects are part of the instance, not the definition."""
+        return {
+            "types": copy.deepcopy(self.types),
+            "definitions": copy.deepcopy(self.definitions),
+            "instances": copy.deepcopy(self.instances),
+            "zones": copy.deepcopy(self.zones),
+            "relations": copy.deepcopy(self.relations),
+            "places": copy.deepcopy(self.places),
+            "pinned": sorted(self.pinned),
+        }
+
+    @classmethod
+    def load(cls, data: dict) -> "World":
+        world = cls()
+        world.types = copy.deepcopy(data.get("types") or {})
+        world.definitions = copy.deepcopy(data.get("definitions") or {})
+        world.instances = copy.deepcopy(data.get("instances") or {})
+        world.zones = copy.deepcopy(data.get("zones") or {})
+        world.relations = copy.deepcopy(data.get("relations") or [])
+        world.places = copy.deepcopy(data.get("places") or {})
+        world.pinned = set(data.get("pinned") or [])
+        return world
 
     def add_type(self, row: dict) -> None:
         self.types[row["id"]] = row
@@ -860,10 +902,110 @@ class World:
         """A later edition may drop a definition. Pinned instances keep their id."""
         self.definitions.pop(definition_id, None)
 
-    def relate(self, source: str, dest: str, role: str) -> dict:
+    def name_place(self, place_id: str, name: str) -> None:
+        """A map label. LocationRef keeps the place id."""
+        self.places[place_id] = name
+
+    def pin_definition(self, definition_id: str) -> None:
+        if definition_id not in self.definitions:
+            raise ProcedureError("MISSING_REFERENCE")
+        self.pinned.add(definition_id)
+
+    def write_fields(self, definition_id: str, fields: dict) -> None:
+        if definition_id in self.pinned:
+            raise ProcedureError("PINNED_DEFINITION")
+        self.definitions[definition_id]["fields"] = copy.deepcopy(fields)
+
+    def rename(self, definition_id: str, label: str) -> None:
+        self.definitions[definition_id]["label"] = label
+
+    def set_controller(self, instance_id: str, controller: str) -> None:
+        """Decisions follow the controller. Ownership, and the inventory, stay."""
+        self.instances[instance_id]["controller"] = controller
+
+    def inventory(self, owner: str) -> list:
+        return [row["id"] for row in self.instances.values() if row["owner"] == owner]
+
+    def incoming(self, definition_id: str) -> list:
+        return [row["id"] for row in self.instances.values() if row["definition"] == definition_id]
+
+    def author_delete(self, definition_id: str, replacement: str | None = None) -> list:
+        """Incoming links stay until a replacement is named."""
+        links = self.incoming(definition_id)
+        if links and not replacement:
+            raise ProcedureError("UNRESOLVED_REFERENCE")
+        if replacement:
+            if replacement not in self.definitions:
+                raise ProcedureError("MISSING_REFERENCE")
+            for instance_id in links:
+                self.instances[instance_id]["definition"] = replacement
+        self.definitions.pop(definition_id, None)
+        return links
+
+    def publish_check(self) -> None:
+        if any(row["definition"] not in self.definitions for row in self.instances.values()):
+            raise ProcedureError("UNRESOLVED_REFERENCE")
+
+    def leave_play(self, instance_id: str) -> None:
+        """Drop the primary zone and the slots, then follow each marker, or change nothing."""
+        if instance_id not in self.instances:
+            raise ProcedureError("MISSING_REFERENCE")
+        attachments = [
+            row for row in self.relations
+            if row["role"] == "attached" and row["source"] == instance_id
+        ]
+        for row in attachments:
+            self._marker_destination(row)
+        snapshot = self.save()
+        try:
+            self._clear_zone(instance_id)
+            self.relations = [
+                row for row in self.relations
+                if not (row["role"] == "occupies" and row["source"] == instance_id)
+            ]
+            pending = [row for row in self.relations if row["role"] == "attached" and row["source"] == instance_id]
+            self.relations = [row for row in self.relations if row not in pending]
+            for row in pending:
+                if row["policy"] == "expire":
+                    self._clear_zone(row["dest"])
+                else:
+                    self.place(row["dest"], self._marker_destination(row))
+        except Exception:
+            self._restore(snapshot)
+            raise
+
+    def _marker_destination(self, row: dict) -> str:
+        policy = row.get("policy")
+        if policy not in ("return", "move", "expire"):
+            raise ProcedureError("MARKER_POLICY")
+        if policy == "expire":
+            return ""
+        if row.get("to"):
+            if row["to"] not in self.zones:
+                raise ProcedureError("MARKER_POLICY")
+            return row["to"]
+        if policy == "return":
+            owner = self.instances[row["dest"]]["owner"]
+            for zone in self.zones.values():
+                if zone["owner"] == owner:
+                    return zone["id"]
+        raise ProcedureError("MARKER_POLICY")
+
+    def _clear_zone(self, instance_id: str) -> None:
+        for zone in self.zones.values():
+            if instance_id in zone["members"]:
+                zone["members"].remove(instance_id)
+        self.instances[instance_id]["zone"] = None
+
+    def _restore(self, data: dict) -> None:
+        loaded = World.load(data)
+        self.__dict__ = loaded.__dict__
+
+    def relate(self, source: str, dest: str, role: str, **extra) -> dict:
         if role == "contains" and self._reaches(dest, source):
             raise ProcedureError("CONTAINMENT_CYCLE")
         row = make_relation(f"{source}:{role}:{dest}", source, dest, role)
+        row.update(extra)
         self.relations.append(row)
         return row
 

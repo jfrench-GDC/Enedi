@@ -30,6 +30,7 @@ from dmcore.contract import (
     save_recovery,
     rename_definition,
     sample_v1,
+    seat_bindings,
     scenario_record,
 )
 from dmcore.procedures import OPS, ProcedureError, Runner, construct, document, run
@@ -371,6 +372,117 @@ class TestIdentity(unittest.TestCase):
             world.relate("drawer", "room", "contains")
         self.assertEqual(str(cycle.exception), "CONTAINMENT_CYCLE")
         self.assertEqual(len(world.relations), 2)
+
+    def test_two_copies_keep_uses_place_and_effects_through_a_save(self):
+        world = World()
+        world.add_definition(make_definition("notebook", "card", label="Notebook"))
+        listening = {"ref": "location", "place": "listening"}
+        hall = {"ref": "location", "place": "hall"}
+        world.add_instance(make_instance(
+            "n1", "notebook", owner="mara", uses=2, location=listening, effects=["ready"],
+        ))
+        world.add_instance(make_instance(
+            "c1", "notebook", owner="ivo", controller="ivo", uses=0, location=hall, effects=[],
+        ))
+        world.name_place("listening", "Listening Room")
+        loaded = World.load(world.save())
+        world.name_place("listening", "The Archive")
+        self.assertEqual(loaded.instances["n1"]["owner"], "mara")
+        self.assertEqual(loaded.instances["n1"]["uses"], 2)
+        self.assertEqual(loaded.instances["n1"]["location"], listening)
+        self.assertEqual(loaded.instances["n1"]["effects"], ["ready"])
+        self.assertEqual(loaded.instances["c1"]["owner"], "ivo")
+        self.assertEqual(loaded.instances["c1"]["uses"], 0)
+        self.assertEqual(loaded.instances["c1"]["location"], hall)
+        self.assertEqual(loaded.instances["c1"]["effects"], [])
+        self.assertEqual(loaded.places["listening"], "Listening Room")
+        self.assertEqual(world.instances["n1"]["location"]["place"], "listening")
+
+    def test_leaving_play_releases_both_slots_and_returns_the_marker(self):
+        world = World()
+        world.add_definition(make_definition("notebook", "card", label="Notebook"))
+        world.add_definition(make_definition("seal", "marker", label="Seal"))
+        world.add_instance(make_instance("n1", "notebook", owner="mara"))
+        world.add_instance(make_instance("seal-1", "seal", owner="table"))
+        world.add_zone(make_zone("play", owner="table", kinds=["card", "marker"], capacity=4))
+        world.add_zone(make_zone("supply", owner="table", kinds=["marker"], capacity=2))
+        world.place("n1", "play")
+        world.place("seal-1", "play")
+        world.relate("n1", "hand", "occupies")
+        world.relate("n1", "off", "occupies")
+        world.relate("n1", "seal-1", "attached", policy="return", to="supply")
+        world.leave_play("n1")
+        self.assertIsNone(world.instances["n1"]["zone"])
+        self.assertEqual(world.zones["play"]["members"], [])
+        self.assertEqual(world.zones["supply"]["members"], ["seal-1"])
+        self.assertEqual([row["role"] for row in world.relations], [])
+
+    def test_a_marker_without_a_policy_leaves_the_card_in_play(self):
+        world = World()
+        world.add_definition(make_definition("notebook", "card", label="Notebook"))
+        world.add_definition(make_definition("seal", "marker", label="Seal"))
+        world.add_instance(make_instance("n1", "notebook", owner="mara"))
+        world.add_instance(make_instance("seal-1", "seal", owner="table"))
+        world.add_zone(make_zone("play", owner="table", kinds=["card", "marker"]))
+        world.place("n1", "play")
+        world.relate("n1", "hand", "occupies")
+        world.relate("n1", "seal-1", "attached")
+        with self.assertRaises(ProcedureError) as refused:
+            world.leave_play("n1")
+        self.assertEqual(str(refused.exception), "MARKER_POLICY")
+        self.assertEqual(world.instances["n1"]["zone"], "play")
+        self.assertEqual(world.zones["play"]["members"], ["n1"])
+        self.assertEqual(len(world.relations), 2)
+
+    def test_a_new_controller_keeps_the_inventory(self):
+        world = World()
+        world.add_definition(make_definition("archivist", "character", label="Archivist"))
+        world.add_definition(make_definition("notebook", "card", label="Notebook"))
+        world.add_instance(make_instance("mara", "archivist", owner="mara", controller="mara"))
+        world.add_instance(make_instance("n1", "notebook", owner="mara"))
+        world.add_zone(make_zone("hand-a", owner="mara", kinds=["card"]))
+        world.place("n1", "hand-a")
+        world.set_controller("mara", "ivo")
+        self.assertEqual(world.instances["mara"]["controller"], "ivo")
+        self.assertEqual(world.instances["mara"]["owner"], "mara")
+        self.assertEqual(world.inventory("mara"), ["mara", "n1"])
+        self.assertEqual(world.instances["n1"]["zone"], "hand-a")
+        bound = seat_bindings(
+            actor="mara", source="n1", owner="mara", controller="ivo", target="noise", seat="mara",
+        )
+        self.assertEqual(bound["owner"], "mara")
+        self.assertEqual(bound["controller"], "ivo")
+        self.assertEqual(bound["seat"], "mara")
+        self.assertEqual(bound["actor"], "mara")
+
+    def test_delete_lists_the_links_and_a_pinned_definition_keeps_its_fields(self):
+        world = World()
+        world.add_definition(make_definition("notebook", "card", label="Notebook", fields={"face": "paper"}))
+        world.add_definition(make_definition("journal", "card", label="Journal"))
+        world.add_instance(make_instance("n1", "notebook", owner="mara"))
+        self.assertEqual(world.incoming("notebook"), ["n1"])
+        with self.assertRaises(ProcedureError) as blocked:
+            world.author_delete("notebook")
+        self.assertEqual(str(blocked.exception), "UNRESOLVED_REFERENCE")
+        self.assertIn("notebook", world.definitions)
+        self.assertEqual(world.instances["n1"]["definition"], "notebook")
+        world.author_delete("notebook", replacement="journal")
+        self.assertEqual(world.instances["n1"]["definition"], "journal")
+        self.assertNotIn("notebook", world.definitions)
+        world.pin_definition("journal")
+        world.rename("journal", "The Journal")
+        self.assertEqual(world.definitions["journal"]["label"], "The Journal")
+        self.assertEqual(world.definitions["journal"]["id"], "journal")
+        with self.assertRaises(ProcedureError) as pinned:
+            world.write_fields("journal", {"face": "vellum"})
+        self.assertEqual(str(pinned.exception), "PINNED_DEFINITION")
+        self.assertEqual(world.definitions["journal"]["fields"], {})
+        world.add_definition(make_definition("chart", "card", label="Chart"))
+        world.add_instance(make_instance("c1", "chart", owner="ivo"))
+        world.retire_definition("chart")
+        self.assertEqual(world.instances["c1"]["definition"], "chart")
+        with self.assertRaises(ProcedureError):
+            world.publish_check()
 
 
 class TestEveryOperation(unittest.TestCase):
