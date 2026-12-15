@@ -87,6 +87,7 @@ _FIELDS = {
     "duration": ("duration", "choice"),
     "remove": ("boolean", "switch"),
     "options": ("list", "list"),
+    "external": ("map", "list"),
     "participant": ("entity", "reference"),
     "prompt": ("text", "text"),
     "kind": ("enum", "choice"),

@@ -65,7 +65,7 @@ _STEP_KEYS = {
     "set": _STEP_COMMON | {"name", "value", "type"},
     "adjust": _STEP_COMMON | {"resource", "track", "amount", "set", "target"},
     "condition": _STEP_COMMON | {"id", "target", "duration", "remove"},
-    "choice": _STEP_COMMON | {"options", "type", "participant", "prompt"},
+    "choice": _STEP_COMMON | {"options", "type", "participant", "prompt", "external"},
     "wait": _STEP_COMMON | {"kind", "procedure", "optional", "prompt"},
     "call": _STEP_COMMON | {"procedure", "inputs", "max_depth"},
     "repeat": _STEP_COMMON | {"max", "steps", "stop_when", "over"},
@@ -136,6 +136,38 @@ def _diag(path: str, message: str) -> dict:
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+_EXTERNAL_KEYS = {"domain", "allowed", "audience", "timeout", "continuation"}
+
+
+def _declared_domain(domain) -> bool:
+    """A named set of answers. A single hidden difficulty is not a domain."""
+    if domain == "integer":
+        return True
+    if not isinstance(domain, dict) or domain.get("type") != "integer":
+        return False
+    for key in domain:
+        if key not in ("type", "min", "max"):
+            return False
+    if "min" in domain and not _is_int(domain["min"]):
+        return False
+    if "max" in domain and not _is_int(domain["max"]):
+        return False
+    return True
+
+
+def _answer_space(step: dict) -> bool:
+    """Allowed results, or a declared domain the answer must fall in."""
+    if isinstance(step.get("options"), list) and step["options"]:
+        return True
+    external = step.get("external")
+    if not isinstance(external, dict):
+        return False
+    allowed = external.get("allowed")
+    if isinstance(allowed, list) and allowed:
+        return True
+    return _declared_domain(external.get("domain"))
 
 
 def _id(value: Any, path: str, diags: list) -> str:
@@ -438,7 +470,23 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 env[str(step["as"])] = "number"
                 assigned.add(str(step["as"]))
         elif op == "choice":
-            if not isinstance(step.get("options"), list) or not step["options"]:
+            external = step.get("external")
+            if external is not None:
+                if not isinstance(external, dict):
+                    diags.append(_diag(at + ".external", "an external decision is typed"))
+                else:
+                    _unknown(external, at + ".external", _EXTERNAL_KEYS, diags)
+                    if "domain" in external and not _declared_domain(external.get("domain")):
+                        diags.append(_diag(
+                            at + ".external.domain",
+                            "a domain is a declared set of answers",
+                        ))
+                    if not _answer_space(step):
+                        diags.append(_diag(
+                            at + ".external",
+                            "an external decision names allowed results or a declared domain",
+                        ))
+            elif not isinstance(step.get("options"), list) or not step["options"]:
                 diags.append(_diag(at + ".options", "a choice needs options"))
             kind = step.get("type") or "boolean"
             if kind not in TYPES:
@@ -1732,15 +1780,16 @@ class Runner:
             if self.queue:
                 state["value"] = self.queue.pop(0)
             else:
-                kind = "waiting_participant" if step.get("participant") else "waiting_choice"
-                self.pause = {
-                    "kind": kind, "options": step.get("options") or [],
-                    "prompt": step.get("prompt") or "", "procedure": frame["id"],
-                    "participant": step.get("participant"), "key": key,
-                }
-                frame["waiting_key"] = key
+                self._pause_choice(frame, step, key)
                 return "wait"
-        value = _choice_value(step, state["value"])
+        if step.get("external"):
+            value = _external_value(step, state["value"])
+            if value is None:
+                state.pop("value", None)
+                self._pause_choice(frame, step, key)
+                return "wait"
+        else:
+            value = _choice_value(step, state["value"])
         if step.get("as"):
             self._bind(
                 frame, step["as"], value, step.get("type") or "boolean",
@@ -1750,6 +1799,19 @@ class Runner:
                 frame["locals_meta"][step["as"]]["owner"] = step["participant"]
         state["phase"] = "done"
         return "next"
+
+    def _pause_choice(self, frame, step, key) -> None:
+        kind = "waiting_participant" if step.get("participant") else "waiting_choice"
+        pause = {
+            "kind": kind, "options": step.get("options") or [],
+            "prompt": step.get("prompt") or "", "procedure": frame["id"],
+            "participant": step.get("participant"), "key": key,
+        }
+        if isinstance(step.get("external"), dict):
+            pause["external"] = copy.deepcopy(step["external"])
+            pause["type"] = step.get("type")
+        self.pause = pause
+        frame["waiting_key"] = key
 
     def _op_wait(self, frame, step) -> str:
         key = self._key(frame)
@@ -2422,6 +2484,52 @@ def _choice_value(step, raw):
         if option == raw:
             return raw
     return raw
+
+
+def _external_value(step, raw):
+    """The typed answer, or None when it is outside the declared domain.
+
+    A missing or untyped answer stays unanswered. It is not read as zero.
+    """
+    if isinstance(raw, dict):
+        if "value" in raw:
+            raw = raw["value"]
+        elif "option" in raw:
+            raw = raw["option"]
+        else:
+            raw = raw.get("reaction")
+    spec = step.get("external") if isinstance(step.get("external"), dict) else {}
+    allowed = spec.get("allowed")
+    if isinstance(allowed, list) and allowed:
+        matched = _match_allowed(allowed, raw)
+        if matched is None:
+            return None
+        raw = matched
+    domain = spec.get("domain")
+    kind = step.get("type") or "number"
+    if kind == "number" or domain == "integer" or (
+        isinstance(domain, dict) and domain.get("type") == "integer"
+    ):
+        if not _is_int(raw):
+            return None
+        if isinstance(domain, dict):
+            if "min" in domain and raw < int(domain["min"]):
+                return None
+            if "max" in domain and raw > int(domain["max"]):
+                return None
+        return int(raw)
+    if kind == "boolean":
+        return raw if isinstance(raw, bool) else None
+    return raw
+
+
+def _match_allowed(allowed, raw):
+    for item in allowed:
+        if isinstance(item, dict) and item.get("id") == raw:
+            return item.get("value", raw)
+        if item == raw:
+            return raw
+    return None
 
 
 def _reaction_name(raw):
