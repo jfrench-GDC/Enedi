@@ -458,6 +458,64 @@ def _refuse_foreign_catalogue(plan: dict) -> None:
             raise ProcedureError("PLAN_UNAVAILABLE")
 
 
+PRESENTATION = ("name", "art", "credit", "says", "layout", "rail", "wait")
+
+
+def compile_profile(profile: dict) -> dict:
+    """One plan from the saved ruleset. Prose, art, and layout are not inputs."""
+    if not isinstance(profile, dict):
+        return {"ok": False, "diagnostics": [_diag("profile", "a ruleset is a saved profile", "INVALID")], "sources": {}}
+    body = profile.get("procedures") if isinstance(profile.get("procedures"), dict) else {"version": 1, "procedures": []}
+    document = copy.deepcopy(body)
+    resources = [row for row in document.get("resources") or [] if isinstance(row, dict)]
+    have = {row.get("id") for row in resources}
+    sources: dict[str, str] = {}
+
+    def add(resource_id: str, initial, source: str) -> None:
+        if not resource_id:
+            return
+        try:
+            amount = int(initial)
+        except (TypeError, ValueError):
+            amount = 0
+        sources[resource_id] = source
+        for row in resources:
+            if row.get("id") == resource_id:
+                row["initial"] = amount
+                return
+        resources.append({
+            "id": resource_id, "label": resource_id, "min": 0, "max": max(99, amount),
+            "initial": amount, "owner": "personal",
+        })
+        have.add(resource_id)
+
+    for character in profile.get("characters") or []:
+        if not isinstance(character, dict):
+            continue
+        who = str(character.get("id") or "character")
+        if isinstance(character.get("traits"), list):
+            add(who, len(character["traits"]), f"characters.{who}.traits")
+        for field in character.get("fields") or []:
+            if not isinstance(field, dict) or field.get("type") != "number":
+                continue
+            field_id = str(field.get("id") or "")
+            add(field_id, field.get("default") or 0, f"characters.{who}.fields.{field_id}")
+    kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else {}
+    for item_id, item in (kit.get("items") or {}).items():
+        if isinstance(item, dict) and "light" in item:
+            item_key = str(item.get("id") or item_id)
+            add(item_key, item.get("light") or 0, f"kit.items.{item_key}.light")
+    world = profile.get("world") if isinstance(profile.get("world"), dict) else {}
+    for climate_id, row in (world.get("climates") or {}).items():
+        if isinstance(row, dict) and "severity" in row:
+            add(str(climate_id), row.get("severity") or 0, f"world.climates.{climate_id}.severity")
+    if resources:
+        document["resources"] = resources
+    compiled = compile_document(document)
+    compiled["sources"] = sources
+    return compiled
+
+
 def compile_document(document: dict) -> dict:
     """A plan, or every diagnostic. An invalid document does not publish."""
     if not isinstance(document, dict):

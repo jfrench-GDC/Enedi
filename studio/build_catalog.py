@@ -14,6 +14,7 @@ from dmcore.systems import (
     profile_for, profile_revision as revision, rules_catalog, save_profile,
 )
 from dmcore.systems import _normalize_credit
+from dmcore.contract import PRESENTATION
 from dmcore.world import empty_world, normalize_world
 
 
@@ -246,6 +247,7 @@ def project(profile: dict, says: dict) -> dict:
         "forked_from": str(profile.get("forked_from") or ""),
         "characters": [row for row in profile.get("characters") or [] if isinstance(row, dict)],
         "character_library": character_library(profile),
+        "presentation": list(PRESENTATION),
     }
 
 

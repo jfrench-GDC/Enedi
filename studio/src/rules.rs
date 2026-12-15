@@ -806,11 +806,11 @@ fn settings_tab_rail(k: &Kit, current: &str) -> El {
 
 fn settings_tab_help(tab: &str) -> &'static str {
     match tab {
-        "Cover" => "Name, credits and cover art",
-        "Tabs" => "The player's tab rail",
+        "Cover" => "Presentation only. Name, credits and cover art do not change the plan.",
+        "Tabs" => "Presentation only. The player's tab rail does not change the plan.",
         "Dice" => "Die faces, colours and engravings",
         "Mechanics" => "Hands, reactions, sanity and conditions",
-        "Waiting" => "Lines shown while the table waits",
+        "Waiting" => "Presentation only. Lines shown while the table waits do not change the plan.",
         "Characters" => "Premade characters",
         _ => "",
     }
