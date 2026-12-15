@@ -46,3 +46,12 @@ Also left untracked: `engine/data/platform-feed.json`, `engine/data/platform-ima
 | studio/test_build_catalog.py | 25 |
 
 The 15 December note of one skipped speech-grounding test did not appear in this run.
+
+## T0.2
+
+Local `main` fast-forwarded from `488d400` to `8312fe7`. `origin/main` was not pushed. This branch already has `engine/` and no `prototype/` imports. The only remaining "prototype" hit is prose in `docs/decision-log.md`.
+
+Reopened on this base, with the catalog Dicebound overlay moved aside:
+
+- Authored book `ash-ledger`: family `blank`, runtime `procedures`, book present, same revision on the second read (`d4f88c51f27c5354c16d7c14cccbaddde1765895b328aeb842430027c0f9bef3`).
+- Generated book `dicebound`: family `dicebound`, runtime `builtin`, engine true, book present. The second read is still `Dicebound` / `builtin`.
