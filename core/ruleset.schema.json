@@ -171,6 +171,32 @@
       ],
       "type": "object"
     },
+    "ChoiceOption": {
+      "additionalProperties": false,
+      "properties": {
+        "effects": {
+          "items": {
+            "$ref": "#/$defs/Effect"
+          },
+          "type": "array",
+          "x-enedi-role": "executable"
+        },
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "label": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "effects"
+      ],
+      "type": "object"
+    },
     "Climate": {
       "additionalProperties": false,
       "properties": {
@@ -897,6 +923,38 @@
     },
     "Step": {
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "choice",
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/ChoiceOption"
+              },
+              "type": "array",
+              "x-enedi-role": "executable"
+            },
+            "prompt": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "seat": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "op",
+            "seat",
+            "prompt",
+            "options"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {

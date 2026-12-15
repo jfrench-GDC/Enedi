@@ -161,9 +161,15 @@ pub enum Effect {
     Call { procedure: String },
     Apply { condition: String },
 }
+record!(ChoiceOption { id:String, label:String, effects:Vec<Effect> });
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
+    Choice {
+        seat: String,
+        prompt: String,
+        options: Vec<ChoiceOption>,
+    },
     Check {
         die: String,
         against: Amount,

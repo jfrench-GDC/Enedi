@@ -28,7 +28,10 @@ fn keeps_the_entire_definition_tree_with_qualified_ids() {
     ] {
         assert!(compiled.index.contains_key(id));
     }
-    assert_eq!(compiled.actions["ada.seat.player"], ["ada.action.board"]);
+    assert_eq!(
+        compiled.actions["ada.seat.player"],
+        ["ada.action.board", "ada.action.signal"]
+    );
     assert!(compiled.readers["port.value.price"].contains("lamp.template.brass.ability.ignite"));
 }
 #[test]

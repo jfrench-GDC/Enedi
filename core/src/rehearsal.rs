@@ -3,6 +3,7 @@
 use crate::{compile, model::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
@@ -19,6 +20,15 @@ pub struct Case {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     EndTurn,
+    Answer {
+        seat: String,
+        ticket: usize,
+        option: String,
+    },
+    Cancel {
+        seat: String,
+        ticket: usize,
+    },
     Play {
         seat: String,
         action: String,
@@ -34,7 +44,31 @@ struct State {
     conditions: BTreeMap<String, u32>,
     seed: u64,
 }
+#[derive(Serialize)]
+enum Task<'a> {
+    Step(&'a str, usize, u32),
+    Effect(&'a Effect, u32),
+}
+struct Wait<'a> {
+    ticket: usize,
+    seat: &'a str,
+    prompt: &'a str,
+    options: &'a [ChoiceOption],
+    depth: u32,
+}
+impl Wait<'_> {
+    fn view(&self) -> Value {
+        let choices: Vec<_> = self
+            .options
+            .iter()
+            .map(|o| json!({"id":o.id,"label":o.label}))
+            .collect();
+        json!({"seat":self.seat,"ticket":self.ticket,"prompt":self.prompt,"options":choices})
+    }
+}
 struct Trial<'a> {
+    stack: Vec<Task<'a>>,
+    waiting: Option<Wait<'a>>,
     r: &'a Rules,
     state: State,
     modifiers: Vec<&'a Modifier>,
@@ -56,6 +90,25 @@ macro_rules! find {
 }
 
 impl<'a> Trial<'a> {
+    // A matching public prompt alone does not establish that replay restored
+    // the same tentative rolls, ordered effects and parent return points.
+    // This fingerprint belongs to local author saves only.
+    fn checkpoint(&self) -> Result<String> {
+        let bytes = serde_json::to_vec(&(
+            &self.state,
+            &self.stack,
+            &self.positions,
+            &self.events,
+            &self.outputs,
+            &self.captures,
+            self.budget,
+            &self.actor,
+            &self.modifiers,
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+
     fn count(&mut self) -> Result<()> {
         self.budget = self
             .budget
@@ -129,18 +182,19 @@ impl<'a> Trial<'a> {
         }
         Ok(())
     }
-    fn effects(&mut self, es: &[Effect], depth: u32) -> Result<()> {
-        for e in es {
-            self.count()?;
-            match e {
-                Effect::Adjust { account, delta } => self.adjust(account, self.amount(delta)?)?,
-                Effect::Apply { condition } => {
-                    let turns = find!(self.r.conditions, "condition", condition).turns;
-                    self.state.conditions.insert(condition.clone(), turns);
-                    self.events.push(json!({"applied":condition,"turns":turns}));
-                }
-                Effect::Call { procedure } => self.procedure(procedure, depth + 1)?,
+    fn effects(&mut self, es: &'a [Effect], depth: u32) {
+        self.stack
+            .extend(es.iter().rev().map(|e| Task::Effect(e, depth)));
+    }
+    fn effect(&mut self, e: &'a Effect, depth: u32) -> Result<()> {
+        match e {
+            Effect::Adjust { account, delta } => self.adjust(account, self.amount(delta)?)?,
+            Effect::Apply { condition } => {
+                let turns = find!(self.r.conditions, "condition", condition).turns;
+                self.state.conditions.insert(condition.clone(), turns);
+                self.events.push(json!({"applied":condition,"turns":turns}));
             }
+            Effect::Call { procedure } => self.procedure(procedure, depth + 1)?,
         }
         Ok(())
     }
@@ -181,7 +235,7 @@ impl<'a> Trial<'a> {
             .push(json!({"die":key,"position":index+1,"face":v,"forced":forced.is_some()}));
         Ok(v)
     }
-    fn procedure(&mut self, id: &str, depth: u32) -> Result<()> {
+    fn procedure(&mut self, id: &'a str, depth: u32) -> Result<()> {
         if depth > 32 {
             return Err("Call depth exceeded".into());
         }
@@ -193,11 +247,40 @@ impl<'a> Trial<'a> {
         if p.automation_level != Automation::Automated {
             return Err("External decision required".into());
         }
-        for (i, step) in p.steps.iter().enumerate() {
+        let step_count = p.steps.len();
+        self.stack
+            .extend((0..step_count).rev().map(|i| Task::Step(id, i, depth)));
+        Ok(())
+    }
+    fn advance(&mut self, ticket: usize) -> Result<()> {
+        let r = self.r;
+        while let Some(task) = self.stack.pop() {
             self.count()?;
+            let (id, i, depth) = match task {
+                Task::Effect(e, d) => {
+                    self.effect(e, d)?;
+                    continue;
+                }
+                Task::Step(id, i, d) => (id, i, d),
+            };
+            let step = &find!(r.procedures, "procedure", id).steps[i];
             self.events
                 .push(json!({"procedure":id,"step":i,"depth":depth}));
             match step {
+                Step::Choice {
+                    seat,
+                    prompt,
+                    options,
+                } => {
+                    self.waiting = Some(Wait {
+                        ticket,
+                        seat,
+                        prompt,
+                        options,
+                        depth,
+                    });
+                    return Ok(());
+                }
                 Step::Roll { die } => {
                     self.roll(die)?;
                 }
@@ -222,7 +305,7 @@ impl<'a> Trial<'a> {
                     self.events.push(json!({"capture":capture,"value":n,"threshold":dc,"margin":margin,"outputs":{(output):margin>=0}}));
                 }
                 Step::Pay { cost } => self.pay(std::slice::from_ref(cost))?,
-                Step::Effect { effect } => self.effects(std::slice::from_ref(effect), depth)?,
+                Step::Effect { effect } => self.effects(std::slice::from_ref(effect), depth),
                 Step::Compare {
                     left,
                     right,
@@ -231,7 +314,7 @@ impl<'a> Trial<'a> {
                 } => {
                     let (a, b) = (self.amount(left)?, self.amount(right)?);
                     self.events.push(json!({"left":a,"right":b,"pass":a>=b}));
-                    self.effects(if a >= b { pass } else { fail }, depth)?;
+                    self.effects(if a >= b { pass } else { fail }, depth);
                 }
                 Step::Invoke { ability, window } => {
                     if *window != Window::Action {
@@ -245,7 +328,7 @@ impl<'a> Trial<'a> {
                         .ok_or("Missing ability")?;
                     self.events.push(json!({"ability":ability}));
                     self.pay(&a.costs)?;
-                    self.effects(&a.effects, depth)?;
+                    self.effects(&a.effects, depth);
                 }
                 Step::Travel { connection } => {
                     let c = find!(r.connections, "connection", connection);
@@ -257,7 +340,7 @@ impl<'a> Trial<'a> {
                         .locations
                         .insert(self.actor.clone(), c.to.clone());
                     self.events.push(json!({"from":c.from,"to":c.to}));
-                    self.effects(&find!(r.places, "place", &c.to).on_enter, depth)?;
+                    self.effects(&find!(r.places, "place", &c.to).on_enter, depth);
                 }
                 Step::Tick { clock, amount } => {
                     let c = find!(r.clocks, "clock", clock);
@@ -268,7 +351,7 @@ impl<'a> Trial<'a> {
                     self.events
                         .push(json!({"clock":clock,"before":before,"after":after}));
                     if before < c.segments && after == c.segments {
-                        self.effects(&c.complete, depth)?
+                        self.effects(&c.complete, depth)
                     }
                 }
                 Step::Lookup { table, input } => {
@@ -285,8 +368,11 @@ impl<'a> Trial<'a> {
         }
         Ok(())
     }
-    fn execute(&mut self, cmd: Command) -> Result<()> {
+    fn execute(&mut self, cmd: Command, ticket: usize) -> Result<()> {
         match cmd {
+            Command::Answer { .. } | Command::Cancel { .. } => {
+                return Err("No pending choice".into())
+            }
             Command::EndTurn => {
                 self.state.conditions.retain(|k, v| {
                     *v -= 1;
@@ -308,11 +394,35 @@ impl<'a> Trial<'a> {
                 self.actor = find!(self.r.seats, "seat", &seat).owner.clone();
                 self.positions = positions.into();
                 self.procedure(&a.procedure, 0)?;
-                if !self.positions.is_empty() {
-                    return Err("Unused forced position".into());
-                }
             }
         }
+        self.advance(ticket)
+    }
+    fn answer(&mut self, cmd: &Command) -> Result<()> {
+        let w = self.waiting.as_ref().ok_or("No pending choice")?;
+        let (seat, ticket) = match cmd {
+            Command::Answer { seat, ticket, .. } | Command::Cancel { seat, ticket } => {
+                (seat, ticket)
+            }
+            _ => return Err("Choice pending".into()),
+        };
+        if *ticket != w.ticket {
+            return Err("Stale choice".into());
+        }
+        if seat != w.seat {
+            return Err("Wrong seat".into());
+        }
+        if let Command::Answer { option, .. } = cmd {
+            let picked = w
+                .options
+                .iter()
+                .find(|o| o.id == *option)
+                .ok_or("Unknown option")?;
+            self.events
+                .push(json!({"seat":seat,"option":option,"ticket":ticket}));
+            self.effects(&picked.effects, w.depth);
+        }
+        self.waiting = None;
         Ok(())
     }
 }
@@ -357,19 +467,50 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
         modifiers.extend(&find!(r.climates, "climate", id).modifiers)
     }
     let mut receipts = vec![];
-    for command in case.commands {
-        let mut run = Trial {
-            r: &r,
-            state: state.clone(),
-            modifiers: modifiers.clone(),
-            positions: Default::default(),
-            events: vec![],
-            outputs: Default::default(),
-            captures: Default::default(),
-            budget: 4096,
-            actor: String::new(),
+    let mut pending: Option<Trial> = None;
+    for (index, command) in case.commands.into_iter().enumerate() {
+        let ticket = index + 1;
+        let (run, result) = if let Some(mut trial) = pending.take() {
+            if let Err(reason) = trial.answer(&command) {
+                receipts.push(json!({"accepted":false,"reason":reason,"state":state,"pending":trial.waiting.as_ref().map(Wait::view),"outputs":{},"captures":{},"trace":[]}));
+                pending = Some(trial);
+                continue;
+            }
+            let result = if matches!(command, Command::Cancel { .. }) {
+                Err("Cancelled".into())
+            } else {
+                trial.advance(ticket)
+            };
+            (trial, result)
+        } else {
+            let mut trial = Trial {
+                stack: vec![],
+                waiting: None,
+                r: &r,
+                state: state.clone(),
+                modifiers: modifiers.clone(),
+                positions: Default::default(),
+                events: vec![],
+                outputs: Default::default(),
+                captures: Default::default(),
+                budget: 4096,
+                actor: String::new(),
+            };
+            let result = trial.execute(command, ticket);
+            (trial, result)
         };
-        let receipt = match run.execute(command) {
+        let result = result.and_then(|_| {
+            if run.waiting.is_none() && !run.positions.is_empty() {
+                return Err("Unused forced position".into());
+            }
+            Ok(())
+        });
+        if let Some(wait) = run.waiting.as_ref() {
+            receipts.push(json!({"accepted":true,"pending":wait.view(),"checkpoint":run.checkpoint()?,"state":state,"outputs":{},"captures":{},"trace":[],"reason":null}));
+            pending = Some(run);
+            continue;
+        }
+        let receipt = match result {
             Ok(()) => {
                 state = run.state;
                 json!({"accepted":true,"reason":null,"trace":run.events,"state":state,

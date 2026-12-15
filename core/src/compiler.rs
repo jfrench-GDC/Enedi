@@ -298,6 +298,30 @@ pub fn compile(doc: &Ruleset) -> Report {
         for (j, s) in x.steps.iter().enumerate() {
             let p = format!("{path}/steps/{j}");
             match s {
+                Step::Choice {
+                    seat,
+                    prompt,
+                    options,
+                } => {
+                    c.link(key, &format!("{p}/seat"), seat, &["seat"]);
+                    if prompt.trim().is_empty() {
+                        c.error(&format!("{p}/prompt"), "EMPTY_PROMPT", key);
+                    }
+                    if options.len() < 2 {
+                        c.error(&format!("{p}/options"), "MISSING_ALTERNATIVE", key);
+                    }
+                    let mut ids = BTreeSet::new();
+                    for (i, option) in options.iter().enumerate() {
+                        let path = format!("{p}/options/{i}");
+                        if !atom(&option.id) || !ids.insert(&option.id) {
+                            c.error(&format!("{path}/id"), "INVALID_OPTION", &option.id);
+                        }
+                        if option.label.trim().is_empty() {
+                            c.error(&format!("{path}/label"), "EMPTY_LABEL", key);
+                        }
+                        c.effects(key, &format!("{path}/effects"), &option.effects);
+                    }
+                }
                 Step::Check {
                     die,
                     against,

@@ -41,10 +41,22 @@
         {"op":"check","die":"ada.die.toss","against":{"literal":2},"capture":"coin","output":"lit"},
         {"op":"tick","clock":"port.clock.tide","amount":{"literal":1}}
       ]},
-      {"owner":"port","id":"warn","access":"helper","automation_level":"automated","steps":[{"op":"effect","effect":{"op":"adjust","account":"ada.track.light","delta":{"literal":1}}}]}
+      {"owner":"port","id":"warn","access":"helper","automation_level":"automated","steps":[{"op":"effect","effect":{"op":"adjust","account":"ada.track.light","delta":{"literal":1}}}]},
+      {"owner":"ada","id":"signal","access":"player","automation_level":"automated","steps":[
+        {"op":"pay","cost":{"account":"ada.resource.oil","amount":{"literal":1}}},
+        {"op":"check","die":"ada.die.toss","against":{"literal":2},"capture":"coin","output":"lit"},
+        {"op":"effect","effect":{"op":"call","procedure":"port.procedure.confirm"}},
+        {"op":"tick","clock":"port.clock.tide","amount":{"literal":1}}
+      ]},
+      {"owner":"port","id":"confirm","access":"helper","automation_level":"automated","steps":[
+        {"op":"choice","seat":"bo.seat.player","prompt":"How should we signal?","options":[
+          {"id":"flash","label":"Flash the lantern","effects":[{"op":"call","procedure":"port.procedure.warn"}]},
+          {"id":"cover","label":"Cover the lantern","effects":[{"op":"adjust","account":"ada.track.light","delta":{"literal":-1}}]}
+        ]}
+      ]}
     ],
-    "actions":[{"owner":"ada","id":"board","procedure":"ada.procedure.board","seat":"ada.seat.player"}],
-    "seats":[{"owner":"ada","id":"player","role":"player"}]
+    "actions":[{"owner":"ada","id":"board","procedure":"ada.procedure.board","seat":"ada.seat.player"},{"owner":"ada","id":"signal","procedure":"ada.procedure.signal","seat":"ada.seat.player"}],
+    "seats":[{"owner":"ada","id":"player","role":"player"},{"owner":"bo","id":"player","role":"player"}]
   },
   "presentation":{"title":"Harbour","labels":{"ada.track.light":"Lumière"},"advice":["Watch the tide."],"panels":[{"seat":"ada.seat.player","bindings":["ada.action.board","ada.track.light"]}]}
 }

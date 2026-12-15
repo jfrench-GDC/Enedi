@@ -1,0 +1,7 @@
+{
+  "seed": 37,
+  "commands": [
+    {"kind":"play","seat":"ada.seat.player","action":"ada.action.signal","positions":[2]},
+    {"kind":"answer","seat":"bo.seat.player","ticket":1,"option":"flash"}
+  ]
+}

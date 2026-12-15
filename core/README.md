@@ -46,6 +46,24 @@ The runner recompiles each draft and executes its typed plan. Each case starts f
 
 A receipt records the state after each command. A missed check is accepted with a false output. Only successful commands publish root check captures and outputs. A refusal discards tentative writes and random draws. Its attempted_trace is private debugging data. Never expose the case API or its trace as a campaign endpoint. Non-automated procedures require an external decision and are refused in this version.
 
+## Pause a helper and resume it in another process
+
+With the extension installed, run these commands from the repository root. Replace ID with the id printed by start. The local database holds private test data.
+
+```sh
+export PYTHONPATH=engine
+python -m dmcore.authoring_rehearsal cases.sqlite start core/tests/harbour.json core/tests/signal-case.json
+python -m dmcore.authoring_rehearsal cases.sqlite show ID
+python -m dmcore.authoring_rehearsal cases.sqlite answer ID bo.seat.player 1 flash
+python -m dmcore.authoring_rehearsal cases.sqlite show ID
+```
+
+Start reads only the first command. Ada pays one oil and rolls a coin provisionally. A helper asks Bo how to signal. At the prompt the committed balances remain two oil and one light. Flash calls another helper and ends with one oil, two light and one tide segment. Answering with `cover` instead leaves zero light. To abandon a pending attempt use `cancel ID bo.seat.player 1`. Cancellation and failed branches restore the original state, including the random stream. To run the entire recorded case without SQLite use the Rust CLI with `run core/tests/harbour.json core/tests/signal-case.json`.
+
+Automated procedures can ask explicit player questions. This does not give the runner authority to make a GM ruling. Each choice names one seat, a prompt and distinct option IDs with ordered effects. Within a case, an open choice blocks other actions and end-turn. Its ticket is the one-based command number that opened it. Invalid answers preserve the offer. Valid answers consume it, even if resolving the branch fails. A pending receipt accepts the command but publishes no tentative captures, effects or outputs.
+
+The Rust stack holds the remaining steps and effects within a run. Across processes SQLite stores the pinned draft, case and receipts. Replaying the input history rebuilds the stack and checks the plan digest and prior receipts including a private fingerprint of tentative state, remaining work and draws. Saving an answer compares the stored revision so competing replies cannot both commit. This design replays the full case and assumes trusted local storage. It handles short author tests with one active action. It provides no network authentication, parallel root actions or live campaign recovery.
+
 ## Next acceptance work
 
 1. Extend import coverage against saved Studio documents. Preserve owner identities and separate guidance from mechanical obligations. Keep native profiles on their existing path.
