@@ -2795,6 +2795,16 @@ def dispatch(payload: dict) -> dict:
         return vocabulary()
     if command == "template":
         return configure(payload.get("template") or "fear")
+    if command == "source":
+        from .sources import resolve_source
+        mechanics = payload.get("mechanics") if isinstance(payload.get("mechanics"), dict) else {}
+        return resolve_source(
+            payload.get("document") or {},
+            str(payload.get("procedure") or ""),
+            mechanics=mechanics,
+            step=payload.get("step") if isinstance(payload.get("step"), str) else None,
+            recorded_file=payload.get("recorded_file") if isinstance(payload.get("recorded_file"), str) else None,
+        )
     if command in ("sample", "try"):
         if isinstance(payload.get("document"), dict) and payload["document"].get("procedures"):
             return _try_authored(payload)

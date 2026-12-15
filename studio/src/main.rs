@@ -1773,6 +1773,62 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_reordered_rule_keeps_its_source_and_a_new_setting_is_stale() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-group-0");
+        settle(&mut rt);
+        click(&mut rt, "procedure-open_pool");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-sources");
+        settle(&mut rt);
+        click(&mut rt, "engine-source-read");
+        settle(&mut rt);
+        assert!(rt.find("engine-source-id-open_pool").is_some());
+        assert!(rt.find("engine-source-fresh").is_some());
+        assert!(rt.find("engine-source-line").is_none());
+        let hit = rt.state.source_hit.clone().expect("a source");
+        assert_eq!(hit.path, "dmcore/procedure_sets.py");
+        assert!(!hit.path.starts_with('/'));
+        assert!(!hit.path.contains("Users"));
+        let index = hit.index;
+        rt.state.drafts.insert("@engine.label".into(), rune::TextEdit::new("The pool"));
+        click(&mut rt, "procedure-rename");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-steps");
+        settle(&mut rt);
+        click(&mut rt, &format!("engine-step-{index}"));
+        settle(&mut rt);
+        click(&mut rt, "procedure-move-up");
+        settle(&mut rt);
+        rt.state.set_mechanic("reactions_per_round", serde_json::json!(2));
+        rt.state.draft_mut("@engine.tab").text = "sources".into();
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("engine-procedure-open_pool").is_some(), "the rule stays open");
+        click(&mut rt, "engine-source-read");
+        settle(&mut rt);
+        let again = rt.state.source_hit.clone().expect("the same source");
+        assert_eq!(again.id, "open_pool");
+        assert_eq!(again.identity, hit.identity);
+        assert_eq!(again.index, index - 1);
+        assert!(again.stale);
+        assert!(rt.find("engine-source-stale").is_some());
+        assert!(rt.find("engine-source-fresh").is_none());
+        assert!(rt.find("engine-source-line").is_none());
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        let label = doc["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "open_pool"))
+            .and_then(|row| row["label"].as_str());
+        assert_eq!(label, Some("The pool"));
+    }
+
+    #[test]
     fn building_a_ruleset_has_an_order_and_says_where_you_are() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");

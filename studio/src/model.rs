@@ -2695,6 +2695,8 @@ pub struct Studio {
     pub check_study: crate::odds::CheckStudy,
     /// The recorded pool fixture, and a later run that does not replace it.
     pub pool_probe: crate::procedure_ui::PoolProbe,
+    /// The last source reading. Identity stays on the procedure id and the step.
+    pub source_hit: Option<crate::procedure_ui::SourceHit>,
     /// A place opened on the board. Empty is the map of every location.
     pub focus: String,
     pub draft_name: TextEdit,
@@ -3035,6 +3037,7 @@ impl Studio {
             dirty: false,
             check_study: crate::odds::CheckStudy::default(),
             pool_probe: crate::procedure_ui::PoolProbe::default(),
+            source_hit: None,
             focus: String::new(),
             draft_name: TextEdit::new(""),
             draft_family: "ember".into(),

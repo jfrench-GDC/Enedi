@@ -438,7 +438,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
     page = match mode {
         "connections" => page.child(connections(k, rows, proc)),
         "runner" => page.child(runner(s, k, proc)),
-        "sources" => page.child(sources(k, proc)),
+        "sources" => page.child(sources(s, k, proc)),
         _ => page.child(steps(s, k, proc)),
     };
     page
@@ -519,7 +519,8 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                     "else": []
                 }));
             }))
-            .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)));
+            .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)))
+            .child(press(k, "Move up", "procedure-move-up", false, |studio| move_selected(studio, -1)));
         page = page.child(actions);
     }
     page
@@ -971,8 +972,19 @@ fn counts_of(pool: &Value) -> Option<PoolCounts> {
     })
 }
 
-fn sources(k: &Kit, proc: &Value) -> El {
-    let page = col()
+#[derive(Clone, Debug)]
+pub struct SourceHit {
+    pub id: String,
+    pub path: String,
+    pub symbol: String,
+    pub identity: String,
+    pub index: i64,
+    pub file: String,
+    pub stale: bool,
+}
+
+fn sources(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let mut page = col()
         .w_full()
         .gap(8.0)
         .key("engine-sources")
@@ -985,8 +997,119 @@ fn sources(k: &Kit, proc: &Value) -> El {
         .child(shell::prose(
             k,
             "A value named here is listed under Values, with this procedure beside it.",
-        ));
+        ))
+        .child(shell::kicker(k, "Source"))
+        .child(press(k, "Read source", "engine-source-read", false, read_source));
+    if let Some(hit) = &s.source_hit {
+        if hit.id == pid(proc) {
+            page = page
+                .child(shell::prose(k, &hit.id).key(format!("engine-source-id-{}", hit.id)))
+                .child(shell::prose(k, &hit.path).key("engine-source-path"))
+                .child(shell::prose(k, &hit.symbol).key(format!("engine-source-symbol-{}", hit.symbol)));
+            if !hit.identity.is_empty() {
+                page = page.child(
+                    shell::prose(k, &format!("Step {}.", hit.index + 1)).key(format!("engine-source-at-{}", hit.index)),
+                );
+            }
+            page = if hit.stale {
+                page.child(shell::prose(k, "Stale. The recorded symbol still names the rule.").key("engine-source-stale"))
+            } else {
+                page.child(shell::prose(k, "The recorded hash matches.").key("engine-source-fresh"))
+            };
+        }
+    }
     page
+}
+
+fn read_source(s: &mut Studio) {
+    let Some(procedure) = current_id(s) else {
+        return;
+    };
+    let held = s.source_hit.clone().filter(|hit| hit.id == procedure);
+    let mut payload = json!({
+        "command": "source",
+        "procedure": procedure,
+        "document": s.mechanic("procedures").unwrap_or(json!({})),
+        "mechanics": {"reactions_per_round": s.mechanic("reactions_per_round").unwrap_or(json!(null))},
+    });
+    if let Some(hit) = &held {
+        if !hit.identity.is_empty() {
+            payload["step"] = json!(hit.identity);
+        }
+        if !hit.file.is_empty() {
+            payload["recorded_file"] = json!(hit.file);
+        }
+    }
+    let body = match ask(&payload) {
+        Ok(body) => body,
+        Err(error) => {
+            note(&error);
+            return;
+        }
+    };
+    if body.get("error").is_some() {
+        note("This procedure has no source.");
+        return;
+    }
+    let path = body.get("path").and_then(Value::as_str).unwrap_or("");
+    if path.starts_with('/') || path.contains("Users") {
+        note("A source path has to stay relative.");
+        return;
+    }
+    let mut identity = held.as_ref().map(|hit| hit.identity.clone()).unwrap_or_default();
+    let mut index = held.as_ref().map(|hit| hit.index).unwrap_or(0);
+    if identity.is_empty() {
+        if let Some(row) = body.get("steps").and_then(Value::as_array).and_then(|rows| {
+            rows.iter().find(|row| row.get("resource").and_then(Value::as_str) == Some("reaction"))
+        }) {
+            identity = row.get("identity").and_then(Value::as_str).unwrap_or("").to_string();
+            index = row.get("index").and_then(Value::as_i64).unwrap_or(0);
+        }
+    } else if let Some(step) = body.get("step").filter(|step| !step.is_null()) {
+        if let Some(kept) = step.get("identity").and_then(Value::as_str) {
+            identity = kept.to_string();
+        }
+        index = step.get("index").and_then(Value::as_i64).unwrap_or(index);
+    }
+    s.source_hit = Some(SourceHit {
+        id: body.get("id").and_then(Value::as_str).unwrap_or(&procedure).to_string(),
+        path: path.to_string(),
+        symbol: body.get("symbol").and_then(Value::as_str).unwrap_or("").to_string(),
+        identity,
+        index,
+        file: body.get("file").and_then(Value::as_str).unwrap_or("").to_string(),
+        stale: body.get("stale").and_then(Value::as_bool).unwrap_or(false),
+    });
+}
+
+fn move_selected(s: &mut Studio, delta: isize) {
+    let Some(open) = current_id(s) else {
+        return;
+    };
+    let Some(at) = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok()) else {
+        return;
+    };
+    let next = at as isize + delta;
+    if next < 0 {
+        return;
+    }
+    let mut doc = document_map(s);
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(open.as_str())) else {
+        return;
+    };
+    let Some(steps) = proc.get_mut("steps").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let next = next as usize;
+    if next >= steps.len() {
+        return;
+    }
+    steps.swap(at, next);
+    save_document(s, doc);
+    remember(s, STEP, &next.to_string());
 }
 
 fn press(
