@@ -437,7 +437,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
     page = page.child(tabs(k, mode));
     page = match mode {
         "connections" => page.child(connections(k, rows, proc)),
-        "runner" => page.child(runner(k, proc)),
+        "runner" => page.child(runner(s, k, proc)),
         "sources" => page.child(sources(k, proc)),
         _ => page.child(steps(s, k, proc)),
     };
@@ -763,7 +763,34 @@ fn rename_open(s: &mut Studio, label: String) {
     save_document(s, doc);
 }
 
-fn runner(k: &Kit, proc: &Value) -> El {
+#[derive(Clone, Debug)]
+pub struct PoolCounts {
+    pub brawn: i64,
+    pub finesse: i64,
+    pub vision: i64,
+    pub insight: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PoolReading {
+    pub inputs: PoolCounts,
+    pub outputs: PoolCounts,
+}
+
+#[derive(Clone, Debug)]
+pub struct PoolProbe {
+    pub face: i64,
+    pub recorded: Option<PoolReading>,
+    pub draft: Option<PoolReading>,
+}
+
+impl Default for PoolProbe {
+    fn default() -> Self {
+        Self { face: 3, recorded: None, draft: None }
+    }
+}
+
+fn runner(s: &Studio, k: &Kit, proc: &Value) -> El {
     let mut used = Vec::new();
     let mut unknown = Vec::new();
     if let Some(list) = proc.get("steps").and_then(Value::as_array) {
@@ -804,12 +831,144 @@ fn runner(k: &Kit, proc: &Value) -> El {
             ),
         ));
     }
+    if pid(proc) == "open_pool" {
+        page = page.child(pool_fixture(s, k));
+    }
     let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
     if !transcript.is_empty() {
         page = page.child(shell::kicker(k, "Last try"));
         page = page.child(shell::prose(k, &transcript));
     }
     page
+}
+
+fn pool_fixture(s: &Studio, k: &Kit) -> El {
+    let mut page = col()
+        .w_full()
+        .gap(8.0)
+        .key("pool-fixture")
+        .child(shell::kicker(k, "Recorded"))
+        .child(press(k, "Open the pool fixture", "pool-fixture-open", false, open_pool_fixture));
+    if let Some(recorded) = &s.pool_probe.recorded {
+        page = page
+            .child(shell::prose(k, "Recorded").key("pool-recorded-label"))
+            .child(count_line(k, "Inputs", "pool-recorded-in", &recorded.inputs))
+            .child(count_line(k, "Outputs", "pool-recorded-out", &recorded.outputs))
+            .child(shell::kicker(k, "Draft"))
+            .child(shell::prose(k, &format!("Brawn faces {}", s.pool_probe.face)).key(format!("pool-face-{}", s.pool_probe.face)))
+            .child(press(k, "Brawn faces 2", "pool-edit-face", false, |studio| {
+                studio.pool_probe.face = 2;
+            }))
+            .child(press(k, "Run this face", "pool-run", true, run_pool_face));
+        if let Some(draft) = &s.pool_probe.draft {
+            page = page
+                .child(shell::prose(k, "Draft").key("pool-draft-label"))
+                .child(count_line(k, "Inputs", "pool-draft-in", &draft.inputs))
+                .child(count_line(k, "Outputs", "pool-draft-out", &draft.outputs));
+        }
+    }
+    page
+}
+
+fn count_line(k: &Kit, label: &str, key: &str, counts: &PoolCounts) -> El {
+    col()
+        .gap(4.0)
+        .child(
+            shell::prose(
+                k,
+                &format!(
+                    "{label}. Brawn {}, Finesse {}, Vision {}, Insight {}.",
+                    counts.brawn, counts.finesse, counts.vision, counts.insight
+                ),
+            )
+            .key(format!("{key}-brawn-{}", counts.brawn)),
+        )
+        .child(shell::prose(k, &format!("Vision {}", counts.vision)).key(format!("{key}-vision-{}", counts.vision)))
+}
+
+fn open_pool_fixture(s: &mut Studio) {
+    let Some(body) = ask_pool(s, None) else {
+        return;
+    };
+    let Some(reading) = reading_of(&body, true, None) else {
+        note("The pool fixture did not resolve.");
+        return;
+    };
+    if s.pool_probe.draft.is_none() {
+        s.pool_probe.face = reading.inputs.brawn;
+    }
+    s.pool_probe.recorded = Some(reading);
+}
+
+fn run_pool_face(s: &mut Studio) {
+    let Some(recorded) = s.pool_probe.recorded.clone() else {
+        return;
+    };
+    let inputs = json!({
+        "brawn": s.pool_probe.face,
+        "finesse": recorded.inputs.finesse,
+        "vision": recorded.inputs.vision,
+        "insight": recorded.inputs.insight,
+    });
+    let Some(body) = ask_pool(s, Some(inputs.clone())) else {
+        return;
+    };
+    if body.get("fixture").is_some() {
+        note("A draft run came back as the recorded fixture.");
+        return;
+    }
+    let Some(reading) = reading_of(&body, false, Some(&inputs)) else {
+        note("The draft run did not resolve.");
+        return;
+    };
+    s.pool_probe.draft = Some(reading);
+}
+
+fn ask_pool(s: &Studio, inputs: Option<Value>) -> Option<Value> {
+    let mut payload = json!({
+        "command": "sample",
+        "ruleset": s.book.clone().unwrap_or_default(),
+        "procedure": "open_pool",
+    });
+    if let Some(document) = s.mechanic("procedures") {
+        if document.get("procedures").and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
+            payload["document"] = document;
+        }
+    }
+    match inputs {
+        Some(inputs) => payload["inputs"] = inputs,
+        None => payload["fixture"] = json!("shown-faces"),
+    }
+    match ask(&payload) {
+        Ok(body) => Some(body),
+        Err(error) => {
+            note(&error);
+            None
+        }
+    }
+}
+
+fn reading_of(body: &Value, recorded: bool, sent: Option<&Value>) -> Option<PoolReading> {
+    let outputs = counts_of(body.get("result")?.get("pool")?)?;
+    let inputs = if recorded {
+        let fixture = body.get("fixture")?;
+        if fixture.get("label").and_then(Value::as_str) != Some("Recorded") {
+            return None;
+        }
+        counts_of(fixture.get("inputs")?)?
+    } else {
+        counts_of(sent?)?
+    };
+    Some(PoolReading { inputs, outputs })
+}
+
+fn counts_of(pool: &Value) -> Option<PoolCounts> {
+    Some(PoolCounts {
+        brawn: pool.get("brawn")?.as_i64()?,
+        finesse: pool.get("finesse")?.as_i64()?,
+        vision: pool.get("vision")?.as_i64()?,
+        insight: pool.get("insight")?.as_i64()?,
+    })
 }
 
 fn sources(k: &Kit, proc: &Value) -> El {

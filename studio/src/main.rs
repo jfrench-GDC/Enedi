@@ -1739,6 +1739,40 @@ mod tests {
     }
 
     #[test]
+    fn the_pool_fixture_keeps_its_record_when_a_face_is_edited() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-group-0");
+        settle(&mut rt);
+        click(&mut rt, "procedure-open_pool");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-runner");
+        settle(&mut rt);
+        click(&mut rt, "pool-fixture-open");
+        settle(&mut rt);
+        assert!(rt.find("pool-recorded-label").is_some());
+        assert!(rt.find("pool-recorded-in-brawn-3").is_some(), "the sample inputs");
+        assert!(rt.find("pool-recorded-out-brawn-3").is_some(), "the sample outputs");
+        assert!(rt.find("pool-recorded-out-vision-2").is_some());
+        assert!(rt.find("pool-draft-label").is_none());
+        click(&mut rt, "pool-edit-face");
+        settle(&mut rt);
+        assert!(rt.find("pool-face-2").is_some());
+        click(&mut rt, "pool-run");
+        settle(&mut rt);
+        assert!(rt.find("pool-recorded-out-brawn-3").is_some(), "the recorded result stays");
+        assert!(rt.find("pool-recorded-in-brawn-3").is_some());
+        assert!(rt.find("pool-draft-label").is_some(), "the new run is labelled Draft");
+        assert!(rt.find("pool-draft-in-brawn-2").is_some());
+        assert!(rt.find("pool-draft-out-brawn-2").is_some());
+        assert!(rt.find("pool-draft-out-brawn-3").is_none());
+    }
+
+    #[test]
     fn building_a_ruleset_has_an_order_and_says_where_you_are() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");

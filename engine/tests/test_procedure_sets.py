@@ -8,7 +8,7 @@ from unittest import mock
 
 from dmcore.engines import brp, fate, fifth, fitd
 from dmcore.gate import Gate
-from dmcore.procedures import _sample_inputs, diagnose, run
+from dmcore.procedures import _sample_inputs, diagnose, dispatch, run
 from dmcore.procedure_sets import parts
 from dmcore.rules import resolve_attack, resolve_check
 from dmcore.systems import list_profiles, profile_for, save_profile
@@ -121,6 +121,35 @@ class TestDicebound(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["values"]['["table", "brawn"]'], 3)
         self.assertEqual(result["values"]['["table", "vision"]'], 2)
+
+    def test_the_recorded_pool_stays_when_a_face_is_edited(self):
+        recorded = dispatch({
+            "command": "sample", "ruleset": "dicebound",
+            "procedure": "open_pool", "fixture": "shown-faces",
+        })
+        self.assertEqual(recorded["fixture"]["label"], "Recorded")
+        self.assertEqual(
+            recorded["fixture"]["inputs"],
+            {"brawn": 3, "finesse": 0, "vision": 2, "insight": 1},
+        )
+        self.assertEqual(recorded["result"]["pool"], {
+            "brawn": 3, "finesse": 0, "vision": 2, "insight": 1,
+        })
+        draft = dispatch({
+            "command": "sample", "ruleset": "dicebound", "document": self.doc,
+            "procedure": "open_pool",
+            "inputs": {"brawn": 2, "finesse": 0, "vision": 2, "insight": 1},
+        })
+        self.assertNotIn("fixture", draft)
+        self.assertEqual(draft["result"]["pool"]["brawn"], 2)
+        self.assertEqual(draft["result"]["pool"]["vision"], 2)
+        self.assertEqual(draft["result"]["pool"]["finesse"], 0)
+        again = dispatch({
+            "command": "sample", "ruleset": "dicebound",
+            "procedure": "open_pool", "fixture": "shown-faces",
+        })
+        self.assertEqual(again["result"]["pool"]["brawn"], 3)
+        self.assertEqual(again["fixture"]["inputs"]["brawn"], 3)
 
 
 class TestEnginesMatch(unittest.TestCase):

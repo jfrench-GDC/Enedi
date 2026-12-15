@@ -2709,6 +2709,34 @@ def storyteller_attack_numbers(spec: dict, attack_faces: list, soak_faces: list,
     }
 
 
+def shown_faces() -> dict:
+    """The recorded pool fixture: the shown-face counts the opening test already runs."""
+    return {"brawn": 3, "finesse": 0, "vision": 2, "insight": 1}
+
+
+def _resource_name(key) -> str:
+    if not isinstance(key, str) or not key.startswith("["):
+        return ""
+    try:
+        parts = json.loads(key)
+    except json.JSONDecodeError:
+        return ""
+    if isinstance(parts, list) and len(parts) == 2 and isinstance(parts[1], str):
+        return parts[1]
+    return ""
+
+
+def pool_counts(values: dict | None) -> dict:
+    """Brawn, Finesse, Vision and Insight as the runner left them."""
+    names = ("brawn", "finesse", "vision", "insight")
+    found = {}
+    for key, value in (values or {}).items():
+        name = _resource_name(key)
+        if name in names and isinstance(value, int) and not isinstance(value, bool):
+            found[name] = value
+    return found
+
+
 def _sample_inputs(doc: dict, procedure: str) -> dict:
     """Values Try It can feed a procedure that the caller did not fill in."""
     bag = {
@@ -2789,6 +2817,10 @@ def _sample_profile(payload: dict, doc: dict) -> dict:
     if procedure and not found:
         try:
             supplied = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else None
+            fixture = None
+            if payload.get("fixture") == "shown-faces" and procedure == "open_pool":
+                supplied = shown_faces()
+                fixture = {"id": "shown-faces", "label": "Recorded", "inputs": dict(supplied)}
             ran = run(
                 doc, procedure,
                 supplied if supplied is not None else _sample_inputs(doc, procedure),
@@ -2796,13 +2828,15 @@ def _sample_profile(payload: dict, doc: dict) -> dict:
             )
         except ProcedureError as exc:
             found = exc.diagnostics or [{"path": "procedures", "message": str(exc), "severity": "error"}]
+            fixture = None
         else:
-            ran = {
-                "status": ran["status"], "outputs": ran["outputs"],
-                "explanation": ran["explanation"], "events": ran["events"][:8],
-                "trace": ran["trace"][-12:],
-            }
-    return {"diagnostics": found, "result": ran, "procedure": procedure}
+            ran = _public_run(ran)
+    else:
+        fixture = None
+    body = {"diagnostics": found, "result": ran, "procedure": procedure}
+    if fixture:
+        body["fixture"] = fixture
+    return body
 
 
 def _try_authored(payload: dict) -> dict:
@@ -2815,6 +2849,11 @@ def _try_authored(payload: dict) -> dict:
 
     doc = payload["document"]
     procedure = payload.get("procedure") or doc["procedures"][0]["id"]
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    fixture = None
+    if payload.get("fixture") == "shown-faces" and procedure == "open_pool":
+        inputs = shown_faces()
+        fixture = {"id": "shown-faces", "label": "Recorded", "inputs": dict(inputs)}
     bench = Workbench(
         doc.get("procedures") or [],
         revision=str(doc.get("revision") or "1"),
@@ -2838,14 +2877,15 @@ def _try_authored(payload: dict) -> dict:
             "kind": "start",
             "procedure": procedure,
             "seat": payload.get("seat") or "table",
-            "inputs": payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {},
+            "inputs": inputs,
             "seed": int(payload.get("seed") or 1),
             "force": payload.get("force"),
         }, campaign_id="sample")
         stored = archive.command("sample", "sample-1")
-    session = ((stored or {}).get("result") or {}).get("full", {}).get("session") or {}
+    full = ((stored or {}).get("result") or {}).get("full") or {}
+    session = full.get("session") or {}
     result = tried["result"]
-    return {
+    body = {
         "diagnostics": [],
         "procedure": procedure,
         "digest": tried["digest"],
@@ -2855,7 +2895,20 @@ def _try_authored(payload: dict) -> dict:
             "explanation": session.get("explanation") or [],
             "events": (result.get("events") or [])[:8],
             "trace": (session.get("trace") or [])[-12:],
+            "pool": pool_counts(full.get("values")),
         },
+    }
+    if fixture:
+        body["fixture"] = fixture
+    return body
+
+
+def _public_run(ran: dict) -> dict:
+    return {
+        "status": ran["status"], "outputs": ran["outputs"],
+        "explanation": ran["explanation"], "events": ran["events"][:8],
+        "trace": ran["trace"][-12:],
+        "pool": pool_counts(ran.get("values")),
     }
 
 
