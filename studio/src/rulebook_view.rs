@@ -527,7 +527,11 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
                     .child(shell::kicker(k, &format!("Play {}", i + 1)))
                     .child(field(PlayName(i), "Name", false))
                     .child(field(PlayCost(i), "Cost", false))
-                    .child(field(PlayEffect(i), "Effect", true))
+                    .child(if d.plays[i].effect.is_versioned() {
+                        field(PlayTarget(i), "Target", false)
+                    } else {
+                        field(PlayEffect(i), "Effect", true)
+                    })
                     .child(remove_list(k, "plays", i, locked));
             }
             if !locked {

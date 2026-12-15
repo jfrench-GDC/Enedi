@@ -62,12 +62,121 @@ pub struct OutcomeBand {
     pub consumer: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaySpend {
+    pub resource: String,
+    #[serde(default)]
+    pub amount: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum PlayCost {
+    Spend(PlaySpend),
+    Prose(String),
+}
+
+impl Default for PlayCost {
+    fn default() -> Self {
+        PlayCost::Prose(String::new())
+    }
+}
+
+impl PlayCost {
+    pub fn review(&self) -> &str {
+        match self {
+            PlayCost::Prose(text) => text,
+            PlayCost::Spend(cost) => cost.resource.as_str(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionedEffect {
+    pub operation: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub amount: i64,
+    #[serde(default)]
+    pub parameters: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KindEffect {
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum PlayEffect {
+    Versioned(VersionedEffect),
+    Kind(KindEffect),
+    Prose(String),
+}
+
+impl Default for PlayEffect {
+    fn default() -> Self {
+        PlayEffect::Prose(String::new())
+    }
+}
+
+impl PlayEffect {
+    pub fn review(&self) -> &str {
+        match self {
+            PlayEffect::Prose(text) => text,
+            PlayEffect::Kind(effect) => effect.kind.as_str(),
+            PlayEffect::Versioned(effect) => effect.operation.as_str(),
+        }
+    }
+
+    pub fn is_versioned(&self) -> bool {
+        matches!(self, PlayEffect::Versioned(_))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Play {
     pub name: String,
-    pub cost: String,
-    pub effect: String,
+    pub cost: PlayCost,
+    pub effect: PlayEffect,
+    pub timing: String,
+    pub target: String,
+    pub zone: String,
+}
+
+impl Default for Play {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            cost: PlayCost::default(),
+            effect: PlayEffect::default(),
+            timing: String::new(),
+            target: String::new(),
+            zone: String::new(),
+        }
+    }
+}
+
+impl Play {
+    /// The recipient changes. The amount and the parameters stay.
+    pub fn set_recipient(&mut self, target: &str) {
+        self.target = target.to_string();
+        if let PlayEffect::Versioned(effect) = &mut self.effect {
+            effect.target = target.to_string();
+        }
+    }
+
+    pub fn amount(&self) -> Option<i64> {
+        match &self.effect {
+            PlayEffect::Versioned(effect) => Some(effect.amount),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -178,6 +287,7 @@ pub enum RuleField {
     PlayName(usize),
     PlayCost(usize),
     PlayEffect(usize),
+    PlayTarget(usize),
     Die,
     When,
     Band(usize),
@@ -203,6 +313,7 @@ impl RuleField {
             Self::PlayName(i) => return format!("play-name-{i}"),
             Self::PlayCost(i) => return format!("play-cost-{i}"),
             Self::PlayEffect(i) => return format!("play-effect-{i}"),
+            Self::PlayTarget(i) => return format!("play-target-{i}"),
             Self::Band(i) => return format!("band-{i}"),
             Self::Result(i) => return format!("result-{i}"),
             Self::Effect(i) => return format!("effect-{i}"),
@@ -224,8 +335,9 @@ impl RuleField {
             Self::CardType => &d.card_type,
             Self::Cure => &d.cure,
             Self::PlayName(i) => &d.plays[i].name,
-            Self::PlayCost(i) => &d.plays[i].cost,
-            Self::PlayEffect(i) => &d.plays[i].effect,
+            Self::PlayCost(i) => d.plays[i].cost.review(),
+            Self::PlayEffect(i) => d.plays[i].effect.review(),
+            Self::PlayTarget(i) => &d.plays[i].target,
             Self::Die => &d.die,
             Self::When => &d.when,
             Self::Band(i) => &d.rows[i].band,
@@ -237,27 +349,41 @@ impl RuleField {
 
     fn write(self, entry: &mut Entry, value: String) {
         let d = &mut entry.details;
-        let target = match self {
-            Self::Dice => &mut d.dice,
-            Self::DieSides => &mut d.die_sides,
-            Self::DieCount => &mut d.die_count,
-            Self::Target => &mut d.target,
-            Self::Job => &mut d.job,
-            Self::Rating => &mut d.rating,
-            Self::Stat(i) => &mut d.names[i],
-            Self::CardType => &mut d.card_type,
-            Self::Cure => &mut d.cure,
-            Self::PlayName(i) => &mut d.plays[i].name,
-            Self::PlayCost(i) => &mut d.plays[i].cost,
-            Self::PlayEffect(i) => &mut d.plays[i].effect,
-            Self::Die => &mut d.die,
-            Self::When => &mut d.when,
-            Self::Band(i) => &mut d.rows[i].band,
-            Self::Result(i) => &mut d.rows[i].name,
-            Self::Effect(i) => &mut d.rows[i].effect,
-            Self::RowCure(i) => &mut d.rows[i].cure,
-        };
-        *target = value;
+        match self {
+            Self::PlayCost(i) => {
+                if d.plays[i].cost.review() != value {
+                    d.plays[i].cost = PlayCost::Prose(value);
+                }
+            }
+            Self::PlayEffect(i) => {
+                if d.plays[i].effect.review() != value {
+                    d.plays[i].effect = PlayEffect::Prose(value);
+                }
+            }
+            Self::PlayTarget(i) => d.plays[i].set_recipient(&value),
+            other => {
+                let target = match other {
+                    Self::Dice => &mut d.dice,
+                    Self::DieSides => &mut d.die_sides,
+                    Self::DieCount => &mut d.die_count,
+                    Self::Target => &mut d.target,
+                    Self::Job => &mut d.job,
+                    Self::Rating => &mut d.rating,
+                    Self::Stat(i) => &mut d.names[i],
+                    Self::CardType => &mut d.card_type,
+                    Self::Cure => &mut d.cure,
+                    Self::PlayName(i) => &mut d.plays[i].name,
+                    Self::Die => &mut d.die,
+                    Self::When => &mut d.when,
+                    Self::Band(i) => &mut d.rows[i].band,
+                    Self::Result(i) => &mut d.rows[i].name,
+                    Self::Effect(i) => &mut d.rows[i].effect,
+                    Self::RowCure(i) => &mut d.rows[i].cure,
+                    Self::PlayCost(_) | Self::PlayEffect(_) | Self::PlayTarget(_) => unreachable!(),
+                };
+                *target = value;
+            }
+        }
     }
 }
 
@@ -279,10 +405,19 @@ impl Entry {
                 .into_iter()
                 .chain((0..d.names.len()).map(Stat))
                 .collect(),
-            "card" => [CardType, Cure]
-                .into_iter()
-                .chain((0..d.plays.len()).flat_map(|i| [PlayName(i), PlayCost(i), PlayEffect(i)]))
-                .collect(),
+            "card" => {
+                let mut fields = vec![CardType, Cure];
+                for i in 0..d.plays.len() {
+                    fields.push(PlayName(i));
+                    fields.push(PlayCost(i));
+                    if d.plays[i].effect.is_versioned() {
+                        fields.push(PlayTarget(i));
+                    } else {
+                        fields.push(PlayEffect(i));
+                    }
+                }
+                fields
+            }
             "table" => [Die, When]
                 .into_iter()
                 .chain((0..d.rows.len()).flat_map(|i| [Band(i), Result(i), Effect(i), RowCure(i)]))
@@ -689,5 +824,50 @@ mod tests {
         );
         s.open_entry_in_engine(&id);
         assert_eq!(s.drafts.get("@engine.proc").unwrap().text, id);
+    }
+
+    #[test]
+    fn a_versioned_play_keeps_its_amount_when_the_target_changes() {
+        let raw = r#"{
+            "name": "Send",
+            "timing": "play",
+            "target": "ally",
+            "zone": "hand",
+            "cost": {"resource": "action", "amount": 1},
+            "effect": {
+                "operation": "move",
+                "target": "ally",
+                "amount": 2,
+                "parameters": {"what": "counters"}
+            }
+        }"#;
+        let play: Play = serde_json::from_str(raw).unwrap();
+        let again: Play = serde_json::from_str(&serde_json::to_string(&play).unwrap()).unwrap();
+        let mut third: Play = serde_json::from_str(&serde_json::to_string(&again).unwrap()).unwrap();
+        third.set_recipient("opponent");
+        assert_eq!(third.amount(), Some(2));
+        assert_eq!(third.target, "opponent");
+        match third.effect {
+            PlayEffect::Versioned(effect) => {
+                assert_eq!(effect.target, "opponent");
+                assert_eq!(effect.amount, 2);
+                assert_eq!(effect.parameters["what"], "counters");
+            }
+            _ => panic!("the effect stayed versioned"),
+        }
+        let prose: Play = serde_json::from_value(serde_json::json!({
+            "name": "Push",
+            "cost": "2",
+            "effect": "Take a chance."
+        }))
+        .unwrap();
+        assert!(matches!(prose.cost, PlayCost::Prose(ref text) if text == "2"));
+        assert!(matches!(prose.effect, PlayEffect::Prose(ref text) if text == "Take a chance."));
+        let bad = serde_json::from_value::<Play>(serde_json::json!({
+            "name": "Send",
+            "cost": {"resource": "action", "amount": 1},
+            "effect": {"nope": 1}
+        }));
+        assert!(bad.is_err(), "an unsupported effect is refused");
     }
 }

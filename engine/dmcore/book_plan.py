@@ -463,6 +463,9 @@ def _ability(record: dict, play: dict, index: int) -> tuple[dict, dict | None, l
     effect = play.get("effect")
     cost = play.get("cost")
     ability = {"id": ident, "name": name, "timing": timing, "target": target}
+    zone = str(play.get("zone") or "").strip()
+    if zone:
+        ability["zone"] = zone
     needs: list[str] = []
     if isinstance(cost, dict):
         resource = str(cost.get("resource") or "").strip()

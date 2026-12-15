@@ -559,6 +559,103 @@ def _apply_sheet(sheet, characters, add, fields: list, tracks: list, events: lis
     return extra
 
 
+def _versioned_effect(effect):
+    """A versioned effect, or a reason it cannot be compiled. Prose is neither."""
+    from .procedures import OPS
+
+    if not isinstance(effect, dict):
+        return None, None
+    if "operation" not in effect:
+        if "kind" in effect or any(key in effect for key in ("damage", "status", "status_rounds", "journal", "sanity")):
+            return None, None
+        return None, "unsupported effect"
+    operation = effect.get("operation")
+    amount = effect.get("amount")
+    parameters = effect.get("parameters", {})
+    if (
+        operation not in OPS
+        or not isinstance(effect.get("target"), str)
+        or isinstance(amount, bool)
+        or not isinstance(amount, int)
+        or not isinstance(parameters, dict)
+    ):
+        return None, "unsupported effect"
+    return {
+        "operation": operation,
+        "target": effect["target"],
+        "amount": amount,
+        "parameters": copy.deepcopy(parameters),
+    }, None
+
+
+def _ability_from(play, fallback: str):
+    from .page_checks import cost_message
+
+    if not isinstance(play, dict):
+        return None, None
+    effect, message = _versioned_effect(play.get("effect"))
+    if message or effect is None:
+        return None, message
+    cost = play.get("cost")
+    message = cost_message(cost)
+    if message or not isinstance(cost, dict):
+        return None, message or "a cost is a resource and a positive amount"
+    name = str(play.get("name") or fallback).strip() or fallback
+    ability = {
+        "id": name,
+        "name": name,
+        "cost": {"resource": str(cost.get("resource") or ""), "amount": int(cost["amount"])},
+        "effect": effect,
+    }
+    for key in ("timing", "target", "zone"):
+        text = str(play.get(key) or "").strip()
+        if text:
+            ability[key] = text
+    return ability, None
+
+
+def _kit_table(kit: dict, kind: str) -> dict:
+    table = kit.get(kind)
+    if not isinstance(table, dict) and isinstance(kit.get("tables"), dict):
+        table = kit["tables"].get(kind)
+    return table if isinstance(table, dict) else {}
+
+
+def _compile_kit(kit: dict, templates: list, diagnostics: list) -> None:
+    """Items, cards, tokens, dice and enemies become definitions."""
+    if not isinstance(kit, dict):
+        return
+    for kind in ("items", "cards", "tokens", "dice", "enemies"):
+        for key, row in _kit_table(kit, kind).items():
+            if not isinstance(row, dict):
+                continue
+            ident = str(row.get("id") or key)
+            abilities = []
+            rows = []
+            for source in (row.get("abilities"), row.get("plays")):
+                if isinstance(source, list):
+                    rows.extend(play for play in source if isinstance(play, dict))
+            for index, play in enumerate(rows):
+                ability, message = _ability_from(play, f"{ident}-{index + 1}")
+                if message:
+                    diagnostics.append(_diag(f"kit.{kind}.{ident}", message, "INVALID"))
+                elif ability:
+                    abilities.append(ability)
+            extra = {}
+            sides = row.get("sides")
+            if kind == "dice" and isinstance(sides, int) and not isinstance(sides, bool):
+                extra["sides"] = sides
+            if not abilities and not extra:
+                continue
+            found = next((item for item in templates if item.get("id") == ident and item.get("kind") == kind), None)
+            if found is None:
+                found = {"id": ident, "kind": kind}
+                templates.append(found)
+            if abilities:
+                found["abilities"] = abilities
+            found.update(extra)
+
+
 def compile_profile(profile: dict) -> dict:
     """One version-2 plan from the saved ruleset. The book is not an input."""
     from .page_checks import NEEDS_CONSUMER, cost_message, coverage_messages
@@ -656,6 +753,7 @@ def compile_profile(profile: dict) -> dict:
         for row in rows:
             if not str(row.get("consumer") or row.get("output") or "").strip():
                 diagnostics.append(_diag(f"{path}.{row.get('name') or 'row'}", NEEDS_CONSUMER, "MISSING_REFERENCE"))
+    _compile_kit(kit, templates, diagnostics)
     if diagnostics:
         return {
             "ok": False, "builtin": False, "plan": None, "document": None,

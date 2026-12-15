@@ -1358,8 +1358,15 @@ fn token_plays(s: &Studio, k: &Kit) -> El {
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Play {}", index + 1)))
                 .child(line_with(k, s, "Name", &format!("pl.{index}.name"), play("name")))
-                .child(line_with(k, s, "Cost", &format!("pl.{index}.cost"), play("cost")))
-                .child(line_with(k, s, "Effect", &format!("pl.{index}.effect"), play("effect")))
+                .child(if s.kit_play_is_versioned(index) {
+                    line_with(k, s, "Target", &format!("pl.{index}.target"), play("target"))
+                } else {
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(line_with(k, s, "Cost", &format!("pl.{index}.cost"), play("cost")))
+                        .child(line_with(k, s, "Effect", &format!("pl.{index}.effect"), play("effect")))
+                })
                 .child(
                     Button::new("Remove play")
                         .variant(ButtonVariant::Outline)

@@ -51,6 +51,8 @@ _PUZZLE_KEYS = (
     "elements",
 )
 _TOKEN_KEYS = ("plays", "effect", "notes", "type", "art")
+_CARD_KEYS = ("type", "plays", "abilities", "notes", "text", "art")
+_DICE_KEYS = ("sides", "faces", "plays", "abilities", "notes", "text", "art")
 _GENERIC_KEYS = ("notes", "art", "text", "summary", "tags")
 _ELEMENT_KINDS = ("action", "check", "item", "speak", "examine")
 _KIND_KEYS = {
@@ -168,6 +170,19 @@ def normalize_kit(raw: Any) -> dict[str, Any]:
     faces = raw.get("faces")
     if isinstance(faces, dict):
         out["faces"] = _normalize_faces(faces, allowed)
+    for kind, fields in (("cards", _CARD_KEYS), ("dice", _DICE_KEYS)):
+        table = raw.get(kind)
+        if not isinstance(table, dict):
+            continue
+        bucket: dict[str, dict] = {}
+        for key, row in table.items():
+            entry = _normalize_entry(kind, key, row, fields=fields)
+            if entry is None:
+                continue
+            if len(bucket) >= _MAX_PER_KIND:
+                break
+            bucket[entry["id"]] = entry
+        out[kind] = bucket
     return out
 
 
@@ -474,6 +489,45 @@ def _normalize_entry(
     return entry
 
 
+def _play_row(play: dict) -> dict:
+    """A token or card play. A versioned effect stays a map; prose stays text."""
+    row: dict[str, Any] = {"name": str(play.get("name") or "")[:80]}
+    cost = play.get("cost")
+    if isinstance(cost, dict):
+        if "resource" in cost:
+            kept: dict[str, Any] = {"resource": str(cost.get("resource") or "")[:64]}
+            amount = cost.get("amount")
+            if isinstance(amount, int) and not isinstance(amount, bool):
+                kept["amount"] = amount
+            row["cost"] = kept
+        else:
+            row["cost"] = copy.deepcopy(cost)
+    else:
+        row["cost"] = str(cost or "")[:80]
+    effect = play.get("effect")
+    if isinstance(effect, dict) and effect.get("operation") is not None and effect.get("kind") is None:
+        kept = {
+            "operation": str(effect.get("operation") or "")[:32],
+            "target": str(effect.get("target") or "")[:64],
+            "parameters": dict(effect["parameters"]) if isinstance(effect.get("parameters"), dict) else {},
+        }
+        amount = effect.get("amount")
+        if isinstance(amount, int) and not isinstance(amount, bool):
+            kept["amount"] = amount
+        row["effect"] = kept
+    elif isinstance(effect, dict) and effect.get("kind") is not None:
+        row["effect"] = {"kind": str(effect.get("kind") or "")[:32]}
+    elif isinstance(effect, dict):
+        row["effect"] = copy.deepcopy(effect)
+    else:
+        row["effect"] = str(effect or "")[:200]
+    for key in ("timing", "target", "zone"):
+        text = str(play.get(key) or "").strip()
+        if text:
+            row[key] = text[:32]
+    return row
+
+
 def _coerce(kind: str, field: str, value: Any) -> Any:
     if field == "abilities":
         return _normalize_abilities(value)
@@ -488,13 +542,8 @@ def _coerce(kind: str, field: str, value: Any) -> Any:
             return []
         plays = []
         for play in value[:20]:
-            if not isinstance(play, dict):
-                continue
-            plays.append({
-                "name": str(play.get("name") or "")[:80],
-                "cost": str(play.get("cost") or "")[:80],
-                "effect": str(play.get("effect") or "")[:200],
-            })
+            if isinstance(play, dict):
+                plays.append(_play_row(play))
         return plays
     if field == "elements":
         if not isinstance(value, list):
@@ -660,7 +709,13 @@ def _normalize_abilities(value: Any) -> list:
         if label:
             ability["label"] = label
         cost = row.get("cost")
-        if isinstance(cost, dict):
+        if isinstance(cost, dict) and "resource" in cost:
+            amount = cost.get("amount")
+            kept = {"resource": str(cost.get("resource") or "")[:64]}
+            if isinstance(amount, int) and not isinstance(amount, bool):
+                kept["amount"] = amount
+            ability["cost"] = kept
+        elif isinstance(cost, dict):
             cleaned = {}
             for key, amount in list(cost.items())[:12]:
                 try:
@@ -685,6 +740,10 @@ def _normalize_abilities(value: Any) -> list:
                 ability[key] = copy.deepcopy(effect)
             elif isinstance(effect, str) and effect.strip():
                 ability[key] = effect.strip()[:200]
+        for key in ("timing", "target", "zone"):
+            text = str(row.get(key) or "").strip()
+            if text:
+                ability[key] = text[:32]
         out.append(ability)
     return out
 

@@ -1356,10 +1356,13 @@ def _clean_play(item: dict) -> dict:
         play["cost"] = _line(cost, 60)
     timing = _line(item.get("timing"), 32) if item.get("timing") else ""
     target = _line(item.get("target"), 32) if item.get("target") else ""
+    zone = _line(item.get("zone"), 32) if item.get("zone") else ""
     if timing:
         play["timing"] = timing
     if target:
         play["target"] = target
+    if zone:
+        play["zone"] = zone
     icon = _line(item.get("icon"), 32) if item.get("icon") is not None else ""
     if icon:
         play["icon"] = icon

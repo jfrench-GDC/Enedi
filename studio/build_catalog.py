@@ -329,6 +329,25 @@ def sync_capability_flags(profile: dict) -> dict:
     return flags
 
 
+def _studio_play(play: dict) -> dict:
+    """A card play keeps a versioned effect. An unreadable shape is refused."""
+    from dmcore.book import _clean_play
+    from dmcore.procedures import OPS
+
+    if not isinstance(play, dict):
+        raise ValueError("a play is an ability")
+    effect = play.get("effect")
+    if isinstance(effect, dict) and effect.get("operation") is None and effect.get("kind") is None:
+        if not any(key in effect for key in ("damage", "status", "status_rounds")):
+            raise ValueError("unsupported effect")
+    operation = effect.get("operation") if isinstance(effect, dict) else None
+    if operation is not None and operation not in OPS:
+        raise ValueError("unsupported effect")
+    if "name" in play and not isinstance(play.get("name"), str):
+        raise ValueError("Incorrect rulebook field type: name")
+    return _clean_play(play)
+
+
 def typed_fields(source: dict, schema: dict) -> dict:
     if not isinstance(source, dict):
         raise ValueError("Expected a rulebook object.")
@@ -372,7 +391,7 @@ def written_book(chapters: list, current: dict, *, fresh: bool = False) -> dict:
             if "names" in entry and any(type(name) is not str for name in entry["names"]):
                 raise ValueError("Stat names must be strings.")
             if "plays" in entry:
-                entry["plays"] = [typed_fields(play, PLAY_FIELDS) for play in entry["plays"]]
+                entry["plays"] = [_studio_play(play) for play in entry["plays"]]
             if "rows" in entry:
                 entry["rows"] = [typed_fields(row, {**ROW_FIELDS, "does": str, "line": str,
                                                     "tier": str, "cost": dict})

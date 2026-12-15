@@ -8435,8 +8435,15 @@ impl Studio {
     pub fn seed_kit_play_drafts(&mut self) {
         self.drafts.retain(|key, _| !key.starts_with("pl."));
         for (index, row) in self.kit_plays().into_iter().enumerate() {
-            for field in ["name", "cost", "effect"] {
-                let value = row.get(field).and_then(|v| v.as_str()).unwrap_or("");
+            for field in ["name", "cost", "effect", "target"] {
+                if matches!(field, "cost" | "effect") && row.get(field).is_some_and(|value| value.is_object()) {
+                    continue;
+                }
+                let value = row
+                    .get(field)
+                    .and_then(|value| value.as_str())
+                    .or_else(|| (field == "target").then(|| row.pointer("/effect/target")).flatten().and_then(|value| value.as_str()))
+                    .unwrap_or("");
                 self.drafts.insert(format!("pl.{index}.{field}"), TextEdit::new(value));
             }
         }
@@ -8458,13 +8465,32 @@ impl Studio {
         }
     }
 
+    pub fn kit_play_is_versioned(&self, index: usize) -> bool {
+        self.kit_plays()
+            .get(index)
+            .and_then(|row| row.pointer("/effect/operation"))
+            .is_some()
+    }
+
     pub fn set_kit_play_field(&mut self, index: usize, field: &str, value: &str) {
-        if !matches!(field, "name" | "cost" | "effect") {
+        if !matches!(field, "name" | "cost" | "effect" | "target") {
             return;
         }
         let mut rows = self.kit_plays();
         let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
-        obj.insert(field.into(), value.trim().into());
+        let text = value.trim();
+        if field == "target" {
+            obj.insert("target".into(), text.into());
+            if let Some(effect) = obj.get_mut("effect").and_then(|effect| effect.as_object_mut()) {
+                if effect.contains_key("operation") {
+                    effect.insert("target".into(), text.into());
+                }
+            }
+        } else if obj.get(field).is_some_and(|current| current.is_object()) {
+            return;
+        } else {
+            obj.insert(field.into(), text.into());
+        }
         self.write_kit_plays(rows);
     }
 
