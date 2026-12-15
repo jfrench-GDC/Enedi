@@ -1154,6 +1154,7 @@ class Runner:
         self.snapshots = []
         self.projection = []
         self.tape = []
+        self.prompt_epoch = 0
         self.pause = None
         self.revealed = False
         self.resources = {row["id"]: row for row in doc.get("resources") or []}
@@ -1865,8 +1866,27 @@ class Runner:
         if isinstance(step.get("external"), dict):
             pause["external"] = copy.deepcopy(step["external"])
             pause["type"] = step.get("type")
-        self.pause = pause
+        self.pause = self._offer(frame, step, pause)
         frame["waiting_key"] = key
+
+    def _offer(self, frame, step, pause: dict) -> dict:
+        """Name this prompt. The answer has to match the seat, the epoch, and a handle."""
+        self.prompt_epoch = int(self.prompt_epoch) + 1
+        handles = []
+        for option in step.get("options") or []:
+            if isinstance(option, dict) and option.get("id"):
+                handles.append(str(option["id"]))
+            elif option not in (None, ""):
+                handles.append(str(option))
+        if step.get("procedure"):
+            handles.append(str(step["procedure"]))
+        if step.get("optional"):
+            handles.append("pass")
+        pause["decision_id"] = "d-" + str(pause.get("key") or "")
+        pause["prompt_epoch"] = self.prompt_epoch
+        pause["recipient"] = str(step.get("participant") or frame.get("actor") or "")
+        pause["handles"] = handles
+        return pause
 
     def _op_wait(self, frame, step) -> str:
         key = self._key(frame)
@@ -1883,11 +1903,11 @@ class Runner:
                 state["value"] = "pass"
             else:
                 kind = "waiting_reaction" if step.get("kind") == "reaction" else "waiting_participant"
-                self.pause = {
+                self.pause = self._offer(frame, step, {
                     "kind": kind, "procedure": step.get("procedure"),
                     "prompt": step.get("prompt") or "", "key": key,
                     "optional": bool(step.get("optional")),
-                }
+                })
                 frame["waiting_key"] = key
                 return "wait"
         name = _reaction_name(state["value"])
@@ -2451,6 +2471,7 @@ class Runner:
             "frames": frames,
             "projection": self.projection,
             "tape": self.tape,
+            "prompt_epoch": self.prompt_epoch,
             "snapshots": self.snapshots,
         }
 
@@ -2486,6 +2507,7 @@ class Runner:
             for item in (data.get("tape") or [])
             if isinstance(item, dict)
         ]
+        runner.prompt_epoch = int(data.get("prompt_epoch") or 0)
         frames = []
         for item in data.get("frames") or []:
             proc = runner.procedures[item["procedure"]]

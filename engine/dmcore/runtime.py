@@ -945,11 +945,39 @@ class Host:
             "procedure": offer.get("procedure"),
         }
         if kind == "answer":
-            internal["choice"] = {
-                "step": offer.get("decision_id"),
-                "selections": list(offer.get("selections") or []),
-            }
+            command_id = str(offer.get("command_id") or "")
+            existing = self.archive.command(self.campaign_id, command_id) if command_id else None
+            if existing is None:
+                chosen = self._checked_answer(offer, seat, current)
+            else:
+                selections = list(offer.get("selections") or [])
+                chosen = str(selections[0]) if selections else ""
+            internal["choice"] = {"option": chosen}
         return self.command(internal)
+
+    def _checked_answer(self, offer: dict, seat: str, current: dict | None) -> str:
+        """The answer matches this prompt, or the campaign is left as it was."""
+        if current is None or not str(current.get("phase") or "").startswith("waiting"):
+            raise ProcedureError("nothing is waiting")
+        pause = (current.get("session") or {}).get("pause") or {}
+        decision = str(offer.get("decision_id") or "")
+        if not decision or decision != str(pause.get("decision_id") or ""):
+            raise ProcedureError("CHOICE_STALE")
+        try:
+            epoch = int(offer["prompt_epoch"])
+        except (KeyError, TypeError, ValueError):
+            raise ProcedureError("CHOICE_STALE")
+        if epoch != int(pause.get("prompt_epoch") or 0):
+            raise ProcedureError("CHOICE_STALE")
+        if str(seat) != str(pause.get("recipient") or ""):
+            raise ProcedureError("denied")
+        selections = [str(item) for item in (offer.get("selections") or [])]
+        handles = [str(item) for item in (pause.get("handles") or [])]
+        if len(selections) == 1 and selections[0] in handles:
+            return selections[0]
+        if len(selections) == 1 and _in_domain(pause.get("external"), selections[0]):
+            return selections[0]
+        raise ProcedureError("denied")
 
     def _decision(self, offer: dict, seat: str, kind: str) -> dict:
         command_id = str(offer.get("command_id") or "")
@@ -1104,6 +1132,33 @@ class Host:
             choice,
             break_after_pay=bool(command.get("break_after_pay")),
         )
+
+
+def _in_domain(external, raw: str) -> bool:
+    """True when a selection is inside the prompt's declared domain."""
+    if not isinstance(external, dict):
+        return False
+    allowed = external.get("allowed")
+    if isinstance(allowed, list) and allowed:
+        return any(
+            (isinstance(item, dict) and str(item.get("id")) == raw) or str(item) == raw
+            for item in allowed
+        )
+    domain = external.get("domain")
+    if domain == "integer" or (isinstance(domain, dict) and domain.get("type") == "integer"):
+        token = str(raw)
+        if token.startswith("-"):
+            token = token[1:]
+        if not token.isdigit():
+            return False
+        number = int(raw)
+        if isinstance(domain, dict):
+            if "min" in domain and number < int(domain["min"]):
+                return False
+            if "max" in domain and number > int(domain["max"]):
+                return False
+        return True
+    return False
 
 
 def _response(full: dict, seat: str | None) -> dict:

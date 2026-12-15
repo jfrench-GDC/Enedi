@@ -819,5 +819,80 @@ class TestLiveRandom(unittest.TestCase):
         self.assertEqual(reopened.archive.session("try")["session"]["tape"], tape)
 
 
+def _ask():
+    return document([construct(
+        "ask", "Ask",
+        [
+            {"op": "choice", "as": "pick", "prompt": "Which", "options": [
+                {"id": "yes", "label": "Yes", "value": True},
+                {"id": "no", "label": "No", "value": False},
+            ]},
+            {"op": "branch", "when": {"ref": "pick"}, "then": [
+                {"op": "adjust", "resource": "light", "amount": {"lit": -1}},
+            ]},
+        ],
+    )], revision="ask", resources=[
+        {"id": "light", "min": 0, "max": 3, "initial": 1, "owner": "personal"},
+    ])
+
+
+class TestAnswer(unittest.TestCase):
+    def test_an_answer_belongs_to_one_seat_one_epoch_and_one_offered_option(self):
+        host = _host(_ask(), "ask")
+        opened = host.accept_offer({
+            "command_id": "c-open", "kind": "start", "procedure": "ask",
+        }, seat="ada")
+        self.assertTrue(str(opened["status"]).startswith("waiting"))
+        pause = host.archive.session("ask")["session"]["pause"]
+        decision = pause["decision_id"]
+        epoch = pause["prompt_epoch"]
+        self.assertEqual(pause["recipient"], "ada")
+        self.assertEqual(pause["handles"], ["yes", "no"])
+
+        def light():
+            return host.archive.session("ask")["session"]["values"]['["ada", "light"]']
+
+        self.assertEqual(light(), 1)
+        with self.assertRaises(ProcedureError) as wrong_seat:
+            host.accept_offer({
+                "command_id": "c-bo", "kind": "answer", "decision_id": decision,
+                "prompt_epoch": epoch, "selections": ["yes"],
+            }, seat="bo")
+        self.assertNotIn("CHOICE_STALE", str(wrong_seat.exception))
+        self.assertEqual(light(), 1)
+        self.assertEqual(host.archive.session("ask")["sequence"], 1)
+
+        with self.assertRaises(ProcedureError) as stale:
+            host.accept_offer({
+                "command_id": "c-stale", "kind": "answer", "decision_id": decision,
+                "prompt_epoch": epoch - 1, "selections": ["yes"],
+            }, seat="ada")
+        self.assertIn("CHOICE_STALE", str(stale.exception))
+        self.assertEqual(light(), 1)
+        self.assertEqual(host.archive.session("ask")["sequence"], 1)
+
+        with self.assertRaises(ProcedureError):
+            host.accept_offer({
+                "command_id": "c-other", "kind": "answer", "decision_id": decision,
+                "prompt_epoch": epoch, "selections": ["maybe"],
+            }, seat="ada")
+        self.assertEqual(light(), 1)
+        self.assertEqual(host.archive.session("ask")["sequence"], 1)
+
+        done = host.accept_offer({
+            "command_id": "c-yes", "kind": "answer", "decision_id": decision,
+            "prompt_epoch": epoch, "selections": ["yes"],
+        }, seat="ada")
+        self.assertEqual(done["receipt"], "c-yes")
+        self.assertEqual(light(), 0)
+        self.assertEqual(host.archive.session("ask")["sequence"], 2)
+        repeated = host.accept_offer({
+            "command_id": "c-yes", "kind": "answer", "decision_id": decision,
+            "prompt_epoch": epoch, "selections": ["yes"],
+        }, seat="ada")
+        self.assertEqual(repeated["receipt"], done["receipt"])
+        self.assertEqual(host.archive.session("ask")["sequence"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
