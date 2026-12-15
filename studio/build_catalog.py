@@ -147,6 +147,8 @@ def project(profile: dict, says: dict) -> dict:
         **ruling_groups(profile),
         "kernels": profile.get("kernels"),
         "runtime_status": profile["runtime_status"],
+        "procedures_origin": str(profile.get("procedures_origin") or "none"),
+        "procedures_revision": str(profile.get("procedures_revision") or ""),
         "kit": normalize_kit(profile.get("kit")),
         "world": normalize_world(profile.get("world")),
         "forked_from": str(profile.get("forked_from") or ""),
@@ -397,6 +399,12 @@ def save_studio_book(draft: dict, says: dict) -> dict:
                 raise ValueError(f"Unknown or incorrectly typed {field} field: {key}")
         if values:
             profile[target] = {**defaults, **values}
+    intent = draft.get("procedures_intent")
+    if isinstance(intent, str) and intent.strip():
+        intent = intent.strip()
+        if intent not in ("keep", "replace", "clear"):
+            raise ValueError("A procedures intent is keep, replace, or clear.")
+        profile["procedures_intent"] = intent
     if draft.get("kernels") is not None:
         profile["kernels"] = draft["kernels"]
     if "kit" in draft:

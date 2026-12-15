@@ -140,6 +140,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
         return reading(s, k, &rows, proc);
     }
     let mut page = col().w_full().gap(12.0).key("engine-procedures");
+    page = page.child(document_intent(s, k));
     if rows.is_empty() {
         let message = if s.compiles_from_rules() {
             "No plan yet. Add rules in the book. Compilation writes the plan, and it rolls when a reachable path exists."
@@ -430,7 +431,8 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
         .key(format!("engine-procedure-{id}"))
         .child(press(k, &format!("‹ {}", group_name(proc)), "engine-proc-back", false, |studio| {
             remember(studio, OPEN, "");
-        }));
+        }))
+        .child(document_intent(s, k));
     if s.book_editable() {
         page = page
             .child(crate::pickers::text_line(k, s, "@engine.label", "Name", |studio, value| {
@@ -1481,6 +1483,64 @@ fn document_map(s: &Studio) -> serde_json::Map<String, Value> {
 
 fn save_document(s: &mut Studio, doc: serde_json::Map<String, Value>) {
     s.set_mechanic("procedures", Value::Object(doc));
+    // Editing the document is the explicit submission. Keep and Clear stay
+    // until the author chooses them.
+    if s.open_book_doc().is_some_and(|book| book.procedures_intent != "clear") {
+        s.set_procedures_intent("replace");
+    }
+}
+
+fn origin_label(origin: &str) -> &'static str {
+    match origin {
+        "authored" => "Authored",
+        "book" => "Compiled from the book",
+        "generated" => "Generated preview",
+        _ => "No stored document",
+    }
+}
+
+fn intent_sentence(intent: &str) -> &'static str {
+    match intent {
+        "replace" => "Save will store this procedure document.",
+        "clear" => "Save will remove the stored procedure document. A copy is kept.",
+        _ => "Save will keep the stored procedure document.",
+    }
+}
+
+fn document_intent(s: &Studio, k: &Kit) -> El {
+    let origin = s.open_book_doc().map(|book| book.procedures_origin.as_str()).unwrap_or("none");
+    let revision = s.open_book_doc().map(|book| book.procedures_revision.clone()).unwrap_or_default();
+    let intent = s.open_book_doc().map(|book| book.procedures_intent.as_str()).unwrap_or("");
+    let mut block = col()
+        .w_full()
+        .gap(6.0)
+        .key("procedures-document")
+        .child(shell::kicker(k, "Document"))
+        .child(shell::prose(k, origin_label(origin)).key("procedures-origin"));
+    if !revision.is_empty() {
+        block = block
+            .child(shell::kicker(k, "Revision"))
+            .child(shell::prose(k, &revision).key("procedures-revision"));
+    }
+    block = block.child(shell::prose(k, intent_sentence(intent)));
+    if s.book_editable() {
+        block = block.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .child(press(k, "Keep", "procedures-intent-keep", false, |studio| {
+                    studio.set_procedures_intent("keep");
+                }))
+                .child(press(k, "Replace", "procedures-intent-replace", false, |studio| {
+                    studio.set_procedures_intent("replace");
+                }))
+                .child(press(k, "Clear", "procedures-intent-clear", false, |studio| {
+                    studio.set_procedures_intent("clear");
+                })),
+        );
+    }
+    block
 }
 
 fn add_check(s: &mut Studio) {

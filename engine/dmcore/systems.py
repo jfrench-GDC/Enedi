@@ -1238,9 +1238,30 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     if isinstance(stored_groups, list) and stored_groups:
         merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
+    if isinstance((overlay or {}).get("procedures_history"), list):
+        merged["procedures_history"] = list(overlay["procedures_history"])
+    stored_doc = (overlay or {}).get("procedures")
+    if isinstance(stored_doc, dict) and isinstance(merged.get("procedures"), dict):
+        rev = str(merged["procedures"].get("revision") or "")
+        merged["procedures_origin"] = "book" if rev.startswith("book-plan") else "authored"
+        merged["procedures_revision"] = rev
+    elif isinstance(merged.get("procedures"), dict):
+        merged["procedures_origin"] = "generated"
+        merged["procedures_revision"] = str(merged["procedures"].get("revision") or "")
+    else:
+        merged["procedures_origin"] = "none"
+        merged["procedures_revision"] = ""
     if book:
         from . import book_plan
         merged["book_plan"] = book_plan.compile(merged.get("book") or {})
+        # A complete blank book is a procedure plan. A family engine and a
+        # built-in profile keep the runtime they already had.
+        if (
+            merged.get("runtime_status") == "book_only"
+            and not merged.get("engine")
+            and merged["book_plan"].get("complete")
+        ):
+            merged["runtime_status"] = "procedures"
         merged["revision"] = profile_revision(merged)
     return merged
 
@@ -1547,11 +1568,28 @@ def _save_profile(posted: dict) -> dict:
         out["chapter_order"] = _chapter_order(composed, order)
     stored_rules = saved.get("procedures") if isinstance(saved.get("procedures"), dict) else None
     hand_procedures = False
+    # Omitted intent keeps the stored document. An absent procedures field
+    # never clears it. Replace stores the submission even when it matches the
+    # generated preview. Clear removes it and keeps a recoverable copy.
+    intent = str(posted.get("procedures_intent") or "keep")
+    if "procedures_intent" in posted and intent not in ("keep", "replace", "clear"):
+        raise ValueError("A procedures intent is keep, replace, or clear.")
 
     def _book_plan_document(document: dict | None) -> bool:
         return isinstance(document, dict) and str(document.get("revision") or "").startswith("book-plan")
 
-    if isinstance(posted.get("procedures"), dict):
+    if intent == "clear":
+        if stored_rules is not None:
+            history = list(saved.get("procedures_history") or [])
+            history.append({"revision": str(saved.get("revision") or ""), "document": stored_rules})
+            out["procedures_history"] = history[-8:]
+        stored_rules = None
+    elif intent == "replace" and isinstance(posted.get("procedures"), dict):
+        from . import procedures as procedure_mod
+        out["procedures"] = procedure_mod.normalize(posted["procedures"])
+        hand_procedures = not _book_plan_document(out["procedures"])
+        stored_rules = out["procedures"]
+    elif isinstance(posted.get("procedures"), dict):
         from . import procedure_sets
         probe = dict(out)
         if spec is not None:
@@ -1572,6 +1610,11 @@ def _save_profile(posted: dict) -> dict:
             if stored_rules is not None:
                 out["procedures"] = stored_rules
                 hand_procedures = not _book_plan_document(stored_rules)
+        elif stored_rules is not None:
+            # Keep, including an omitted intent. A different document in the
+            # save is not permission to replace the stored one.
+            out["procedures"] = stored_rules
+            hand_procedures = not _book_plan_document(stored_rules)
         else:
             from . import procedures as procedure_mod
             out["procedures"] = procedure_mod.normalize(document)
@@ -1579,6 +1622,8 @@ def _save_profile(posted: dict) -> dict:
     elif stored_rules is not None:
         out["procedures"] = stored_rules
         hand_procedures = not _book_plan_document(stored_rules)
+    if "procedures_history" not in out and isinstance(saved.get("procedures_history"), list):
+        out["procedures_history"] = list(saved["procedures_history"])[-8:]
     # A blank book compiles here. The document becomes the runtime only when
     # a reachable path exists, and only for a book that does not already run
     # on a family engine or a hand-authored procedure list. Prose never does.

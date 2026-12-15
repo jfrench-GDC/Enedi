@@ -458,3 +458,124 @@ class TestStudioRules(unittest.TestCase):
         self.assertEqual(preview["after"]["ticks"], preview["before"]["ticks"] - 1)
         with self.assertRaisesRegex(ValueError, "Quorum move and role"):
             preview_quorum({"kernels": template, "action": "shout", "role": "composer"})
+
+
+PROCEDURES = {
+    "version": 1, "revision": "sample-1",
+    "procedures": [
+        {"id": "pair", "label": "Read a pair",
+         "outputs": [{"name": "high", "type": "number"}, {"name": "sum", "type": "number"}],
+         "steps": [
+             {"op": "roll", "as": "dice", "count": {"lit": 2}, "sides": 20},
+             {"op": "set", "name": "high", "type": "number",
+              "value": {"read": "dice", "reading": "highest"}},
+             {"op": "set", "name": "sum", "type": "number",
+              "value": {"read": "dice", "reading": "sum"}},
+         ]},
+    ],
+}
+
+
+class TestProcedureIntent(unittest.TestCase):
+    """Page 6: keep, replace, and clear are explicit. A chapter edit does not switch the document."""
+
+    def test_a_different_post_keeps_the_stored_document_until_replace(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            draft = project(systems.save_profile({"name": "Kept", "family": "blank"}), {})
+            draft["mechanics"] = {**draft["mechanics"], "procedures": json.loads(json.dumps(PROCEDURES))}
+            draft = save_studio_book(draft, {})
+            self.assertEqual(draft["procedures_origin"], "authored")
+            self.assertEqual(draft["procedures_revision"], "sample-1")
+            path = Path(directory) / f"{draft['id']}.json"
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(stored["procedures"]["procedures"][0]["label"], "Read a pair")
+
+            changed = json.loads(json.dumps(PROCEDURES))
+            changed["procedures"][0]["label"] = "Read it differently"
+            draft["mechanics"] = {**draft["mechanics"], "procedures": changed}
+            draft["chapters"][0]["entries"].append({
+                "id": "margin-note", "kind": "rule", "title": "Margin", "text": "A chapter edit.",
+            })
+            kept = save_studio_book(draft, {})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(stored["procedures"]["procedures"][0]["label"], "Read a pair")
+            self.assertEqual(kept["procedures_origin"], "authored")
+            self.assertEqual(kept["runtime_status"], "procedures")
+            self.assertTrue(any(
+                entry.get("text") == "A chapter edit."
+                for chapter in kept["chapters"] for entry in chapter["entries"]
+            ))
+
+            draft = kept
+            draft["mechanics"] = {**draft["mechanics"], "procedures": changed}
+            draft["procedures_intent"] = "replace"
+            replaced = save_studio_book(draft, {})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(stored["procedures"]["procedures"][0]["label"], "Read it differently")
+            self.assertEqual(replaced["procedures_revision"], "sample-1")
+
+    def test_replace_adopts_the_generated_preview_and_clear_keeps_a_copy(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            draft = saved_copy()
+            path = Path(directory) / f"{draft['id']}.json"
+            self.assertNotIn("procedures", json.loads(path.read_text(encoding="utf-8")))
+            self.assertEqual(draft["procedures_origin"], "generated")
+            generated = draft["mechanics"]["procedures"]
+            draft["procedures_intent"] = "replace"
+            adopted = save_studio_book(draft, {})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(stored["procedures"], generated)
+            self.assertEqual(adopted["procedures_origin"], "authored")
+
+            adopted["procedures_intent"] = "clear"
+            cleared = save_studio_book(adopted, {})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("procedures", stored)
+            self.assertEqual(stored["procedures_history"][-1]["document"], generated)
+            self.assertEqual(cleared["procedures_origin"], "generated")
+
+            cleared.pop("procedures_intent", None)
+            again = save_studio_book(cleared, {})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("procedures", stored)
+            self.assertEqual(stored["procedures_history"][-1]["document"], generated)
+            self.assertEqual(again["procedures_origin"], "generated")
+
+    def test_a_compiled_book_names_its_origin(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            made = systems.save_profile({"name": "Reached", "family": "blank"})
+            made["book"]["sheet"] = [{
+                "id": "might", "kind": "stats", "title": "Might",
+                "fields": [{
+                    "name": "might", "type": "number", "owner": "personal",
+                    "default": 1, "min": 0, "max": 5, "readers": ["check"],
+                }],
+            }]
+            made["book"]["resolution"] = [{
+                "id": "check", "kind": "resolution", "title": "Check", "shape": "over",
+                "dice": {"die": 20, "count": 1, "rating": "might"}, "target": 10,
+                "bands": [{"name": "hit", "min": 1, "max": 25, "consumer": "hold"}],
+            }]
+            made["book"]["reading"] = [{
+                "id": "hold", "kind": "rule", "title": "Hold", "text": "Keep the result.",
+                "procedure": {"steps": [{
+                    "op": "set", "name": "held", "type": "boolean",
+                    "value": {"lit": True, "type": "boolean"},
+                }], "outputs": [{"name": "held", "type": "boolean"}]},
+            }]
+            saved = systems.save_profile(made)
+            projected = project(saved, {})
+            self.assertEqual(projected["procedures_origin"], "book")
+            self.assertTrue(projected["procedures_revision"].startswith("book-plan"))
+
+    def test_replace_rejects_a_stale_revision_and_an_unknown_intent(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            draft = project(systems.save_profile({"name": "Stale intent", "family": "blank"}), {})
+            draft["mechanics"] = {**draft["mechanics"], "procedures": json.loads(json.dumps(PROCEDURES))}
+            draft = save_studio_book(draft, {})
+            stale = {**draft, "revision": "not-the-revision", "procedures_intent": "replace"}
+            with self.assertRaisesRegex(ValueError, "changed on disk"):
+                save_studio_book(stale, {})
+            draft["procedures_intent"] = "adopt"
+            with self.assertRaisesRegex(ValueError, "keep, replace, or clear"):
+                save_studio_book(draft, {})

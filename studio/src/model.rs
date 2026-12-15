@@ -1502,6 +1502,15 @@ pub struct Book {
     /// The character sheet (`schema`) and the premades the catalog ships (`shipped`).
     #[serde(default, skip_serializing)]
     pub character_library: serde_json::Value,
+    /// Where the procedure document came from: authored, book, generated, or none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub procedures_origin: String,
+    /// Revision of that document. Empty when nothing is stored.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub procedures_revision: String,
+    /// What the next save does with the document: keep, replace, or clear.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub procedures_intent: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -9420,6 +9429,9 @@ impl Studio {
             characters: Vec::new(),
             forked_from: String::new(),
             character_library: serde_json::Value::Null,
+            procedures_origin: String::new(),
+            procedures_revision: String::new(),
+            procedures_intent: String::new(),
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
@@ -9445,6 +9457,26 @@ impl Studio {
 
     pub fn book_editable(&self) -> bool {
         self.open_book_doc().is_some_and(|book| !book.built_in || self.catalog_owner())
+    }
+
+    /// The next save's instruction for the procedure document.
+    pub fn set_procedures_intent(&mut self, intent: &str) {
+        if !self.book_editable() || !matches!(intent, "keep" | "replace" | "clear") {
+            return;
+        }
+        let Some(id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == id) else {
+            return;
+        };
+        book.procedures_intent = intent.into();
+        self.dirty = true;
+        self.status = match intent {
+            "replace" => "Save will store this procedure document.".into(),
+            "clear" => "Save will remove the stored procedure document. A copy is kept.".into(),
+            _ => "Save will keep the stored procedure document.".into(),
+        };
     }
 
     pub fn scenario_editable(&self) -> bool {
@@ -12937,6 +12969,9 @@ fn card_struggle() -> Book {
         characters: Vec::new(),
         forked_from: String::new(),
         character_library: serde_json::Value::Null,
+        procedures_origin: String::new(),
+        procedures_revision: String::new(),
+        procedures_intent: String::new(),
     }
 }
 

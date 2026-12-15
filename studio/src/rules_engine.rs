@@ -1836,4 +1836,36 @@ mod tests {
         assert!(rt.find("choose-strike").is_some());
         assert!(rt.find("engine-start").is_none());
     }
+
+    #[test]
+    fn the_save_intent_is_keep_replace_or_clear() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Save Intent");
+        studio.write_ruleset();
+        studio.show_engine_procedures();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        assert!(rt.find("procedures-origin").is_some());
+        assert!(rt.find("procedures-intent-keep").is_some());
+        click(&mut rt, "procedures-intent-replace");
+        assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "replace");
+        click(&mut rt, "procedures-intent-keep");
+        assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "keep");
+        click(&mut rt, "procedures-intent-clear");
+        assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "clear");
+        click(&mut rt, "procedure-new");
+        assert_eq!(
+            rt.state.open_book_doc().unwrap().procedures_intent,
+            "clear",
+            "Clear stays until the author chooses another intent"
+        );
+    }
 }
