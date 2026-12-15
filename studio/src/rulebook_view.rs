@@ -464,9 +464,15 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
                     },
                 )
             };
+            content = content.child(shape);
+            if !d.dice.trim().is_empty() && d.die_sides.trim().is_empty() {
+                content = content.child(read_field(k, "Kept dice phrase", &d.dice));
+            }
             content = content
-                .child(shape)
-                .child(field(Dice, "Dice", false))
+                .child(field(DieSides, "Die", false))
+                .child(field(DieCount, "Count", false))
+                .child(field(Rating, "Rating", false))
+                .child(field(Target, "Target", false))
                 .child(field(Job, "What it decides", false));
         }
         "stats" => {

@@ -17,9 +17,101 @@ from dmcore.systems import _normalize_credit
 from dmcore.world import empty_world, normalize_world
 
 
+def _whole_text(value):
+    if type(value) is int and not isinstance(value, bool):
+        return value
+    if type(value) is str and value.strip().lstrip("-").isdigit():
+        return int(value)
+    return None
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+
+
+def promote_resolution(entry: dict) -> dict:
+    """Die, count, and rating become the dice object the compiler accepts.
+
+    A leftover dice phrase is kept when those three are absent, so an
+    ambiguous string is not replaced with a default roll.
+    """
+    sides = _whole_text(entry.get("die_sides"))
+    count = _whole_text(entry.get("die_count"))
+    rating_text = str(entry.get("rating") or "").strip()
+    if sides is not None and count is not None:
+        dice = {"die": sides, "count": count}
+        if rating_text.lstrip("-").isdigit():
+            dice["rating"] = int(rating_text)
+        elif rating_text:
+            dice["rating"] = _slug(rating_text)
+        entry["dice"] = dice
+    for key in ("die_sides", "die_count"):
+        entry.pop(key, None)
+    target = _whole_text(entry.get("target"))
+    if target is not None:
+        entry["target"] = target
+    elif isinstance(entry.get("target"), str) and not entry["target"].strip():
+        entry.pop("target", None)
+    bands = entry.get("bands")
+    if isinstance(bands, list):
+        cleaned = []
+        for band in bands:
+            if not isinstance(band, dict):
+                continue
+            item = {
+                "name": str(band.get("name") or ""),
+                "consumer": str(band.get("consumer") or ""),
+            }
+            low = _whole_text(band.get("min"))
+            high = _whole_text(band.get("max"))
+            item["min"] = low if low is not None else band.get("min")
+            item["max"] = high if high is not None else band.get("max")
+            cleaned.append(item)
+        entry["bands"] = cleaned
+    return entry
+
+
+def studio_entry(entry: dict) -> dict:
+    """The editor's fields. A dice object comes back as die, count, and rating."""
+    row = {"text": "", **deepcopy(entry)}
+    dice = row.get("dice")
+    if isinstance(dice, dict):
+        if dice.get("die") is not None:
+            row["die_sides"] = str(dice.get("die"))
+        if dice.get("count") is not None:
+            row["die_count"] = str(dice.get("count"))
+        if dice.get("rating") is not None and not str(row.get("rating") or "").strip():
+            row["rating"] = str(dice.get("rating"))
+        row["dice"] = ""
+    target = row.get("target")
+    if isinstance(target, bool):
+        pass
+    elif isinstance(target, int):
+        row["target"] = str(target)
+    elif isinstance(target, dict):
+        row["target"] = str(target.get("ref") or "")
+    bands = row.get("bands")
+    if isinstance(bands, list):
+        shown = []
+        for band in bands:
+            if not isinstance(band, dict):
+                continue
+            shown.append({
+                "name": str(band.get("name") or ""),
+                "min": "" if band.get("min") is None else str(band.get("min")),
+                "max": "" if band.get("max") is None else str(band.get("max")),
+                "consumer": str(band.get("consumer") or ""),
+            })
+        row["bands"] = shown
+    return row
+
+
 ENTRY_FIELDS = {
     "rule": {},
-    "resolution": {"shape": str, "dice": str, "job": str},
+    "resolution": {
+        "shape": str, "dice": str, "job": str, "rating": str,
+        "die_sides": str, "die_count": str, "target": str, "bands": list,
+    },
     "stats": {"rating": str, "names": list},
     "track": {"size": int},
     "clock": {"size": int},
@@ -104,7 +196,7 @@ def project_chapters(source: dict, family: str, order: list | None = None) -> li
         order = [chapter for chapter in CHAPTER_BY_ID if source.get(chapter)]
     return [
         {**CHAPTER_BY_ID[chapter], "required": bool(required.get(chapter)),
-         "entries": [{"text": "", **deepcopy(entry)} for entry in source.get(chapter, [])]}
+         "entries": [studio_entry(entry) for entry in source.get(chapter, [])]}
         for chapter in order
     ]
 
@@ -284,6 +376,8 @@ def written_book(chapters: list, current: dict, *, fresh: bool = False) -> dict:
                 for row in entry["rows"]:
                     if any(type(value) is not int for value in row.get("cost", {}).values()):
                         raise ValueError("Table row spend must use whole numbers.")
+            if kind == "resolution":
+                entry = promote_resolution(entry)
             if "shape" in entry and entry["shape"] not in {shape["id"] for shape in SHAPES}:
                 raise ValueError("Pick a known resolution shape.")
             if any(row.get("to", "") not in LANDS_ON for row in entry.get("rows", [])):

@@ -31,6 +31,14 @@ pub struct EntryFields {
     pub section: String,
     pub shape: String,
     pub dice: String,
+    #[serde(default)]
+    pub die_sides: String,
+    #[serde(default)]
+    pub die_count: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub bands: Vec<OutcomeBand>,
     pub job: String,
     pub rating: String,
     pub names: Vec<String>,
@@ -43,6 +51,15 @@ pub struct EntryFields {
     pub when: String,
     pub ailments: bool,
     pub rows: Vec<TableRow>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct OutcomeBand {
+    pub name: String,
+    pub min: String,
+    pub max: String,
+    pub consumer: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -150,6 +167,9 @@ impl EntryKind {
 #[derive(Clone, Copy)]
 pub enum RuleField {
     Dice,
+    DieSides,
+    DieCount,
+    Target,
     Job,
     Rating,
     Stat(usize),
@@ -170,6 +190,9 @@ impl RuleField {
     pub fn key(self) -> String {
         match self {
             Self::Dice => "dice",
+            Self::DieSides => "die-sides",
+            Self::DieCount => "die-count",
+            Self::Target => "target",
             Self::Job => "job",
             Self::Rating => "rating",
             Self::CardType => "card-type",
@@ -192,6 +215,9 @@ impl RuleField {
         let d = &entry.details;
         match self {
             Self::Dice => &d.dice,
+            Self::DieSides => &d.die_sides,
+            Self::DieCount => &d.die_count,
+            Self::Target => &d.target,
             Self::Job => &d.job,
             Self::Rating => &d.rating,
             Self::Stat(i) => &d.names[i],
@@ -213,6 +239,9 @@ impl RuleField {
         let d = &mut entry.details;
         let target = match self {
             Self::Dice => &mut d.dice,
+            Self::DieSides => &mut d.die_sides,
+            Self::DieCount => &mut d.die_count,
+            Self::Target => &mut d.target,
             Self::Job => &mut d.job,
             Self::Rating => &mut d.rating,
             Self::Stat(i) => &mut d.names[i],
@@ -245,7 +274,7 @@ impl Entry {
         use RuleField::*;
         let d = &self.details;
         match self.kind.as_str() {
-            "resolution" => vec![Dice, Job],
+            "resolution" => vec![DieSides, DieCount, Rating, Target, Job],
             "stats" => [Rating]
                 .into_iter()
                 .chain((0..d.names.len()).map(Stat))

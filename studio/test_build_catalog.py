@@ -7,8 +7,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from dmcore import book, kernels, systems
+from dmcore.book_plan import compile as compile_book
 from studio.build_catalog import (
     light_reading, preview_quorum, project, project_chapters, reset_studio_book, save_studio_book,
+    written_book,
 )
 
 
@@ -579,3 +581,54 @@ class TestProcedureIntent(unittest.TestCase):
             draft["procedures_intent"] = "adopt"
             with self.assertRaisesRegex(ValueError, "keep, replace, or clear"):
                 save_studio_book(draft, {})
+
+
+class TestResolutionDice(unittest.TestCase):
+    def test_die_count_and_rating_replace_an_ambiguous_phrase(self):
+        chapters = [{
+            "id": "resolution",
+            "entries": [{
+                "id": "check", "kind": "resolution", "title": "Check", "text": "",
+                "shape": "over", "dice": "1d20+Insight vs 14",
+                "die_sides": "20", "die_count": "1", "rating": "Insight", "target": "14",
+                "bands": [{"name": "hit", "min": "1", "max": "25", "consumer": "hold"}],
+            }],
+        }]
+        written = written_book(chapters, {}, fresh=True)
+        row = written["resolution"][0]
+        self.assertEqual(row["dice"], {"die": 20, "count": 1, "rating": "insight"})
+        self.assertEqual(row["target"], 14)
+        self.assertNotIn("die_sides", row)
+        shown = next(chapter["entries"][0] for chapter in project_chapters(written, "blank")
+                     if chapter["id"] == "resolution")
+        self.assertEqual(shown["die_sides"], "20")
+        self.assertEqual(shown["die_count"], "1")
+        self.assertEqual(shown["rating"], "Insight")
+        self.assertEqual(shown["dice"], "")
+        kept = written_book([{
+            "id": "resolution",
+            "entries": [{
+                "id": "check", "kind": "resolution", "title": "Check", "text": "",
+                "shape": "over", "dice": "roll something",
+            }],
+        }], {}, fresh=True)
+        self.assertEqual(kept["resolution"][0]["dice"], "roll something")
+        book = {
+            "sheet": [{
+                "id": "insight", "kind": "stats", "title": "Insight",
+                "fields": [{
+                    "name": "Insight", "type": "number", "owner": "personal",
+                    "default": 1, "min": 0, "max": 5, "readers": ["check"],
+                }],
+            }],
+            "resolution": written["resolution"],
+            "reading": [{
+                "id": "hold", "kind": "rule", "title": "Hold", "text": "Keep the result.",
+                "procedure": {"steps": [{
+                    "op": "set", "name": "held", "type": "boolean",
+                    "value": {"lit": True, "type": "boolean"},
+                }], "outputs": [{"name": "held", "type": "boolean"}]},
+            }],
+        }
+        plan = compile_book(book)
+        self.assertTrue(plan["complete"], plan["diagnostics"])
