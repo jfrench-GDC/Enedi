@@ -413,6 +413,51 @@ def lost_copies(document: dict) -> list:
     return found
 
 
+def incompatible_versions(document: dict) -> list:
+    """A saved step may pin its operation version. Another version does not publish."""
+    if not isinstance(document, dict):
+        return []
+    live = {row["op"]: row["version"] for row in catalogue()}
+    found = []
+
+    def walk(steps, path: str) -> None:
+        if not isinstance(steps, list):
+            return
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict):
+                continue
+            if "version" in step:
+                op = step.get("op")
+                pinned = step.get("version")
+                if type(pinned) is not int or isinstance(pinned, bool) or live.get(op) != pinned:
+                    found.append(_diag(
+                        f"{path}.{index}",
+                        f"{op} is pinned to version {pinned}; this host publishes {live.get(op)}",
+                        "PLAN_UNAVAILABLE",
+                    ))
+            for key in ("steps", "then", "else"):
+                if isinstance(step.get(key), list):
+                    walk(step[key], f"{path}.{index}.{key}")
+
+    for proc in document.get("procedures") or []:
+        if isinstance(proc, dict):
+            walk(proc.get("steps"), f"procedures.{proc.get('id')}.steps")
+    behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else None
+    if behaviour is not None:
+        for proc in behaviour.get("procedures") or []:
+            if isinstance(proc, dict):
+                walk(proc.get("steps"), f"behaviour.{proc.get('id')}.steps")
+    return found
+
+
+def _refuse_foreign_catalogue(plan: dict) -> None:
+    """Opening a campaign uses this host's operation versions."""
+    live = {row["op"]: row["version"] for row in catalogue()}
+    for item in plan.get("operations") or []:
+        if not isinstance(item, dict) or live.get(item.get("op")) != item.get("version"):
+            raise ProcedureError("PLAN_UNAVAILABLE")
+
+
 def compile_document(document: dict) -> dict:
     """A plan, or every diagnostic. An invalid document does not publish."""
     if not isinstance(document, dict):
@@ -421,9 +466,9 @@ def compile_document(document: dict) -> dict:
     if version == 2:
         compiled = _compile_v2(document)
         if compiled.get("ok"):
-            copies = lost_copies(document)
-            if copies:
-                return {"ok": False, "diagnostics": copies}
+            blocked = lost_copies(document) + incompatible_versions(document)
+            if blocked:
+                return {"ok": False, "diagnostics": blocked}
         return compiled
     if version != 1:
         return {"ok": False, "diagnostics": [_diag("procedures.version", "version 1 or 2 is required", "INVALID")]}
@@ -436,8 +481,10 @@ def compile_document(document: dict) -> dict:
             diagnostics.append(item)
         return {"ok": False, "diagnostics": diagnostics}
     copies = lost_copies(document)
-    if copies:
-        return {"ok": False, "diagnostics": copies}
+    foreign = incompatible_versions(document)
+    blocked = copies + foreign
+    if blocked:
+        return {"ok": False, "diagnostics": blocked}
     plan = _plan_from_v1(document)
     return {"ok": True, "digest": plan["digest"], "plan": plan}
 
@@ -539,6 +586,7 @@ class PlanStore:
 
     def pin(self, published: dict, *, campaign_id: str) -> dict:
         """A campaign remembers the digest, not the ruleset's name."""
+        _refuse_foreign_catalogue(published["plan"])
         self.add(published)
         return {
             "record": "campaign",
@@ -555,6 +603,7 @@ class PlanStore:
             raise ProcedureError("PLAN_UNAVAILABLE")
         if pin.get("catalogue") and pin["catalogue"] != plan["catalogue_digest"]:
             raise ProcedureError("PLAN_UNAVAILABLE")
+        _refuse_foreign_catalogue(plan)
         _require_public(plan, procedure_id)
         return run(
             plan["document"], procedure_id, inputs or {},

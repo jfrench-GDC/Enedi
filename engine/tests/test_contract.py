@@ -264,6 +264,29 @@ class TestPublication(unittest.TestCase):
         self.assertFalse(compiled["ok"])
         self.assertTrue(any(row["code"] == "COPIED_LITERAL" for row in compiled["diagnostics"]))
 
+    def test_a_pinned_operation_version_must_match_this_host(self):
+        body = sample_v1()
+        body["procedures"][0]["steps"][0]["version"] = 1
+        compiled = compile_document(body)
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        self.assertIn({"op": "roll", "version": 1}, compiled["plan"]["operations"])
+        body["procedures"][0]["steps"][0]["version"] = 2
+        refused = compile_document(body)
+        self.assertFalse(refused["ok"])
+        self.assertTrue(any(row["code"] == "PLAN_UNAVAILABLE" for row in refused["diagnostics"]))
+
+        published = publish(sample_v1(), ruleset_id="sample")
+        store = PlanStore()
+        pin = store.pin(published, campaign_id="table")
+        plan = store.plans[pin["digest"]]
+        plan["operations"] = [
+            {**row, "version": 9} if row["op"] == "roll" else row
+            for row in plan["operations"]
+        ]
+        with self.assertRaises(ProcedureError) as raised:
+            store.resolve(pin, "pair", {}, force={"dice": [1, 1]})
+        self.assertEqual(str(raised.exception), "PLAN_UNAVAILABLE")
+
 
 class TestExpressions(unittest.TestCase):
     def test_halving_before_the_bonus_is_not_halving_the_sum(self):

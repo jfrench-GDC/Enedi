@@ -52,7 +52,7 @@ _PROC_KEYS = {
     "id", "label", "inputs", "outputs", "actor", "available", "cost", "reads",
     "steps", "visibility", "group", "when",
 }
-_STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source"}
+_STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source", "version"}
 _STEP_KEYS = {
     "roll": _STEP_COMMON | {
         "count", "sides", "mode", "instrument", "difficulty", "again", "cancel_ones",
