@@ -1,0 +1,254 @@
+"""Section 03. A campaign runs one pinned plan, and a saved decision resumes once."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from dmcore.contract import publish
+from dmcore.procedures import construct, document, run, view
+from dmcore.runtime import LIMITS, Archive, Group, Host, settle
+from dmcore.procedures import ProcedureError
+
+
+def _attack():
+    riposte = construct(
+        "riposte", "Riposte",
+        reads=[{"name": "blow", "type": "roll", "scope": "parent"}],
+        cost=[{"resource": "token", "amount": 1}],
+        steps=[{"op": "reroll", "roll": "blow", "count": 2, "success_at": 6}],
+    )
+    attack = construct(
+        "attack", "Attack",
+        steps=[
+            {"op": "roll", "as": "blow", "count": {"lit": 5}, "sides": 10, "mode": "successes",
+             "success_at": {"lit": 6}},
+            {"op": "wait", "kind": "reaction", "procedure": "riposte", "optional": True},
+            {"op": "set", "name": "successes", "type": "number",
+             "value": {"read": "blow", "reading": "successes"}},
+        ],
+        outputs=[{"name": "successes", "type": "number"}],
+    )
+    return document([attack, riposte], revision="interrupt", resources=[
+        {"id": "token", "min": 0, "max": 3, "initial": 1, "owner": "personal"},
+    ])
+
+
+def _bid():
+    return document([construct(
+        "bid", "Bid",
+        [{"op": "choice", "as": "bid_a", "participant": "ada", "visibility": "owner",
+          "type": "number", "options": [{"id": "2", "value": 2}, {"id": "3", "value": 3}]},
+         {"op": "choice", "as": "bid_b", "participant": "bo", "visibility": "owner",
+          "type": "number", "options": [{"id": "2", "value": 2}, {"id": "3", "value": 3}]},
+         {"op": "set", "name": "margin", "type": "number",
+          "value": {"calc": "sub", "of": [{"ref": "bid_a"}, {"ref": "bid_b"}]}}],
+        outputs=[{"name": "margin", "type": "number"}],
+    )], revision="bid")
+
+
+def _host(doc, name="camp", listeners=None):
+    directory = tempfile.TemporaryDirectory()
+    archive = Archive(str(Path(directory.name) / "procedures.sqlite"))
+    published = publish(doc, ruleset_id=name)
+    host = Host(archive, published, campaign_id=name, listeners=listeners)
+    host._directory = directory
+    return host
+
+
+class TestWindow(unittest.TestCase):
+    def test_priority_runs_before_the_write_and_after_cannot_edit_it(self):
+        settled = settle(5, [
+            {"id": "charm", "source": "charm", "stage": "before", "priority": 1, "mandatory": True, "add": 1},
+            {"id": "ward", "source": "prism", "stage": "before", "priority": 2, "mandatory": True, "add": 1},
+            {"id": "late", "source": "late", "stage": "after", "set": 0, "once": False},
+            {"id": "ward", "source": "prism", "stage": "before", "priority": 2, "mandatory": True, "add": 9},
+        ])
+        self.assertEqual(settled["value"], 7)
+        before = [row["id"] for row in settled["trace"] if row["stage"] == "before"]
+        self.assertEqual(before, ["ward", "charm"])
+        self.assertEqual(settled["trace"][0]["stage"], "propose")
+        apply = next(row for row in settled["trace"] if row["stage"] == "apply")
+        self.assertEqual(apply["delta"], 7)
+        self.assertTrue(any(row.get("refused") == "committed" for row in settled["trace"]))
+
+    def test_a_replacement_is_what_later_listeners_see(self):
+        settled = settle(5, [
+            {"id": "swap", "source": "veil", "stage": "replace", "replace": 1},
+            {"id": "ward", "source": "prism", "stage": "before", "priority": 1, "add": 2},
+        ])
+        self.assertEqual(settled["value"], 3)
+
+
+class TestGroup(unittest.TestCase):
+    def test_arrival_order_does_not_change_the_settlement(self):
+        snapshot = {"noise": 6}
+        ada_first = Group("g1", ["ada", "bo"], snapshot)
+        bo_first = Group("g1", ["ada", "bo"], snapshot)
+        self.assertEqual(ada_first.answer("ada", "n1")["status"], "waiting")
+        ada_done = ada_first.answer("bo", "c1")
+        bo_first.answer("bo", "c1")
+        bo_done = bo_first.answer("ada", "n1")
+        self.assertEqual(ada_done, bo_done)
+        self.assertEqual(ada_done["answers"], [("ada", "n1"), ("bo", "c1")])
+        self.assertEqual(ada_first.answer("bo", "other"), ada_done)
+        with self.assertRaises(ProcedureError):
+            Group("g2", ["ada"], snapshot).answer("ivo", "m1")
+        snapshot["noise"] = 0
+        self.assertEqual(ada_done["snapshot"]["noise"], 6)
+
+
+class TestHost(unittest.TestCase):
+    def test_a_saved_reaction_matches_an_uninterrupted_run_and_pays_once(self):
+        straight = run(
+            _attack(), "attack", {},
+            force={"blow": [8, 8, 8, 2, 2], "blow.reroll": [2, 2]},
+            choices=[{"reaction": "riposte"}],
+        )
+        host = _host(_attack())
+        opened = host.command({
+            "command_id": "c-open",
+            "kind": "start",
+            "procedure": "attack",
+            "seat": "ada",
+            "force": {"blow": [8, 8, 8, 2, 2], "blow.reroll": [2, 2]},
+        })
+        self.assertEqual(opened["status"], "waiting_reaction")
+        self.assertEqual(host.archive.session("camp")["budgets"]["instructions"] < LIMITS["instructions"], True)
+        again = Host(host.archive, host.published, campaign_id="camp")
+        done = again.command({
+            "command_id": "c-answer",
+            "kind": "answer",
+            "seat": "ada",
+            "choice": {"reaction": "riposte"},
+        })
+        self.assertEqual(done["outputs"]["successes"], straight["outputs"]["successes"])
+        self.assertEqual(done["outputs"]["successes"], 1)
+        self.assertEqual(done["spent"], 1)
+        repeated = again.command({
+            "command_id": "c-answer",
+            "kind": "answer",
+            "seat": "ada",
+            "choice": {"reaction": "riposte"},
+        })
+        self.assertEqual(repeated, done)
+        self.assertEqual(again.archive.counts()["commands"], 2)
+        stored = again.archive.session("camp")["session"]["values"]['["table", "token"]']
+        self.assertEqual(stored, 0)
+        with self.assertRaises(ProcedureError):
+            again.command({
+                "command_id": "c-answer",
+                "kind": "answer",
+                "choice": {"reaction": "pass"},
+            })
+        with self.assertRaises(ProcedureError):
+            again.command({"command_id": "c-second", "kind": "answer", "choice": {"reaction": "riposte"}})
+
+    def test_a_refusal_spends_nothing_and_a_missing_plan_is_not_written(self):
+        poor = document([construct(
+            "pay", "Pay",
+            [{"op": "set", "name": "ok", "type": "boolean", "value": {"lit": True, "type": "boolean"}}],
+            cost=[{"resource": "token", "amount": 1}],
+        )], revision="poor", resources=[
+            {"id": "token", "min": 0, "max": 3, "initial": 0, "owner": "personal"},
+        ])
+        host = _host(poor, "poor")
+        refused = host.command({"command_id": "c-no", "kind": "start", "procedure": "pay", "seat": "ada"})
+        self.assertEqual(refused["status"], "refused")
+        self.assertEqual(host.archive.session("poor")["session"]["values"]['["table", "token"]'], 0)
+        retry = host.command({"command_id": "c-no", "kind": "start", "procedure": "pay", "seat": "ada"})
+        self.assertEqual(retry, refused)
+
+        missing = _host(_attack(), "missing")
+        with self.assertRaises(ProcedureError):
+            missing.command({"command_id": "c-miss", "kind": "start", "procedure": "nope"})
+        self.assertEqual(missing.archive.counts()["commands"], 0)
+        self.assertIsNone(missing.archive.session("missing"))
+
+    def test_a_secret_bid_is_absent_from_the_other_seat(self):
+        host = _host(_bid(), "bid")
+        host.command({"command_id": "c-open", "kind": "start", "procedure": "bid", "seat": "ada"})
+        host.command({
+            "command_id": "c-ada",
+            "kind": "answer",
+            "seat": "ada",
+            "choice": {"option": "3"},
+        })
+        bo = host.view("bo")
+        ada = host.view("ada")
+        self.assertIn("bid_a", bo["hidden"])
+        self.assertNotIn("bid_a", bo["values"])
+        self.assertNotIn("3", json.dumps(bo))
+        self.assertEqual(ada["values"]["bid_a"], 3)
+        self.assertNotIn("bid_a", view({"session": host.archive.session("bid")["session"], "events": [], "outputs": {}}, "gm")["hidden"])
+
+    def test_listeners_settle_after_the_procedure_and_the_outbox_acks_once(self):
+        doc = document([construct(
+            "total", "Total",
+            [{"op": "set", "name": "total", "type": "number", "value": {"lit": 5}},
+             {"op": "emit", "event": "proposed", "for": "table"}],
+            outputs=[{"name": "total", "type": "number"}],
+        )], revision="total")
+        host = _host(doc, "total", listeners=[
+            {"id": "ward", "source": "prism", "stage": "before", "priority": 1, "add": 2},
+        ])
+        done = host.command({"command_id": "c1", "kind": "start", "procedure": "total", "seat": "ada"})
+        self.assertEqual(done["outputs"]["total"], 5)
+        self.assertEqual(done["settled"]["value"], 7)
+        self.assertEqual(host.archive.counts()["outbox"], 1)
+        event_id = "total:1:0"
+        self.assertEqual(host.archive.acknowledge(event_id), "acked")
+        self.assertEqual(host.archive.acknowledge(event_id), "acked")
+        self.assertEqual(host.archive.counts()["plans"], 1)
+        host.archive.put_plan(host.published)
+        self.assertEqual(host.archive.counts()["plans"], 1)
+
+    def test_recover_waits_for_a_fault_and_a_fresh_host_reloads_the_plan(self):
+        host = _host(_attack())
+        with self.assertRaises(ProcedureError):
+            host.command({"command_id": "c-recover", "kind": "recover"})
+        host.command({
+            "command_id": "c-open",
+            "kind": "start",
+            "procedure": "attack",
+            "force": {"blow": [8, 8, 8, 2, 2], "blow.reroll": [2, 2]},
+        })
+        reloaded = Host(host.archive, host.published, campaign_id="camp")
+        self.assertEqual(reloaded.view("ada")["status"], "waiting_reaction")
+        self.assertEqual(reloaded.archive.plan_document(host.published["digest"])["revision"], "interrupt")
+
+
+class TestProjection(unittest.TestCase):
+    def test_an_owner_event_is_not_in_the_other_players_view(self):
+        result = {
+            "status": "completed",
+            "outputs": {"margin": 1, "bid_a": 3},
+            "events": [
+                {"id": "public", "for": "table"},
+                {"id": "secret", "for": "table", "visibility": "owner", "owner": "ada"},
+            ],
+            "session": {"frames": [{
+                "locals_meta": {
+                    "bid_a": {"visibility": "owner", "owner": "ada", "value": 3},
+                },
+                "outputs": {},
+            }]},
+        }
+        bo = view(result, "bo")
+        ada = view(result, "ada")
+        self.assertEqual([event["id"] for event in bo["events"]], ["public"])
+        self.assertEqual([event["id"] for event in ada["events"]], ["public", "secret"])
+        self.assertNotIn("bid_a", bo["outputs"])
+        self.assertEqual(ada["values"]["bid_a"], 3)
+        self.assertEqual(json.dumps(bo), json.dumps(view({
+            **result,
+            "outputs": {"margin": 1, "bid_a": 9},
+            "session": {"frames": [{
+                "locals_meta": {"bid_a": {"visibility": "owner", "owner": "ada", "value": 9}},
+                "outputs": {},
+            }]},
+        }, "bo")))
+
+
+if __name__ == "__main__":
+    unittest.main()

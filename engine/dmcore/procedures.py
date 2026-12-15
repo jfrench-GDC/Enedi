@@ -2549,22 +2549,38 @@ def replay(case: dict) -> dict:
 
 
 def view(result: dict, who: str) -> dict:
-    """What one participant is allowed to see. Hidden bids stay with their owner."""
+    """The seat's result, built from what that seat may know.
+
+    A hidden value is omitted. It is not included and then covered up. Two
+    seats that differ only by a secret they cannot see get the same view.
+    """
     session = result.get("session") or {}
-    visible_events = []
-    for event in result.get("events") or []:
-        visible_events.append(event)
     hidden = []
-    frames = session.get("frames") or []
-    locals_hidden = []
-    for frame in frames:
+    visible = {}
+    for frame in session.get("frames") or []:
         for name, meta in (frame.get("locals_meta") or {}).items():
-            if not _can_see(meta, who):
-                locals_hidden.append(name)
+            if _can_see(meta, who):
+                visible[name] = meta.get("value")
+            else:
+                hidden.append(name)
+    events = []
+    for event in result.get("events") or []:
+        meta = {
+            "visibility": event.get("visibility", "public"),
+            "owner": event.get("owner"),
+            "selected": event.get("selected") or [],
+        }
+        if _can_see(meta, who):
+            events.append({key: value for key, value in event.items() if key != "session"})
+    outputs = {
+        key: value for key, value in (result.get("outputs") or {}).items() if key not in hidden
+    }
     return {
         "status": result.get("status"),
-        "events": visible_events,
-        "hidden": locals_hidden,
+        "events": events,
+        "outputs": outputs,
+        "values": visible,
+        "hidden": hidden,
         "who": who,
     }
 
