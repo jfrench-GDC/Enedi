@@ -17,6 +17,9 @@ use crate::world_edit::{
 
 pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
     let k = &shell::paper_kit();
+    if let Some(id) = s.drafts.get("@world.beat").map(|edit| edit.text.clone()).filter(|id| !id.is_empty()) {
+        return paper::page(k, "world-scroll", "Design / World", "World", beat_page(s, k, &id));
+    }
     let read_only = s.world_read_only();
     let world = s.world_view();
     let family = s.world_family();
@@ -148,7 +151,45 @@ fn light_test(s: &Studio, k: &Kit) -> El {
         Some(Err(error)) => panel.child(shell::prose(k, &error)),
         None => panel,
     };
-    panel.child(climate_uses(s, k, &world, &status))
+    panel
+}
+
+/// Named kit lights in the test panel. A bare number and a named item stay separate controls.
+fn kit_light_pills(s: &Studio, k: &Kit) -> El {
+    let chosen = s.world_test_item();
+    let lights = held_kit_lights(s);
+    let block = col().key("world-test-items").w_full().min_w(0.0).gap(6.0);
+    if lights.is_empty() {
+        return block;
+    }
+    block
+        .child(shell::kicker(k, "A kit light"))
+        .child(paper::option_pills(
+            k,
+            "world-test-item",
+            lights.into_iter().map(|(id, name, _)| (id.clone(), name, id == chosen)).collect(),
+            |s, id| s.world_test_set("item", id),
+        ))
+}
+
+/// Kit items that cast light, by name, so a test can hold the Dock Lantern rather than a bare number.
+fn held_kit_lights(s: &Studio) -> Vec<(String, String, i64)> {
+    let Some(book) = s.open_book_doc() else { return Vec::new() };
+    let mut rows: Vec<(String, String, i64)> = book
+        .kit
+        .table("items")
+        .iter()
+        .filter_map(|(id, row)| {
+            let light = row.get("light").and_then(Value::as_i64).unwrap_or(0);
+            if light <= 0 {
+                return None;
+            }
+            let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+            Some((id.clone(), name.to_string(), light))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    rows
 }
 
 fn signed(value: i64) -> String {
@@ -173,12 +214,25 @@ fn reading_view(s: &Studio, k: &Kit, world: &Value, reading: &Value) -> El {
     };
     let status = reading.get("status").and_then(Value::as_str).unwrap_or("");
     let level = reading.get("level").and_then(Value::as_str).unwrap_or("");
+    let raw_vision = int("/raw/vision");
+    let effective_vision = int("/effective/vision");
     let mut view = col().key("world-test-reading").w_full().min_w(0.0).gap(6.0);
     view = view
         .child(shell::kicker(k, "Raw climate"))
-        .child(shell::prose(k, &format!("{} · {}", name(status), costs("/raw"))))
+        .child(
+            shell::prose(k, &format!("{} · {}", name(status), costs("/raw")))
+                .key(format!("world-test-raw-{status}")),
+        )
+        .child(shell::prose(k, &format!("Raw vision {raw_vision}")).key(format!("world-test-raw-vision-{raw_vision}")))
         .child(shell::kicker(k, "Plays as"))
-        .child(shell::prose(k, &format!("{} · {}", name(level), costs("/effective"))));
+        .child(
+            shell::prose(k, &format!("{} · {}", name(level), costs("/effective")))
+                .key(format!("world-test-effective-{level}")),
+        )
+        .child(
+            shell::prose(k, &format!("Plays as vision {effective_vision}"))
+                .key(format!("world-test-effective-vision-{effective_vision}")),
+        );
     let entry_heal = int("/effective/entry_heal");
     if entry_heal > 0 {
         view = view.child(shell::prose(k, &format!("Heals {entry_heal} sanity on entry.")));
@@ -198,16 +252,22 @@ fn reading_view(s: &Studio, k: &Kit, world: &Value, reading: &Value) -> El {
     view.child(shell::prose(k, &format!("Total light {}", signed(int("/light")))))
 }
 
-/// Each scenario place that sits in this climate, with a way to open its board.
+/// Places that sit in this climate, and beats that set it over a place's own schedule.
 fn climate_uses(s: &Studio, k: &Kit, world: &Value, climate: &str) -> El {
     let label = world
         .pointer(&format!("/climates/{climate}"))
         .map(|row| row_label(row, climate))
         .unwrap_or_else(|| climate.to_string());
     let uses = s.climate_uses(climate);
-    let mut list = col().key("world-uses").w_full().min_w(0.0).gap(6.0).child(shell::kicker(k, &format!("Used by {label}")));
-    if uses.is_empty() {
-        return list.child(shell::prose(k, &format!("No scenario place on this ruleset is set to {}.", label.to_lowercase())));
+    let beats = s.climate_beats(climate);
+    let mut list = col()
+        .key("world-uses")
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .child(shell::kicker(k, &format!("Where {label} is read")));
+    if uses.is_empty() && beats.is_empty() {
+        return list.child(shell::prose(k, &format!("No scenario place or beat on this ruleset reads {}.", label.to_lowercase())));
     }
     for (id, title, places) in uses {
         let open = id.clone();
@@ -219,7 +279,113 @@ fn climate_uses(s: &Studio, k: &Kit, world: &Value, climate: &str) -> El {
                 .key(format!("world-use-{id}")),
         );
     }
+    for beat in beats {
+        let id = format!("{}:{}:{}", beat.scenario, beat.place, beat.index);
+        let from = world
+            .pointer(&format!("/climates/{}", beat.place_climate))
+            .map(|row| row_label(row, &beat.place_climate))
+            .unwrap_or_else(|| beat.place_climate.clone());
+        list = list.child(
+            Button::new(format!(
+                "{} / Round {} · {} · {from} stays, this beat sets {label}",
+                beat.place_name, beat.after_round, beat.verb
+            ))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |studio: &mut Studio| {
+                    crate::find::remember(studio);
+                    studio.draft_mut("@world.beat").text = id.clone();
+                })
+                .build(k)
+                .key(format!("world-beat-{}-{}-{}", beat.scenario, beat.place, beat.index)),
+        );
+    }
     list
+}
+
+/// The place's own schedule, the beat that overrides it, and the engine's current test, side by side.
+fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
+    let mut parts = id.split(':');
+    let scenario_id = parts.next().unwrap_or("");
+    let place_id = parts.next().unwrap_or("");
+    let index = parts.next().and_then(|text| text.parse::<usize>().ok()).unwrap_or(0);
+    let scene = s.scenarios.iter().find(|scene| scene.id == scenario_id);
+    let place = scene.and_then(|scene| scene.places.iter().find(|place| place.id == place_id));
+    let beat = place.and_then(|place| place.clock.get(index));
+    let Some((scene, place, beat)) = scene.zip(place).zip(beat).map(|((scene, place), beat)| (scene, place, beat)) else {
+        return shell::prose(k, "That beat is not on this ruleset.");
+    };
+    let world = s.world_view();
+    let name = |climate: &str| {
+        world
+            .pointer(&format!("/climates/{climate}"))
+            .map(|row| row_label(row, climate))
+            .unwrap_or_else(|| climate.to_string())
+    };
+    let place_name = if place.name.is_empty() { place.id.clone() } else { place.name.clone() };
+    let mut schedule = col()
+        .key("world-beat-schedule")
+        .min_w(0.0)
+        .gap(6.0)
+        .child(shell::kicker(k, "Original schedule"))
+        .child(
+            shell::prose(k, &format!("{place_name} starts as {}.", name(&place.climate)))
+                .key(format!("world-beat-schedule-{}", place.climate)),
+        );
+    for (at, step) in place.clock.iter().enumerate() {
+        let mark = if at == index { " · this beat" } else { "" };
+        schedule = schedule.child(
+            shell::prose(k, &format!("Round {} · {}{mark}", step.after_round, step.verb))
+                .key(format!("world-beat-step-{at}")),
+        );
+    }
+    let mut override_col = col()
+        .key("world-beat-override")
+        .min_w(0.0)
+        .gap(6.0)
+        .child(shell::kicker(k, "Scenario override"))
+        .child(
+            shell::prose(k, &format!("Round {} sets {}.", beat.after_round, name(&beat.climate)))
+                .key(format!("world-beat-override-{}", beat.climate)),
+        )
+        .child(
+            shell::prose(k, &format!("After round {}", beat.after_round))
+                .key(format!("world-beat-trigger-{}", beat.after_round)),
+        );
+    if !beat.text.is_empty() {
+        override_col = override_col.child(shell::prose(k, &beat.text).key("world-beat-text"));
+    }
+    let mut example = col().key("world-beat-example").min_w(0.0).gap(6.0).child(shell::kicker(k, "Example result"));
+    example = match s.world_test_reading() {
+        Some(Ok(reading)) => {
+            let raw = reading.pointer("/raw/vision").and_then(Value::as_i64).unwrap_or(0);
+            let effective = reading.pointer("/effective/vision").and_then(Value::as_i64).unwrap_or(0);
+            let level = reading.get("level").and_then(Value::as_str).unwrap_or("");
+            let status = reading.get("status").and_then(Value::as_str).unwrap_or("");
+            example
+                .child(
+                    shell::prose(k, &format!("Raw {} · vision {raw}", name(status)))
+                        .key(format!("world-beat-raw-vision-{raw}")),
+                )
+                .child(
+                    shell::prose(k, &format!("Plays as {} · vision {effective}", name(level)))
+                        .key(format!("world-beat-effective-vision-{effective}")),
+                )
+                .child(shell::prose(k, &format!("Level {level}")).key(format!("world-beat-level-{level}")))
+        }
+        Some(Err(error)) => example.child(shell::prose(k, &error)),
+        None => example.child(shell::prose(k, "The engine has not answered this test yet.")),
+    };
+    let held = s.world_test_item();
+    if !held.is_empty() {
+        example = example.child(shell::prose(k, &format!("Held {held}")).key(format!("world-beat-held-{held}")));
+    }
+    col()
+        .key("world-beat")
+        .w_full()
+        .min_w(0.0)
+        .gap(16.0)
+        .child(shell::kicker(k, &format!("{} · {place_name}", scene.title)))
+        .child(row().w_full().gap(18.0).flex_wrap().child(schedule).child(override_col).child(example))
 }
 
 fn section(k: &Kit, title: &str, blurb: &str, key: &str) -> El {
@@ -249,7 +415,7 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
     } else {
         "Light and weather bands. Severity orders them, vision is what they cost per round, and weather layers a band over a place's own light (fog over darkness is pitch black)."
     };
-    let mut card = section(k, "Climates", blurb, "world-climates");
+    let mut card = section(k, "Climates", blurb, "world-climates").child(kit_light_pills(s, k));
     let Some(map) = world.get("climates").and_then(Value::as_object) else { return card };
     for (id, row_value) in map {
         if read_only {
@@ -333,7 +499,8 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
             s.world_seed_label_drafts();
         }));
     }
-    card
+    let (status, _, _) = s.world_test();
+    card.child(climate_uses(s, k, world, &status))
 }
 
 fn statuses(s: &Studio, k: &Kit, read_only: bool) -> El {

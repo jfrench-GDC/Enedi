@@ -239,7 +239,8 @@ pub fn entry(
             .color(ink())
             .wrap()
             .w_full()
-            .min_w(0.0),
+            .min_w(0.0)
+            .key(format!("{key}-name")),
     );
     if !sub.is_empty() {
         body = body.child(support(k, sub));

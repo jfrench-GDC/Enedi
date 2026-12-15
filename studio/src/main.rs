@@ -1291,6 +1291,89 @@ mod tests {
         assert!(rt.state.open_book_doc().unwrap().built_in);
     }
 
+    #[test]
+    fn fog_and_the_dock_lantern_survive_the_slipway_beat() {
+        let mut rt = studio();
+        click(&mut rt, "nav-design-world");
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        let slipway_climate = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "minster-requiem")
+            .and_then(|scene| scene.places.iter().find(|place| place.id == "the-dock"))
+            .map(|place| place.climate.clone())
+            .unwrap_or_default();
+        assert_eq!(slipway_climate, "lit", "the Slipway's own climate is lit");
+        let authored_vision = rt.state.world_view()["climates"]["fog"]["vision"].clone();
+        click(&mut rt, "world-climate-row-fog");
+        click(&mut rt, "world-test-item-lantern");
+        rt.state.world_test_settle();
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.world_test(), ("fog".into(), String::new(), 2));
+        assert_eq!(rt.state.world_test_item(), "lantern");
+        assert!(rt.find("world-climate-row-fog").is_some(), "Fog stays the selected row");
+        assert!(rt.find("world-climate-row-fog-name").is_some(), "the Fog label stays on that row");
+        assert!(rt.find("world-test-item-lantern").is_some());
+        let before = rt.state.world_test_reading().expect("a reading").expect("the engine answered");
+        let raw = before.pointer("/raw/vision").and_then(|value| value.as_i64()).unwrap_or(-1);
+        let effective = before.pointer("/effective/vision").and_then(|value| value.as_i64()).unwrap_or(-1);
+        let level = before.get("level").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        assert!(rt.find(&format!("world-test-raw-vision-{raw}")).is_some(), "raw vision is labeled apart from the played value");
+        assert!(rt.find(&format!("world-test-effective-vision-{effective}")).is_some());
+        click(&mut rt, "world-beat-minster-requiem-the-dock-3");
+        settle(&mut rt);
+        assert!(rt.find("world-beat-schedule-lit").is_some(), "the original schedule stays lit");
+        assert!(rt.find("world-beat-override-fog").is_some(), "the fourth beat is the fog override");
+        assert!(rt.find("world-beat-trigger-4").is_some(), "it fires after round 4");
+        assert!(rt.find("world-beat-step-3").is_some());
+        assert!(rt.find("world-beat-held-lantern").is_some());
+        assert!(rt.find(&format!("world-beat-raw-vision-{raw}")).is_some());
+        assert!(rt.find(&format!("world-beat-effective-vision-{effective}")).is_some());
+        assert!(rt.find(&format!("world-beat-level-{level}")).is_some());
+        assert!(rt.find("world-climate-row-fog").is_none(), "the beat replaces the climate list");
+        click(&mut rt, "find-back");
+        rt.state.world_test_settle();
+        settle(&mut rt);
+        assert_eq!(rt.state.world_test(), ("fog".into(), String::new(), 2));
+        assert_eq!(rt.state.world_test_item(), "lantern");
+        assert!(rt.find("world-climate-row-fog").is_some());
+        assert!(rt.find("world-climate-row-fog-name").is_some());
+        assert!(rt.find("world-test-item-lantern").is_some());
+        assert!(rt.find("world-beat").is_none(), "Back leaves the beat");
+        assert!(rt.find(&format!("world-test-raw-vision-{raw}")).is_some(), "the raw value survives the trip");
+        assert!(rt.find(&format!("world-test-effective-vision-{effective}")).is_some());
+        let after = rt.state.world_test_reading().expect("a reading").expect("the engine answered");
+        assert_eq!(after.get("raw"), before.get("raw"));
+        assert_eq!(after.get("effective"), before.get("effective"));
+        assert_eq!(after.get("level"), before.get("level"));
+        let slipway_after = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "minster-requiem")
+            .and_then(|scene| scene.places.iter().find(|place| place.id == "the-dock"))
+            .map(|place| place.climate.clone())
+            .unwrap_or_default();
+        assert_eq!(slipway_after, "lit", "opening the beat does not write fog onto the Slipway");
+        assert_eq!(rt.state.world_view()["climates"]["fog"]["vision"], authored_vision, "the test does not rewrite Fog");
+        assert!(rt.state.open_book_doc().unwrap().built_in);
+        click(&mut rt, "world-test-held-0");
+        assert_eq!(rt.state.world_test_item(), "", "a numbered light is not the Dock Lantern");
+        assert_eq!(rt.state.world_test().2, 0);
+        let still_lit = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "minster-requiem")
+            .and_then(|scene| scene.places.iter().find(|place| place.id == "the-dock"))
+            .map(|place| place.climate.clone())
+            .unwrap_or_default();
+        assert_eq!(still_lit, "lit");
+    }
+
     fn type_into(rt: &mut Runtime<Studio>, words: &str) {
         for ch in words.chars() {
             rt.key(KeyEvent {

@@ -446,13 +446,40 @@ impl Studio {
 
     /// Change one input of the test and read the place again.
     pub fn world_test_set(&mut self, field: &str, value: &str) {
+        if field == "item" {
+            let light = self.kit_item_light(value).unwrap_or(0);
+            self.set_draft(TEST_ITEM, value);
+            self.set_draft(TEST_HELD, &light.to_string());
+            self.world_test_refresh();
+            return;
+        }
         let key = match field {
             "status" => TEST_STATUS,
             "weather" => TEST_WEATHER,
             _ => TEST_HELD,
         };
+        if field == "held" {
+            self.set_draft(TEST_ITEM, "");
+        }
         self.set_draft(key, value);
         self.world_test_refresh();
+    }
+
+    /// The held kit item the test is using, when the author picked one by name.
+    pub fn world_test_item(&self) -> String {
+        self.drafts.get(TEST_ITEM).map(|edit| edit.text.clone()).unwrap_or_default()
+    }
+
+    fn kit_item_light(&self, id: &str) -> Option<i64> {
+        let light = self
+            .open_book_doc()?
+            .kit
+            .table("items")
+            .get(id)?
+            .get("light")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0);
+        (light > 0).then_some(light)
     }
 
     /// Ask the engine what the place plays at. Runs when an input or the catalogue changes,
@@ -511,9 +538,10 @@ impl Studio {
     /// Where a climate is used: each scenario on this ruleset, with the places that sit in it.
     pub fn climate_uses(&self, climate: &str) -> Vec<(String, String, Vec<String>)> {
         let Some(book) = self.book.as_deref() else { return Vec::new() };
+        let forked = self.open_book_doc().map(|book| book.forked_from.clone()).unwrap_or_default();
         self.scenarios
             .iter()
-            .filter(|scene| scene.ruleset == book)
+            .filter(|scene| scene.ruleset == book || (!forked.is_empty() && scene.ruleset == forked))
             .filter_map(|scene| {
                 let places: Vec<String> = scene
                     .places
@@ -525,6 +553,46 @@ impl Studio {
             })
             .collect()
     }
+
+    /// Clock beats that set this climate, including a place whose own climate is different.
+    pub fn climate_beats(&self, climate: &str) -> Vec<ClimateBeat> {
+        let Some(book) = self.book.as_deref() else { return Vec::new() };
+        let forked = self.open_book_doc().map(|book| book.forked_from.clone()).unwrap_or_default();
+        let mut beats = Vec::new();
+        for scene in &self.scenarios {
+            if scene.ruleset != book && (forked.is_empty() || scene.ruleset != forked) {
+                continue;
+            }
+            for place in &scene.places {
+                for (index, beat) in place.clock.iter().enumerate() {
+                    if beat.climate != climate {
+                        continue;
+                    }
+                    beats.push(ClimateBeat {
+                        scenario: scene.id.clone(),
+                        place: place.id.clone(),
+                        place_name: if place.name.is_empty() { place.id.clone() } else { place.name.clone() },
+                        index,
+                        after_round: beat.after_round.clone(),
+                        verb: beat.verb.clone(),
+                        place_climate: place.climate.clone(),
+                    });
+                }
+            }
+        }
+        beats
+    }
+}
+
+/// One scenario beat that applies a shared climate over a place's own schedule.
+pub struct ClimateBeat {
+    pub scenario: String,
+    pub place: String,
+    pub place_name: String,
+    pub index: usize,
+    pub after_round: String,
+    pub verb: String,
+    pub place_climate: String,
 }
 
 /// The data families of the World page, in reading order: the rows a scenario draws on.
@@ -544,6 +612,7 @@ pub(crate) const WORLD_FAMILY: &str = "@world.family";
 const TEST_STATUS: &str = "@world.test.status";
 const TEST_WEATHER: &str = "@world.test.weather";
 const TEST_HELD: &str = "@world.test.held";
+const TEST_ITEM: &str = "@world.test.item";
 const TEST_READING: &str = "@world.test.reading";
 
 fn is_weather(row: &Value) -> bool {

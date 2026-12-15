@@ -482,6 +482,7 @@ fn position(place: &Return) -> Vec<(String, String)> {
                 || key.starts_with("@screens.")
                 || key.starts_with("@rules.")
                 || key.starts_with("@kit.")
+                || key.starts_with("@world.")
         })
         .cloned()
         .collect();
