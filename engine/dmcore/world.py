@@ -281,7 +281,185 @@ def normalize_world(raw: Any = None) -> dict[str, Any]:
     out["clock_ops"] = _normalize_labeled_map(
         raw.get("clock_ops"), default=_DEFAULT_CLOCK_OPS
     )
+    places = _normalize_places(raw.get("places"))
+    if places:
+        _attach_connections(places, raw.get("connections"))
+        out["places"] = places
+    conditions = _normalize_conditions(raw.get("conditions"))
+    if conditions:
+        out["conditions"] = conditions
+    clocks = _normalize_clocks(raw.get("clocks"))
+    if clocks:
+        out["clocks"] = clocks
+    tables = _normalize_tables(raw.get("tables"))
+    if tables:
+        out["tables"] = tables
     return out
+
+
+def _normalize_places(raw: Any) -> dict[str, dict]:
+    if not isinstance(raw, dict):
+        return {}
+    places: dict[str, dict] = {}
+    for key, row in raw.items():
+        if not isinstance(row, dict):
+            continue
+        ident = _slug(row.get("id") or key, fallback="")
+        if not ident:
+            continue
+        place: dict[str, Any] = {"name": str(row.get("name") or ident).strip()[:80] or ident}
+        climate = _slug(row.get("climate"), fallback="")
+        if climate:
+            place["climate"] = climate
+        links = _connection_rows(row.get("connections"))
+        if links:
+            place["connections"] = links
+        places[ident] = place
+        if len(places) >= 40:
+            break
+    return places
+
+
+def _connection_rows(raw: Any) -> list[dict]:
+    links = []
+    for edge in raw or []:
+        if isinstance(edge, str):
+            dest = _slug(edge, fallback="")
+            edge = {"to": dest} if dest else None
+        if not isinstance(edge, dict):
+            continue
+        dest = _slug(edge.get("to"), fallback="")
+        if not dest:
+            continue
+        link = {"to": dest}
+        if edge.get("directed"):
+            link["directed"] = True
+        if not any(seen["to"] == dest for seen in links):
+            links.append(link)
+        if len(links) >= 12:
+            break
+    return links
+
+
+def _attach_connections(places: dict, raw: Any) -> None:
+    for edge in raw or []:
+        if not isinstance(edge, dict):
+            continue
+        origin = _slug(edge.get("from") or edge.get("place"), fallback="")
+        dest = _slug(edge.get("to"), fallback="")
+        if not origin or not dest or origin not in places:
+            continue
+        links = places[origin].setdefault("connections", [])
+        if any(link.get("to") == dest for link in links):
+            continue
+        link = {"to": dest}
+        if edge.get("directed"):
+            link["directed"] = True
+        links.append(link)
+
+
+def _normalize_conditions(raw: Any) -> dict[str, dict]:
+    if not isinstance(raw, dict):
+        return {}
+    conditions = {}
+    for key, row in raw.items():
+        if not isinstance(row, dict):
+            continue
+        ident = _slug(row.get("id") or key, fallback="")
+        if not ident:
+            continue
+        item: dict[str, Any] = {"label": str(row.get("label") or ident).strip()[:40] or ident}
+        modifier = row.get("modifier")
+        if isinstance(modifier, int) and not isinstance(modifier, bool):
+            item["modifier"] = modifier
+        conditions[ident] = item
+        if len(conditions) >= 40:
+            break
+    return conditions
+
+
+def _normalize_clocks(raw: Any) -> dict[str, dict]:
+    if not isinstance(raw, dict):
+        return {}
+    clocks = {}
+    for key, row in raw.items():
+        if not isinstance(row, dict):
+            continue
+        ident = _slug(row.get("id") or key, fallback="")
+        if not ident:
+            continue
+        initial = row.get("initial")
+        maximum = row.get("max")
+        item: dict[str, Any] = {"label": str(row.get("label") or ident).strip()[:40] or ident}
+        if isinstance(initial, int) and not isinstance(initial, bool):
+            item["initial"] = initial
+        if isinstance(maximum, int) and not isinstance(maximum, bool):
+            item["max"] = maximum
+        clocks[ident] = item
+        if len(clocks) >= 40:
+            break
+    return clocks
+
+
+def _normalize_tables(raw: Any) -> list[dict]:
+    rows = list(raw.values()) if isinstance(raw, dict) else raw if isinstance(raw, list) else []
+    tables = []
+    for table in rows:
+        if not isinstance(table, dict):
+            continue
+        ident = _slug(table.get("id") or table.get("name"), fallback="") or "table"
+        item: dict[str, Any] = {"id": ident, "rows": []}
+        for key in ("min", "max"):
+            amount = table.get(key)
+            if isinstance(amount, int) and not isinstance(amount, bool):
+                item[key] = amount
+        for row in table.get("rows") or []:
+            if not isinstance(row, dict) or len(item["rows"]) >= 40:
+                continue
+            band: dict[str, Any] = {}
+            name = str(row.get("name") or row.get("result") or "").strip()
+            if name:
+                band["name"] = name[:40]
+            for key in ("min", "max"):
+                amount = row.get(key)
+                if isinstance(amount, int) and not isinstance(amount, bool):
+                    band[key] = amount
+            consumer = str(row.get("consumer") or row.get("output") or "").strip()
+            if consumer:
+                band["consumer"] = consumer[:64]
+            if band:
+                item["rows"].append(band)
+        tables.append(item)
+        if len(tables) >= 20:
+            break
+    return tables
+
+
+def check_tables(world: dict | None) -> None:
+    """A saved table covers its range once. A gap or an overlap is refused."""
+    from .page_checks import coverage_messages
+
+    if not isinstance(world, dict):
+        return
+    tables = world.get("tables") or []
+    if isinstance(tables, dict):
+        tables = list(tables.values())
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        low, high = table.get("min"), table.get("max")
+        if isinstance(low, bool) or isinstance(high, bool) or not isinstance(low, int) or not isinstance(high, int):
+            continue
+        bands = []
+        for row in table.get("rows") or []:
+            if not isinstance(row, dict):
+                raise ValueError("every band needs a range")
+            start, end = row.get("min"), row.get("max")
+            if isinstance(start, bool) or isinstance(end, bool) or not isinstance(start, int) or not isinstance(end, int):
+                raise ValueError("every band needs a range")
+            bands.append(row)
+        for _suffix, message in coverage_messages(bands, low, high):
+            raise ValueError(message)
 
 
 def climate_tables(world: dict | None = None) -> tuple[dict, dict, dict, dict]:

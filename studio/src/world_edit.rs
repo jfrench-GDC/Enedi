@@ -292,6 +292,66 @@ impl Studio {
         }
     }
 
+    /// A room in the climate the page is showing. The second room connects from the first.
+    pub fn add_world_place(&mut self) {
+        let (status, _, _) = self.world_test();
+        let climate = if status.is_empty() { "fog".to_string() } else { status };
+        let Some(world) = self.world_map() else { return };
+        let places = world.entry("places").or_insert_with(|| json!({}));
+        let Some(places) = places.as_object_mut() else { return };
+        let (id, name) = if !places.contains_key("room") {
+            ("room", "The room")
+        } else if !places.contains_key("hall") {
+            ("hall", "The hall")
+        } else {
+            return;
+        };
+        places.insert(id.into(), json!({ "name": name, "climate": climate }));
+        if id == "hall" {
+            if let Some(room) = places.get_mut("room").and_then(Value::as_object_mut) {
+                let open = room.get("connections").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
+                if open {
+                    room.insert("connections".into(), json!([{ "to": "hall" }]));
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Ruleset places that sit in this climate.
+    pub fn world_places_for(&self, climate: &str) -> Vec<(String, String)> {
+        let world = self.world_view();
+        let Some(map) = world.get("places").and_then(Value::as_object) else {
+            return Vec::new();
+        };
+        let mut rows: Vec<(String, String)> = map
+            .iter()
+            .filter(|(_, row)| row.get("climate").and_then(Value::as_str) == Some(climate))
+            .map(|(id, row)| {
+                let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+                (id.clone(), name.to_string())
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    /// Procedures that read this climate's modifiers or apply this condition.
+    pub fn world_rules_for(&self, key: &str) -> Vec<(String, String)> {
+        crate::procedure_ui::procedures(self)
+            .into_iter()
+            .filter(|row| reads_world(row, key))
+            .filter_map(|row| {
+                let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                if id.is_empty() {
+                    return None;
+                }
+                let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(&id).to_string();
+                Some((id, label))
+            })
+            .collect()
+    }
+
     pub fn world_row_add(&mut self, section: &str, name: &str) {
         let id = slug(name);
         if id.is_empty() {
@@ -617,6 +677,27 @@ const TEST_READING: &str = "@world.test.reading";
 
 fn is_weather(row: &Value) -> bool {
     row.get("weather").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// A procedure reads a climate when it names that resource, or a condition when it applies it.
+fn reads_world(value: &Value, key: &str) -> bool {
+    match value {
+        Value::Object(map) => {
+            let reference = map.get("ref").and_then(Value::as_str).unwrap_or("");
+            if reference == format!("resource.{key}")
+                || reference == format!("resource.{key}-vision")
+                || reference == format!("resource.{key}-sanity")
+            {
+                return true;
+            }
+            if map.get("op").and_then(Value::as_str) == Some("condition") && map.get("id").and_then(Value::as_str) == Some(key) {
+                return true;
+            }
+            map.values().any(|child| reads_world(child, key))
+        }
+        Value::Array(rows) => rows.iter().any(|child| reads_world(child, key)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

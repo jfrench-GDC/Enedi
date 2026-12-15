@@ -37,6 +37,8 @@ pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
             k,
             "Catalog ruleset: read-only. Make a copy to change its world.",
         ));
+    } else if s.compiles_from_rules() {
+        body = body.child(places_author(s, k));
     }
     let options = WORLD_FAMILIES
         .iter()
@@ -260,14 +262,31 @@ fn climate_uses(s: &Studio, k: &Kit, world: &Value, climate: &str) -> El {
         .unwrap_or_else(|| climate.to_string());
     let uses = s.climate_uses(climate);
     let beats = s.climate_beats(climate);
+    let ruleset_places = s.world_places_for(climate);
+    let rules = s.world_rules_for(climate);
     let mut list = col()
         .key("world-uses")
         .w_full()
         .min_w(0.0)
         .gap(6.0)
         .child(shell::kicker(k, &format!("Where {label} is read")));
-    if uses.is_empty() && beats.is_empty() {
+    if uses.is_empty() && beats.is_empty() && ruleset_places.is_empty() && rules.is_empty() {
         return list.child(shell::prose(k, &format!("No scenario place or beat on this ruleset reads {}.", label.to_lowercase())));
+    }
+    for (id, rule) in rules {
+        let open = id.clone();
+        list = list
+            .child(shell::prose(k, &format!("{rule} reads this")).key(format!("world-rule-{id}")))
+            .child(
+                Button::new("Open")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |studio: &mut Studio| studio.show_engine_procedures())
+                    .build(k)
+                    .key(format!("world-rule-open-{open}")),
+            );
+    }
+    for (id, name) in ruleset_places {
+        list = list.child(shell::prose(k, &format!("{name} sits in {label}")).key(format!("world-place-{id}")));
     }
     for (id, title, places) in uses {
         let open = id.clone();
@@ -504,7 +523,11 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
 }
 
 fn statuses(s: &Studio, k: &Kit, read_only: bool) -> El {
-    string_section(
+    let mut page = col().w_full().min_w(0.0).gap(14.0);
+    if let Some(rules) = condition_rules(s, k) {
+        page = page.child(rules);
+    }
+    page.child(string_section(
         s,
         k,
         "statuses",
@@ -512,7 +535,60 @@ fn statuses(s: &Studio, k: &Kit, read_only: bool) -> El {
         "Named conditions a play, a beat or a weak point can put on someone. Every status dropdown in the builder offers these.",
         "Add a condition",
         read_only,
+    ))
+}
+
+fn places_author(s: &Studio, k: &Kit) -> El {
+    let mut card = section(
+        k,
+        "Places",
+        "Rooms this ruleset can put a scene in. A connection is how you leave one for another.",
+        "world-places",
+    );
+    if let Some(map) = s.world_view().get("places").and_then(Value::as_object) {
+        for (id, row) in map {
+            let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+            let climate = row.get("climate").and_then(Value::as_str).unwrap_or("");
+            let to = row.pointer("/connections/0/to").and_then(Value::as_str).unwrap_or("");
+            let note = if to.is_empty() {
+                format!("Climate {climate}")
+            } else {
+                format!("Climate {climate} · to {to}")
+            };
+            card = card.child(shell::prose(k, &format!("{name} · {note}")).key(format!("world-authored-{id}")));
+        }
+    }
+    card.child(
+        Button::new("Add a place")
+            .variant(ButtonVariant::Outline)
+            .on_press(|studio: &mut Studio| studio.add_world_place())
+            .build(k)
+            .key("world-add-place"),
     )
+}
+
+fn condition_rules(s: &Studio, k: &Kit) -> Option<El> {
+    let mut names = s.world_list("statuses");
+    if let Some(map) = s.world_view().get("conditions").and_then(Value::as_object) {
+        for id in map.keys() {
+            if !names.iter().any(|have| have == id) {
+                names.push(id.clone());
+            }
+        }
+    }
+    let mut list = col().key("world-condition-rules").w_full().min_w(0.0).gap(6.0);
+    let mut shown = false;
+    for name in names {
+        for (id, label) in s.world_rules_for(&name) {
+            shown = true;
+            let open = id.clone();
+            list = list.child(
+                shell::prose(k, &format!("{label} applies {name}"))
+                    .key(format!("world-condition-{name}-{open}")),
+            );
+        }
+    }
+    shown.then_some(list)
 }
 
 fn string_section(
@@ -712,4 +788,56 @@ fn clock_types(s: &Studio, k: &Kit, layer: &mut Vec<El>, world: &Value, read_onl
         }));
     }
     card
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime, TextEdit};
+
+    fn view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        let mut layer = Vec::new();
+        workspace(s, &shell::paper_kit(), &mut layer)
+    }
+
+    #[test]
+    fn a_climate_shows_the_place_and_the_rule_that_read_it() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("World Book");
+        studio.write_ruleset();
+        studio.show_world();
+        studio.world_test_set("status", "fog");
+        studio.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [
+                        {"op": "set", "name": "total", "value": {"ref": "resource.fog"}},
+                        {"op": "condition", "id": "Bleeding", "target": "self"}
+                    ]
+                }]
+            }),
+        );
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (900.0, 2200.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "world-add-place");
+        click(&mut rt, "world-add-place");
+        assert!(rt.find("world-place-room").is_some(), "the room that sits in fog is listed");
+        assert!(rt.find("world-rule-search").is_some(), "the rule that reads fog is listed");
+        let book = rt.state.books.iter().find(|book| book.id == "world-book").expect("world book");
+        assert_eq!(book.world["places"]["room"]["connections"][0]["to"], "hall");
+        click(&mut rt, "world-family-statuses");
+        assert!(rt.find("world-condition-Bleeding-search").is_some(), "the rule that applies the condition is listed");
+    }
 }

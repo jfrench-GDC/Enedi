@@ -1675,6 +1675,7 @@ def _save_profile(posted: dict) -> dict:
     if characters:
         from .creation import own_characters
         out["characters"] = own_characters(ruleset_id, characters, {**current, **out})
+    worlds.check_tables(out.get("world"))
     path = OVERLAY_DIR / f"{ruleset_id}.json"
     tmp = None
     try:

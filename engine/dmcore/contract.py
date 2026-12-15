@@ -656,6 +656,179 @@ def _compile_kit(kit: dict, templates: list, diagnostics: list) -> None:
             found.update(extra)
 
 
+def _optional_int(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _put_track(tracks: list, row: dict) -> None:
+    for existing in tracks:
+        if existing.get("id") == row["id"]:
+            existing.update({key: value for key, value in row.items() if key != "id"})
+            return
+    tracks.append(row)
+
+
+def _place_rows(world: dict) -> list:
+    raw = world.get("places")
+    if not isinstance(raw, dict):
+        return []
+    places = []
+    for key, row in raw.items():
+        if not isinstance(row, dict):
+            continue
+        ident = str(row.get("id") or key).strip()
+        if not ident:
+            continue
+        place = {"id": ident, "name": str(row.get("name") or ident)}
+        climate = str(row.get("climate") or "").strip()
+        if climate:
+            place["climate"] = climate
+        links = []
+        for edge in row.get("connections") or []:
+            if isinstance(edge, str) and edge.strip():
+                links.append({"to": edge.strip()})
+                continue
+            if not isinstance(edge, dict) or not str(edge.get("to") or "").strip():
+                continue
+            link = {"to": str(edge["to"]).strip()}
+            if edge.get("directed"):
+                link["directed"] = True
+            links.append(link)
+        if links:
+            place["connections"] = links
+        places.append(place)
+    return places
+
+
+def _compile_world(world, add, places, tables, tracks, conditions, diagnostics, coverage_messages, needs_consumer):
+    """Places, connections, climates, conditions, clocks, and tables become definitions."""
+    climates = world.get("climates") if isinstance(world.get("climates"), dict) else {}
+    authored = _place_rows(world)
+    climate_ids = []
+    for climate_id, row in climates.items():
+        if not isinstance(row, dict):
+            continue
+        climate_ids.append(str(climate_id))
+        if "severity" in row:
+            add(str(climate_id), row.get("severity") or 0, f"world.climates.{climate_id}.severity")
+            if not authored:
+                places.append({"id": str(climate_id), "severity": int(row.get("severity") or 0)})
+        for field in ("vision", "sanity"):
+            if field not in row:
+                continue
+            amount = _optional_int(row.get(field))
+            if amount is None:
+                continue
+            add(
+                f"{climate_id}-{field}", amount, f"world.climates.{climate_id}.{field}",
+                low=min(0, amount), high=max(99, amount),
+            )
+    places.extend(authored)
+    raw_conditions = world.get("conditions") if isinstance(world.get("conditions"), dict) else {}
+    condition_ids = []
+    for key, row in raw_conditions.items():
+        if not isinstance(row, dict):
+            continue
+        ident = str(row.get("id") or key).strip()
+        if not ident:
+            continue
+        condition_ids.append(ident)
+        entry = {"id": ident, "label": str(row.get("label") or ident)}
+        amount = _optional_int(row.get("modifier")) if "modifier" in row else None
+        if amount is not None:
+            add(ident, amount, f"world.conditions.{ident}.modifier", low=min(0, amount), high=max(99, amount))
+            entry["modifier"] = amount
+        conditions.append(entry)
+    clocks = world.get("clocks") if isinstance(world.get("clocks"), dict) else {}
+    for key, row in clocks.items():
+        if not isinstance(row, dict):
+            continue
+        ident = str(row.get("id") or key).strip()
+        if not ident:
+            continue
+        initial = _optional_int(row.get("initial"))
+        if initial is None:
+            initial = 0
+        maximum = _optional_int(row.get("max"))
+        if maximum is None:
+            maximum = max(99, initial)
+        if maximum < initial:
+            maximum = initial
+        _put_track(tracks, {
+            "id": ident,
+            "label": str(row.get("label") or ident),
+            "min": min(0, initial),
+            "max": maximum,
+            "initial": initial,
+            "owner": "shared",
+        })
+    raw_tables = world.get("tables") or []
+    if isinstance(raw_tables, dict):
+        raw_tables = list(raw_tables.values())
+    for table in raw_tables:
+        if not isinstance(table, dict):
+            continue
+        tables.append(table)
+        low = table.get("min")
+        high = table.get("max")
+        rows = [row for row in table.get("rows") or [] if isinstance(row, dict)]
+        path = f"world.tables.{table.get('id') or 'table'}"
+        if isinstance(low, int) and isinstance(high, int) and not isinstance(low, bool):
+            for suffix, message in coverage_messages(rows, low, high):
+                diagnostics.append(_diag(f"{path}{suffix}", message, "COVERAGE"))
+        for row in rows:
+            if not str(row.get("consumer") or row.get("output") or "").strip():
+                diagnostics.append(_diag(f"{path}.{row.get('name') or 'row'}", needs_consumer, "MISSING_REFERENCE"))
+    return climate_ids, condition_ids
+
+
+def _world_uses(procedures, places, climate_ids, condition_ids) -> dict:
+    """Places sitting in a climate, and procedures that read a climate or a condition."""
+    uses = {ident: {"places": [], "rules": []} for ident in list(climate_ids) + list(condition_ids)}
+
+    def bucket(ident):
+        return uses.setdefault(str(ident), {"places": [], "rules": []})
+
+    for place in places:
+        climate = str(place.get("climate") or "")
+        if climate and place.get("id") not in bucket(climate)["places"]:
+            bucket(climate)["places"].append(place["id"])
+    for proc in procedures:
+        if not isinstance(proc, dict) or not proc.get("id"):
+            continue
+        pid = str(proc["id"])
+        for ident in climate_ids:
+            needles = (f"resource.{ident}", f"resource.{ident}-vision", f"resource.{ident}-sanity")
+            if any(_mentions(proc, needle) for needle in needles) and pid not in bucket(ident)["rules"]:
+                bucket(ident)["rules"].append(pid)
+        for ident in condition_ids:
+            if (_mentions(proc, f"resource.{ident}") or _mentions_condition(proc, ident)) and pid not in bucket(ident)["rules"]:
+                bucket(ident)["rules"].append(pid)
+    return uses
+
+
+def _mentions(node, needle: str) -> bool:
+    if isinstance(node, dict):
+        if node.get("ref") == needle:
+            return True
+        return any(_mentions(child, needle) for child in node.values())
+    if isinstance(node, list):
+        return any(_mentions(child, needle) for child in node)
+    return False
+
+
+def _mentions_condition(node, ident: str) -> bool:
+    if isinstance(node, dict):
+        if node.get("op") == "condition" and str(node.get("id") or "") == ident:
+            return True
+        return any(_mentions_condition(child, ident) for child in node.values())
+    if isinstance(node, list):
+        return any(_mentions_condition(child, ident) for child in node)
+    return False
+
+
 def compile_profile(profile: dict) -> dict:
     """One version-2 plan from the saved ruleset. The book is not an input."""
     from .page_checks import NEEDS_CONSUMER, cost_message, coverage_messages
@@ -734,25 +907,11 @@ def compile_profile(profile: dict) -> dict:
                 diagnostics.append(_diag(f"kit.items.{item_key}.plays", message, "INVALID"))
     places = []
     tables = []
+    conditions = []
     world = profile.get("world") if isinstance(profile.get("world"), dict) else {}
-    for climate_id, row in (world.get("climates") or {}).items():
-        if isinstance(row, dict) and "severity" in row:
-            add(str(climate_id), row.get("severity") or 0, f"world.climates.{climate_id}.severity")
-            places.append({"id": str(climate_id), "severity": int(row.get("severity") or 0)})
-    for table in world.get("tables") or []:
-        if not isinstance(table, dict):
-            continue
-        tables.append(table)
-        low = table.get("min")
-        high = table.get("max")
-        rows = [row for row in table.get("rows") or [] if isinstance(row, dict)]
-        path = f"world.tables.{table.get('id') or 'table'}"
-        if isinstance(low, int) and isinstance(high, int) and not isinstance(low, bool):
-            for suffix, message in coverage_messages(rows, low, high):
-                diagnostics.append(_diag(f"{path}{suffix}", message, "COVERAGE"))
-        for row in rows:
-            if not str(row.get("consumer") or row.get("output") or "").strip():
-                diagnostics.append(_diag(f"{path}.{row.get('name') or 'row'}", NEEDS_CONSUMER, "MISSING_REFERENCE"))
+    climate_ids, condition_ids = _compile_world(
+        world, add, places, tables, tracks, conditions, diagnostics, coverage_messages, NEEDS_CONSUMER,
+    )
     _compile_kit(kit, templates, diagnostics)
     if diagnostics:
         return {
@@ -781,6 +940,7 @@ def compile_profile(profile: dict) -> dict:
             "zones": [],
             "tracks": tracks,
             "instruments": [],
+            **({"conditions": conditions} if conditions else {}),
             **limits,
         },
         "values": values,
@@ -803,6 +963,7 @@ def compile_profile(profile: dict) -> dict:
     compiled["document"] = document
     compiled["sources"] = sources
     compiled["readers"] = _value_readers(procedures, [row["id"] for row in values])
+    compiled["uses"] = _world_uses(procedures, places, climate_ids, condition_ids)
     return compiled
 
 
