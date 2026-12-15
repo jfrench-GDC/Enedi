@@ -787,7 +787,27 @@ def merge_rules(sheet: str, posted) -> dict:
     if "reactions_per_round" in base:
         base["reactions_per_round"] = max(1, min(REACTIONS_PER_ROUND_MAX,
                                                  int(base["reactions_per_round"])))
+    if sheet == "written" and isinstance(posted, dict):
+        for key, value in posted.items():
+            if key not in base and _author_value(value):
+                base[key] = copy.deepcopy(value)
     return base
+
+
+def _author_value(value) -> bool:
+    """A number, switch, list, die, or table an author added on a new ruleset."""
+    if isinstance(value, bool) or isinstance(value, int):
+        return True
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return True
+    if isinstance(value, str) and value[:1].isdigit() and "d" in value:
+        count, _, sides = value.partition("d")
+        return count.isdigit() and sides.isdigit() and int(count) >= 1 and int(sides) >= 2
+    if isinstance(value, dict) and value and all(
+        isinstance(item, int) and not isinstance(item, bool) for item in value.values()
+    ):
+        return True
+    return False
 
 
 def catalog_for(sheet: str) -> list[dict]:

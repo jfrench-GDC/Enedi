@@ -1755,6 +1755,7 @@ mod tests {
                         "outputs": [{"name": "hit", "type": "boolean"}],
                         "steps": [
                             {"op": "roll", "as": "blow", "count": {"lit": 1}, "sides": 20},
+                            {"op": "set", "name": "spent", "type": "number", "value": {"ref": "value.pool"}},
                             {"op": "call", "procedure": "riposte", "max_depth": 4}
                         ]
                     },
@@ -2058,5 +2059,51 @@ mod tests {
         click(&mut rt, "procedure-add-loop");
         click(&mut rt, "engine-step-3");
         assert!(rt.find("engine-bound-repeat").is_some());
+    }
+
+    #[test]
+    fn a_new_ruleset_reads_a_typed_value_and_disables_a_family_setting() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Value Book");
+        studio.write_ruleset();
+        studio.set_mechanic("target", serde_json::json!(4));
+        studio.set_mechanic("reactions_per_round", serde_json::json!(1));
+        studio.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [
+                    {
+                        "id": "search",
+                        "label": "Search",
+                        "steps": [{"op": "set", "name": "total", "type": "number", "value": {"ref": "value.target"}}]
+                    },
+                    {
+                        "id": "decoy",
+                        "label": "target",
+                        "steps": [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}]
+                    }
+                ]
+            }),
+        );
+        studio.show_engine_values();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (900.0, 1600.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("engine-read-target-search").is_some(), "search reads value.target");
+        assert!(rt.find("engine-read-target-decoy").is_none(), "a label is not a reader");
+        assert!(rt.find("value-family-reactions_per_round").is_some());
+        assert!(rt.find("ev:reactions_per_round").is_none(), "the family setting cannot be edited");
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "value-add-switch");
+        let added = rt.state.mechanic("value").expect("a switch value");
+        assert!(added.as_bool().is_some());
+        assert!(rt.find("ev-switch-value").is_some());
     }
 }

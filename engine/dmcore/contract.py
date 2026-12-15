@@ -572,13 +572,8 @@ def compile_profile(profile: dict) -> dict:
     for proc in procedures:
         proc.setdefault("automation_level", "Manual")
         _step_ops(proc.get("steps"), ops)
-    values = []
     rules = profile.get("rules") if isinstance(profile.get("rules"), dict) else {}
-    for key, value in rules.items():
-        if key == "procedures" or isinstance(value, bool):
-            continue
-        if isinstance(value, int):
-            values.append({"id": str(key), "type": "number", "initial": value})
+    values = _typed_values(rules)
     document = {
         "version": 2,
         "id": str(profile.get("id") or "ruleset"),
@@ -615,6 +610,7 @@ def compile_profile(profile: dict) -> dict:
     compiled["builtin"] = False
     compiled["document"] = document
     compiled["sources"] = sources
+    compiled["readers"] = _value_readers(procedures, [row["id"] for row in values])
     return compiled
 
 
@@ -917,11 +913,76 @@ def lower_v2(document: dict) -> dict:
             procedures.append({key: value for key, value in proc.items() if key != "automation_level"})
         else:
             procedures.append(proc)
-    return document_from_parts(
+    lowered = document_from_parts(
         procedures,
         revision=str(document.get("revision") or "1"),
         definitions=definitions,
     )
+    values = document.get("values")
+    if isinstance(values, list) and values:
+        lowered["values"] = copy.deepcopy(values)
+    return lowered
+
+
+def _typed_values(rules: dict) -> list:
+    rows = []
+    for key, value in rules.items():
+        if key == "procedures" or not isinstance(key, str):
+            continue
+        row = _one_value(key, value)
+        if row:
+            rows.append(row)
+    return rows
+
+
+def _one_value(key: str, value):
+    if isinstance(value, bool):
+        return {"id": key, "type": "switch", "initial": value}
+    if isinstance(value, int):
+        return {"id": key, "type": "number", "initial": value}
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return {"id": key, "type": "list", "initial": list(value)}
+    if isinstance(value, str):
+        count, _, sides = value.partition("d")
+        if count.isdigit() and sides.isdigit() and int(count) >= 1 and int(sides) >= 2:
+            return {"id": key, "type": "dice", "initial": value}
+    if (
+        isinstance(value, dict) and value
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in value.values())
+    ):
+        return {"id": key, "type": "table", "initial": {str(name): item for name, item in value.items()}}
+    return None
+
+
+def _value_readers(procedures: list, ids: list) -> dict:
+    """Procedures that name value.<id>, plus the recorded reaction allowance."""
+    found = {item: [] for item in ids}
+
+    def note(name: str, procedure_id: str) -> None:
+        if name in found and procedure_id and procedure_id not in found[name]:
+            found[name].append(procedure_id)
+
+    def walk(node, procedure_id: str) -> bool:
+        reaction = False
+        if isinstance(node, dict):
+            ref = node.get("ref")
+            if isinstance(ref, str) and ref.startswith("value."):
+                note(ref[6:], procedure_id)
+            if node.get("resource") == "reaction" or node.get("track") == "reaction":
+                reaction = True
+            for child in node.values():
+                if walk(child, procedure_id):
+                    reaction = True
+        elif isinstance(node, list):
+            for child in node:
+                if walk(child, procedure_id):
+                    reaction = True
+        return reaction
+
+    for proc in procedures:
+        if isinstance(proc, dict) and walk(proc, str(proc.get("id") or "")):
+            note("reactions_per_round", str(proc.get("id") or ""))
+    return found
 
 
 def document_from_parts(procedures: list, *, revision: str, definitions: dict) -> dict:

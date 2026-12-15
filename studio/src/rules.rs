@@ -1729,6 +1729,63 @@ fn section_option(book: &crate::model::Book, section: &crate::model::RulingSecti
     }
 }
 
+fn family_engine_key(key: &str) -> bool {
+    matches!(
+        key,
+        "reactions_per_round"
+            | "failed_counter_resolves"
+            | "die_count"
+            | "die_sides"
+            | "face_cap"
+            | "point_budget"
+            | "prof_divisor"
+            | "prof_cap"
+            | "crit_face"
+            | "fumble_face"
+            | "crit_multiplier"
+            | "verb_phase"
+            | "again"
+            | "botch"
+            | "marginal_at"
+            | "complete_at"
+            | "exceptional_at"
+    )
+}
+
+fn value_control(s: &Studio, k: &Kit, book: &crate::model::Book, key: &str, control: El) -> El {
+    if s.compiles_from_rules() && family_engine_key(key) {
+        return col()
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .key(format!("value-family-{key}"))
+            .child(shell::kicker(k, "Built-in family engine"))
+            .child(shell::prose(k, "A new ruleset does not run this setting."));
+    }
+    let _ = book;
+    control
+}
+
+fn add_value_buttons(k: &Kit) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .child(value_button(k, "Add a number", "value-add-number", "number"))
+        .child(value_button(k, "Add a switch", "value-add-switch", "switch"))
+        .child(value_button(k, "Add a list", "value-add-list", "list"))
+        .child(value_button(k, "Add a die", "value-add-dice", "dice"))
+        .child(value_button(k, "Add a table", "value-add-table", "table"))
+}
+
+fn value_button(k: &Kit, label: &str, key: &str, kind: &'static str) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .on_press(move |s: &mut Studio| s.add_engine_value(kind))
+        .build(k)
+        .key(key)
+}
+
 fn with_readers(s: &Studio, k: &Kit, key: &str, control: El) -> El {
     let mut block = col().w_full().min_w(0.0).gap(4.0).key(format!("value-{key}")).child(control);
     if key == "reactions_per_round" {
@@ -1784,6 +1841,9 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             k,
             "Numbers and switches this ruleset’s resolution model runs. A procedure that names one is listed under it. The groups are a reading of this sheet: name them, rewrite the line, and move a value. The table still runs the values, not the group titles.",
         ));
+    if s.compiles_from_rules() && s.book_editable() {
+        group = group.child(add_value_buttons(k));
+    }
     if book.mechanics.is_empty() {
         return group.child(shell::prose(k, "No engine values on this ruleset."));
     }
@@ -1834,7 +1894,8 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         let mut numbers = row().w_full().gap(12.0).flex_wrap();
         let mut pending = 0;
         for field in present {
-            let control = with_readers(s, k, &field.key, crate::engine_values::field(s, k, book, field));
+            let control = value_control(s, k, book, &field.key, crate::engine_values::field(s, k, book, field));
+            let control = with_readers(s, k, &field.key, control);
             let control = ruling_field_group(s, k, book, &field.key, &section.id, control, &mut layer);
             if field.kind == "int" {
                 numbers = numbers.child(control);
@@ -1886,7 +1947,13 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             ));
         for key in leftovers {
             if let Some(value) = book.mechanics.get(&key) {
-                let control = crate::engine_values::loose_field(s, k, &key, value);
+                let control = value_control(
+                    s,
+                    k,
+                    book,
+                    &key,
+                    crate::engine_values::loose_field(s, k, &key, value),
+                );
                 let control = with_readers(s, k, &key, control);
                 panel = panel.child(ruling_field_group(s, k, book, &key, "", control, &mut layer));
             }

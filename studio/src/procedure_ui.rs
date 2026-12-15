@@ -1797,18 +1797,31 @@ fn reads_sheet(proc: &Value) -> bool {
 }
 
 fn reads_setting(row: &Value, key: &str) -> bool {
-    if mentions(row, key) {
-        return true;
-    }
-    // The allowance is baked as the reaction resource, not the setting's name.
-    key == "reactions_per_round" && mentions(row, "reaction")
+    value_ref(row, key) || (key == "reactions_per_round" && uses_reaction(row))
 }
 
-fn mentions(value: &Value, key: &str) -> bool {
+/// A typed `value.<id>` reference. A label that happens to contain the name is not a read.
+fn value_ref(value: &Value, key: &str) -> bool {
+    let wanted = format!("value.{key}");
     match value {
-        Value::String(text) => text == key,
-        Value::Array(rows) => rows.iter().any(|row| mentions(row, key)),
-        Value::Object(map) => map.values().any(|row| mentions(row, key)),
+        Value::Object(map) => {
+            map.get("ref").and_then(Value::as_str) == Some(wanted.as_str())
+                || map.values().any(|child| value_ref(child, key))
+        }
+        Value::Array(rows) => rows.iter().any(|child| value_ref(child, key)),
+        _ => false,
+    }
+}
+
+/// The built-in reaction allowance is stored as the reaction resource.
+fn uses_reaction(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("resource").and_then(Value::as_str) == Some("reaction")
+                || map.get("track").and_then(Value::as_str) == Some("reaction")
+                || map.values().any(uses_reaction)
+        }
+        Value::Array(rows) => rows.iter().any(uses_reaction),
         _ => false,
     }
 }

@@ -116,6 +116,37 @@ impl Studio {
         self.seed_label_drafts();
     }
 
+    /// A number, switch, list, die, or table on a new ruleset. Family settings stay put.
+    pub fn add_engine_value(&mut self, kind: &str) {
+        if !self.compiles_from_rules() || !self.book_editable() {
+            return;
+        }
+        let id = self.next_value_id();
+        let value = match kind {
+            "switch" => json!(false),
+            "list" => json!([]),
+            "dice" => json!("1d20"),
+            "table" => json!({"row": 1}),
+            _ => json!(0),
+        };
+        self.set_mechanic(&id, value);
+    }
+
+    fn next_value_id(&self) -> String {
+        let taken = self
+            .open_book_doc()
+            .map(|book| book.mechanics.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let mut n = 1;
+        loop {
+            let id = if n == 1 { "value".to_string() } else { format!("value-{n}") };
+            if !taken.iter().any(|key| key == &id) {
+                return id;
+            }
+            n += 1;
+        }
+    }
+
     pub fn mechanic(&self, key: &str) -> Option<Value> {
         self.open_book_doc().and_then(|book| book.mechanics.get(key).cloned())
     }

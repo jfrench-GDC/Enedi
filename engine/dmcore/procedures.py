@@ -46,7 +46,7 @@ READINGS = ("highest", "lowest", "sum", "difference", "count", "successes", "mar
 
 _DOC_KEYS = {
     "version", "revision", "resources", "tracks", "conditions", "zones", "cards",
-    "tokens", "procedures", "time", "ends", "events", "sheet", "presents", "facts",
+    "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
 }
 _PROC_KEYS = {
     "id", "label", "inputs", "outputs", "actor", "available", "cost", "reads",
@@ -362,6 +362,12 @@ def diagnose(document: dict) -> list:
                 env[str(read["name"])] = read.get("type") or "number"
         for rid in resources:
             env[f"resource.{rid}"] = "number"
+        for row in document.get("values") or []:
+            if isinstance(row, dict) and row.get("id"):
+                env[f"value.{row['id']}"] = {
+                    "number": "number", "switch": "boolean", "list": "collection",
+                    "dice": "entity", "table": "collection",
+                }.get(row.get("type"), "number")
         for tid in tracks:
             env[f"track.{tid}"] = "number"
         for cost in proc.get("cost") or []:
@@ -1148,6 +1154,11 @@ class Runner:
         self.pause = None
         self.revealed = False
         self.resources = {row["id"]: row for row in doc.get("resources") or []}
+        self.profile = {
+            str(row["id"]): row.get("initial")
+            for row in doc.get("values") or []
+            if isinstance(row, dict) and row.get("id")
+        }
         self.tracks_meta = {row["id"]: row for row in doc.get("tracks") or [] if isinstance(row, dict)}
         self.procedures = {row["id"]: row for row in doc.get("procedures") or []}
         for zone in doc.get("zones") or []:
@@ -1398,6 +1409,11 @@ class Runner:
             return parent["locals"].get(name)
         if ref.startswith("resource."):
             return self.amount(ref[9:], frame["actor"])
+        if ref.startswith("value."):
+            key = ref[6:]
+            if key not in self.profile:
+                raise ProcedureError(f"missing reference {ref}")
+            return self.profile[key]
         if ref.startswith("track."):
             return int(self.values.get(("track", ref[6:]), 0))
         if ref in frame["locals"]:
