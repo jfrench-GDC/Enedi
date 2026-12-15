@@ -6771,6 +6771,21 @@ impl Studio {
         self.can_start_engine_named(KernelSpec::HOST)
     }
 
+    /// A custom book with no declarative kernel gets its plan from its rules.
+    ///
+    /// Starter buttons are not how that book begins to roll. A kernel draft
+    /// already stored on the book (`kernels` / `declarative`) is unchanged.
+    pub fn compiles_from_rules(&self) -> bool {
+        self.open_book_doc().is_some_and(|book| {
+            !book.built_in
+                && book.kernels.is_none()
+                && book.runtime_status != "declarative"
+                && book.runtime_status != "authored"
+                && book.runtime_status != "builtin"
+                && book.runtime_status != "invalid"
+        })
+    }
+
     pub fn can_start_engine_named(&self, name: &str) -> bool {
         self.open_book_doc().is_some_and(|book| {
             !book.built_in && book.kernels.is_none() && book.runtime_status != "invalid"
@@ -9411,7 +9426,7 @@ impl Studio {
         // A new ruleset starts at the part that decides the rest: how it rolls.
         self.show_design(DesignTool::Engine);
         self.dirty = true;
-        self.status = "Unsaved ruleset. It does not roll yet: start with how it rolls, then work down Build it.".into();
+        self.status = "Unsaved ruleset. It does not roll yet: add rules and compilation writes the plan.".into();
     }
 
     /// Who may edit a catalog ruleset or scenario in place.

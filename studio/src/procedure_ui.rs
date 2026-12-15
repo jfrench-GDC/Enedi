@@ -59,10 +59,15 @@ pub fn pane_switch(s: &Studio, k: &Kit) -> El {
         .flex_wrap()
         .role("tablist")
         .label("Engine");
-    for (id, label, help) in [
-        ("procedures", "Procedures", "When the ruleset runs, what it costs, and what it passes on"),
-        ("starter", "Starter", "Pool, cards, or a protocol draft"),
-    ] {
+    let mut tabs = vec![(
+        "procedures",
+        "Procedures",
+        "When the ruleset runs, what it costs, and what it passes on",
+    )];
+    if !s.compiles_from_rules() {
+        tabs.push(("starter", "Starter", "Pool, cards, or a protocol draft"));
+    }
+    for (id, label, help) in tabs {
         let on = current == id;
         rail = rail.child(
             Button::new(label)
@@ -136,10 +141,12 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     }
     let mut page = col().w_full().gap(12.0).key("engine-procedures");
     if rows.is_empty() {
-        page = page.child(shell::prose(
-            k,
-            "No procedures on this ruleset yet. A check starts from a roll. Resolve Fear is a published procedure a copy can begin from.",
-        ));
+        let message = if s.compiles_from_rules() {
+            "No plan yet. Add rules in the book. Compilation writes the plan, and it rolls when a reachable path exists."
+        } else {
+            "No procedures on this ruleset yet. A check starts from a roll. Resolve Fear is a published procedure a copy can begin from."
+        };
+        page = page.child(shell::prose(k, message));
     } else {
         let groups = grouped(&rows);
         let index = selected_group(s, &groups);

@@ -101,6 +101,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         let cards = s.can_start_engine_named(KernelSpec::CARD_TEMPLATE);
         let quorum = s.can_start_engine_named(EngineSpec::QUORUM);
         let authored = s.can_enable_authored_pool();
+        // Book-only rules compile from the rules the author adds. The dice,
+        // pool, card, and quorum starters stay only for a declarative kernel
+        // that is already on the book; they are not how a blank book rolls.
+        let from_rules = s.compiles_from_rules();
+        let kernel_draft = book.kernels.is_some() || book.runtime_status == "declarative";
         let explanation = if book.built_in {
             "Built-in runtime. Procedures and values are the Ruleset rows. Table Designer sets the layout."
         } else if book.runtime_status == "invalid" {
@@ -109,15 +114,17 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             authored_line(book)
         } else if book.kernels.is_some() {
             "This engine can't be edited here."
+        } else if from_rules {
+            "Add rules in the book. Compilation writes the plan, and it rolls when a reachable path exists."
         } else if !s.families.iter().any(|family| family.id == book.family) {
             "Reference book. Make a ruleset from a supported family."
-        } else if authored || pool || cards || quorum {
+        } else if kernel_draft && (authored || pool || cards || quorum) {
             "No engine yet. Pick a starter: Dice pool for attribute+skill hits, or a declarative host."
         } else {
             "No compatible starter."
         };
         let mut starters = buttons();
-        if authored {
+        if kernel_draft && !from_rules && authored {
             starters = starters.child(button(
                 k,
                 "Dice pool",
@@ -127,7 +134,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 |s| s.enable_authored_pool(),
             ));
         }
-        if pool {
+        if kernel_draft && !from_rules && pool {
             starters = starters.child(button(
                 k,
                 "Pool & roll",
@@ -137,7 +144,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 |s| s.start_engine(),
             ));
         }
-        if cards {
+        if kernel_draft && !from_rules && cards {
             starters = starters.child(button(
                 k,
                 "Card struggle",
@@ -147,7 +154,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 |s| s.start_engine_named(KernelSpec::CARD_TEMPLATE),
             ));
         }
-        if quorum {
+        if kernel_draft && !from_rules && quorum {
             starters = starters.child(button(
                 k,
                 "Quorum",
@@ -329,6 +336,8 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
                 "Built-in. Open Screens for layout."
             } else if book.runtime_status == "invalid" {
                 "Fix the saved engine first."
+            } else if s.compiles_from_rules() {
+                "Add rules. The book compiles a plan when a path can run."
             } else {
                 "Pick a starter to unlock sample rolls."
             }
@@ -1651,15 +1660,28 @@ mod tests {
             rt.pointer_up(x, y);
             rt.frame(1.0 / 60.0);
         };
-        click(&mut rt, "engine-start");
+        for key in [
+            "engine-start-authored-pool",
+            "engine-start",
+            "engine-start-cards",
+            "engine-start-quorum",
+        ] {
+            assert!(rt.find(key).is_none(), "{key} is not how a book-only ruleset rolls");
+        }
+        // The kernel editor still opens when a draft is started on this custom book.
+        rt.state.start_engine();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
         assert!(rt.state.engine_draft().is_some());
         assert!(rt.find("choose-strike").is_some());
         click(&mut rt, "choose-strike");
         assert!(rt.find("action-panel-strike").is_some());
         click(&mut rt, "engine-discard");
         assert!(rt.state.engine_draft().is_none());
-        assert!(rt.find("engine-start").is_some());
-        click(&mut rt, "engine-start-cards");
+        assert!(rt.find("engine-start").is_none());
+        rt.state.start_engine_named(KernelSpec::CARD_TEMPLATE);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
         assert!(rt.state.engine_draft().unwrap().struggle.is_some());
         click(&mut rt, "choose-survey");
         assert!(rt.find("band-setback").is_some());
@@ -1688,7 +1710,10 @@ mod tests {
             rt.pointer_up(x, y);
             rt.frame(1.0 / 60.0);
         };
-        click(&mut rt, "engine-start-quorum");
+        assert!(rt.find("engine-start-quorum").is_none());
+        rt.state.start_engine_named(EngineSpec::QUORUM);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
         assert!(rt.find("engine-add-action").is_none());
         assert!(rt.find("quorum-discount-scout").is_none());
         click(&mut rt, "quorum-choose-propose");
@@ -1778,10 +1803,37 @@ mod tests {
         assert!(rt.find("engine-read-pool-strike").is_some());
         click(&mut rt, "engine-read-pool-strike");
         assert!(rt.find("engine-sources").is_some());
-        // The back link names the group it returns to, and the starter stays reachable.
+        // The back link names the group it returns to. A book-only ruleset has no starter tab.
         click(&mut rt, "engine-proc-back");
         assert!(rt.find("engine-group-Procedures").is_some(), "the group pills show");
-        click(&mut rt, "engine-pane-starter");
-        assert!(rt.find("engine-start").is_some());
+        assert!(rt.find("engine-pane-starter").is_none());
+        assert!(rt.find("engine-start").is_none());
+    }
+
+    #[test]
+    fn a_book_only_ruleset_has_no_starter_buttons() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Book Only Plan");
+        studio.write_ruleset();
+        studio.show_engine();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
+        rt.frame(0.0);
+        for key in [
+            "engine-start-authored-pool",
+            "engine-start",
+            "engine-start-cards",
+            "engine-start-quorum",
+        ] {
+            assert!(rt.find(key).is_none(), "{key}");
+        }
+        assert!(rt.state.compiles_from_rules());
+        assert!(rt.state.can_start_engine(), "a non-blank custom book can still open a kernel draft");
+        rt.state.start_engine();
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("choose-strike").is_some());
+        assert!(rt.find("engine-start").is_none());
     }
 }

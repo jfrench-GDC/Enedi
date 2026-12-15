@@ -1322,14 +1322,51 @@ def _count(value, low: int, high: int, default: int) -> int:
         return default
 
 
+def _whole(value):
+    """A real integer. Booleans are not amounts."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _clean_versioned_effect(effect: dict) -> dict:
+    """``{operation, target, amount, parameters}`` stays a map, never a sentence."""
+    parameters = effect.get("parameters")
+    kept = {
+        "operation": _line(effect.get("operation"), 32),
+        "target": _line(effect.get("target"), 64),
+        "parameters": dict(parameters) if isinstance(parameters, dict) else {},
+    }
+    amount = _whole(effect.get("amount"))
+    if amount is not None:
+        kept["amount"] = amount
+    return kept
+
+
 def _clean_play(item: dict) -> dict:
-    """One card play: prose effect, or a structured ``{kind: …}`` verb."""
-    play = {"name": _line(item.get("name"), 60), "cost": _line(item.get("cost"), 60)}
+    """One card play: prose, a ``{kind}`` verb, or a versioned effect."""
+    play = {"name": _line(item.get("name"), 60)}
+    cost = item.get("cost")
+    if isinstance(cost, dict):
+        amount = _whole(cost.get("amount"))
+        play["cost"] = {"resource": _line(cost.get("resource"), 64)}
+        if amount is not None:
+            play["cost"]["amount"] = amount
+    else:
+        play["cost"] = _line(cost, 60)
+    timing = _line(item.get("timing"), 32) if item.get("timing") else ""
+    target = _line(item.get("target"), 32) if item.get("target") else ""
+    if timing:
+        play["timing"] = timing
+    if target:
+        play["target"] = target
     icon = _line(item.get("icon"), 32) if item.get("icon") is not None else ""
     if icon:
         play["icon"] = icon
     effect = item.get("effect")
-    if isinstance(effect, dict) and effect.get("kind") is not None:
+    if isinstance(effect, dict) and effect.get("operation") is not None and effect.get("kind") is None:
+        play["effect"] = _clean_versioned_effect(effect)
+    elif isinstance(effect, dict) and effect.get("kind") is not None:
         kind = _line(effect.get("kind"), 32)
         play["effect"] = {"kind": kind} if kind else {"kind": ""}
     else:
@@ -1355,6 +1392,20 @@ def _clean_omen_row(item: dict) -> dict:
         kept["line"] = line
     if tier:
         kept["tier"] = tier
+    start = _whole(item.get("min"))
+    end = _whole(item.get("max"))
+    if start is not None:
+        kept["min"] = start
+    if end is not None:
+        kept["max"] = end
+    result = _line(item.get("result"), 60)
+    if result:
+        kept["result"] = result
+    output = item.get("output")
+    if isinstance(output, str) and output.strip():
+        kept["output"] = _line(output, 64)
+    elif isinstance(output, dict) and output.get("ref"):
+        kept["output"] = {"ref": _line(output.get("ref"), 64)}
     cost = item.get("cost")
     if isinstance(cost, dict):
         spent = {}
@@ -1371,29 +1422,181 @@ def _clean_omen_row(item: dict) -> dict:
     return kept
 
 
+def _clean_dice(dice: dict) -> dict:
+    kept = {}
+    if "die" in dice:
+        die = _whole(dice.get("die"))
+        kept["die"] = die if die is not None else _line(dice.get("die"), 24)
+    if "count" in dice:
+        count = _whole(dice.get("count"))
+        kept["count"] = count if count is not None else _line(dice.get("count"), 24)
+    if "rating" in dice:
+        rating = dice.get("rating")
+        if _whole(rating) is not None:
+            kept["rating"] = rating
+        elif isinstance(rating, str):
+            kept["rating"] = _line(rating, 64)
+    return kept
+
+
+def _clean_span(raw: dict) -> dict | None:
+    low = _whole(raw.get("min"))
+    high = _whole(raw.get("max"))
+    if low is None or high is None:
+        return None
+    return {"min": low, "max": high}
+
+
+def _clean_target(value):
+    if _whole(value) is not None:
+        return value
+    if isinstance(value, str) and value.strip():
+        return _line(value, 64)
+    if isinstance(value, dict) and value.get("ref"):
+        return {"ref": _line(value.get("ref"), 64)}
+    return None
+
+
+def _clean_band(item: dict) -> dict | None:
+    band = {}
+    name = _line(item.get("name"), 60)
+    if name:
+        band["name"] = name
+    low = _whole(item.get("min"))
+    high = _whole(item.get("max"))
+    if low is not None:
+        band["min"] = low
+    if high is not None:
+        band["max"] = high
+    consumer = _line(item.get("consumer"), 64)
+    if consumer:
+        band["consumer"] = consumer
+    return band or None
+
+
+def _clean_stat_field(item: dict) -> dict | None:
+    name = _line(item.get("name"), 32)
+    if not name:
+        return None
+    field = {"name": name}
+    kind = _line(item.get("type"), 32)
+    owner = _line(item.get("owner"), 32)
+    if kind:
+        field["type"] = kind
+    if owner:
+        field["owner"] = owner
+    for key in ("default", "min", "max"):
+        whole = _whole(item.get(key))
+        if whole is not None:
+            field[key] = whole
+    readers = item.get("readers") if isinstance(item.get("readers"), list) else []
+    named = [reader for reader in (_line(reader, 64) for reader in readers) if reader]
+    if named:
+        field["readers"] = named[:12]
+    return field
+
+
+def _clean_threshold(item: dict) -> dict | None:
+    kept = {}
+    at = _whole(item.get("at"))
+    if at is not None:
+        kept["at"] = at
+    subscribe = _line(item.get("subscribe"), 64)
+    if subscribe:
+        kept["subscribe"] = subscribe
+    return kept or None
+
+
+def _clean_procedure(raw: dict) -> dict:
+    kept = {}
+    steps = raw.get("steps")
+    if isinstance(steps, list):
+        kept["steps"] = [copy.deepcopy(step) for step in steps if isinstance(step, dict)][:32]
+    for key in ("inputs", "outputs", "cost", "reads"):
+        if isinstance(raw.get(key), list):
+            kept[key] = copy.deepcopy(raw[key])[:32]
+    if isinstance(raw.get("actor"), str) and raw.get("actor").strip():
+        kept["actor"] = _line(raw.get("actor"), 32)
+    return kept
+
+
+def _clean_adjudication(raw: dict) -> dict:
+    return {
+        "resolution": _line(raw.get("resolution"), 64),
+        "action": _line(raw.get("action"), 64),
+    }
+
+
 def _clean(raw: dict) -> dict | None:
     """One written entry, cut to the fields its kind has."""
     kind = raw.get("kind")
-    if kind not in KINDS or kind == "bound":
+    if kind == "bound":
+        section = _line(raw.get("section") or raw.get("id"), 40)
+        if not section:
+            return None
+        return {
+            "id": str(raw.get("id") or section),
+            "kind": "bound",
+            "title": _line(raw.get("title"), 80),
+            "text": _prose(raw.get("text")),
+            "section": section,
+        }
+    if kind not in KINDS:
         return None
     entry = {"id": str(raw.get("id") or ""), "kind": kind,
              "title": _line(raw.get("title"), 80), "text": _prose(raw.get("text"))}
-    if kind == "resolution":
+    if kind == "rule":
+        if isinstance(raw.get("procedure"), dict):
+            entry["procedure"] = _clean_procedure(raw["procedure"])
+        if isinstance(raw.get("adjudication"), dict):
+            entry["adjudication"] = _clean_adjudication(raw["adjudication"])
+    elif kind == "resolution":
         shape = raw.get("shape")
         entry["shape"] = shape if shape in _SHAPE_IDS else "over"
-        entry["dice"] = _line(raw.get("dice"), 60)
+        dice = raw.get("dice")
+        entry["dice"] = _clean_dice(dice) if isinstance(dice, dict) else _line(dice, 60)
         entry["job"] = _line(raw.get("job"), 80)
+        if "target" in raw:
+            target = _clean_target(raw.get("target"))
+            if target is not None:
+                entry["target"] = target
+        if isinstance(raw.get("bands"), list):
+            bands = [_clean_band(item) for item in raw["bands"] if isinstance(item, dict)]
+            entry["bands"] = [band for band in bands if band][:12]
+        if isinstance(raw.get("coverage"), dict):
+            span = _clean_span(raw["coverage"])
+            if span:
+                entry["coverage"] = span
     elif kind == "stats":
         entry["rating"] = _line(raw.get("rating"), 40)
         names = raw.get("names") if isinstance(raw.get("names"), list) else []
         entry["names"] = [name for name in (_line(item, 32) for item in names) if name][:40]
+        if isinstance(raw.get("fields"), list):
+            fields = [_clean_stat_field(item) for item in raw["fields"] if isinstance(item, dict)]
+            entry["fields"] = [field for field in fields if field][:40]
     elif kind == "track":
         entry["size"] = _count(raw.get("size"), 0, 40, 0)
+        for key in ("min", "max", "initial"):
+            whole = _whole(raw.get(key))
+            if whole is not None:
+                entry[key] = whole
+        if isinstance(raw.get("changes"), list):
+            entry["changes"] = [name for name in (_line(item, 64) for item in raw["changes"]) if name][:12]
+        if isinstance(raw.get("threshold"), dict):
+            threshold = _clean_threshold(raw["threshold"])
+            if threshold:
+                entry["threshold"] = threshold
     elif kind == "clock":
         entry["size"] = _count(raw.get("size"), 2, 24, 4)
         verb = raw.get("do")
         if isinstance(verb, str) and verb.strip():
             entry["do"] = verb.strip()[:32]
+        segments = _whole(raw.get("segments"))
+        if segments is not None:
+            entry["segments"] = segments
+        for key, limit in (("tick", 64), ("scope", 32), ("completion", 64)):
+            if isinstance(raw.get(key), str) and raw.get(key).strip():
+                entry[key] = _line(raw.get(key), limit)
     elif kind == "card":
         entry["type"] = _line(raw.get("type"), 24)
         icons = raw.get("icons")
@@ -1422,6 +1625,12 @@ def _clean(raw: dict) -> dict | None:
         entry["die"] = _line(raw.get("die"), 24)
         entry["when"] = _line(raw.get("when"), 120)
         entry["ailments"] = bool(raw.get("ailments"))
+        if isinstance(raw.get("lookup"), str) and raw.get("lookup").strip():
+            entry["lookup"] = _line(raw.get("lookup"), 64)
+        if isinstance(raw.get("input"), dict):
+            span = _clean_span(raw["input"])
+            if span and raw["input"].get("type") == "number":
+                entry["input"] = {"type": "number", **span}
         rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
         entry["rows"] = [_clean_omen_row(item) for item in rows if isinstance(item, dict)][:40]
     return entry

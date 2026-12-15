@@ -86,9 +86,29 @@ def _check_icon(icon, path: str) -> None:
 
 
 def _check_effect(effect: dict, path: str) -> None:
+    if "operation" in effect:
+        _check_operation(effect, path)
+        if effect.get("kind") is None:
+            return
     kind = effect.get("kind")
     if kind not in CARD_EFFECT_KINDS:
         known = ", ".join(sorted(CARD_EFFECT_KINDS))
         raise ValueError(
             f"{path}.kind: unknown effect kind {kind!r} (known: {known})"
         )
+
+
+def _check_operation(effect: dict, path: str) -> None:
+    """A versioned effect names an operation the procedure runner already evaluates."""
+    from .procedures import OPS
+
+    operation = effect.get("operation")
+    if operation not in OPS:
+        raise ValueError(f"{path}.operation: no evaluator for {operation!r}")
+    if "target" in effect and not isinstance(effect.get("target"), str):
+        raise ValueError(f"{path}.target: an effect target is a name")
+    amount = effect.get("amount")
+    if "amount" in effect and (isinstance(amount, bool) or not isinstance(amount, int)):
+        raise ValueError(f"{path}.amount: an effect amount is a whole number")
+    if "parameters" in effect and not isinstance(effect.get("parameters"), dict):
+        raise ValueError(f"{path}.parameters: effect parameters are a map")

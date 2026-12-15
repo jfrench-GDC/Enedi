@@ -1239,6 +1239,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
         merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
     if book:
+        from . import book_plan
+        merged["book_plan"] = book_plan.compile(merged.get("book") or {})
         merged["revision"] = profile_revision(merged)
     return merged
 
@@ -1544,6 +1546,11 @@ def _save_profile(posted: dict) -> dict:
     if isinstance(order, list):
         out["chapter_order"] = _chapter_order(composed, order)
     stored_rules = saved.get("procedures") if isinstance(saved.get("procedures"), dict) else None
+    hand_procedures = False
+
+    def _book_plan_document(document: dict | None) -> bool:
+        return isinstance(document, dict) and str(document.get("revision") or "").startswith("book-plan")
+
     if isinstance(posted.get("procedures"), dict):
         from . import procedure_sets
         probe = dict(out)
@@ -1556,6 +1563,7 @@ def _save_profile(posted: dict) -> dict:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.
             out["procedures"] = stored_rules
+            hand_procedures = not _book_plan_document(stored_rules)
         elif document in (generated, echoed) or _same_allowance(document, generated):
             # A client posting the profile back is echoing what it was shown.
             # The reaction allowance is baked into that preview, so a new limit
@@ -1563,11 +1571,38 @@ def _save_profile(posted: dict) -> dict:
             # echo; with none stored, the preview stays generated.
             if stored_rules is not None:
                 out["procedures"] = stored_rules
+                hand_procedures = not _book_plan_document(stored_rules)
         else:
             from . import procedures as procedure_mod
             out["procedures"] = procedure_mod.normalize(document)
+            hand_procedures = not _book_plan_document(document)
     elif stored_rules is not None:
         out["procedures"] = stored_rules
+        hand_procedures = not _book_plan_document(stored_rules)
+    # A blank book compiles here. The document becomes the runtime only when
+    # a reachable path exists, and only for a book that does not already run
+    # on a family engine or a hand-authored procedure list. Prose never does.
+    from . import book_plan
+    plan = book_plan.compile(composed)
+    can_publish = (
+        not engine
+        and spec is None
+        and not protocol
+        and _AUTHORED_FAMILIES.get(family) != sheet
+        and not hand_procedures
+    )
+    if can_publish and plan.get("complete"):
+        from . import procedures as procedure_mod
+        try:
+            out["procedures"] = procedure_mod.normalize(plan["document"])
+        except procedure_mod.ProcedureError:
+            plan = {**plan, "complete": False}
+    elif (
+        can_publish
+        and not plan.get("complete")
+        and _book_plan_document(out.get("procedures") if isinstance(out.get("procedures"), dict) else None)
+    ):
+        out.pop("procedures", None)
     if spec is not None:
         out["kernels"] = spec
     posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
