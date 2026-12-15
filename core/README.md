@@ -38,7 +38,16 @@ The Studio crate links this crate directly. Its **Native check** section appears
 4. Choose **Edit shared value** and change Target to 14. Follow **Read by** back to the check. The previous result is stale. Run again to see a pass with margin zero.
 5. Add an unsupported operation to the check. Native testing must explain the refusal. The regular procedure editor and runner remain available.
 
-A named integer appears once in the plan as `settings.value.<id>`. The compiler follows it to every dependent check and action. Literal difficulties retain their actor-scoped identities. The importer checks the entire v1 procedure document, so an unsupported sibling procedure also prevents this preview. The native panel currently handles numeric checks only. It cannot yet reopen a pending SQLite choice, execute a Dicebound pool or test a mixed instrument draft.
+A named integer appears once in the plan as `settings.value.<id>`. The compiler follows it to every dependent check and action. Literal difficulties retain their actor-scoped identities. The importer checks the entire v1 procedure document, so an unsupported sibling procedure also prevents this preview.
+
+The same panel now accepts a named instrument, a player choice and conditional effects on that draft.
+
+- **Custom faces.** In the roll step, choose **Use a custom die**. Each face is a number, a symbol or blank, with a weight. **Test in Rust** reads those faces. Position 1 is the first face. The table runner still rolls `sides` and does not read the instrument.
+- **Instrument.** Pick a saved instrument on the roll. Changing **Die sides** returns the roll to numbered faces.
+- **Choice.** **Player choice** adds Accept and Refuse. Choose an answer in the native panel, then test. Leaving the answer empty reports the prompt and does not commit the branch.
+- **Conditional effects.** A branch on the check's success, or the branch after a choice, can change a resource or track, or apply a condition for a number of turns. A symbol face on a numeric check is refused, and the previous pass is not reused.
+
+It still cannot reopen a pending SQLite choice, execute a Dicebound pool or run a family instrument. Live campaigns keep their existing executor.
 
 From the repository root, run the Rune interaction test with checkout content even when Cargo builds outside the tree.
 
@@ -56,7 +65,7 @@ cargo run -q --locked --manifest-path core/Cargo.toml --bin rehearse -- run bell
 cargo run -q --locked --manifest-path core/Cargo.toml --bin rehearse -- run core/tests/harbour.json core/tests/harbour-case.json
 ```
 
-The importer accepts the v1 procedure section of written blank profiles with single numeric character checks and a boolean margin comparison. It preserves the original JSON data, identifies source paths and lists profile sections outside the import. Unsupported steps reject the entire import. There is no write-back. Native family rules, prose, character binding and full profile conversion remain outside this importer.
+The importer accepts the v1 procedure section of written blank profiles: single numeric character checks, named instruments, boolean player choices and branches whose effects adjust a resource or track or apply a condition. It preserves the original JSON data, identifies source paths and lists profile sections outside the import. Unsupported steps reject the entire import. There is no write-back. Native family rules, prose, character binding and full profile conversion remain outside this importer. A named instrument does not change the live runner, which still rolls `sides`.
 
 In bell-draft.json change `draft.rules.values[0].initial.number` from 15 to 14 and repeat the second command. The two forced rolls initially miss and pass. Both now pass. The bridge test checks every d20 face and compares the initial margins and outputs with Python. The CLI also accepts `run-checks PROFILE CASE` to import and run in memory.
 
@@ -86,6 +95,6 @@ The Rust stack holds the remaining steps and effects within a run. Across proces
 
 1. Extend import coverage against saved Studio documents. Preserve owner identities and separate guidance from mechanical obligations. Keep native profiles on their existing path.
 2. Compare more shared fixtures and prove each executable field changes play. Test live starts, resumes and campaign commands separately. The Python reference tapes cover individual runner calls.
-3. Extend the native inspector beyond single numeric checks. Verify choice controls, live parity and save compatibility before replacing the existing executor. Require a recorded native authoring run and human review before closing a task.
+3. Verify live parity and save compatibility before replacing the existing executor. Require a recorded native authoring run and human review before closing a task. The native inspector now covers numeric checks, custom faces, instrument selection, choices and conditional effects. Live execution is unchanged.
 
 The audit in docs/audit-t05-t1.md identifies outstanding integration checks. No release gate is closed by this branch.

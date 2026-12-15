@@ -1006,7 +1006,10 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                 let name = format!("answer_{index}");
                 add_step(studio, json!({
                     "op": "choice", "as": name, "type": "boolean", "prompt":"Accept or refuse?",
-                    "options": [{"id": "accept", "value": true}, {"id": "refuse", "value": false}]
+                    "options": [
+                        {"id": "accept", "label": "Accept", "value": true},
+                        {"id": "refuse", "label": "Refuse", "value": false}
+                    ]
                 }));
                 add_step(studio, json!({"op":"branch","when":{"ref":name},
                     "then":[{"op":"commit"}],"else":[]}));

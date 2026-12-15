@@ -375,6 +375,16 @@ pub fn compile(doc: &Ruleset) -> Report {
                     c.effects(key, &format!("{p}/pass"), pass);
                     c.effects(key, &format!("{p}/fail"), fail);
                 }
+                Step::When { output, pass, fail } => {
+                    let ready = x.steps[..j].iter().any(|earlier| {
+                        matches!(earlier, Step::Check { output: name, .. } if name == output)
+                    });
+                    if !ready {
+                        c.error(&format!("{p}/output"), "MISSING_RESULT", output);
+                    }
+                    c.effects(key, &format!("{p}/pass"), pass);
+                    c.effects(key, &format!("{p}/fail"), fail);
+                }
             }
         }
     });

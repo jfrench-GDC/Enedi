@@ -47,6 +47,8 @@ READINGS = ("highest", "lowest", "sum", "difference", "count", "successes", "mar
 _DOC_KEYS = {
     "version", "revision", "resources", "tracks", "conditions", "zones", "cards",
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
+    # Named dice for the native rehearsal. The live runner still rolls `sides`.
+    "instruments",
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "inputs", "outputs", "actor", "available", "cost", "reads",

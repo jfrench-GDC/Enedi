@@ -316,6 +316,11 @@ impl<'a> Trial<'a> {
                     self.events.push(json!({"left":a,"right":b,"pass":a>=b}));
                     self.effects(if a >= b { pass } else { fail }, depth);
                 }
+                Step::When { output, pass, fail } => {
+                    let ok = *self.outputs.get(output).ok_or("Missing result")?;
+                    self.events.push(json!({"output":output,"pass":ok}));
+                    self.effects(if ok { pass } else { fail }, depth);
+                }
                 Step::Invoke { ability, window } => {
                     if *window != Window::Action {
                         return Err("A reaction or timing window is required".into());

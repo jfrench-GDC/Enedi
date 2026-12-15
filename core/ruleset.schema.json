@@ -1176,6 +1176,42 @@
             "fail"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Run one effect list when a check output is true, and the other when it is false.",
+          "properties": {
+            "fail": {
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "type": "array",
+              "x-enedi-role": "executable"
+            },
+            "op": {
+              "const": "when",
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "pass": {
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "type": "array",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "op",
+            "output",
+            "pass",
+            "fail"
+          ],
+          "type": "object"
         }
       ]
     },

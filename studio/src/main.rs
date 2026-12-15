@@ -2116,6 +2116,138 @@ mod tests {
         assert!(!rt.state.drafts[key].text.contains("Passed ·"));
     }
 
+    #[test]
+    fn native_instrument_and_success_effect() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Lantern Row");
+        rt.state.write_ruleset();
+        assert_eq!(rt.state.book.as_deref(), Some("lantern-row"));
+
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Hope");
+        click(&mut rt, "character-add-field");
+
+        rt.state.show_design(model::DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@engine.value.name", "target");
+        rt.state.set_draft("@engine.value.amount", "15");
+        click(&mut rt, "value-add-number");
+
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "dc-0-target");
+        click(&mut rt, "instrument-use");
+        let doc = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(doc["instruments"][0]["id"], "die-1");
+        assert_eq!(doc["procedures"][0]["steps"][0]["instrument"], "die-1");
+        assert_eq!(doc["procedures"][0]["steps"][0]["sides"], 20);
+
+        click(&mut rt, "procedure-route-result");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        click(&mut rt, "insert-2-then-resources-hope");
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.lantern-row.check-1.face-roll", "14");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.lantern-row.check-1.native";
+        assert!(rt.state.drafts[key].text.contains("Failed · rolled 14 against 15"), "{}", rt.state.drafts[key].text);
+        assert!(!rt.state.drafts[key].text.contains('→'), "{}", rt.state.drafts[key].text);
+
+        rt.state.set_mechanic("target", serde_json::json!(14));
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("native-stale").is_some());
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("Passed · rolled 14 against 14"), "{}", rt.state.drafts[key].text);
+        assert!(rt.state.drafts[key].text.contains("Hope 1 → 2"), "{}", rt.state.drafts[key].text);
+
+        rt.state.open_named_procedure("check-1");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "instrument-add-symbol");
+        rt.state.show_try_it();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("NON_NUMERIC_DIE"), "{}", rt.state.drafts[key].text);
+        assert!(!rt.state.drafts[key].text.contains("Passed ·"), "{}", rt.state.drafts[key].text);
+
+        rt.state.open_named_procedure("check-1");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "instrument-remove-face");
+        rt.state.show_try_it();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("Passed · rolled 14 against 14"), "{}", rt.state.drafts[key].text);
+    }
+
+    #[test]
+    fn native_choice_answer_changes_the_resource() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Answer Bell");
+        rt.state.write_ruleset();
+        assert_eq!(rt.state.book.as_deref(), Some("answer-bell"));
+
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Hope");
+        click(&mut rt, "character-add-field");
+
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-choice");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-3");
+        settle(&mut rt);
+        click(&mut rt, "insert-3-then-resources-hope");
+
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.answer-bell.check-1.face-roll", "10");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.answer-bell.check-1.native";
+        assert!(rt.state.drafts[key].text.contains("Waiting · Accept or refuse?"), "{}", rt.state.drafts[key].text);
+
+        click(&mut rt, "native-option-accept");
+        settle(&mut rt);
+        assert!(rt.find("native-stale").is_some());
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("Failed · rolled 10 against 14"), "{}", rt.state.drafts[key].text);
+        assert!(rt.state.drafts[key].text.contains("Hope 1 → 2"), "{}", rt.state.drafts[key].text);
+
+        click(&mut rt, "native-option-refuse");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("Failed · rolled 10 against 14"), "{}", rt.state.drafts[key].text);
+        assert!(!rt.state.drafts[key].text.contains('→'), "{}", rt.state.drafts[key].text);
+    }
+
     fn save_twice(book: &model::Book) -> serde_json::Value {
         use std::io::Write;
         use std::process::Stdio;

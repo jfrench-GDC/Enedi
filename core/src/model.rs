@@ -206,4 +206,10 @@ pub enum Step {
         pass: Vec<Effect>,
         fail: Vec<Effect>,
     },
+    /// Run one effect list when a check output is true, and the other when it is false.
+    When {
+        output: String,
+        pass: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
 }

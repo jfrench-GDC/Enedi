@@ -104,6 +104,30 @@ class TestDocument(unittest.TestCase):
         self.assertEqual(result["values"]['["table", "sanity"]'], 10)
         self.assertFalse(diagnose(doc))
 
+    def test_an_instrument_does_not_change_the_live_roll(self):
+        steps = [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 6,
+             "against": {"lit": 4}, "source": "Character"},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"calc": "gte", "of": [{"read": "roll", "reading": "margin"}, {"lit": 0}]}},
+        ]
+        plain = document([construct(
+            "check-1", "Check", steps,
+            inputs=[{"name": "actor", "type": "entity"}],
+            outputs=[{"name": "success", "type": "boolean"}],
+        )])
+        first = run(plain, "check-1", {"actor": "ada"}, seed=3)
+        styled = json.loads(json.dumps(plain))
+        styled["instruments"] = [{"id": "omen", "label": "Omen", "faces": [
+            {"value": {"number": 99}, "weight": 1},
+            {"value": {"symbol": "omen"}, "weight": 1},
+        ]}]
+        styled["procedures"][0]["steps"][0]["instrument"] = "omen"
+        self.assertFalse(diagnose(styled))
+        second = run(styled, "check-1", {"actor": "ada"}, seed=3)
+        self.assertEqual(first["captures"], second["captures"])
+        self.assertEqual(first["outputs"], second["outputs"])
+
 
 class TestRunner(unittest.TestCase):
     def test_one_roll_has_many_readings(self):
