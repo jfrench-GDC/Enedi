@@ -121,13 +121,29 @@ impl Studio {
         if !self.compiles_from_rules() || !self.book_editable() {
             return;
         }
-        let id = self.next_value_id();
+        let named = self
+            .drafts
+            .get("@engine.value.name")
+            .map(|edit| crate::model::slug(edit.text.trim()))
+            .unwrap_or_default();
+        let id = if named.is_empty() {
+            self.next_value_id()
+        } else if self.mechanic(&named).is_some() {
+            return;
+        } else {
+            named
+        };
+        let amount = self
+            .drafts
+            .get("@engine.value.amount")
+            .and_then(|edit| edit.text.trim().parse::<i64>().ok())
+            .unwrap_or(0);
         let value = match kind {
             "switch" => json!(false),
             "list" => json!([]),
             "dice" => json!("1d20"),
             "table" => json!({"row": 1}),
-            _ => json!(0),
+            _ => json!(amount),
         };
         self.set_mechanic(&id, value);
     }

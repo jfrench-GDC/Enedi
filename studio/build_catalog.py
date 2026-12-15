@@ -414,9 +414,25 @@ def written_book(chapters: list, current: dict, *, fresh: bool = False) -> dict:
     return written
 
 
+def _author_setting(value) -> bool:
+    """A number, switch, list, die, or table an author added on a new ruleset."""
+    if isinstance(value, bool) or isinstance(value, int):
+        return True
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return True
+    if isinstance(value, str):
+        count, _, sides = value.partition("d")
+        return count.isdigit() and sides.isdigit() and int(count) >= 1 and int(sides) >= 2
+    if isinstance(value, dict) and value and all(
+        isinstance(item, int) and not isinstance(item, bool) for item in value.values()
+    ):
+        return True
+    return False
+
+
 def save_studio_book(draft: dict, says: dict) -> dict:
     """Apply exposed fields to the shared profile; the core rechecks under its write lock."""
-    from dmcore.book import family_ids
+    from dmcore.book import family_ids, family_sheet
     from dmcore.systems import PROFILES
 
     current = next((p for p in list_profiles() if p["id"] == draft["id"]), None)
@@ -504,6 +520,7 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         if field == "mechanics" and isinstance(values.get("procedures"), dict):
             profile["procedures"] = values.pop("procedures")
         defaults = dict((current_or_source or {}).get(target) or {})
+        author_sheet = str(profile.get("sheet") or family_sheet(str(profile.get("family") or "")) or "")
         # Allow die_kinds when the sheet's ruling defaults include them (Dicebound).
         if field == "mechanics" and "die_kinds" not in defaults:
             from dmcore.rulings import DEFAULTS
@@ -512,7 +529,11 @@ def save_studio_book(draft: dict, says: dict) -> dict:
             if isinstance(sample, dict) and isinstance(values.get("die_kinds"), dict):
                 defaults["die_kinds"] = sample
         for key, value in values.items():
-            if key not in defaults or type(value) is not type(defaults[key]):
+            if key not in defaults:
+                if field == "mechanics" and author_sheet == "written" and _author_setting(value):
+                    continue
+                raise ValueError(f"Unknown or incorrectly typed {field} field: {key}")
+            if type(value) is not type(defaults[key]):
                 raise ValueError(f"Unknown or incorrectly typed {field} field: {key}")
         if values:
             profile[target] = {**defaults, **values}

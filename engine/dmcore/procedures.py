@@ -653,13 +653,14 @@ def compose(proc_id: str, label: str, calls: list) -> dict:
 
 def document(procedures: list, *, revision="1", resources=None, tracks=None,
              zones=None, cards=None, tokens=None, conditions=None, time=None,
-             ends=None, events=None, sheet=None, presents=None, facts=None) -> dict:
+             ends=None, events=None, sheet=None, presents=None, facts=None,
+             values=None) -> dict:
     doc = {"version": VERSION, "revision": revision, "procedures": procedures}
     for key, value in (
         ("resources", resources), ("tracks", tracks), ("zones", zones),
         ("cards", cards), ("tokens", tokens), ("conditions", conditions),
         ("time", time), ("ends", ends), ("events", events), ("sheet", sheet),
-        ("presents", presents), ("facts", facts),
+        ("presents", presents), ("facts", facts), ("values", values),
     ):
         if value is not None:
             doc[key] = value
@@ -3111,6 +3112,7 @@ def _try_authored(payload: dict) -> dict:
         resources=doc.get("resources"),
         tracks=doc.get("tracks"),
         zones=doc.get("zones"),
+        values=doc.get("values"),
     )
     if not bench.can_try(procedure):
         from .contract import compile_document

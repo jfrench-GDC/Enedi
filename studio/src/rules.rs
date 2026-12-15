@@ -1895,7 +1895,10 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             "Numbers and switches this ruleset’s resolution model runs. A procedure that names one is listed under it. The groups are a reading of this sheet: name them, rewrite the line, and move a value. The table still runs the values, not the group titles.",
         ));
     if s.compiles_from_rules() && s.book_editable() {
-        group = group.child(add_value_buttons(k));
+        group = group
+            .child(pickers::text_line(k, s, "@engine.value.name", "Name", |_, _| {}))
+            .child(pickers::text_line(k, s, "@engine.value.amount", "Amount", |_, _| {}))
+            .child(add_value_buttons(k));
     }
     if book.mechanics.is_empty() {
         return group.child(shell::prose(k, "No engine values on this ruleset."));

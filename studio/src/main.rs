@@ -1892,6 +1892,158 @@ mod tests {
     }
 
     #[test]
+    fn a_paper_search_is_built_from_the_rules_pages_and_a_new_target_changes_play() {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Paper Search");
+        rt.state.write_ruleset();
+        assert_eq!(rt.state.book.as_deref(), Some("paper-search"));
+
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("@character.field").is_some(), "a field has a name");
+        assert!(rt.find("@character.track").is_some(), "a track has a name");
+        rt.state.set_draft("@character.field", "Insight");
+        rt.state.set_draft("@character.track", "Light");
+        click(&mut rt, "character-add-field");
+        click(&mut rt, "character-add-track");
+        let sheet = rt.state.open_book_doc().unwrap().character.clone();
+        assert!(sheet["fields"].as_array().unwrap().iter().any(|row| row["id"] == "insight"));
+        assert!(sheet["tracks"].as_array().unwrap().iter().any(|row| row["id"] == "light"));
+
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("@engine.value.name").is_some(), "an engine value has a name");
+        rt.state.set_draft("@engine.value.name", "target");
+        rt.state.set_draft("@engine.value.amount", "4");
+        click(&mut rt, "value-add-number");
+        assert_eq!(rt.state.mechanic("target").and_then(|value| value.as_i64()), Some(4));
+
+        rt.state.show_design(DesignTool::World);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "world-add-place");
+        let room = rt.state.open_book_doc().unwrap().world["places"]["room"]["name"].as_str().unwrap().to_string();
+        assert_eq!(room, "The room");
+
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-search");
+        let document = rt.state.mechanic("procedures").unwrap_or(serde_json::json!({}));
+        let search = document["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "search"))
+            .cloned()
+            .unwrap_or(serde_json::json!({}));
+        assert_eq!(search["cost"][0]["resource"], "light");
+        assert_eq!(search["cost"][0]["amount"], 1);
+        assert!(search.to_string().contains("value.target"), "the roll is against the engine value");
+        assert!(search.to_string().contains("\"sides\":6"), "the die has six faces");
+
+        rt.state.show_table_designer();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "designer-view-availability");
+        assert!(rt.find("designer-open-search").is_some(), "the search is an action");
+
+        let played = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("play");
+        let total = played["result"]["outputs"]["total"].as_i64().expect("total");
+        rt.state.set_mechanic("target", serde_json::json!(total));
+        let tied = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("tie");
+        assert_eq!(tied["result"]["outputs"]["success"], true, "a tie succeeds");
+        assert_eq!(tied["result"]["outputs"]["clues"], 1);
+        rt.state.set_mechanic("target", serde_json::json!(total + 1));
+        let missed = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("miss");
+        assert_eq!(missed["result"]["outputs"]["success"], false);
+        assert_eq!(missed["result"]["outputs"]["clues"], 0);
+        assert_ne!(tied["result"]["outputs"]["success"], missed["result"]["outputs"]["success"]);
+
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        let line = rt
+            .state
+            .generated_reading()
+            .into_iter()
+            .find(|section| section.id == "target")
+            .expect("the book names the target");
+        assert_eq!(line.generated, format!("target starts at {}.", total + 1));
+        assert_eq!(line.owner, "rules.target");
+        assert!(rt.find("book-line-target").is_some(), "the generated line is on the book page");
+        assert!(rt.find("book-owner-room").is_some(), "the room is read, not authored, on the book");
+
+        let reopened = save_twice(&rt.state.open_book_doc().unwrap().clone());
+        assert_eq!(reopened["mechanics"]["target"], total + 1);
+        assert!(reopened["character"]["fields"].as_array().unwrap().iter().any(|row| row["id"] == "insight"));
+        assert!(reopened["character"]["tracks"].as_array().unwrap().iter().any(|row| row["id"] == "light"));
+        assert_eq!(reopened["world"]["places"]["room"]["name"], "The room");
+        assert!(reopened["mechanics"]["procedures"]["procedures"].as_array().unwrap().iter().any(|row| row["id"] == "search"));
+        assert_eq!(reopened["play"]["tied"], true);
+        assert_eq!(reopened["play"]["missed"], false);
+    }
+
+    fn save_twice(book: &model::Book) -> serde_json::Value {
+        use std::io::Write;
+        use std::process::Stdio;
+        let engine = crate::hold::engine_root();
+        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut command = crate::hold::python_command();
+        command
+            .arg("-c")
+            .arg(SAVE_TWICE)
+            .current_dir(&engine)
+            .env("PYTHONPATH", format!("{}:{}", engine.display(), studio.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("python");
+        let body = serde_json::to_vec(book).expect("book");
+        child.stdin.take().unwrap().write_all(&body).unwrap();
+        let output = child.wait_with_output().expect("save");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice(&output.stdout).expect("reopened")
+    }
+
+    const SAVE_TWICE: &str = r#"
+import json, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from dmcore import systems
+from dmcore.contract import compile_profile
+from dmcore.procedures import run
+from build_catalog import save_studio_book
+
+draft = json.load(sys.stdin)
+with tempfile.TemporaryDirectory() as directory:
+    with patch.object(systems, "OVERLAY_DIR", Path(directory)):
+        first = save_studio_book(draft, {})
+        second = save_studio_book(first, {})
+        live = systems.profile_for(second["id"], book=True)
+        compiled = compile_profile(live)
+        if not compiled.get("ok"):
+            raise SystemExit(json.dumps(compiled.get("diagnostics")))
+        document = compiled["plan"]["document"]
+        played = run(document, "search", seed=1)
+        total = played["outputs"]["total"]
+        for row in document["values"]:
+            if row["id"] == "target":
+                row["initial"] = total
+        tied = run(document, "search", seed=1)
+        for row in document["values"]:
+            if row["id"] == "target":
+                row["initial"] = total + 1
+        missed = run(document, "search", seed=1)
+        second["play"] = {"tied": tied["outputs"]["success"], "missed": missed["outputs"]["success"]}
+        json.dump(second, sys.stdout)
+"#;
+
+    #[test]
     fn a_check_target_updates_the_odds_and_one_undo_restores_them() {
         use model::DesignTool;
         let mut rt = studio();

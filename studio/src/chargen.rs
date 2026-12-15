@@ -410,7 +410,7 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
     if !schema.is_object() {
         let mut page = page_frame().padding(24.0).gap(16.0);
         if s.compiles_from_rules() && s.book_editable() {
-            page = page.child(sheet_definition(k, book));
+            page = page.child(sheet_definition(s, k, book));
         }
         return page.child(shell::prose(k, "Save this ruleset to give it a character sheet."));
     }
@@ -483,7 +483,7 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
     };
     let mut page = page_frame().child(library_header(k, book, &schema, "CHARACTERS"));
     if s.compiles_from_rules() && s.book_editable() {
-        page = page.child(sheet_definition(k, book).padding(14.0).pl(shell::PAGE_INSET));
+        page = page.child(sheet_definition(s, k, book).padding(14.0).pl(shell::PAGE_INSET));
     }
     page.child(
             col()
@@ -499,7 +499,7 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
 }
 
 /// Fields, tracks, the creation budget, and the loadout. The compiler reads these.
-fn sheet_definition(k: &Kit, book: &Book) -> El {
+fn sheet_definition(s: &Studio, k: &Kit, book: &Book) -> El {
     let mut panel = col().key("character-sheet").w_full().gap(8.0).child(kicker(k, "SHEET"));
     panel = panel.child(
         row()
@@ -508,6 +508,9 @@ fn sheet_definition(k: &Kit, book: &Book) -> El {
             .child(limit_field(k, book, "budget", "Creation budget"))
             .child(limit_field(k, book, "loadout", "Loadout")),
     );
+    panel = panel
+        .child(crate::pickers::text_line(k, s, "@character.field", "Field", |_, _| {}))
+        .child(crate::pickers::text_line(k, s, "@character.track", "Track", |_, _| {}));
     let id = book.id.clone();
     panel = panel.child(
         row()
@@ -598,13 +601,22 @@ fn set_character_number(s: &mut Studio, id: &str, key: &str, value: i64) {
     s.dirty = true;
 }
 
+fn sheet_name(s: &Studio, key: &str) -> String {
+    s.drafts
+        .get(key)
+        .map(|edit| crate::model::slug(edit.text.trim()))
+        .unwrap_or_default()
+}
+
 fn add_sheet_field(s: &mut Studio, id: &str) {
+    let named = sheet_name(s, "@character.field");
+    let field_id = if named.is_empty() { "nerve".to_string() } else { named };
     if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
         let fields = character_object(book).entry("fields").or_insert_with(|| json!([]));
         if let Some(list) = fields.as_array_mut() {
-            if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some("nerve")) {
+            if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some(field_id.as_str())) {
                 list.push(json!({
-                    "id": "nerve",
+                    "id": field_id,
                     "type": "number",
                     "owner": "personal",
                     "min": 0,
@@ -618,17 +630,28 @@ fn add_sheet_field(s: &mut Studio, id: &str) {
 }
 
 fn add_sheet_track(s: &mut Studio, id: &str) {
+    let named = sheet_name(s, "@character.track");
     if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
         let tracks = character_object(book).entry("tracks").or_insert_with(|| json!([]));
         if let Some(list) = tracks.as_array_mut() {
-            if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some("harm")) {
+            if named.is_empty() {
+                if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some("harm")) {
+                    list.push(json!({
+                        "id": "harm",
+                        "owner": "personal",
+                        "min": 0,
+                        "max": 3,
+                        "initial": 0,
+                        "thresholds": [{"at": 3, "event": "down"}]
+                    }));
+                }
+            } else if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some(named.as_str())) {
                 list.push(json!({
-                    "id": "harm",
+                    "id": named,
                     "owner": "personal",
                     "min": 0,
-                    "max": 3,
-                    "initial": 0,
-                    "thresholds": [{"at": 3, "event": "down"}]
+                    "max": 6,
+                    "initial": 1
                 }));
             }
         }

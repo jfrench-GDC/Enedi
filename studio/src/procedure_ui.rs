@@ -181,6 +181,11 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     if s.book_editable() {
         let mut actions = row().w_full().gap(8.0).flex_wrap();
         actions = actions.child(press(k, "New check", "procedure-new", false, |studio| add_check(studio)));
+        if s.compiles_from_rules() {
+            actions = actions.child(press(k, "Search a room", "procedure-search", false, |studio| {
+                author_room_search(studio);
+            }));
+        }
         if rows.is_empty() && !s.compiles_from_rules() {
             actions = actions.child(press(k, "Resolve Fear", "procedure-fear", false, |studio| {
                 insert_template(studio, "fear");
@@ -2309,20 +2314,147 @@ fn insert_template(s: &mut Studio, template: &str) {
 }
 
 pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
-    let owned = s.mechanic("procedures");
+    match sample_procedure(s, ruleset, procedure) {
+        Ok(body) => note(&render_sample(&body)),
+        Err(error) => note(&error),
+    }
+}
+
+/// Try the open procedure. Engine values and the character sheet are read now,
+/// so a changed target changes this play.
+pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Value, String> {
+    let owned = prepared_document(s);
     let payload = if owned
-        .as_ref()
-        .and_then(|doc| doc.get("procedures"))
+        .get("procedures")
         .and_then(Value::as_array)
         .is_some_and(|rows| !rows.is_empty())
     {
-        json!({"command": "sample", "ruleset": ruleset, "document": owned, "procedure": procedure})
+        json!({
+            "command": "sample",
+            "ruleset": ruleset,
+            "document": owned,
+            "procedure": procedure,
+            "seed": 1
+        })
     } else {
-        json!({"command": "sample", "ruleset": ruleset, "procedure": procedure})
+        json!({"command": "sample", "ruleset": ruleset, "procedure": procedure, "seed": 1})
     };
-    match ask(&payload) {
-        Ok(body) => note(&render_sample(&body)),
-        Err(error) => note(&error),
+    ask(&payload)
+}
+
+fn prepared_document(s: &Studio) -> Value {
+    let mut doc = s.mechanic("procedures").unwrap_or(json!({}));
+    let Some(object) = doc.as_object_mut() else {
+        return doc;
+    };
+    if let Some(rows) = object.get_mut("values").and_then(Value::as_array_mut) {
+        for row in rows {
+            let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else {
+                continue;
+            };
+            if let Some(number) = s.mechanic(&id).and_then(|value| value.as_i64()) {
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("initial".into(), json!(number));
+                }
+            }
+        }
+    }
+    if let Some(rows) = object.get_mut("resources").and_then(Value::as_array_mut) {
+        for row in rows {
+            let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+            let next = match id {
+                "insight" => sheet_initial(s, "fields", "insight"),
+                "light" => sheet_initial(s, "tracks", "light"),
+                _ => None,
+            };
+            if let Some(number) = next {
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("initial".into(), json!(number));
+                }
+            }
+        }
+    }
+    doc
+}
+
+fn sheet_initial(s: &Studio, kind: &str, id: &str) -> Option<i64> {
+    s.open_book_doc()?
+        .character
+        .get(kind)?
+        .as_array()?
+        .iter()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id))?
+        .get("initial")?
+        .as_i64()
+}
+
+/// Spend 1 Light, roll a d6, add Insight, and beat the target. A tie succeeds.
+pub fn author_room_search(s: &mut Studio) {
+    if !s.compiles_from_rules() || !s.book_editable() {
+        return;
+    }
+    let target = s.mechanic("target").and_then(|value| value.as_i64()).unwrap_or(4);
+    let insight = sheet_initial(s, "fields", "insight").unwrap_or(1);
+    let light = sheet_initial(s, "tracks", "light").unwrap_or(1);
+    let mut doc = document_map(s);
+    doc.insert("version".into(), json!(1));
+    let revision = doc.get("revision").and_then(Value::as_str).unwrap_or("");
+    if revision.is_empty() || revision == "1" {
+        doc.insert("revision".into(), json!("paper-109"));
+    }
+    ensure_row(&mut doc, "resources", json!({
+        "id": "light", "label": "Light", "min": 0, "max": 6, "initial": light, "owner": "personal"
+    }));
+    ensure_row(&mut doc, "resources", json!({
+        "id": "insight", "label": "Insight", "min": 0, "max": 6, "initial": insight, "owner": "personal"
+    }));
+    ensure_row(&mut doc, "resources", json!({
+        "id": "clue", "label": "Clue", "min": 0, "max": 99, "initial": 0, "owner": "personal"
+    }));
+    ensure_row(&mut doc, "values", json!({"id": "target", "type": "number", "initial": target}));
+    let search = json!({
+        "id": "search",
+        "label": "Search a room",
+        "cost": [{"resource": "light", "amount": 1}],
+        "outputs": [
+            {"name": "total", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "clues", "type": "number"}
+        ],
+        "steps": [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+            {"op": "set", "name": "total", "type": "number", "value": {
+                "calc": "add", "of": [
+                    {"read": "die", "reading": "sum"},
+                    {"ref": "resource.insight"}
+                ]
+            }},
+            {"op": "compare", "as": "margin", "left": {"ref": "total"}, "right": {"ref": "value.target"}},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "clue", "amount": {"lit": 1}}
+            ]},
+            {"op": "set", "name": "clues", "type": "number", "value": {"ref": "resource.clue"}},
+            {"op": "commit"}
+        ]
+    });
+    ensure_row(&mut doc, "procedures", search);
+    save_document(s, doc);
+    note_open(s, "search");
+}
+
+fn ensure_row(doc: &mut serde_json::Map<String, Value>, key: &str, row: Value) {
+    let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let rows = doc.entry(key).or_insert_with(|| json!([]));
+    let Some(list) = rows.as_array_mut() else {
+        return;
+    };
+    if let Some(existing) = list.iter_mut().find(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str())) {
+        *existing = row;
+    } else {
+        list.push(row);
     }
 }
 

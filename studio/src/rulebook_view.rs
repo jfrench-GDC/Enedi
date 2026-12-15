@@ -256,7 +256,7 @@ fn reading_section(s: &Studio, k: &Kit, section: &crate::model::ReadingSection) 
         .child(shell::kicker(k, &section.owner).key(format!("book-owner-{}", section.id)))
         .child(shell::stack_title(k, &section.title));
     if sentence.trim().is_empty() {
-        block = block.child(shell::prose(k, &section.generated));
+        block = block.child(shell::prose(k, &section.generated).key(format!("book-line-{}", section.id)));
     } else {
         block = block.child(shell::prose(k, &sentence).key(format!("book-sentence-{}", section.id)));
     }

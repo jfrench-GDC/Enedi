@@ -712,7 +712,13 @@ def _compile_world(world, add, places, tables, tracks, conditions, diagnostics, 
             continue
         climate_ids.append(str(climate_id))
         if "severity" in row:
-            add(str(climate_id), row.get("severity") or 0, f"world.climates.{climate_id}.severity")
+            amount = row.get("severity")
+            if isinstance(amount, bool) or not isinstance(amount, int):
+                amount = 0
+            add(
+                str(climate_id), amount, f"world.climates.{climate_id}.severity",
+                low=min(0, amount), high=max(99, amount),
+            )
             if not authored:
                 places.append({"id": str(climate_id), "severity": int(row.get("severity") or 0)})
         for field in ("vision", "sanity"):
