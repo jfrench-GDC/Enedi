@@ -144,6 +144,56 @@ class TestHost(unittest.TestCase):
         with self.assertRaises(ProcedureError):
             again.command({"command_id": "c-second", "kind": "answer", "choice": {"reaction": "riposte"}})
 
+    def test_a_stop_after_the_child_pays_matches_after_two_reopens(self):
+        from dmcore.procedures import _Rng
+
+        force = {"blow": [8, 8, 8, 2, 2], "blow.reroll": [2, 2]}
+        straight = _host(_attack(), "straight")
+        straight.command({
+            "command_id": "c-open", "kind": "start", "procedure": "attack",
+            "seat": "ada", "force": force,
+        })
+        done = straight.command({
+            "command_id": "c-answer", "kind": "answer", "seat": "ada",
+            "choice": {"reaction": "riposte"},
+        })
+        host = _host(_attack(), "camp")
+        host.command({
+            "command_id": "c-open", "kind": "start", "procedure": "attack",
+            "seat": "ada", "force": force,
+        })
+        paused = host.command({
+            "command_id": "c-answer", "kind": "answer", "seat": "ada",
+            "choice": {"reaction": "riposte"}, "break_after_pay": True,
+        })
+        self.assertEqual(paused["status"], "waiting_return")
+        self.assertEqual(paused["spent"], 1)
+        self.assertNotIn("successes", paused["outputs"])
+        self.assertEqual(host.archive.session("camp")["session"]["values"]['["ada", "token"]'], 0)
+        first = Host(host.archive, host.published, campaign_id="camp")
+        self.assertEqual(first.archive.session("camp")["phase"], "waiting_return")
+        self.assertEqual(first.archive.session("camp")["session"]["values"]['["ada", "token"]'], 0)
+        second = Host(first.archive, first.published, campaign_id="camp")
+        resumed = second.command({
+            "command_id": "c-continue", "kind": "answer", "seat": "ada",
+            "choice": {"step": "continue"},
+        })
+        self.assertEqual(resumed["outputs"]["successes"], done["outputs"]["successes"])
+        self.assertEqual(resumed["spent"], done["spent"])
+        self.assertEqual(resumed["events"], done["events"])
+        self.assertEqual(resumed["outputs"]["successes"], 1)
+        left = second.archive.session("camp")["random_state"]
+        right = straight.archive.session("straight")["random_state"]
+        self.assertEqual(left, right)
+        self.assertEqual(_Rng.from_dict(left).face(20), _Rng.from_dict(right).face(20))
+        third = Host(second.archive, second.published, campaign_id="camp")
+        again = third.command({
+            "command_id": "c-continue", "kind": "answer", "seat": "ada",
+            "choice": {"step": "continue"},
+        })
+        self.assertEqual(again["receipt"], resumed["receipt"])
+        self.assertEqual(again["outputs"], resumed["outputs"])
+
     def test_a_refusal_spends_nothing_and_a_missing_plan_is_not_written(self):
         poor = document([construct(
             "pay", "Pay",

@@ -1117,6 +1117,7 @@ class Runner:
         self.queue = list(choices or [])
         self.stepping = stepping
         self.listeners = list(listeners or [])
+        self.break_after_pay = False
         self.settled = None
         self.originals: dict = {}
         self.stack: list = []
@@ -1210,10 +1211,13 @@ class Runner:
                 frame["reason"] = "illegal"
                 self._line(frame, "refused", f"cannot pay {need} {cost['resource']}")
                 return frame
+        paid = 0
         for cost in proc.get("cost") or []:
             need = int(cost.get("amount", 1))
             self._adjust(frame, cost["resource"], who, -need, group="cost", committed=True)
             self.spent += need
+            paid += need
+        frame["paid"] = paid
         return frame
 
     def _drive(self) -> dict:
@@ -1230,6 +1234,10 @@ class Runner:
             if signal == "wait":
                 self.snapshots.append(self._snapshot_state())
                 return self._result(frame)
+            if signal == "paid":
+                self.snapshots.append(self._snapshot_state())
+                parent = self.stack[-2] if len(self.stack) > 1 else self.stack[-1]
+                return self._result(parent)
             if signal == "stop":
                 last = frame
                 self._close(frame)
@@ -1264,6 +1272,20 @@ class Runner:
             if signal == "wait":
                 return "wait"
             if signal == "call":
+                child = self.stack[-1]
+                if (
+                    self.break_after_pay
+                    and child.get("status") == "running"
+                    and int(child.get("paid") or 0) > 0
+                    and not child.get("past_pay_boundary")
+                ):
+                    child["past_pay_boundary"] = True
+                    self.pause = {
+                        "kind": "waiting_return",
+                        "procedure": child["id"],
+                        "key": f"after-pay:{child['id']}:{len(self.stack)}",
+                    }
+                    return "paid"
                 return "call"
             if signal == "stop":
                 return "stop"
@@ -2632,7 +2654,7 @@ def run(doc: dict, procedure_id: str, inputs: dict | None = None, *, seed: int =
     return runner.start(procedure_id, inputs or {}, actor=actor)
 
 
-def resume(session: dict, choice: dict | None = None) -> dict:
+def resume(session: dict, choice: dict | None = None, *, break_after_pay: bool = False) -> dict:
     """Continue a suspended procedure. The same choice token does not apply twice."""
     data = session
     if isinstance(session, dict) and "document" not in session and "session" in session:
@@ -2643,6 +2665,7 @@ def resume(session: dict, choice: dict | None = None) -> dict:
     if token in applied:
         return applied[token]
     runner = Runner.from_dict(copy.deepcopy(data))
+    runner.break_after_pay = break_after_pay
     if runner.stack and choice is not None:
         frame = runner.stack[-1]
         key = frame.get("waiting_key")

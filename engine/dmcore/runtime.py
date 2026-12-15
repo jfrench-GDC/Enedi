@@ -457,7 +457,11 @@ class Host:
         choice = {"reaction": "pass"} if kind == "pass" else command.get("choice")
         if choice is None:
             raise ProcedureError("an answer needs a choice")
-        return resume({"session": current["session"]}, choice)
+        return resume(
+            {"session": current["session"]},
+            choice,
+            break_after_pay=bool(command.get("break_after_pay")),
+        )
 
 
 def _response(full: dict, seat: str | None) -> dict:
