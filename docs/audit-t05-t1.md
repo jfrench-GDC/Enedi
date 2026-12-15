@@ -1,0 +1,31 @@
+# Audit of T0.5 and T1 commit claims
+
+Reviewed on branch `enedi/rust-core`, based on `main` at `65a8963`, 15 December 2026.
+Each row compares the commit message with what the code does. "Reopen" means the task
+is not done as described and stays open in the build order.
+
+| Task | Commit | Claim | What the code does | Status |
+| --- | --- | --- | --- | --- |
+| T0.5.1 | `b1a8a9d` | A saved field is presentation, or the plan reads it and play changes | `test_no_fake_fields.py` checks three hand-picked fields (a character's traits, an item's `light`, a climate's `severity`). It does not enumerate the fields on any page, so a new field that nothing reads cannot fail it | Reopen. Replace with a test generated from the ruleset schema (`core/`) |
+| T0.5.2 | `c597b62` | One version-2 plan from the saved ruleset | `compile_profile` builds a version-2 document, then `compile_document` → `_compile_v2` → `lower_v2` keeps only resources, tracks, zones, cards, tokens, conditions, time, ends, events and sheet. Templates, abilities, places, tables, fields, instruments and `automation_level` are dropped before the runner | Reopen. The Rust executor runs version-2 definitions directly |
+| T0.5.5 | `7b1c941` | A procedure reads and changes the field that person owns | Sheet fields become global resources by field id. A character's trait *count* becomes a resource named after the character. There are no instances or owners, so two characters share one value | Reopen. Namespaced, owned definitions in the Rust compiler |
+| T0.5.6 | `3f48aad` | Kit objects compile into definitions | Abilities compile into `templates`, then `lower_v2` drops them. The Kit page still edits costs and effects as free text (`rules_kit.rs`, `token_plays`), which the compiler refuses | Reopen |
+| T0.5.7 | `3193be6` | Compile places, climates, conditions, clocks and tables | They compile and are checked, but places and tables are dropped by `lower_v2`. The World page has no editors for places, conditions, clocks or tables | Reopen |
+| T0.5.8 | `b946245` | Bind each table component to a plan entry | Python has `project_seats` and `offered_actions`, but the Table Designer computes actions in Rust (`book_compiles`, `published_actions`) without calling the compiler | Reopen for the Studio side |
+| T0.5.9 | `2add669` | Count Overview from the compiled index | `RulesIndex` in `model.rs` guesses typed values in Rust. Studio never calls `compile_profile` | Reopen |
+| T0.5.10 | `9261da8` | Generate each Book section from its owner | `book_plan.reading` generates reading text, but `systems.save_profile` still runs `book_plan.compile` and writes procedures from Book entries on save, so the Book is still an authoring input | Reopen |
+| T0.5.11 | `c372852` | Play the paper search from the rules pages | Passes in Python with fixtures built as dictionaries, not through Studio | Partly done. Needs a Studio-driven run |
+| T1.1–T1.5 | `59dc880`…`46ddd57` | Host safety and per-listener grounding | Not re-audited in this pass. Their tests pass | Re-audit before stage 2 |
+
+## Regression found on `main`
+
+`test_blank_authoring.test_restore_bytes_survive_a_second_room` failed: `book_plan` (since
+`887a55e`) writes `player_action: true` on published actions, so the compiled Restore
+procedure no longer matched the TA-01 fixture. Fixed on this branch by declaring Restore
+as the archivist's action in `examples.restore_document`, which TA-01 already says it is.
+
+## Working rules from here
+
+- A commit message states what was verified, and how.
+- A task closes on a test that enumerates its fields from the schema, or replays golden
+  tapes, plus one run in the native app checked by a person.
