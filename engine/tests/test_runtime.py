@@ -738,5 +738,86 @@ class TestSessionSeat(unittest.TestCase):
         self.assertEqual(granted["outputs"].get("note"), 4)
 
 
+def _draw():
+    return document([construct(
+        "draw", "Draw",
+        [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+            {"op": "set", "name": "face", "type": "number", "value": {"read": "die", "reading": "sum"}},
+        ],
+        outputs=[{"name": "face", "type": "number"}],
+        cost=[{"resource": "light", "amount": 1}],
+    )], revision="draw", resources=[
+        {"id": "light", "min": 0, "max": 6, "initial": 1, "owner": "personal"},
+    ])
+
+
+class TestLiveRandom(unittest.TestCase):
+    def _live(self, seed: int, campaign_id: str = "camp"):
+        folder = tempfile.TemporaryDirectory()
+        path = str(Path(folder.name) / "camp.sqlite")
+        store = StateStore(path, enable_mirror=False)
+        campaign = Campaign(
+            id=campaign_id, scenario_id="scene", ruleset="blank", seed=seed,
+            entities={"ada": Entity("ada", "pc", "Ada", {"light": 1})},
+        )
+        store.save(campaign)
+        published = publish(_draw(), ruleset_id="blank")
+        host = Host(Archive.on(store.conn), published, campaign_id=campaign_id)
+        return folder, store, host
+
+    def test_a_live_command_cannot_supply_a_seed_or_a_forced_face(self):
+        folder, store, host = self._live(11)
+        try:
+            with self.assertRaises(ProcedureError) as refused:
+                host.command({
+                    "command_id": "c-rig", "kind": "start", "procedure": "draw", "seat": "ada",
+                    "seed": 99, "force": {"die": [6]},
+                })
+            self.assertNotIn("6", str(refused.exception))
+            self.assertIsNone(store.conn.execute("SELECT sequence FROM procedure_sessions").fetchone())
+            self.assertIsNone(store.conn.execute("SELECT receipt FROM procedure_commands").fetchone())
+            self.assertEqual(
+                json.loads(store.conn.execute("SELECT data FROM entities WHERE id='ada'").fetchone()["data"])["light"],
+                1,
+            )
+
+            drawn = host.command({
+                "command_id": "c-draw", "kind": "start", "procedure": "draw", "seat": "ada",
+                "root_id": "client-root",
+            })
+            self.assertIn(drawn["outputs"]["face"], range(1, 7))
+            state = host.archive.session("camp")["session"]["seed_state"]
+            self.assertEqual(host.archive.session("camp")["session"]["root_id"], "root-1")
+        finally:
+            store.close()
+            folder.cleanup()
+
+        again_folder, again_store, again = self._live(11, "again")
+        other_folder, other_store, other = self._live(12, "other")
+        try:
+            again.command({"command_id": "c-draw", "kind": "start", "procedure": "draw", "seat": "ada"})
+            other.command({"command_id": "c-draw", "kind": "start", "procedure": "draw", "seat": "ada"})
+            self.assertEqual(again.archive.session("again")["session"]["seed_state"], state)
+            self.assertNotEqual(other.archive.session("other")["session"]["seed_state"], state)
+        finally:
+            again_store.close()
+            other_store.close()
+            again_folder.cleanup()
+            other_folder.cleanup()
+
+    def test_a_sandbox_force_is_marked_on_the_replay_tape(self):
+        host = _host(_draw(), "try")
+        done = host.command({
+            "command_id": "c-try", "kind": "start", "procedure": "draw", "seat": "ada",
+            "force": {"die": [4]},
+        })
+        self.assertEqual(done["outputs"]["face"], 4)
+        tape = host.archive.session("try")["session"]["tape"]
+        self.assertEqual(tape, [{"name": "die", "faces": [4], "forced": True}])
+        reopened = Host(host.archive, host.published, campaign_id="try")
+        self.assertEqual(reopened.archive.session("try")["session"]["tape"], tape)
+
+
 if __name__ == "__main__":
     unittest.main()

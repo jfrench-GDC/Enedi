@@ -1153,6 +1153,7 @@ class Runner:
         self.applied = {}
         self.snapshots = []
         self.projection = []
+        self.tape = []
         self.pause = None
         self.revealed = False
         self.resources = {row["id"]: row for row in doc.get("resources") or []}
@@ -1490,8 +1491,11 @@ class Runner:
             self.force[name] = forced[count:]
             while len(taken) < count:
                 taken.append(self.rng.face(sides))
+            self.tape.append({"name": name, "faces": list(taken), "forced": True})
             return taken
-        return [self.rng.face(sides) for _ in range(count)]
+        drawn = [self.rng.face(sides) for _ in range(count)]
+        self.tape.append({"name": name, "faces": list(drawn), "forced": False})
+        return drawn
 
     def _op_roll(self, frame, step) -> str:
         name = str(step.get("as") or "roll")
@@ -2446,6 +2450,7 @@ class Runner:
             "revealed": self.revealed,
             "frames": frames,
             "projection": self.projection,
+            "tape": self.tape,
             "snapshots": self.snapshots,
         }
 
@@ -2476,6 +2481,11 @@ class Runner:
         runner.revealed = bool(data.get("revealed"))
         runner.snapshots = data.get("snapshots") or []
         runner.projection = list(data.get("projection") or [])
+        runner.tape = [
+            {"name": item.get("name"), "faces": list(item.get("faces") or []), "forced": bool(item.get("forced"))}
+            for item in (data.get("tape") or [])
+            if isinstance(item, dict)
+        ]
         frames = []
         for item in data.get("frames") or []:
             proc = runner.procedures[item["procedure"]]

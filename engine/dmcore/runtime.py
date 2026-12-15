@@ -13,6 +13,7 @@ the delta once. Later stages cannot edit it.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import sqlite3
 from typing import Any
@@ -449,6 +450,7 @@ class Archive:
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
+        self.isolated = True
         self._migrate()
 
     @classmethod
@@ -456,6 +458,7 @@ class Archive:
         """Use the caller's connection. Do not open a second database."""
         archive = cls.__new__(cls)
         archive.conn = connection
+        archive.isolated = False
         if connection.row_factory is None:
             connection.row_factory = sqlite3.Row
         archive._migrate()
@@ -849,6 +852,8 @@ class Host:
         kind = command.get("kind")
         if kind not in ("start", "answer", "pass", "recover"):
             raise ProcedureError("unknown command")
+        if not getattr(self.archive, "isolated", True) and ("seed" in command or "force" in command):
+            raise ProcedureError("denied")
         request = digest_of({key: value for key, value in command.items() if key != "command_id"})
         existing = self.archive.command(self.campaign_id, command_id)
         if existing is not None:
@@ -883,6 +888,9 @@ class Host:
         if phase == "cancelled" and (full.get("reason") == "bounded"):
             phase = "faulted"
         events = list(full.get("events") or [])
+        if not getattr(self.archive, "isolated", True):
+            session = full.setdefault("session", {})
+            session.setdefault("root_id", self._root_id())
         self.archive.commit_turn(
             self.campaign_id,
             {
@@ -1028,10 +1036,11 @@ class Host:
         inputs.pop("actor", None)
         seat = command.get("seat")
         actor = str(seat) if seat else "table"
+        isolated = getattr(self.archive, "isolated", True)
         if current is not None and current.get("session") and current["phase"] in ("completed", "refused", "cancelled"):
             runner = Runner.from_dict(current["session"])
             runner.listeners = list(self.listeners)
-            if command.get("force"):
+            if isolated and command.get("force"):
                 runner.force = {key: list(value) for key, value in command["force"].items()}
             return runner.start(procedure, inputs, actor=actor)
         return run(
@@ -1039,11 +1048,38 @@ class Host:
             procedure,
             inputs,
             revision=plan["document"].get("revision"),
-            seed=int(command.get("seed") or 1),
-            force=command.get("force"),
+            seed=int(command.get("seed") or 1) if isolated else self._stream_seed(),
+            force=command.get("force") if isolated else None,
             actor=actor,
             listeners=self.listeners,
         )
+
+    def _root_id(self) -> str:
+        """The root this host assigned. A client field does not choose it."""
+        current = self.archive.session(self.campaign_id)
+        if current is not None:
+            root = (current.get("session") or {}).get("root_id")
+            if root:
+                return str(root)
+        return "root-1"
+
+    def _campaign_seed(self) -> int:
+        try:
+            row = self.archive.conn.execute(
+                "SELECT seed FROM campaigns WHERE id = ?",
+                (self.campaign_id,),
+            ).fetchone()
+        except sqlite3.Error:
+            return 1
+        if row is None or row["seed"] is None:
+            return 1
+        return int(row["seed"]) & 0x7FFFFFFF or 1
+
+    def _stream_seed(self) -> int:
+        """One stream for this campaign seed and the host-assigned root."""
+        material = f"{self._campaign_seed()}:{self._root_id()}".encode()
+        digest = hashlib.sha256(material).digest()
+        return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF or 1
 
     def _apply(self, command: dict, current: dict | None) -> dict:
         kind = command["kind"]
