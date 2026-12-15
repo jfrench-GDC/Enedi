@@ -18,7 +18,7 @@ from dmcore.graph import (
 )
 from dmcore.mnestic_store import mnestic_available
 from dmcore.scenario import load_scenario
-from dmcore.state import StateStore, new_id, now
+from dmcore.state import Campaign, Edge, Entity, StateStore, new_id, now
 from tests._util import FakeRoller, make_campaign, BaseTest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -174,6 +174,45 @@ class TestSpeechGroundingCeilings(BaseTest):
         self.assertNotIn("prison", said.lower())
         self.assertNotIn("abomination", said.lower())
         self.assertNotIn("king", said.lower())
+
+
+class TestListenerGrounding(unittest.TestCase):
+    def _table(self):
+        return Campaign(
+            id="table", scenario_id="scene", ruleset="blank", current_location="room",
+            entities={
+                "alice": Entity("alice", "pc", "Alice", {}),
+                "bob": Entity("bob", "pc", "Bob", {}),
+                "quill": Entity("quill", "npc", "Quill", {"location": "room"}),
+                "black-ledger": Entity("black-ledger", "object", "Black Ledger", {}),
+                "silver-key": Entity("silver-key", "object", "Silver Key", {}),
+            },
+            edges=[
+                Edge("quill", "black-ledger", "knows"),
+                Edge("alice", "silver-key", "knows"),
+            ],
+        )
+
+    def test_a_secret_stays_with_the_listener_who_knows_it(self):
+        camp = self._table()
+        ledger = "The Black Ledger is under the floor."
+        self.assertNotIn("Black Ledger", ground_text(camp, ledger))
+
+        clue = "The Silver Key is in the desk."
+        self.assertNotIn("Silver Key", ground_text(camp, clue))
+        self.assertIn("Silver Key", ground_text(camp, clue, listeners=["alice"]))
+        self.assertNotIn("Silver Key", ground_text(camp, clue, listeners=["bob"]))
+
+        class Behind:
+            ok = True
+
+            def evidence(self, campaign_id, knower):
+                return set()
+
+        walk = evidence(camp, "alice")
+        self.assertIn("silver-key", walk)
+        self.assertEqual(evidence(camp, "alice", mirror=Behind()), walk)
+        self.assertIn("Silver Key", ground_text(camp, clue, mirror=Behind(), listeners=["alice"]))
 
 
 @unittest.skipUnless(mnestic_available(), "mnestic not installed")

@@ -445,9 +445,9 @@ def _sync_utterances(campaign, pulse_id: str | None) -> None:
 def ground_utterance(campaign, text: str, mirror=None) -> str:
     """Apply reachability ceilings before speech enters shared memory.
 
-    Same gate as GM narration: union ``evidence`` over ``speakers``, drop
-    sentences that name unreached object/feature phrases or unread page bodies.
-    Does not invent Ledger/Frame facts or ``knows`` edges — only filters text.
+    Same gate as public narration: a sentence stays only when every player
+    listener can already reach it. Does not invent Ledger/Frame facts or
+    ``knows`` edges — only filters text.
     """
     return ground_text(campaign, text, mirror=mirror)
 
@@ -461,13 +461,10 @@ def evidence(campaign, knower: str, mirror=None) -> set[str]:
     person's own scene already records it. A hidden feature likewise. Another
     person's private facts are not reached from here. This walk does not write.
 
-    When ``mirror`` is a live MnesticMirror, the Datalog evidence query is used.
+    Slice 1 reads the committed campaign only. A mirror, even one that is a step
+    behind, does not decide what this person may hear.
     """
-    if mirror is not None and getattr(mirror, "ok", False):
-        try:
-            return mirror.evidence(campaign.id, knower)
-        except Exception:
-            pass
+    del mirror
     ent = campaign.entities.get(knower)
     reached: set[str] = {knower}
     loc = None
@@ -1336,13 +1333,26 @@ def _forbidden(campaign, allowed: set[str]) -> tuple[list, list]:
 _SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+)?", re.MULTILINE)
 
 
-def ground_text(campaign, text: str, mirror=None) -> str:
-    """Drop any sentence that names a node no speaker's walk can reach."""
+def _table_listeners(campaign, listeners=None) -> list[str]:
+    """Who this narration is for. The public channel is the players, not the NPCs."""
+    if listeners is not None:
+        return [str(who) for who in listeners]
+    return [ent.id for ent in campaign.entities.values() if ent.kind == "pc"]
+
+
+def ground_text(campaign, text: str, mirror=None, *, listeners=None) -> str:
+    """Drop any sentence the intended listeners are not all allowed to hear.
+
+    A public line uses the facts every player listener already has. One
+    player's private clue stays on that listener's channel. An NPC's private
+    knowledge does not widen the table.
+    """
     if not text or not str(text).strip():
         return text or ""
-    allowed: set[str] = set()
-    for knower in speakers(campaign):
-        allowed |= evidence(campaign, knower, mirror=mirror)
+    audience = _table_listeners(campaign, listeners)
+    packs = [evidence(campaign, who) for who in audience]
+    allowed = set.intersection(*packs) if packs else set()
+    del mirror
     phrases, _tokens = _forbidden(campaign, allowed)
     # Line breaks carry structure: ``Name: "line"`` dialogue sits on its own line,
     # and the dialogue split downstream reads it per line.
