@@ -2938,6 +2938,13 @@ fn authored_roll(action: &Value) -> Option<String> {
 fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
+    if let Some(waiting) = authored["waiting"].as_str().filter(|v| !v.is_empty()) {
+        column = column.child(shell::prose(k, waiting));
+    }
+    for zone in array(authored, "zones") {
+        column = column.child(shell::prose(k, &format!("{} · {} cards",
+            zone["id"].as_str().unwrap_or("Zone"), zone["count"])));
+    }
     let resources = array(authored, "resources");
     let actions = array(authored, "actions");
     let icons = array_strings(authored.get("icons"));

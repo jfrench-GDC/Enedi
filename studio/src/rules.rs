@@ -352,7 +352,8 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     let groups = crate::procedure_ui::grouped(&rows);
     let index = s.rules_index();
     let procedures = index.as_ref().map(|row| row.procedures).unwrap_or(0);
-    let values = index.as_ref().map(|row| row.values).unwrap_or(0);
+    let values = index.as_ref().map(|row| row.values).unwrap_or(0)
+        + crate::procedure_ui::author::count(s);
     let characters = index.as_ref().map(|row| row.characters).unwrap_or(0);
     let objects = index.as_ref().map(|row| row.objects).unwrap_or(0);
     let world = index.as_ref().map(|row| row.world).unwrap_or(0);

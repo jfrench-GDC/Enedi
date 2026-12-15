@@ -142,11 +142,14 @@ class BookPlanTest(unittest.TestCase):
         self.assertTrue(any("missing step hold" in item["message"] for item in waiting["diagnostics"]))
         self.assertFalse(waiting["complete"])
 
+        # This outcome is also independently available to players.
+        hold = _hold()
+        hold["procedure"]["player_action"] = True
         ready = book_plan.compile({
             "sheet": [_stat(readers=["check"], minimum=0, maximum=5)],
             "resolution": [_check(high=25)],
             "reading": [
-                _hold(),
+                hold,
                 {
                     "id": "advice",
                     "kind": "rule",
@@ -469,6 +472,23 @@ class BookPlanSaveTest(unittest.TestCase):
         stored = json.loads((Path(self._tmp.name) / f"{made['id']}.json").read_text(encoding="utf-8"))
         self.assertNotIn("procedures", stored)
         self.assertNotEqual(made["procedures"].get("revision"), "book-plan")
+
+
+class OutcomeRouting(unittest.TestCase):
+    def test_modified_total_routes_internal_consumer(self):
+        from dmcore import procedures
+        hit, miss = _hold(), _hold()
+        miss.update(id="miss", title="Miss")
+        check = _check()
+        check["bands"] = [{"name": "low", "min": 1, "max": 9, "consumer": "miss"},
+                          {"name": "high", "min": 10, "max": 25, "consumer": "hold"}]
+        doc = book_plan.compile({"sheet": [_stat(readers=["check"])], "resolution": [check],
+                                 "reading": [hit, miss]})["document"]
+        self.assertEqual([p["id"] for p in doc["procedures"] if p.get("player_action")], ["check"])
+        for face, success, call in [(9, True, "hold"), (8, False, "miss")]:
+            result = procedures.run(doc, "check", force={"check": [face]})
+            self.assertEqual(result["outputs"]["success"], success)
+            self.assertIn(call, result["session"]["done_procs"])
 
 
 if __name__ == "__main__":

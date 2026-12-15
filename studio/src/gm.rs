@@ -334,6 +334,33 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
 fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
     let query = s.gm.search.text.trim().to_lowercase();
     let mut list = col().w_full().gap(10.0).px(12.0).pb(16.0);
+    if let Some(prompt) = world.get("procedure_prompt").filter(|p| p.is_object()) {
+        let token = st(prompt, "decision");
+        let key = format!("@gm-answer-{token}");
+        let draft = key.clone();
+        let low = prompt["min"].as_i64().unwrap_or(-9999);
+        let high = prompt["max"].as_i64().unwrap_or(9999);
+        if low <= high {
+            let number = s.drafts.get(&key).and_then(|d| d.text.parse::<i64>().ok())
+                .unwrap_or(4).clamp(low, high);
+            let mut decision = col().w_full().gap(6.0)
+                .child(section(k, "Table decision"))
+                .child(line(k, &st(prompt, "actor")))
+                .child(line(k, &st(prompt, "prompt")));
+            if let Some(options) = prompt["allowed"].as_array().filter(|a| !a.is_empty()) {
+                for value in options {
+                    decision = decision.child(act(k, &value.to_string(), format!("{key}-{value}"),
+                        json!({"op":"procedure_answer","decision":token,"value":value})));
+                }
+            } else {
+                decision = decision.child(crate::pickers::number(k, s, &format!("{key}-input"),
+                    "Value", number, low..=high, move |s, n| s.draft_mut(&draft).text = n.to_string()))
+                    .child(act_main(k, &format!("Resolve with {number}"), key,
+                        json!({"op":"procedure_answer","decision":token,"value":number})));
+            }
+            list = list.child(decision);
+        }
+    }
     for (kind, title) in SECTIONS {
         let items: Vec<&Value> = rows(world, collection(kind))
             .iter()

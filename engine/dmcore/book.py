@@ -1520,6 +1520,9 @@ def _clean_procedure(raw: dict) -> dict:
             kept[key] = copy.deepcopy(raw[key])[:32]
     if isinstance(raw.get("actor"), str) and raw.get("actor").strip():
         kept["actor"] = _line(raw.get("actor"), 32)
+    for key in ("available", "player_action", "visibility"):
+        if key in raw:
+            kept[key] = copy.deepcopy(raw[key])
     return kept
 
 
@@ -1551,6 +1554,8 @@ def _clean(raw: dict) -> dict | None:
     if kind == "rule":
         if isinstance(raw.get("procedure"), dict):
             entry["procedure"] = _clean_procedure(raw["procedure"])
+            if isinstance(raw.get("zones"), list):
+                entry["zones"] = copy.deepcopy(raw["zones"][:64])
         if isinstance(raw.get("adjudication"), dict):
             entry["adjudication"] = _clean_adjudication(raw["adjudication"])
     elif kind == "resolution":

@@ -829,9 +829,6 @@ class Scenario:
         runtime = _resolve_runtime(self.ruleset)
         snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
                     if runtime["kind"] == "declarative" else None)
-        if snapshot is None and runtime["kind"] == "procedures":
-            from .blank_play import procedure_pin
-            snapshot = procedure_pin(self.ruleset)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
         if runtime["kind"] == "procedures":
             from .procedure_play import pin

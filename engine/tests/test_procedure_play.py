@@ -182,3 +182,141 @@ class ProcedurePlay(unittest.TestCase):
         self.assertFalse(panel(engine, people["pc"])["actions"][1]["blocked"])
         self.assertEqual(panel(engine, people["bob"])["resources"][0]["current"], 1)
 
+    def compile_book(self, entries, cid):
+        saved = systems.save_profile({"id": "my-test", "name": "My test", "family": "blank"})
+        saved["book"].update(entries)
+        profile = systems.save_profile(saved)
+        self.assertEqual(profile["runtime_status"], "procedures")
+        engine = Engine(self.scenario.build_campaign(cid), store=self.store)
+        engine.roller = Mock()
+        engine.roller.roll.return_value.total = 3
+        return engine
+
+    def test_book_decision_survives_restart(self):
+        from dmcore import blank_play, gm_desk, procedure_play
+        for dc in (4, 5):
+            engine = self.compile_book(blank_play.search_book(), "decision" + str(dc))
+            self.play(engine, "search")
+            engine.roller.roll.assert_called_once_with("1d6")
+            restored = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+            prompt = procedure_play.gm_prompt(restored.campaign)
+            pc = restored.campaign.entities["pc"]
+            self.assertNotIn(prompt["decision"], str(panel(restored, pc)))
+            self.assertEqual(panel(restored, pc)["resources"][0]["current"], 0)
+            with self.assertRaises(EngineError):
+                self.play(restored, "search")
+            with self.assertRaises(EngineError):
+                procedure_play.answer(restored, prompt["decision"], True)
+            result = gm_desk.act(Mock(engine=restored), {"op": "procedure_answer",
+                "decision": prompt["decision"], "value": dc})["result"]
+            self.assertEqual(result["hit"], dc == 4)
+            self.assertEqual(len(restored.campaign.roll_log), 1)
+            self.assertEqual(panel(restored, pc)["resources"][2]["current"], int(dc == 4))
+            with self.assertRaises(EngineError):
+                procedure_play.answer(restored, prompt["decision"], dc)
+
+    def test_book_card_purchase(self):
+        from dmcore import blank_play
+        engine = self.compile_book(blank_play.deck_book(cost=1), "cards")
+        self.play(engine, "buy")
+        restored = Engine(self.store.load_campaign("cards"), store=self.store)
+        self.assertEqual(len(restored.campaign.procedure_state["zones"]["hand"]), 2)
+        with self.assertRaises(EngineError):
+            self.play(restored, "buy")
+        self.assertEqual(panel(restored, restored.campaign.entities["pc"])["resources"][0]["current"], 1)
+    def test_shared_setting_pins_and_choice_is_per_seat(self):
+        from dmcore import procedure_play
+        doc = search_book()
+        doc["values"] = [{"id": "target", "type": "number", "initial": 14}]
+        check = doc["procedures"][0]
+        check["steps"][0]["against"] = {"ref": "value.target"}
+        check["steps"].insert(0, {"op": "choice", "type": "boolean", "as": "take",
+            "options": [{"id": "yes", "value": True}, {"id": "no", "value": False}]})
+        check["steps"][-1]["when"] = {"all": [{"ref": "success"}, {"ref": "take"}]}
+        doc["procedures"][2]["available"] = {"after": "search"}
+        saved = systems.save_profile({"id": "my-test", "family": "blank", "name": "My test",
+            "procedures_intent": "replace", "procedures": doc, "rules": {"target": 4}})
+        engine = Engine(self.scenario.build_campaign("choice"), store=self.store)
+        saved["rules"]["target"] = 8
+        systems.save_profile(saved)
+        self.assertEqual(systems.resolve_runtime("my-test")["document"]["values"][0]["initial"], 8)
+        self.play(engine, "search")
+        restored = Engine(self.store.load_campaign("choice"), store=self.store)
+        restored.roller = Mock()
+        restored.roller.roll.return_value.total = 3
+        self.assertIsNone(procedure_play.gm_prompt(restored.campaign))
+        pc = restored.campaign.entities["pc"]
+        key = panel(restored, pc)["actions"][0]["id"]
+        with self.assertRaises(EngineError):
+            procedure_play.perform(restored, "another", key)
+        self.assertTrue(self.play(restored, key)["hit"])
+        self.assertTrue(restored._knows_fact(pc, "map"))
+        self.assertFalse(panel(restored, pc)["actions"][1]["blocked"])
+        with self.assertRaises(EngineError):
+            self.play(restored, key)
+
+    def test_try_matches_live_book_search(self):
+        from dmcore import blank_play, book_plan
+        doc = book_plan.compile(blank_play.search_book())["document"]
+        for dc in (4, 5):
+            reply = procedures.dispatch({"command": "sample", "document": doc,
+                "procedure": "search", "force": {"die": [3]}, "gm_value": dc})
+            self.assertEqual(reply["result"]["outputs"],
+                {"total": 4, "success": dc == 4, "clues": int(dc == 4)})
+            self.assertIn("Light · 1 → 0", reply["result"]["changes"])
+
+    def test_save_definitions_before_authoring_actions(self):
+        saved = systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+            "procedures_intent": "replace", "procedures": {"version": 1, "revision": "draft",
+                "procedures": [], "resources": [{"id": "coin", "max": 6, "initial": 2}]}})
+        self.assertEqual(saved["procedures"]["resources"][0]["initial"], 2)
+        self.assertEqual(saved["runtime_status"], "book_only")
+    def test_studio_margin_routes_knowledge_points_and_follow_up(self):
+        import importlib.util
+        path = Path(__file__).resolve().parents[2] / "studio" / "build_catalog.py"
+        spec = importlib.util.spec_from_file_location("studio_bridge", path)
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        self.scenario.facts.append({"id": "door", "text": "A hidden door", "known_by": []})
+        margin = {"read": "roll", "reading": "margin"}
+        def test(op, n):
+            return {"calc": op, "of": [margin, {"lit": n}]}
+        def learn(fact):
+            return {"op": "emit", "for": "scenario", "event": "learn", "payload": {"fact": fact}}
+        def branch(label, when, *effects):
+            return {"op": "branch", "label": label, "when": when, "then": list(effects), "else": []}
+        look = procedures.construct("look", "Look harder", [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 20,
+             "modifiers": [{"label": "Proficiency", "value": {"ref": "resource.proficiency"}}],
+             "against": {"ref": "value.difficulty"}},
+            {"op": "set", "name": "success", "type": "boolean", "value": test("gte", 0)},
+            branch("Full", test("gte", 0), learn("map"), learn("door"),
+                   {"op": "adjust", "resource": "points", "amount": {"lit": 1}}),
+            branch("Partial", {"all": [test("lt", 0), test("gte", -3)]}, learn("map")),
+            branch("Miss", test("lt", -3), {"op": "commit"}),
+        ], cost=[{"resource": "vision", "amount": 1}], outputs=[{"name": "success", "type": "boolean"}])
+        inspect = procedures.construct("inspect", "Inspect door", [
+            {"op": "adjust", "resource": "vision", "amount": {"lit": 1}}
+        ], available={"fact": "door"})
+        look["player_action"] = inspect["player_action"] = True
+        doc = procedures.document([look, inspect], resources=[
+            {"id": key, "owner": "personal", "max": 9, "initial": amount}
+            for key, amount in (("vision", 1), ("proficiency", 2), ("points", 0))],
+            values=[{"id": "difficulty", "type": "number", "initial": 12}])
+        draft = dict(id="my-test", family="blank", name="My test", revision="", chapters=[],
+                     screens={"player": [], "gm": []}, mechanics={"procedures": doc},
+                     procedures_intent="replace")
+        for dc in (12, 15, 16):
+            draft["mechanics"]["difficulty"] = dc
+            draft = bridge.save_studio_book(draft, {})
+            engine = Engine(self.scenario.build_campaign("look" + str(dc)), store=self.store)
+            engine.roller = Mock()
+            engine.roller.roll.return_value.total = 10
+            self.play(engine, "look")
+            pc = engine.campaign.entities["pc"]
+            view = panel(engine, pc)
+            self.assertEqual(view["resources"][0]["current"], 0)
+            self.assertEqual(view["resources"][2]["current"], int(dc == 12))
+            self.assertEqual(engine._knows_fact(pc, "map"), dc <= 15)
+            self.assertEqual(engine._knows_fact(pc, "door"), dc == 12)
+            self.assertEqual(bool(view["actions"][1]["blocked"]), dc != 12)
