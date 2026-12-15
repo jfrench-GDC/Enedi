@@ -183,6 +183,8 @@ def _prepare_rule(record: dict, raw: dict) -> None:
         record["execution"] = True
         record["grants_action"] = True
         record["requires"].extend(_calls(steps))
+        if isinstance(raw.get("zones"), list):
+            record["extra"]["zones"] = copy.deepcopy(raw["zones"])
         return
     if isinstance(procedure, str):
         _error(record, record["id"] or "rule", "source text cannot grant an action")
@@ -825,6 +827,8 @@ def _document(records: list[dict], owners: dict[str, str], revision: str) -> dic
     seen_proc = set()
     seen_res = set()
     seen_track = set()
+    zones = []
+    seen_zone = set()
     actions = []
     for record in records:
         if _broken(record):
@@ -855,6 +859,11 @@ def _document(records: list[dict], owners: dict[str, str], revision: str) -> dic
                 continue
             seen_track.add(track["id"])
             tracks.append(track)
+        for zone in record["extra"].get("zones") or []:
+            if not isinstance(zone, dict) or not zone.get("id") or zone["id"] in seen_zone:
+                continue
+            seen_zone.add(zone["id"])
+            zones.append(zone)
     # A definition that failed to publish must not leave a dangling resource.
     live = {record["id"] for record in records if record["published"]}
     resources = [resource for resource in resources if owners.get(resource["id"]) in live or resource["id"] in live]
@@ -864,6 +873,7 @@ def _document(records: list[dict], owners: dict[str, str], revision: str) -> dic
         revision=revision,
         resources=resources or None,
         tracks=tracks or None,
+        zones=zones or None,
         presents=present,
     )
 
@@ -905,6 +915,27 @@ def _mark_runs(records: list[dict], document: dict) -> None:
             record["grants_action"] = False
 
 
+def freshness(before: dict, after: dict) -> list:
+    """Keep the author's sentence. Flag it when the procedure it describes changed."""
+    prior = {entry.get("id"): entry for entry in before.get("entries") or []}
+    stale = []
+    for entry in after.get("entries") or []:
+        old = prior.get(entry.get("id"))
+        changed_words = bool(old) and old.get("text") != entry.get("text")
+        changed_rule = bool(old) and old.get("procedure_digest") != entry.get("procedure_digest")
+        entry["stale"] = bool(changed_words and changed_rule)
+        if entry["stale"]:
+            stale.append(entry["id"])
+    return stale
+
+
+def _procedure_digest(procedure: dict) -> str:
+    import hashlib
+    import json
+    raw = json.dumps(procedure, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()
+
+
 def _report(record: dict) -> dict:
     entry = {
         "id": record["id"],
@@ -915,7 +946,10 @@ def _report(record: dict) -> dict:
         "grants_action": bool(record["grants_action"] and record["runs"]),
         "published": bool(record["published"] and not _broken(record)),
         "diagnostics": list(record["diagnostics"]),
+        "text": record["text"],
     }
+    if record.get("procedure"):
+        entry["procedure_digest"] = _procedure_digest(record["procedure"])
     for key in ("dice", "fields", "abilities", "type", "cure", "input", "lookup", "rows", "section", "owner"):
         if key in record["extra"]:
             entry[key] = record["extra"][key]

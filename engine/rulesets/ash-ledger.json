@@ -1,0 +1,638 @@
+{
+  "id": "ash-ledger",
+  "name": "Ash Ledger",
+  "family": "blank",
+  "sheet": "written",
+  "notes": "",
+  "voice": "",
+  "art": "",
+  "credit": {
+    "designer": "",
+    "author": "Justin French",
+    "publisher": "",
+    "developer": "Justin French"
+  },
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [
+    "STR",
+    "DEX",
+    "WIS",
+    "INT",
+    "CHA"
+  ],
+  "labels": {},
+  "wait": {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening."
+  },
+  "kit": {
+    "items": {},
+    "npcs": {},
+    "enemies": {},
+    "puzzles": {},
+    "tokens": {},
+    "kinds": [
+      {
+        "id": "enemies",
+        "label": "Enemies",
+        "editor": "enemies",
+        "fields": [
+          "hp",
+          "max_hp",
+          "ac",
+          "to_hit",
+          "damage",
+          "resist",
+          "vuln",
+          "notes",
+          "attack",
+          "attack_table",
+          "attacks",
+          "attack_choice",
+          "weak_points",
+          "body_shot",
+          "tier",
+          "journal",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "items",
+        "label": "Items",
+        "editor": "items",
+        "fields": [
+          "kind",
+          "effect",
+          "abilities",
+          "light",
+          "lit",
+          "kindles",
+          "notes",
+          "text",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "npcs",
+        "label": "Npcs",
+        "editor": "npcs",
+        "fields": [
+          "personality",
+          "motivations",
+          "knowledge",
+          "relationships",
+          "reacts_to",
+          "notes",
+          "art"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "puzzles",
+        "label": "Puzzles",
+        "editor": "puzzles",
+        "fields": [
+          "opens_with",
+          "opens_with_feature",
+          "requires_fact",
+          "hint",
+          "force",
+          "force_label",
+          "force_ability",
+          "force_tag",
+          "force_dc",
+          "force_partial",
+          "force_cost_ability",
+          "force_cost",
+          "force_fail",
+          "force_partial_line",
+          "force_success",
+          "force_partial_damage",
+          "force_fail_damage",
+          "notes",
+          "art",
+          "elements"
+        ],
+        "builtin": true
+      },
+      {
+        "id": "tokens",
+        "label": "Tokens",
+        "editor": "tokens",
+        "fields": [
+          "plays",
+          "effect",
+          "notes",
+          "type",
+          "art"
+        ],
+        "builtin": true
+      }
+    ],
+    "faces": {},
+    "tables": {}
+  },
+  "world": {
+    "climates": {
+      "lit": {
+        "label": "Lit",
+        "severity": -1,
+        "vision": 0,
+        "sanity": 0,
+        "entry_heal": 1
+      },
+      "dim": {
+        "label": "Dim",
+        "severity": 0,
+        "vision": 0,
+        "sanity": 0,
+        "entry_heal": 0
+      },
+      "fog": {
+        "label": "Fog",
+        "severity": 1,
+        "vision": 1,
+        "sanity": -1,
+        "entry_heal": 0,
+        "weather": true
+      },
+      "darkness": {
+        "label": "Darkness",
+        "severity": 2,
+        "vision": 2,
+        "sanity": -2,
+        "entry_heal": 0
+      },
+      "pitch": {
+        "label": "Pitch black",
+        "severity": 3,
+        "vision": 3,
+        "sanity": -3,
+        "entry_heal": 0
+      }
+    },
+    "surfaces": [
+      "wood",
+      "stone",
+      "gravel",
+      "leaves",
+      "mud"
+    ],
+    "statuses": [
+      "Bleeding",
+      "Confused",
+      "Frenzied",
+      "Knocked Down",
+      "Exposed",
+      "Hunted"
+    ],
+    "damage_tags": [
+      "cut",
+      "pierce",
+      "blunt",
+      "smash",
+      "throw",
+      "puzzle",
+      "perception",
+      "fire",
+      "cold",
+      "poison",
+      "holy",
+      "psychic"
+    ],
+    "unlock_triggers": [
+      "start",
+      "read",
+      "talk",
+      "learn",
+      "examine",
+      "take",
+      "arrive"
+    ],
+    "npc_line_keys": [
+      "ask",
+      "stay",
+      "plea_success",
+      "plea_fail",
+      "knife_resolve",
+      "knife_force",
+      "knife_force_fail",
+      "knife_hold",
+      "knife_fail"
+    ],
+    "trigger_kinds": {
+      "place_round": {
+        "label": "Place round",
+        "params": []
+      },
+      "combat_round": {
+        "label": "Combat round",
+        "params": []
+      },
+      "world_round": {
+        "label": "World round",
+        "params": []
+      },
+      "status_tick": {
+        "label": "Status tick",
+        "params": [
+          "status"
+        ]
+      },
+      "item_use": {
+        "label": "Item used",
+        "params": [
+          "ability"
+        ]
+      },
+      "move": {
+        "label": "Moved",
+        "params": [
+          "from",
+          "to",
+          "arrive",
+          "leave"
+        ]
+      },
+      "attack": {
+        "label": "Attack",
+        "params": [
+          "role"
+        ]
+      },
+      "attack_count": {
+        "label": "Attack count",
+        "params": [
+          "role",
+          "n",
+          "compare"
+        ]
+      },
+      "stat_below": {
+        "label": "Stat below",
+        "params": [
+          "stat",
+          "value",
+          "who"
+        ]
+      },
+      "stat_above": {
+        "label": "Stat above",
+        "params": [
+          "stat",
+          "value",
+          "who"
+        ]
+      },
+      "stat_equals": {
+        "label": "Stat equals",
+        "params": [
+          "stat",
+          "value",
+          "who"
+        ]
+      },
+      "event": {
+        "label": "Named event",
+        "params": [
+          "event"
+        ]
+      },
+      "manual": {
+        "label": "Manual",
+        "params": []
+      },
+      "threat": {
+        "label": "Threat live",
+        "params": []
+      }
+    },
+    "clock_types": {
+      "place": {
+        "label": "Place",
+        "params": [],
+        "attach": [
+          "place"
+        ],
+        "default_when": {
+          "kind": "place_round"
+        }
+      },
+      "battle": {
+        "label": "Battle",
+        "params": [],
+        "attach": [
+          "enemy"
+        ],
+        "default_when": {
+          "kind": "combat_round"
+        }
+      },
+      "narrative": {
+        "label": "Narrative",
+        "params": [],
+        "attach": [
+          "world",
+          "place",
+          "npc",
+          "pc"
+        ],
+        "default_when": {
+          "kind": "event"
+        }
+      },
+      "status": {
+        "label": "Status",
+        "params": [],
+        "attach": [
+          "pc",
+          "enemy",
+          "npc"
+        ],
+        "default_when": {
+          "kind": "status_tick"
+        }
+      },
+      "item": {
+        "label": "Item",
+        "params": [],
+        "attach": [
+          "item"
+        ],
+        "default_when": {
+          "kind": "item_use"
+        }
+      }
+    },
+    "clock_ops": {
+      "note": {
+        "label": "Note",
+        "params": [
+          "text"
+        ]
+      },
+      "cast_off": {
+        "label": "Cast off",
+        "params": []
+      },
+      "close_in": {
+        "label": "Close in",
+        "params": []
+      },
+      "draw": {
+        "label": "Draw encounter",
+        "params": [
+          "encounter"
+        ]
+      },
+      "wake": {
+        "label": "Wake encounter",
+        "params": []
+      },
+      "climate": {
+        "label": "Set climate",
+        "params": [
+          "climate"
+        ]
+      },
+      "status": {
+        "label": "Apply status",
+        "params": [
+          "status",
+          "rounds"
+        ]
+      },
+      "break_item": {
+        "label": "Break item",
+        "params": [
+          "text"
+        ]
+      },
+      "unlock_ability": {
+        "label": "Unlock ability",
+        "params": [
+          "ability"
+        ]
+      },
+      "emit_event": {
+        "label": "Emit event",
+        "params": [
+          "event"
+        ]
+      },
+      "effect": {
+        "label": "Run effects",
+        "params": [
+          "effect"
+        ]
+      }
+    }
+  },
+  "rules": {},
+  "rail": {
+    "play": null,
+    "you": null,
+    "pack": null,
+    "journal": null,
+    "hands": null
+  },
+  "rail_icons": {},
+  "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+  ],
+  "book": {
+    "play": [
+      {
+        "id": "play-desk",
+        "kind": "rule",
+        "title": "At this table",
+        "text": "Speak what your character tries. The story answers in the log. When the fiction needs a procedure, use Act / the play rail: pick the attempt the desk offers, confirm targets if asked, and read the outcome the engine returns. You never invent the numbers — the table rolls them."
+      },
+      {
+        "id": "play-rail",
+        "kind": "rule",
+        "title": "The five panels",
+        "text": "Play holds the scene, what you can see, actions, and dice. You is your sheet. Pack is carried gear and load. Journal is aims, places, evidence, enemies, gear notes, and this Help. Hands (when the ruleset uses them) holds fate points, willpower, or the round's pool. Labels follow the active ruleset."
+      },
+      {
+        "id": "play-sheet",
+        "kind": "rule",
+        "title": "Your sheet",
+        "text": "Keep ratings, tracks, conditions, and notes honest. The editor's character page and the You panel show the same fields the engine reads. If a number is not on the sheet, the table cannot spend or test it."
+      },
+      {
+        "id": "play-when",
+        "kind": "rule",
+        "title": "When to roll",
+        "text": "Say the attempt in plain language first. Roll only when the outcome is uncertain and interesting. On a clear success or failure with no stake, the keeper narrates and you move on. Pushes, spends, and second chances only apply when this family's procedures name them."
+      },
+      {
+        "id": "play-blank",
+        "kind": "rule",
+        "title": "Your procedures",
+        "text": "This book starts empty of resolution rules. Write how attempts are rolled in the rules editor, then follow those pages at the table. Until then, use Speak for pure fiction and avoid Act checks the engine cannot resolve."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-prep",
+        "kind": "rule",
+        "title": "Preparing a scenario",
+        "text": "Author rooms, ways, facts, objectives, and a party whose sheet matches the ruleset. Validate before play. Every PC needs the ratings this family's engine reads (skills, actions, abilities, ranks, and so on). Start the party in a real location with at least one open aim."
+      },
+      {
+        "id": "run-session",
+        "kind": "rule",
+        "title": "Running the session",
+        "text": "Describe the place and who is present. Ask what they do. When a procedure applies, call for the matching check or spend on the desk — do not hand-wave numbers the engine owns. Advance rooms and aims when the fiction moves; keep Journal entries when clues or gear matter later."
+      },
+      {
+        "id": "run-checks",
+        "kind": "rule",
+        "title": "Calling for checks",
+        "text": "Name the ability or skill, the difficulty or opposition the family uses, and what success, partial, and failure change in the fiction. Prefer one clear stake. Stack only the modifiers this engine applies (bonus/penalty dice, difficulty steps, assists) — leave the rest in prose."
+      },
+      {
+        "id": "run-outcomes",
+        "kind": "rule",
+        "title": "Reading outcomes",
+        "text": "Apply the engine's result, then narrate. Tracks (HP, Sanity, stress, fate consequences) change only through the procedures wired for this ruleset. Soften fiction around a hard number; do not rewrite the number."
+      },
+      {
+        "id": "run-author",
+        "kind": "rule",
+        "title": "Authoring tips",
+        "text": "Write encounters the sheet can actually meet. Put clues where investigative spends or Look actions can find them. Leave empty space for failure that still moves the story. Use the rules editor's book for written procedures; use this Help for how to play and run them here."
+      },
+      {
+        "id": "run-blank",
+        "kind": "rule",
+        "title": "Write before you run",
+        "text": "Add resolution, reading, and price chapters before inviting players to rely on Act. Keep this Help updated so players know what you actually intend to roll."
+      }
+    ]
+  },
+  "chapter_order": [
+    "play",
+    "run"
+  ],
+  "procedures": {
+    "procedures": [
+      {
+        "id": "check-1",
+        "inputs": [
+          {
+            "name": "actor",
+            "type": "entity"
+          }
+        ],
+        "label": "Sound the bell",
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "steps": [
+          {
+            "against": {
+              "lit": 15
+            },
+            "as": "roll",
+            "count": {
+              "lit": 1
+            },
+            "op": "roll",
+            "sides": 20,
+            "source": "Character"
+          },
+          {
+            "name": "success",
+            "op": "set",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "roll",
+                  "reading": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "revision": "1",
+    "version": 1
+  },
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    }
+  }
+}

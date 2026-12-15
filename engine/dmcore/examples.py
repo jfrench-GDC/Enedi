@@ -39,6 +39,13 @@ def restore_document() -> dict:
             {"op": "set", "name": "passed", "type": "boolean", "value": {
                 "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}],
             }},
+            {"op": "branch", "when": {"ref": "passed"}, "then": [
+                {"op": "adjust", "resource": "supply", "amount": {"lit": -1}},
+                {"op": "adjust", "resource": "fragments", "amount": {"lit": 1}},
+            ]},
+            {"op": "branch", "when": {"calc": "gt", "of": [{"ref": "focus"}, {"lit": 0}]}, "then": [
+                {"op": "adjust", "resource": "prism", "amount": {"lit": -1}},
+            ]},
         ],
         inputs=[
             {"name": "attention", "type": "number"},
@@ -51,8 +58,18 @@ def restore_document() -> dict:
             {"name": "margin", "type": "number"},
             {"name": "passed", "type": "boolean"},
         ],
+        cost=[{"resource": "actions", "amount": 1}],
     )
-    return document([restore], revision="ta-01")
+    return document(
+        [restore],
+        revision="ta-01",
+        resources=[
+            {"id": "actions", "label": "Actions", "min": 0, "max": 2, "initial": 2, "owner": "personal"},
+            {"id": "fragments", "label": "Fragments", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+            {"id": "supply", "label": "Room fragments", "min": 0, "max": 9, "initial": 2, "owner": "shared"},
+            {"id": "prism", "label": "Prism", "min": 0, "max": 1, "initial": 1, "owner": "personal"},
+        ],
+    )
 
 
 CARDS = {
@@ -144,7 +161,6 @@ class ArchiveTable:
             owner = self.mara if CARDS[card_id]["owner"] == "mara" else self.ivo
             if card_id not in owner["hand"]:
                 raise ProcedureError("INVALID_TARGET")
-        self.mara["actions"] -= 1
         symbols = 0
         for card_id in chosen:
             owner = self.mara if CARDS[card_id]["owner"] == "mara" else self.ivo
@@ -155,7 +171,7 @@ class ArchiveTable:
         self.bag = [token for token in self.bag if token not in held]
         self.held = held
         self.draws = len(held)
-        return self.host.command({
+        opened = self.host.command({
             "command_id": "open",
             "kind": "start",
             "procedure": "restore",
@@ -167,6 +183,8 @@ class ArchiveTable:
                 "tokens": tokens,
             },
         })
+        self._sync()
+        return opened
 
     def answer(self, option: str, command_id: str = "prism") -> dict:
         if command_id not in self.applied and option == "focus" and not (
@@ -182,14 +200,25 @@ class ArchiveTable:
         if command_id not in self.applied and result.get("status") == "completed":
             self.applied.add(command_id)
             self._finish(option, result)
+        self._sync()
         return result
 
+    def _pools(self) -> dict:
+        current = self.host.archive.session("listening")
+        if current is None:
+            return {}
+        return (current.get("session") or {}).get("values") or {}
+
+    def _sync(self) -> None:
+        values = self._pools()
+        if not values:
+            return
+        self.mara["actions"] = int(values.get('["mara", "actions"]', self.mara["actions"]))
+        self.mara["fragments"] = int(values.get('["mara", "fragments"]', self.mara["fragments"]))
+        self.room["fragments"] = int(values.get('["shared", "supply"]', self.room["fragments"]))
+        self.prism["ready"] = int(values.get('["mara", "prism"]', 1 if self.prism["ready"] else 0)) > 0
+
     def _finish(self, option: str, result: dict) -> None:
-        if option == "focus":
-            self.prism["ready"] = False
-        if result.get("outputs", {}).get("passed") and self.mara["place"] == "listening" and self.room["fragments"]:
-            self.room["fragments"] -= 1
-            self.mara["fragments"] += 1
         for card_id in self.staged:
             owner = self.mara if CARDS[card_id]["owner"] == "mara" else self.ivo
             owner["discard"].append(card_id)
