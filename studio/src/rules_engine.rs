@@ -1963,4 +1963,35 @@ mod tests {
         assert_eq!(doc["procedures"].as_array().unwrap().len(), 2);
         assert_eq!(doc["procedures"][1]["steps"][0]["sides"], 20);
     }
+
+    #[test]
+    fn a_try_keeps_the_selected_procedure_and_its_draft_digest() {
+        let sample = serde_json::json!({
+            "procedures": [{"id": "check", "steps": [{"op": "roll", "sides": 20}]}],
+            "version": 1
+        });
+        assert_eq!(
+            crate::procedure_ui::draft_digest(&sample),
+            "9d91694603093de6a19b3dfcdbf81406a7d2e000531d3a385034a3ea00d82770"
+        );
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Try Digest");
+        studio.write_ruleset();
+        studio.show_engine_procedures();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 1400.0), env);
+        rt.frame(0.0);
+        let (x, y) = rt.find("procedure-new").expect("new check");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let shown = rt.find("procedure-try-id");
+        assert!(shown.is_some());
+        assert!(rt.find("procedure-try-digest").is_some());
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        let id = doc["procedures"][0]["id"].as_str().unwrap();
+        assert_eq!(crate::procedure_ui::draft_digest(&doc).len(), 64);
+        assert!(id.starts_with("check"));
+    }
 }

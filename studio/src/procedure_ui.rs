@@ -528,10 +528,13 @@ fn tabs(k: &Kit, mode: &str) -> El {
 }
 
 fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let digest = draft_digest(&s.mechanic("procedures").unwrap_or(json!({})));
     let mut page = col()
         .w_full()
         .gap(8.0)
         .key("engine-steps")
+        .child(shell::prose(k, &pid(proc)).key("procedure-try-id"))
+        .child(shell::prose(k, &digest).key("procedure-try-digest"))
         .child(if s.book_editable() {
             who_editor(s, k, proc)
         } else {
@@ -2134,6 +2137,36 @@ pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
     match ask(&payload) {
         Ok(body) => note(&render_sample(&body)),
         Err(error) => note(&error),
+    }
+}
+
+/// The draft digest. Same bytes as the host: sorted keys, no spaces, UTF-8.
+pub(crate) fn draft_digest(value: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(canonical(value).as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn canonical(value: &Value) -> String {
+    match value {
+        Value::Null => "null".into(),
+        Value::Bool(on) => if *on { "true".into() } else { "false".into() },
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()),
+        Value::Array(rows) => {
+            let parts: Vec<String> = rows.iter().map(canonical).collect();
+            format!("[{}]", parts.join(","))
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys
+                .into_iter()
+                .map(|key| format!("{}:{}", serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into()), canonical(&map[key])))
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
     }
 }
 
