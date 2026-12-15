@@ -461,15 +461,40 @@ def _refuse_foreign_catalogue(plan: dict) -> None:
 PRESENTATION = ("name", "art", "credit", "says", "layout", "rail", "wait")
 
 
+def _builtin_profile(profile: dict) -> bool:
+    from .systems import PROFILES
+    return str(profile.get("id") or "") in PROFILES or profile.get("runtime_status") == "builtin"
+
+
+def _step_ops(steps, found: set) -> None:
+    if not isinstance(steps, list):
+        return
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("op"):
+            found.add(str(step["op"]))
+        for key in ("steps", "then", "else"):
+            _step_ops(step.get(key), found)
+
+
 def compile_profile(profile: dict) -> dict:
-    """One plan from the saved ruleset. Prose, art, and layout are not inputs."""
+    """One version-2 plan from the saved ruleset. The book is not an input."""
+    from .page_checks import NEEDS_CONSUMER, cost_message, coverage_messages
+
     if not isinstance(profile, dict):
-        return {"ok": False, "diagnostics": [_diag("profile", "a ruleset is a saved profile", "INVALID")], "sources": {}}
+        return {
+            "ok": False, "builtin": False, "plan": None, "document": None,
+            "diagnostics": [_diag("profile", "a ruleset is a saved profile", "INVALID")],
+            "sources": {},
+        }
+    if _builtin_profile(profile):
+        return {"ok": True, "builtin": True, "plan": None, "document": None, "diagnostics": [], "sources": {}}
     body = profile.get("procedures") if isinstance(profile.get("procedures"), dict) else {"version": 1, "procedures": []}
-    document = copy.deepcopy(body)
-    resources = [row for row in document.get("resources") or [] if isinstance(row, dict)]
-    have = {row.get("id") for row in resources}
+    procedures = [copy.deepcopy(row) for row in body.get("procedures") or [] if isinstance(row, dict)]
+    resources = [copy.deepcopy(row) for row in body.get("resources") or [] if isinstance(row, dict)]
     sources: dict[str, str] = {}
+    diagnostics = []
 
     def add(resource_id: str, initial, source: str) -> None:
         if not resource_id:
@@ -487,31 +512,103 @@ def compile_profile(profile: dict) -> dict:
             "id": resource_id, "label": resource_id, "min": 0, "max": max(99, amount),
             "initial": amount, "owner": "personal",
         })
-        have.add(resource_id)
 
+    fields = []
     for character in profile.get("characters") or []:
         if not isinstance(character, dict):
             continue
         who = str(character.get("id") or "character")
         if isinstance(character.get("traits"), list):
             add(who, len(character["traits"]), f"characters.{who}.traits")
+            fields.append({"id": who, "type": "number", "source": f"characters.{who}.traits"})
         for field in character.get("fields") or []:
             if not isinstance(field, dict) or field.get("type") != "number":
                 continue
             field_id = str(field.get("id") or "")
             add(field_id, field.get("default") or 0, f"characters.{who}.fields.{field_id}")
+            fields.append({"id": field_id, "type": "number", "source": f"characters.{who}.fields.{field_id}"})
+    templates = []
     kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else {}
     for item_id, item in (kit.get("items") or {}).items():
-        if isinstance(item, dict) and "light" in item:
-            item_key = str(item.get("id") or item_id)
+        if not isinstance(item, dict):
+            continue
+        item_key = str(item.get("id") or item_id)
+        if "light" in item:
             add(item_key, item.get("light") or 0, f"kit.items.{item_key}.light")
+            templates.append({"id": item_key, "kind": "items", "light": int(item.get("light") or 0)})
+        for play in item.get("plays") or []:
+            if not isinstance(play, dict):
+                continue
+            message = cost_message(play.get("cost"))
+            if message:
+                diagnostics.append(_diag(f"kit.items.{item_key}.plays", message, "INVALID"))
+    places = []
+    tables = []
     world = profile.get("world") if isinstance(profile.get("world"), dict) else {}
     for climate_id, row in (world.get("climates") or {}).items():
         if isinstance(row, dict) and "severity" in row:
             add(str(climate_id), row.get("severity") or 0, f"world.climates.{climate_id}.severity")
-    if resources:
-        document["resources"] = resources
+            places.append({"id": str(climate_id), "severity": int(row.get("severity") or 0)})
+    for table in world.get("tables") or []:
+        if not isinstance(table, dict):
+            continue
+        tables.append(table)
+        low = table.get("min")
+        high = table.get("max")
+        rows = [row for row in table.get("rows") or [] if isinstance(row, dict)]
+        path = f"world.tables.{table.get('id') or 'table'}"
+        if isinstance(low, int) and isinstance(high, int) and not isinstance(low, bool):
+            for suffix, message in coverage_messages(rows, low, high):
+                diagnostics.append(_diag(f"{path}{suffix}", message, "COVERAGE"))
+        for row in rows:
+            if not str(row.get("consumer") or row.get("output") or "").strip():
+                diagnostics.append(_diag(f"{path}.{row.get('name') or 'row'}", NEEDS_CONSUMER, "MISSING_REFERENCE"))
+    if diagnostics:
+        return {
+            "ok": False, "builtin": False, "plan": None, "document": None,
+            "diagnostics": diagnostics, "sources": sources,
+        }
+    ops: set[str] = set()
+    for proc in procedures:
+        proc.setdefault("automation_level", "Manual")
+        _step_ops(proc.get("steps"), ops)
+    values = []
+    rules = profile.get("rules") if isinstance(profile.get("rules"), dict) else {}
+    for key, value in rules.items():
+        if key == "procedures" or isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            values.append({"id": str(key), "type": "number", "initial": value})
+    document = {
+        "version": 2,
+        "id": str(profile.get("id") or "ruleset"),
+        "revision": str(body.get("revision") or profile.get("revision") or "1"),
+        "catalogue": catalogue_digest(),
+        "capabilities": sorted(ops) or ["set"],
+        "runtime": "procedure",
+        "definitions": {
+            "resources": resources,
+            "fields": fields,
+            "templates": templates,
+            "places": places,
+            "tables": tables,
+            "zones": [],
+            "tracks": [],
+            "instruments": [],
+        },
+        "values": values,
+        "behaviour": {"procedures": procedures, "abilities": [], "bindings": []},
+        "seats": copy.deepcopy(profile.get("layout") or {}),
+        "entry": {
+            "start": procedures[0]["id"] if procedures else "",
+            "actions": [row["id"] for row in procedures if row.get("id")],
+            "resume": "continue",
+        },
+        "presentation": {},
+    }
     compiled = compile_document(document)
+    compiled["builtin"] = False
+    compiled["document"] = document
     compiled["sources"] = sources
     return compiled
 
@@ -730,7 +827,7 @@ def diagnose_v2(document: dict) -> list:
         return [_diag("procedures", "a ruleset is a procedure document", "INVALID")]
     allowed = {
         "version", "id", "revision", "catalogue", "capabilities", "runtime",
-        "definitions", "behaviour", "entry", "presentation",
+        "definitions", "values", "behaviour", "seats", "entry", "presentation",
     }
     for key in document:
         if key not in allowed:
@@ -788,11 +885,17 @@ def diagnose_v2(document: dict) -> list:
 
 
 def lower_v2(document: dict) -> dict:
-    """Version 2 presentation stays out of the version 1 plan."""
+    """Version 2 presentation and decision metadata stay out of the version 1 plan."""
     definitions = document.get("definitions") if isinstance(document.get("definitions"), dict) else {}
     behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
+    procedures = []
+    for proc in behaviour.get("procedures") or []:
+        if isinstance(proc, dict):
+            procedures.append({key: value for key, value in proc.items() if key != "automation_level"})
+        else:
+            procedures.append(proc)
     return document_from_parts(
-        behaviour.get("procedures") or [],
+        procedures,
         revision=str(document.get("revision") or "1"),
         definitions=definitions,
     )

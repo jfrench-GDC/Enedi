@@ -17,6 +17,7 @@ import re
 
 from . import procedures
 from .book import CHAPTER_IDS, KINDS
+from .page_checks import NEEDS_CONSUMER, PROSE_COST, coverage_messages
 from .rulings import CATALOG
 
 
@@ -262,7 +263,7 @@ def _prepare_resolution(record: dict, raw: dict) -> None:
             _error(record, f"{record['id']}.bands.{name}", "a band covers a numeric range")
             continue
         if not consumer:
-            _error(record, f"{record['id']}.bands.{name}", "every band needs a consumer")
+            _error(record, f"{record['id']}.bands.{name}", NEEDS_CONSUMER)
             continue
         cleaned.append({"name": name, "min": low, "max": high, "consumer": consumer})
         record["requires"].append(consumer)
@@ -474,7 +475,7 @@ def _ability(record: dict, play: dict, index: int) -> tuple[dict, dict | None, l
             return ability, None, needs
     elif isinstance(cost, str) and cost.strip():
         ability["legacy_cost"] = " ".join(cost.split())
-        _error(record, ident, "a prose cost is not an evaluator")
+        _error(record, ident, PROSE_COST)
         return ability, None, needs
     else:
         _error(record, ident, "a play names its cost")
@@ -754,28 +755,8 @@ def _finish_resolution(record: dict, records: list[dict], owners: dict[str, str]
 
 
 def _coverage_errors(record: dict, rows: list[dict], low: int, high: int, path: str) -> None:
-    intervals = []
-    for row in rows:
-        name = row.get("name") or row.get("result") or "row"
-        start = row["min"]
-        end = row["max"]
-        if start > end:
-            _error(record, f"{path}.{name}", f"reversed coverage {start}–{end}")
-            continue
-        if start < low or end > high:
-            _error(record, f"{path}.{name}", f"{name} is outside {low}–{high}")
-        intervals.append((start, end, name))
-    intervals.sort()
-    for (start, end, name), (nxt, nxt_end, other) in zip(intervals, intervals[1:]):
-        if nxt <= end:
-            _error(record, path, f"overlapping coverage {name} and {other}")
-    cursor = low
-    for start, end, _name in intervals:
-        if start > cursor:
-            _error(record, path, f"missing coverage {cursor}–{start - 1}")
-        cursor = max(cursor, end + 1)
-    if cursor <= high:
-        _error(record, path, f"missing coverage {cursor}–{high}")
+    for suffix, message in coverage_messages(rows, low, high):
+        _error(record, f"{path}{suffix}", message)
 
 
 def _block_broken_links(records: list[dict]) -> None:
@@ -913,6 +894,26 @@ def _mark_runs(records: list[dict], document: dict) -> None:
         else:
             record["runs"] = False
             record["grants_action"] = False
+
+
+def reading(compiled: dict) -> dict:
+    """Prose for the book, written from the plan. It is not compiled back in."""
+    document = compiled.get("document") if isinstance(compiled, dict) else None
+    procedures = []
+    if isinstance(document, dict) and document.get("version") == 2:
+        behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
+        procedures = behaviour.get("procedures") or []
+    elif isinstance(compiled, dict):
+        plan = compiled.get("plan") if isinstance(compiled.get("plan"), dict) else {}
+        body = plan.get("document") if isinstance(plan.get("document"), dict) else {}
+        procedures = body.get("procedures") or []
+    entries = []
+    for proc in procedures:
+        if not isinstance(proc, dict) or not proc.get("id"):
+            continue
+        label = str(proc.get("label") or proc["id"])
+        entries.append({"id": proc["id"], "kind": "rule", "title": label, "text": label + "."})
+    return {"reading": entries}
 
 
 def freshness(before: dict, after: dict) -> list:
