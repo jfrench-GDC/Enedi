@@ -900,6 +900,40 @@
         {
           "additionalProperties": false,
           "properties": {
+            "against": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "capture": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "die": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "op": {
+              "const": "check",
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "op",
+            "die",
+            "against",
+            "capture",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "cost": {
               "$ref": "#/$defs/Cost",
               "x-enedi-role": "executable"

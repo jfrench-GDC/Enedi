@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 macro_rules! record {
-    ($name:ident { $($key:ident : $ty:ty),* $(,)? }) => {
+    ($(#[$attr:meta])* $name:ident { $($key:ident : $ty:ty),* $(,)? }) => {
+        $(#[$attr])*
         #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
         #[serde(deny_unknown_fields)]
         pub struct $name { $(pub $key: $ty),* }
@@ -48,7 +49,7 @@ record!(Ruleset {
     rules: Rules,
     presentation: Presentation,
 });
-record!(Rules {
+record!(#[derive(Default)] Rules {
     owners: Vec<Owner>, fields: Vec<Field>, tracks: Vec<Balance>, resources: Vec<Balance>,
     dice: Vec<Die>, zones: Vec<Zone>, decks: Vec<Deck>, object_types: Vec<ObjectType>,
     templates: Vec<Template>, places: Vec<Place>, connections: Vec<Connection>,
@@ -163,6 +164,12 @@ pub enum Effect {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
+    Check {
+        die: String,
+        against: Amount,
+        capture: String,
+        output: String,
+    },
     Pay {
         cost: Cost,
     },

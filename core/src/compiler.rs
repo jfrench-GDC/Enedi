@@ -294,9 +294,32 @@ pub fn compile(doc: &Ruleset) -> Report {
         if x.steps.is_empty() {
             c.error(path, "EMPTY_PROCEDURE", key)
         }
+        let mut names = BTreeSet::new();
         for (j, s) in x.steps.iter().enumerate() {
             let p = format!("{path}/steps/{j}");
             match s {
+                Step::Check {
+                    die,
+                    against,
+                    capture,
+                    output,
+                } => {
+                    c.link(key, &format!("{p}/die"), die, &["die"]);
+                    if r.dice.iter().any(|d| {
+                        format!("{}.die.{}", d.owner, d.id) == *die
+                            && d.faces
+                                .iter()
+                                .any(|f| !matches!(f.value, FaceValue::Number(_)))
+                    }) {
+                        c.error(&format!("{p}/die"), "NON_NUMERIC_DIE", die);
+                    }
+                    c.amount(key, &format!("{p}/against"), against);
+                    for (field, name) in [("capture", capture), ("output", output)] {
+                        if !atom(name) || !names.insert(name) {
+                            c.error(&format!("{p}/{field}"), "INVALID_RESULT", name)
+                        }
+                    }
+                }
                 Step::Pay { cost } => c.cost(key, &format!("{p}/cost"), cost),
                 Step::Effect { effect } => c.effect(key, &format!("{p}/effect"), effect),
                 Step::Roll { die } => c.link(key, &format!("{p}/die"), die, &["die"]),

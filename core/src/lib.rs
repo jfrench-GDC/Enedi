@@ -1,6 +1,8 @@
-//! In-process authoring compiler. No legacy lowering or execution.
+//! In-process authoring compiler. Typed rehearsal stays separate from live execution.
 mod compiler;
+pub mod migration;
 pub mod model;
+pub mod rehearsal;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 use serde_json::{json, Value};
@@ -61,8 +63,25 @@ mod python {
             .and_then(|v| serde_json::to_string(&v))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
+    fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> PyResult<T> {
+        serde_json::from_str(raw).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+    #[pyfunction]
+    fn rehearse_authoring(source: &str, case: &str) -> PyResult<String> {
+        rehearsal::rehearse(&decode(source)?, decode(case)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn import_checks(source: &str) -> PyResult<String> {
+        migration::import_checks(&decode(source)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
+        m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;

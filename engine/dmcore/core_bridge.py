@@ -41,6 +41,24 @@ def compile_authoring(document: dict) -> dict:
     return _call(compile_json, json.dumps(document, allow_nan=False))
 
 
+def import_checks(profile: dict) -> dict:
+    """Return a reversible, procedure-only draft without changing the saved profile."""
+    try:
+        from enedi_core import import_checks as translate
+    except ImportError as exc:
+        raise ProcedureError("IMPORT_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(translate, json.dumps(profile, allow_nan=False))
+
+
+def rehearse_authoring(document: dict, case: dict) -> dict:
+    """Isolated test only. Never pass seat requests or campaign saves here."""
+    try:
+        from enedi_core import rehearse_authoring as rehearse
+    except ImportError as exc:
+        raise ProcedureError("REHEARSAL_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(rehearse, json.dumps(document, allow_nan=False), json.dumps(case, allow_nan=False))
+
+
 def _core():
     try:
         import enedi_core

@@ -10,7 +10,7 @@
     ],
     "tracks":[{"owner":"ada","id":"light","min":0,"max":6,"initial":1}],
     "resources":[{"owner":"ada","id":"oil","min":0,"max":3,"initial":2}],
-    "dice":[{"owner":"ada","id":"signal","faces":[{"weight":1,"value":{"symbol":"Glow"}},{"weight":2,"value":"blank"},{"weight":1,"value":{"number":0}}]}],
+    "dice":[{"owner":"ada","id":"signal","faces":[{"weight":1,"value":{"symbol":"Glow"}},{"weight":2,"value":"blank"},{"weight":1,"value":{"number":0}}]}, {"owner":"ada","id":"toss","faces":[{"weight":1,"value":{"number":1}},{"weight":1,"value":{"number":2}}]}],
     "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2}],
     "decks":[{"owner":"ada","id":"kit","zone":"ada.zone.hand","cards":["lamp.template.brass"]}],
     "object_types":[{"owner":"lamp","id":"lantern","fields":["lamp.field.light"]}],
@@ -38,6 +38,7 @@
         {"op":"compare","left":{"read":"ada.field.insight"},"right":{"read":"bo.field.insight"},"pass":[{"op":"call","procedure":"port.procedure.warn"}],"fail":[]},
         {"op":"lookup","table":"port.table.sight","input":{"read":"ada.track.light"}},
         {"op":"travel","connection":"port.connection.board"},
+        {"op":"check","die":"ada.die.toss","against":{"literal":2},"capture":"coin","output":"lit"},
         {"op":"tick","clock":"port.clock.tide","amount":{"literal":1}}
       ]},
       {"owner":"port","id":"warn","access":"helper","automation_level":"automated","steps":[{"op":"effect","effect":{"op":"adjust","account":"ada.track.light","delta":{"literal":1}}}]}
