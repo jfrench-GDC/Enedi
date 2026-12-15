@@ -9459,6 +9459,20 @@ impl Studio {
         self.open_book_doc().is_some_and(|book| !book.built_in || self.catalog_owner())
     }
 
+    /// Book and Engine share the entry id. Runs is whether that id is a procedure.
+    pub fn open_entry_in_engine(&mut self, id: &str) {
+        let runs = self.mechanic("procedures")
+            .and_then(|doc| doc.get("procedures").and_then(|value| value.as_array()).cloned())
+            .is_some_and(|rows| rows.iter().any(|row| row.get("id").and_then(|value| value.as_str()) == Some(id)));
+        self.show_engine_procedures();
+        if runs {
+            crate::procedure_ui::open_procedure(self, id);
+            self.status = format!("{id} is open in Engine.");
+        } else {
+            self.status = format!("{id} has no procedure yet.");
+        }
+    }
+
     /// The next save's instruction for the procedure document.
     pub fn set_procedures_intent(&mut self, intent: &str) {
         if !self.book_editable() || !matches!(intent, "keep" | "replace" | "clear") {

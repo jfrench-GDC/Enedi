@@ -113,8 +113,8 @@ fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
     let on = s.selected_rule_entry().is_some_and(|row| row.id == id);
     let status = if entry.locked {
         "Run by the engine"
-    } else if entry.runs {
-        "Runs on this table"
+    } else if procedure_runs(s, &entry.id) {
+        "Runs"
     } else {
         "Written"
     };
@@ -220,6 +220,12 @@ fn engine_note(s: &Studio, k: &Kit, chapter: &crate::model::Chapter) -> El {
                 .build(k)
                 .key("chapter-open-engine"),
         )
+}
+
+fn procedure_runs(s: &Studio, id: &str) -> bool {
+    s.mechanic("procedures")
+        .and_then(|doc| doc.get("procedures").and_then(|value| value.as_array()).cloned())
+        .is_some_and(|rows| rows.iter().any(|row| row.get("id").and_then(|value| value.as_str()) == Some(id)))
 }
 
 fn entry_summary(k: &Kit, entry: &Entry) -> El {
@@ -363,9 +369,23 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::stack_title(k, entry.display_title())),
         )
         .child(tools);
+    let entry_id = entry.id.clone();
+    let runs = if locked { "Run by the engine".to_string() } else if procedure_runs(s, &entry.id) {
+        "Runs".to_string()
+    } else {
+        "Written".to_string()
+    };
     page = page
         .key(format!("entry-inspector-{}", entry.id))
-        .child(header);
+        .child(header)
+        .child(shell::kicker(k, &runs))
+        .child(
+            Button::new("Open in Engine")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |studio: &mut Studio| studio.open_entry_in_engine(&entry_id))
+                .build(k)
+                .key("open-in-engine"),
+        );
     if locked {
         if !entry.text.trim().is_empty() {
             page = page.child(shell::prose(k, &entry.text));

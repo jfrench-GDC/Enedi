@@ -637,4 +637,28 @@ mod tests {
         assert_eq!(chapter.entries[1].id, before.id);
         assert_eq!(chapter.entries[1].title, before.title);
     }
+
+    #[test]
+    fn open_in_engine_returns_to_the_same_entry() {
+        let mut s = Studio::sample();
+        s.draft_name = TextEdit::new("Open Entry");
+        s.write_ruleset();
+        s.add_rule_chapter("reading");
+        s.add_rule_entry(EntryKind::Rule);
+        let id = s.selected_rule_entry().unwrap().id.clone();
+        s.open_entry_in_engine(&id);
+        assert_eq!(s.drafts.get("@engine.pane").unwrap().text, "procedures");
+        assert!(s.status.contains(&id));
+        assert!(s.drafts.get("@engine.proc").is_none_or(|edit| edit.text.is_empty()));
+        s.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "revision": "1",
+                "procedures": [{"id": id, "label": "The rule", "steps": []}]
+            }),
+        );
+        s.open_entry_in_engine(&id);
+        assert_eq!(s.drafts.get("@engine.proc").unwrap().text, id);
+    }
 }
