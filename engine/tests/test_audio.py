@@ -20,6 +20,13 @@ DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dic
 TOKEN = "audio-token"
 
 
+class UnfiledScenarioTests(unittest.TestCase):
+    def test_no_audio_without_a_scenario_filename(self):
+        for path in ("", "."):
+            self.assertIsNone(resolve_loop(path, "footsteps-wood.mp3"))
+            self.assertEqual(list_loops(path), [])
+
+
 def tone() -> bytes:
     frames = b"".join(
         struct.pack("<h", int(2800 * math.sin(2 * math.pi * 440 * i / 8000)))

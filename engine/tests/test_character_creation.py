@@ -19,7 +19,7 @@ import urllib.request
 from dmcore import creation
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
-from dmcore.systems import list_profiles
+from dmcore.systems import PROFILES, list_profiles
 
 HERE = os.path.dirname(__file__)
 SCENARIOS = os.path.join(HERE, "..", "scenarios")
@@ -27,17 +27,25 @@ TOKEN = "test-token"
 
 
 def _rulesets() -> list[str]:
-    return [row["id"] for row in list_profiles() if row.get("id") != "ui-smoke-rites"]
+    return [row["id"] for row in list_profiles()]
 
 
 class TestCreationRules(unittest.TestCase):
-    def test_every_ruleset_has_a_builder_and_three_legal_premades(self) -> None:
+    def test_shipped_casts_have_three_premades_and_all_offered_sheets_are_legal(self) -> None:
+        # Keep the shipped overlay list explicit. Losing its catalogue must fail
+        # even when the underlying profile is blank. Author drafts may start empty.
+        shipped = set(PROFILES) | {
+            "deathtodice", "lantern-struggle", "relay-compact",
+            "vampire-masquerade", "world-of-darkness", "year-zero",
+        }
+        self.assertFalse(shipped.difference(_rulesets()))
         for ruleset in _rulesets():
             with self.subTest(ruleset=ruleset):
                 shape = creation.schema(ruleset)
                 self.assertTrue(shape["sections"], ruleset)
                 cast = creation.premades(ruleset)
-                self.assertGreaterEqual(len(cast), 3, ruleset)
+                if ruleset in shipped:
+                    self.assertGreaterEqual(len(cast), 3, ruleset)
                 for row in cast:
                     self.assertEqual(row["issues"], [], f"{ruleset}/{row['id']}")
                     self.assertTrue(row["sheet"]["name"])
