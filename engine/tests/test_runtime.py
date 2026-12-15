@@ -7,7 +7,7 @@ from pathlib import Path
 
 from dmcore.contract import publish
 from dmcore.procedures import construct, document, run, view
-from dmcore.runtime import LIMITS, Archive, Group, Host, settle
+from dmcore.runtime import LIMITS, Archive, Group, Host, dispose, reserve, settle
 from dmcore.procedures import ProcedureError
 
 
@@ -92,6 +92,34 @@ class TestWindow(unittest.TestCase):
         passed = next(row for row in settled["trace"] if row.get("passed"))
         self.assertEqual(passed["uses"], 1)
         self.assertEqual(passed["id"], "opt")
+
+
+class TestPayment(unittest.TestCase):
+    def test_a_short_bundle_moves_nothing_and_a_receipt_settles_once(self):
+        balances = {"actions": 1, "attention": 2}
+        claims = {}
+        short = reserve(balances, claims, "pay-1", "mara", {"actions": 1, "attention": 3})
+        self.assertFalse(short["ok"])
+        self.assertEqual(balances, {"actions": 1, "attention": 2})
+        self.assertEqual(claims, {})
+        held = reserve(balances, claims, "pay-1", "mara", {"actions": 1, "attention": 2})
+        self.assertEqual(balances, {"actions": 0, "attention": 0})
+        self.assertEqual(reserve(balances, claims, "pay-1", "mara", {"actions": 1})["disposition"], "reserved")
+        self.assertEqual(balances, {"actions": 0, "attention": 0})
+        paid = dispose(balances, claims, "pay-1", "paid")
+        self.assertEqual(paid["disposition"], "paid")
+        self.assertEqual(dispose(balances, claims, "pay-1", "released")["disposition"], "paid")
+        self.assertEqual(balances, {"actions": 0, "attention": 0})
+        refunded = dispose(balances, claims, "pay-1", "refunded")
+        self.assertEqual(refunded["disposition"], "refunded")
+        self.assertEqual(balances, {"actions": 1, "attention": 2})
+        self.assertEqual(dispose(balances, claims, "pay-1", "refunded")["balances"], balances)
+        reserve(balances, claims, "pay-2", "mara", {"actions": 1})
+        self.assertEqual(balances["actions"], 0)
+        released = dispose(balances, claims, "pay-2", "released")
+        self.assertEqual(released["disposition"], "released")
+        self.assertEqual(balances["actions"], 1)
+        self.assertEqual(dispose(balances, claims, "pay-2", "paid")["disposition"], "released")
 
 
 class TestGroup(unittest.TestCase):

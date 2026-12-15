@@ -87,6 +87,48 @@ def settle(proposed: int, listeners: list, *, lineage: str = "event") -> dict:
     return {"proposed": int(proposed), "value": committed if committed is not None else delta, "trace": trace}
 
 
+def reserve(balances: dict, claims: dict, claim_id: str, payer: str, bundle: dict) -> dict:
+    """Hold a whole cost, or hold none of it. The same claim returns its receipt."""
+    if claim_id in claims:
+        return claims[claim_id]
+    for resource, amount in bundle.items():
+        if isinstance(amount, bool) or int(amount) < 0 or int(balances.get(resource, 0)) < int(amount):
+            return {"ok": False, "reason": "unaffordable", "claim": claim_id, "balances": dict(balances)}
+    for resource, amount in bundle.items():
+        balances[resource] = int(balances[resource]) - int(amount)
+    receipt = {
+        "ok": True, "claim": claim_id, "payer": payer,
+        "bundle": {key: int(value) for key, value in bundle.items()},
+        "disposition": "reserved", "balances": dict(balances),
+    }
+    claims[claim_id] = receipt
+    return receipt
+
+
+def dispose(balances: dict, claims: dict, claim_id: str, disposition: str) -> dict:
+    """Pay, release, or refund a claim. A repeat returns the first disposition."""
+    receipt = claims.get(claim_id)
+    if receipt is None or not receipt.get("ok"):
+        raise ProcedureError("MISSING_REFERENCE")
+    current = receipt["disposition"]
+    if current == disposition:
+        return receipt
+    if current == "reserved" and disposition == "paid":
+        receipt = {**receipt, "disposition": "paid", "balances": dict(balances)}
+    elif current == "reserved" and disposition == "released":
+        for resource, amount in receipt["bundle"].items():
+            balances[resource] = int(balances.get(resource, 0)) + int(amount)
+        receipt = {**receipt, "disposition": "released", "balances": dict(balances)}
+    elif current == "paid" and disposition == "refunded":
+        for resource, amount in receipt["bundle"].items():
+            balances[resource] = int(balances.get(resource, 0)) + int(amount)
+        receipt = {**receipt, "disposition": "refunded", "balances": dict(balances)}
+    else:
+        return claims[claim_id]
+    claims[claim_id] = receipt
+    return receipt
+
+
 class Group:
     """Simultaneous answers. Arrival order does not decide the result."""
 
