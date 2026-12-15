@@ -242,7 +242,7 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .padding(12.0)
         .child(section_bar(s, k));
-    if scene.built_in {
+    if scene.built_in && !s.catalog_owner() {
         let copy_id = scene.id.clone();
         head = head.child(shell::ownership_lock_banner(
             k,

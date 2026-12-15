@@ -536,7 +536,7 @@ def apply_board(path, request):
     current = read_document(str(path))
     if path.read_bytes().decode("utf-8") != request["source"]:
         raise ValueError("This scenario changed on disk. Reload it before applying this draft.")
-    if current.get("built_in") and not request.get("dry"):
+    if current.get("built_in") and not request.get("dry") and not request.get("as_owner"):
         raise ValueError("Catalog scenario — make a copy to edit.")
     posted = board_changes(current, request["before"], request["after"])
     if request["dry"] or not posted:

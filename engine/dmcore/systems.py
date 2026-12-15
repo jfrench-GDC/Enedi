@@ -1203,6 +1203,9 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
                     for e in rows if e.get("kind") == "rule" or e.get("text") or e.get("title")
                 ]
     merged["help"] = help_pack
+    stored_groups = (overlay or {}).get("ruling_sections")
+    if isinstance(stored_groups, list) and stored_groups:
+        merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
     if book:
         merged["revision"] = profile_revision(merged)
@@ -1445,7 +1448,13 @@ def _save_profile(posted: dict) -> dict:
         if flag in out["rules"] and flag not in posted:
             out[flag] = bool(out["rules"][flag])
     if isinstance(out["rules"].get("labels"), dict):
-        out["rules"]["labels"] = {**out["rules"]["labels"], **out["labels"]}
+        posted_rules = posted.get("rules") if isinstance(posted.get("rules"), dict) else None
+        # A rules editor writes labels inside rules. The top-level map is only
+        # the previous mirror, so it must not paint over that edit.
+        if isinstance(posted_rules, dict) and isinstance(posted_rules.get("labels"), dict):
+            out["rules"]["labels"] = {**out["labels"], **out["rules"]["labels"]}
+        else:
+            out["rules"]["labels"] = {**out["rules"]["labels"], **out["labels"]}
         out["labels"] = dict(out["rules"]["labels"])
     if isinstance(posted.get("rail"), dict):
         rail = {**(_rail()), **(current.get("rail") or {}), **posted["rail"]}
@@ -1538,6 +1547,12 @@ def _save_profile(posted: dict) -> dict:
     forked_from = posted.get("forked_from") or current.get("forked_from")
     if isinstance(forked_from, str) and forked_from and forked_from != ruleset_id:
         out["forked_from"] = forked_from[:80]
+    if "ruling_sections" in posted:
+        sections = posted.get("ruling_sections")
+        if isinstance(sections, list) and sections:
+            out["ruling_sections"] = sections
+    elif isinstance(saved.get("ruling_sections"), list) and saved["ruling_sections"]:
+        out["ruling_sections"] = saved["ruling_sections"]
     characters = posted["characters"] if "characters" in posted else current.get("characters")
     if characters:
         from .creation import own_characters

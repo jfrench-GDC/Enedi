@@ -111,6 +111,8 @@ pub fn hero(k: &Kit, kicker: &str, title: &str) -> El {
                     text(title.to_owned())
                         .font(rune::TextStyle { line_height: 46.0, ..serif(k, 38.0) })
                         .color(shell::bone())
+                        .w_full()
+                        .min_w(0.0)
                         .truncate_fade(),
                 ),
         )

@@ -495,7 +495,7 @@ fn action_bar() -> El {
 fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> El {
     let bar = action_bar();
     let id = book.id.clone();
-    if book.built_in {
+    if !s.book_editable() {
         return bar
             .child(
                 faint(k, "Catalog rulesets are read-only. Make a copy to add or change characters; the copy keeps these premades.")

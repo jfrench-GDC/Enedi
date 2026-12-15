@@ -55,6 +55,8 @@ def test_catalog_check_tolerates_a_built_in_mismatch_and_save_refuses(tmp_path):
     assert apply_board(path, request)["ok"]
     with pytest.raises(ValueError, match="make a copy"):
         apply_board(path, {**request, "dry": False})
+    saved = apply_board(path, {**request, "dry": False, "as_owner": True})
+    assert saved["ok"]
 
 
 def test_shared_save_rejects_stale_revision_and_changed_source(tmp_path):

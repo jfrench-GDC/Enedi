@@ -87,8 +87,15 @@ pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
     (file.families, file.books, file.kernel_catalog)
 }
 
-pub fn save_rules(book: &Book) -> Result<Book, String> {
-    studio_catalog(Some(("--save", book)))
+pub fn save_rules(book: &Book, as_owner: bool) -> Result<Book, String> {
+    if !as_owner {
+        return studio_catalog(Some(("--save", book)));
+    }
+    let mut value = serde_json::to_value(book).map_err(|err| err.to_string())?;
+    if let Some(map) = value.as_object_mut() {
+        map.insert("as_owner".into(), serde_json::json!(true));
+    }
+    studio_catalog(Some(("--save", &value)))
 }
 
 pub fn reset_rules(book: &Book) -> Result<Book, String> {
@@ -252,12 +259,12 @@ fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json
     run_author(&mut command, Some(payload.to_string().as_bytes()))
 }
 
-pub fn apply_board(scene: &Scenario, dry: bool) -> Result<serde_json::Value, String> {
-    apply_board_in(scene, dry, &crate::hold::scenarios_dir())
+pub fn apply_board(scene: &Scenario, dry: bool, as_owner: bool) -> Result<serde_json::Value, String> {
+    apply_board_in(scene, dry, as_owner, &crate::hold::scenarios_dir())
 }
 
 pub(crate) fn apply_board_in(
-    scene: &Scenario, dry: bool, root: &std::path::Path,
+    scene: &Scenario, dry: bool, as_owner: bool, root: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
     if scene.file.is_empty() {
         return Err("Choose a scenario backed by a library file.".into());
@@ -265,10 +272,13 @@ pub(crate) fn apply_board_in(
     let path = root.join(&scene.file);
     let base = parse_scenario(&path, &scene.source_yaml)
         .ok_or("Reopen the scenario to recover its source document.")?;
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "file": scene.file, "source": scene.source_yaml, "before": base,
         "after": scene, "dry": dry,
     });
+    if as_owner {
+        body["as_owner"] = serde_json::json!(true);
+    }
     author(&body, root)
 }
 

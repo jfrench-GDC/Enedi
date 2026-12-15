@@ -355,6 +355,41 @@ class TestStudioRules(unittest.TestCase):
                     copied = creation.premades(f"{source}-copy", systems.profile_for(f"{source}-copy"))
                     self.assertTrue(all(not row["issues"] for row in copied))
 
+    def test_the_builder_saves_a_catalog_ruleset_in_place(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            owned = project(systems.profile_for("dicebound", book=True), {})
+            owned["name"] = "Dicebound, edited"
+            owned["as_owner"] = True
+            names = list(owned["mechanics"]["attributes"])
+            names.append("Grit")
+            owned["mechanics"]["attributes"] = names
+            owned["mechanics"]["labels"] = {**owned["mechanics"].get("labels", {}), "pool": "The new pool"}
+            saved = save_studio_book(owned, {})
+            self.assertEqual(saved["name"], "Dicebound, edited")
+            self.assertTrue(saved["built_in"])
+            self.assertIn("Grit", saved["mechanics"]["attributes"])
+            self.assertEqual(saved["mechanics"]["labels"]["pool"], "The new pool")
+            again = systems.profile_for("dicebound")
+            self.assertEqual(again["name"], "Dicebound, edited")
+            self.assertIn("Grit", again["rules"]["attributes"])
+            self.assertEqual(again["rules"]["labels"]["pool"], "The new pool")
+            self.assertFalse((Path(directory) / "dicebound.json").read_text().find('"as_owner"') >= 0)
+
+    def test_an_author_renames_an_engine_value_group_and_keeps_it(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            owned = project(systems.profile_for("dicebound", book=True), {})
+            self.assertFalse(owned["ruling_custom"])
+            self.assertEqual(owned["ruling_sections"][0]["title"], "Dice mechanics")
+            owned["as_owner"] = True
+            owned["ruling_custom"] = True
+            owned["ruling_sections"][0]["title"] = "The dice"
+            saved = save_studio_book(owned, {})
+            self.assertEqual(saved["ruling_sections"][0]["title"], "The dice")
+            self.assertTrue(saved["ruling_custom"])
+            again = project(systems.profile_for("dicebound", book=True), {})
+            self.assertEqual(again["ruling_sections"][0]["title"], "The dice")
+            self.assertEqual(again["mechanics"]["die_count"], owned["mechanics"]["die_count"])
+
     def test_a_ruleset_copy_keeps_and_rule_checks_its_own_characters(self):
         from dmcore import creation
         from studio.build_catalog import check_character

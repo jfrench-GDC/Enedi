@@ -8,6 +8,7 @@ from copy import deepcopy
 from dmcore import creation, guides, kernels
 from dmcore.book import CHAPTERS, LANDS_ON, SHAPES, compose, family_list, family_sheet
 from dmcore.kit import BUILTIN_KINDS as KIT_KINDS, empty_kit, normalize_kit
+from dmcore.rulings import normalize_ruling_sections
 from dmcore.systems import (
     PROFILES, component_catalog, delete_profile, layout_zones, list_profiles,
     profile_for, profile_revision as revision, rules_catalog, save_profile,
@@ -108,6 +109,19 @@ def project_chapters(source: dict, family: str, order: list | None = None) -> li
     ]
 
 
+def ruling_groups(profile: dict) -> dict:
+    """The sheet's groups, or the grouping this ruleset has saved over them."""
+    family = str(profile.get("family") or "")
+    sheet = str(profile.get("sheet") or family_sheet(family) or "d20")
+    stored = profile.get("ruling_sections")
+    if isinstance(stored, list) and stored:
+        try:
+            return {"ruling_sections": normalize_ruling_sections(stored, sheet), "ruling_custom": True}
+        except ValueError:
+            pass
+    return {"ruling_sections": rules_catalog(sheet), "ruling_custom": False}
+
+
 def project(profile: dict, says: dict) -> dict:
     family = str(profile.get("family") or "")
     components = component_catalog(profile)
@@ -130,7 +144,7 @@ def project(profile: dict, says: dict) -> dict:
             **({"procedures": profile["procedures"]} if isinstance(profile.get("procedures"), dict) else {}),
         },
         "wait_lines": profile.get("wait") or {},
-        "ruling_sections": rules_catalog(str(profile.get("sheet") or family_sheet(family) or "d20")),
+        **ruling_groups(profile),
         "kernels": profile.get("kernels"),
         "runtime_status": profile["runtime_status"],
         "kit": normalize_kit(profile.get("kit")),
@@ -414,10 +428,17 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         profile["art"] = art
     if "credit" in draft:
         profile["credit"] = _normalize_credit(draft.get("credit"))
-    if draft.get("built_in"):
+    # The signed-in builder owns the catalog and saves it in place. Anyone else copies first.
+    if draft.get("built_in") and not draft.get("as_owner"):
         raise ValueError("Catalog rulesets are read-only. Make a copy to edit.")
     if "characters" in draft:
         profile["characters"] = draft["characters"]
+    sheet = str(profile.get("sheet") or family_sheet(str(profile.get("family") or "")) or "d20")
+    if draft.get("ruling_custom"):
+        profile["ruling_sections"] = normalize_ruling_sections(draft.get("ruling_sections") or [], sheet)
+    elif "ruling_custom" in draft:
+        # This client owns the grouping. False means the sheet guide, not a frozen copy.
+        profile["ruling_sections"] = None
     profile["revision"] = expected
     return project(save_profile(profile), says)
 

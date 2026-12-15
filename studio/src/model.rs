@@ -1471,8 +1471,12 @@ pub struct Book {
     pub mechanics: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub wait_lines: std::collections::BTreeMap<String, String>,
-    /// Grouped engine value copy from `rulings.catalog_for` (read-only guide).
-    #[serde(default, skip_serializing)]
+    /// True once an author has renamed, rewritten, or reordered these groups.
+    /// False keeps the sheet's guide and does not freeze it into the save.
+    #[serde(default)]
+    pub ruling_custom: bool,
+    /// How engine values are grouped on the page. The sheet catalog until customized.
+    #[serde(default)]
     pub ruling_sections: Vec<RulingSection>,
     // Keep an unfamiliar kernel intact on the wire. The Engine editor opens
     // only the version and host it can edit without losing fields.
@@ -2599,6 +2603,8 @@ pub struct Studio {
     pub(crate) world_light: rune::Latest<Result<serde_json::Value, String>>,
     /// Where a ruleset search began, so Back returns there after a jump.
     pub(crate) find_return: Option<crate::find::Return>,
+    /// Pages left by a cross-link, most recent last. Back pops one.
+    pub(crate) trail: Vec<crate::find::Return>,
     pub stats_n_det: i32,
     pub stats_n_live: i32,
     pub stats_use_llm: bool,
@@ -2685,6 +2691,8 @@ pub struct Studio {
     pub hold: crate::hold::Hold,
     /// An edit in this window has not been written to the scenario file.
     pub dirty: bool,
+    /// The action study beside a selected roll: target, odds, and one undo.
+    pub check_study: crate::odds::CheckStudy,
     /// A place opened on the board. Empty is the map of every location.
     pub focus: String,
     pub draft_name: TextEdit,
@@ -2966,6 +2974,7 @@ impl Studio {
             stats_jobs: crate::stats::Jobs::default(),
             world_light: rune::Latest::default(),
             find_return: None,
+            trail: Vec::new(),
             stats_n_det: 5,
             stats_n_live: 5,
             stats_use_llm: false,
@@ -3022,6 +3031,7 @@ impl Studio {
             pending_delete: None,
             hold: crate::hold::Hold::load(),
             dirty: false,
+            check_study: crate::odds::CheckStudy::default(),
             focus: String::new(),
             draft_name: TextEdit::new(""),
             draft_family: "ember".into(),
@@ -3606,6 +3616,7 @@ impl Studio {
         self.show_engine();
         self.draft_mut("@engine.pane").text = "values".into();
         self.draft_mut("@rules.focus").text.clear();
+        self.seed_ruling_drafts();
     }
 
     pub fn show_characters(&mut self) {
@@ -7280,6 +7291,185 @@ impl Studio {
         self.show_flash("Die looks added. Save to keep them.");
     }
 
+    fn seed_ruling_drafts(&mut self) {
+        let Some(book_id) = self.book.clone() else { return };
+        let Some(book) = self.books.iter().find(|book| book.id == book_id) else { return };
+        let rows: Vec<_> = book
+            .ruling_sections
+            .iter()
+            .map(|section| (section.id.clone(), section.title.clone(), section.sentence.clone()))
+            .collect();
+        for (id, title, sentence) in rows {
+            let title_key = format!("ruling-title-{book_id}-{id}");
+            let line_key = format!("ruling-line-{book_id}-{id}");
+            self.drafts.entry(title_key).or_insert_with(|| TextEdit::new(&title));
+            self.drafts.entry(line_key).or_insert_with(|| TextEdit::new(&sentence));
+        }
+    }
+
+    pub fn rename_ruling_section(&mut self, id: &str, title: String) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let title = title.trim().chars().take(80).collect::<String>();
+        if title.is_empty() {
+            return;
+        }
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        let Some(section) = book.ruling_sections.iter_mut().find(|section| section.id == id) else {
+            return;
+        };
+        if section.title == title {
+            return;
+        }
+        section.title = title;
+        book.ruling_custom = true;
+        self.dirty = true;
+    }
+
+    pub fn set_ruling_sentence(&mut self, id: &str, sentence: String) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let sentence = sentence.trim().chars().take(500).collect::<String>();
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        let Some(section) = book.ruling_sections.iter_mut().find(|section| section.id == id) else {
+            return;
+        };
+        if section.sentence == sentence {
+            return;
+        }
+        section.sentence = sentence;
+        book.ruling_custom = true;
+        self.dirty = true;
+    }
+
+    pub fn move_ruling_section(&mut self, id: &str, delta: isize) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        let Some(index) = book.ruling_sections.iter().position(|section| section.id == id) else {
+            return;
+        };
+        let next = index as isize + delta;
+        if next < 0 || next >= book.ruling_sections.len() as isize {
+            return;
+        }
+        book.ruling_sections.swap(index, next as usize);
+        book.ruling_custom = true;
+        self.dirty = true;
+    }
+
+    pub fn add_ruling_section(&mut self) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        let mut n = 1u32;
+        let id = loop {
+            let candidate = if n == 1 { "group".to_string() } else { format!("group-{n}") };
+            if !book.ruling_sections.iter().any(|section| section.id == candidate) {
+                break candidate;
+            }
+            n += 1;
+        };
+        book.ruling_sections.push(RulingSection {
+            id: id.clone(),
+            title: "New group".into(),
+            sentence: String::new(),
+            fields: Vec::new(),
+            runs: true,
+        });
+        book.ruling_custom = true;
+        self.dirty = true;
+        self.seed_ruling_drafts();
+        self.show_flash("Group added.");
+    }
+
+    pub fn remove_ruling_section(&mut self, id: &str) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        if book.ruling_sections.len() <= 1 {
+            self.show_flash("Keep at least one group.");
+            return;
+        }
+        let before = book.ruling_sections.len();
+        book.ruling_sections.retain(|section| section.id != id);
+        if book.ruling_sections.len() == before {
+            return;
+        }
+        book.ruling_custom = true;
+        self.dirty = true;
+        self.show_flash("Group removed. Its values are listed under Other.");
+    }
+
+    pub fn move_ruling_field(&mut self, key: &str, to: &str) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to edit.".into();
+            return;
+        }
+        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+            return;
+        };
+        if !book.ruling_sections.iter().any(|section| section.id == to) {
+            return;
+        }
+        let existing = book
+            .ruling_sections
+            .iter()
+            .find_map(|section| section.fields.iter().find(|field| field.key == key).cloned());
+        let inferred = book.mechanics.get(key).map(|value| match value {
+            serde_json::Value::Bool(_) => "bool",
+            serde_json::Value::Number(_) => "int",
+            serde_json::Value::Array(rows) if rows.iter().all(serde_json::Value::is_string) => "lines",
+            serde_json::Value::Object(map) if !map.is_empty() && map.values().all(serde_json::Value::is_number) => "map",
+            _ => "text",
+        }).unwrap_or("text");
+        let already = book
+            .ruling_sections
+            .iter()
+            .find(|section| section.id == to)
+            .is_some_and(|section| section.fields.iter().any(|field| field.key == key));
+        if already {
+            return;
+        }
+        for section in &mut book.ruling_sections {
+            section.fields.retain(|field| field.key != key);
+        }
+        let field = existing.unwrap_or_else(|| {
+            let words = key.replace('_', " ");
+            let mut chars = words.chars();
+            let label = match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => key.to_string(),
+            };
+            RulingField { key: key.to_string(), label, kind: inferred.to_string() }
+        });
+        if let Some(section) = book.ruling_sections.iter_mut().find(|section| section.id == to) {
+            section.fields.push(field);
+        }
+        book.ruling_custom = true;
+        self.dirty = true;
+    }
+
     pub fn set_book_name(&mut self, name: String) {
         if !self.book_editable() {
             self.status = "Catalog ruleset — make a copy to edit.".into();
@@ -8984,7 +9174,7 @@ impl Studio {
                 Ok(book) => book,
                 Err(error) => { self.status = error; return; }
             };
-            match crate::catalog::save_rules(&book) {
+            match crate::catalog::save_rules(&book, self.catalog_owner()) {
                 Ok(saved) => {
                     if let Some(book) = self.books.iter_mut().find(|book| book.id == saved.id) {
                         *book = saved;
@@ -9046,13 +9236,14 @@ impl Studio {
             self.status = "Choose a scenario.".into();
             return;
         };
-        if !dry && scene.built_in {
+        if !dry && !self.scenario_editable() {
             self.status = "Catalog scenario — make a copy to edit.".into();
             return;
         }
+        let as_owner = self.catalog_owner();
         let path = crate::hold::scenarios_dir().join(&scene.file);
         let prefix = if dry { "Check" } else { "Not written." };
-        let reply = match crate::catalog::apply_board(scene, dry) {
+        let reply = match crate::catalog::apply_board(scene, dry, as_owner) {
             Ok(reply) => reply,
             Err(error) => {
                 self.status = format!("{prefix} {error}");
@@ -9138,6 +9329,7 @@ impl Studio {
             built_in: false,
             mechanics: Default::default(),
             wait_lines: Default::default(),
+            ruling_custom: false,
             ruling_sections: Vec::new(),
             kernels: None,
             runtime_status: "book_only".into(),
@@ -9155,12 +9347,26 @@ impl Studio {
         self.status = "Unsaved ruleset. It does not roll yet: start with how it rolls, then work down Build it.".into();
     }
 
+    /// Who may edit a catalog ruleset or scenario in place.
+    ///
+    /// A platform admin may. So may the person running Studio from this checkout:
+    /// they are the builder of the catalog. A packaged app still requires the
+    /// admin role. Tests stay guests unless they sign in, so the copy path stays covered.
+    pub fn catalog_owner(&self) -> bool {
+        if self.platform.admin
+            || self.platform.session.as_ref().is_some_and(|session| session.is_admin_role())
+        {
+            return true;
+        }
+        !cfg!(test) && !crate::hold::is_packaged()
+    }
+
     pub fn book_editable(&self) -> bool {
-        self.open_book_doc().is_some_and(|book| !book.built_in)
+        self.open_book_doc().is_some_and(|book| !book.built_in || self.catalog_owner())
     }
 
     pub fn scenario_editable(&self) -> bool {
-        self.open_scenario().is_some_and(|scene| !scene.built_in)
+        self.open_scenario().is_some_and(|scene| !scene.built_in || self.catalog_owner())
     }
 
     fn refuse_locked_scenario(&mut self) -> bool {
@@ -9352,7 +9558,7 @@ impl Studio {
         scene.source_yaml = source_yaml;
         scene.built_in = false;
         scene.credit = Credits::from_fork(&scene.credit, &self.account.name);
-        match crate::catalog::apply_board(&scene, false) {
+        match crate::catalog::apply_board(&scene, false, false) {
             Ok(reply) if reply.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                 let path = crate::hold::scenarios_dir().join(&scene.file);
                 if let Some(reloaded) = crate::catalog::read_scenario(&path) {
@@ -11195,7 +11401,7 @@ impl Studio {
     }
 
     pub fn commit_selection(&mut self) {
-        if self.open_scenario().is_some_and(|scene| scene.built_in)
+        if self.open_scenario().is_some_and(|scene| scene.built_in && !self.catalog_owner())
             && matches!(
                 self.selection,
                 Selection::Scenario(_)
@@ -12636,6 +12842,7 @@ fn card_struggle() -> Book {
         built_in: false,
         mechanics: Default::default(),
         wait_lines: Default::default(),
+        ruling_custom: false,
         ruling_sections: Vec::new(),
         kernels: None,
         runtime_status: "book_only".into(),

@@ -7,6 +7,7 @@ the saved numbers; the defaults are the values the procedures already used.
 from __future__ import annotations
 
 import copy
+import re
 
 # Named die types on the desk: sides, how many, keep rule, and chrome.
 # ``pattern`` is a look hint (gold / obsidian / blood / bone / solid); fill/rim/ink are the paint.
@@ -803,6 +804,77 @@ def catalog_for(sheet: str) -> list[dict]:
         }
         rows.append(item)
     return rows
+
+
+_FIELD_KINDS = frozenset({
+    "int", "bool", "lines", "map", "text", "bands", "levels", "attr", "ability",
+    "verb_phase", "die_kinds",
+})
+
+
+def _field_index(sheet: str) -> dict:
+    index = {}
+    for section in catalog_for(sheet):
+        for field in section["fields"]:
+            index[field["key"]] = field
+    return index
+
+
+def _section_id(text: str, used: set) -> str:
+    raw = re.sub(r"[^a-z0-9]+", "-", str(text or "").strip().lower()).strip("-")[:32] or "group"
+    sid = raw
+    n = 2
+    while sid in used:
+        sid = f"{raw[:28]}-{n}"
+        n += 1
+    used.add(sid)
+    return sid
+
+
+def normalize_ruling_sections(posted, sheet: str) -> list[dict]:
+    """An author's grouping of engine values. The values themselves stay in ``rules``.
+
+    The sheet catalog is the guide a ruleset starts from. Once an author renames a
+    group, rewrites its line, or moves a value, that grouping is what the page shows.
+    """
+    if not isinstance(posted, list):
+        raise ValueError("Engine value groups must be a list.")
+    known = _field_index(sheet)
+    used: set[str] = set()
+    seen: set[str] = set()
+    out = []
+    for raw in posted:
+        if not isinstance(raw, dict):
+            continue
+        title = str(raw.get("title") or "").strip()[:80]
+        if not title:
+            continue
+        sid = _section_id(str(raw.get("id") or title), used)
+        sentence = str(raw.get("sentence") or "").strip()[:500]
+        fields = []
+        for field in raw.get("fields") or []:
+            if not isinstance(field, dict):
+                continue
+            key = str(field.get("key") or "").strip()[:64]
+            if not key or key == "procedures" or key in seen:
+                continue
+            sample = known.get(key)
+            kind = sample["kind"] if sample else str(field.get("kind") or "text")
+            if kind not in _FIELD_KINDS:
+                kind = "text"
+            label = str(field.get("label") or (sample or {}).get("label") or key).strip()[:80]
+            seen.add(key)
+            fields.append({"key": key, "label": label or key, "kind": kind})
+        out.append({
+            "id": sid,
+            "title": title,
+            "sentence": sentence,
+            "fields": fields,
+            "runs": bool(raw.get("runs", True)),
+        })
+    if not out:
+        raise ValueError("Keep at least one engine value group.")
+    return out
 
 
 def _coerce(sample, value):

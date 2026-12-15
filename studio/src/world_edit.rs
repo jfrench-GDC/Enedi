@@ -190,10 +190,10 @@ impl Studio {
 
     fn world_map(&mut self) -> Option<&mut Map<String, Value>> {
         let id = self.book.clone();
-        let book = self.books.iter_mut().find(|book| Some(&book.id) == id.as_ref())?;
-        if book.built_in {
+        if !self.book_editable() {
             return None;
         }
+        let book = self.books.iter_mut().find(|book| Some(&book.id) == id.as_ref())?;
         if !book.world.is_object() {
             book.world = Value::Object(Map::new());
         }
@@ -201,7 +201,7 @@ impl Studio {
     }
 
     pub fn world_read_only(&self) -> bool {
-        self.open_book_doc().is_none_or(|book| book.built_in)
+        !self.book_editable()
     }
 
     /// The effective catalog for display: the open ruleset's, over the defaults.

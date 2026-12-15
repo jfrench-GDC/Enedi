@@ -1514,6 +1514,42 @@ mod tests {
         let before = rt.state.mechanic("die_count");
         rt.state.set_mechanic("die_count", serde_json::json!(9));
         assert_eq!(rt.state.mechanic("die_count"), before);
+        assert!(rt.find("ownership-copy-toolbar").is_some());
+        assert!(rt.find("save").is_none());
+    }
+
+    #[test]
+    fn an_admin_edits_a_catalog_ruleset_in_place() {
+        let mut rt = studio();
+        rt.state.platform.session = Some(admin_session());
+        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        assert!(rt.state.open_book_doc().unwrap().built_in);
+        assert!(rt.state.book_editable());
+        assert!(rt.find("save").is_some());
+        assert!(rt.find("ownership-copy-toolbar").is_none());
+        let before = rt.state.mechanic("die_count").and_then(|value| value.as_i64()).unwrap_or(0);
+        rt.state.set_mechanic("die_count", serde_json::json!(before + 1));
+        assert_eq!(rt.state.mechanic("die_count"), Some(serde_json::json!(before + 1)));
+    }
+
+    #[test]
+    fn an_admin_renames_an_engine_value_group() {
+        let mut rt = studio();
+        rt.state.platform.session = Some(admin_session());
+        click(&mut rt, "nav-design-values");
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        let id = rt.state.open_book_doc().unwrap().ruling_sections[0].id.clone();
+        let before = rt.state.open_book_doc().unwrap().ruling_sections[0].title.clone();
+        rt.state.rename_ruling_section(&id, "The dice".into());
+        let book = rt.state.open_book_doc().unwrap();
+        assert!(book.ruling_custom);
+        assert_eq!(book.ruling_sections[0].title, "The dice");
+        assert_ne!(book.ruling_sections[0].title, before);
+        rt.state.rename_ruling_section(&id, String::new());
+        assert_eq!(rt.state.open_book_doc().unwrap().ruling_sections[0].title, "The dice");
     }
 
     #[test]
@@ -1558,6 +1594,47 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("engine-steps").is_some());
         assert_eq!(rt.state.drafts.get("@engine.group").map(|e| e.text.as_str()), Some("Rounds and resolution"));
+        // Back returns to the Overview the journey left.
+        crate::find::back(&mut rt.state);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Overview));
+        assert!(rt.find("overview-map").is_some());
+    }
+
+    #[test]
+    fn a_check_target_updates_the_odds_and_one_undo_restores_them() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        assert!(rt.find("check-odds").is_some());
+        assert_eq!(rt.state.check_study.reading().percent, 40);
+        assert!(!rt.state.check_study.dirty);
+        click(&mut rt, "check-target");
+        settle(&mut rt);
+        assert_eq!(rt.state.check_study.reading().percent, 35);
+        assert!(rt.state.check_study.reading().book.contains("35%"));
+        assert!(rt.state.check_study.dirty);
+        click(&mut rt, "check-book");
+        settle(&mut rt);
+        assert!(rt.find("check-book-text").is_some());
+        click(&mut rt, "check-book-back");
+        settle(&mut rt);
+        assert!(rt.find("check-book-text").is_none());
+        click(&mut rt, "check-undo");
+        settle(&mut rt);
+        let restored = rt.state.check_study.reading();
+        assert_eq!(restored.percent, 40);
+        assert!(restored.trace.contains("against 14"));
+        assert!(!rt.state.check_study.dirty);
+        assert!(rt.state.dirty, "the new check is still unsaved");
     }
 
     #[test]

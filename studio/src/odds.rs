@@ -66,6 +66,136 @@ pub fn at_most(count: i64, sides: i64, target: i64) -> f64 {
         .sum()
 }
 
+/// The action study's check. Insight and fog stay put. The target is the edit.
+/// A reroll is a second figure, so it cannot be mistaken for the first roll.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckStudy {
+    pub ability: i64,
+    pub penalty: i64,
+    pub target: i64,
+    pub sides: i64,
+    pub dirty: bool,
+    pub book_open: bool,
+    undo: Vec<CheckSnap>,
+    redo: Vec<CheckSnap>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CheckSnap {
+    target: i64,
+    dirty: bool,
+    studio_dirty: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckReading {
+    pub need: i64,
+    pub faces: i64,
+    pub percent: i64,
+    pub explanation: String,
+    pub trace: String,
+    pub book: String,
+}
+
+impl Default for CheckStudy {
+    fn default() -> Self {
+        Self {
+            ability: 3,
+            penalty: 2,
+            target: 14,
+            sides: 20,
+            dirty: false,
+            book_open: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+}
+
+impl CheckStudy {
+    pub fn untouched(&self) -> bool {
+        !self.dirty && self.undo.is_empty()
+    }
+
+    pub fn reading(&self) -> CheckReading {
+        let net = self.ability - self.penalty;
+        let need = self.target - net;
+        let faces = if need <= 1 {
+            self.sides
+        } else if need > self.sides {
+            0
+        } else {
+            self.sides - need + 1
+        };
+        let percent = if self.sides == 0 { 0 } else { faces * 100 / self.sides };
+        CheckReading {
+            need,
+            faces,
+            percent,
+            explanation: format!("Needs {need} or better. {faces} of {} faces. {percent}%.", self.sides),
+            trace: format!(
+                "d{} + Insight {} − fog {} against {}.",
+                self.sides, self.ability, self.penalty, self.target
+            ),
+            book: format!(
+                "A check against {} succeeds on {need} or better ({percent}%).",
+                self.target
+            ),
+        }
+    }
+
+    /// One more roll if the first fails. Kept off the first-roll percentage.
+    pub fn reroll_percent(&self) -> i64 {
+        if self.sides <= 0 {
+            return 0;
+        }
+        let p = self.reading().faces as f64 / self.sides as f64;
+        let either = 1.0 - (1.0 - p).powi(2);
+        (either * 100.0).round() as i64
+    }
+
+    pub fn reroll_line(&self) -> String {
+        format!("Reroll, apart from the first roll: {}%.", self.reroll_percent())
+    }
+
+    /// Remember the page's dirty flag with the target, then mark the study edited.
+    pub fn edit(&mut self, target: i64, studio_dirty: bool) -> bool {
+        if target == self.target {
+            return studio_dirty;
+        }
+        self.undo.push(CheckSnap { target: self.target, dirty: self.dirty, studio_dirty });
+        self.redo.clear();
+        self.target = target;
+        self.dirty = true;
+        true
+    }
+
+    /// Restore the target, the explanation that comes from it, and both dirty flags.
+    pub fn undo(&mut self) -> Option<bool> {
+        let prev = self.undo.pop()?;
+        self.redo.push(CheckSnap {
+            target: self.target,
+            dirty: self.dirty,
+            studio_dirty: self.dirty,
+        });
+        self.target = prev.target;
+        self.dirty = prev.dirty;
+        Some(prev.studio_dirty)
+    }
+
+    pub fn redo(&mut self) -> Option<bool> {
+        let next = self.redo.pop()?;
+        self.undo.push(CheckSnap {
+            target: self.target,
+            dirty: self.dirty,
+            studio_dirty: !next.studio_dirty,
+        });
+        self.target = next.target;
+        self.dirty = next.dirty;
+        Some(true)
+    }
+}
+
 fn pct(p: f64) -> String {
     let n = (p * 100.0).round() as i64;
     if p > 0.0 && n == 0 { "<1%".into() } else { format!("{n}%") }
@@ -439,6 +569,33 @@ fn storyteller_sample(book: &Book, seed: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_moves_from_forty_percent_to_thirty_five_and_undoes_together() {
+        let mut study = CheckStudy::default();
+        let first = study.reading();
+        assert_eq!((first.need, first.faces, first.percent), (13, 8, 40));
+        assert!(first.explanation.contains("40%"));
+        assert!(!first.explanation.contains(&study.reroll_line()));
+        assert_ne!(study.reroll_percent(), 40);
+        assert!(study.edit(15, false));
+        let raised = study.reading();
+        assert_eq!((raised.need, raised.faces, raised.percent), (14, 7, 35));
+        assert!(raised.book.contains("35%"));
+        assert!(study.dirty);
+        assert_ne!(study.reroll_percent(), 35);
+        study.book_open = true;
+        study.book_open = false;
+        let studio_dirty = study.undo().expect("the target change can be undone");
+        assert!(!studio_dirty);
+        assert!(!study.dirty);
+        let restored = study.reading();
+        assert_eq!(restored.percent, 40);
+        assert_eq!(restored.need, 13);
+        assert!(restored.trace.contains("against 14"));
+        assert!(study.redo().is_some());
+        assert_eq!(study.reading().percent, 35);
+    }
 
     #[test]
     fn dice_odds_are_exact() {

@@ -156,7 +156,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if !id.is_empty() {
         page = page.child(shell::kicker(k, &id));
     }
-    if let Some(scene) = s.open_scenario().filter(|scene| scene.built_in) {
+    if let Some(scene) = s.open_scenario().filter(|scene| scene.built_in && !s.catalog_owner()) {
         let copy_id = scene.id.clone();
         page = page.child(shell::ownership_lock_banner(
             k,
@@ -364,7 +364,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         _ => {
             let mut basics = body;
             if let Some(scene) = s.open_scenario() {
-                if scene.built_in {
+                if scene.built_in && !s.catalog_owner() {
                     basics = basics
                         .child(shell::prose(k, &scene.title).key("scenario-title-locked"))
                         .child(shell::shop_credit_pills(k, &scene.credit))

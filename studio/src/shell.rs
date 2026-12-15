@@ -1307,11 +1307,16 @@ fn actions(s: &Studio, k: &Kit) -> El {
             );
         }
     }
-    if let Some(from) = s.find_return.as_ref().filter(|_| matches!(s.surface, Surface::Rules | Surface::Board)) {
+    if let Some(label) = crate::find::back_label(s).filter(|_| matches!(s.surface, Surface::Rules | Surface::Board)) {
+        let searched = s.find_return.is_some();
         band = band.child(
             Button::new("Back")
                 .variant(ButtonVariant::Outline)
-                .help(format!("Back to {}, where you searched from", from.label))
+                .help(if searched {
+                    format!("Back to {label}, where you searched from")
+                } else {
+                    format!("Back to {label}")
+                })
                 .on_press(|s: &mut Studio| crate::find::back(s))
                 .build(k)
                 .key("find-back"),
@@ -1358,9 +1363,10 @@ fn actions(s: &Studio, k: &Kit) -> El {
     if !document {
         return band;
     }
+    // A catalog document is locked for everyone except the signed-in builder, who owns it.
     let locked = match s.surface {
-        Surface::Rules => s.open_book_doc().is_some_and(|book| book.built_in),
-        Surface::Board => s.open_scenario().is_some_and(|scene| scene.built_in),
+        Surface::Rules => s.open_book_doc().is_some_and(|book| book.built_in) && !s.catalog_owner(),
+        Surface::Board => s.open_scenario().is_some_and(|scene| scene.built_in) && !s.catalog_owner(),
         _ => false,
     };
     let band = band.child(
@@ -1531,6 +1537,10 @@ pub fn toolbar_status(status: &str) -> String {
         .unwrap_or((status, None));
     // Audio / archive chatter stays on the page that produced it, not the toolbar.
     if is_flash_status(head) {
+        return String::new();
+    }
+    // A Try It dump belongs on the procedure, not in the toolbar.
+    if head.starts_with("outputs ") || head.starts_with("status ") {
         return String::new();
     }
     let head = if let Some(rest) = head.strip_prefix("Saved revision ") {

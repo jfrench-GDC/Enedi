@@ -204,10 +204,14 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
     let Some(proc) = rows.iter().find(|row| pid(row) == open) else {
         let groups = grouped(&rows);
         let index = selected_group(s, &groups);
-        panel = panel.child(shell::stack_title(k, "Select a procedure")).child(shell::prose(
-            k,
-            "Read the steps, then follow related rules or open the values and sources behind them.",
-        ));
+        let group_name = groups.get(index).map(|(name, _)| name.clone()).unwrap_or_else(|| "Procedures".into());
+        panel = panel
+            .child(shell::kicker(k, "Procedure group"))
+            .child(shell::stack_title(k, &group_name))
+            .child(shell::prose(
+                k,
+                "Choose a procedure to read the steps, inspect its settings and follow the rules that call it.",
+            ));
         if let Some((_, list)) = groups.get(index) {
             if let Some(first) = list.first() {
                 let ruleset = s.book.clone().unwrap_or_default();
@@ -221,7 +225,10 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             k,
             "engine-side-values".into(),
             "Engine values",
-            |studio| studio.show_engine_values(),
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_engine_values();
+            },
         ));
         panel = panel.child(shell::kicker(k, "Browse groups"));
         for (at, (name, list)) in groups.iter().enumerate() {
@@ -250,6 +257,9 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             .child(shell::kicker(k, &format!("Step {}", step.0 + 1)))
             .child(shell::prose(k, &step_sentence(&step.1)))
             .key("engine-inspector-step");
+        if step.1.get("op").and_then(Value::as_str) == Some("roll") {
+            panel = panel.child(check_study(s, k));
+        }
     }
     let calls = calls_of(proc);
     let callers: Vec<&Value> = rows
@@ -279,7 +289,8 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
         show_group(studio, &group)
     }));
     panel = panel.child(follow(k, "engine-side-values".into(), "Profile settings", |studio| {
-        studio.show_engine_values()
+        crate::find::remember(studio);
+        studio.show_engine_values();
     }));
     panel = panel.child(follow(k, "engine-side-sources".into(), "Implementation", |studio| {
         remember(studio, TAB, "sources")
@@ -295,6 +306,71 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
         }
     }
     shell::scrolling(panel)
+}
+
+fn check_study(s: &Studio, k: &Kit) -> El {
+    let reading = s.check_study.reading();
+    let mut panel = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .key("check-study")
+        .child(shell::kicker(k, "This roll"))
+        .child(shell::prose(k, &reading.explanation).key("check-odds"))
+        .child(shell::prose(k, &reading.trace).key("check-trace"))
+        .child(shell::prose(k, &s.check_study.reroll_line()).key("check-reroll"))
+        .child(press(k, "Target 15", "check-target", false, |studio| {
+            studio.check_study.edit(15, studio.dirty);
+            write_roll_target(studio, 15);
+        }));
+    panel = if s.check_study.book_open {
+        panel
+            .child(shell::prose(k, &reading.book).key("check-book-text"))
+            .child(press(k, "Return", "check-book-back", false, |studio| {
+                studio.check_study.book_open = false;
+            }))
+    } else {
+        panel.child(press(k, "Book text", "check-book", false, |studio| {
+            studio.check_study.book_open = true;
+        }))
+    };
+    panel.child(press(k, "Undo", "check-undo", false, undo_check))
+}
+
+fn write_roll_target(s: &mut Studio, target: i64) {
+    let Some(open) = current_id(s) else {
+        return;
+    };
+    let Some(at) = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok()) else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(open.as_str())) else {
+        return;
+    };
+    let Some(step) = proc.get_mut("steps").and_then(Value::as_array_mut).and_then(|steps| steps.get_mut(at)) else {
+        return;
+    };
+    if step.get("op").and_then(Value::as_str) != Some("roll") {
+        return;
+    }
+    if let Some(object) = step.as_object_mut() {
+        object.insert("against".into(), json!({ "lit": target }));
+    }
+    let studio_dirty = s.dirty;
+    save_document(s, doc);
+    s.dirty = studio_dirty || s.check_study.dirty;
+}
+
+fn undo_check(s: &mut Studio) {
+    let Some(studio_dirty) = s.check_study.undo() else {
+        return;
+    };
+    write_roll_target(s, s.check_study.target);
+    s.dirty = studio_dirty;
 }
 
 /// The step the author selected in the open procedure, if it still exists.
@@ -430,6 +506,8 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
 fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
     let on = s.drafts.get(STEP).is_some_and(|edit| edit.text == index.to_string());
     let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
+    let seeded = step.get("against").and_then(|value| value.get("lit")).and_then(Value::as_i64);
+    let roll = op == "roll";
     let mut sentence = step_sentence(step);
     if op == "branch" {
         let then_n = step.get("then").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
@@ -444,7 +522,14 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
         "",
         &pretty(op),
         on,
-        move |studio| remember(studio, STEP, &index.to_string()),
+        move |studio| {
+            remember(studio, STEP, &index.to_string());
+            if roll && studio.check_study.untouched() {
+                if let Some(target) = seeded {
+                    studio.check_study.target = target;
+                }
+            }
+        },
     )
 }
 
@@ -910,7 +995,7 @@ fn add_check(s: &mut Studio) {
         "inputs": [{"name": "actor", "type": "entity"}],
         "outputs": [{"name": "success", "type": "boolean"}],
         "steps": [
-            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 20, "against": {"lit": 12}, "source": "Character"},
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 20, "against": {"lit": 14}, "source": "Character"},
             {"op": "set", "name": "success", "type": "boolean",
              "value": {"calc": "gte", "of": [{"read": "roll", "reading": "margin"}, {"lit": 0}]}}
         ]
@@ -1010,10 +1095,14 @@ fn render_sample(body: &Value) -> String {
     }
     if let Some(result) = body.get("result") {
         if let Some(status) = result.get("status").and_then(Value::as_str) {
-            lines.push(format!("status  {status}"));
+            lines.push(match status {
+                "completed" => "Resolved.".into(),
+                "suspended" => "Waiting for a choice.".into(),
+                other => format!("Stopped: {other}."),
+            });
         }
         if let Some(outputs) = result.get("outputs") {
-            lines.push(format!("outputs  {outputs}"));
+            lines.push(passed_on(outputs));
         }
         if let Some(rows) = result.get("explanation").and_then(Value::as_array) {
             for row in rows {
@@ -1029,15 +1118,36 @@ fn render_sample(body: &Value) -> String {
     lines.join("\n")
 }
 
+fn passed_on(outputs: &Value) -> String {
+    let Some(map) = outputs.as_object() else {
+        return "Passed on.".into();
+    };
+    if map.is_empty() {
+        return "Nothing is passed on.".into();
+    }
+    let parts: Vec<String> = map
+        .iter()
+        .map(|(key, value)| {
+            let shown = match value {
+                Value::String(text) => text.clone(),
+                Value::Bool(on) => if *on { "yes".into() } else { "no".into() },
+                other => other.to_string(),
+            };
+            format!("{key} {shown}")
+        })
+        .collect();
+    format!("Passed on {}.", parts.join(", "))
+}
+
 fn open_control(s: &mut Studio, line: &str) {
     let path = line.split_whitespace().next().unwrap_or("");
     if let Some(id) = path.strip_prefix("procedures.") {
         let id = id.split('.').next().unwrap_or(id);
         if !id.is_empty() && procedures(s).iter().any(|row| pid(row) == id) {
+            crate::find::remember(s);
             note_open(s, id);
         }
     }
-    s.status = line.to_string();
 }
 
 fn note(text: &str) {

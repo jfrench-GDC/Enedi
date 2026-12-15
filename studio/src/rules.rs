@@ -327,7 +327,11 @@ fn design_pick_note(s: &Studio, k: &Kit) -> El {
         .child(shell::stack_title(k, tool))
         .child(shell::prose(
             k,
-            "Built-in rulesets open read-only; make a copy from the Rules shelf to change one. New rulesets start from Rules in Your Stuff.",
+            if s.catalog_owner() {
+                "You own these rulesets. Open one to edit it. New rulesets start from Rules in Your Stuff."
+            } else {
+                "Built-in rulesets open read-only; make a copy from the Rules shelf to change one. New rulesets start from Rules in Your Stuff."
+            },
         ))
 }
 
@@ -355,17 +359,25 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     if !book.says.trim().is_empty() {
         body = body.child(paper::lead(k, book.says.trim()));
     }
+    // The rail already counts Kit and World. The strip is the round: the rules, the settings
+    // and the sheets those rules read. Each figure opens that page.
     let mut figures = vec![
-        paper::Figure::new("procedures", rows.len(), "Procedures").opens(|studio| studio.show_engine_procedures()),
-        paper::Figure::new("values", values, "Engine values").opens(|studio| studio.show_engine_values()),
-        paper::Figure::new("characters", characters, "Characters").opens(|studio| studio.show_characters()),
+        paper::Figure::new("procedures", rows.len(), "Procedures").opens(|studio| {
+            crate::find::remember(studio);
+            studio.show_engine_procedures();
+        }),
+        paper::Figure::new("values", values, "Engine settings").opens(|studio| {
+            crate::find::remember(studio);
+            studio.show_engine_values();
+        }),
     ];
-    if kit > 0 {
-        figures.push(paper::Figure::new("kit", kit, "Kit entries").opens(|studio| studio.show_kit()));
+    if characters > 0 {
+        figures.push(paper::Figure::new("characters", characters, "Characters").opens(|studio| {
+            crate::find::remember(studio);
+            studio.show_characters();
+        }));
     }
-    if world > 0 {
-        figures.push(paper::Figure::new("world", world, "World tables").opens(|studio| studio.show_world()));
-    }
+    let _ = (kit, world);
     body = body.child(paper::summary(k, figures));
 
     if let Some(first) = rows.first() {
@@ -385,7 +397,10 @@ fn overview(s: &Studio, _k: &Kit) -> El {
                 &when,
                 "Steps",
                 false,
-                move |studio| studio.open_named_procedure(&steps_id),
+                move |studio| {
+                    crate::find::remember(studio);
+                    studio.open_named_procedure(&steps_id);
+                },
             ))
             .child(paper::entry(
                 k,
@@ -395,7 +410,11 @@ fn overview(s: &Studio, _k: &Kit) -> El {
                 "Change the dice and watch the rule resolve.",
                 "Try it",
                 false,
-                move |studio| crate::procedure_ui::try_it(studio, &ruleset, &try_id),
+                move |studio| {
+                    crate::find::remember(studio);
+                    studio.open_named_procedure(&try_id);
+                    crate::procedure_ui::try_it(studio, &ruleset, &try_id);
+                },
             ));
     } else {
         body = body
@@ -441,6 +460,7 @@ fn overview(s: &Studio, _k: &Kit) -> El {
                 &format!("{} rules", list.len()),
                 false,
                 move |studio| {
+                    crate::find::remember(studio);
                     studio.show_engine_procedures();
                     crate::procedure_ui::show_group(studio, &group);
                 },
@@ -458,7 +478,6 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     if !examples.is_empty() {
         body = body.child(paper::label(k, "Working example"));
         for (at, (id, title)) in examples.into_iter().enumerate() {
-            let open = id.clone();
             body = body.child(paper::entry(
                 k,
                 format!("overview-scenario-{id}"),
@@ -467,7 +486,10 @@ fn overview(s: &Studio, _k: &Kit) -> El {
                 "A scenario that runs on this ruleset.",
                 "Scenario",
                 false,
-                move |studio| studio.open_scenario_board(&open),
+                move |studio| {
+                    crate::find::remember(studio);
+                    studio.show_ruleset_scenario();
+                },
             ));
         }
     }
@@ -508,7 +530,7 @@ fn overview_note(s: &Studio, k: &Kit) -> El {
         }
     }
     note = note
-        .child(shell::kicker(k, "Verification"))
+        .child(shell::kicker(k, "Migration review"))
         .child(
             Button::new("Review")
                 .variant(ButtonVariant::Outline)
@@ -525,7 +547,7 @@ fn overview_note(s: &Studio, k: &Kit) -> El {
                 .w_full()
                 .key("design-open-book"),
         );
-    if book.built_in {
+    if book.built_in && !s.catalog_owner() {
         note = note.child(shell::prose(k, "Catalog ruleset. Make a copy to change it."));
     }
     note
@@ -1333,7 +1355,7 @@ fn ruleset_art(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut Vec<E
                 .child(text("Default cover").font(k.ty.small).color(shell::cream().alpha(0.6))),
         );
     }
-    let editable = !book.built_in;
+    let editable = s.book_editable();
     let name_edit = s.drafts.get("book-name");
     let mut cover = col()
         .w_full()
@@ -1529,6 +1551,177 @@ fn waiting_lines_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
     group
 }
 
+fn ruling_section_head(s: &Studio, k: &Kit, book: &crate::model::Book, section: &crate::model::RulingSection) -> El {
+    if !s.book_editable() {
+        return shell::stack_title(k, &section.title);
+    }
+    let book_id = book.id.as_str();
+    let title_key = format!("ruling-title-{book_id}-{}", section.id);
+    let line_key = format!("ruling-line-{book_id}-{}", section.id);
+    let title = s.drafts.get(&title_key).cloned().unwrap_or_else(|| rune::TextEdit::new(&section.title));
+    let line = s.drafts.get(&line_key).cloned().unwrap_or_else(|| rune::TextEdit::new(&section.sentence));
+    let id_seed = section.id.clone();
+    let id_commit = section.id.clone();
+    let id_line_seed = section.id.clone();
+    let id_line_commit = section.id.clone();
+    let id_up = section.id.clone();
+    let id_down = section.id.clone();
+    let id_remove = section.id.clone();
+    let title_edit = title_key.clone();
+    let title_read = title_key.clone();
+    let line_edit = line_key.clone();
+    let line_read = line_key.clone();
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            Field::new()
+                .label("Group")
+                .control(
+                    TextInput::new(&title)
+                        .label("Group")
+                        .width(None)
+                        .on_edit(move |s: &mut Studio| {
+                            let current = s
+                                .open_book_doc()
+                                .and_then(|book| book.ruling_sections.iter().find(|section| section.id == id_seed))
+                                .map(|section| section.title.clone())
+                                .unwrap_or_default();
+                            s.drafts.entry(title_edit.clone()).or_insert_with(|| rune::TextEdit::new(&current))
+                        })
+                        .on_change(move |s: &mut Studio, _| {
+                            let text = s.drafts.get(&title_read).map(|edit| edit.text.clone()).unwrap_or_default();
+                            s.rename_ruling_section(&id_commit, text);
+                        })
+                        .build(k)
+                        .key(format!("ruling-title-{}", section.id)),
+                )
+                .build(k),
+        )
+        .child(
+            Field::new()
+                .label("Line")
+                .control(
+                    TextArea::new(&line)
+                        .label("Line")
+                        .width(None)
+                        .rows(3)
+                        .on_edit(move |s: &mut Studio| {
+                            let current = s
+                                .open_book_doc()
+                                .and_then(|book| book.ruling_sections.iter().find(|section| section.id == id_line_seed))
+                                .map(|section| section.sentence.clone())
+                                .unwrap_or_default();
+                            s.drafts.entry(line_edit.clone()).or_insert_with(|| rune::TextEdit::new(&current))
+                        })
+                        .on_change(move |s: &mut Studio, _| {
+                            let text = s.drafts.get(&line_read).map(|edit| edit.text.clone()).unwrap_or_default();
+                            s.set_ruling_sentence(&id_line_commit, text);
+                        })
+                        .build(k)
+                        .key(format!("ruling-line-{}", section.id)),
+                )
+                .build(k),
+        )
+        .child(shell::prose(
+            k,
+            "Words in {braces} fill from the values below. The filled line is what a reader sees.",
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Up")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| s.move_ruling_section(&id_up, -1))
+                        .build(k)
+                        .key(format!("ruling-up-{}", section.id)),
+                )
+                .child(
+                    Button::new("Down")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| s.move_ruling_section(&id_down, 1))
+                        .build(k)
+                        .key(format!("ruling-down-{}", section.id)),
+                )
+                .child(
+                    Button::new("Remove group")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut Studio| s.remove_ruling_section(&id_remove))
+                        .build(k)
+                        .key(format!("ruling-remove-{}", section.id)),
+                ),
+        )
+}
+
+fn ruling_field_group(
+    s: &Studio,
+    k: &Kit,
+    book: &crate::model::Book,
+    key: &str,
+    here: &str,
+    control: El,
+    layer: &mut Vec<El>,
+) -> El {
+    if !s.book_editable() || book.ruling_sections.len() < 2 {
+        return control;
+    }
+    let options: Vec<String> = book
+        .ruling_sections
+        .iter()
+        .map(|section| section_option(book, section))
+        .collect();
+    let current = book
+        .ruling_sections
+        .iter()
+        .find(|section| section.id == here)
+        .map(|section| section_option(book, section))
+        .unwrap_or_else(|| "Other".into());
+    let menu = format!("ruling-group-{key}");
+    let open = s.audio_menu == menu;
+    let field_key = key.to_string();
+    let sections: Vec<(String, String)> = book
+        .ruling_sections
+        .iter()
+        .map(|section| (section_option(book, section), section.id.clone()))
+        .collect();
+    control.child(
+        Select::new(&menu, &options)
+            .appearance(SelectAppearance::Inline)
+            .label("Group")
+            .placeholder("Other")
+            .current(Some(current.as_str()))
+            .open(open)
+            .on_toggle({
+                let menu = menu.clone();
+                move |s: &mut Studio| {
+                    if s.audio_menu == menu {
+                        s.audio_menu.clear();
+                    } else {
+                        s.audio_menu = menu.clone();
+                    }
+                }
+            })
+            .on_choose(move |s: &mut Studio, chosen: &str, _| {
+                s.audio_menu.clear();
+                if let Some((_, id)) = sections.iter().find(|(label, _)| label == chosen) {
+                    s.move_ruling_field(&field_key, id);
+                }
+            })
+            .build(k, layer)
+            .key(format!("ruling-group-{key}")),
+    )
+}
+
+fn section_option(book: &crate::model::Book, section: &crate::model::RulingSection) -> String {
+    let shared = book.ruling_sections.iter().filter(|other| other.title == section.title).count() > 1;
+    if shared {
+        format!("{} ({})", section.title, section.id)
+    } else {
+        section.title.clone()
+    }
+}
+
 fn with_readers(s: &Studio, k: &Kit, key: &str, control: El) -> El {
     let mut block = col().w_full().min_w(0.0).gap(4.0).key(format!("value-{key}")).child(control);
     if let Some(readers) = crate::procedure_ui::read_by(s, k, key) {
@@ -1545,13 +1738,14 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         .child(shell::kicker(k, "Engine values"))
         .child(shell::prose(
             k,
-            "Numbers and switches this ruleset’s resolution model runs. A procedure that names one is listed under it.",
+            "Numbers and switches this ruleset’s resolution model runs. A procedure that names one is listed under it. The groups are a reading of this sheet: name them, rewrite the line, and move a value. The table still runs the values, not the group titles.",
         ));
     if book.mechanics.is_empty() {
         return group.child(shell::prose(k, "No engine values on this ruleset."));
     }
 
     let mut claimed = std::collections::BTreeSet::new();
+    let mut layer = Vec::new();
     let sections = book.ruling_sections.clone();
 
     // Sheet copy is intro-only (no fields) — keep it as a quiet note, not an empty card.
@@ -1571,7 +1765,7 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             .iter()
             .filter(|field| field.key != "procedures" && book.mechanics.contains_key(&field.key))
             .collect();
-        if present.is_empty() {
+        if present.is_empty() && !s.book_editable() {
             continue;
         }
         for field in &present {
@@ -1584,8 +1778,8 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             .padding(12.0)
             .radius(4.0)
             .border(1.0, shell::edge(k))
-            .key(format!("ruling-{}", section.id))
-            .child(shell::stack_title(k, &section.title));
+            .key(format!("ruling-{}", section.id));
+        panel = panel.child(ruling_section_head(s, k, book, section));
         if !section.runs {
             panel = panel.child(shell::kicker(k, "Stored · not applied by the engine yet"));
         }
@@ -1597,6 +1791,7 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         let mut pending = 0;
         for field in present {
             let control = with_readers(s, k, &field.key, crate::engine_values::field(s, k, book, field));
+            let control = ruling_field_group(s, k, book, &field.key, &section.id, control, &mut layer);
             if field.kind == "int" {
                 numbers = numbers.child(control);
                 pending += 1;
@@ -1613,6 +1808,16 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             panel = panel.child(numbers);
         }
         group = group.child(panel);
+    }
+
+    if s.book_editable() {
+        group = group.child(
+            Button::new("Add a group")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| s.add_ruling_section())
+                .build(k)
+                .key("ruling-add-group"),
+        );
     }
 
     let leftovers: Vec<_> = book
@@ -1638,10 +1843,14 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         for key in leftovers {
             if let Some(value) = book.mechanics.get(&key) {
                 let control = crate::engine_values::loose_field(s, k, &key, value);
-                panel = panel.child(with_readers(s, k, &key, control));
+                let control = with_readers(s, k, &key, control);
+                panel = panel.child(ruling_field_group(s, k, book, &key, "", control, &mut layer));
             }
         }
         group = group.child(panel);
+    }
+    for overlay in layer {
+        group = group.child(overlay);
     }
     group
 }

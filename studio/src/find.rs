@@ -483,9 +483,16 @@ fn snapshot(s: &Studio) -> Option<Return> {
     })
 }
 
-/// Go back to where the search began.
-pub fn back(s: &mut Studio) {
-    let Some(from) = s.find_return.take() else { return };
+/// Remember the page a cross-link is leaving, so Back can return to it.
+pub fn remember(s: &mut Studio) {
+    let Some(place) = snapshot(s) else { return };
+    if s.trail.last().is_some_and(|prev| prev.tool == place.tool && prev.label == place.label && prev.book == place.book) {
+        return;
+    }
+    s.trail.push(place);
+}
+
+fn restore(s: &mut Studio, from: Return) {
     s.book = Some(from.book.clone());
     s.open_design_tool(from.tool);
     for (key, value) in from.drafts {
@@ -495,6 +502,23 @@ pub fn back(s: &mut Studio) {
     s.kit_kind = from.kit_kind;
     s.selection = from.selection;
     s.world_test_refresh();
+}
+
+/// Go back. A search returns to where it began. Any other cross-link returns one page.
+pub fn back(s: &mut Studio) {
+    if let Some(from) = s.find_return.take() {
+        s.trail.clear();
+        restore(s, from);
+        return;
+    }
+    if let Some(from) = s.trail.pop() {
+        restore(s, from);
+    }
+}
+
+/// The place Back would open, when there is one.
+pub fn back_label(s: &Studio) -> Option<String> {
+    s.find_return.as_ref().or(s.trail.last()).map(|place| place.label.clone())
 }
 
 /// Open one result: the page, the record and the field, with its ancestors showing.

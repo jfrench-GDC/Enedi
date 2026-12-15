@@ -935,10 +935,10 @@ mod live_tests {
         let mut scene = crate::catalog::read_scenario(&fixture).unwrap();
         let before = std::fs::read(&fixture).unwrap();
         scene.title = "Dicebound Studio parity playtest".into();
-        let checked = crate::catalog::apply_board_in(&scene, true, &root.0).unwrap();
+        let checked = crate::catalog::apply_board_in(&scene, true, false, &root.0).unwrap();
         assert_eq!(checked["ok"], true, "{checked}");
         assert_eq!(std::fs::read(&fixture).unwrap(), before);
-        let saved = crate::catalog::apply_board_in(&scene, false, &root.0).unwrap();
+        let saved = crate::catalog::apply_board_in(&scene, false, false, &root.0).unwrap();
         assert_eq!(saved["ok"], true, "{saved}");
         let mut desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap(), Some(23)).unwrap();
         let get = |desk: &Desk| request(desk.port, desk.token(), true, "GET", "/api/state", None)
