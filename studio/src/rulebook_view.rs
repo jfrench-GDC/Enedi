@@ -32,6 +32,9 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .gap(12.0)
         .child(super::status(s, k));
+    if s.compiles_from_rules() {
+        page = page.child(reading_panel(s, k));
+    }
     if let Some(chapter) = s.current_chapter() {
         let position = book
             .chapters
@@ -220,6 +223,78 @@ fn engine_note(s: &Studio, k: &Kit, chapter: &crate::model::Chapter) -> El {
                 .build(k)
                 .key("chapter-open-engine"),
         )
+}
+
+fn reading_panel(s: &Studio, k: &Kit) -> El {
+    let mut column = col().w_full().max_w(720.0).gap(14.0).key("book-reading");
+    column = column
+        .child(shell::kicker(k, "Generated from the rules"))
+        .child(shell::prose(
+            k,
+            "Each section is read from the rule that owns it. A sentence you write here is advice, and it is not compiled.",
+        ));
+    let sections = s.generated_reading();
+    if sections.is_empty() {
+        return column.child(shell::prose(k, "Add a rule and the book will read it back."));
+    }
+    for section in sections {
+        column = column.child(reading_section(s, k, &section));
+    }
+    column
+}
+
+fn reading_section(s: &Studio, k: &Kit, section: &crate::model::ReadingSection) -> El {
+    let sentence = s.advice_text(&section.id);
+    let stale = s.advice_is_stale(&section.id);
+    let id = section.id.clone();
+    let kind = section.kind.clone();
+    let draft_key = format!("@book.note.{}", section.id);
+    let mut block = col()
+        .w_full()
+        .gap(6.0)
+        .key(format!("book-section-{}", section.id))
+        .child(shell::kicker(k, &section.owner).key(format!("book-owner-{}", section.id)))
+        .child(shell::stack_title(k, &section.title));
+    if sentence.trim().is_empty() {
+        block = block.child(shell::prose(k, &section.generated));
+    } else {
+        block = block.child(shell::prose(k, &sentence).key(format!("book-sentence-{}", section.id)));
+    }
+    if stale {
+        block = block
+            .child(
+                shell::prose(k, "This sentence is stale. The rule underneath it changed.")
+                    .key(format!("book-stale-{}", section.id)),
+            )
+            .child(shell::prose(k, &section.generated).key(format!("book-generated-{}", section.id)));
+    }
+    block = block.child(
+        Button::new("Open")
+            .variant(ButtonVariant::Outline)
+            .on_press(move |studio: &mut Studio| studio.open_reading(&kind, &id))
+            .build(k)
+            .key(format!("book-open-{}", section.id)),
+    );
+    if let Some(edit) = s.drafts.get(&draft_key) {
+        let write_id = section.id.clone();
+        let edit_key = draft_key.clone();
+        block = block.child(
+            Field::new()
+                .label("Advice")
+                .control(
+                    TextArea::new(edit)
+                        .label("Advice")
+                        .width(None)
+                        .rows(3)
+                        .on_edit(move |studio: &mut Studio| studio.draft_mut(&edit_key))
+                        .on_change(move |studio: &mut Studio, _| studio.write_book_note(&write_id))
+                        .build(k),
+                )
+                .build(k)
+                .key(format!("book-note-{}", section.id)),
+        );
+    }
+    block
 }
 
 fn procedure_runs(s: &Studio, id: &str) -> bool {

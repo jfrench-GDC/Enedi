@@ -1446,6 +1446,25 @@ impl ScreenDesigner {
     }
 }
 
+/// An author's sentence on a generated section. It is not a rule.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct BookNote {
+    pub id: String,
+    pub text: String,
+    /// The rule this sentence was written against. A later change marks the sentence stale.
+    #[serde(default)]
+    pub rule: String,
+}
+
+/// One generated book section and the entity it was read from.
+pub struct ReadingSection {
+    pub id: String,
+    pub title: String,
+    pub generated: String,
+    pub owner: String,
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Book {
     pub id: String,
@@ -1514,6 +1533,9 @@ pub struct Book {
     /// What the next save does with the document: keep, replace, or clear.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub procedures_intent: String,
+    /// Advice beside a generated section. The compiler never reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advice: Vec<BookNote>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -3642,6 +3664,206 @@ impl Studio {
         (count > 0).then_some(count)
     }
 
+    /// Generated book sections. Each one names the entity it was read from.
+    pub fn generated_reading(&self) -> Vec<ReadingSection> {
+        let Some(book) = self.open_book_doc() else {
+            return Vec::new();
+        };
+        let mut sections = Vec::new();
+        let mut seen = HashSet::new();
+        if let Some(rows) = book
+            .mechanics
+            .get("procedures")
+            .and_then(|doc| doc.get("procedures"))
+            .and_then(|value| value.as_array())
+        {
+            for row in rows {
+                let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
+                if id.is_empty() || !seen.insert(id.to_string()) {
+                    continue;
+                }
+                let title = row
+                    .get("label")
+                    .and_then(|value| value.as_str())
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or(id);
+                sections.push(ReadingSection {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    generated: format!("{title}."),
+                    owner: format!("procedures.{id}"),
+                    kind: "procedure".into(),
+                });
+            }
+        }
+        for (key, value) in &book.mechanics {
+            if key == "procedures" || !typed_setting(value) || !seen.insert(key.clone()) {
+                continue;
+            }
+            sections.push(ReadingSection {
+                id: key.clone(),
+                title: key.clone(),
+                generated: format!("{key} starts at {value}."),
+                owner: format!("rules.{key}"),
+                kind: "value".into(),
+            });
+        }
+        for character in &book.characters {
+            let id = character.get("id").and_then(|value| value.as_str()).unwrap_or("");
+            if id.is_empty() || !seen.insert(id.to_string()) {
+                continue;
+            }
+            let title = character
+                .get("name")
+                .and_then(|value| value.as_str())
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id);
+            sections.push(ReadingSection {
+                id: id.to_string(),
+                title: title.to_string(),
+                generated: format!("{title} is read from characters.{id}."),
+                owner: format!("characters.{id}"),
+                kind: "character".into(),
+            });
+        }
+        for kind in ["items", "cards", "tokens", "dice", "enemies", "npcs", "puzzles"] {
+            for (id, row) in book.kit.table(kind) {
+                if id.is_empty() || !seen.insert(id.clone()) {
+                    continue;
+                }
+                let title = row
+                    .get("name")
+                    .or_else(|| row.get("label"))
+                    .and_then(|value| value.as_str())
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or(id);
+                sections.push(ReadingSection {
+                    id: id.clone(),
+                    title: title.to_string(),
+                    generated: format!("{title} is read from kit.{kind}.{id}."),
+                    owner: format!("kit.{kind}.{id}"),
+                    kind: "object".into(),
+                });
+            }
+        }
+        if let Some(world) = book.world.as_object() {
+            for bucket in ["climates", "places", "conditions"] {
+                let Some(rows) = world.get(bucket).and_then(|value| value.as_object()) else {
+                    continue;
+                };
+                for (id, row) in rows {
+                    if id.is_empty() || !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    let title = row
+                        .get("label")
+                        .or_else(|| row.get("name"))
+                        .and_then(|value| value.as_str())
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(id);
+                    sections.push(ReadingSection {
+                        id: id.clone(),
+                        title: title.to_string(),
+                        generated: format!("{title} is read from world.{bucket}.{id}."),
+                        owner: format!("world.{bucket}.{id}"),
+                        kind: "place".into(),
+                    });
+                }
+            }
+        }
+        sections
+    }
+
+    /// The rule a sentence was written against, so a later edit can be seen.
+    pub fn section_snapshot(&self, id: &str) -> String {
+        let Some(book) = self.open_book_doc() else {
+            return String::new();
+        };
+        if let Some(row) = book
+            .mechanics
+            .get("procedures")
+            .and_then(|doc| doc.get("procedures"))
+            .and_then(|value| value.as_array())
+            .and_then(|rows| rows.iter().find(|row| row.get("id").and_then(|value| value.as_str()) == Some(id)))
+        {
+            return serde_json::to_string(row).unwrap_or_default();
+        }
+        if let Some(value) = book.mechanics.get(id).filter(|value| typed_setting(value)) {
+            return serde_json::to_string(value).unwrap_or_default();
+        }
+        self.generated_reading()
+            .into_iter()
+            .find(|section| section.id == id)
+            .map(|section| section.owner)
+            .unwrap_or_default()
+    }
+
+    pub fn advice_text(&self, id: &str) -> String {
+        self.open_book_doc()
+            .and_then(|book| book.advice.iter().find(|note| note.id == id))
+            .map(|note| note.text.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn advice_is_stale(&self, id: &str) -> bool {
+        let rule = self
+            .open_book_doc()
+            .and_then(|book| book.advice.iter().find(|note| note.id == id))
+            .map(|note| note.rule.clone())
+            .unwrap_or_default();
+        !rule.is_empty() && rule != self.section_snapshot(id)
+    }
+
+    pub fn seed_book_notes(&mut self) {
+        let notes: Vec<(String, String)> = self
+            .generated_reading()
+            .into_iter()
+            .map(|section| (section.id.clone(), self.advice_text(&section.id)))
+            .collect();
+        for (id, text) in notes {
+            let key = format!("@book.note.{id}");
+            if !self.drafts.contains_key(&key) {
+                self.drafts.insert(key, TextEdit::new(&text));
+            }
+        }
+    }
+
+    /// Store the author's sentence. The procedure document is left alone.
+    pub fn write_book_note(&mut self, id: &str) {
+        if !self.book_editable() || id.is_empty() {
+            return;
+        }
+        let text = self
+            .drafts
+            .get(&format!("@book.note.{id}"))
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let snapshot = self.section_snapshot(id);
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
+        if let Some(note) = book.advice.iter_mut().find(|note| note.id == id) {
+            note.text = text;
+        } else {
+            book.advice.push(BookNote { id: id.to_string(), text, rule: snapshot });
+        }
+        self.dirty = true;
+    }
+
+    pub fn open_reading(&mut self, kind: &str, id: &str) {
+        crate::find::remember(self);
+        match kind {
+            "procedure" => self.open_named_procedure(id),
+            "value" => self.show_engine_values(),
+            "character" => self.show_characters(),
+            "object" => self.show_kit(),
+            _ => self.show_world(),
+        }
+    }
+
     /// The toolbar trail on a ruleset page: the ruleset, then where in it.
     pub fn ruleset_crumb(&self) -> Option<(String, String)> {
         let tool = self.design_tool()?;
@@ -3711,6 +3933,9 @@ impl Studio {
                 .unwrap_or_default()
         };
         self.open_chapter(&chapter);
+        if self.compiles_from_rules() {
+            self.seed_book_notes();
+        }
     }
 
     pub fn show_ruleset_scenario(&mut self) {
@@ -9511,6 +9736,7 @@ impl Studio {
             procedures_origin: String::new(),
             procedures_revision: String::new(),
             procedures_intent: String::new(),
+            advice: Vec::new(),
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
@@ -13066,6 +13292,7 @@ fn card_struggle() -> Book {
         procedures_origin: String::new(),
         procedures_revision: String::new(),
         procedures_intent: String::new(),
+        advice: Vec::new(),
     }
 }
 

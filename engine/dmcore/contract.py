@@ -966,6 +966,10 @@ def compile_profile(profile: dict) -> dict:
     compiled["uses"] = _world_uses(procedures, places, climate_ids, condition_ids)
     if compiled.get("ok"):
         compiled["binding"] = project_seats(compiled)
+        from .book_plan import keep_advice, reading
+        book = profile.get("book") if isinstance(profile.get("book"), dict) else {}
+        notes = book.get("advice") if isinstance(book.get("advice"), list) else []
+        compiled["reading"] = keep_advice(reading(compiled), notes)
     return compiled
 
 

@@ -1835,6 +1835,63 @@ mod tests {
     }
 
     #[test]
+    fn a_generated_section_links_to_its_rule_and_stays_stale_when_the_rule_changes() {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_name = TextEdit::new("Reading Book");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "value": {"lit": 1}}]
+                }]
+            }),
+        );
+        rt.state.set_mechanic("target", serde_json::json!(4));
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("book-open-search").is_some(), "the search section links to its procedure");
+        assert!(rt.find("book-owner-search").is_some());
+        assert!(rt.find("book-open-target").is_some(), "the setting section links to its value");
+        assert!(rt.find("book-note-search").is_some(), "advice can be edited");
+        assert!(rt.find("book-stale-search").is_none());
+        click(&mut rt, "book-open-search");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
+        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("search"));
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.draft_mut("@book.note.search").text = "Bring a lamp.".into();
+        rt.state.write_book_note("search");
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "value": {"lit": 2}}]
+                }]
+            }),
+        );
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("book-stale-search").is_some(), "a changed rule marks the sentence stale");
+        assert!(rt.find("book-generated-search").is_some(), "the generated explanation stays beside it");
+        assert_eq!(rt.state.advice_text("search"), "Bring a lamp.");
+        let stored = rt.state.mechanic("procedures").unwrap().to_string();
+        assert!(!stored.contains("Bring a lamp"), "advice is not compiled into the procedure");
+    }
+
+    #[test]
     fn a_check_target_updates_the_odds_and_one_undo_restores_them() {
         use model::DesignTool;
         let mut rt = studio();
