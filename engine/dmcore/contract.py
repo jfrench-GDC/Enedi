@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 from .procedures import (
@@ -381,13 +382,49 @@ def _plan_from_v1(document: dict, public: list | None = None) -> dict:
     }
 
 
+def lost_copies(document: dict) -> list:
+    """A literal that names a source must still be able to find it.
+
+    Titles and prose are not sources. ``copied_from`` is ``resource.<id>`` or
+    ``track.<id>``. A missing id is reported and the document does not publish.
+    """
+    if not isinstance(document, dict):
+        return []
+    resources = {row.get("id") for row in document.get("resources") or [] if isinstance(row, dict)}
+    tracks = {row.get("id") for row in document.get("tracks") or [] if isinstance(row, dict)}
+    found = []
+
+    def walk(node, path: str) -> None:
+        if isinstance(node, dict):
+            source = node.get("copied_from")
+            if isinstance(source, str) and source.strip():
+                kind, _, ident = source.partition(".")
+                ok = (kind == "resource" and ident in resources) or (kind == "track" and ident in tracks)
+                if not ok:
+                    found.append(_diag(path, f"copied literal lost its source {source}", "COPIED_LITERAL"))
+            for key, value in node.items():
+                if key != "copied_from":
+                    walk(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{path}.{index}")
+
+    walk(document, "procedures")
+    return found
+
+
 def compile_document(document: dict) -> dict:
     """A plan, or every diagnostic. An invalid document does not publish."""
     if not isinstance(document, dict):
         return {"ok": False, "diagnostics": [_diag("procedures", "a ruleset is a procedure document", "INVALID")]}
     version = document.get("version")
     if version == 2:
-        return _compile_v2(document)
+        compiled = _compile_v2(document)
+        if compiled.get("ok"):
+            copies = lost_copies(document)
+            if copies:
+                return {"ok": False, "diagnostics": copies}
+        return compiled
     if version != 1:
         return {"ok": False, "diagnostics": [_diag("procedures.version", "version 1 or 2 is required", "INVALID")]}
     found = diagnose(document)
@@ -398,6 +435,9 @@ def compile_document(document: dict) -> dict:
             item["code"] = code_for(row)
             diagnostics.append(item)
         return {"ok": False, "diagnostics": diagnostics}
+    copies = lost_copies(document)
+    if copies:
+        return {"ok": False, "diagnostics": copies}
     plan = _plan_from_v1(document)
     return {"ok": True, "digest": plan["digest"], "plan": plan}
 
@@ -405,14 +445,56 @@ def compile_document(document: dict) -> dict:
 def open_draft(document: dict, *, draft_id: str, base_revision: str = "") -> dict:
     """A mutable document. Diagnostics stay on the draft. It is not a plan."""
     compiled = compile_document(document) if isinstance(document, dict) else {"diagnostics": []}
+    diagnostics = list(compiled.get("diagnostics") or [])
     return {
         "record": "draft",
         "id": draft_id,
         "base_revision": base_revision,
         "sequence": 0,
         "document": copy.deepcopy(document) if isinstance(document, dict) else document,
-        "diagnostics": list(compiled.get("diagnostics") or []),
+        "diagnostics": diagnostics,
+        "unresolved": [row["path"] for row in diagnostics],
     }
+
+
+def edit_draft(draft: dict, document: dict) -> dict:
+    """Keep an incomplete document. The edit sequence moves. Nothing is published."""
+    if not isinstance(draft, dict) or draft.get("record") != "draft":
+        raise ProcedureError("a draft edit starts from a draft")
+    compiled = compile_document(document) if isinstance(document, dict) else {"ok": False, "diagnostics": []}
+    diagnostics = list(compiled.get("diagnostics") or [])
+    return {
+        **draft,
+        "sequence": int(draft.get("sequence") or 0) + 1,
+        "document": copy.deepcopy(document) if isinstance(document, dict) else document,
+        "diagnostics": diagnostics,
+        "unresolved": [row["path"] for row in diagnostics],
+    }
+
+
+def save_recovery(draft: dict, directory) -> str:
+    """Autosave the draft beside the published ruleset, never in its place."""
+    if not isinstance(draft, dict) or draft.get("record") != "draft":
+        raise ProcedureError("a recovery file is a draft")
+    draft_id = str(draft.get("id") or "").strip()
+    if not draft_id:
+        raise ProcedureError("a recovery file names its draft")
+    folder = Path(directory)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{draft_id}.recovery.json"
+    path.write_text(json.dumps(draft, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def load_recovery(directory, draft_id: str) -> dict:
+    """The last autosave of this draft. A missing file is not a published ruleset."""
+    path = Path(directory) / f"{draft_id}.recovery.json"
+    if not path.is_file():
+        raise ProcedureError("no recovery file")
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict) or loaded.get("record") != "draft" or loaded.get("id") != draft_id:
+        raise ProcedureError("the recovery file is not this draft")
+    return loaded
 
 
 def publish(document: dict, *, ruleset_id: str) -> dict:

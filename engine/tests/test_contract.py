@@ -1,6 +1,8 @@
 """Section 02. The host publishes a catalogue, a plan, and the records around them."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from dmcore.contract import (
     PlanStore,
@@ -19,9 +21,13 @@ from dmcore.contract import (
     make_instance,
     make_type,
     make_zone,
+    edit_draft,
+    load_recovery,
+    lost_copies,
     open_draft,
     operation,
     publish,
+    save_recovery,
     rename_definition,
     sample_v1,
     scenario_record,
@@ -217,6 +223,46 @@ class TestPublication(unittest.TestCase):
         lost = dict(published)
         lost["entry"] = {"start": "missing", "resume": "continue"}
         self.assertTrue(any(row["code"] == "MISSING_REFERENCE" for row in compile_document(lost)["diagnostics"]))
+
+    def test_an_incomplete_draft_recovers_from_its_own_file(self):
+        whole = sample_v1()
+        draft = open_draft(whole, draft_id="bell", base_revision=whole["revision"])
+        self.assertEqual(draft["record"], "draft")
+        self.assertEqual(draft["sequence"], 0)
+        self.assertEqual(draft["unresolved"], [])
+        broken = document([{
+            "id": "half",
+            "label": "Half a check",
+            "steps": [{"op": "roll"}],
+        }], revision="draft-1")
+        edited = edit_draft(draft, broken)
+        self.assertEqual(edited["sequence"], 1)
+        self.assertTrue(edited["diagnostics"])
+        self.assertTrue(edited["unresolved"])
+        with self.assertRaises(ProcedureError):
+            publish(broken, ruleset_id="bell")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(save_recovery(edited, directory))
+            self.assertEqual(path.name, "bell.recovery.json")
+            loaded = load_recovery(directory, "bell")
+            self.assertEqual(loaded["sequence"], 1)
+            self.assertEqual(loaded["document"]["procedures"][0]["id"], "half")
+            self.assertEqual(loaded["base_revision"], whole["revision"])
+            with self.assertRaises(ProcedureError):
+                load_recovery(directory, "other")
+
+    def test_a_copied_literal_without_its_source_does_not_publish(self):
+        body = sample_v1()
+        body["resources"] = [{"id": "light", "label": "Light", "min": 0, "max": 3, "initial": 1, "owner": "personal"}]
+        kept = document(body["procedures"], revision=body["revision"], resources=body["resources"])
+        step = kept["procedures"][1]["steps"][0]
+        step["value"] = {"lit": 1, "copied_from": "resource.light"}
+        self.assertEqual(lost_copies(kept), [])
+        self.assertTrue(compile_document(kept)["ok"])
+        step["value"] = {"lit": 1, "copied_from": "resource.gone"}
+        compiled = compile_document(kept)
+        self.assertFalse(compiled["ok"])
+        self.assertTrue(any(row["code"] == "COPIED_LITERAL" for row in compiled["diagnostics"]))
 
 
 class TestExpressions(unittest.TestCase):
