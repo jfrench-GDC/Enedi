@@ -1921,4 +1921,46 @@ mod tests {
         assert_eq!(doc["resources"][0]["id"], "nerve");
         assert_eq!(doc["resources"][0]["initial"], 1);
     }
+
+    #[test]
+    fn the_outline_inserts_above_the_selected_step_and_undo_restores_it() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Outline Bell");
+        studio.write_ruleset();
+        studio.show_engine_procedures();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 1400.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "procedure-new");
+        click(&mut rt, "engine-step-0");
+        assert!(rt.find("procedure-insert-above").is_some());
+        click(&mut rt, "procedure-insert-above");
+        let steps = rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
+        assert_eq!(steps.as_array().unwrap().len(), 3);
+        assert_eq!(steps[0]["sides"], 6);
+        assert_eq!(steps[1]["sides"], 20);
+        assert_eq!(rt.state.drafts.get("@engine.step").unwrap().text, "0");
+        click(&mut rt, "procedure-step-undo");
+        let steps = rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
+        assert_eq!(steps.as_array().unwrap().len(), 2);
+        assert_eq!(steps[0]["sides"], 20);
+        assert_eq!(rt.state.drafts.get("@engine.step").unwrap().text, "0");
+        click(&mut rt, "procedure-wrap-step");
+        let steps = rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
+        assert_eq!(steps[0]["op"], "branch");
+        assert_eq!(steps[0]["then"][0]["sides"], 20);
+        click(&mut rt, "procedure-step-undo");
+        click(&mut rt, "procedure-extract-step");
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        assert_eq!(doc["procedures"][0]["steps"][0]["op"], "call");
+        assert_eq!(doc["procedures"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["procedures"][1]["steps"][0]["sides"], 20);
+    }
 }

@@ -583,6 +583,16 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                     "else": []
                 }));
             }))
+            .child(press(k, "Insert above", "procedure-insert-above", false, |studio| {
+                insert_step(studio, blank_roll(6), false);
+            }))
+            .child(press(k, "Insert below", "procedure-insert-below", false, |studio| {
+                insert_step(studio, blank_roll(20), true);
+            }))
+            .child(press(k, "Copy step", "procedure-copy-step", false, |studio| copy_step(studio)))
+            .child(press(k, "Wrap", "procedure-wrap-step", false, |studio| wrap_step(studio)))
+            .child(press(k, "Extract", "procedure-extract-step", false, |studio| extract_step(studio)))
+            .child(press(k, "Undo", "procedure-step-undo", false, |studio| undo_outline(studio)))
             .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)))
             .child(press(k, "Move up", "procedure-move-up", false, |studio| move_selected(studio, -1)));
         page = page.child(actions);
@@ -1425,6 +1435,7 @@ fn read_source(s: &mut Studio) {
 }
 
 fn move_selected(s: &mut Studio, delta: isize) {
+    snapshot(s);
     let Some(open) = current_id(s) else {
         return;
     };
@@ -1915,7 +1926,159 @@ fn duplicate_selected(s: &mut Studio) {
     save_document(s, doc);
 }
 
+const UNDO: &str = "@engine.step.undo";
+const UNDO_AT: &str = "@engine.step.undo.at";
+
+fn blank_roll(sides: i64) -> Value {
+    json!({"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": sides})
+}
+
+fn snapshot(s: &mut Studio) {
+    if let Some(doc) = s.mechanic("procedures") {
+        remember(s, UNDO, &doc.to_string());
+    }
+    let at = s.drafts.get(STEP).map(|edit| edit.text.clone()).unwrap_or_default();
+    remember(s, UNDO_AT, &at);
+}
+
+/// One outline gesture. The previous document and the selected step come back.
+pub(crate) fn undo_outline(s: &mut Studio) {
+    let Some(raw) = s.drafts.get(UNDO).map(|edit| edit.text.clone()) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+        return;
+    };
+    let Some(doc) = value.as_object().cloned() else {
+        return;
+    };
+    let at = s.drafts.get(UNDO_AT).map(|edit| edit.text.clone()).unwrap_or_default();
+    s.drafts.remove(UNDO);
+    save_document(s, doc);
+    if !at.is_empty() {
+        remember(s, STEP, &at);
+    }
+}
+
+/// Insert a catalogue step above or below the selected step. No selection appends.
+pub(crate) fn insert_step(s: &mut Studio, step: Value, below: bool) {
+    snapshot(s);
+    let mut doc = document_map(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) else {
+        return;
+    };
+    let Some(steps) = proc.as_object_mut().and_then(|object| object.get_mut("steps")).and_then(Value::as_array_mut) else {
+        return;
+    };
+    let selected = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok()).filter(|at| *at < steps.len());
+    let index = match selected {
+        Some(at) if below => at + 1,
+        Some(at) => at,
+        None => steps.len(),
+    };
+    let index = index.min(steps.len());
+    steps.insert(index, step);
+    save_document(s, doc);
+    remember(s, STEP, &index.to_string());
+}
+
+pub(crate) fn copy_step(s: &mut Studio) {
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let doc = document_map(s);
+    let Some(step) = doc.get("procedures").and_then(Value::as_array).and_then(|rows| {
+        rows.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str()))
+    }).and_then(|proc| {
+        let at = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok())?;
+        proc.get("steps").and_then(Value::as_array).and_then(|steps| steps.get(at)).cloned()
+    }) else {
+        return;
+    };
+    insert_step(s, step, true);
+}
+
+pub(crate) fn wrap_step(s: &mut Studio) {
+    snapshot(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let at = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok());
+    let Some(at) = at else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) else {
+        return;
+    };
+    let Some(steps) = proc.as_object_mut().and_then(|object| object.get_mut("steps")).and_then(Value::as_array_mut) else {
+        return;
+    };
+    if at >= steps.len() {
+        return;
+    }
+    let step = steps[at].clone();
+    steps[at] = json!({
+        "op": "branch",
+        "when": {"lit": true, "type": "boolean"},
+        "then": [step],
+        "else": []
+    });
+    save_document(s, doc);
+    remember(s, STEP, &at.to_string());
+}
+
+pub(crate) fn extract_step(s: &mut Studio) {
+    snapshot(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let at = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok());
+    let Some(at) = at else {
+        return;
+    };
+    let new_id = format!("{current}-part");
+    let mut doc = document_map(s);
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if rows.iter().any(|row| row.get("id").and_then(Value::as_str) == Some(new_id.as_str())) {
+        return;
+    }
+    let Some(index) = rows.iter().position(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) else {
+        return;
+    };
+    let step = {
+        let Some(steps) = rows[index].get_mut("steps").and_then(Value::as_array_mut) else {
+            return;
+        };
+        if at >= steps.len() {
+            return;
+        }
+        let step = steps[at].clone();
+        steps[at] = json!({"op": "call", "procedure": new_id, "max_depth": 4});
+        step
+    };
+    rows.push(json!({
+        "id": new_id,
+        "label": new_id,
+        "steps": [step]
+    }));
+    save_document(s, doc);
+    remember(s, STEP, &at.to_string());
+}
+
 fn add_step(s: &mut Studio, step: Value) {
+    snapshot(s);
     let mut doc = document_map(s);
     let Some(current) = current_id(s) else {
         return;
