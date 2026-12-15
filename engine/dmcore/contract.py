@@ -216,6 +216,8 @@ def code_for(diagnostic: dict) -> str:
     message = str(diagnostic.get("message") or "")
     if message.startswith("unknown field"):
         return "UNKNOWN_FIELD"
+    if message.startswith("ignored argument"):
+        return "IGNORED_ARGUMENT"
     if "unknown operation" in message:
         return "UNKNOWN_OPERATION"
     if "missing reference" in message or "does not exist" in message:
@@ -355,13 +357,16 @@ def _manifest(document: dict) -> list:
     return sorted(found, key=lambda item: item["op"])
 
 
-def _plan_from_v1(document: dict) -> dict:
+def _plan_from_v1(document: dict, public: list | None = None) -> dict:
     checked = normalize(document)
+    ids = [row["id"] for row in checked.get("procedures") or [] if isinstance(row, dict) and row.get("id")]
+    shown = list(ids if public is None else public)
     body = {
         "compiler": COMPILER_VERSION,
         "catalogue": catalogue_digest(),
         "operations": _manifest(checked),
         "document": executable_document(checked),
+        "public": shown,
     }
     return {
         "record": "plan",
@@ -369,6 +374,7 @@ def _plan_from_v1(document: dict) -> dict:
         "catalogue_digest": body["catalogue"],
         "digest": digest_of(body),
         "revision": checked.get("revision"),
+        "public": shown,
         "document": checked,
         "source": source_map(checked),
         "operations": body["operations"],
@@ -467,6 +473,7 @@ class PlanStore:
             raise ProcedureError("PLAN_UNAVAILABLE")
         if pin.get("catalogue") and pin["catalogue"] != plan["catalogue_digest"]:
             raise ProcedureError("PLAN_UNAVAILABLE")
+        _require_public(plan, procedure_id)
         return run(
             plan["document"], procedure_id, inputs or {},
             revision=plan["document"].get("revision"), **kwargs,
@@ -478,8 +485,22 @@ def _compile_v2(document: dict) -> dict:
     if found:
         return {"ok": False, "diagnostics": found}
     lowered = lower_v2(document)
-    plan = _plan_from_v1(lowered)
+    entry = document.get("entry") if isinstance(document.get("entry"), dict) else {}
+    public = None
+    if "actions" in entry:
+        public = [str(action) for action in (entry.get("actions") or [])]
+    plan = _plan_from_v1(lowered, public=public)
     return {"ok": True, "digest": plan["digest"], "plan": plan}
+
+
+def _require_public(plan: dict, procedure_id: str) -> None:
+    """An external start may only name a procedure the entry publishes."""
+    public = plan.get("public")
+    if public is None or procedure_id in public:
+        return
+    known = {row.get("id") for row in plan.get("document", {}).get("procedures") or [] if isinstance(row, dict)}
+    if procedure_id in known:
+        raise ProcedureError("not a public entry")
 
 
 def diagnose_v2(document: dict) -> list:

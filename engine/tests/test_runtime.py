@@ -133,7 +133,7 @@ class TestHost(unittest.TestCase):
         })
         self.assertEqual(repeated, done)
         self.assertEqual(again.archive.counts()["commands"], 2)
-        stored = again.archive.session("camp")["session"]["values"]['["table", "token"]']
+        stored = again.archive.session("camp")["session"]["values"]['["ada", "token"]']
         self.assertEqual(stored, 0)
         with self.assertRaises(ProcedureError):
             again.command({
@@ -155,7 +155,7 @@ class TestHost(unittest.TestCase):
         host = _host(poor, "poor")
         refused = host.command({"command_id": "c-no", "kind": "start", "procedure": "pay", "seat": "ada"})
         self.assertEqual(refused["status"], "refused")
-        self.assertEqual(host.archive.session("poor")["session"]["values"]['["table", "token"]'], 0)
+        self.assertEqual(host.archive.session("poor")["session"]["values"]['["ada", "token"]'], 0)
         retry = host.command({"command_id": "c-no", "kind": "start", "procedure": "pay", "seat": "ada"})
         self.assertEqual(retry, refused)
 

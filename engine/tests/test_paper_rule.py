@@ -44,9 +44,9 @@ def _answer(host, difficulty, command_id):
     })
 
 
-def _pools(host, campaign="search"):
+def _pools(host, campaign="search", seat="ada"):
     values = host.archive.session(campaign)["session"]["values"]
-    return values['["table", "light"]'], values['["table", "clue"]']
+    return values[f'["{seat}", "light"]'], values[f'["{seat}", "clue"]']
 
 
 class PaperRuleTests(unittest.TestCase):
