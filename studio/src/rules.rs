@@ -369,7 +369,7 @@ fn overview(s: &Studio, _k: &Kit) -> El {
         }));
     }
     if values > 0 {
-        figures.push(paper::Figure::new("values", values, "Engine settings").opens(|studio| {
+        figures.push(paper::Figure::new("values", values, "Engine values").opens(|studio| {
             crate::find::remember(studio);
             studio.show_engine_values();
         }));
@@ -395,6 +395,7 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     if !figures.is_empty() {
         body = body.child(paper::summary(k, figures));
     }
+    body = body.child(crate::procedure_ui::author::overview(s, k));
 
     if let Some(first) = rows.first() {
         let id = first.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -569,9 +570,17 @@ fn overview_note(s: &Studio, k: &Kit) -> El {
         .child(shell::stack_title(k, &book.name))
         .child(shell::prose(
             k,
-            "The authoring reference for this ruleset. Follow a procedure to its values, evidence and examples.",
+            "Choose a procedure, edit its requirements and follow the effect through to the table.",
         ))
         .child(shell::shop_credit_pills(k, &book.credit));
+    if s.book_editable() {
+        note = note.child(Button::new("Save working copy").variant(ButtonVariant::Submit)
+            .on_press(|s: &mut Studio| s.save()).build(k).w_full().key("overview-save"));
+    } else {
+        let source = book.id.clone();
+        note = note.child(Button::new("Make a working copy").variant(ButtonVariant::Submit)
+            .on_press(move |s: &mut Studio| s.duplicate_ruleset(&source)).build(k).w_full().key("overview-copy"));
+    }
     if !rows.is_empty() {
         note = note.child(shell::kicker(k, "Try an example"));
         for row in rows.iter().take(3) {

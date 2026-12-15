@@ -1060,6 +1060,12 @@ class Host:
         plan = self.published["plan"]
         procedure = str(command.get("procedure") or "")
         _require_public(plan, procedure)
+        rows = plan["document"].get("procedures") or []
+        if any(isinstance(row, dict) and "player_action" in row for row in rows) and not any(
+            isinstance(row, dict) and row.get("id") == procedure and row.get("player_action")
+            for row in rows
+        ):
+            raise ProcedureError("not a public procedure")
         inputs = dict(command.get("inputs") or {})
         inputs.pop("actor", None)
         seat = command.get("seat")
@@ -1113,6 +1119,8 @@ class Host:
         kind = command["kind"]
         plan = self.published["plan"]
         if plan["digest"] != self.published["digest"]:
+            raise ProcedureError("PLAN_UNAVAILABLE")
+        if current and current["digest"] != plan["digest"]:
             raise ProcedureError("PLAN_UNAVAILABLE")
         if kind == "start":
             if current is not None and current["phase"] not in ("completed", "refused", "cancelled", "faulted"):

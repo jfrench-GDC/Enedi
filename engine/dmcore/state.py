@@ -183,11 +183,19 @@ class Campaign:
     seed: "int | None" = None
     deterministic: bool = True
 
+    procedure_state: dict = field(default_factory=dict)
+
     def runtime_spec(self) -> "dict | None":
         """Verify and detach the pinned spec without consulting an authored profile."""
         from .systems import PROFILES, profile_for
 
         builtin = self.ruleset in PROFILES
+        if not builtin and isinstance(self.runtime, dict) and self.runtime.get("kind") == "procedures":
+            from .procedure_play import pin
+            if pin(self.runtime.get("document"), self.runtime.get("revision")) != self.runtime:
+                raise ValueError("Pinned procedure digest does not match")
+            # The kernels host only receives kernel specifications.
+            return None
         authored = (
             not builtin
             and profile_for(self.ruleset).get("runtime_status") == "authored"
@@ -230,6 +238,7 @@ class Campaign:
             "scenario_id": self.scenario_id,
             "ruleset": self.ruleset,
             "runtime": deepcopy(self.runtime),
+            "procedure_state": deepcopy(self.procedure_state),
             "status": self.status,
             "current_location": self.current_location,
             "objectives": {k: dict(v) for k, v in self.objectives.items()},
@@ -660,6 +669,8 @@ class StateStore:
             """
         )
         cols = {row["name"] for row in c.execute("PRAGMA table_info(campaigns)")}
+        if "procedure_state" not in cols:
+            c.execute("ALTER TABLE campaigns ADD COLUMN procedure_state TEXT")
         if "runtime" not in cols:
             c.execute("ALTER TABLE campaigns ADD COLUMN runtime TEXT")
         if "play_source" not in cols:
@@ -742,6 +753,9 @@ class StateStore:
             )
             if not write.rowcount:
                 raise ValueError("An existing campaign's ruleset and pinned runtime cannot change")
+            if c.procedure_state or (c.runtime or {}).get("kind") == "procedures":
+                self.conn.execute("UPDATE campaigns SET procedure_state = ? WHERE id = ?",
+                                  (json.dumps(c.procedure_state), c.id))
             self._upsert_entities(c)
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
@@ -883,6 +897,7 @@ class StateStore:
             updated_at=row["updated_at"],
             current_location=row["current_location"],
             objectives=json.loads(row["objectives"] or "{}"),
+            procedure_state=json.loads(row["procedure_state"] or "{}"),
             runtime=json.loads(row["runtime"]) if row["runtime"] is not None else None,
             play_source=str(row["play_source"] if "play_source" in keys and row["play_source"] else "unknown"),
             scenario_revision=row["scenario_revision"] if "scenario_revision" in keys else None,

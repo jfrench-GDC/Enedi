@@ -460,7 +460,8 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_press(move |studio: &mut Studio| studio.open_entry_in_engine(&entry_id))
                 .build(k)
                 .key("open-in-engine"),
-        );
+        )
+        .child(crate::procedure_ui::author::book_link(s, k, entry));
     if locked {
         if !entry.text.trim().is_empty() {
             page = page.child(shell::prose(k, &entry.text));

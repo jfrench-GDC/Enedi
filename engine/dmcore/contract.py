@@ -1293,6 +1293,13 @@ def _compile_v2(document: dict) -> dict:
     public = None
     if "actions" in entry:
         public = [str(action) for action in (entry.get("actions") or [])]
+    # A smaller public list marks those procedures as player actions. An author
+    # flag already on the procedure stays when every procedure is public.
+    rows = [row for row in (lowered.get("procedures") or []) if isinstance(row, dict)]
+    named = {str(entry.get("start") or "")} | set(public or [])
+    if public is not None and named and len(named) < len(rows):
+        for row in rows:
+            row["player_action"] = row.get("id") in named
     plan = _plan_from_v1(lowered, public=public)
     return {"ok": True, "digest": plan["digest"], "plan": plan}
 
