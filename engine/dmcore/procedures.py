@@ -2758,63 +2758,111 @@ def _sample_inputs(doc: dict, procedure: str) -> dict:
     return bag
 
 
+def dispatch(payload: dict) -> dict:
+    """One JSON command. An authored document is tried through the table host."""
+    command = payload.get("command")
+    if command == "validate":
+        return {"diagnostics": diagnose(payload.get("document") or {})}
+    if command == "vocabulary":
+        return vocabulary()
+    if command == "template":
+        return configure(payload.get("template") or "fear")
+    if command in ("sample", "try"):
+        if isinstance(payload.get("document"), dict) and payload["document"].get("procedures"):
+            return _try_authored(payload)
+        if command == "try":
+            return {"error": "a try needs a procedure document"}
+        from .systems import profile_for
+        profile = profile_for(payload.get("ruleset") or "")
+        doc = profile.get("procedures") or {}
+        return _sample_profile(payload, doc)
+    return {"error": "unknown command"}
+
+
+def _sample_profile(payload: dict, doc: dict) -> dict:
+    found = diagnose(doc) if isinstance(doc, dict) else [{"path": "procedures", "message": "no procedures", "severity": "error"}]
+    procedure = payload.get("procedure")
+    if not procedure and isinstance(doc, dict):
+        rows = doc.get("procedures") or []
+        procedure = rows[0]["id"] if rows else ""
+    ran = None
+    if procedure and not found:
+        try:
+            supplied = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else None
+            ran = run(
+                doc, procedure,
+                supplied if supplied is not None else _sample_inputs(doc, procedure),
+                seed=int(payload.get("seed") or 1),
+            )
+        except ProcedureError as exc:
+            found = exc.diagnostics or [{"path": "procedures", "message": str(exc), "severity": "error"}]
+        else:
+            ran = {
+                "status": ran["status"], "outputs": ran["outputs"],
+                "explanation": ran["explanation"], "events": ran["events"][:8],
+                "trace": ran["trace"][-12:],
+            }
+    return {"diagnostics": found, "result": ran, "procedure": procedure}
+
+
+def _try_authored(payload: dict) -> dict:
+    """Try the selected procedure. An unfinished sibling stays out of the plan."""
+    import tempfile
+    from pathlib import Path
+
+    from .runtime import Archive
+    from .workbench import Workbench
+
+    doc = payload["document"]
+    procedure = payload.get("procedure") or doc["procedures"][0]["id"]
+    bench = Workbench(
+        doc.get("procedures") or [],
+        revision=str(doc.get("revision") or "1"),
+        ruleset_id=str(payload.get("ruleset") or "try"),
+        resources=doc.get("resources"),
+        tracks=doc.get("tracks"),
+        zones=doc.get("zones"),
+    )
+    if not bench.can_try(procedure):
+        from .contract import compile_document
+        compiled = compile_document(bench.closure(procedure))
+        return {
+            "diagnostics": compiled.get("diagnostics") or [],
+            "result": None,
+            "procedure": procedure,
+        }
+    with tempfile.TemporaryDirectory() as directory:
+        archive = Archive(str(Path(directory) / "try.sqlite"))
+        tried = bench.try_it(archive, {
+            "command_id": "sample-1",
+            "kind": "start",
+            "procedure": procedure,
+            "seat": payload.get("seat") or "table",
+            "inputs": payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {},
+            "seed": int(payload.get("seed") or 1),
+            "force": payload.get("force"),
+        }, campaign_id="sample")
+        stored = archive.command("sample", "sample-1")
+    session = ((stored or {}).get("result") or {}).get("full", {}).get("session") or {}
+    result = tried["result"]
+    return {
+        "diagnostics": [],
+        "procedure": procedure,
+        "digest": tried["digest"],
+        "result": {
+            "status": result.get("status"),
+            "outputs": result.get("outputs") or {},
+            "explanation": session.get("explanation") or [],
+            "events": (result.get("events") or [])[:8],
+            "trace": (session.get("trace") or [])[-12:],
+        },
+    }
+
+
 def main(argv: list | None = None) -> None:
     """`python -m dmcore.procedures` reads a JSON command on stdin and writes JSON."""
     import sys
-    payload = json.load(sys.stdin)
-    command = payload.get("command")
-    if command == "validate":
-        json.dump({"diagnostics": diagnose(payload.get("document") or {})}, sys.stdout)
-        return
-    if command == "vocabulary":
-        json.dump(vocabulary(), sys.stdout)
-        return
-    if command == "template":
-        json.dump(configure(payload.get("template") or "fear"), sys.stdout)
-        return
-    if command == "sample":
-        from .systems import profile_for
-        profile = profile_for(payload.get("ruleset") or "")
-        doc = payload.get("document") or profile.get("procedures") or {}
-        found = diagnose(doc) if isinstance(doc, dict) else [{"path": "procedures", "message": "no procedures", "severity": "error"}]
-        procedure = payload.get("procedure")
-        if not procedure and isinstance(doc, dict):
-            rows = doc.get("procedures") or []
-            procedure = rows[0]["id"] if rows else ""
-        ran = None
-        if procedure and not found:
-            try:
-                supplied = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else None
-                ran = run(
-                    doc, procedure,
-                    supplied if supplied is not None else _sample_inputs(doc, procedure),
-                    seed=int(payload.get("seed") or 1),
-                )
-            except ProcedureError as exc:
-                found = exc.diagnostics or [{"path": "procedures", "message": str(exc), "severity": "error"}]
-            else:
-                ran = {
-                    "status": ran["status"], "outputs": ran["outputs"],
-                    "explanation": ran["explanation"], "events": ran["events"][:8],
-                    "trace": ran["trace"][-12:],
-                }
-        json.dump({"diagnostics": found, "result": ran, "procedure": procedure}, sys.stdout)
-        return
-    if command == "try":
-        result = run(
-            payload["document"], payload.get("procedure") or payload["document"]["procedures"][0]["id"],
-            payload.get("inputs") or {}, seed=int(payload.get("seed") or 1),
-            force=payload.get("force"), choices=payload.get("choices"),
-            debug=bool(payload.get("debug")),
-        )
-        result.pop("session", None)
-        json.dump({
-            "status": result["status"], "outputs": result["outputs"],
-            "explanation": result["explanation"], "events": result["events"],
-            "trace": result["trace"][-12:],
-        }, sys.stdout)
-        return
-    json.dump({"error": "unknown command"}, sys.stdout)
+    json.dump(dispatch(json.load(sys.stdin)), sys.stdout)
 
 
 if __name__ == "__main__":

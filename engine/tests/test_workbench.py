@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dmcore.procedures import ProcedureError, construct
+from dmcore.procedures import ProcedureError, construct, dispatch
 from dmcore.runtime import Archive
 from dmcore.workbench import Workbench
 
@@ -119,6 +119,26 @@ class TestTryIt(unittest.TestCase):
         })
         self.assertEqual(again, tried["result"])
         directory.cleanup()
+
+    def test_the_sample_command_uses_the_host_and_skips_an_unfinished_sibling(self):
+        ready = construct("play", "Play", [
+            {"op": "set", "name": "total", "type": "number", "value": {"lit": 5}},
+        ], outputs=[{"name": "total", "type": "number"}])
+        body = dispatch({
+            "command": "sample",
+            "ruleset": "try",
+            "procedure": "play",
+            "document": {
+                "version": 1,
+                "revision": "desk",
+                "procedures": [ready, construct("later", "Later", [])],
+            },
+        })
+        self.assertEqual(body["diagnostics"], [])
+        self.assertEqual(body["result"]["outputs"]["total"], 5)
+        self.assertEqual(body["result"]["status"], "completed")
+        self.assertEqual(len(body["digest"]), 64)
+        self.assertEqual(dispatch({"command": "nope"}), {"error": "unknown command"})
 
 
 if __name__ == "__main__":

@@ -51,15 +51,22 @@ def _blank(op: str, name: str) -> dict:
 
 
 class Workbench:
-    def __init__(self, procedures: list, *, revision: str = "draft", ruleset_id: str = "draft"):
+    def __init__(self, procedures: list, *, revision: str = "draft", ruleset_id: str = "draft",
+                 resources=None, tracks=None, zones=None):
         self.ruleset_id = ruleset_id
         self.revision = revision
         self.procedures = copy.deepcopy(procedures)
+        self.resources = copy.deepcopy(resources) if resources is not None else None
+        self.tracks = copy.deepcopy(tracks) if tracks is not None else None
+        self.zones = copy.deepcopy(zones) if zones is not None else None
         self.focus = {"procedure": procedures[0]["id"] if procedures else "", "step": 0}
         self._undo: list[dict] = []
 
     def document(self) -> dict:
-        return document(copy.deepcopy(self.procedures), revision=self.revision)
+        return document(
+            copy.deepcopy(self.procedures), revision=self.revision,
+            resources=self.resources, tracks=self.tracks, zones=self.zones,
+        )
 
     def outline(self, procedure_id: str | None = None) -> list:
         proc = self._procedure(procedure_id or self.focus["procedure"])
@@ -176,7 +183,10 @@ class Workbench:
                 _calls(step, walk)
 
         walk(procedure_id)
-        return document(wanted, revision=self.revision)
+        return document(
+            wanted, revision=self.revision,
+            resources=self.resources, tracks=self.tracks, zones=self.zones,
+        )
 
     def can_try(self, procedure_id: str) -> bool:
         return compile_document(self.closure(procedure_id)).get("ok", False)
@@ -197,16 +207,27 @@ class Workbench:
         return {"ok": True, "digest": published["digest"], "result": host.command(command), "host": host}
 
     def to_dict(self) -> dict:
-        return {
+        saved = {
             "ruleset_id": self.ruleset_id,
             "revision": self.revision,
             "procedures": copy.deepcopy(self.procedures),
             "focus": dict(self.focus),
         }
+        if self.resources is not None:
+            saved["resources"] = copy.deepcopy(self.resources)
+        if self.tracks is not None:
+            saved["tracks"] = copy.deepcopy(self.tracks)
+        if self.zones is not None:
+            saved["zones"] = copy.deepcopy(self.zones)
+        return saved
 
     @classmethod
     def from_dict(cls, data: dict) -> "Workbench":
-        bench = cls(data["procedures"], revision=data.get("revision", "draft"), ruleset_id=data.get("ruleset_id", "draft"))
+        bench = cls(
+            data["procedures"], revision=data.get("revision", "draft"),
+            ruleset_id=data.get("ruleset_id", "draft"),
+            resources=data.get("resources"), tracks=data.get("tracks"), zones=data.get("zones"),
+        )
         bench.focus = dict(data.get("focus") or bench.focus)
         return bench
 
