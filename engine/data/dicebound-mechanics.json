@@ -1,0 +1,3786 @@
+{
+  "bind": {
+    "id": "bind",
+    "group": "Characters",
+    "title": "Bind a character",
+    "scope": "shared",
+    "when": "Choose a premade or forge a legal set.",
+    "steps": [
+      "Name the character. Choose a starting sheet or accept its example dice.",
+      "Bind four d4s. Assign exactly 10 points among 16 faces, at most one per face. Leave six blank.",
+      "Use Brawn, Finesse, Vision or Insight. Reject a malformed set before accepting it. A changed die shape can reopen binding.",
+      "Store named dice and recompute proficiency. The editor also offers up to four traits."
+    ],
+    "outputs": [
+      "Character",
+      "dice",
+      "accepted flags"
+    ],
+    "related": [
+      "vitals",
+      "prof",
+      "pool"
+    ],
+    "rules": [
+      "die_count",
+      "die_sides",
+      "face_cap",
+      "point_budget",
+      "attributes"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "choose_character",
+        "line": 6070,
+        "end": 6123
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "set_dice",
+        "line": 6041,
+        "end": 6068
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "accept_dice",
+        "line": 6125,
+        "end": 6142
+      },
+      {
+        "file": "engine/dmcore/dice.py",
+        "symbol": "validate_character_dice",
+        "line": 302,
+        "end": 341
+      },
+      {
+        "file": "engine/dmcore/creation/dicebound.py",
+        "symbol": "check",
+        "line": 41,
+        "end": 72
+      }
+    ],
+    "actor": "Player",
+    "target": "Starting sheet and unlocked dice",
+    "cost": "10 face points to allocate",
+    "candidate_ops": [
+      "choice",
+      "branch",
+      "set"
+    ],
+    "native_boundary": "The forge must enforce the die budget, unlocked slots and per-face limits before saving a sheet."
+  },
+  "vitals": {
+    "id": "vitals",
+    "group": "Characters",
+    "title": "Split Health and Sanity",
+    "scope": "shared",
+    "when": "Create a character or advance a level.",
+    "steps": [
+      "At level one split 25 points between HP and Sanity. Each must receive at least one.",
+      "Store current and maximum values. A bad split is refused.",
+      "Each new level adds five points across the two tracks. Check the split before applying it."
+    ],
+    "outputs": [
+      "Level",
+      "HP",
+      "Sanity",
+      "maxima"
+    ],
+    "related": [
+      "bind",
+      "hurt",
+      "mind",
+      "end"
+    ],
+    "rules": [
+      "starting_vitals",
+      "vitals_per_level",
+      "min_hp",
+      "min_sanity",
+      "sanity"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "set_vitals",
+        "line": 5948,
+        "end": 5978
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "validate_vitals",
+        "line": 389,
+        "end": 404
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "vitals_budget",
+        "line": 382,
+        "end": 386
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "level_up",
+        "line": 5980,
+        "end": 6004
+      }
+    ],
+    "actor": "Player",
+    "target": "HP and Sanity",
+    "cost": "25 starting points, then 5 per level",
+    "candidate_ops": [
+      "choice",
+      "adjust",
+      "branch"
+    ],
+    "native_boundary": "Read the selected point split and initialise both current and maximum tracks together."
+  },
+  "prof": {
+    "id": "prof",
+    "group": "Characters",
+    "title": "Read proficiency",
+    "scope": "shared",
+    "when": "A face changes or a check needs a rating.",
+    "steps": [
+      "Read only unlocked dice. Count each face showing the attribute once, regardless of pip value.",
+      "Ignore blanks. Convert the legacy ability Resolve to Insight where the runtime normalises names.",
+      "Charles starts with Brawn 4, Finesse 2, Vision 2 and Insight 2. A pool roll never replaces these ratings.",
+      "The face-based function ignores the stored divisor and cap. The older points helper is a different calculation."
+    ],
+    "outputs": [
+      "Proficiency by attribute"
+    ],
+    "related": [
+      "bind",
+      "check",
+      "improve",
+      "crack"
+    ],
+    "rules": [
+      "prof_cap",
+      "prof_divisor",
+      "attributes"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_sync_proficiency",
+        "line": 2840,
+        "end": 2849
+      },
+      {
+        "file": "engine/dmcore/dice.py",
+        "symbol": "proficiency_from_dice",
+        "line": 191,
+        "end": 218
+      },
+      {
+        "file": "engine/dmcore/dice.py",
+        "symbol": "canonical_attribute",
+        "line": 249,
+        "end": 263
+      }
+    ],
+    "actor": "Engine",
+    "target": "Unlocked attribute faces",
+    "cost": "Derived",
+    "candidate_ops": [
+      "repeat",
+      "set"
+    ],
+    "native_boundary": "Expose each unlocked face as a record and count the attributes once per face. Recompute when bindings change."
+  },
+  "improve": {
+    "id": "improve",
+    "group": "Characters",
+    "title": "Earn and spend face points",
+    "scope": "shared",
+    "when": "Resolve an eligible exploration check or finish a fight.",
+    "steps": [
+      "Successful and critical exploration checks award one point where the caller requests it. Examples include look, study, checked reading, examination and selected conversations. Partial results earn none.",
+      "A cleared ordinary fight grants one point. A fight containing a boss grants two.",
+      "Spend one point on an unlocked face. Check the die, face, attribute, balance and cap before changing it. A blank or damaged face can be rebuilt.",
+      "Recompute proficiency. Current round currency is separate from unspent advancement points."
+    ],
+    "outputs": [
+      "Face points",
+      "dice",
+      "proficiency"
+    ],
+    "related": [
+      "prof",
+      "clear",
+      "look",
+      "bargain"
+    ],
+    "rules": [
+      "face_cap",
+      "attributes"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_award_check_points",
+        "line": 6157,
+        "end": 6161
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_combat_clear_award",
+        "line": 6163,
+        "end": 6172
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "spend_face_point",
+        "line": 6174,
+        "end": 6248
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_award_face_points",
+        "line": 6145,
+        "end": 6155
+      }
+    ],
+    "actor": "Player chooses the face",
+    "target": "One face on an unlocked die",
+    "cost": "1 earned face point",
+    "candidate_ops": [
+      "adjust",
+      "choice",
+      "advance",
+      "unlock"
+    ],
+    "native_boundary": "Bind rewards to eligible first-time checks and cleared fights. Validate face edits and rebuild proficiency."
+  },
+  "session": {
+    "id": "session",
+    "group": "Rounds and resolution",
+    "title": "Open a turn",
+    "scope": "shared",
+    "when": "A table action or spoken intent reaches the session.",
+    "steps": [
+      "Bind the actor to the player. The GM proposes a recognised action. The engine checks it against live state.",
+      "For a needed pool, only auto-open when the character is alive, has dice, has no remaining pool and has no pending attack.",
+      "A preparatory roll can skip the location clock. A live but unsuitable pool does not entitle the player to a free replacement.",
+      "Report refused actions separately from failed checks. Record the actual result for narration."
+    ],
+    "outputs": [
+      "Legal action",
+      "refusal",
+      "transcript"
+    ],
+    "related": [
+      "phase",
+      "pool",
+      "clock",
+      "check",
+      "plain"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/session.py",
+        "symbol": "_needs_round_roll",
+        "line": 1135,
+        "end": 1152
+      },
+      {
+        "file": "engine/dmcore/session.py",
+        "symbol": "execute_action",
+        "line": 685,
+        "end": 701
+      }
+    ],
+    "actor": "Acting seat or GM",
+    "target": "A recognised table action",
+    "cost": "From the chosen action",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "call"
+    ],
+    "native_boundary": "The session still selects the actor and translates an intent. Keep the distinction between preparatory rolls and counted ones."
+  },
+  "plain": {
+    "id": "plain",
+    "group": "Rounds and resolution",
+    "title": "Roll or call a plain GM check",
+    "scope": "shared",
+    "when": "The GM calls for a free roll or a plain check.",
+    "steps": [
+      "A free roll validates the formula and logs the dice, modifier, actor, purpose and total.",
+      "For a Dicebound check require a DC or a recognised named difficulty. The built-in easy, medium and hard lookups all default to 15 when their fields are absent.",
+      "Use the canonical ability and look for a non-zero modifier, then proficiency, then a rating. Roll d20 and compare the modified result with the DC.",
+      "Meeting the DC succeeds. This shared check has two outcomes. A situational item check has its own spend and four possible bands."
+    ],
+    "outputs": [
+      "Recorded result",
+      "success or failure"
+    ],
+    "related": [
+      "session",
+      "prof",
+      "check"
+    ],
+    "rules": [
+      "attributes"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/session.py",
+        "symbol": "execute_action",
+        "line": 685,
+        "end": 701
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "roll",
+        "line": 907,
+        "end": 927
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "system_check",
+        "line": 1003,
+        "end": 1425
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "ability_check",
+        "line": 929,
+        "end": 953
+      },
+      {
+        "file": "engine/dmcore/rules.py",
+        "symbol": "resolve_check",
+        "line": 85,
+        "end": 87
+      }
+    ],
+    "actor": "GM selects actor and difficulty",
+    "target": "A roll or the actor’s named ability",
+    "cost": "No pool spend",
+    "candidate_ops": [
+      "roll",
+      "set",
+      "compare"
+    ],
+    "native_boundary": "Expose a validated free roll and a separate two-outcome DC test to the GM. Bind them to the actor and record the purpose."
+  },
+  "phase": {
+    "id": "phase",
+    "group": "Rounds and resolution",
+    "title": "Check availability",
+    "scope": "shared",
+    "when": "Before dispatching a phase-tagged action.",
+    "steps": [
+      "Read the 16 verb assignments, then apply scenario overrides. Unlisted verbs default to either.",
+      "A pending blow or an active local threat with living foes closes noncombat verbs. The stand-off before the first enemy turn counts.",
+      "Combat and either labels do not by themselves prohibit peaceful use. Individual actions still enforce their own requirements.",
+      "Movement, setup and GM actions have separate guards. A phase label alone never guarantees legality."
+    ],
+    "outputs": [
+      "Allowed actions",
+      "blocked actions",
+      "reason"
+    ],
+    "related": [
+      "pool",
+      "move",
+      "react",
+      "use"
+    ],
+    "rules": [
+      "verb_phase"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "phase",
+        "line": 2261,
+        "end": 2300
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_require_phase",
+        "line": 2249,
+        "end": 2259
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "combat_foes",
+        "line": 2232,
+        "end": 2247
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "verb_phase_table",
+        "line": 2220,
+        "end": 2225
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "in_combat",
+        "line": 2207,
+        "end": 2217
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "verb_phase",
+        "line": 2227,
+        "end": 2230
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_living_enemies_here",
+        "line": 2302,
+        "end": 2310
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "combat_round",
+        "line": 2329,
+        "end": 2335
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_phased",
+        "line": 305,
+        "end": 316
+      }
+    ],
+    "actor": "Engine",
+    "target": "Actor, requested verb and current fight",
+    "cost": "None",
+    "candidate_ops": [
+      "condition",
+      "branch",
+      "cancel"
+    ],
+    "native_boundary": "Use live combat, availability and pending-blow predicates. Preserve refusal explanations at the table."
+  },
+  "pool": {
+    "id": "pool",
+    "group": "Rounds and resolution",
+    "title": "Roll the round",
+    "scope": "shared",
+    "when": "The player requests a fresh pool.",
+    "steps": [
+      "Require a living character with no pending blow. Read each available die, retaining its identity, face index and symbols.",
+      "Roll once per die. Add matching symbols. A blank contributes nothing. Replace the previous pool and save its opening values.",
+      "Reset reactions. A marked blank costs one HP when it lands.",
+      "Advance time and charge the environment. Tick the place schedule on a counted roll. Advance an existing fight and open eligible enemy turns."
+    ],
+    "outputs": [
+      "Shown faces",
+      "opening pool",
+      "remaining pool",
+      "round"
+    ],
+    "related": [
+      "time",
+      "spend",
+      "opening",
+      "curse"
+    ],
+    "rules": [
+      "die_count",
+      "die_sides",
+      "die_kinds"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "roll_round",
+        "line": 2097,
+        "end": 2176
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_aligned_dice",
+        "line": 6006,
+        "end": 6039
+      },
+      {
+        "file": "engine/dmcore/dice.py",
+        "symbol": "roll_face",
+        "line": 388,
+        "end": 396
+      }
+    ],
+    "actor": "Player or automatic opening",
+    "target": "Actor’s currently bound dice",
+    "cost": "Replaces the previous pool",
+    "candidate_ops": [
+      "roll",
+      "branch",
+      "set",
+      "adjust",
+      "emit"
+    ],
+    "native_boundary": "The checked example counts symbols for Charles’s starting layout. A full opening must read the current bindings and blanks, replace balances and trigger time, hazards and opponents.",
+    "example": "charles_pool"
+  },
+  "time": {
+    "id": "time",
+    "group": "Rounds and resolution",
+    "title": "Advance game time",
+    "scope": "shared",
+    "when": "A roll, direct attack, strike or successful move advances time.",
+    "steps": [
+      "Increment the actor’s round counter. Check the current room and charge its Sanity delta once for this counter.",
+      "Walking through an exit advances the counter with the linger clock paused. A preparatory roll can do the same.",
+      "A normal roll advances the schedule. Merely spending the current pool on a card or looking harder does not open another round.",
+      "A combat round and a fresh pool have additional hooks. Advancing the counter alone does not refill reactions."
+    ],
+    "outputs": [
+      "Round counter",
+      "environment charge",
+      "clock state"
+    ],
+    "related": [
+      "light",
+      "clock",
+      "pool",
+      "move"
+    ],
+    "rules": [
+      "env_sanity"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_advance_round",
+        "line": 3699,
+        "end": 3711
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_tick_environment",
+        "line": 3676,
+        "end": 3697
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_tick_clock",
+        "line": 3897,
+        "end": 3917
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "set_location",
+        "line": 6855,
+        "end": 6953
+      }
+    ],
+    "actor": "Engine",
+    "target": "Actor and current location",
+    "cost": "Environmental toll when applicable",
+    "candidate_ops": [
+      "adjust",
+      "emit",
+      "call"
+    ],
+    "native_boundary": "Carry the reason time advanced and the flag that controls which location schedules can tick."
+  },
+  "spend": {
+    "id": "spend",
+    "group": "Rounds and resolution",
+    "title": "Commit a cost",
+    "scope": "shared",
+    "when": "An ability declares one or several attribute costs.",
+    "steps": [
+      "Read the required points as a bundle. Every attribute must be affordable at once.",
+      "For a chosen spend, treat it as the total commitment. Preserve omitted requirements. Refuse underpayment and extra attribute keys.",
+      "Deduct the committed values. Remove depleted entries. An unaffordable spend rolls nothing. A legal miss still costs the points.",
+      "Only excess on the checked attribute adds to its roll, capped at +3. Keep the full commitment for a critical result."
+    ],
+    "outputs": [
+      "Committed points",
+      "remaining pool",
+      "excess"
+    ],
+    "related": [
+      "use",
+      "check",
+      "react"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "affordability_gaps",
+        "line": 410,
+        "end": 422
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_play_card",
+        "line": 2516,
+        "end": 2663
+      }
+    ],
+    "actor": "Player selects the commitment",
+    "target": "Named attributes in this actor’s pool",
+    "cost": "Required bundle plus legal excess",
+    "candidate_ops": [
+      "choice",
+      "branch",
+      "adjust",
+      "commit"
+    ],
+    "native_boundary": "Check a multi-attribute payment together and retain required, committed and excess amounts separately."
+  },
+  "check": {
+    "id": "check",
+    "group": "Rounds and resolution",
+    "title": "Resolve a situational check",
+    "scope": "shared",
+    "when": "A procedure requests a d20 check.",
+    "steps": [
+      "Find the first matching modifier by tag, then ability, in each of the environment and target tables. Light modifies Vision and perception. Apply mark-specific shifts if present.",
+      "Difficulty = max(1, base + environment + target − choice − per-point reduction × qualifying spend). The card caller passes the required cost here and handles excess separately.",
+      "Total = natural d20 + proficiency + capped excess − omen penalty. The Worse Roll keeps the lower of two faces.",
+      "A natural 20 or total of at least 20 is critical first. Otherwise meeting difficulty succeeds. A shortfall within the enabled margin is partial. Anything lower fails.",
+      "A true partial switch means width three. An absent margin gives no partial band. This gate has no automatic natural-one miss."
+    ],
+    "outputs": [
+      "Natural face",
+      "total",
+      "DC",
+      "outcome",
+      "breakdown"
+    ],
+    "related": [
+      "prof",
+      "light",
+      "spend",
+      "effect",
+      "omen"
+    ],
+    "rules": [
+      "die_kinds"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_build_gate",
+        "line": 2791,
+        "end": 2838
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_resolve_gate",
+        "line": 3430,
+        "end": 3434
+      },
+      {
+        "file": "engine/dmcore/gate.py",
+        "symbol": "modifier_for",
+        "line": 36,
+        "end": 48
+      },
+      {
+        "file": "engine/dmcore/gate.py",
+        "symbol": "effective_dc",
+        "line": 101,
+        "end": 103
+      },
+      {
+        "file": "engine/dmcore/gate.py",
+        "symbol": "resolve",
+        "line": 105,
+        "end": 129
+      }
+    ],
+    "actor": "Calling procedure",
+    "target": "Ability, difficulty and applicable modifiers",
+    "cost": "The caller owns payment",
+    "candidate_ops": [
+      "roll",
+      "read",
+      "set",
+      "branch"
+    ],
+    "native_boundary": "The checked Slipway example uses fixed inputs. General checks must combine situational modifiers, spend, penalty, partial width and critical precedence.",
+    "example": "slipway_look"
+  },
+  "effect": {
+    "id": "effect",
+    "group": "Rounds and resolution",
+    "title": "Apply the chosen outcome",
+    "scope": "shared",
+    "when": "After an action resolves.",
+    "steps": [
+      "Unchecked plays take their ordinary effect directly. On a check, success and critical use the ordinary effect. A partial or failure uses its own effect when supplied, otherwise nothing.",
+      "For critical card damage, add the full commitment of the checked attribute to the expression. This differs from the enemy critical multiplier.",
+      "Dispatch the effect to the named track, target or owner. Supported keys cover damage, healing, Sanity, grants, journal text, learned facts, conditions and statuses.",
+      "Run downstream track, discovery and clock consequences. Record the applied result and the source action."
+    ],
+    "outputs": [
+      "Changes",
+      "events",
+      "action record"
+    ],
+    "related": [
+      "hurt",
+      "mind",
+      "status",
+      "facts",
+      "clock",
+      "condition"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_effect_for",
+        "line": 2852,
+        "end": 2860
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_apply_effect",
+        "line": 3053,
+        "end": 3118
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_play_card",
+        "line": 2516,
+        "end": 2663
+      }
+    ],
+    "actor": "Calling procedure",
+    "target": "Recipient selected by the outcome",
+    "cost": "Use the committed payment",
+    "candidate_ops": [
+      "branch",
+      "target",
+      "adjust",
+      "effect",
+      "emit"
+    ],
+    "native_boundary": "Resolve authored effect types against actor, target, room or encounter. Keep the different rules for critical results."
+  },
+  "take": {
+    "id": "take",
+    "group": "Objects and hands",
+    "title": "Take a discovered item",
+    "scope": "shared",
+    "when": "A revealed object is in reach outside combat.",
+    "steps": [
+      "Check location, visibility, ownership and whether the object may be collected. Improvised props stay in the room.",
+      "Move a collected object to inventory. Keep clues and pages in the pack.",
+      "When a grippable item can occupy a free slot, picking it up can ready it immediately. A full hand sends the item to the pack."
+    ],
+    "outputs": [
+      "Inventory",
+      "discovery",
+      "optional hand slot"
+    ],
+    "related": [
+      "hands",
+      "improvise",
+      "codex",
+      "transfer"
+    ],
+    "rules": [
+      "hand_slots"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "take",
+        "line": 5814,
+        "end": 5875
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_auto_equip_empty_hands",
+        "line": 2430,
+        "end": 2467
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_wieldable_card",
+        "line": 2187,
+        "end": 2199
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_world_item",
+        "line": 3137,
+        "end": 3147
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "add_item",
+        "line": 3121,
+        "end": 3135
+      }
+    ],
+    "actor": "Player",
+    "target": "Visible, reachable item",
+    "cost": "No attribute cost",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "emit"
+    ],
+    "native_boundary": "Provide a world object with location, holder and discovery state. Transfer possession after validating reach."
+  },
+  "transfer": {
+    "id": "transfer",
+    "group": "Objects and hands",
+    "title": "Give an item to another holder",
+    "scope": "shared",
+    "when": "An inventory transfer names a giver, a recipient and an item.",
+    "steps": [
+      "Resolve both entities. Look up the actual object in the source inventory.",
+      "Reject a missing possession and keep both inventories unchanged.",
+      "Move the same object into the recipient inventory. Record the transfer event and save."
+    ],
+    "outputs": [
+      "Updated inventories",
+      "transfer event"
+    ],
+    "related": [
+      "take",
+      "hands",
+      "bargain"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/session.py",
+        "symbol": "execute_action",
+        "line": 685,
+        "end": 701
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "transfer_item",
+        "line": 6784,
+        "end": 6802
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_find_item",
+        "line": 751,
+        "end": 760
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "has_item",
+        "line": 6804,
+        "end": 6805
+      }
+    ],
+    "actor": "Session action",
+    "target": "One item from one holder to another",
+    "cost": "Possession required",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "emit"
+    ],
+    "native_boundary": "Resolve two inventories and preserve object identity across the ownership change."
+  },
+  "hands": {
+    "id": "hands",
+    "group": "Objects and hands",
+    "title": "Ready, swap or stow",
+    "scope": "shared",
+    "when": "A player manages a held item.",
+    "steps": [
+      "Refuse a pending blow or invalid item. Start with two slots and subtract disabled slots.",
+      "When full, name an existing hand item to replace. Hold the chosen object now and set its ready counter to the current counter plus one.",
+      "Manual readying waits for that counter. Stowing is free. Collecting directly into a free hand uses a separate immediate-ready path."
+    ],
+    "outputs": [
+      "Hands",
+      "ready counter",
+      "inventory"
+    ],
+    "related": [
+      "take",
+      "use",
+      "omen"
+    ],
+    "rules": [
+      "hand_slots",
+      "ready_after_rounds"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "equip",
+        "line": 2358,
+        "end": 2404
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "unequip",
+        "line": 2407,
+        "end": 2428
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_hand_ready",
+        "line": 2201,
+        "end": 2205
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_hands",
+        "line": 2179,
+        "end": 2184
+      }
+    ],
+    "actor": "Player chooses item and swap",
+    "target": "Usable hand slots and pack",
+    "cost": "One round to ready a manually equipped item",
+    "candidate_ops": [
+      "choice",
+      "target",
+      "branch",
+      "set"
+    ],
+    "native_boundary": "Bind the hand slots to inventory instances. Enforce hand occupancy and release the displaced object."
+  },
+  "use": {
+    "id": "use",
+    "group": "Objects and hands",
+    "title": "Play an item ability",
+    "scope": "shared",
+    "when": "Choose a held item, ability and any required target.",
+    "steps": [
+      "Require a living actor and no pending blow. In combat, check hand membership and readiness. Outside combat, the pack is accessible.",
+      "Resolve the chosen ability and its bundled spend. A sole local foe can supply a missing damage target. Check location and any named mark.",
+      "A play may have a situational check or a fixed effect. Resolve the appropriate branch. An item play does not draw or discard a deck card.",
+      "A surviving targeted foe can start combat, even on a miss. Emit the item-use event and leave the opening blow to the round procedure."
+    ],
+    "outputs": [
+      "Gate",
+      "effect",
+      "item-use event",
+      "threat"
+    ],
+    "related": [
+      "hands",
+      "spend",
+      "check",
+      "effect",
+      "opening",
+      "marks"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "use_ability",
+        "line": 2470,
+        "end": 2514
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_play_card",
+        "line": 2516,
+        "end": 2663
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "find_ability",
+        "line": 425,
+        "end": 440
+      }
+    ],
+    "actor": "Player chooses ability and target",
+    "target": "Held item, recipient and spend",
+    "cost": "Ability cost and optional excess",
+    "candidate_ops": [
+      "target",
+      "choice",
+      "call",
+      "branch"
+    ],
+    "native_boundary": "Read a specific ability on a held instance. Forward its declared cost, check, fallback and selected target."
+  },
+  "improvise": {
+    "id": "improvise",
+    "group": "Objects and hands",
+    "title": "Use an object within reach",
+    "scope": "shared",
+    "when": "An improvised object is present in this room.",
+    "steps": [
+      "Require a living actor, no pending blow and an eligible local object with uses remaining.",
+      "Resolve its play through the shared cost and effect path immediately, without hand preparation.",
+      "Spend one use after play. At zero the object breaks and leaves play. The default is one use."
+    ],
+    "outputs": [
+      "Remaining uses",
+      "applied effect"
+    ],
+    "related": [
+      "spend",
+      "check",
+      "effect"
+    ],
+    "rules": [
+      "improvised",
+      "improvised_uses"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "improvise",
+        "line": 2746,
+        "end": 2788
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_play_card",
+        "line": 2516,
+        "end": 2663
+      }
+    ],
+    "actor": "Player",
+    "target": "Eligible local prop and recipient",
+    "cost": "Authored payment and one use",
+    "candidate_ops": [
+      "target",
+      "choice",
+      "call"
+    ],
+    "native_boundary": "Query eligible scene objects and preserve the chosen object's distinct follow-up treatment."
+  },
+  "flame": {
+    "id": "flame",
+    "group": "Objects and hands",
+    "title": "Manage a light source",
+    "scope": "shared",
+    "when": "The player chooses a light in reach.",
+    "steps": [
+      "Resolve the actual source. An extinguished source stops contributing light.",
+      "Relighting requires a means of ignition in inventory or another available burning source. Refuse an already lit object or a missing means.",
+      "Refresh the light reading. The new level affects future perception checks and round charges."
+    ],
+    "outputs": [
+      "Lit flag",
+      "effective light"
+    ],
+    "related": [
+      "light",
+      "hands",
+      "look"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "extinguish",
+        "line": 5892,
+        "end": 5900
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "relight",
+        "line": 5902,
+        "end": 5917
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_kindling_for",
+        "line": 5919,
+        "end": 5931
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_light_changed",
+        "line": 5938,
+        "end": 5946
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "can_relight",
+        "line": 5933,
+        "end": 5936
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_light_source_in_reach",
+        "line": 5877,
+        "end": 5890
+      }
+    ],
+    "actor": "Player",
+    "target": "Reachable light source",
+    "cost": "Ignition required to relight",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "adjust",
+      "emit"
+    ],
+    "native_boundary": "Link the selected source to its owner, fuel, active state and the light calculation for the room."
+  },
+  "opening": {
+    "id": "opening",
+    "group": "Combat",
+    "title": "Open the enemy turn",
+    "scope": "shared",
+    "when": "A fresh pool opens while a threat is active.",
+    "steps": [
+      "Separate discovery, waking and attack timing. Honour an authored opening delay, including a newly introduced foe.",
+      "Collect living local enemies. Resolve their status checks and skip those prevented from acting.",
+      "Stage the first eligible blow. Queue additional foe IDs in order. Do not generate every enemy die up front.",
+      "After settlement, skip absent or defeated queued foes. Stage the next eligible foe without refreshing the player’s reaction allowance."
+    ],
+    "outputs": [
+      "Pending blow",
+      "queue",
+      "skipped turns"
+    ],
+    "related": [
+      "stage",
+      "react",
+      "settle",
+      "status"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_raise_threat",
+        "line": 2337,
+        "end": 2355
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_open_round_enemy_attacks",
+        "line": 2989,
+        "end": 3031
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_promote_pending_attack",
+        "line": 2972,
+        "end": 2987
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_ensure_fight",
+        "line": 693,
+        "end": 695
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_living_foes_here",
+        "line": 2862,
+        "end": 2868
+      }
+    ],
+    "actor": "Engine",
+    "target": "Eligible foes in the current encounter",
+    "cost": "An opening per eligible foe",
+    "candidate_ops": [
+      "repeat",
+      "branch",
+      "call",
+      "wait"
+    ],
+    "native_boundary": "Enumerate living eligible enemies in encounter order. Carry engagement, introduction and status into the queue."
+  },
+  "stage": {
+    "id": "stage",
+    "group": "Combat",
+    "title": "Stage an incoming blow",
+    "scope": "shared",
+    "when": "An eligible foe has an opening.",
+    "steps": [
+      "Check that both parties share a place and no other blow is pending. Roll and store the enemy die now.",
+      "For a boss, keep the higher of two d20s for accuracy. Sum those same faces for its authored table. A separate attack-choice die is used for a foe with a choice table.",
+      "Store faces, total, selected row, original AC, damage expression, any additional effect and available reactions. Wait for the player.",
+      "Do not roll damage yet. Refreshing the table must preserve the revealed result."
+    ],
+    "outputs": [
+      "Suspended attack",
+      "roll references",
+      "options"
+    ],
+    "related": [
+      "boss",
+      "react",
+      "settle"
+    ],
+    "rules": [
+      "die_kinds",
+      "reactions"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "begin_pending_attack",
+        "line": 1609,
+        "end": 1714
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_choose_enemy_attack",
+        "line": 608,
+        "end": 648
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_boss_attack_row",
+        "line": 598,
+        "end": 606
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_hit_bounds",
+        "line": 775,
+        "end": 780
+      }
+    ],
+    "actor": "Engine selects an attack",
+    "target": "A specific foe and the defending actor",
+    "cost": "No damage roll yet",
+    "candidate_ops": [
+      "roll",
+      "read",
+      "set",
+      "wait"
+    ],
+    "native_boundary": "Keep one pending record per opening with the foe, face, attack row and defence. Support reconnection to its owner."
+  },
+  "react": {
+    "id": "react",
+    "group": "Combat",
+    "title": "Spend a reaction",
+    "scope": "shared",
+    "when": "A blow is pending and the player chooses a response.",
+    "steps": [
+      "Check the round allowance, prior failure, repeated option and pool. Declining goes straight to settlement. An invalid response spends nothing.",
+      "Commit the authored cost and one try. Use the authored check or derive its ability from the cost and its base DC from the stored enemy total. Apply the usual gate modifiers.",
+      "Success or critical adds the reaction’s defence to effective AC. Recheck the original enemy face. A successful counter can still leave a hit.",
+      "On failure the current setting forces a hit and settles it immediately, even if the stored face would miss. With automatic settlement disabled the forced hit waits for settlement.",
+      "The profile allows one reaction across the round, including queued blows. A new pool or an ended fight resets the allowance."
+    ],
+    "outputs": [
+      "Reaction count",
+      "counter result",
+      "effective AC",
+      "forced hit"
+    ],
+    "related": [
+      "stage",
+      "check",
+      "settle",
+      "pool"
+    ],
+    "rules": [
+      "reactions_per_round",
+      "failed_counter_resolves",
+      "reactions",
+      "labels"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "reaction_state",
+        "line": 1796,
+        "end": 1847
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "reaction_limit",
+        "line": 1758,
+        "end": 1770
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_counter_gate",
+        "line": 1716,
+        "end": 1755
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "react",
+        "line": 1857,
+        "end": 1975
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reset_reactions",
+        "line": 1791,
+        "end": 1794
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "failed_counter_resolves",
+        "line": 1977,
+        "end": 1979
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_require_reaction",
+        "line": 1849,
+        "end": 1854
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reaction_spent_line",
+        "line": 1788,
+        "end": 1789
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reaction_failed_line",
+        "line": 1783,
+        "end": 1786
+      }
+    ],
+    "actor": "Defending player",
+    "target": "Current pending blow",
+    "cost": "Pass free or one listed point and a reaction",
+    "candidate_ops": [
+      "choice",
+      "branch",
+      "adjust",
+      "roll",
+      "call"
+    ],
+    "native_boundary": "Read the shared round allowance and store the response on the held blow. A failed counter forces settlement under the current setting."
+  },
+  "settle": {
+    "id": "settle",
+    "group": "Combat",
+    "title": "Settle and resume",
+    "scope": "shared",
+    "when": "The player accepts the pending result or a failed counter settles it automatically.",
+    "steps": [
+      "Read the stored natural face and to-hit value against final AC. A forced hit overrides the normal test. Otherwise natural 1 misses and natural 20 hits.",
+      "Only on a hit, roll the selected damage expression. Multiply it by two on the natural critical. Apply any extra Sanity charge for the selected row.",
+      "Clear the resolved blow. Promote the next eligible foe, preserving the round budget."
+    ],
+    "outputs": [
+      "Final hit",
+      "damage",
+      "next pending blow"
+    ],
+    "related": [
+      "hurt",
+      "mind",
+      "opening"
+    ],
+    "rules": [
+      "crit_natural",
+      "fumble_natural",
+      "crit_multiplier"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "resolve_pending",
+        "line": 1982,
+        "end": 2026
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "attack_hits",
+        "line": 443,
+        "end": 454
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_promote_pending_attack",
+        "line": 2972,
+        "end": 2987
+      }
+    ],
+    "actor": "Defender or automatic failure",
+    "target": "Stored blow and its recipient",
+    "cost": "Damage and row effects on a hit",
+    "candidate_ops": [
+      "branch",
+      "roll",
+      "adjust",
+      "emit",
+      "call"
+    ],
+    "native_boundary": "Commit the stored blow once. Resolve damage and omens, then promote a surviving foe without refreshing the reaction allowance."
+  },
+  "direct": {
+    "id": "direct",
+    "group": "Combat",
+    "title": "Direct attack and fallback",
+    "scope": "shared",
+    "when": "A direct attack or the unarmed fallback is selected.",
+    "steps": [
+      "The direct route checks an attack roll against AC using the profile bounds. It differs from a checked item play and a staged enemy turn.",
+      "The fallback spends one Brawn or one Finesse, uses the configured flat bonus minus omen penalties and tests AC. It deals one base point on a hit, with critical multiplication disabled by default.",
+      "Resolve any applicable mark or glancing rule. A surviving foe can wake combat. Advance the round counter."
+    ],
+    "outputs": [
+      "Attack result",
+      "cost",
+      "round counter"
+    ],
+    "related": [
+      "marks",
+      "hurt",
+      "time"
+    ],
+    "rules": [
+      "fist_cost",
+      "fist_attributes",
+      "fist_damage",
+      "fist_to_hit",
+      "fist_crit",
+      "crit_natural",
+      "fumble_natural",
+      "crit_multiplier"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "attack",
+        "line": 1551,
+        "end": 1606
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "strike",
+        "line": 2666,
+        "end": 2743
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "attack_hits",
+        "line": 443,
+        "end": 454
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_require_hostile_here",
+        "line": 536,
+        "end": 545
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_sole_foe_ref",
+        "line": 2870,
+        "end": 2873
+      }
+    ],
+    "actor": "Player or direct table action",
+    "target": "Chosen local foe",
+    "cost": "Fallback uses 1 Brawn or Finesse",
+    "candidate_ops": [
+      "target",
+      "choice",
+      "roll",
+      "call"
+    ],
+    "native_boundary": "Connect the selected play to the equipped item or fallback, encounter rules and target-specific defence."
+  },
+  "marks": {
+    "id": "marks",
+    "group": "Combat",
+    "title": "Reveal and resolve marks",
+    "scope": "shared",
+    "when": "An enemy has authored weak points.",
+    "steps": [
+      "Keep discovered mark IDs per foe. Reveal them through looking or examination, preserving hints.",
+      "A chosen known mark can change AC or the gate through its authored tag and difficulty modifiers.",
+      "Apply the mark’s bonus, optional multiplier and on-hit effect. An unmarked glancing result halves positive damage, rounded down with a minimum of one."
+    ],
+    "outputs": [
+      "Known marks",
+      "modified result",
+      "follow-up effect"
+    ],
+    "related": [
+      "look",
+      "check",
+      "boss"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reveal_weak_points",
+        "line": 697,
+        "end": 749
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_examine_weak_point",
+        "line": 4900,
+        "end": 5001
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_resolve_combat_aim",
+        "line": 576,
+        "end": 596
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_scale_body_shot",
+        "line": 657,
+        "end": 680
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_apply_mark_on_hit",
+        "line": 682,
+        "end": 691
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_weak_points",
+        "line": 547,
+        "end": 550
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_match_weak_point",
+        "line": 552,
+        "end": 565
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_known_weak_ids",
+        "line": 567,
+        "end": 574
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_body_shot_glances",
+        "line": 650,
+        "end": 655
+      }
+    ],
+    "actor": "Player selects a known mark",
+    "target": "One foe’s revealed weak point or body",
+    "cost": "Part of the chosen play",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "set",
+      "effect"
+    ],
+    "native_boundary": "Expose the target's discovered marks and the body rule to both the chooser and damage calculation."
+  },
+  "status": {
+    "id": "status",
+    "group": "Combat",
+    "title": "Check an enemy status",
+    "scope": "shared",
+    "when": "An enemy is considered for an opening turn.",
+    "steps": [
+      "Knocked Down blocks one opening by default. Other blocking cards can carry remaining rounds.",
+      "Confused checks a d6 against max(2, 7 − Mind), with Mind 3 by default. On recovery remove the card and continue checking. Otherwise skip.",
+      "Tick lasting statuses after the opening check and remove expired entries. A World vocabulary entry alone does not define a dedicated effect."
+    ],
+    "outputs": [
+      "Statuses",
+      "remaining rounds",
+      "skip reason"
+    ],
+    "related": [
+      "opening",
+      "effect",
+      "clock",
+      "condition"
+    ],
+    "rules": [
+      "conditions"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_add_enemy_status",
+        "line": 2885,
+        "end": 2921
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_enemy_attack_skip_reason",
+        "line": 2942,
+        "end": 2970
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_tick_enemy_statuses",
+        "line": 2923,
+        "end": 2940
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_confused_recovery_threshold",
+        "line": 2880,
+        "end": 2883
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_enemy_statuses",
+        "line": 2876,
+        "end": 2878
+      }
+    ],
+    "actor": "Engine",
+    "target": "Active conditions on a foe",
+    "cost": "May consume the opening",
+    "candidate_ops": [
+      "condition",
+      "effect",
+      "branch"
+    ],
+    "native_boundary": "Carry each foe's status counters across openings. Apply the specified expiry or skipped turn."
+  },
+  "clear": {
+    "id": "clear",
+    "group": "Combat",
+    "title": "Settle a cleared encounter",
+    "scope": "shared",
+    "when": "An enemy reaches zero HP or a threat is reconsidered.",
+    "steps": [
+      "Mark the fallen enemy down and record its discovery history. Retain the threat while living opponents remain here.",
+      "On clearing a fight, clear threat state and reset the reaction count. Award one face point, or two when a boss belonged to this location.",
+      "Release the combat lock. Check any case-specific consequence separately."
+    ],
+    "outputs": [
+      "Threat",
+      "reward",
+      "journal"
+    ],
+    "related": [
+      "improve",
+      "phase",
+      "ending"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_settle_threat",
+        "line": 7008,
+        "end": 7029
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_combat_clear_award",
+        "line": 6163,
+        "end": 6172
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_note_enemy_defeated",
+        "line": 4116,
+        "end": 4134
+      }
+    ],
+    "actor": "Engine",
+    "target": "Current encounter and its surviving threats",
+    "cost": "None",
+    "candidate_ops": [
+      "condition",
+      "branch",
+      "emit",
+      "advance"
+    ],
+    "native_boundary": "Check for remaining threats and remember whether the encounter's rewards have already been paid."
+  },
+  "hurt": {
+    "id": "hurt",
+    "group": "Vitals and omens",
+    "title": "Apply HP loss or healing",
+    "scope": "shared",
+    "when": "A character or foe takes damage or receives healing.",
+    "steps": [
+      "Clamp HP loss at zero. Record the applied change. A zero crossing marks the entity down and settles the local threat.",
+      "Emit a stat event on a loss. Enemy losses can update counters, discoveries, encounter and case state. Only a player’s HP loss reads the physical omen table.",
+      "At zero HP mark the player dead. Healing respects maximum HP and cannot revive a dead character."
+    ],
+    "outputs": [
+      "Health",
+      "conditions",
+      "omen event"
+    ],
+    "related": [
+      "omen",
+      "end",
+      "clear"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "apply_damage",
+        "line": 2029,
+        "end": 2079
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "heal",
+        "line": 2081,
+        "end": 2093
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_damage_amount",
+        "line": 3033,
+        "end": 3051
+      }
+    ],
+    "actor": "Engine or table ruling",
+    "target": "One character or enemy",
+    "cost": "Resolved HP delta",
+    "candidate_ops": [
+      "adjust",
+      "branch",
+      "call",
+      "emit"
+    ],
+    "native_boundary": "Compare old and clamped balances. Only actual loss triggers the appropriate Red Die. Distinguish a player from a foe."
+  },
+  "mind": {
+    "id": "mind",
+    "group": "Vitals and omens",
+    "title": "Apply a Sanity change",
+    "scope": "shared",
+    "when": "An environment, event or play changes Sanity.",
+    "steps": [
+      "Clamp to zero and the character’s maximum. Ignore unchanged values and positive restoration to a dead character.",
+      "On a decrease emit the stat event and read the Sanity omen table once. An increase has no omen.",
+      "Zero Sanity is terminal. Entry healing belongs to the destination. A round toll belongs to elapsed time."
+    ],
+    "outputs": [
+      "Sanity",
+      "omen event",
+      "death"
+    ],
+    "related": [
+      "light",
+      "omen",
+      "end"
+    ],
+    "rules": [
+      "sanity",
+      "lit_entry_heal"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_apply_sanity",
+        "line": 3351,
+        "end": 3375
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_lit_entry_heal",
+        "line": 4477,
+        "end": 4491
+      }
+    ],
+    "actor": "Engine",
+    "target": "A character’s Sanity track",
+    "cost": "Resolved Sanity delta",
+    "candidate_ops": [
+      "adjust",
+      "branch",
+      "call",
+      "emit"
+    ],
+    "native_boundary": "Compare old and clamped balances. Only actual loss triggers the appropriate Red Die. Distinguish a player from a foe."
+  },
+  "omen": {
+    "id": "omen",
+    "group": "Vitals and omens",
+    "title": "Read the Red Die",
+    "scope": "shared",
+    "when": "A player actually loses HP or Sanity.",
+    "steps": [
+      "Select physical or Sanity according to the lost track. Roll one Red Die and find the matching face in the corresponding 20-row book table. Guard against recursive omen reads.",
+      "A Sign with no additional effect leaves no card. An ordinary penalty reduces player rolls. The Worse Roll uses the lower of two dice. It and the disabled-hand effect do not stack with themselves.",
+      "Apply the row’s operation. Some rows affect a die face or hand. A Sanity spawn creates a foe instead of a curable card.",
+      "Keep the row’s cost and reversal data for persistent ailments. The book flag alone does not indicate which rows execute."
+    ],
+    "outputs": [
+      "Omen roll",
+      "active ailment or immediate change"
+    ],
+    "related": [
+      "crack",
+      "curse",
+      "spawn",
+      "cure"
+    ],
+    "rules": [
+      "die_kinds",
+      "conditions"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_roll_omen",
+        "line": 3456,
+        "end": 3494
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_omen_rows",
+        "line": 3436,
+        "end": 3443
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_apply_omen",
+        "line": 3496,
+        "end": 3542
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_omen_penalty",
+        "line": 3405,
+        "end": 3411
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_omen_lowest",
+        "line": 3413,
+        "end": 3414
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_player_natural",
+        "line": 3416,
+        "end": 3428
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_ailments",
+        "line": 3401,
+        "end": 3403
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_band_holds",
+        "line": 3446,
+        "end": 3454
+      }
+    ],
+    "actor": "Engine",
+    "target": "Player who lost HP or Sanity",
+    "cost": "Triggered by actual loss",
+    "candidate_ops": [
+      "roll",
+      "read",
+      "branch",
+      "call"
+    ],
+    "native_boundary": "Select the physical or mental table, retain the row and dispatch its particular consequence. Keep its cure separate."
+  },
+  "crack": {
+    "id": "crack",
+    "group": "Vitals and omens",
+    "title": "Damage a face or hand",
+    "scope": "shared",
+    "when": "A Red Die row changes an available resource.",
+    "steps": [
+      "For a cracked face, scan the dice in order for the first matching attribute. Save its position and previous face, clear it and recompute proficiency.",
+      "With no eligible face the effect cannot attach. For a disabled hand bind the first held item, or reserve a slot when no item is held.",
+      "Persist the restriction until a valid cure. Recompute the derived rating after restoration."
+    ],
+    "outputs": [
+      "Reversible face change",
+      "restricted hand"
+    ],
+    "related": [
+      "prof",
+      "hands",
+      "cure"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_apply_omen",
+        "line": 3496,
+        "end": 3542
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_damage_face",
+        "line": 3544,
+        "end": 3559
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_undo_omen",
+        "line": 3578,
+        "end": 3599
+      }
+    ],
+    "actor": "Engine",
+    "target": "First eligible face or affected hand",
+    "cost": "Physical table consequence",
+    "candidate_ops": [
+      "choice",
+      "target",
+      "set",
+      "effect"
+    ],
+    "native_boundary": "Point to a specific hand, die or face, record its previous state and update the live sheet and future pools."
+  },
+  "curse": {
+    "id": "curse",
+    "group": "Vitals and omens",
+    "title": "Mark a blank",
+    "scope": "shared",
+    "when": "The physical table selects a cursed blank.",
+    "steps": [
+      "Find the first unused blank. With no eligible blank there is no mark to keep.",
+      "Store its die ID and face index. Later rolls that show this address inflict one HP loss.",
+      "A paid cure removes the mark. Recheck the resulting HP loss through the standard track procedure."
+    ],
+    "outputs": [
+      "Marked position",
+      "possible HP loss"
+    ],
+    "related": [
+      "pool",
+      "hurt",
+      "cure"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_curse_blank",
+        "line": 3561,
+        "end": 3576
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "roll_round",
+        "line": 2097,
+        "end": 2176
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_undo_omen",
+        "line": 3578,
+        "end": 3599
+      }
+    ],
+    "actor": "Engine",
+    "target": "An unused blank face",
+    "cost": "1 HP when the marked blank lands",
+    "candidate_ops": [
+      "choice",
+      "target",
+      "set",
+      "effect"
+    ],
+    "native_boundary": "Point to a specific hand, die or face, record its previous state and update the live sheet and future pools."
+  },
+  "spawn": {
+    "id": "spawn",
+    "group": "Vitals and omens",
+    "title": "Spawn an omen foe",
+    "scope": "shared",
+    "when": "The Sanity table produces a spawn.",
+    "steps": [
+      "Use the current location and the omen foe definition to introduce an enemy.",
+      "Return the encounter consequence immediately. Do not leave a removable condition in the hand or a spendable cure."
+    ],
+    "outputs": [
+      "Local foe",
+      "threat"
+    ],
+    "related": [
+      "opening",
+      "clear"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_spawn_omen_enemy",
+        "line": 3601,
+        "end": 3640
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_apply_omen",
+        "line": 3496,
+        "end": 3542
+      }
+    ],
+    "actor": "Engine",
+    "target": "Current location and omen foe",
+    "cost": "Sanity table consequence",
+    "candidate_ops": [
+      "target",
+      "emit",
+      "call"
+    ],
+    "native_boundary": "Instantiate a foe in the current room and update threat and encounter state."
+  },
+  "cure": {
+    "id": "cure",
+    "group": "Vitals and omens",
+    "title": "Pay off an ailment",
+    "scope": "shared",
+    "when": "Choose an active ailment with a positive cure cost.",
+    "steps": [
+      "Resolve the actual ailment ID. Canonicalise legacy Resolve costs to Insight and combine matching names.",
+      "Check the complete cost before spending. Reject an unavailable, unaffordable or unpriced cure.",
+      "Deduct the cost, undo the saved face or blank change where applicable and remove only that ailment."
+    ],
+    "outputs": [
+      "Pool",
+      "active ailments",
+      "restored state"
+    ],
+    "related": [
+      "spend",
+      "prof",
+      "omen"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "cure_ailment",
+        "line": 3642,
+        "end": 3674
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_undo_omen",
+        "line": 3578,
+        "end": 3599
+      }
+    ],
+    "actor": "Player selects an ailment",
+    "target": "One stored ailment on the character",
+    "cost": "Exact cure bundle",
+    "candidate_ops": [
+      "choice",
+      "branch",
+      "adjust",
+      "effect"
+    ],
+    "native_boundary": "Identify the exact ailment instance and its stored reversal data. Remove only the matching effect after payment."
+  },
+  "end": {
+    "id": "end",
+    "group": "Vitals and omens",
+    "title": "End a life",
+    "scope": "shared",
+    "when": "A player reaches zero HP or zero Sanity.",
+    "steps": [
+      "Record the cause and add down and dead only once.",
+      "End an active campaign in defeat. Refuse subsequent actions that require a living actor. Keep the outcome distinct from a successful escape."
+    ],
+    "outputs": [
+      "Dead flag",
+      "campaign result"
+    ],
+    "related": [
+      "hurt",
+      "mind",
+      "ending"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_mark_player_dead",
+        "line": 3377,
+        "end": 3394
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_require_alive",
+        "line": 3396,
+        "end": 3398
+      }
+    ],
+    "actor": "Engine",
+    "target": "Player whose track reached zero",
+    "cost": "Terminal state",
+    "candidate_ops": [
+      "branch",
+      "end",
+      "emit"
+    ],
+    "native_boundary": "Apply the correct endpoint to the affected player and check who else remains in play."
+  },
+  "light": {
+    "id": "light",
+    "group": "World and time",
+    "title": "Calculate light and pressure",
+    "scope": "shared",
+    "when": "Enter a place, assess a perception check or pay a round toll.",
+    "steps": [
+      "Start with the location’s light. Add weather without counting a matching fog layer twice. Weather removes the positive advantage of a lit room before reducing light.",
+      "Add all lit hand sources and only the strongest available room or seen feature source. Ignore pack items, extinguished sources and unrevealed tucked lights.",
+      "An actually lit place stays lit. Otherwise clamp the effective level from pitch through dim. Carried light alone cannot create entry healing.",
+      "Read the Vision DC shift and Sanity delta from the effective climate. Only a genuinely lit arrival with no suppressing weather can restore one Sanity."
+    ],
+    "outputs": [
+      "Effective climate",
+      "Vision modifier",
+      "toll",
+      "entry heal"
+    ],
+    "related": [
+      "flame",
+      "mind",
+      "look",
+      "time"
+    ],
+    "rules": [
+      "env_severity",
+      "env_vision",
+      "env_sanity",
+      "lit_entry_heal"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_active_light_sources",
+        "line": 3294,
+        "end": 3324
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "light_reading",
+        "line": 3326,
+        "end": 3332
+      },
+      {
+        "file": "engine/dmcore/environment.py",
+        "symbol": "place_light",
+        "line": 82,
+        "end": 90
+      },
+      {
+        "file": "engine/dmcore/environment.py",
+        "symbol": "source_light",
+        "line": 104,
+        "end": 116
+      },
+      {
+        "file": "engine/dmcore/environment.py",
+        "symbol": "level_for",
+        "line": 119,
+        "end": 131
+      },
+      {
+        "file": "engine/dmcore/environment.py",
+        "symbol": "lit_entry_heal",
+        "line": 154,
+        "end": 160
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_environment_status",
+        "line": 3262,
+        "end": 3267
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_environment_weather",
+        "line": 3269,
+        "end": 3274
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_light_tables",
+        "line": 3276,
+        "end": 3281
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_actor_light_tier",
+        "line": 3283,
+        "end": 3292
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_environment_vision_mod",
+        "line": 3334,
+        "end": 3340
+      }
+    ],
+    "actor": "Engine",
+    "target": "Location, weather and active light sources",
+    "cost": "Derived",
+    "candidate_ops": [
+      "set",
+      "branch",
+      "adjust"
+    ],
+    "native_boundary": "Combine the room climate and active light sources. Supply both Vision and Sanity consequences to their callers."
+  },
+  "clock": {
+    "id": "clock",
+    "group": "World and time",
+    "title": "Dispatch clock events",
+    "scope": "shared",
+    "when": "A location, movement, combat, item, stat or named event occurs.",
+    "steps": [
+      "Construct an event with actor, owner and context. Scope place-round events to the place and world. Resolve the clock’s explicit or default trigger.",
+      "Check all or any filters, contextual requirements, gates and clearing conditions. Skip cleared clocks.",
+      "Advance the appropriate schedule or progress clock. Evaluate chance and record what fired against the clock owner.",
+      "Dispatch the operation through the engine. A catalogue label alone cannot implement an extra operation."
+    ],
+    "outputs": [
+      "Owner runtime",
+      "fired beats",
+      "event results"
+    ],
+    "related": [
+      "schedule",
+      "beat",
+      "time"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "emit_clock_event",
+        "line": 3722,
+        "end": 3786
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_advance_entity_clock",
+        "line": 3788,
+        "end": 3847
+      },
+      {
+        "file": "engine/dmcore/clocks.py",
+        "symbol": "match_trigger",
+        "line": 78,
+        "end": 164
+      },
+      {
+        "file": "engine/dmcore/clocks.py",
+        "symbol": "gated_out",
+        "line": 180,
+        "end": 188
+      },
+      {
+        "file": "engine/dmcore/clocks.py",
+        "symbol": "resolve_chance",
+        "line": 191,
+        "end": 223
+      }
+    ],
+    "actor": "Engine",
+    "target": "Clocks listening to this event",
+    "cost": "Trigger and chance gates",
+    "candidate_ops": [
+      "emit",
+      "condition",
+      "adjust",
+      "branch",
+      "call"
+    ],
+    "native_boundary": "Route typed events to matching world clocks with the correct scope. Retain progress, fired beats, delays and resets."
+  },
+  "schedule": {
+    "id": "schedule",
+    "group": "World and time",
+    "title": "Advance schedule or progress",
+    "scope": "shared",
+    "when": "A clock matches the current event.",
+    "steps": [
+      "Translate legacy after-round lists into a schedule. Maintain counters and fired keys per owner and clock ID.",
+      "For a schedule, compare the counter with authored thresholds. For progress, change a bounded amount and detect a newly filled clock.",
+      "Respect once-only and repeat settings. Keep saved state when leaving and re-entering a location."
+    ],
+    "outputs": [
+      "Counter",
+      "fired keys",
+      "threshold crossings"
+    ],
+    "related": [
+      "clock",
+      "beat",
+      "dock"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/clocks.py",
+        "symbol": "legacy_place_clocks",
+        "line": 12,
+        "end": 61
+      },
+      {
+        "file": "engine/dmcore/clocks.py",
+        "symbol": "advance_schedule",
+        "line": 226,
+        "end": 250
+      },
+      {
+        "file": "engine/dmcore/clocks.py",
+        "symbol": "advance_progress",
+        "line": 261,
+        "end": 294
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_fire_clock_beat",
+        "line": 3849,
+        "end": 3895
+      }
+    ],
+    "actor": "Engine",
+    "target": "Matched clock and its current progress",
+    "cost": "Authored tick or progress change",
+    "candidate_ops": [
+      "emit",
+      "condition",
+      "adjust",
+      "branch",
+      "call"
+    ],
+    "native_boundary": "Route typed events to matching world clocks with the correct scope. Retain progress, fired beats, delays and resets."
+  },
+  "beat": {
+    "id": "beat",
+    "group": "World and time",
+    "title": "Run a clock beat",
+    "scope": "shared",
+    "when": "A scheduled or progress beat fires.",
+    "steps": [
+      "Resolve the authored operation and owner. Narrative beats can record a note or emit a named event.",
+      "World operations can change climate, draw or wake an encounter, apply a status or run effects. Item operations can break an object or unlock a play.",
+      "The case also supplies cast-off and close-in operations. Keep the output line, optional sound and mechanical change together."
+    ],
+    "outputs": [
+      "Events",
+      "item or scene changes"
+    ],
+    "related": [
+      "status",
+      "effect",
+      "opening",
+      "dock"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_run_clock_beat",
+        "line": 3919,
+        "end": 4049
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_draw_threat",
+        "line": 4051,
+        "end": 4069
+      }
+    ],
+    "actor": "Engine",
+    "target": "Recipient named by a due beat",
+    "cost": "Authored consequence",
+    "candidate_ops": [
+      "branch",
+      "effect",
+      "emit",
+      "call"
+    ],
+    "native_boundary": "Map the selected beat's authored operation to a concrete mutation of the current scenario."
+  },
+  "condition": {
+    "id": "condition",
+    "group": "World and time",
+    "title": "Add or clear a named condition",
+    "scope": "shared",
+    "when": "A table action changes a condition on an entity.",
+    "steps": [
+      "When adding, insert the name once. Record the add event even if the name was present.",
+      "When removing, only change the list and record a removal when the name is present.",
+      "A named condition is separate from a timed enemy status or a curable omen. Follow the procedure that consumes it for its consequences."
+    ],
+    "outputs": [
+      "Condition membership",
+      "event"
+    ],
+    "related": [
+      "status",
+      "omen",
+      "effect"
+    ],
+    "rules": [
+      "conditions"
+    ],
+    "sources": [
+      {
+        "file": "engine/dmcore/session.py",
+        "symbol": "execute_action",
+        "line": 685,
+        "end": 701
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "add_condition",
+        "line": 7873,
+        "end": 7878
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "clear_condition",
+        "line": 7880,
+        "end": 7884
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "record_event",
+        "line": 7898,
+        "end": 7903
+      }
+    ],
+    "actor": "Session action",
+    "target": "One entity and a named condition",
+    "cost": "None",
+    "candidate_ops": [
+      "condition",
+      "emit"
+    ],
+    "native_boundary": "Keep the per-entity list and its event semantics distinct from timed effects."
+  },
+  "move": {
+    "id": "move",
+    "group": "World and time",
+    "title": "Move and arrive",
+    "scope": "shared",
+    "when": "A player chooses another place.",
+    "steps": [
+      "Refuse pending blows, a noticed living local foe, an already-used move for this round or a non-adjacent destination. Test the authored exit locks.",
+      "Commit the new place. Emit movement and arrival, discover adjacent routes and visible material, apply eligible entry healing and open journal hooks.",
+      "Run any case-specific arrival effects. Movement advances the counter and charges the destination without advancing its linger schedule. Apply the movement limit."
+    ],
+    "outputs": [
+      "Location",
+      "move marker",
+      "known places",
+      "environment"
+    ],
+    "related": [
+      "lock",
+      "light",
+      "journal",
+      "chamber",
+      "time",
+      "memory"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "set_location",
+        "line": 6855,
+        "end": 6953
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_foes_block_exit",
+        "line": 2312,
+        "end": 2327
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reveal_adjacent",
+        "line": 4381,
+        "end": 4408
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_lit_entry_heal",
+        "line": 4477,
+        "end": 4491
+      }
+    ],
+    "actor": "Player",
+    "target": "Reachable adjacent destination",
+    "cost": "Advances time, subject to movement allowance",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "call",
+      "emit"
+    ],
+    "native_boundary": "Expose actual exits, existing passage state, locks, threats and arrival events. Moving a card between zones would not update a character's location."
+  },
+  "lock": {
+    "id": "lock",
+    "group": "World and time",
+    "title": "Check or force a passage",
+    "scope": "shared",
+    "when": "A destination has a gated exit.",
+    "steps": [
+      "Accept an already forced exit or a satisfied authored branch. Alternatives are tested independently. Give the hint if blocked.",
+      "If forcing is offered, check the local state, prerequisites and commitment. Resolve the optional gate with excess and apply the matching effect.",
+      "A partial can open a passage at a price, as at the kiosk. Failure leaves it locked. Store the opened connection before a later move."
+    ],
+    "outputs": [
+      "Forced passage",
+      "effect",
+      "remaining pool"
+    ],
+    "related": [
+      "move",
+      "check",
+      "effect"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_exit_branch_ok",
+        "line": 7114,
+        "end": 7134
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_exit_lock_open",
+        "line": 7152,
+        "end": 7158
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "force_exit",
+        "line": 7210,
+        "end": 7348
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_mark_exit_forced",
+        "line": 7107,
+        "end": 7112
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_exit_lock",
+        "line": 7091,
+        "end": 7099
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_forced_exits",
+        "line": 7101,
+        "end": 7105
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_exit_lock_branches",
+        "line": 7136,
+        "end": 7150
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_exit_lock_blocks",
+        "line": 7160,
+        "end": 7173
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "exit_lock_info",
+        "line": 7175,
+        "end": 7208
+      }
+    ],
+    "actor": "Player when forcing an exit",
+    "target": "Selected gated passage",
+    "cost": "Branch prerequisites or authored payment",
+    "candidate_ops": [
+      "target",
+      "branch",
+      "call",
+      "emit"
+    ],
+    "native_boundary": "Expose actual exits, existing passage state, locks, threats and arrival events. Moving a card between zones would not update a character's location."
+  },
+  "glance": {
+    "id": "glance",
+    "group": "Discovery and memory",
+    "title": "See what is open",
+    "scope": "shared",
+    "when": "A living actor surveys the current place.",
+    "steps": [
+      "Reveal accessible open material without charging a point or rolling a die.",
+      "Preserve existing visibility and record the observation. Keep tucked objects hidden until examination.",
+      "Looking harder is a separate paid action."
+    ],
+    "outputs": [
+      "Observed features",
+      "visible objects"
+    ],
+    "related": [
+      "look",
+      "examine",
+      "take",
+      "memory"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "glance",
+        "line": 4447,
+        "end": 4475
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reveal_open_objects",
+        "line": 4410,
+        "end": 4425
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_seen_place_prose",
+        "line": 4262,
+        "end": 4274
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_scene",
+        "line": 3149,
+        "end": 3173
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "scene",
+        "line": 3175,
+        "end": 3177
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_here_objects",
+        "line": 3238,
+        "end": 3241
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_here_features",
+        "line": 3258,
+        "end": 3259
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "needs_glance",
+        "line": 4427,
+        "end": 4444
+      }
+    ],
+    "actor": "Player",
+    "target": "Visible part of the current place",
+    "cost": "Free",
+    "candidate_ops": [
+      "target",
+      "condition",
+      "branch"
+    ],
+    "native_boundary": "The engine must supply only the features and exits visible to this viewer."
+  },
+  "look": {
+    "id": "look",
+    "group": "Discovery and memory",
+    "title": "Look harder",
+    "scope": "shared",
+    "when": "A living player spends one Vision.",
+    "steps": [
+      "Keep the current round. Refuse an unaffordable attempt before rolling. Deduct one Vision and retain anything already visible.",
+      "Resolve perception with Vision, base 12 and partial width 3. Apply light, local modifiers and omens.",
+      "Success or critical reveals all remaining features and eligible marks. Partial reveals the first new feature and up to one mark. Failure reveals no new hidden material.",
+      "Reveal eligible objects associated with seen features. Tucked objects still require examination. Full success or critical earns one face point."
+    ],
+    "outputs": [
+      "Known features",
+      "marks",
+      "face points",
+      "pool"
+    ],
+    "related": [
+      "check",
+      "light",
+      "examine",
+      "improve"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "look",
+        "line": 4494,
+        "end": 4617
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reveal_weak_points",
+        "line": 697,
+        "end": 749
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_award_check_points",
+        "line": 6157,
+        "end": 6161
+      }
+    ],
+    "actor": "Player",
+    "target": "Current scene and eligible foe marks",
+    "cost": "1 Vision",
+    "candidate_ops": [
+      "adjust",
+      "roll",
+      "read",
+      "branch",
+      "emit"
+    ],
+    "native_boundary": "The tested check covers the outcome band. Spend Vision, reveal eligible features and credit only new discoveries in the full action.",
+    "example": "slipway_look"
+  },
+  "examine": {
+    "id": "examine",
+    "group": "Discovery and memory",
+    "title": "Examine a feature",
+    "scope": "shared",
+    "when": "Choose an accessible feature or present foe.",
+    "steps": [
+      "Resolve its identity, visibility and blockers. Respect any required object before paying the authored cost.",
+      "A gated first opening checks the bundle and rolls if required. A partial or miss can leave it shut for a retry. A full checked opening earns a face point.",
+      "Apply discovery, reveal tucked contents and run authored facts, sounds, effects or encounter changes. Known enemy marks have a separate examination path."
+    ],
+    "outputs": [
+      "Feature state",
+      "discoveries",
+      "consequences"
+    ],
+    "related": [
+      "check",
+      "marks",
+      "take",
+      "facts"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "examine",
+        "line": 5004,
+        "end": 5238
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_blocker_still_on",
+        "line": 4276,
+        "end": 4297
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_examine_weak_point",
+        "line": 4900,
+        "end": 5001
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_match_feature",
+        "line": 4619,
+        "end": 4629
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_features_at",
+        "line": 3247,
+        "end": 3256
+      }
+    ],
+    "actor": "Player",
+    "target": "Accessible feature or present foe",
+    "cost": "Feature-specific cost",
+    "candidate_ops": [
+      "target",
+      "condition",
+      "call",
+      "unlock"
+    ],
+    "native_boundary": "Resolve a specific feature, foe or mark against what this character can already see or recall."
+  },
+  "study": {
+    "id": "study",
+    "group": "Discovery and memory",
+    "title": "Study and recall a mark",
+    "scope": "shared",
+    "when": "An observed feature carries a mark.",
+    "steps": [
+      "First study requires visibility and the mark’s cost, defaulting to one Vision. Use its check. Record the mark on success or critical and award the eligible point.",
+      "Recall requires an already studied mark. Spend one Insight to unlock the linked journal material.",
+      "Remember studied and recalled IDs. Repeating a known result returns its text without paying the first-time charge again."
+    ],
+    "outputs": [
+      "Seen marks",
+      "recalled marks",
+      "journal"
+    ],
+    "related": [
+      "look",
+      "check",
+      "journal"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "study_mark",
+        "line": 4632,
+        "end": 4707
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "recall_mark",
+        "line": 4710,
+        "end": 4763
+      }
+    ],
+    "actor": "Player",
+    "target": "A visible mark, then its remembered record",
+    "cost": "Study normally costs 1 Vision, recall 1 Insight",
+    "candidate_ops": [
+      "target",
+      "condition",
+      "call",
+      "unlock"
+    ],
+    "native_boundary": "Resolve a specific feature, foe or mark against what this character can already see or recall."
+  },
+  "read": {
+    "id": "read",
+    "group": "Discovery and memory",
+    "title": "Read evidence",
+    "scope": "shared",
+    "when": "The player can access a readable object.",
+    "steps": [
+      "Require a readable note and a legal location or possession. Reading leaves the object where it is.",
+      "An optional check must succeed or critically succeed. A partial or failure yields a retry response. Checked success can award a face point.",
+      "Impart the page, named facts and places, then process any separate authored effect and journal trigger. Repeated knowledge remains deduplicated."
+    ],
+    "outputs": [
+      "Page",
+      "learned facts",
+      "places",
+      "journal"
+    ],
+    "related": [
+      "check",
+      "facts",
+      "journal"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "read",
+        "line": 4841,
+        "end": 4898
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_can_read",
+        "line": 4792,
+        "end": 4811
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_impart_page",
+        "line": 4813,
+        "end": 4838
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_page_note",
+        "line": 4765,
+        "end": 4774
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_pack_item_unread",
+        "line": 4776,
+        "end": 4790
+      }
+    ],
+    "actor": "Player",
+    "target": "Accessible readable item",
+    "cost": "Optional check on the object",
+    "candidate_ops": [
+      "target",
+      "choice",
+      "branch",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Read the selected page or conversation topic, enforce its availability and forward the resulting facts."
+  },
+  "talk": {
+    "id": "talk",
+    "group": "Discovery and memory",
+    "title": "Speak to a character",
+    "scope": "shared",
+    "when": "A present speaker is available outside combat.",
+    "steps": [
+      "Resolve a present speaker, topic and any local conditions. Use the authored knowledge and staged conversation hooks.",
+      "Route the skiffman and Quilp through their dedicated procedures. Town conversations can advance conversation counts and unlock evidence.",
+      "Record what the player learned. The GM may perform a line but the procedure owns knowledge, charges and consequences."
+    ],
+    "outputs": [
+      "Conversation state",
+      "facts",
+      "journal"
+    ],
+    "related": [
+      "captain",
+      "bargain",
+      "facts",
+      "memory"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "talk",
+        "line": 5241,
+        "end": 5373
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_talk_town_npc",
+        "line": 5392,
+        "end": 5431
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_bump_journal_talk",
+        "line": 5374,
+        "end": 5381
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_present_npc",
+        "line": 6346,
+        "end": 6353
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_first_present_npc",
+        "line": 5383,
+        "end": 5390
+      }
+    ],
+    "actor": "Player chooses speaker and topic",
+    "target": "Present speaker and available dialogue",
+    "cost": "Topic-specific",
+    "candidate_ops": [
+      "target",
+      "choice",
+      "branch",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Read the selected page or conversation topic, enforce its availability and forward the resulting facts."
+  },
+  "memory": {
+    "id": "memory",
+    "group": "Discovery and memory",
+    "title": "Remember what was mentioned",
+    "scope": "shared",
+    "when": "A visit, a page or narration supplies a name.",
+    "steps": [
+      "Learn place IDs once and touch their codex records. A spoken place name can identify an exit from the current location.",
+      "For a narrated feature or item, require it to be seen or revealed in this scene. A matching word cannot uncover hidden content.",
+      "Keep noted IDs for this player and scene. Persist new entries without duplicating earlier ones."
+    ],
+    "outputs": [
+      "Known places",
+      "noted IDs"
+    ],
+    "related": [
+      "glance",
+      "look",
+      "move",
+      "codex"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "learn_places",
+        "line": 4171,
+        "end": 4189
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "learn_places_mentioned",
+        "line": 4191,
+        "end": 4205
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "remember",
+        "line": 4207,
+        "end": 4221
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "note_mentions",
+        "line": 4223,
+        "end": 4245
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_named_in",
+        "line": 4248,
+        "end": 4260
+      }
+    ],
+    "actor": "Narration and discovery hooks",
+    "target": "Known places and seen feature or object IDs",
+    "cost": "None",
+    "candidate_ops": [
+      "condition",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Require per-seat discovery records and the scene’s allowed names before matching a mention."
+  },
+  "facts": {
+    "id": "facts",
+    "group": "Discovery and memory",
+    "title": "Learn facts and update objectives",
+    "scope": "shared",
+    "when": "A check, page, conversation or effect teaches a fact.",
+    "steps": [
+      "Check whether the actor already knows it. Store new knowledge with the intended audience.",
+      "Evaluate objective requirements and authored updates. A reveal can replace the wording of an unfinished objective without completing it.",
+      "Record changes with the previous description. Completed aims keep their final wording. Apply journal and world hooks where defined."
+    ],
+    "outputs": [
+      "Known facts",
+      "objective status",
+      "wording"
+    ],
+    "related": [
+      "journal",
+      "chamber",
+      "ending"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_impart_fact_id",
+        "line": 6355,
+        "end": 6364
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_on_facts_learned",
+        "line": 7069,
+        "end": 7089
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_reword_objectives",
+        "line": 7044,
+        "end": 7067
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_complete_objective",
+        "line": 7035,
+        "end": 7042
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "set_objective",
+        "line": 7864,
+        "end": 7871
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "record_fact",
+        "line": 7887,
+        "end": 7895
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_objective_status",
+        "line": 7031,
+        "end": 7033
+      }
+    ],
+    "actor": "Engine or GM",
+    "target": "Knowledge recipients and objectives",
+    "cost": "None",
+    "candidate_ops": [
+      "condition",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Store per-character and shared knowledge separately. Deduplicate awards and update visible objectives, journal entries and codex records."
+  },
+  "journal": {
+    "id": "journal",
+    "group": "Discovery and memory",
+    "title": "Unlock the journal",
+    "scope": "shared",
+    "when": "Start, arrival or a named discovery matches a journal rule.",
+    "steps": [
+      "Read the external journal definitions and the actor’s unlocked IDs. Match the event and its specific fields.",
+      "Unlock the root when an expansion arrives first. Group expansions under their parent and avoid repeated unlocks.",
+      "Return known material only. The author workbook can inspect all entries, including unrevealed ones."
+    ],
+    "outputs": [
+      "Actor journal IDs",
+      "grouped entries"
+    ],
+    "related": [
+      "facts",
+      "read",
+      "codex"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_journal_trigger_matches",
+        "line": 6418,
+        "end": 6456
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_unlock_journal",
+        "line": 6458,
+        "end": 6467
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_unlock_journal_ids",
+        "line": 6385,
+        "end": 6416
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "journal_for",
+        "line": 6486,
+        "end": 6532
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_journal_book",
+        "line": 6370,
+        "end": 6372
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_journal_unlocked_ids",
+        "line": 6374,
+        "end": 6376
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_journal_by_id",
+        "line": 6378,
+        "end": 6383
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_journal_page_for",
+        "line": 6469,
+        "end": 6484
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_journal_see_enemies_here",
+        "line": 4153,
+        "end": 4169
+      }
+    ],
+    "actor": "Engine",
+    "target": "Eligible entries for one character",
+    "cost": "Unlock conditions",
+    "candidate_ops": [
+      "condition",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Store per-character and shared knowledge separately. Deduplicate awards and update visible objectives, journal entries and codex records."
+  },
+  "codex": {
+    "id": "codex",
+    "group": "Discovery and memory",
+    "title": "Update the codex",
+    "scope": "shared",
+    "when": "See a foe, observe its behaviour, acquire an object or review a page.",
+    "steps": [
+      "Use the stable template or encounter identity to group repeated observations. Update enemy and item knowledge from witnessed events.",
+      "Record discoveries, observed moves and defeats as distinct milestones. Preserve per-actor read and review state.",
+      "The journal panels combine known locations, evidence, enemies, gear and help. Keep author-only details separate from player knowledge."
+    ],
+    "outputs": [
+      "Discovery records",
+      "reviewed entries"
+    ],
+    "related": [
+      "journal",
+      "take",
+      "stage",
+      "clear"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "journal_codex",
+        "line": 6653,
+        "end": 6782
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_note_seen_enemy",
+        "line": 4081,
+        "end": 4091
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_note_enemy_attack",
+        "line": 4093,
+        "end": 4114
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_note_enemy_defeated",
+        "line": 4116,
+        "end": 4134
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_note_discovered_item",
+        "line": 4136,
+        "end": 4151
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "review_journal_entry",
+        "line": 6557,
+        "end": 6571
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_codex_state",
+        "line": 6535,
+        "end": 6537
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_codex_touch",
+        "line": 6539,
+        "end": 6555
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_codex_status_for",
+        "line": 6573,
+        "end": 6579
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_codex_card",
+        "line": 6581,
+        "end": 6601
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_enemy_codex_source",
+        "line": 6603,
+        "end": 6618
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_enemy_card_fields",
+        "line": 6620,
+        "end": 6651
+      }
+    ],
+    "actor": "Engine",
+    "target": "Observed characters, locations and objects",
+    "cost": "None",
+    "candidate_ops": [
+      "condition",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Store per-character and shared knowledge separately. Deduplicate awards and update visible objectives, journal entries and codex records."
+  },
+  "variant": {
+    "id": "variant",
+    "group": "The Bell’s Red Requiem",
+    "title": "Choose the case variant",
+    "scope": "case",
+    "when": "Build the scenario for a seed.",
+    "steps": [
+      "Pick a sorted variant using the seed modulo the number of variants, with the first as the unseeded default. Store the lodging as a GM secret.",
+      "Keep only matching variant objects and clean removed references. Normalise the surviving chapel key to its canonical identity.",
+      "The case has three alternatives. Do not place every version of its clues in one playthrough."
+    ],
+    "outputs": [
+      "Active clues",
+      "secret",
+      "chapel key location"
+    ],
+    "related": [
+      "dock",
+      "facts",
+      "lock"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/scenario.py",
+        "symbol": "_apply_case_variant",
+        "line": 1126,
+        "end": 1191
+      },
+      {
+        "file": "engine/dmcore/scenario.py",
+        "symbol": "build_campaign",
+        "line": 825,
+        "end": 1124
+      }
+    ],
+    "actor": "Campaign setup",
+    "target": "One consistent scenario variant",
+    "cost": "Seeded selection",
+    "candidate_ops": [
+      "branch",
+      "set"
+    ],
+    "native_boundary": "Use the campaign seed to bind the case variant before placing the matching object instances."
+  },
+  "dock": {
+    "id": "dock",
+    "group": "The Bell’s Red Requiem",
+    "title": "Run the Slipway clock",
+    "scope": "case",
+    "when": "The party lingers at the starting location.",
+    "steps": [
+      "The Slipway starts lit. On counted rounds one and two play the whisper and warning. The normal cast-off is round three.",
+      "The fourth beat changes the climate to fog. The fifth closes in. The sixth adds the fish incident. The schedule and its authored conditions govern the actual firing.",
+      "The skiffman’s wait route can delay departure. Movement alone does not consume a counted beat. A new foe’s introduction may defer its first blow."
+    ],
+    "outputs": [
+      "Location clock",
+      "skiff state",
+      "climate",
+      "threat"
+    ],
+    "related": [
+      "clock",
+      "captain",
+      "opening",
+      "light"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_tick_clock",
+        "line": 3897,
+        "end": 3917
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_run_clock_beat",
+        "line": 3919,
+        "end": 4049
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_captain_leaves",
+        "line": 3214,
+        "end": 3236
+      }
+    ],
+    "actor": "Engine",
+    "target": "Slipway timeline",
+    "cost": "One tick per counted round",
+    "candidate_ops": [
+      "condition",
+      "adjust",
+      "emit",
+      "call"
+    ],
+    "native_boundary": "Use the Slipway's particular schedule with persisted skiff state, climate and arrival flags."
+  },
+  "captain": {
+    "id": "captain",
+    "group": "The Bell’s Red Requiem",
+    "title": "Resolve the skiffman’s choices",
+    "scope": "case",
+    "when": "The skiffman is present and the chosen topic is legal.",
+    "steps": [
+      "Questioning him reveals the item topic. The request requires one Insight at DC 12. A partial or miss establishes refusal. An unpaid request does not.",
+      "Only after refusal can the alternative Brawn route be tested. Both checked routes spend their cost. A forced success grants the item, costs one Sanity and leaves the skiff abandoned.",
+      "Wait costs one Insight at DC 12. One success delays departure by three. A repeated success cannot extend it again.",
+      "A plea uses the legacy Resolve name for Insight at DC 12. Success leaves with the skiffman and wins. Failure or staying behind can bring danger. A plain departure and a successful plea have distinct engine paths."
+    ],
+    "outputs": [
+      "Mention",
+      "refusal",
+      "captain",
+      "inventory",
+      "possible ending"
+    ],
+    "related": [
+      "talk",
+      "check",
+      "dock",
+      "ending"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "talk",
+        "line": 5241,
+        "end": 5373
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_ask_him_to_wait",
+        "line": 5702,
+        "end": 5740
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_ask_for_the_knife",
+        "line": 5462,
+        "end": 5573
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "knife_state",
+        "line": 5657,
+        "end": 5700
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "remain",
+        "line": 5798,
+        "end": 5811
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "depart",
+        "line": 5760,
+        "end": 5796
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "knife_routes",
+        "line": 5583,
+        "end": 5628
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_knife_route_for",
+        "line": 5630,
+        "end": 5645
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_knife_info",
+        "line": 5647,
+        "end": 5655
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_hand_over",
+        "line": 5742,
+        "end": 5758
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_captain_at_current",
+        "line": 3179,
+        "end": 3189
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "captain_state",
+        "line": 3191,
+        "end": 3202
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_skiff_at_dock",
+        "line": 3208,
+        "end": 3212
+      }
+    ],
+    "actor": "Player chooses a topic",
+    "target": "Present skiffman and the departure state",
+    "cost": "Topic-specific Insight or Brawn payment",
+    "candidate_ops": [
+      "choice",
+      "branch",
+      "adjust",
+      "emit"
+    ],
+    "native_boundary": "Bind the chosen topic to the skiffman's presence and delayed departure schedule."
+  },
+  "bargain": {
+    "id": "bargain",
+    "group": "The Bell’s Red Requiem",
+    "title": "Complete Quilp’s bargain",
+    "scope": "case",
+    "when": "Meet Mortimer Quilp with the red-seal scrap.",
+    "steps": [
+      "Verify his presence, the scrap and an available unlock. Transfer the scrap and update the bargain facts and objective.",
+      "Add a blank Ember die and three face points. With the current four-die start this is the fifth die, despite the historical third-die identifier.",
+      "Refresh the unlocked count and proficiency. Refuse a repeated grant."
+    ],
+    "outputs": [
+      "Extra die",
+      "points",
+      "objective"
+    ],
+    "related": [
+      "improve",
+      "prof",
+      "bind",
+      "transfer"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_talk_quilp",
+        "line": 5433,
+        "end": 5460
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "complete_quilp_bargain",
+        "line": 6294,
+        "end": 6344
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "unlock_third_die",
+        "line": 6250,
+        "end": 6292
+      }
+    ],
+    "actor": "Player",
+    "target": "Quilp and the character’s dice",
+    "cost": "Hand over the red-seal scrap",
+    "candidate_ops": [
+      "condition",
+      "branch",
+      "unlock",
+      "emit"
+    ],
+    "native_boundary": "Require the case-specific scrap, grant the extra die once and refresh the sheet."
+  },
+  "chamber": {
+    "id": "chamber",
+    "group": "The Bell’s Red Requiem",
+    "title": "Wake the square encounter",
+    "scope": "case",
+    "when": "The party reaches the Old Ones Chamber.",
+    "steps": [
+      "On the first summoning discovery, teach the fact and reveal the return to the square.",
+      "Move the Bell Horror encounter into the square. Follow encounter wake and appearance rules there.",
+      "The chamber is an authored destination. Reaching it alone does not finish the case."
+    ],
+    "outputs": [
+      "Summoning fact",
+      "encounter location"
+    ],
+    "related": [
+      "facts",
+      "opening",
+      "boss"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "set_location",
+        "line": 6855,
+        "end": 6953
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "wake_encounter_here",
+        "line": 6955,
+        "end": 6982
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_draw_threat",
+        "line": 4051,
+        "end": 4069
+      }
+    ],
+    "actor": "Engine on first discovery",
+    "target": "Chamber, square and encounter",
+    "cost": "Discovery condition",
+    "candidate_ops": [
+      "condition",
+      "branch",
+      "emit",
+      "call"
+    ],
+    "native_boundary": "Read the encounter's activation flags, the room and its travelling or waiting opponents."
+  },
+  "boss": {
+    "id": "boss",
+    "group": "The Bell’s Red Requiem",
+    "title": "Read the Sealed Abomata’s dice",
+    "scope": "case",
+    "when": "The case’s boss opens a turn.",
+    "steps": [
+      "Capture both d20s once. Keep the higher natural face and add 2 for the hit total. Separately sum the two faces to select the row.",
+      "For 8 and 15 the kept face is 15, the attack total 17 and the row sum 23. That selects Seal-Scream. Its extra Sanity cost applies only on a hit.",
+      "The encounter defines four bands, two marks and a glancing body rule. These values belong to this enemy."
+    ],
+    "outputs": [
+      "Two faces",
+      "chosen row",
+      "held result"
+    ],
+    "related": [
+      "stage",
+      "react",
+      "settle",
+      "marks"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "begin_pending_attack",
+        "line": 1609,
+        "end": 1714
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_boss_attack_row",
+        "line": 598,
+        "end": 606
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_scale_body_shot",
+        "line": 657,
+        "end": 680
+      }
+    ],
+    "actor": "Engine",
+    "target": "Sealed Abomata and the defender",
+    "cost": "Row-specific effects on a hit",
+    "candidate_ops": [
+      "roll",
+      "read",
+      "set",
+      "branch"
+    ],
+    "native_boundary": "The tested pair supplies the kept face, total, sum and band. The pending blow still needs the table row's damage, Sanity effect, marks and body rule.",
+    "example": "abomata"
+  },
+  "ending": {
+    "id": "ending",
+    "group": "The Bell’s Red Requiem",
+    "title": "Finish or escape",
+    "scope": "case",
+    "when": "A victory condition is evaluated.",
+    "steps": [
+      "An early successful plea is its own victory. The longer route requires Jamerson’s fate or an accepted completed equivalent and a fallen Bell Horror when the case check runs.",
+      "Grant the escape key and mayor’s letter, complete Silence the Bell, teach the fall and clear outstanding threat state. The case is still active during escape.",
+      "Enter the forest via the unlocked route, or depart on the abandoned skiff. A boat already taken away cannot be used. Finish Escape Minster and record the route.",
+      "Keep death by Health or Sanity as a separate terminal path."
+    ],
+    "outputs": [
+      "Victory",
+      "escape state",
+      "objectives",
+      "route"
+    ],
+    "related": [
+      "end",
+      "captain",
+      "chamber",
+      "facts"
+    ],
+    "rules": [],
+    "sources": [
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_maybe_finish_case",
+        "line": 7357,
+        "end": 7408
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_escape_phase",
+        "line": 7350,
+        "end": 7355
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_finish_escape",
+        "line": 7424,
+        "end": 7441
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_left_with_the_skiff",
+        "line": 7410,
+        "end": 7422
+      },
+      {
+        "file": "engine/dmcore/engine.py",
+        "symbol": "_skiff_abandoned",
+        "line": 3204,
+        "end": 3206
+      }
+    ],
+    "actor": "Player chooses an available exit",
+    "target": "Party, case state and escape route",
+    "cost": "Route prerequisites",
+    "candidate_ops": [
+      "condition",
+      "branch",
+      "end"
+    ],
+    "native_boundary": "Bind the terminal result to the case's actual escape and victory predicates and remaining survivors."
+  }
+}

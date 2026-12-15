@@ -146,6 +146,9 @@ impl Studio {
             _ => json!(amount),
         };
         self.set_mechanic(&id, value);
+        if kind != "switch" && kind != "list" && kind != "dice" && kind != "table" {
+            crate::procedure_ui::bind_number_value(self, &id, amount);
+        }
     }
 
     fn next_value_id(&self) -> String {

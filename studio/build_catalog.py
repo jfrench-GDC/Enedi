@@ -235,6 +235,7 @@ def project(profile: dict, says: dict) -> dict:
         "mechanics": {
             **(profile.get("rules") or {}),
             **({"procedures": profile["procedures"]} if isinstance(profile.get("procedures"), dict) else {}),
+            **({"catalogue": profile["mechanic_catalogue"]} if isinstance(profile.get("mechanic_catalogue"), list) else {}),
         },
         "wait_lines": profile.get("wait") or {},
         **ruling_groups(profile),
@@ -519,6 +520,8 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         values = dict(draft[field])
         if field == "mechanics" and isinstance(values.get("procedures"), dict):
             profile["procedures"] = values.pop("procedures")
+        if field == "mechanics":
+            values.pop("catalogue", None)
         defaults = dict((current_or_source or {}).get(target) or {})
         author_sheet = str(profile.get("sheet") or family_sheet(str(profile.get("family") or "")) or "")
         # Allow die_kinds when the sheet's ruling defaults include them (Dicebound).

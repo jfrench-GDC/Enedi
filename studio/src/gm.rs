@@ -571,7 +571,15 @@ fn inspector(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
             page.child(backlinks(k, world, &name)).key(format!("gm-inspect-{kind}-{id}"))
         }
     };
-    shell::scrolling(col().w_full().px(16.0).py(14.0).child(body)).key("gm-inspector")
+    shell::scrolling(
+        col()
+            .w_full()
+            .px(16.0)
+            .py(14.0)
+            .child(shell::kicker(k, "Rehearsal"))
+            .child(body),
+    )
+    .key("gm-inspector")
 }
 
 fn kind_label(kind: &str) -> &'static str {

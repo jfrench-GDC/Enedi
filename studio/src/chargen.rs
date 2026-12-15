@@ -405,21 +405,24 @@ fn library_entries(s: &Studio, book: &Book) -> Vec<Entry> {
 
 /// Table settings → Characters: the premades a ruleset offers at the start of
 /// every run, and the builder that writes its own.
-pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
+pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
+    let k = &shell::paper_kit();
     let schema = book.character_library.get("schema").cloned().unwrap_or(Value::Null);
     if !schema.is_object() {
-        let mut page = page_frame().padding(24.0).gap(16.0);
+        let mut page = page_frame(k).padding(24.0).gap(16.0);
         if s.compiles_from_rules() && s.book_editable() {
-            page = page.child(sheet_definition(s, k, book));
+            page = page.child(sheet_definition(s, k, book)).child(people_author(s, k, book));
+        } else {
+            page = page.child(shell::prose(k, "Save this ruleset to give it a character sheet."));
         }
-        return page.child(shell::prose(k, "Save this ruleset to give it a character sheet."));
+        return page;
     }
     if let Some(author) = s.chargen.author.as_ref().filter(|a| a.book == book.id) {
         let state = json!({ "character_choice": {
             "ruleset": book.id, "ruleset_name": book.name, "schema": schema,
             "premades": [], "draft": author.echo, "stacked": true,
         }});
-        let mut page = page_frame()
+        let mut page = page_frame(k)
             .child(library_header(k, book, &schema, if author.index.is_some() { "EDITING" } else { "NEW CHARACTER" }))
             .child(builder(s, k, layer, &state))
             .child(author_actions(s, k));
@@ -481,7 +484,7 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
             .child(pool_panel(s, k, &entry.sheet)),
         None => col().padding(18.0).child(faint(k, "No premade characters yet.")),
     };
-    let mut page = page_frame().child(library_header(k, book, &schema, "CHARACTERS"));
+    let mut page = page_frame(k).child(library_header(k, book, &schema, "CHARACTERS"));
     if s.compiles_from_rules() && s.book_editable() {
         page = page.child(sheet_definition(s, k, book).padding(14.0).pl(shell::PAGE_INSET));
     }
@@ -608,6 +611,129 @@ fn sheet_name(s: &Studio, key: &str) -> String {
         .unwrap_or_default()
 }
 
+fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
+    let mut panel = col()
+        .key("character-people")
+        .w_full()
+        .gap(8.0)
+        .child(kicker(k, "PEOPLE"));
+    if book.characters.is_empty() {
+        panel = panel.child(faint(
+            k,
+            "No characters yet. A person starts with the fields and tracks above.",
+        ));
+    }
+    for person in &book.characters {
+        let id = str_of(person, "id");
+        let name = str_of(person, "name");
+        if id.is_empty() {
+            continue;
+        }
+        panel = panel.child(faint(k, &format!("{name}")).key(format!("character-person-{id}")));
+        panel = panel.child(person_numbers(k, book, person));
+    }
+    let book_id = book.id.clone();
+    panel
+        .child(crate::pickers::text_line(k, s, "@character.person", "Character name", |_, _| {}))
+        .child(
+            Button::new("Add a character")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| add_person(s, &book_id))
+                .build(k)
+                .h(36.0)
+                .key("character-add-person"),
+        )
+}
+
+fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {
+    let person_id = str_of(person, "id");
+    let mut line = row().w_full().gap(8.0).flex_wrap();
+    for key in ["fields", "tracks"] {
+        let Some(list) = book.character.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for field in list {
+            let field_id = field.get("id").and_then(Value::as_str).unwrap_or("");
+            if field_id.is_empty() {
+                continue;
+            }
+            let current = person.get(field_id).and_then(Value::as_i64).unwrap_or_else(|| {
+                field.get("initial").and_then(Value::as_i64).unwrap_or(0)
+            });
+            let book_id = book.id.clone();
+            let who = person_id.clone();
+            let stat = field_id.to_string();
+            let state = NumberFieldState::new(Some(current as f64));
+            line = line.child(
+                NumberField::new(&state)
+                    .label(field_id)
+                    .integer()
+                    .stepper(true)
+                    .step(1.0)
+                    .range(0.0..=99.0)
+                    .allow_empty(false)
+                    .width(Some(120.0))
+                    .on_change(move |s: &mut Studio, next: Option<f64>| {
+                        let Some(next) = next else { return };
+                        set_person_number(s, &book_id, &who, &stat, next.round() as i64);
+                    })
+                    .build(k)
+                    .key(format!("character-{person_id}-{field_id}")),
+            );
+        }
+    }
+    line
+}
+
+fn set_person_number(s: &mut Studio, book_id: &str, person_id: &str, field: &str, value: i64) {
+    if let Some(book) = s.books.iter_mut().find(|book| book.id == book_id) {
+        if let Some(person) = book.characters.iter_mut().find(|person| str_of(person, "id") == person_id) {
+            if let Some(object) = person.as_object_mut() {
+                object.insert(field.to_string(), json!(value));
+            }
+        }
+    }
+    s.dirty = true;
+}
+
+fn add_person(s: &mut Studio, book_id: &str) {
+    let named = s
+        .drafts
+        .get("@character.person")
+        .map(|edit| edit.text.trim().to_string())
+        .unwrap_or_default();
+    let name = if named.is_empty() { "Character".to_string() } else { named };
+    let Some(book) = s.books.iter_mut().find(|book| book.id == book_id) else {
+        return;
+    };
+    let mut id = crate::model::slug(&name);
+    if id.is_empty() {
+        id = "character".into();
+    }
+    let mut n = 2u32;
+    let base = id.clone();
+    while book.characters.iter().any(|person| str_of(person, "id") == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    let mut person = json!({"id": id, "name": name});
+    for key in ["fields", "tracks"] {
+        let Some(list) = book.character.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for field in list {
+            let field_id = field.get("id").and_then(Value::as_str).unwrap_or("");
+            if field_id.is_empty() {
+                continue;
+            }
+            let initial = field.get("initial").and_then(Value::as_i64).unwrap_or(0);
+            person[field_id] = json!(initial);
+        }
+    }
+    book.characters.push(person);
+    s.dirty = true;
+}
+
 fn add_sheet_field(s: &mut Studio, id: &str) {
     let named = sheet_name(s, "@character.field");
     let field_id = if named.is_empty() { "nerve".to_string() } else { named };
@@ -659,14 +785,15 @@ fn add_sheet_track(s: &mut Studio, id: &str) {
     s.dirty = true;
 }
 
-fn page_frame() -> El {
+fn page_frame(k: &Kit) -> El {
     col()
         .key("chargen-library")
         .w_full()
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#1B2838"))
+        .fill(crate::paper::paper())
+        .child(crate::paper::hero(k, "Design  /  Characters", "Characters"))
 }
 
 fn error_line(k: &Kit, message: &str) -> El {
@@ -1302,8 +1429,14 @@ fn card_face(k: &Kit, name: &str, concept: &str, glance: &str, on: bool) -> El {
         .gap(4.0)
         .padding(12.0)
         .radius(6.0)
-        .fill(if on { shell::color("#243447") } else { shell::color("#E8DCC8").alpha(0.04) })
-        .border(1.0, if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.14) })
+        .fill(if on {
+            if k.dark { shell::color("#243447") } else { shell::color("#FFF6E4") }
+        } else if k.dark {
+            shell::color("#E8DCC8").alpha(0.04)
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .border(1.0, if on { shell::brass() } else { shell::color("#CBB498") })
         .child(display(k, name, 16.0));
     if !concept.is_empty() {
         body = body.child(lead(k, concept));
@@ -2593,7 +2726,7 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
 fn display(k: &Kit, value: &str, size: f32) -> El {
     text(value.to_owned())
         .font(TextStyle { family: Family::Named("IM FELL English"), size, weight: 400.0, ..k.ty.body_medium })
-        .color(shell::cream())
+        .color(if k.dark { shell::cream() } else { crate::paper::ink() })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -2622,7 +2755,7 @@ fn label_el(k: &Kit, value: &str) -> El {
 fn lead(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle { size: 13.0, ..k.ty.small })
-        .color(shell::color("#C4B7A4"))
+        .color(if k.dark { shell::color("#C4B7A4") } else { crate::paper::soft() })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -2631,7 +2764,7 @@ fn lead(k: &Kit, value: &str) -> El {
 fn faint(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle { size: 11.5, ..k.ty.small })
-        .color(shell::muted())
+        .color(if k.dark { shell::muted() } else { crate::paper::soft() })
         .wrap()
         .w_full()
         .min_w(0.0)

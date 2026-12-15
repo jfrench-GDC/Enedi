@@ -14,12 +14,75 @@ use crate::model::{RulesKit, Selection, Studio};
 use crate::pickers;
 use crate::shell;
 
+fn kit_records(s: &Studio, k: &Kit, kind: Option<&str>, id: Option<&str>) -> El {
+    let Some(book) = s.open_book_doc() else {
+        return col().padding(16.0).child(shell::prose(k, "Open a ruleset."));
+    };
+    let heading = kind.unwrap_or("Kit");
+    let mut panel = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(shell::kicker(k, "Records"))
+        .child(crate::paper::side_title(k, heading));
+    if let (Some(kind), Some(id)) = (kind, id) {
+        if let Some(row) = book.kit.table(kind).get(id) {
+            let name = row.get("name").and_then(|value| value.as_str()).unwrap_or(id);
+            panel = panel.child(shell::prose(k, name));
+            if let Some(notes) = row.get("notes").and_then(|value| value.as_str()).filter(|text| !text.is_empty()) {
+                panel = panel.child(shell::prose(k, notes));
+            }
+        }
+        let test_kind = kind.to_string();
+        panel = panel.child(crate::paper::command(
+            k,
+            "Create test procedure",
+            "kit-test-procedure",
+            true,
+            true,
+            move |studio| {
+                studio.show_engine_procedures();
+                crate::procedure_ui::add_check(studio);
+                if test_kind == "cards" {
+                    crate::procedure_ui::add_draw(studio);
+                } else if test_kind == "tokens" {
+                    crate::procedure_ui::add_token(studio);
+                }
+            },
+        ));
+    }
+    for (kind_id, label) in RulesKit::KINDS {
+        let table = book.kit.table(kind_id);
+        if table.is_empty() {
+            continue;
+        }
+        panel = panel.child(shell::kicker(k, label));
+        for (entry_id, row) in table {
+            let name = row.get("name").and_then(|value| value.as_str()).filter(|text| !text.is_empty()).unwrap_or(entry_id);
+            let on = kind == Some(*kind_id) && id == Some(entry_id.as_str());
+            let pick_kind = (*kind_id).to_string();
+            let pick_id = entry_id.clone();
+            panel = panel.child(crate::paper::side_button(
+                k,
+                name,
+                format!("kit-side-{kind_id}-{entry_id}"),
+                on,
+                move |studio| {
+                    studio.select_kit_entry(&pick_kind, &pick_id);
+                    studio.inspector.set_open(true);
+                },
+            ));
+        }
+    }
+    if kind.is_none() {
+        panel = panel.padding(16.0);
+    }
+    panel
+}
+
 pub fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let Selection::KitEntry { kind, id } = &s.selection else {
-        return col()
-            .w(300.0)
-            .padding(16.0)
-            .child(shell::prose(k, "Select a template."));
+        return kit_records(s, k, None, None);
     };
     let kind = kind.clone();
     let id = id.clone();
@@ -34,9 +97,11 @@ pub fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .map(|book| book.kit.kind_fields(&kind))
         .unwrap_or_default();
     let mut column = col()
-        .w(340.0)
+        .w_full()
+        .min_w(0.0)
         .gap(10.0)
         .padding(16.0)
+        .child(kit_records(s, k, Some(kind.as_str()), Some(id.as_str())))
         .child(shell::stack_title(k, &id))
         .child(kit_entry_id_controls(k, s))
         .child(line(k, s, "Name", "name"))

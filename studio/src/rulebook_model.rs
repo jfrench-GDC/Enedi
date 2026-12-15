@@ -1,4 +1,4 @@
-use super::{Book, Chapter, Entry, Selection, Studio, empty_chapters, fresh_id};
+use super::{Book, Chapter, DesignTool, Entry, Selection, Studio, empty_chapters, fresh_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -51,6 +51,15 @@ pub struct EntryFields {
     pub when: String,
     pub ailments: bool,
     pub rows: Vec<TableRow>,
+    /// guidance, binding, or decision. Empty on older entries means guidance.
+    #[serde(default)]
+    pub authority: String,
+    /// player, gm, or empty for both.
+    #[serde(default)]
+    pub audience: String,
+    /// A decision whose answer has been recorded.
+    #[serde(default)]
+    pub resolved: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -427,6 +436,16 @@ impl Entry {
     }
 }
 
+/// One Book edit, so undo returns the chapters, the open page, and the selection together.
+#[derive(Clone)]
+pub(super) struct BookSnap {
+    book_id: String,
+    chapters: Vec<super::Chapter>,
+    chapter: String,
+    selection: Selection,
+    page: String,
+}
+
 impl Chapter {
     pub fn may_remove(&self) -> bool {
         !self.required && !self.entries.iter().any(|entry| entry.locked)
@@ -512,6 +531,7 @@ impl Studio {
         else {
             return;
         };
+        self.remember_book(None);
         let Some(book) = self.open_book_mut() else {
             return;
         };
@@ -522,16 +542,19 @@ impl Studio {
 
     pub fn move_rule_chapter(&mut self, by: isize) {
         let id = self.chapter.clone();
+        let Some((from, to)) = self.open_book_doc().and_then(|book| {
+            let from = book.chapters.iter().position(|chapter| chapter.id == id)?;
+            let to = neighbor(from, by, book.chapters.len())?;
+            Some((from, to))
+        }) else {
+            return;
+        };
+        self.remember_book(None);
         let Some(book) = self.open_book_mut() else {
             return;
         };
-        let Some(from) = book.chapters.iter().position(|chapter| chapter.id == id) else {
-            return;
-        };
-        if let Some(to) = neighbor(from, by, book.chapters.len()) {
-            book.chapters.swap(from, to);
-            self.dirty = true;
-        }
+        book.chapters.swap(from, to);
+        self.dirty = true;
     }
 
     pub fn remove_rule_chapter(&mut self) {
@@ -547,6 +570,7 @@ impl Studio {
             self.pending_delete = Some(confirm);
             return;
         }
+        self.remember_book(None);
         let Some(book) = self.open_book_mut() else {
             return;
         };
@@ -575,10 +599,14 @@ impl Studio {
             .map(|entry| entry.id.clone())
             .collect::<Vec<_>>();
         let id = fresh_id(&ids, "entry");
-        let Some(chapter) = self
-            .current_chapter_mut()
-            .filter(|chapter| chapter.entries.len() < 60)
-        else {
+        let room = self
+            .current_chapter()
+            .is_some_and(|chapter| chapter.entries.len() < 60);
+        if !room {
+            return;
+        }
+        self.remember_book(None);
+        let Some(chapter) = self.current_chapter_mut() else {
             return;
         };
         chapter.entries.push(kind.create(id.clone()));
@@ -591,30 +619,35 @@ impl Studio {
         let Some(id) = self.rule_entry_id().map(str::to_owned) else {
             return;
         };
+        let Some((from, to)) = self.current_chapter().and_then(|chapter| {
+            let from = chapter.entries.iter().position(|entry| entry.id == id)?;
+            let to = neighbor(from, by, chapter.entries.len())?;
+            Some((from, to))
+        }) else {
+            return;
+        };
+        self.remember_book(None);
         let Some(chapter) = self.current_chapter_mut() else {
             return;
         };
-        let Some(from) = chapter.entries.iter().position(|entry| entry.id == id) else {
-            return;
-        };
-        if let Some(to) = neighbor(from, by, chapter.entries.len()) {
-            chapter.entries.swap(from, to);
-            self.dirty = true;
-        }
+        chapter.entries.swap(from, to);
+        self.dirty = true;
     }
 
     pub fn remove_rule_entry(&mut self) {
         let Some(id) = self.rule_entry_id().map(str::to_owned) else {
             return;
         };
-        let Some(chapter) = self.current_chapter_mut() else {
+        let Some(index) = self.current_chapter().and_then(|chapter| {
+            chapter
+                .entries
+                .iter()
+                .position(|entry| entry.id == id && chapter.may_remove_entry(entry))
+        }) else {
             return;
         };
-        let Some(index) = chapter
-            .entries
-            .iter()
-            .position(|entry| entry.id == id && chapter.may_remove_entry(entry))
-        else {
+        self.remember_book(None);
+        let Some(chapter) = self.current_chapter_mut() else {
             return;
         };
         chapter.entries.remove(index);
@@ -637,6 +670,7 @@ impl Studio {
         let Some(value) = self.drafts.get(&key).map(|draft| draft.text.clone()) else {
             return;
         };
+        self.remember_book(Some(&format!("field-{key}")));
         self.edit_rule_entry(|entry| {
             if !entry
                 .editable_fields()
@@ -651,6 +685,7 @@ impl Studio {
     }
 
     pub fn set_rule_shape(&mut self, shape: &str) {
+        self.remember_book(Some("shape"));
         self.edit_rule_entry(|entry| {
             if entry.kind != "resolution" || !SHAPES.iter().any(|(id, _)| *id == shape) {
                 return false;
@@ -664,6 +699,7 @@ impl Studio {
         let Some(size) = self.rule_size_edit.as_i64() else {
             return;
         };
+        self.remember_book(Some("size"));
         self.edit_rule_entry(|entry| {
             let range = match entry.kind.as_str() {
                 "track" => (0, 40),
@@ -679,6 +715,7 @@ impl Studio {
     }
 
     pub fn toggle_rule_ailments(&mut self) {
+        self.remember_book(None);
         self.edit_rule_entry(|entry| {
             if entry.kind != "table" {
                 return false;
@@ -689,6 +726,7 @@ impl Studio {
     }
 
     pub fn set_rule_destination(&mut self, row: usize, destination: &str) {
+        self.remember_book(Some(&format!("lands-{row}")));
         self.edit_rule_entry(|entry| {
             if entry.kind != "table" || !entry.details.ailments || !LANDS_ON.contains(&destination)
             {
@@ -703,6 +741,7 @@ impl Studio {
     }
 
     pub fn update_rule_list(&mut self, list: &str, remove: Option<usize>) {
+        self.remember_book(None);
         self.edit_rule_entry(|entry| match (entry.kind.as_str(), list) {
             ("stats", "names") => update_list(&mut entry.details.names, 40, remove),
             ("card", "plays") => update_list(&mut entry.details.plays, 12, remove),
@@ -710,6 +749,343 @@ impl Studio {
             _ => false,
         });
         self.load_fields();
+    }
+
+    pub fn book_page(&self) -> &'static str {
+        match self.drafts.get("@book.page").map(|edit| edit.text.as_str()).unwrap_or("") {
+            "write" => "write",
+            "connections" => "connections",
+            "authority" | "decisions" | "rule" => "authority",
+            "preview" | "table" => "preview",
+            _ => "entry",
+        }
+    }
+
+    pub fn set_book_page(&mut self, page: &str) {
+        let page = match page {
+            "write" => "write",
+            "connections" => "connections",
+            "authority" | "decisions" | "rule" => "authority",
+            "preview" | "table" => "preview",
+            _ => "entry",
+        };
+        self.draft_mut("@book.page").text = page.to_string();
+    }
+
+    pub fn book_preview(&self) -> &'static str {
+        if self.drafts.get("@book.preview").is_some_and(|edit| edit.text == "gm") {
+            "gm"
+        } else {
+            "player"
+        }
+    }
+
+    pub fn set_book_preview(&mut self, audience: &str) {
+        self.draft_mut("@book.preview").text = if audience == "gm" { "gm" } else { "player" }.into();
+    }
+
+    pub fn can_undo_book(&self) -> bool {
+        !self.book_undo.is_empty()
+            || self.book.as_ref().is_some_and(|id| self.designer.can_undo(id))
+    }
+
+    pub fn can_redo_book(&self) -> bool {
+        !self.book_redo.is_empty()
+    }
+
+    pub fn undo_authoring(&mut self) {
+        if self.design_tool() == Some(DesignTool::Table) {
+            if let Some(id) = self.book.clone() {
+                if self.designer.can_undo(&id) {
+                    self.undo_screen_layout();
+                    return;
+                }
+            }
+        }
+        self.undo_book();
+    }
+
+    pub fn undo_book(&mut self) {
+        let Some(previous) = self.book_undo.pop() else {
+            return;
+        };
+        if let Some(now) = self.capture_book() {
+            self.book_redo.push(now);
+        }
+        self.book_coalesce = None;
+        self.restore_book(previous);
+    }
+
+    pub fn redo_book(&mut self) {
+        let Some(next) = self.book_redo.pop() else {
+            return;
+        };
+        if let Some(now) = self.capture_book() {
+            self.book_undo.push(now);
+        }
+        self.book_coalesce = None;
+        self.restore_book(next);
+    }
+
+    pub(super) fn remember_book(&mut self, key: Option<&str>) {
+        let Some(snap) = self.capture_book() else {
+            return;
+        };
+        if let Some(key) = key {
+            if self.book_coalesce.as_deref() == Some(key) {
+                return;
+            }
+            self.book_coalesce = Some(key.to_string());
+        } else {
+            self.book_coalesce = None;
+        }
+        self.book_redo.clear();
+        if self.book_undo.len() == 40 {
+            self.book_undo.remove(0);
+        }
+        self.book_undo.push(snap);
+    }
+
+    fn capture_book(&self) -> Option<BookSnap> {
+        let book_id = self.book.clone()?;
+        let chapters = self.open_book_doc()?.chapters.clone();
+        Some(BookSnap {
+            book_id,
+            chapters,
+            chapter: self.chapter.clone(),
+            selection: self.selection.clone(),
+            page: self.book_page().to_string(),
+        })
+    }
+
+    fn restore_book(&mut self, snap: BookSnap) {
+        let BookSnap { book_id, chapters, chapter, selection, page } = snap;
+        if let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) {
+            book.chapters = chapters;
+        }
+        self.book = Some(book_id);
+        self.chapter = chapter;
+        self.selection = selection;
+        self.draft_mut("@book.page").text = page;
+        self.draft_mut("@rules.focus").text = "book".into();
+        self.screens = false;
+        self.engine = false;
+        self.world = false;
+        self.kit = false;
+        self.overview = false;
+        self.dirty = true;
+        let title = self.current_chapter().map(|chapter| chapter.title.clone()).unwrap_or_default();
+        self.draft_mut("@book.chapter-title").text = title;
+        self.load_fields();
+    }
+
+    pub fn write_chapter_title(&mut self) {
+        if !self.book_editable() {
+            return;
+        }
+        let text = self
+            .drafts
+            .get("@book.chapter-title")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let current = self.current_chapter().map(|chapter| chapter.title.clone()).unwrap_or_default();
+        if text == current {
+            return;
+        }
+        self.remember_book(Some("chapter-title"));
+        if let Some(chapter) = self.current_chapter_mut() {
+            chapter.title = text;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_chapter_audience(&mut self, audience: &str) {
+        if !self.book_editable() || !matches!(audience, "" | "player" | "gm") {
+            return;
+        }
+        if self.current_chapter().is_some_and(|chapter| chapter.audience == audience) {
+            return;
+        }
+        self.remember_book(Some("chapter-audience"));
+        if let Some(chapter) = self.current_chapter_mut() {
+            chapter.audience = audience.to_string();
+            self.dirty = true;
+        }
+    }
+
+    pub fn add_blank_chapter(&mut self) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to add a chapter.".into();
+            return;
+        }
+        let ids = self
+            .open_book_doc()
+            .map(|book| book.chapters.iter().map(|chapter| chapter.id.clone()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if ids.is_empty() && self.book.is_none() {
+            return;
+        }
+        let id = fresh_id(&ids, "chapter");
+        self.remember_book(None);
+        let Some(book) = self.open_book_mut() else {
+            return;
+        };
+        book.chapters.push(Chapter {
+            id: id.clone(),
+            title: "New chapter".into(),
+            about: String::new(),
+            entries: Vec::new(),
+            required: false,
+            audience: String::new(),
+        });
+        self.dirty = true;
+        self.open_chapter(&id);
+    }
+
+    pub fn add_book_decision(&mut self) {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to add a decision.".into();
+            return;
+        }
+        let before = self.current_chapter().map(|chapter| chapter.entries.len());
+        self.add_rule_entry(EntryKind::Rule);
+        let grew = self.current_chapter().map(|chapter| chapter.entries.len()) != before;
+        if !grew {
+            return;
+        }
+        let id = self.rule_entry_id().map(str::to_owned);
+        if let Some(id) = id {
+            if let Some(entry) = self
+                .current_chapter_mut()
+                .and_then(|chapter| chapter.entries.iter_mut().find(|entry| entry.id == id))
+            {
+                entry.title = "New decision".into();
+                entry.details.authority = "decision".into();
+                entry.details.job = "gm".into();
+            }
+        }
+        self.dirty = true;
+        self.load_fields();
+    }
+
+    pub fn set_entry_authority(&mut self, authority: &str) {
+        if !self.book_editable() || !matches!(authority, "guidance" | "binding" | "decision") {
+            return;
+        }
+        if self.selected_rule_entry().is_some_and(|entry| entry.details.authority == authority) {
+            return;
+        }
+        self.remember_book(Some("authority"));
+        self.edit_rule_entry(|entry| {
+            entry.details.authority = authority.to_string();
+            true
+        });
+    }
+
+    pub fn set_decision_role(&mut self, role: &str) {
+        if !self.book_editable() || !matches!(role, "player" | "gm" | "author") {
+            return;
+        }
+        if self.selected_rule_entry().is_some_and(|entry| entry.details.job == role) {
+            return;
+        }
+        self.remember_book(Some("decision-role"));
+        self.edit_rule_entry(|entry| {
+            entry.details.authority = "decision".into();
+            entry.details.job = role.to_string();
+            true
+        });
+    }
+
+    pub fn set_decision_resolved(&mut self, resolved: bool) {
+        if !self.book_editable() {
+            return;
+        }
+        if self.selected_rule_entry().is_some_and(|entry| entry.details.resolved == resolved) {
+            return;
+        }
+        self.remember_book(Some("decision-resolved"));
+        self.edit_rule_entry(|entry| {
+            entry.details.resolved = resolved;
+            true
+        });
+    }
+
+    pub fn set_entry_audience(&mut self, audience: &str) {
+        if !self.book_editable() || !matches!(audience, "" | "player" | "gm") {
+            return;
+        }
+        if self.selected_rule_entry().is_some_and(|entry| entry.details.audience == audience) {
+            return;
+        }
+        self.remember_book(Some("entry-audience"));
+        self.edit_rule_entry(|entry| {
+            entry.details.audience = audience.to_string();
+            true
+        });
+    }
+
+    /// Procedures with no book entry yet.
+    pub fn unplaced_procedures(&self) -> Vec<(String, String)> {
+        let Some(book) = self.open_book_doc() else {
+            return Vec::new();
+        };
+        let placed = book
+            .chapters
+            .iter()
+            .flat_map(|chapter| &chapter.entries)
+            .map(|entry| entry.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        book.mechanics
+            .get("procedures")
+            .and_then(|doc| doc.get("procedures"))
+            .and_then(|value| value.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| {
+                        let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
+                        if id.is_empty() || placed.contains(id) {
+                            return None;
+                        }
+                        let title = row
+                            .get("label")
+                            .and_then(|value| value.as_str())
+                            .filter(|text| !text.is_empty())
+                            .unwrap_or(id);
+                        Some((id.to_string(), title.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn place_procedure(&mut self, id: &str) {
+        if !self.book_editable() || id.is_empty() {
+            return;
+        }
+        let title = self
+            .unplaced_procedures()
+            .into_iter()
+            .find(|(proc, _)| proc == id)
+            .map(|(_, title)| title)
+            .unwrap_or_else(|| id.to_string());
+        let taken = self.open_book_doc().is_some_and(|book| {
+            book.chapters.iter().flat_map(|chapter| &chapter.entries).any(|entry| entry.id == id)
+        });
+        if taken || self.current_chapter().is_none_or(|chapter| chapter.entries.len() >= 60) {
+            return;
+        }
+        self.remember_book(None);
+        let Some(chapter) = self.current_chapter_mut() else {
+            return;
+        };
+        let mut entry = EntryKind::Rule.create(id.to_string());
+        entry.title = title;
+        entry.details.authority = "binding".into();
+        chapter.entries.push(entry);
+        self.dirty = true;
+        self.inspector.set_open(true);
+        self.select_entry(id);
     }
 }
 

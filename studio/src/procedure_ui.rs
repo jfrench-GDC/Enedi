@@ -9,7 +9,7 @@ use std::io::Write;
 use std::process::Stdio;
 use std::sync::Mutex;
 
-use rune::{El, col, row};
+use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use serde_json::{Value, json};
 
@@ -27,6 +27,29 @@ const STEP: &str = "@engine.step";
 const BRANCH: &str = "@engine.branch";
 
 static TRANSCRIPT: Mutex<String> = Mutex::new(String::new());
+
+pub(crate) fn family_setting(key: &str) -> bool {
+    matches!(
+        key,
+        "reactions_per_round"
+            | "failed_counter_resolves"
+            | "die_count"
+            | "die_sides"
+            | "face_cap"
+            | "point_budget"
+            | "prof_divisor"
+            | "prof_cap"
+            | "crit_face"
+            | "fumble_face"
+            | "crit_multiplier"
+            | "verb_phase"
+            | "again"
+            | "botch"
+            | "marginal_at"
+            | "complete_at"
+            | "exceptional_at"
+    )
+}
 
 const OPS: &[&str] = &[
     "roll", "read", "compare", "set", "adjust", "condition", "choice", "wait", "call", "repeat",
@@ -109,12 +132,6 @@ pub(crate) fn group_name(row: &Value) -> String {
         .to_string()
 }
 
-/// Which group is showing: the one the author last picked or came from, else the first.
-fn selected_group(s: &Studio, groups: &[(String, Vec<Value>)]) -> usize {
-    let wanted = s.drafts.get(GROUP).map(|edit| edit.text.as_str()).unwrap_or("");
-    groups.iter().position(|(name, _)| name == wanted).unwrap_or(0)
-}
-
 /// Opens the list at a group. Going into a procedure and back returns here.
 pub fn show_group(s: &mut Studio, name: &str) {
     remember(s, PANE, "procedures");
@@ -129,11 +146,160 @@ pub fn hero_title(s: &Studio) -> (String, String) {
     if let Some(proc) = rows.iter().find(|row| pid(row) == open) {
         return (format!("Engine / {}", group_name(proc)), label_of(proc));
     }
-    let groups = grouped(&rows);
-    match groups.get(selected_group(s, &groups)) {
-        Some((name, _)) => ("Engine / Procedures".into(), name.clone()),
-        None => ("Engine / Procedures".into(), "Procedures".into()),
+    ("Engine / Catalogue".into(), "Procedures".into())
+}
+
+/// A procedure can run when it has a step that is not only a note.
+pub fn is_runnable(row: &Value) -> bool {
+    row.get("steps").and_then(Value::as_array).is_some_and(|steps| {
+        steps.iter().any(|step| {
+            step.get("op")
+                .and_then(Value::as_str)
+                .is_some_and(|op| !op.eq_ignore_ascii_case("note"))
+        })
+    })
+}
+
+fn list_mode(s: &Studio) -> String {
+    s.drafts.get(GROUP).map(|edit| edit.text.clone()).unwrap_or_default()
+}
+
+fn listed<'a>(s: &Studio, rows: &'a [Value]) -> Vec<&'a Value> {
+    let mode = list_mode(s);
+    let query = s
+        .drafts
+        .get("@engine.filter")
+        .map(|edit| edit.text.to_lowercase())
+        .unwrap_or_default();
+    rows.iter()
+        .filter(|row| match mode.as_str() {
+            "" | "All" => true,
+            "Runnable" => is_runnable(row),
+            "Reference" => !is_runnable(row),
+            name => group_name(row) == name,
+        })
+        .filter(|row| {
+            if query.trim().is_empty() {
+                return true;
+            }
+            let steps = row
+                .get("steps")
+                .and_then(Value::as_array)
+                .map(|steps| steps.iter().map(step_sentence).collect::<Vec<_>>().join(" "))
+                .unwrap_or_default();
+            format!("{} {} {} {}", label_of(row), group_name(row), when_line(row), steps)
+                .to_lowercase()
+                .contains(query.trim())
+        })
+        .collect()
+}
+
+fn current_entry(s: &Studio) -> Option<(String, String, String)> {
+    let book = s.open_book_doc()?;
+    if let crate::model::Selection::Entry { chapter, id, .. } = &s.selection {
+        if let Some(found) = book.chapters.iter().find(|row| &row.id == chapter) {
+            if let Some(entry) = found.entries.iter().find(|entry| &entry.id == id) {
+                let title = entry.display_title().to_string();
+                if !title.trim().is_empty() {
+                    return Some((found.id.clone(), entry.id.clone(), title));
+                }
+            }
+        }
     }
+    let chapter = book.chapters.iter().find(|row| row.entries.iter().any(|entry| !entry.display_title().trim().is_empty()))?;
+    let entry = chapter.entries.iter().find(|entry| !entry.display_title().trim().is_empty())?;
+    Some((chapter.id.clone(), entry.id.clone(), entry.display_title().to_string()))
+}
+
+fn open_book_entry(s: &mut Studio, chapter: &str, id: &str) {
+    s.show_book_nav();
+    s.open_chapter(chapter);
+    s.select_entry(id);
+}
+
+/// The book entry the catalogue was opened from, and the other bindings.
+fn from_the_book(s: &Studio, k: &Kit) -> El {
+    let mut head = row().w_full().gap(8.0).center_y();
+    head = head.child(crate::paper::section_title(k, "From the Book").grow(1.0));
+    if s.book_editable() {
+        head = head.child(press(k, "+ Entry", "engine-book-new", false, |studio| {
+            studio.show_book_nav();
+        }));
+    }
+    let mut body = col().w_full().gap(8.0).child(head);
+    if let Some((chapter, id, title)) = current_entry(s) {
+        let kind = s
+            .open_book_doc()
+            .and_then(|book| book.chapters.iter().find(|row| row.id == chapter))
+            .and_then(|row| row.entries.iter().find(|entry| entry.id == id))
+            .map(|entry| entry.kind.clone())
+            .unwrap_or_default();
+        body = body.child(crate::paper::entry(
+            k,
+            "engine-book-current".into(),
+            "B",
+            &title,
+            &format!("Current draft · {kind}"),
+            "Open",
+            false,
+            move |studio| open_book_entry(studio, &chapter, &id),
+        ));
+    }
+    let bindings: Vec<(String, String, String, String)> = s
+        .open_book_doc()
+        .map(|book| {
+            book.chapters
+                .iter()
+                .flat_map(|chapter| {
+                    chapter.entries.iter().filter_map(|entry| {
+                        let title = entry.display_title().trim().to_string();
+                        if title.is_empty() {
+                            return None;
+                        }
+                        Some((chapter.id.clone(), entry.id.clone(), title, chapter.title.clone()))
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !bindings.is_empty() {
+        let open = s.drafts.get("@engine.book-bindings").is_some_and(|edit| edit.text == "open");
+        body = body.child(
+            row()
+                .w_full()
+                .py(8.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(if open { "▾" } else { "▸" }.to_owned()).font(shell::serif(k, 16.0)).color(shell::brass()))
+                .child(text("All Book bindings".to_owned()).font(shell::sans(k, 16.0)).color(crate::paper::ink()))
+                .role("button")
+                .label("All Book bindings")
+                .key("engine-book-bindings")
+                .on_press(|studio: &mut Studio| {
+                    let next = if studio.drafts.get("@engine.book-bindings").is_some_and(|edit| edit.text == "open") {
+                        ""
+                    } else {
+                        "open"
+                    };
+                    studio.draft_mut("@engine.book-bindings").text = next.into();
+                }),
+        );
+        if open {
+            for (chapter, id, title, chapter_title) in bindings {
+                body = body.child(crate::paper::entry(
+                    k,
+                    format!("engine-book-{id}"),
+                    "B",
+                    &title,
+                    &chapter_title,
+                    "",
+                    false,
+                    move |studio| open_book_entry(studio, &chapter, &id),
+                ));
+            }
+        }
+    }
+    body
 }
 
 pub fn catalog(s: &Studio, k: &Kit) -> El {
@@ -143,52 +309,58 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
         return reading(s, k, &rows, proc);
     }
     let mut page = col().w_full().gap(12.0).key("engine-procedures");
-    page = page.child(document_intent(s, k));
-    if rows.is_empty() {
-        let message = if s.compiles_from_rules() {
+    page = page.child(from_the_book(s, k));
+    let mut procedures_bar = row().w_full().gap(8.0).center_y();
+    procedures_bar = procedures_bar.child(crate::paper::section_title(k, "All procedures").grow(1.0));
+    if s.book_editable() {
+        procedures_bar = procedures_bar.child(crate::paper::command(k, "+ Procedure", "procedure-new", true, false, |studio| {
+            add_check(studio);
+        }));
+    }
+    page = page.child(procedures_bar);
+    page = page.child(crate::pickers::text_line(
+        k,
+        s,
+        "@engine.filter",
+        "Find by name, group or step…",
+        |_, _| {},
+    ));
+    let visible = listed(s, &rows);
+    if visible.is_empty() {
+        let message = if rows.is_empty() && s.compiles_from_rules() {
             "No procedures yet. A check starts from a roll. The odds sit beside it."
-        } else {
+        } else if rows.is_empty() {
             "No procedures on this ruleset yet. Start with a blank action or a check. Resolve Fear is a published procedure a copy can begin from."
+        } else {
+            "No procedures in this group yet."
         };
         page = page.child(shell::prose(k, message));
     } else {
-        let groups = grouped(&rows);
-        let index = selected_group(s, &groups);
-        let options = groups
-            .iter()
-            .enumerate()
-            .map(|(at, (name, _))| (name.clone(), name.clone(), at == index))
-            .collect();
-        page = page.child(crate::paper::option_pills(k, "engine-group", options, |studio, name| {
-            show_group(studio, name);
-        }));
-        let (name, list) = &groups[index];
-        page = page
-            .child(crate::paper::label(k, &format!("Procedure group · {name} · {} rules", list.len())))
-            .child(crate::paper::hairline());
-        for (at, row) in list.iter().enumerate() {
+        for row in visible {
             let id = pid(row);
             let key_id = id.clone();
+            let tag = if is_runnable(row) {
+                let count = row.get("steps").and_then(Value::as_array).map(|steps| steps.len()).unwrap_or(0);
+                format!("{count} steps")
+            } else {
+                "Reference".into()
+            };
             page = page.child(crate::paper::entry(
                 k,
                 format!("procedure-{key_id}"),
-                &format!("{}", at + 1),
+                if is_runnable(row) { "▶" } else { "R" },
                 &label_of(row),
-                &when_line(row),
-                match row["player_action"].as_bool() {
-                    Some(true) => "Player action",
-                    Some(false) => "Internal",
-                    None => "",
-                },
+                &group_name(row),
+                &tag,
                 false,
                 move |studio| note_open(studio, &id),
             ));
         }
     }
+    page = page.child(document_intent(s, k));
     if s.book_editable() {
         let mut actions = row().w_full().gap(8.0).flex_wrap();
-        actions = actions.child(press(k, "+ Blank action", "procedure-create", true, author::new_plain));
-        actions = actions.child(press(k, "New check", "procedure-new", false, |studio| add_check(studio)));
+        actions = actions.child(press(k, "+ Blank action", "procedure-create", false, author::new_plain));
         if s.compiles_from_rules() {
             actions = actions.child(press(k, "Search a room", "procedure-search", false, |studio| {
                 author_room_search(studio);
@@ -224,110 +396,234 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
         .padding(16.0)
         .gap(10.0);
     let Some(proc) = rows.iter().find(|row| pid(row) == open) else {
-        let groups = grouped(&rows);
-        let index = selected_group(s, &groups);
-        let group_name = groups.get(index).map(|(name, _)| name.clone()).unwrap_or_else(|| "Procedures".into());
         panel = panel
-            .child(shell::kicker(k, "Procedure group"))
-            .child(shell::stack_title(k, &group_name))
-            .child(shell::prose(
-                k,
-                "Choose a procedure to read the steps, inspect its settings and follow the rules that call it.",
-            ));
-        if let Some((_, list)) = groups.get(index) {
-            if let Some(first) = list.first() {
-                let ruleset = s.book.clone().unwrap_or_default();
-                let id = pid(first);
-                panel = panel.child(press(k, &format!("Try {}", label_of(first)), "procedure-try-first", true, move |studio| {
-                    try_it(studio, &ruleset, &id);
-                }));
+            .child(shell::kicker(k, "Library"))
+            .child(crate::paper::side_title(k, "Groups"));
+        let groups = grouped(&rows);
+        let mode = list_mode(s);
+        let mut choices = vec!["All".to_string(), "Runnable".to_string(), "Reference".to_string()];
+        for (name, _) in &groups {
+            if !choices.iter().any(|have| have == name) {
+                choices.push(name.clone());
             }
         }
-        panel = panel.child(shell::kicker(k, "Also in this example")).child(follow(
-            k,
-            "engine-side-values".into(),
-            "Engine values",
-            |studio| {
-                crate::find::remember(studio);
-                studio.show_engine_values();
-            },
-        ));
-        panel = panel.child(shell::kicker(k, "Browse groups"));
-        for (at, (name, list)) in groups.iter().enumerate() {
+        for name in choices {
+            let on = mode == name || (mode.is_empty() && name == "All");
             let jump = name.clone();
-            panel = panel.child(follow(
-                k,
-                format!("engine-side-group-{at}"),
-                &format!("{name} · {}", list.len()),
-                move |studio| show_group(studio, &jump),
-            ));
+            panel = panel.child(crate::paper::side_button(k, &name, format!("engine-group-{name}"), on, move |studio| {
+                show_group(studio, &jump);
+            }));
         }
+        panel = panel.child(shell::prose(
+            k,
+            "Reference steps are editable prose. Add operations to run a procedure in this prototype.",
+        ));
         return shell::scrolling(panel);
     };
     let id = pid(proc);
     let ruleset = s.book.clone().unwrap_or_default();
     let procedure = id.clone();
-    panel = panel
-        .child(shell::kicker(k, "Procedure"))
-        .child(shell::stack_title(k, &label_of(proc)))
-        .child(shell::prose(k, &when_line(proc)))
-        .child(press(k, "Try it", "procedure-try", true, move |studio| {
-            try_it(studio, &ruleset, &procedure);
-        }));
-    if let Some(step) = selected_step(s, proc) {
-        panel = panel
-            .child(shell::kicker(k, &format!("Step {}", step.0 + 1)))
-            .child(shell::prose(k, &step_sentence(&step.1)))
-            .key("engine-inspector-step");
-        panel = panel.child(author::step_controls(s, k, step.0, &step.1));
-        if step.1.get("op").and_then(Value::as_str) == Some("roll") {
-            panel = panel.child(check_study(s, k, &step.1));
+    let try_procedure = move |studio: &mut Studio| try_it(studio, &ruleset, &procedure);
+    match tab(s) {
+        "write" => {
+            let execution = if proc["player_action"] == true { "Player action" } else { "Internal call" };
+            panel = panel
+                .child(shell::kicker(k, "Procedure"))
+                .child(crate::paper::side_title(k, "Identity"))
+                .child(inspector_pair(k, "Stable ID", &id))
+                .child(inspector_pair(k, "Execution", execution))
+                .child(crate::paper::side_button(k, "Edit steps", "engine-side-steps", false, |studio| {
+                    remember(studio, TAB, "steps");
+                }))
+                .child(crate::paper::command(k, "Try procedure", "procedure-try", true, true, try_procedure));
         }
-    }
-    let calls = calls_of(proc);
-    let callers: Vec<&Value> = rows
-        .iter()
-        .filter(|row| pid(row) != id && calls_of(row).iter().any(|callee| callee == &id))
-        .collect();
-    if !calls.is_empty() || !callers.is_empty() {
-        panel = panel.child(shell::kicker(k, "Follow a connection"));
-        for callee in calls {
-            if let Some(other) = rows.iter().find(|row| pid(row) == callee) {
-                let jump = callee.clone();
-                panel = panel.child(follow(k, format!("engine-side-{callee}"), &label_of(other), move |studio| {
-                    note_open(studio, &jump)
+        "connections" => {
+            panel = panel
+                .child(shell::kicker(k, "Input fields"))
+                .child(crate::paper::side_title(k, "Ruleset"));
+            let calls = calls_of(proc);
+            for callee in calls {
+                if let Some(other) = rows.iter().find(|row| pid(row) == callee) {
+                    let jump = callee.clone();
+                    panel = panel.child(crate::paper::side_button(k, &label_of(other), format!("engine-side-{callee}"), false, move |studio| {
+                        note_open(studio, &jump);
+                    }));
+                }
+            }
+            for other in rows.iter().filter(|row| pid(row) != id && calls_of(row).iter().any(|callee| callee == &id)) {
+                let jump = pid(other);
+                panel = panel.child(crate::paper::side_button(k, &label_of(other), format!("engine-side-by-{jump}"), false, move |studio| {
+                    note_open(studio, &jump);
                 }));
             }
+            panel = panel
+                .child(crate::paper::side_button(k, "All engine values", "engine-side-values", false, |studio| {
+                    crate::find::remember(studio);
+                    studio.show_engine_values();
+                }))
+                .child(crate::paper::command(k, "Try procedure", "procedure-try", true, true, try_procedure));
         }
-        for other in callers {
-            let jump = pid(other);
-            panel = panel.child(follow(k, format!("engine-side-by-{jump}"), &label_of(other), move |studio| {
-                note_open(studio, &jump)
-            }));
+        "authority" => {
+            let execution = if proc["player_action"] == true { "Player" } else { "Engine" };
+            panel = panel
+                .child(shell::kicker(k, "Authority"))
+                .child(crate::paper::side_title(k, "Decision policy"))
+                .child(inspector_pair(k, "Answered by", execution))
+                .child(inspector_pair(k, "Stable ID", &id))
+                .child(crate::paper::command(k, "Try procedure", "procedure-try", true, true, try_procedure));
+        }
+        "preview" => {
+            panel = panel
+                .child(shell::kicker(k, "Try It"))
+                .child(crate::paper::side_title(k, "Test inputs"))
+                .child(crate::paper::command(k, "Run", "procedure-try", true, true, try_procedure))
+                .child(crate::paper::side_button(k, "Saved cases", "engine-side-sources", false, |studio| {
+                    remember(studio, TAB, "sources");
+                }));
+        }
+        _ => {
+            if let Some(step) = selected_step(s, proc) {
+                let count = proc["steps"].as_array().map(Vec::len).unwrap_or(0);
+                let op = step.1.get("op").and_then(Value::as_str).unwrap_or("Step");
+                panel = panel
+                    .child(shell::kicker(k, &format!("Edit step {:02}  /  {count}", step.0 + 1)))
+                    .child(crate::paper::side_title(k, op))
+                    .child(author::step_controls(s, k, step.0, &step.1))
+                    .child(shell::kicker(k, "Current reading"))
+                    .child(shell::prose(k, &step_sentence(&step.1)))
+                    .key("engine-inspector-step");
+                if step.1.get("op").and_then(Value::as_str) == Some("roll") {
+                    panel = panel.child(check_study(s, k, &step.1));
+                }
+                panel = panel
+                    .child(crate::paper::side_button(k, "Move up", "engine-side-up", false, |studio| move_selected(studio, -1)))
+                    .child(crate::paper::side_button(k, "Move down", "engine-side-down", false, |studio| move_selected(studio, 1)))
+                    .child(crate::paper::side_button(k, "Copy", "engine-side-copy", false, copy_step))
+                    .child(crate::paper::side_button(k, "Remove", "engine-side-remove", false, remove_selected))
+                    .child(crate::paper::command(k, "Try procedure", "procedure-try", true, true, try_procedure))
+                    .child(crate::paper::side_button(k, "View in Book", "engine-side-book", false, |studio| {
+                        studio.show_book_nav();
+                    }));
+            } else {
+                let count = proc["steps"].as_array().map(Vec::len).unwrap_or(0);
+                let authority = if proc["player_action"] == true { "Player" } else { "Engine" };
+                panel = panel
+                    .child(shell::kicker(k, "Procedure"))
+                    .child(crate::paper::side_title(k, &label_of(proc)))
+                    .child(crate::paper::command(k, "Try procedure", "procedure-try", true, true, try_procedure))
+                    .child(crate::paper::side_button(k, "Edit details", "engine-side-details", false, |studio| {
+                        remember(studio, TAB, "details");
+                    }))
+                    .child(inspector_pair(k, "Authority", authority))
+                    .child(inspector_pair(k, "Operations", &count.to_string()))
+                    .child(crate::paper::side_button(k, "Implementation", "engine-side-sources", false, |studio| {
+                        remember(studio, TAB, "sources");
+                    }));
+            }
         }
     }
-    panel = panel.child(shell::kicker(k, "Inspect"));
-    let group = group_name(proc);
-    panel = panel.child(follow(k, "engine-inspector-back".into(), &format!("{group} group"), move |studio| {
-        show_group(studio, &group)
-    }));
-    panel = panel.child(follow(k, "engine-side-values".into(), "Profile settings", |studio| {
-        crate::find::remember(studio);
-        studio.show_engine_values();
-    }));
-    panel = panel.child(follow(k, "engine-side-sources".into(), "Implementation", |studio| {
-        remember(studio, TAB, "sources")
-    }));
     let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
     if !transcript.is_empty() {
         panel = panel.child(shell::kicker(k, "Last try"));
         for (index, line) in transcript.lines().take(16).enumerate() {
             let owned = line.to_string();
-            panel = panel.child(press(k, line, format!("procedure-line-{index}"), false, move |studio| {
+            panel = panel.child(crate::paper::side_button(k, line, format!("procedure-line-{index}"), false, move |studio| {
                 open_control(studio, &owned);
             }));
         }
     }
+    shell::scrolling(panel)
+}
+
+fn inspector_pair(k: &Kit, name: &str, value: &str) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .child(text(name.to_owned()).font(shell::sans(k, 15.0)).color(shell::muted()).grow(1.0))
+        .child(text(value.to_owned()).font(shell::sans(k, 15.0)).color(shell::bone()))
+}
+
+/// Try It inspector: the procedure, the actor, the climate, and Run.
+pub fn try_inspector(s: &Studio, k: &Kit) -> El {
+    let rows = procedures(s);
+    let runnable: Vec<&Value> = rows.iter().filter(|row| {
+        row.get("steps").and_then(Value::as_array).is_some_and(|steps| !steps.is_empty())
+    }).collect();
+    let open = open_id(s);
+    let mut panel = col()
+        .key("try-inspector")
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
+        .child(shell::kicker(k, "Try It"))
+        .child(crate::paper::side_title(k, "Examples"));
+    if runnable.is_empty() {
+        panel = panel
+            .child(shell::kicker(k, "Examples"))
+            .child(shell::prose(k, "Add a procedure with steps, then run it here."))
+            .child(crate::paper::side_button(k, "Open Engine", "try-open-engine", false, |studio| {
+                studio.show_engine_procedures();
+            }));
+        return shell::scrolling(panel);
+    }
+    panel = panel.child(shell::kicker(k, "Procedure"));
+    for row in &runnable {
+        let id = pid(row);
+        let on = id == open;
+        let ruleset = s.book.clone().unwrap_or_default();
+        let pick = id.clone();
+        panel = panel.child(crate::paper::side_button(k, &label_of(row), format!("try-procedure-{id}"), on, move |studio| {
+            note_open(studio, &pick);
+            let _ = ruleset;
+        }));
+    }
+    if let Some(book) = s.open_book_doc() {
+        let people: Vec<(String, String)> = book.characters.iter().filter_map(|person| {
+            let id = person.get("id").and_then(Value::as_str)?.to_string();
+            let name = person.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+            Some((id, name))
+        }).collect();
+        if !people.is_empty() {
+            let actor = s.drafts.get("@try.actor").map(|edit| edit.text.clone()).unwrap_or_default();
+            panel = panel.child(shell::kicker(k, "Actor"));
+            for (id, name) in people {
+                let on = actor == id;
+                panel = panel.child(crate::paper::side_button(k, &name, format!("try-actor-{id}"), on, move |studio| {
+                    studio.draft_mut("@try.actor").text = id.clone();
+                }));
+            }
+        }
+    }
+    if let Some(climates) = s.world_view().get("climates").and_then(Value::as_object) {
+        if !climates.is_empty() {
+            let current = s.world_test().0;
+            panel = panel.child(shell::kicker(k, "Climate"));
+            for (id, row) in climates {
+                let label = row.get("label").and_then(Value::as_str).unwrap_or(id);
+                let on = current == *id;
+                let pick = id.clone();
+                panel = panel.child(crate::paper::side_button(k, label, format!("try-climate-{id}"), on, move |studio| {
+                    studio.world_test_set("status", &pick);
+                    studio.draft_mut("@try.weather").text = pick.clone();
+                }));
+            }
+        }
+    }
+    let ruleset = s.book.clone().unwrap_or_default();
+    let procedure = if runnable.iter().any(|row| pid(row) == open) {
+        open
+    } else {
+        pid(runnable[0])
+    };
+    panel = panel
+        .child(inspector_pair(k, "Decision mode", "Declared"))
+        .child(crate::paper::command(k, "Run", "procedure-try", true, true, move |studio| {
+            try_it(studio, &ruleset, &procedure);
+        }))
+        .child(crate::paper::side_button(k, "Saved cases", "try-saved-cases", false, |studio| {
+            studio.show_rules_review();
+        }));
     shell::scrolling(panel)
 }
 
@@ -472,10 +768,9 @@ pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
                 .on_press(move |studio: &mut Studio| {
                     crate::find::remember(studio);
                     note_open(studio, &id);
+                    remember(studio, TAB, "sources");
                     if let Some(i) = step_index {
                         remember(studio, STEP, &i.to_string());
-                    } else {
-                        remember(studio, TAB, "details");
                     }
                 })
                 .build(k)
@@ -494,8 +789,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
         .key(format!("engine-procedure-{id}"))
         .child(press(k, &format!("‹ {}", group_name(proc)), "engine-proc-back", false, |studio| {
             remember(studio, OPEN, "");
-        }))
-        .child(document_intent(s, k));
+        }));
     if let Some(back) = author::back_to_entry(s, k, &id) {
         page = page.child(back);
     }
@@ -516,43 +810,160 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
     }
     page = page.child(tabs(k, mode));
     page = match mode {
-        "details" => page.child(author::details(s, k, proc)),
-        "effects" => page.child(author::effects(s, k)),
-        "connections" => page.child(author::dependencies(s, k, proc)).child(connections(k, rows, proc)),
-        "runner" => page.child(runner(s, k, proc)),
-        "sources" => page.child(sources(s, k, proc)),
+        "write" => page.child(write_page(s, k, proc)),
+        "connections" => page
+            .child(author::dependencies(s, k, proc))
+            .child(connections(k, rows, proc))
+            .child(sources(s, k, proc)),
+        "authority" => page
+            .child(who_editor(s, k, proc))
+            .child(when_editor(s, k, proc))
+            .child(cost_editor(s, k, proc))
+            .child(author::details(s, k, proc)),
+        "timing" => page.child(timing_page(k, proc)),
+        "preview" => page.child(document_intent(s, k)).child(runner(s, k, proc)).child(preview_path(k, proc)),
         _ => page.child(steps(s, k, proc)),
     };
     page
 }
 
 fn tabs(k: &Kit, mode: &str) -> El {
-    let mut rail = row()
-        .w_full()
-        .gap(6.0)
-        .flex_wrap()
-        .role("tablist")
-        .label("Procedure");
-    for (id, label) in [
-        ("steps", "Steps"),
-        ("details", "Details"),
-        ("connections", "Connections"),
-        ("runner", "Runner"),
-        ("sources", "Sources"),
-    ] {
-        let on = mode == id;
-        rail = rail.child(
-            Button::new(label)
-                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
-                .on_press(move |studio: &mut Studio| remember(studio, TAB, id))
-                .build(k)
-                .key(format!("engine-tab-{id}"))
-                .role("tab")
-                .label(label)
-                .checked(on),
-        );
+    crate::paper::underline_tabs(
+        k,
+        "engine-tab",
+        &[
+            ("steps", "Steps"),
+            ("write", "Details"),
+            ("authority", "Automation"),
+            ("timing", "Timing"),
+            ("connections", "Connections"),
+            ("preview", "Table preview"),
+        ],
+        mode,
+        |studio, id| {
+            if id == "write" {
+                seed_wording(studio);
+            }
+            remember(studio, TAB, id);
+        },
+    )
+}
+
+fn seed_wording(s: &mut Studio) {
+    if s.drafts.get("@engine.when").is_some() {
+        return;
     }
-    rail
+    let wording = procedures(s)
+        .iter()
+        .find(|row| pid(row) == open_id(s))
+        .and_then(|row| row.get("when").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    remember(s, "@engine.when", &wording);
+}
+
+fn write_page(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let fallback = rune::TextEdit::new(proc.get("when").and_then(Value::as_str).unwrap_or(""));
+    let edit = s.drafts.get("@engine.when").unwrap_or(&fallback);
+    let mut page = col()
+        .w_full()
+        .gap(12.0)
+        .key("engine-write")
+        .child(crate::paper::label(k, "Book wording"))
+        .child(shell::prose(
+            k,
+            "Wording and title changes leave the linked operations intact.",
+        ));
+    if s.book_editable() {
+        page = page.child(
+            rune_kit::Field::new()
+                .label("Book wording")
+                .control(
+                    rune_kit::TextArea::new(edit)
+                        .label("Book wording")
+                        .width(None)
+                        .rows(6)
+                        .on_edit(|studio: &mut Studio| studio.draft_mut("@engine.when"))
+                        .on_change(|studio: &mut Studio, _| {
+                            let value = studio
+                                .drafts
+                                .get("@engine.when")
+                                .map(|edit| edit.text.clone())
+                                .unwrap_or_default();
+                            set_when(studio, value);
+                        })
+                        .build(k)
+                        .key("engine-write-body"),
+                )
+                .build(k),
+        );
+    } else {
+        page = page.child(shell::prose(k, proc.get("when").and_then(Value::as_str).unwrap_or("")));
+    }
+    page.child(crate::paper::command(k, "Edit mechanics", "engine-write-steps", true, false, |studio| {
+        remember(studio, TAB, "steps");
+    }))
+}
+
+fn set_when(s: &mut Studio, text: String) {
+    if !s.book_editable() {
+        return;
+    }
+    let mut doc = document_map(s);
+    let id = open_id(s);
+    let Some(proc) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
+    else {
+        return;
+    };
+    proc["when"] = json!(text);
+    save_document(s, doc);
+}
+
+fn preview_path(k: &Kit, proc: &Value) -> El {
+    let mut page = col()
+        .w_full()
+        .gap(8.0)
+        .pt(8.0)
+        .child(crate::paper::label(k, "Illustrative path"));
+    let steps = proc.get("steps").and_then(Value::as_array);
+    if steps.is_none_or(|rows| rows.is_empty()) {
+        return page.child(shell::prose(k, "Add steps and the table shows this procedure as an action."));
+    }
+    for (index, step) in steps.into_iter().flatten().enumerate() {
+        page = page.child(shell::prose(k, &format!("{:02}  {}", index + 1, step_sentence(step))));
+    }
+    page
+}
+
+fn timing_page(k: &Kit, proc: &Value) -> El {
+    let mut page = col()
+        .w_full()
+        .gap(8.0)
+        .key("engine-timing")
+        .child(crate::paper::label(k, "Fixed stops per round"));
+    let steps = proc.get("steps").and_then(Value::as_array);
+    let stops: Vec<String> = steps
+        .into_iter()
+        .flatten()
+        .filter(|step| {
+            matches!(step.get("op").and_then(Value::as_str), Some("window" | "repeat"))
+        })
+        .map(step_sentence)
+        .collect();
+    if stops.is_empty() {
+        page = page.child(shell::prose(
+            k,
+            "No fixed window in this procedure. Optional decisions add no fixed delay.",
+        ));
+    } else {
+        for (index, line) in stops.iter().enumerate() {
+            page = page.child(shell::prose(k, &format!("{}. {line}", index + 1)));
+        }
+    }
+    page
 }
 
 fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
@@ -562,29 +973,24 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         .gap(8.0)
         .key("engine-steps")
         .child(shell::prose(k, &pid(proc)).key("procedure-try-id"))
-        .child(shell::prose(k, &digest).key("procedure-try-digest"))
-        .child(if s.book_editable() {
-            who_editor(s, k, proc)
-        } else {
-            col().child(shell::kicker(k, "Who")).child(shell::prose(k, &who_line(proc)))
-        })
-        .child(if s.book_editable() {
-            when_editor(s, k, proc)
-        } else {
-            col().child(shell::kicker(k, "When")).child(shell::prose(k, &when_line(proc)))
-        })
-        .child(if s.book_editable() {
-            cost_editor(s, k, proc)
-        } else {
-            cost_block(k, proc)
-        })
-        .child(shell::kicker(k, "Steps"));
+        .child(shell::prose(k, &digest).key("procedure-try-digest"));
+    let mut resolution = row().w_full().gap(8.0).center_y();
+    resolution = resolution.child(crate::paper::label(k, "Resolution").grow(1.0));
+    resolution = resolution.child(press(k, "Edit details", "engine-edit-details", false, |studio| {
+        remember(studio, TAB, "write");
+    }));
+    page = page
+        .child(resolution)
+        .child(shell::prose(
+            k,
+            "Select a step to edit its inputs. Try It reads this draft.",
+        ));
     let list = proc.get("steps").and_then(Value::as_array);
     if let Some(list) = list {
         for (index, step) in list.iter().enumerate() {
             let selected = s.drafts.get(STEP).is_some_and(|edit| edit.text == index.to_string());
             page = page.child(step_row(s, k, index, step));
-            if selected {
+            if selected && step.get("op").and_then(Value::as_str) != Some("note") {
                 page = page.child(step_controls(s, k, step));
             }
             if step.get("op").and_then(Value::as_str) == Some("branch") && branch_open(s, index) {
@@ -595,12 +1001,16 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         page = page.child(shell::prose(k, "This procedure has no steps yet."));
     }
     page = page
+        .child(shell::kicker(k, "Add an operation"))
         .child(shell::kicker(k, "Outputs"))
         .child(shell::prose(k, &join_names(proc.get("outputs"), "name", "Nothing is passed on.")));
-    if s.book_editable() {
+    if s.book_editable() && proc.get("reference") != Some(&json!(true)) {
         let mut actions = row().w_full().gap(8.0).flex_wrap();
         actions = actions
             .child(press(k, "+ Effect or call", "procedure-add-effect", true, author::add_effect))
+            .child(press(k, "Compare to a value", "procedure-add-compare", false, add_compare))
+            .child(press(k, "Draw a card", "procedure-add-draw", false, add_draw))
+            .child(press(k, "Draw a token", "procedure-add-token", false, add_token))
             .child(press(k, "Add a roll", "procedure-add-roll", false, |studio| {
                 let name = format!("roll_{}", procedures(studio).iter().find(|p| pid(p) == open_id(studio))
                     .and_then(|p| p["steps"].as_array()).map_or(1, |a| a.len() + 1));
@@ -990,13 +1400,14 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
         let else_n = step.get("else").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
         sentence = format!("{sentence} Then {then_n} steps. Else {else_n} steps.");
     }
+    let tail = if op == "note" { "Reference".to_string() } else { pretty(op) };
     crate::paper::entry(
         k,
         format!("engine-step-{index}"),
         &format!("{}", index + 1),
         &sentence,
         "",
-        &pretty(op),
+        &tail,
         on,
         move |studio| {
             remember(studio, STEP, &index.to_string());
@@ -1395,6 +1806,22 @@ fn sources(s: &Studio, k: &Kit, proc: &Value) -> El {
         ))
         .child(shell::kicker(k, "Source"))
         .child(press(k, "Read source", "engine-source-read", false, read_source));
+    if let Some(cited) = proc.get("sources").and_then(Value::as_array) {
+        for (index, source) in cited.iter().enumerate() {
+            let file = source.get("file").and_then(Value::as_str).unwrap_or("");
+            let symbol = source.get("symbol").and_then(Value::as_str).unwrap_or("");
+            let line = source.get("line").and_then(Value::as_i64).unwrap_or(0);
+            if file.is_empty() && symbol.is_empty() {
+                continue;
+            }
+            page = page.child(
+                shell::prose(k, &format!("{symbol} · {file}:{line}")).key(format!("engine-cite-{index}")),
+            );
+        }
+    }
+    if let Some(boundary) = proc.get("native_boundary").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+        page = page.child(shell::kicker(k, "Still native")).child(shell::prose(k, boundary));
+    }
     if let Some(hit) = &s.source_hit {
         if hit.id == pid(proc) {
             page = page
@@ -1477,6 +1904,31 @@ fn read_source(s: &mut Studio) {
     });
 }
 
+fn remove_selected(s: &mut Studio) {
+    snapshot(s);
+    let Some(open) = current_id(s) else {
+        return;
+    };
+    let Some(at) = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok()) else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(steps) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(open.as_str())))
+        .and_then(|proc| proc.get_mut("steps"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    if at < steps.len() {
+        steps.remove(at);
+    }
+    save_document(s, doc);
+    remember(s, STEP, "");
+}
+
 fn move_selected(s: &mut Studio, delta: isize) {
     snapshot(s);
     let Some(open) = current_id(s) else {
@@ -1536,12 +1988,22 @@ pub fn when_text(row: &Value) -> String {
 }
 
 pub(crate) fn procedures(s: &Studio) -> Vec<Value> {
-    s.mechanic("procedures")
+    let runnable = s
+        .mechanic("procedures")
         .and_then(|doc| doc.get("procedures")?.as_array().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|row| row.get("id").and_then(Value::as_str).is_some())
-        .collect()
+        .unwrap_or_default();
+    let catalogue = s.mechanic("catalogue").and_then(|doc| doc.as_array().cloned()).unwrap_or_default();
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for row in catalogue.into_iter().chain(runnable) {
+        let Some(id) = row.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if seen.insert(id.to_string()) {
+            rows.push(row);
+        }
+    }
+    rows
 }
 
 fn pid(row: &Value) -> String {
@@ -1562,11 +2024,11 @@ fn open_id(s: &Studio) -> String {
 
 fn tab(s: &Studio) -> &'static str {
     match s.drafts.get(TAB).map(|edit| edit.text.as_str()) {
-        Some("details") => "details",
-        Some("effects") => "effects",
-        Some("connections") => "connections",
-        Some("runner") => "runner",
-        Some("sources") => "sources",
+        Some("write") | Some("details") => "write",
+        Some("connections") | Some("sources") => "connections",
+        Some("authority") | Some("effects") | Some("automation") => "authority",
+        Some("timing") => "timing",
+        Some("preview") | Some("runner") => "preview",
         _ => "steps",
     }
 }
@@ -1581,7 +2043,13 @@ pub fn open_procedure(s: &mut Studio, id: &str) {
 }
 
 fn note_open(s: &mut Studio, id: &str) {
-    let group = procedures(s).iter().find(|row| pid(row) == id).map(group_name);
+    let group = procedures(s)
+        .iter()
+        .find(|row| pid(row) == id)
+        .and_then(|row| row.get("group").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
     remember(s, PANE, "procedures");
     if let Some(group) = group {
         remember(s, GROUP, &group);
@@ -1589,8 +2057,20 @@ fn note_open(s: &mut Studio, id: &str) {
     remember(s, OPEN, id);
     let label = procedures(s).iter().find(|p| pid(p) == id).map(label_of).unwrap_or_default();
     remember(s, "@engine.label", &label);
+    let wording = procedures(s)
+        .iter()
+        .find(|row| pid(row) == id)
+        .and_then(|row| row.get("when").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    remember(s, "@engine.when", &wording);
     remember(s, TAB, "steps");
-    remember(s, STEP, "");
+    let has_steps = procedures(s)
+        .iter()
+        .find(|row| pid(row) == id)
+        .and_then(|row| row.get("steps").and_then(Value::as_array))
+        .is_some_and(|steps| !steps.is_empty());
+    remember(s, STEP, if has_steps { "0" } else { "" });
     s.inspector.set_open(true);
 }
 
@@ -1700,6 +2180,7 @@ fn step_sentence(step: &Value) -> String {
         "cancel" => "Cancel and refund the named group".into(),
         "repeat" => "Repeat a bound number of times".into(),
         "target" => format!("Choose {}", step.get("who").and_then(Value::as_str).unwrap_or("a target")),
+        "note" => step.get("text").and_then(Value::as_str).unwrap_or("Reference").to_string(),
         "end" => "End the procedure".into(),
         "advance" => format!("Advance {}", step.get("track").and_then(Value::as_str).unwrap_or("a track")),
         "draw" => "Draw cards".into(),
@@ -1958,7 +2439,7 @@ fn document_intent(s: &Studio, k: &Kit) -> El {
     block
 }
 
-fn add_check(s: &mut Studio) {
+pub(crate) fn add_check(s: &mut Studio) {
     let mut doc = document_map(s);
     let rows = doc.entry("procedures").or_insert_with(|| json!([]));
     let Some(list) = rows.as_array_mut() else { return };
@@ -2390,11 +2871,96 @@ pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Va
     ask(&payload)
 }
 
+/// A number from Engine values, stored where a procedure's `value.` reference can read it.
+pub fn bind_number_value(s: &mut Studio, id: &str, amount: i64) {
+    if id.is_empty() || id == "procedures" || family_setting(id) {
+        return;
+    }
+    let mut doc = document_map(s);
+    ensure_row(&mut doc, "values", json!({"id": id, "label": id, "type": "number", "initial": amount}));
+    save_document(s, doc);
+}
+
+fn pile(s: &Studio, kind: &str) -> Vec<Value> {
+    s.open_book_doc()
+        .map(|book| {
+            book.kit
+                .table(kind)
+                .iter()
+                .map(|(id, row)| {
+                    let name = row.get("name").and_then(Value::as_str).unwrap_or(id.as_str());
+                    json!({"id": id, "name": name})
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn ensure_zone(doc: &mut serde_json::Map<String, Value>, id: &str, initial: Vec<Value>) {
+    let zones = doc.entry("zones").or_insert_with(|| json!([]));
+    let Some(list) = zones.as_array_mut() else {
+        return;
+    };
+    if let Some(zone) = list.iter_mut().find(|zone| zone.get("id").and_then(Value::as_str) == Some(id)) {
+        let empty = zone.get("initial").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
+        if empty && !initial.is_empty() {
+            if let Some(object) = zone.as_object_mut() {
+                object.insert("initial".into(), json!(initial));
+            }
+        }
+    } else {
+        list.push(json!({"id": id, "initial": initial}));
+    }
+}
+
+fn add_compare(s: &mut Studio) {
+    let mut doc = document_map(s);
+    author::apply_sheet(s, &mut doc);
+    save_document(s, doc);
+    let right = s
+        .mechanic("procedures")
+        .and_then(|doc| doc.get("values").and_then(Value::as_array).cloned())
+        .and_then(|rows| rows.into_iter().find(|row| row.get("type").and_then(Value::as_str) == Some("number")))
+        .and_then(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
+        .map(|id| json!({"ref": format!("value.{id}")}))
+        .unwrap_or_else(|| json!({"lit": 10}));
+    add_step(s, json!({"op": "compare", "as": "margin", "left": {"read": "roll", "reading": "sum"}, "right": right}));
+}
+
+pub(crate) fn add_draw(s: &mut Studio) {
+    let cards = pile(s, "cards");
+    let waiting = cards.is_empty();
+    let mut doc = document_map(s);
+    ensure_zone(&mut doc, "draw", cards);
+    ensure_zone(&mut doc, "hand", Vec::new());
+    ensure_zone(&mut doc, "discard", Vec::new());
+    save_document(s, doc);
+    add_step(s, json!({
+        "op": "draw", "as": "drawn", "from": "draw", "to": "hand", "count": 1, "reshuffle_from": "discard"
+    }));
+    if waiting {
+        s.status = "Add cards in Kit. They fill the draw pile.".into();
+    }
+}
+
+pub(crate) fn add_token(s: &mut Studio) {
+    let tokens = pile(s, "tokens");
+    let waiting = tokens.is_empty();
+    let mut doc = document_map(s);
+    ensure_zone(&mut doc, "bag", tokens);
+    save_document(s, doc);
+    add_step(s, json!({"op": "token_draw", "as": "token", "from": "bag", "reveal": true}));
+    if waiting {
+        s.status = "Add tokens in Kit. They fill the bag.".into();
+    }
+}
+
 fn prepared_document(s: &Studio) -> Value {
     let mut doc = s.mechanic("procedures").unwrap_or(json!({}));
     let Some(object) = doc.as_object_mut() else {
         return doc;
     };
+    author::apply_sheet(s, object);
     if let Some(rows) = object.get_mut("values").and_then(Value::as_array_mut) {
         for row in rows {
             let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else {

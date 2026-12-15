@@ -39,7 +39,16 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
             Some(book) if settings_tab(s) == "Characters" => crate::chargen::library_screen(s, k, layer, book),
             _ => designer::workspace(s, k),
         };
-        (contents(s, k, layer), workspace, screen_settings(s, k, layer))
+        // Settings (Cover, Tabs, Dice, and the rest) is the inspector until the author
+        // asks for the block list. An empty side is that settings inspector.
+        let inspector = if settings_tab(s) == "Characters" {
+            character_side(s, k)
+        } else if s.drafts.get("@table.side").is_some_and(|edit| edit.text == "canvas") {
+            table_side(s, k)
+        } else {
+            screen_settings(s, k, layer)
+        };
+        (contents(s, k, layer), workspace, inspector)
     } else if s.book.is_some() && s.world {
         (contents(s, k, layer), world_view::workspace(s, k, layer), world_view::inspector(s, k))
     } else if s.book.is_some() && s.kit {
@@ -56,13 +65,15 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::Overview) {
         (contents(s, k, layer), overview(s, k), overview_note(s, k))
     } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::Scenario) {
-        (contents(s, k, layer), scenario_page(s, k), rules_note(k, "rules-scenario-note", "Scenarios", "The scenarios that run on this ruleset."))
+        (contents(s, k, layer), scenario_page(s, k), scenario_note(s, k))
     } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::Review) {
-        (contents(s, k, layer), review_page(s, k), rules_note(k, "rules-review-note", "Review", "What is ready, and what is still missing before it can be played."))
+        (contents(s, k, layer), review_page(s, k), review_note(s, k))
+    } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::GmDesk) {
+        (col().w(0.0), gm_desk_page(s, k), gm_desk_note(s, k))
     } else if s.book.is_some() {
         (
             contents(s, k, layer),
-            book_view::chapter(s, k),
+            book_view::workspace(s, k),
             book_view::entry_inspector(s, k, layer),
         )
     } else if s.rules_mine && s.design_pick.is_some() {
@@ -349,45 +360,65 @@ fn overview(s: &Studio, _k: &Kit) -> El {
         return shell::prose(k, "Open a ruleset.");
     };
     let rows = crate::procedure_ui::rows(s);
-    let groups = crate::procedure_ui::grouped(&rows);
     let index = s.rules_index();
     let procedures = index.as_ref().map(|row| row.procedures).unwrap_or(0);
-    let values = index.as_ref().map(|row| row.values).unwrap_or(0);
+    let runnable = rows.iter().filter(|row| crate::procedure_ui::is_runnable(row)).count();
     let characters = index.as_ref().map(|row| row.characters).unwrap_or(0);
-    let objects = index.as_ref().map(|row| row.objects).unwrap_or(0);
-    let world = index.as_ref().map(|row| row.world).unwrap_or(0);
+    let places = book
+        .world
+        .get("places")
+        .and_then(|value| value.as_object())
+        .map(|map| map.len())
+        .filter(|count| *count > 0)
+        .unwrap_or(index.as_ref().map(|row| row.world).unwrap_or(0));
     let mut body = col().w_full().min_w(0.0).gap(14.0).key("overview-map");
-    if !book.says.trim().is_empty() {
-        body = body.child(paper::lead(k, book.says.trim()));
+    let (book_chapter, book_entry, book_title) = current_book_line(s);
+    body = body.child(paper::entry(
+        k,
+        "overview-book".into(),
+        "B",
+        "Author in the Book",
+        &book_title,
+        "",
+        false,
+        move |studio| {
+            crate::find::remember(studio);
+            studio.show_book_nav();
+            if !book_chapter.is_empty() {
+                studio.open_chapter(&book_chapter);
+                studio.select_entry(&book_entry);
+            }
+        },
+    ));
+    let mut workspace = row().w_full().gap(8.0).center_y();
+    workspace = workspace.child(paper::label(k, "Authoring workspace").grow(1.0));
+    if s.book_editable() {
+        workspace = workspace.child(paper::command(
+            k,
+            "+ Procedure",
+            "overview-new-action",
+            true,
+            false,
+            |studio| crate::procedure_ui::author::new_action(studio),
+        ));
     }
-    // Each figure is a compiled count and opens that page. A zero is not a summary.
+    body = body.child(workspace);
+    // The workbench summary is four figures: procedures, runnable ones, characters, places.
     let mut figures = Vec::new();
     if procedures > 0 {
         figures.push(paper::Figure::new("procedures", procedures, "Procedures").opens(|studio| {
             crate::find::remember(studio);
             studio.show_engine_procedures();
         }));
-    }
-    if values > 0 {
-        figures.push(paper::Figure::new("values", values, "Engine values").opens(|studio| {
+        figures.push(paper::Figure::new("operations", runnable, "With operations").opens(|studio| {
             crate::find::remember(studio);
-            studio.show_engine_values();
+            studio.show_engine_procedures();
         }));
-    }
-    if characters > 0 {
         figures.push(paper::Figure::new("characters", characters, "Characters").opens(|studio| {
             crate::find::remember(studio);
             studio.show_characters();
         }));
-    }
-    if objects > 0 {
-        figures.push(paper::Figure::new("objects", objects, "Objects").opens(|studio| {
-            crate::find::remember(studio);
-            studio.show_kit();
-        }));
-    }
-    if world > 0 {
-        figures.push(paper::Figure::new("world", world, "World").opens(|studio| {
+        figures.push(paper::Figure::new("places", places, "Places").opens(|studio| {
             crate::find::remember(studio);
             studio.show_world();
         }));
@@ -395,44 +426,25 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     if !figures.is_empty() {
         body = body.child(paper::summary(k, figures));
     }
-    body = body.child(crate::procedure_ui::author::overview(s, k));
-
     if let Some(first) = rows.first() {
         let id = first.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let name = crate::procedure_ui::label_text(first);
-        let when = crate::procedure_ui::when_text(first);
         let steps_id = id.clone();
-        let try_id = id.clone();
-        let ruleset = book.id.clone();
         body = body
-            .child(paper::label(k, "Start with a turn"))
+            .child(paper::label(k, "Start here"))
             .child(paper::entry(
                 k,
                 "overview-start-steps".into(),
                 "1",
-                &name,
-                &when,
-                "Steps",
+                "Edit a procedure",
+                "Change an operation, follow an input and try the outcome.",
+                "Engine",
                 false,
                 move |studio| {
                     crate::find::remember(studio);
                     studio.open_named_procedure(&steps_id);
                 },
-            ))
-            .child(paper::entry(
-                k,
-                "overview-start-try".into(),
-                "2",
-                &format!("Try {name}"),
-                "Change the dice and watch the rule resolve.",
-                "Try it",
-                false,
-                move |studio| {
-                    crate::find::remember(studio);
-                    studio.open_named_procedure(&try_id);
-                    crate::procedure_ui::try_it(studio, &ruleset, &try_id);
-                },
             ));
+        body = workspace_links(s, k, body);
     } else if s.compiles_from_rules() {
         body = body
             .child(paper::label(k, "Start here"))
@@ -500,129 +512,172 @@ fn overview(s: &Studio, _k: &Kit) -> El {
             ));
     }
 
-    if !groups.is_empty() {
-        body = body.child(paper::label(k, "Browse the rules"));
-        for (at, (name, list)) in groups.iter().enumerate() {
-            let preview = list
-                .iter()
-                .take(3)
-                .map(crate::procedure_ui::label_text)
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let group = name.clone();
-            body = body.child(paper::entry(
-                k,
-                format!("overview-group-{at}"),
-                &format!("{}", at + 1),
-                name,
-                &preview,
-                &format!("{} rules", list.len()),
-                false,
-                move |studio| {
-                    crate::find::remember(studio);
-                    studio.show_engine_procedures();
-                    crate::procedure_ui::show_group(studio, &group);
-                },
-            ));
-        }
-    }
+    paper::page(k, "overview-scroll", "Ruleset / Overview", &book.name, body)
+}
 
-    let book_id = book.id.clone();
-    let examples: Vec<(String, String)> = s
-        .scenarios
-        .iter()
-        .filter(|scene| scene.ruleset == book_id)
-        .map(|scene| (scene.id.clone(), scene.title.clone()))
-        .collect();
-    if !examples.is_empty() {
-        body = body.child(paper::label(k, "Working example"));
-        for (at, (id, title)) in examples.into_iter().enumerate() {
-            body = body.child(paper::entry(
-                k,
-                format!("overview-scenario-{id}"),
-                &format!("{}", at + 1),
-                &title,
-                "A scenario that runs on this ruleset.",
-                "Scenario",
-                false,
-                move |studio| {
-                    crate::find::remember(studio);
-                    studio.show_ruleset_scenario();
-                },
-            ));
+fn current_book_line(s: &Studio) -> (String, String, String) {
+    let Some(book) = s.open_book_doc() else {
+        return (String::new(), String::new(), "Add your first rule".into());
+    };
+    if let crate::model::Selection::Entry { chapter, id, .. } = &s.selection {
+        if let Some(found) = book.chapters.iter().find(|row| &row.id == chapter) {
+            if let Some(entry) = found.entries.iter().find(|entry| &entry.id == id) {
+                let title = entry.display_title().trim();
+                if !title.is_empty() {
+                    return (found.id.clone(), entry.id.clone(), title.to_string());
+                }
+            }
         }
     }
-    paper::page(k, "overview-scroll", "Enedi / Ruleset map", &book.name, body)
+    for chapter in &book.chapters {
+        if let Some(entry) = chapter.entries.iter().find(|entry| !entry.display_title().trim().is_empty()) {
+            return (chapter.id.clone(), entry.id.clone(), entry.display_title().trim().to_string());
+        }
+    }
+    (String::new(), String::new(), "Add your first rule".into())
+}
+
+/// The mockup's start list under the first action.
+fn workspace_links(s: &Studio, k: &Kit, mut body: El) -> El {
+    body = body
+        .child(paper::entry(
+            k,
+            "overview-start-values".into(),
+            "2",
+            "Follow an Engine value",
+            "Edit a shared definition and open its consuming step.",
+            "",
+            false,
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_engine_values();
+            },
+        ))
+        .child(paper::entry(
+            k,
+            "overview-start-sheet".into(),
+            "3",
+            "Build the sheet",
+            "Change the dice, track limits and proficiency.",
+            "",
+            false,
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_characters();
+            },
+        ))
+        .child(paper::entry(
+            k,
+            "overview-start-instrument".into(),
+            "4",
+            "Create an instrument",
+            "Give a card, die or token a role in a procedure.",
+            "",
+            false,
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_kit();
+            },
+        ));
+    if !s.compiles_from_rules() {
+        body = body.child(paper::entry(
+            k,
+            "overview-start-desk".into(),
+            "5",
+            "Try the unplanned approach",
+            "Take Alice's request at the Slipway without editing the scene.",
+            "",
+            false,
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_desk(crate::model::DeskFace::Gm);
+            },
+        ));
+    }
+    if !(s.compiles_from_rules() && crate::procedure_ui::rows(s).is_empty()) {
+        body = body.child(paper::entry(
+            k,
+            "overview-review".into(),
+            "6",
+            "Review the draft",
+            "Check references, procedure order and protected results.",
+            "",
+            false,
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_rules_review();
+            },
+        ));
+    }
+    body
+}
+
+fn inspector_field(k: &Kit, label: &str, value: &str) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .child(text(label.to_owned()).font(shell::sans(k, 15.0)).color(shell::muted()).grow(1.0))
+        .child(text(value.to_owned()).font(shell::sans(k, 15.0)).color(shell::bone()).shrink())
 }
 
 fn overview_note(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col().key("overview-note").w(280.0);
     };
-    let rows = crate::procedure_ui::rows(s);
+    let changes = if s.dirty { "Unsaved changes" } else { "Saved" };
     let mut note = col()
         .key("overview-note")
         .w_full()
         .min_w(0.0)
-        .padding(16.0)
-        .gap(10.0)
-        .child(shell::kicker(k, "Current ruleset"))
-        .child(shell::stack_title(k, &book.name))
-        .child(shell::prose(
-            k,
-            "Choose a procedure, edit its requirements and follow the effect through to the table.",
-        ))
-        .child(shell::shop_credit_pills(k, &book.credit));
+        .padding(18.0)
+        .gap(12.0)
+        .child(shell::kicker(k, "Project"))
+        .child(paper::side_title(k, "Working copy"));
     if s.book_editable() {
-        note = note.child(Button::new("Save working copy").variant(ButtonVariant::Submit)
-            .on_press(|s: &mut Studio| s.save()).build(k).w_full().key("overview-save"));
+        note = note.child(crate::pickers::text_line(k, s, "overview-ruleset-name", "Ruleset name", |studio, name| {
+            studio.set_book_name(name);
+        }));
+    } else {
+        note = note.child(inspector_field(k, "Ruleset name", &book.name).key("overview-ruleset-name"));
+    }
+    note = note
+        .child(inspector_field(k, "Format", "Workbench 1.3"))
+        .child(inspector_field(k, "Changes", changes));
+    if s.book_editable() {
+        note = note.child(paper::command(k, "Save checkpoint", "overview-save", true, true, |studio| studio.save()));
     } else {
         let source = book.id.clone();
-        note = note.child(Button::new("Make a working copy").variant(ButtonVariant::Submit)
-            .on_press(move |s: &mut Studio| s.duplicate_ruleset(&source)).build(k).w_full().key("overview-copy"));
+        note = note.child(paper::command(k, "Save checkpoint", "overview-copy", true, true, move |studio| {
+            studio.duplicate_ruleset(&source);
+        }));
     }
-    if !rows.is_empty() {
-        note = note.child(shell::kicker(k, "Try an example"));
-        for row in rows.iter().take(3) {
-            let id = row.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let ruleset = book.id.clone();
-            note = note.child(
-                Button::new(crate::procedure_ui::label_text(row))
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |studio: &mut Studio| crate::procedure_ui::try_it(studio, &ruleset, &id))
-                    .build(k)
-                    .w_full()
-                    .key(format!("overview-try-{}", row.get("id").and_then(|v| v.as_str()).unwrap_or(""))),
-            );
-        }
-    }
-    if !(s.compiles_from_rules() && rows.is_empty()) {
-        note = note
-            .child(shell::kicker(k, "Migration review"))
-            .child(
-                Button::new("Review")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(|studio: &mut Studio| studio.show_rules_review())
-                    .build(k)
-                    .w_full()
-                    .key("overview-review"),
-            );
-    }
-    note = note.child(
-            Button::new("Open the book")
-                .variant(ButtonVariant::Outline)
-                .on_press(|studio: &mut Studio| studio.show_rules_book_or_shelf())
-                .build(k)
-                .w_full()
-                .key("design-open-book"),
-        );
-    if book.built_in && !s.catalog_owner() {
-        note = note.child(shell::prose(k, "Catalog ruleset. Make a copy to change it."));
-    }
-    note
+    note.child(paper::side_button(k, "Export draft", "overview-export", false, export_draft))
+        .child(paper::side_button(k, "Open or create", "overview-open", false, |studio| {
+            studio.show_my_rules();
+        }))
+        .child(shell::prose(
+            k,
+            "This is an offline authoring prototype. The source ruleset and native campaign stay separate.",
+        ))
 }
 
-fn scenario_page(s: &Studio, _k: &Kit) -> El {
+fn export_draft(s: &mut Studio) {
+    let Some(book) = s.open_book_doc().cloned() else {
+        return;
+    };
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let path = format!("{home}/Downloads/{}-draft.json", book.id);
+    match serde_json::to_string_pretty(&book) {
+        Ok(body) => match std::fs::write(&path, body) {
+            Ok(()) => s.status = format!("Draft exported to {path}"),
+            Err(error) => s.status = format!("Export failed: {error}"),
+        },
+        Err(error) => s.status = error.to_string(),
+    }
+}
+
+fn gm_desk_page(s: &Studio, _k: &Kit) -> El {
     let k = &shell::paper_kit();
     let book_id = s.book.clone().unwrap_or_default();
     let rows: Vec<(String, String)> = s
@@ -635,12 +690,135 @@ fn scenario_page(s: &Studio, _k: &Kit) -> El {
         .w_full()
         .min_w(0.0)
         .gap(14.0)
+        .key("gm-desk-page")
+        .child(paper::lead(
+            k,
+            "A live desk commits rulings. Until a table is running, choose the scene you will open.",
+        ));
+    if rows.is_empty() {
+        body = body.child(shell::prose(k, "This ruleset has no scenario yet. Add one from Scenario, then open the desk."));
+    }
+    for (at, (id, title)) in rows.iter().enumerate() {
+        let open = id.clone();
+        body = body.child(paper::entry(
+            k,
+            format!("gm-scene-{id}"),
+            &format!("{}", at + 1),
+            title,
+            "Open this scene on the board.",
+            "Scene",
+            false,
+            move |studio| studio.open_scenario_board(&open),
+        ));
+    }
+    body = body.child(paper::command(
+        k,
+        "Open the live desk",
+        "gm-open-live",
+        true,
+        false,
+        |studio| {
+            studio.play_table();
+            studio.show_desk(crate::model::DeskFace::Gm);
+        },
+    ));
+    let title = rows.first().map(|(_, title)| title.clone()).unwrap_or_else(|| "GM desk".into());
+    let tabs = paper::underline_tabs(
+        k,
+        "gm-tab",
+        &[("procedures", "Procedures"), ("gm", "GM-01"), ("ta", "TA-01"), ("cases", "Saved cases")],
+        gm_tab(s),
+        |studio, id| {
+            studio.draft_mut("@gm.page").text = id.to_string();
+        },
+    );
+    let body = match gm_tab(s) {
+        "procedures" => body.child(paper::command(k, "Open procedures", "gm-open-procedures", false, false, |studio| {
+            studio.show_engine_procedures();
+        })),
+        "ta" => col()
+            .w_full()
+            .gap(12.0)
+            .key("gm-desk-page")
+            .child(paper::lead(k, "Rehearse one procedure before it reaches the table."))
+            .child(paper::command(k, "Open Try It", "gm-open-try", true, false, |studio| studio.show_try_it())),
+        "cases" => body,
+        _ => body,
+    };
+    paper::page(k, "gm-desk-scroll", "GM Desk / Scene", &title, col().w_full().gap(12.0).child(tabs).child(body))
+}
+
+fn gm_desk_note(s: &Studio, k: &Kit) -> El {
+    let book_id = s.book.clone().unwrap_or_default();
+    let count = s.scenarios.iter().filter(|scene| scene.ruleset == book_id).count();
+    let live = s.desk.is_some();
+    col()
+        .key("gm-desk-note")
+        .w_full()
+        .min_w(0.0)
+        .padding(18.0)
+        .gap(12.0)
+        .child(shell::kicker(k, "Rehearsal"))
+        .child(paper::side_title(k, "Live terms"))
+        .child(inspector_field(k, "Scenes", &count.to_string()))
+        .child(inspector_field(k, "Table", if live { "Live" } else { "Not running" }))
+        .child(shell::prose(
+            k,
+            "A ruling is a host command. Undo in the editor does not reverse a committed table.",
+        ))
+}
+
+fn gm_tab(s: &Studio) -> &'static str {
+    match s.drafts.get("@gm.page").map(|edit| edit.text.as_str()).unwrap_or("") {
+        "procedures" => "procedures",
+        "ta" => "ta",
+        "cases" => "cases",
+        _ => "gm",
+    }
+}
+
+fn scenario_tab(s: &Studio) -> &'static str {
+    match s.drafts.get("@scenario.page").map(|edit| edit.text.as_str()).unwrap_or("") {
+        "feature" => "feature",
+        "template" => "template",
+        "results" => "results",
+        _ => "interactions",
+    }
+}
+
+fn review_tab(s: &Studio) -> &'static str {
+    match s.drafts.get("@review.page").map(|edit| edit.text.as_str()).unwrap_or("") {
+        "cases" => "cases",
+        "reference" => "reference",
+        _ => "issues",
+    }
+}
+
+fn scenario_page(s: &Studio, _k: &Kit) -> El {
+    let k = &shell::paper_kit();
+    let book_id = s.book.clone().unwrap_or_default();
+    let rows: Vec<(String, String)> = s
+        .scenarios
+        .iter()
+        .filter(|scene| scene.ruleset == book_id)
+        .map(|scene| (scene.id.clone(), scene.title.clone()))
+        .collect();
+    let title = rows.first().map(|(_, name)| name.clone()).unwrap_or_else(|| "Scenario".into());
+    let mut body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(14.0)
         .key("rules-scenarios")
         .child(paper::lead(k, "These scenarios run on this ruleset."));
     if rows.is_empty() {
-        body = body.child(shell::prose(k, "None yet. Custom Scenarios is where a new one starts."));
+        body = body.child(shell::prose(k, "None yet. A scenario is a place, a cast, and a reason to use the procedures."));
     }
-    for (at, (id, title)) in rows.into_iter().enumerate() {
+    if s.book_editable() {
+        body = body.child(paper::command(k, "New scenario", "rules-scenario-new", true, false, |studio| {
+            studio.new_scenario();
+        }));
+    }
+    for (at, (id, title)) in rows.iter().enumerate() {
         let open = id.clone();
         body = body.child(paper::entry(
             k,
@@ -653,35 +831,157 @@ fn scenario_page(s: &Studio, _k: &Kit) -> El {
             move |studio| studio.open_scenario_board(&open),
         ));
     }
-    paper::page(k, "scenario-scroll", "GM material", "Scenario", body)
+    let tabs = paper::underline_tabs(
+        k,
+        "scenario-tab",
+        &[
+            ("feature", "Feature"),
+            ("interactions", "Interactions"),
+            ("template", "Template"),
+            ("results", "Protected results"),
+        ],
+        scenario_tab(s),
+        |studio, id| {
+            studio.draft_mut("@scenario.page").text = id.to_string();
+        },
+    );
+    let body = match scenario_tab(s) {
+        "feature" => col()
+            .w_full()
+            .gap(12.0)
+            .key("rules-scenarios")
+            .child(paper::lead(k, "The feature the table is built around. Interactions lists every scenario on this ruleset.")),
+        "template" => col()
+            .w_full()
+            .gap(12.0)
+            .key("rules-scenarios")
+            .child(paper::lead(k, "A scenario is a place, a cast, and a reason to use the procedures.")),
+        "results" => col()
+            .w_full()
+            .gap(12.0)
+            .key("rules-scenarios")
+            .child(paper::lead(k, "Protected results stay with the ruleset. Review lists what is still open."))
+            .child(paper::command(k, "Open Review", "scenario-open-review", false, false, |studio| {
+                studio.show_design(crate::model::DesignTool::Review);
+            })),
+        _ => body,
+    };
+    paper::page(
+        k,
+        "scenario-scroll",
+        "Scenario / The Slipway",
+        &title,
+        col().w_full().gap(12.0).child(tabs).child(body),
+    )
 }
 
 fn review_page(s: &Studio, _k: &Kit) -> El {
     let k = &shell::paper_kit();
     let name = s.open_book_doc().map(|book| book.name.clone()).unwrap_or_default();
+    let issues = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(16.0)
+        .key("rules-review")
+        .child(paper::label(k, "Coverage"))
+        .child(crate::checks::guide(s, k))
+        .child(crate::checks::rail(s, k));
+    let cases = col()
+        .w_full()
+        .gap(12.0)
+        .key("rules-review")
+        .child(paper::label(k, "Cases"))
+        .child(paper::lead(k, "Runnable procedures are the cases this ruleset can rehearse."))
+        .child(paper::command(k, "Open Try It", "review-open-try", true, false, |studio| studio.show_try_it()));
+    let reference = col()
+        .w_full()
+        .gap(12.0)
+        .key("rules-review")
+        .child(paper::label(k, "Reference"))
+        .child(paper::lead(k, &format!("{name} is the source this review reads.")))
+        .child(paper::command(k, "Open the Book", "review-open-book", false, false, |studio| {
+            studio.show_book_nav();
+        }));
+    let tabs = paper::underline_tabs(
+        k,
+        "review-tab",
+        &[("issues", "Issues"), ("cases", "Cases"), ("reference", "Reference")],
+        review_tab(s),
+        |studio, id| {
+            studio.draft_mut("@review.page").text = id.to_string();
+        },
+    );
+    let body = match review_tab(s) {
+        "cases" => cases,
+        "reference" => reference,
+        _ => issues,
+    };
     paper::page(
         k,
         "review-scroll",
         &format!("Verification / {name}"),
         "Review",
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(16.0)
-            .key("rules-review")
-            .child(crate::checks::guide(s, k))
-            .child(crate::checks::rail(s, k)),
+        col().w_full().gap(12.0).child(tabs).child(body),
     )
 }
 
-fn rules_note(k: &Kit, key: &str, title: &str, body: &str) -> El {
+fn scenario_note(s: &Studio, k: &Kit) -> El {
+    let book_id = s.book.clone().unwrap_or_default();
+    let count = s.scenarios.iter().filter(|scene| scene.ruleset == book_id).count();
+    let start = s
+        .open_book_doc()
+        .and_then(|book| book.world.get("starting_location"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("None");
     col()
-        .key(key)
-        .w(280.0)
-        .padding(16.0)
+        .key("rules-scenario-note")
+        .w_full()
+        .min_w(0.0)
+        .padding(18.0)
         .gap(12.0)
-        .child(shell::stack_title(k, title))
-        .child(shell::prose(k, body))
+        .child(shell::kicker(k, "GM discretion"))
+        .child(paper::side_title(k, "Authority"))
+        .child(inspector_field(k, "Scenarios", &count.to_string()))
+        .child(inspector_field(k, "ID", start))
+        .child(paper::side_button(k, "Browse places", "scenario-open-world", false, |studio| {
+            studio.show_world();
+        }))
+}
+
+fn review_note(s: &Studio, k: &Kit) -> El {
+    let checks = s.ruleset_checks();
+    let issues = checks.iter().filter(|row| row.level != crate::checks::Level::Ok).count();
+    let cases = crate::procedure_ui::rows(s)
+        .iter()
+        .filter(|row| row.get("steps").and_then(|value| value.as_array()).is_some_and(|steps| !steps.is_empty()))
+        .count();
+    let mut note = col()
+        .key("rules-review-note")
+        .w_full()
+        .min_w(0.0)
+        .padding(18.0)
+        .gap(12.0)
+        .child(shell::kicker(k, "Project"))
+        .child(paper::side_title(k, "Draft checks"))
+        .child(inspector_field(k, "Issues", &issues.to_string()))
+        .child(inspector_field(k, "Test cases", &cases.to_string()))
+        .child(inspector_field(k, "Local status", if s.dirty { "Unsaved copy" } else { "Saved" }));
+    for (index, row) in checks.into_iter().filter(|row| row.level != crate::checks::Level::Ok).enumerate() {
+        let tool = row.fix;
+        note = note.child(paper::side_button(k, &row.text, format!("review-issue-{index}"), false, move |studio| {
+            if let Some(tool) = tool {
+                studio.show_design(tool);
+            }
+        }));
+    }
+    if s.book_editable() {
+        note = note.child(paper::command(k, "Save checkpoint", "review-save", true, true, |studio| studio.save()));
+    }
+    note.child(paper::side_button(k, "Export draft", "review-export", false, export_draft))
+        .child(shell::prose(
+            k,
+            "A draft may contain unresolved links. Review the checks again after changing a procedure.",
+        ))
 }
 
 fn new_ruleset(s: &Studio, k: &Kit) -> El {
@@ -763,6 +1063,172 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
     )
 }
 
+fn table_shown(s: &Studio, key: &str) -> bool {
+    s.drafts.get(&format!("@table.show.{key}")).map(|edit| edit.text.as_str()) != Some("off")
+}
+
+fn table_side(s: &Studio, k: &Kit) -> El {
+    let preview = if s.designer.face == crate::model::DeskFace::Player { "Player" } else { "GM" };
+    let mut panel = col()
+        .key("table-side")
+        .w_full()
+        .min_w(0.0)
+        .padding(18.0)
+        .gap(10.0)
+        .child(shell::kicker(k, "Table layout"))
+        .child(paper::side_title(k, "Visible panels"));
+    for (id, label) in [
+        ("name", "Character name"),
+        ("tracks", "Balances"),
+        ("actions", "Actions"),
+        ("scene", "Scenario title"),
+        ("trace", "Trace"),
+    ] {
+        let on = table_shown(s, id);
+        panel = panel.child(paper::side_button(k, label, format!("table-show-{id}"), on, move |studio| {
+            let next = if table_shown(studio, id) { "off" } else { "on" };
+            studio.draft_mut(&format!("@table.show.{id}")).text = next.into();
+        }));
+    }
+    shell::scrolling(
+        panel
+            .child(paper::side_button(
+                k,
+                &format!("Preview as {preview}"),
+                "table-preview-as",
+                false,
+                |studio| {
+                    let next = if studio.designer.face == crate::model::DeskFace::Player {
+                        crate::model::DeskFace::Gm
+                    } else {
+                        crate::model::DeskFace::Player
+                    };
+                    studio.select_screen_face(next);
+                },
+            ))
+            .child(paper::side_button(k, "Edit the sheet", "table-edit-sheet", false, |studio| {
+                studio.show_characters();
+            }))
+            .child(paper::side_button(k, "Table settings", "table-open-settings", false, |studio| {
+                studio.draft_mut("@table.side").text = "settings".into();
+                studio.inspector.set_open(true);
+            })),
+    )
+}
+
+fn character_side(s: &Studio, k: &Kit) -> El {
+    let Some(book) = s.open_book_doc() else {
+        return col().padding(18.0).child(shell::prose(k, "Open a ruleset."));
+    };
+    let mut people = Vec::new();
+    for person in &book.characters {
+        let id = person.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let name = person.get("name").and_then(|value| value.as_str()).unwrap_or(&id).to_string();
+        people.push((id, name, true));
+    }
+    if let Some(rows) = book.character_library.get("shipped").and_then(|value| value.as_array()) {
+        for person in rows {
+            let id = person.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+            if id.is_empty() || people.iter().any(|(have, _, _)| have == &id) {
+                continue;
+            }
+            let name = person.get("name").and_then(|value| value.as_str()).unwrap_or(&id).to_string();
+            people.push((id, name, false));
+        }
+    }
+    let picked = s.drafts.get("chargen-library-pick").map(|edit| edit.text.clone()).unwrap_or_default();
+    let current = people.iter().find(|(id, _, _)| id == &picked).or(people.first()).cloned();
+    let mut panel = col()
+        .key("character-side")
+        .w_full()
+        .min_w(0.0)
+        .padding(18.0)
+        .gap(10.0)
+        .child(shell::kicker(k, "Character sheet"))
+        .child(paper::side_title(k, "Proficiency"));
+    if let Some((id, name, owned)) = current.clone() {
+        panel = panel.child(inspector_field(k, "Character", &name));
+        let source = book.characters.iter().find(|person| person.get("id").and_then(|value| value.as_str()) == Some(id.as_str()))
+            .or_else(|| {
+                book.character_library.get("shipped").and_then(|value| value.as_array()).and_then(|rows| {
+                    rows.iter().find(|person| person.get("id").and_then(|value| value.as_str()) == Some(id.as_str()))
+                })
+            });
+        if let Some(person) = source.and_then(|row| row.as_object()) {
+            for (key, value) in person {
+                if let Some(amount) = value.as_i64() {
+                    panel = panel.child(inspector_field(k, key, &amount.to_string()));
+                }
+            }
+        }
+        let use_id = id.clone();
+        panel = panel.child(paper::command(k, "Use in Try It", "character-use-try", true, true, move |studio| {
+            studio.draft_mut("@try.actor").text = use_id.clone();
+            studio.show_try_it();
+        }));
+        panel = panel.child(paper::side_button(k, "Edit attributes", "character-edit-attributes", false, |studio| {
+            studio.show_engine_values();
+        }));
+        if owned {
+            let copy_id = id.clone();
+            let drop_id = id.clone();
+            panel = panel
+                .child(paper::side_button(k, "Duplicate", "character-duplicate", false, move |studio| {
+                    duplicate_person(studio, &copy_id);
+                }))
+                .child(paper::side_button(k, "Remove", "character-remove", false, move |studio| {
+                    remove_person(studio, &drop_id);
+                }));
+        }
+    } else {
+        panel = panel.child(shell::prose(k, "Add a character on the sheet. Their starting numbers appear here."));
+    }
+    for (id, name, _) in people {
+        let on = current.as_ref().is_some_and(|(picked, _, _)| picked == &id);
+        panel = panel.child(paper::side_button(k, &name, format!("character-side-{id}"), on, move |studio| {
+            studio.draft_mut("chargen-library-pick").text = id.clone();
+        }));
+    }
+    shell::scrolling(panel)
+}
+
+fn duplicate_person(s: &mut Studio, id: &str) {
+    let next = format!("{id}-copy");
+    let Some(index) = s.books.iter().position(|book| Some(&book.id) == s.book.as_ref()) else {
+        return;
+    };
+    let Some(person) = s.books[index]
+        .characters
+        .iter()
+        .find(|person| person.get("id").and_then(|value| value.as_str()) == Some(id))
+        .cloned()
+    else {
+        return;
+    };
+    let mut copy = person;
+    if let Some(object) = copy.as_object_mut() {
+        object.insert("id".into(), serde_json::json!(next.clone()));
+        if let Some(name) = object.get("name").and_then(|value| value.as_str()) {
+            let owned = name.to_string();
+            object.insert("name".into(), serde_json::json!(format!("{owned} copy")));
+        }
+    }
+    s.books[index].characters.push(copy);
+    s.dirty = true;
+    s.draft_mut("chargen-library-pick").text = next;
+}
+
+fn remove_person(s: &mut Studio, id: &str) {
+    let Some(index) = s.books.iter().position(|book| Some(&book.id) == s.book.as_ref()) else {
+        return;
+    };
+    s.books[index].characters.retain(|person| person.get("id").and_then(|value| value.as_str()) != Some(id));
+    s.dirty = true;
+}
+
 fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(book) = s.open_book_doc() else {
         return col()
@@ -777,6 +1243,9 @@ fn screen_settings(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(16.0)
         .pb(16.0)
         .key(format!("screen-settings-{tab}"))
+        .child(paper::side_button(k, "Visible panels", "table-back-layout", false, |studio| {
+            studio.draft_mut("@table.side").text.clear();
+        }))
         .child(shell::stack_title(k, "Table settings"))
         .child(shell::kicker(k, tab))
         .child(status(s, k));

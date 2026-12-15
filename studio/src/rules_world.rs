@@ -18,7 +18,7 @@ use crate::world_edit::{
 pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
     let k = &shell::paper_kit();
     if let Some(id) = s.drafts.get("@world.beat").map(|edit| edit.text.clone()).filter(|id| !id.is_empty()) {
-        return paper::page(k, "world-scroll", "Design / World", "World", beat_page(s, k, &id));
+        return paper::page(k, "world-scroll", "World / Climates", "World", beat_page(s, k, &id));
     }
     let read_only = s.world_read_only();
     let world = s.world_view();
@@ -80,7 +80,7 @@ pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
             read_only,
         ),
     });
-    paper::page(k, "world-scroll", "Design / World", "World", body)
+    paper::page(k, "world-scroll", "World / Climates", "World", body)
 }
 
 fn family_count(world: &Value, key: &str) -> usize {
@@ -100,23 +100,56 @@ fn tracks_sanity(s: &Studio) -> bool {
 pub fn inspector(s: &Studio, k: &Kit) -> El {
     let family = s.world_family();
     let name = WORLD_FAMILIES.iter().find(|(id, _)| *id == family).map_or("World", |(_, name)| *name);
+    let testing = family == "climates";
     let mut column = col()
         .key("world-inspector")
-        .w(280.0)
+        .w_full()
+        .min_w(0.0)
         .padding(16.0)
-        .gap(12.0)
-        .child(shell::stack_title(k, name))
-        .child(shell::prose(
-            k,
-            "Changes are part of the ruleset and are saved with it. Scenarios pick from these lists; they never type them.",
-        ));
-    if family == "climates" {
-        column = column.child(light_test(s, k));
-    } else {
-        column = column.child(shell::prose(
-            k,
-            &format!("{} {} in this ruleset.", family_count(&s.world_view(), &family), name.to_lowercase()),
-        ));
+        .gap(10.0)
+        .child(shell::kicker(k, if testing { "Climate" } else { "Records" }))
+        .child(paper::side_title(k, if testing { "Test this place" } else { name }));
+    let world = s.world_view();
+    if let Some(rows) = world.get(&family).and_then(Value::as_array) {
+        for row in rows {
+            let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            if id.is_empty() {
+                continue;
+            }
+            let label = row_label(row, &id);
+            let pick = id.clone();
+            let section = family.clone();
+            column = column.child(paper::side_button(k, &label, format!("world-side-{id}"), false, move |studio| {
+                studio.draft_mut("@world.record").text = format!("{section}:{pick}");
+            }));
+        }
+    } else if let Some(rows) = world.get(&family).and_then(Value::as_object) {
+        for (id, row) in rows {
+            let label = row_label(row, id);
+            let pick = id.clone();
+            let section = family.clone();
+            column = column.child(paper::side_button(k, &label, format!("world-side-{id}"), testing && s.world_test().0 == *id, move |studio| {
+                if section == "climates" {
+                    studio.world_test_set("status", &pick);
+                }
+                studio.draft_mut("@world.record").text = format!("{section}:{pick}");
+            }));
+        }
+    }
+    if s.book_editable() {
+        let section = family.clone();
+        column = column.child(paper::command(k, "New record", "world-side-new", false, true, move |studio| {
+            if section == "places" || section == "locations" {
+                studio.add_world_place();
+            } else {
+                studio.world_row_add(&section, "New record");
+            }
+        }));
+    }
+    if testing {
+        column = column
+            .child(light_test(s, k))
+            .child(paper::command(k, "Use in Try It", "world-use-try", true, true, |studio| studio.show_try_it()));
     }
     shell::scrolling(column)
 }

@@ -53,7 +53,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     };
     let paper_k = shell::paper_kit();
     if pane == "procedures" {
-        let (kicker, title) = crate::procedure_ui::hero_title(s);
+        let (kicker, title) = if s.design_tool() == Some(crate::model::DesignTool::TryIt) {
+            ("Verification  /  Sandbox".into(), "Try It".into())
+        } else {
+            crate::procedure_ui::hero_title(s)
+        };
         let mut body = col().w_full().min_w(0.0).gap(14.0).key(format!("engine-{}", book.id));
         if crate::procedure_ui::shows_switch(s) {
             body = body.child(crate::procedure_ui::pane_switch(s, &paper_k));
@@ -70,11 +74,10 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         if let Some(page) = crate::procedure_ui::author::values(s, &paper_k) {
             return page;
         }
-        let count = book.mechanics.keys().filter(|key| key.as_str() != "procedures").count();
         return crate::paper::page(
             &paper_k,
             "engine-values-scroll",
-            &format!("Profile / {count} settings"),
+            "Ruleset / Shared inputs",
             "Engine values",
             col()
                 .w_full()
@@ -84,7 +87,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 .child(crate::procedure_ui::author::value_tabs(s, &paper_k))
                 .child(crate::paper::lead(
                     &paper_k,
-                    "Choose a setting to see which procedures read it. A value changed here applies to every procedure that reads it.",
+                    "Mapped settings are editable. Bound operations read only their selected inputs. The preview uses the sheet for proficiency.",
                 ))
                 .child(super::profile_fields(s, &paper_k, book, false))
                 .child(super::profile_fields(s, &paper_k, book, true)),
@@ -315,10 +318,16 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
+    if s.design_tool() == Some(crate::model::DesignTool::TryIt) {
+        return crate::procedure_ui::try_inspector(s, k);
+    }
     if crate::procedure_ui::pane(s) == "values" {
-        if let Some(panel) = crate::procedure_ui::author::value_inspector(s, k) {
-            return panel;
-        }
+        let side = if let Some(panel) = crate::procedure_ui::author::value_inspector(s, k) {
+            panel
+        } else {
+            rules_value_side(s, k)
+        };
+        return col().w_full().min_h(0.0).child(sample_roll(s, k)).child(side);
     }
     if crate::procedure_ui::pane(s) == "procedures" {
         return crate::procedure_ui::inspector(s, k);
@@ -451,6 +460,98 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
         ));
     }
     shell::scrolling(panel)
+}
+
+fn rules_value_side(s: &Studio, k: &Kit) -> El {
+    let Some(book) = s.open_book_doc() else {
+        return col().key("engine-inspector");
+    };
+    let numbers: Vec<(String, i64)> = book
+        .mechanics
+        .iter()
+        .filter_map(|(key, value)| {
+            if key == "procedures" || crate::procedure_ui::family_setting(key) {
+                return None;
+            }
+            value.as_i64().map(|amount| (key.clone(), amount))
+        })
+        .collect();
+    let focus = s.drafts.get("@engine.rule").map(|edit| edit.text.clone()).unwrap_or_default();
+    let current = numbers.iter().find(|(id, _)| id == &focus).cloned().or_else(|| numbers.first().cloned());
+    let title = current.as_ref().map(|(id, _)| id.clone()).unwrap_or_else(|| "Shared inputs".into());
+    let mut panel = col()
+        .key("engine-inspector")
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
+        .child(shell::kicker(k, "Engine value"))
+        .child(crate::paper::side_title(k, &title));
+    if let Some((id, amount)) = current {
+        let amount_id = id.clone();
+        panel = panel
+            .child(crate::pickers::number(k, s, &format!("rule-amount-{id}"), "Amount", amount, 0..=9999, move |studio, next| {
+                studio.set_mechanic(&amount_id, serde_json::json!(next));
+            }))
+            .child(shell::kicker(k, "Referenced by"));
+        let mut linked = false;
+        for row in crate::procedure_ui::rows(s) {
+            let body = row.to_string();
+            if !body.contains(&id) {
+                continue;
+            }
+            linked = true;
+            let proc = row.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+            let label = crate::procedure_ui::label_text(&row);
+            panel = panel.child(crate::paper::side_button(k, &label, format!("rule-read-{id}-{proc}"), false, move |studio| {
+                studio.open_named_procedure(&proc);
+                studio.draft_mut("@engine.tab").text = "sources".into();
+            }));
+        }
+        if !linked {
+            panel = panel.child(shell::prose(k, "No procedure reads this value yet."));
+        }
+    } else {
+        panel = panel.child(shell::prose(k, "Add a number on this page. Procedures read it by name."));
+    }
+    for (id, _) in &numbers {
+        let on = current_is(&title, id);
+        let pick = id.clone();
+        panel = panel.child(crate::paper::side_button(k, id, format!("rule-value-{id}"), on, move |studio| {
+            studio.draft_mut("@engine.rule").text = pick.clone();
+        }));
+    }
+    shell::scrolling(panel)
+}
+
+fn current_is(title: &str, id: &str) -> bool {
+    title == id
+}
+
+/// The sample roll, kept at the top of the values inspector so it stays on screen.
+fn sample_roll(s: &Studio, k: &Kit) -> El {
+    let rolls = s.open_book_doc().is_some_and(|book| crate::odds::sample(book, 1).is_some());
+    if !rolls {
+        return col();
+    }
+    let mut panel = col().w_full().min_w(0.0).px(16.0).pt(16.0).gap(8.0);
+    panel = panel.child(
+        Button::new("Roll it")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| {
+                let seed = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
+                    .map_or(7, |d| d.as_nanos() as u64);
+                s.engine_sample = s.open_book_doc().and_then(|book| crate::odds::sample(book, seed));
+            })
+            .build(k)
+            .w_full()
+            .key("engine-roll-sample"),
+    );
+    if let Some(line) = &s.engine_sample {
+        panel = panel.child(shell::prose(k, line).key("engine-sample-result"));
+    }
+    panel
 }
 
 /// What the engine values do at the table: the odds they give, and a sample roll. It is
@@ -1800,9 +1901,9 @@ mod tests {
         assert!(rt.find("engine-jump-riposte").is_some());
         click(&mut rt, "engine-jump-riposte");
         assert!(rt.find("engine-procedure-riposte").is_some());
-        click(&mut rt, "engine-tab-runner");
+        click(&mut rt, "engine-tab-preview");
         assert!(rt.find("engine-runner").is_some());
-        click(&mut rt, "engine-tab-sources");
+        click(&mut rt, "engine-tab-connections");
         assert!(rt.find("engine-sources").is_some());
         click(&mut rt, "engine-proc-back");
         assert!(rt.find("procedure-opening").is_some());
@@ -1917,6 +2018,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         };
         click(&mut rt, "procedure-new");
+        click(&mut rt, "engine-tab-authority");
         assert!(rt.find("engine-who-table").is_some());
         assert!(rt.find("engine-when-called").is_some());
         assert!(rt.find("engine-cost-charge").is_some());

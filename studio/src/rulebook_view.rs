@@ -5,10 +5,166 @@ use crate::model::{Entry, EntryKind, LANDS_ON, RuleField, SHAPES, Studio};
 use crate::pickers;
 use crate::shell;
 
-pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
+const BOOK_TABS: &[(&str, &str)] = &[
+    ("entry", "Entry"),
+    ("write", "Write"),
+    ("connections", "Connections"),
+    ("authority", "Authority"),
+    ("preview", "Table preview"),
+];
+
+pub(super) fn workspace(s: &Studio, _k: &Kit) -> El {
+    let k = &shell::paper_kit();
+    let page_id = s.book_page();
+    let (kicker, title) = chapter_hero(s);
+    let body = match page_id {
+        "write" => write_page(s, k),
+        "connections" => connections_page(s, k),
+        "authority" => kind_page(s, k, "decisions"),
+        "preview" => preview_page(s, k),
+        _ => chapters_page(s, k),
+    };
+    let tabs = crate::paper::underline_tabs(k, "book-tab", BOOK_TABS, page_id, |studio, id| {
+        studio.set_book_page(id);
+    });
+    crate::paper::page(
+        k,
+        "book-scroll",
+        &kicker,
+        &title,
+        col().w_full().min_w(0.0).gap(16.0).child(tabs).child(body),
+    )
+}
+
+fn chapter_hero(s: &Studio) -> (String, String) {
+    let Some(book) = s.open_book_doc() else {
+        return ("Book".into(), "Book".into());
+    };
+    let total = book.chapters.len().max(1);
+    let (index, title) = s
+        .current_chapter()
+        .and_then(|chapter| {
+            book.chapters
+                .iter()
+                .position(|row| row.id == chapter.id)
+                .map(|at| (at + 1, chapter.title.clone()))
+        })
+        .unwrap_or((1, book.name.clone()));
+    (format!("Book / Chapter {index:02} of {total:02}"), title)
+}
+
+fn write_page(s: &Studio, k: &Kit) -> El {
+    let Some(entry) = s.selected_rule_entry() else {
+        return shell::prose(k, "Select an entry to edit its wording.");
+    };
+    let mut page = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(12.0)
+        .key("book-write")
+        .child(shell::stack_title(k, entry.display_title()));
+    if entry.locked {
+        page = page.child(shell::prose(
+            k,
+            "The engine runs this rule, so its wording is fixed. Change how it plays under Engine.",
+        ));
+        if !entry.text.trim().is_empty() {
+            page = page.child(shell::prose(k, entry.text.trim()));
+        }
+        return page;
+    }
+    page.child(shell::body_field(k, s, "Wording"))
+}
+
+fn connections_page(s: &Studio, k: &Kit) -> El {
+    let mut page = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .key("book-connections")
+        .child(crate::paper::label(k, "Connected procedures"));
+    let rows = crate::procedure_ui::rows(s);
+    if rows.is_empty() {
+        page = page.child(shell::prose(k, "No procedures are bound to this chapter yet."));
+    }
+    for row in rows.iter().take(12) {
+        let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        let title = crate::procedure_ui::label_text(row);
+        let open = id.clone();
+        page = page.child(crate::paper::entry(
+            k,
+            format!("book-connection-{id}"),
+            "→",
+            &title,
+            "Open in Engine",
+            "Engine",
+            false,
+            move |studio| studio.open_named_procedure(&open),
+        ));
+    }
+    page.child(crate::paper::command(k, "Open in Engine", "book-open-engine", true, false, |studio| {
+        studio.show_engine_procedures();
+    }))
+}
+
+fn chapters_page(s: &Studio, k: &Kit) -> El {
     let Some(book) = s.open_book_doc() else {
         return col();
     };
+    let query = s
+        .drafts
+        .get("@book.find")
+        .map(|edit| edit.text.to_lowercase())
+        .unwrap_or_default();
+    let find = s.drafts.get("@book.find");
+    let mut index = col().w_full().min_w(0.0).gap(2.0).key("book-chapters");
+    if let Some(find) = find {
+        index = index.child(
+            TextInput::new(find)
+                .label("Search chapters")
+                .placeholder("Search chapters and entries")
+                .width(None)
+                .on_edit(|studio: &mut Studio| studio.draft_mut("@book.find"))
+                .build(k)
+                .key("book-find"),
+        );
+    }
+    for (at, chapter) in book.chapters.iter().enumerate() {
+        let hay = format!("{} {} {}", chapter.title, chapter.about, chapter.entries.iter().map(|entry| entry.display_title()).collect::<Vec<_>>().join(" "));
+        if !query.is_empty() && !hay.to_lowercase().contains(query.trim()) {
+            continue;
+        }
+        let id = chapter.id.clone();
+        let on = s.chapter == chapter.id;
+        let count = chapter.entries.len();
+        index = index.child(crate::paper::entry(
+            k,
+            format!("chapter-{id}"),
+            &format!("{}", at + 1),
+            &chapter.title,
+            &format!("{count} entries"),
+            if chapter.audience == "gm" { "GM" } else { "" },
+            on,
+            move |studio| studio.open_chapter(&id),
+        ));
+    }
+    if s.book_editable() {
+        index = index.child(button(k, "New chapter", "book-new-chapter", false, Studio::add_blank_chapter));
+    }
+    let unplaced = s.unplaced_procedures();
+    if !unplaced.is_empty() {
+        index = index.child(shell::kicker(k, "Unplaced rules"));
+        for (id, title) in unplaced {
+            let place = id.clone();
+            index = index.child(button(
+                k,
+                &format!("Place {title}"),
+                &format!("book-place-{id}"),
+                !s.book_editable(),
+                move |studio| studio.place_procedure(&place),
+            ));
+        }
+    }
     let missing = s.available_chapters();
     let mut add = col().w_full().min_w(0.0).gap(6.0);
     if !missing.is_empty() {
@@ -28,8 +184,6 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
     let mut page = col()
         .w_full()
         .min_w(0.0)
-        .padding(24.0)
-        .pl(shell::PAGE_INSET)
         .gap(12.0)
         .child(super::status(s, k));
     if s.compiles_from_rules() {
@@ -107,7 +261,197 @@ pub(super) fn chapter(s: &Studio, k: &Kit) -> El {
     } else {
         page = page.child(shell::stack_title(k, "Empty"));
     }
-    shell::scrolling(page.child(add))
+    index.child(page.child(add))
+}
+
+fn kind_page(s: &Studio, k: &Kit, page: &'static str) -> El {
+    let listed = s.open_book_doc().map(|book| {
+        let mut rows = Vec::new();
+        for chapter in &book.chapters {
+            for entry in &chapter.entries {
+                if entry_on_page(entry, page) {
+                    rows.push((
+                        chapter.id.clone(),
+                        chapter.title.clone(),
+                        entry.id.clone(),
+                        entry.display_title().to_string(),
+                        entry.locked,
+                        entry.details.resolved,
+                        page_tag(entry),
+                    ));
+                }
+            }
+        }
+        rows
+    });
+    let Some(listed) = listed else {
+        return col();
+    };
+    let selected = s.selected_rule_entry().map(|entry| entry.id.clone());
+    let mut body = col().w_full().min_w(0.0).gap(8.0).key(format!("book-page-{page}"));
+    let count = listed.len();
+    for (at, (chapter_id, chapter_title, id, title, locked, resolved, tag)) in listed.into_iter().enumerate() {
+        let status = if locked {
+            "Run by the engine"
+        } else if procedure_runs(s, &id) {
+            "Runs"
+        } else if resolved {
+            "Resolved"
+        } else {
+            "Written"
+        };
+        let on = selected.as_deref() == Some(id.as_str());
+        let open_chapter = chapter_id.clone();
+        let open_id = id.clone();
+        body = body.child(crate::paper::entry(
+            k,
+            format!("book-row-{id}"),
+            &format!("{}", at + 1),
+            &title,
+            &format!("{chapter_title} · {status}"),
+            tag,
+            on,
+            move |studio| {
+                studio.open_chapter(&open_chapter);
+                studio.set_book_page(page);
+                studio.select_entry(&open_id);
+                studio.inspector.set_open(true);
+            },
+        ));
+    }
+    if count == 0 {
+        body = body.child(shell::prose(k, empty_page(page)));
+    }
+    if s.book_editable() {
+        let full = s.current_chapter().is_some_and(|chapter| chapter.entries.len() >= 60);
+        body = body.child(add_for_page(k, page, full));
+    }
+    body
+}
+
+fn preview_page(s: &Studio, k: &Kit) -> El {
+    let audience = s.book_preview();
+    let mut switch = row().gap(8.0).flex_wrap();
+    for (id, label) in [("player", "Player edition"), ("gm", "GM edition")] {
+        let on = audience == id;
+        switch = switch.child(
+            Button::new(label)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| studio.set_book_preview(id))
+                .build(k)
+                .key(format!("book-preview-{id}")),
+        );
+    }
+    let mut body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(12.0)
+        .key("book-preview")
+        .child(shell::prose(
+            k,
+            "The player edition hides GM-only chapters and entries. The wording is the book; the mechanical summary is read from the rules.",
+        ))
+        .child(switch);
+    let Some(book) = s.open_book_doc() else {
+        return body;
+    };
+    for chapter in &book.chapters {
+        if audience == "player" && chapter.audience == "gm" {
+            continue;
+        }
+        let mut shown = Vec::new();
+        for entry in &chapter.entries {
+            if audience == "player" && entry.details.audience == "gm" {
+                continue;
+            }
+            shown.push(entry);
+        }
+        if shown.is_empty() {
+            continue;
+        }
+        body = body.child(shell::kicker(k, &chapter.title));
+        for entry in shown {
+            let id = entry.id.clone();
+            let chapter_id = chapter.id.clone();
+            body = body.child(
+                col()
+                    .w_full()
+                    .gap(4.0)
+                    .key(format!("preview-{id}"))
+                    .on_press(move |studio: &mut Studio| {
+                        studio.open_chapter(&chapter_id);
+                        studio.set_book_page("preview");
+                        studio.select_entry(&id);
+                    })
+                    .child(shell::stack_title(k, entry.display_title()))
+                    .child(shell::prose(
+                        k,
+                        if entry.text.trim().is_empty() {
+                            "No wording yet."
+                        } else {
+                            entry.text.trim()
+                        },
+                    )),
+            );
+        }
+    }
+    body.child(reading_panel(s, k))
+}
+
+fn entry_on_page(entry: &Entry, page: &str) -> bool {
+    let decision = entry.details.authority == "decision";
+    match page {
+        "rule" => entry.kind == "rule" && !decision,
+        "resolution" => entry.kind == "resolution",
+        "stats" => matches!(entry.kind.as_str(), "stats" | "track"),
+        "clock" => matches!(entry.kind.as_str(), "clock" | "card"),
+        "table" => matches!(entry.kind.as_str(), "table" | "bound"),
+        "decisions" => decision,
+        _ => false,
+    }
+}
+
+fn page_tag(entry: &Entry) -> &'static str {
+    match entry.details.authority.as_str() {
+        "binding" => "Binding",
+        "decision" => "Decision",
+        "guidance" => "Guidance",
+        _ => "",
+    }
+}
+
+fn empty_page(page: &str) -> &'static str {
+    match page {
+        "rule" => "No rules yet. Add guidance, a binding, or leave the question on Decisions.",
+        "resolution" => "No resolution yet. Bind an instrument and its result bands.",
+        "stats" => "No stats or tracks yet.",
+        "clock" => "No clocks or cards yet.",
+        "table" => "No tables or bound operations yet.",
+        "decisions" => "No open decisions. A rule becomes a decision when its authority is set.",
+        _ => "Nothing on this page.",
+    }
+}
+
+fn add_for_page(k: &Kit, page: &str, full: bool) -> El {
+    match page {
+        "rule" => button(k, "+ Rule", "book-add-rule", full, |s| s.add_rule_entry(EntryKind::Rule)),
+        "resolution" => button(k, "+ Resolution", "book-add-resolution", full, |s| {
+            s.add_rule_entry(EntryKind::Resolution)
+        }),
+        "stats" => row()
+            .gap(6.0)
+            .flex_wrap()
+            .child(button(k, "+ Stats", "book-add-stats", full, |s| s.add_rule_entry(EntryKind::Stats)))
+            .child(button(k, "+ Track", "book-add-track", full, |s| s.add_rule_entry(EntryKind::Track))),
+        "clock" => row()
+            .gap(6.0)
+            .flex_wrap()
+            .child(button(k, "+ Clock", "book-add-clock", full, |s| s.add_rule_entry(EntryKind::Clock)))
+            .child(button(k, "+ Card", "book-add-card", full, |s| s.add_rule_entry(EntryKind::Card))),
+        "table" => button(k, "+ Table", "book-add-table", full, |s| s.add_rule_entry(EntryKind::Table)),
+        "decisions" | "authority" => button(k, "+ Decision", "book-add-decision", full, Studio::add_book_decision),
+        _ => col(),
+    }
 }
 
 /// One ruleset entry as readable document content (HTML `paintPage` style), not a shelf cover.
@@ -138,21 +482,9 @@ fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
     let mut block = col()
         .w_full()
         .gap(8.0)
-        .padding(16.0)
-        .radius(2.0)
-        .fill(if on {
-            shell::color("#243447")
-        } else {
-            shell::color("#121A24")
-        })
-        .border(
-            if on { 2.0 } else { 1.0 },
-            if on {
-                shell::color("#C6A15A")
-            } else {
-                shell::color("#243447")
-            },
-        )
+        .padding(14.0)
+        .fill(if on { shell::color("#FFF6E4") } else { rune::Color::TRANSPARENT })
+        .border_sides([0.0, 0.0, 1.0, if on { 3.0 } else { 0.0 }], if on { shell::brass() } else { shell::color("#CBB498") })
         .child(shell::kicker(k, &format!("{kind} · {status}")))
         .child(shell::stack_title(k, entry.display_title()));
     if !entry.text.trim().is_empty() {
@@ -181,8 +513,8 @@ fn bound_row(k: &Kit, entry: &Entry, on: bool) -> El {
         .gap(8.0)
         .items_center()
         .padding(10.0)
-        .radius(2.0)
-        .border(1.0, if on { shell::color("#C6A15A") } else { shell::cream().alpha(0.10) })
+        .fill(if on { shell::color("#FFF6E4") } else { rune::Color::TRANSPARENT })
+        .border_sides([0.0, 0.0, 1.0, if on { 3.0 } else { 0.0 }], shell::color("#CBB498"))
         .child(shell::kicker_inline(k, "Engine"))
         .child(
             col()
@@ -376,6 +708,146 @@ fn entry_summary(k: &Kit, entry: &Entry) -> El {
     shell::prose(k, &lines.join(" · "))
 }
 
+fn page_controls(s: &Studio, k: &Kit) -> El {
+    let page = s.book_page();
+    let mut controls = col().w_full().min_w(0.0).gap(8.0).key("book-inspector");
+    controls = controls.child(shell::kicker(k, "Book")).child(crate::paper::side_title(
+        k,
+        match page {
+            "write" => "Write",
+            "connections" => "Connections",
+            "authority" => "Authority",
+            "preview" => "Table preview",
+            _ => "In this chapter",
+        },
+    ));
+    if page == "entry" {
+        if s.book_editable() {
+            if let Some(draft) = s.drafts.get("@book.chapter-title") {
+                controls = controls.child(
+                    Field::new()
+                        .label("Title")
+                        .control(
+                            TextInput::new(draft)
+                                .label("Chapter title")
+                                .width(None)
+                                .on_edit(|studio: &mut Studio| studio.draft_mut("@book.chapter-title"))
+                                .on_change(|studio: &mut Studio, _| studio.write_chapter_title())
+                                .build(k),
+                        )
+                        .build(k)
+                        .key("book-chapter-title"),
+                );
+            }
+        } else if let Some(chapter) = s.current_chapter() {
+            controls = controls.child(read_field(k, "Title", &chapter.title));
+        }
+        controls = controls.child(audience_row(k, s.current_chapter().map(|chapter| chapter.audience.as_str()).unwrap_or(""), |studio, audience| {
+            studio.set_chapter_audience(audience);
+        }));
+    }
+    if page == "rule" {
+        let current = s.selected_rule_entry().map(|entry| entry.details.authority.as_str()).unwrap_or("");
+        controls = controls
+            .child(shell::kicker(k, "Authority"))
+            .child(choice_row(
+                k,
+                &[
+                    ("guidance", "Guidance"),
+                    ("binding", "Executable binding"),
+                    ("decision", "Bounded decision"),
+                ],
+                current,
+                "book-authority",
+                |studio, id| studio.set_entry_authority(id),
+            ));
+    }
+    if page == "authority" {
+        let role = s.selected_rule_entry().map(|entry| entry.details.job.as_str()).unwrap_or("");
+        let resolved = s.selected_rule_entry().is_some_and(|entry| entry.details.resolved);
+        controls = controls
+            .child(shell::kicker(k, "Who can answer"))
+            .child(choice_row(
+                k,
+                &[("player", "Player"), ("gm", "GM"), ("author", "Author")],
+                role,
+                "book-decision-role",
+                |studio, id| studio.set_decision_role(id),
+            ))
+            .child(button(
+                k,
+                if resolved { "Resolved" } else { "Unresolved" },
+                "book-decision-resolved",
+                s.selected_rule_entry().is_none(),
+                move |studio| studio.set_decision_resolved(!resolved),
+            ));
+    }
+    if page == "stats" {
+        controls = controls.child(
+            Button::new("Open in Engine Values")
+                .variant(ButtonVariant::Outline)
+                .on_press(|studio: &mut Studio| studio.show_engine_values())
+                .build(k)
+                .key("book-open-values"),
+        );
+    }
+    if let Some(entry) = s.selected_rule_entry() {
+        if page != "chapters" {
+            let audience = entry.details.audience.clone();
+            controls = controls
+                .child(shell::kicker(k, "Who can read this"))
+                .child(choice_row(
+                    k,
+                    &[("", "Everyone"), ("player", "Players"), ("gm", "GM")],
+                    &audience,
+                    "book-entry-audience",
+                    |studio, id| studio.set_entry_audience(id),
+                ));
+        }
+    }
+    if page == "preview" {
+        if let Some(entry) = s.selected_rule_entry() {
+            let stale = s.advice_is_stale(&entry.id);
+            controls = controls.child(shell::prose(
+                k,
+                if stale {
+                    "The wording was written against an older rule."
+                } else {
+                    "The wording matches the last mechanical snapshot."
+                },
+            ));
+        }
+    }
+    controls
+}
+
+fn audience_row(k: &Kit, current: &str, pick: impl Fn(&mut Studio, &str) + Clone + 'static) -> El {
+    choice_row(k, &[("", "Everyone"), ("player", "Players"), ("gm", "GM")], current, "book-audience", pick)
+}
+
+fn choice_row(
+    k: &Kit,
+    options: &'static [(&'static str, &'static str)],
+    current: &str,
+    key: &str,
+    pick: impl Fn(&mut Studio, &str) + Clone + 'static,
+) -> El {
+    let mut row = row().w_full().gap(6.0).flex_wrap();
+    for (id, label) in options {
+        let on = *id == current;
+        let chosen = *id;
+        let action = pick.clone();
+        row = row.child(
+            Button::new(*label)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| action(studio, chosen))
+                .build(k)
+                .key(format!("{key}-{id}")),
+        );
+    }
+    row
+}
+
 pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut page = col()
         .w_full()
@@ -383,6 +855,7 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .padding(16.0)
         .gap(10.0)
         .clip_soft(0.0);
+    page = page.child(page_controls(s, k));
     let Some((chapter, entry)) = s.current_chapter().zip(s.selected_rule_entry()) else {
         if let Some(book) = s.open_book_doc() {
             return page
@@ -391,6 +864,17 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         return page.child(shell::prose(k, "Select an entry to read or edit it."));
     };
+    page = page
+        .child(crate::paper::command(k, "Table preview", "chapter-table-preview", true, true, |studio| {
+            studio.show_table_designer();
+        }))
+        .child(crate::paper::side_button(k, "Connections", "chapter-connections", false, |studio| {
+            studio.show_engine_procedures();
+        }))
+        .child(shell::prose(
+            k,
+            "Pick a procedure in this chapter. The outline is generated. Guidance stays editable.",
+        ));
     let index = chapter
         .entries
         .iter()
@@ -550,6 +1034,20 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
                 .child(field(Rating, "Rating", false))
                 .child(field(Target, "Target", false))
                 .child(field(Job, "What it decides", false));
+            if d.bands.is_empty() {
+                content = content.child(shell::prose(
+                    k,
+                    "No result bands yet. Each band needs a low end, a high end, and an effect.",
+                ));
+            } else {
+                for (at, band) in d.bands.iter().enumerate() {
+                    if band.consumer.trim().is_empty() {
+                        content = content.child(
+                            shell::prose(k, &format!("Band {} has no effect.", at + 1)).key(format!("band-gap-{at}")),
+                        );
+                    }
+                }
+            }
         }
         "stats" => {
             content = content.child(field(Rating, "Rating", false));
@@ -684,6 +1182,14 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             if !locked {
                 content = content.child(add_list(k, "Add row", "rows", d.rows.len() >= 40));
             }
+            let issues = table_issues(entry);
+            if issues.is_empty() {
+                content = content.child(shell::prose(k, "Ranges meet, and every row names an effect.").key("table-coverage"));
+            } else {
+                for (at, issue) in issues.iter().enumerate() {
+                    content = content.child(shell::prose(k, issue).key(format!("table-coverage-{at}")));
+                }
+            }
         }
         _ => {}
     }
@@ -697,6 +1203,44 @@ const DICE: &[&str] = &["d4", "d6", "d8", "d10", "d12", "d20", "d100"];
 fn write_text(s: &mut Studio, field: RuleField, value: &str) {
     s.drafts.insert(field.key(), rune::TextEdit::new(value));
     s.write_rule_field(field);
+}
+
+fn table_issues(entry: &Entry) -> Vec<String> {
+    let mut spans = Vec::new();
+    let mut issues = Vec::new();
+    for (index, row) in entry.details.rows.iter().enumerate() {
+        match band_span(&row.band) {
+            Some((low, high)) if low <= high => spans.push((index, low, high)),
+            Some(_) => issues.push(format!("Result {} runs backwards.", index + 1)),
+            None => issues.push(format!("Result {} needs a number or a range.", index + 1)),
+        }
+        if row.effect.trim().is_empty() {
+            issues.push(format!("Result {} has no effect.", index + 1));
+        }
+    }
+    spans.sort_by_key(|span| span.1);
+    for pair in spans.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        if right.1 <= left.2 {
+            issues.push(format!("Results {} and {} overlap.", left.0 + 1, right.0 + 1));
+        } else if right.1 > left.2 + 1 {
+            issues.push(format!("Gap from {} to {}.", left.2 + 1, right.1 - 1));
+        }
+    }
+    issues
+}
+
+fn band_span(band: &str) -> Option<(i64, i64)> {
+    let band = band.trim();
+    if band.is_empty() {
+        return None;
+    }
+    if let Some((low, high)) = band.split_once('-') {
+        Some((low.trim().parse().ok()?, high.trim().parse().ok()?))
+    } else {
+        let one = band.parse().ok()?;
+        Some((one, one))
+    }
 }
 
 /// A result row's roll: one number, or a span of numbers.
@@ -868,7 +1412,7 @@ mod tests {
         row()
             .w_full()
             .h_full()
-            .child(chapter(s, &shell::theme()))
+            .child(workspace(s, &shell::theme()))
             .child(entry_inspector(s, &shell::theme(), &mut layer))
             .children(layer)
     }
@@ -895,6 +1439,6 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.find("remove-entry").is_some());
         assert!(rt.find("entry-shape").is_some());
-        assert!(rt.find("dice").is_some());
+        assert!(rt.find("die-sides").is_some());
     }
 }

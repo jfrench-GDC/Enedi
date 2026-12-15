@@ -50,7 +50,7 @@ _DOC_KEYS = {
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "inputs", "outputs", "actor", "available", "cost", "reads",
-    "steps", "visibility", "group", "when",
+    "steps", "visibility", "group", "when", "sources",
 }
 _STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source", "version"}
 _STEP_KEYS = {

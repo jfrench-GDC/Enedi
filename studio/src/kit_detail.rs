@@ -11,7 +11,8 @@ use crate::cards::{self, Look};
 use crate::model::{Selection, Studio};
 use crate::shell;
 
-pub fn workspace(s: &Studio, k: &Kit) -> El {
+pub fn workspace(s: &Studio, _k: &Kit) -> El {
+    let k = &shell::paper_kit();
     let kind = s.kit_kind.clone();
     let selected = match &s.selection {
         Selection::KitEntry { kind: selected, id } if selected == &kind => Some(id.clone()),
@@ -32,12 +33,10 @@ pub fn workspace(s: &Studio, k: &Kit) -> El {
     let mut page = col()
         .w_full()
         .min_w(0.0)
-        .padding(16.0)
-        .pl(shell::PAGE_INSET)
         .gap(14.0)
         .child(super::card_designer::template_strip(s, k, &kind));
     let Some((book_id, forked, id, row_value, name, twins)) = packed else {
-        return shell::scrolling(page.child(shell::prose(k, "Select a template.")));
+        return crate::paper::page(k, "kit-scroll", "Design / Items", "Kit", page.child(shell::prose(k, "Select a template.")));
     };
     page = page.child(
         row()
@@ -70,7 +69,8 @@ pub fn workspace(s: &Studio, k: &Kit) -> El {
     if kind == "items" {
         page = page.child(item_reading(s, k, &book_id, &forked, &id, &row_value));
     }
-    shell::scrolling(page)
+    let heading = kind.replace('_', " ");
+    crate::paper::page(k, "kit-scroll", "Design / Items", "Kit", page)
 }
 
 fn item_reading(s: &Studio, k: &Kit, book_id: &str, forked: &str, id: &str, row_value: &Value) -> El {

@@ -203,13 +203,36 @@ impl Studio {
     }
 }
 
+fn has_procedures(book: &Book) -> bool {
+    book.mechanics
+        .get("procedures")
+        .and_then(|doc| doc.get("procedures"))
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+}
+
 fn engine_check(book: &Book) -> Option<Check> {
     Some(match book.runtime_status.as_str() {
         "builtin" | "declarative" | "authored" => {
             check(Level::Ok, "Runs on its own engine.", None)
         }
         "invalid" => check(Level::Fail, "The engine has errors and cannot start a game.", Some(DesignTool::Engine)),
-        "" => return None,
+        "" => {
+            if has_procedures(book) {
+                check(Level::Ok, "Runs from the procedures on this ruleset.", None)
+            } else {
+                check(
+                    Level::Warn,
+                    "Add a procedure before this ruleset can start a game.",
+                    Some(DesignTool::Engine),
+                )
+            }
+        }
+        "book_only" => check(
+            Level::Warn,
+            "Book only: no engine is set, so it cannot start a game.",
+            Some(DesignTool::Engine),
+        ),
         _ => check(
             Level::Warn,
             "Reference only: no engine is set, so it cannot start a game.",
@@ -245,7 +268,7 @@ impl Studio {
                 .get("shipped")
                 .and_then(Value::as_array)
                 .is_some_and(|rows| !rows.is_empty());
-        let kit_filled = ["items", "enemies", "npcs", "puzzles", "tokens"]
+        let kit_filled = ["items", "cards", "enemies", "npcs", "puzzles", "tokens"]
             .iter()
             .any(|kind| !book.kit.table(kind).is_empty());
         let written = book.chapters.iter().flat_map(|c| &c.entries).any(|entry| {
@@ -256,7 +279,8 @@ impl Studio {
                 go: Where::Tool(DesignTool::Engine),
                 title: "How it rolls",
                 hint: "Pick the dice and the numbers. The right side shows the odds they give.",
-                done: matches!(book.runtime_status.as_str(), "builtin" | "declarative" | "authored"),
+                done: matches!(book.runtime_status.as_str(), "builtin" | "declarative" | "authored")
+                    || has_procedures(book),
             },
             Step {
                 go: Where::Tool(DesignTool::Table),
@@ -300,7 +324,7 @@ impl Studio {
                     && (self.design_tool() == Some(DesignTool::Table)
                         || (tab == "Characters" && self.design_tool() == Some(DesignTool::Characters)))
             }
-            Where::Book => self.design_tool().is_none() && self.open_book_doc().is_some(),
+            Where::Book => self.design_tool() == Some(DesignTool::Book),
         }
     }
 

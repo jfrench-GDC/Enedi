@@ -143,28 +143,43 @@ pub fn frame(
     }
     let page = page.child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
     let title = match s.ruleset_crumb() {
-        Some((ruleset, page)) => row()
-            .gap(8.0)
-            .center_y()
-            .min_w(0.0)
-            .child(
-                text(format!("‹ {ruleset}"))
-                    .font(serif(k, 18.0))
-                    .color(bone())
-                    .min_w(0.0)
-                    .truncate_fade()
-                    .selection_enabled(false)
-                    .role("button")
-                    .label("Change ruleset")
-                    .key("design-change")
-                    .on_press(|s: &mut Studio| s.change_design_ruleset()),
-            )
-            .child(
-                text(format!("/ {page}"))
-                    .font(serif(k, 18.0))
-                    .color(muted())
-                    .selection_enabled(false),
-            ),
+        Some((ruleset, page)) => {
+            let back = crate::find::back_label(s);
+            let mut leading = row().gap(8.0).center_y().min_w(0.0).child(
+                Button::new("‹")
+                    .variant(ButtonVariant::Outline)
+                    .help(back.clone().map(|label| format!("Back to {label}")).unwrap_or_else(|| "Back".into()))
+                    .on_press(|studio: &mut Studio| {
+                        if crate::find::back_label(studio).is_some() {
+                            crate::find::back(studio);
+                        } else {
+                            studio.show_rules_book_or_shelf();
+                        }
+                    })
+                    .build(k)
+                    .key(if back.is_some() { "find-back" } else { "toolbar-back" }),
+            );
+            leading = leading
+                .child(
+                    text(ruleset)
+                        .font(serif(k, 21.0))
+                        .color(bone())
+                        .min_w(0.0)
+                        .truncate_fade()
+                        .selection_enabled(false)
+                        .role("button")
+                        .label("Change ruleset")
+                        .key("design-change")
+                        .on_press(|s: &mut Studio| s.change_design_ruleset()),
+                )
+                .child(
+                    text(format!("/ {page}"))
+                        .font(serif(k, 18.0))
+                        .color(muted())
+                        .selection_enabled(false),
+                );
+            leading
+        }
         None => text(s.toolbar_title())
             .font(serif(k, 18.0))
             .color(bone())
@@ -208,6 +223,9 @@ pub fn frame(
 }
 
 fn system_nav(s: &Studio, k: &Kit) -> El {
+    if s.book.is_some() && matches!(s.surface, Surface::Rules | Surface::Desk) {
+        return workbench_nav(s, k);
+    }
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
     let design = s.design_tool();
     let my_rules = s.surface == Surface::Rules && s.rules_mine && s.book.is_none() && design.is_none();
@@ -332,13 +350,11 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
                     |s, _| s.show_pack_import(),
                 )),
         );
-    let [ruleset, design_group, material, verify] = ruleset_nav(s, k);
+    // One section, so opening Your Stuff springs this block down with it. Loose rows
+    // sit on top of the rows that are opening and take the click.
     sidebar = sidebar
         .child(nav_divider(k, "nav-divider-design"))
-        .section(ruleset)
-        .section(design_group)
-        .section(material)
-        .section(verify);
+        .section(SidebarSection::new("Authoring").rows(authoring_rows(s, k)));
     if s.platform.admin {
         let pending = s.platform.store.pending_count() + s.platform.store.open_reports();
         let mut review = SidebarRow::new("Store review")
@@ -369,50 +385,74 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
             row.build(k).key("nav-account")
         })
         .build(k)
-        .w(280.0)
+        .w(220.0)
 }
 
-/// The ruleset nav from the studio map: four groups in place of the old Design list.
-/// The written book is its own row, selected when no other row owns the open ruleset.
-fn ruleset_nav(s: &Studio, k: &Kit) -> [SidebarSection; 4] {
+/// The authoring rail at 220px: four groups, then the workbench version and Project files.
+fn workbench_nav(s: &Studio, k: &Kit) -> El {
+    use crate::model::DesignTool;
+    const GROUPS: &[(&str, &[DesignTool])] = &[
+        (
+            "Ruleset",
+            &[DesignTool::Overview, DesignTool::Book, DesignTool::Engine, DesignTool::Values],
+        ),
+        (
+            "Design",
+            &[DesignTool::Characters, DesignTool::Kit, DesignTool::World, DesignTool::Table],
+        ),
+        ("GM material", &[DesignTool::Scenario, DesignTool::GmDesk]),
+        ("Verification", &[DesignTool::TryIt, DesignTool::Review]),
+    ];
+    let mut bar = Sidebar::new()
+        .label("Enedi")
+        .header(sidebar_brand(k))
+        .header_padding(0.0, 8.0);
+    for (title, tools) in GROUPS {
+        let mut section = SidebarSection::new(*title).key(format!("rail-group-{title}"));
+        for tool in *tools {
+            section = section.row(design_row(s, k, *tool));
+        }
+        bar = bar.section(section);
+    }
+    bar.footer(
+        col()
+            .w_full()
+            .gap(8.0)
+            .px(8.0)
+            .py(10.0)
+            .child(text("Workbench · v1.3".to_owned()).font(k.ty.small).color(muted()))
+            .child(nav_row(k, &icons::TOME, "Project files", "nav-my-rules", 0, false, |s, _| {
+                s.show_rules_book_or_shelf()
+            })),
+    )
+    .build(k)
+    .w(220.0)
+}
+
+/// Overview through Review, in authoring order. Counts come from the open revision.
+fn authoring_rows(s: &Studio, k: &Kit) -> Vec<El> {
+    crate::model::DesignTool::ORDER
+        .into_iter()
+        .map(|tool| design_row(s, k, tool))
+        .collect()
+}
+
+fn design_row(s: &Studio, k: &Kit, tool: crate::model::DesignTool) -> El {
     use crate::model::DesignTool;
     let active = s.design_tool();
-    let book_page = s.surface == Surface::Rules && s.rules_mine && s.book.is_some() && active.is_none();
-    let group = |title: &str, tools: &[DesignTool]| {
-        let mut section = SidebarSection::new(title);
-        for tool in tools {
-            let tool = *tool;
-            let on = if tool == DesignTool::Book {
-                book_page || active == Some(DesignTool::Book)
-            } else {
-                active == Some(tool)
-            };
-            let mut row = SidebarRow::new(tool.label())
-                .icon(ruleset_icon(tool))
-                .selected(on)
-                .on_select(move |s: &mut Studio, _| s.show_design(tool));
-            if let Some(count) = s.design_count(tool) {
-                row = row.detail(count.to_string());
-            }
-            section = section.row(row.build(k).key(tool.key()));
-        }
-        section
+    let on = if tool == DesignTool::GmDesk {
+        active == Some(tool) || (s.surface == Surface::Desk && s.desk_face == crate::model::DeskFace::Gm)
+    } else {
+        active == Some(tool)
     };
-    [
-        group("Ruleset", &[DesignTool::Overview, DesignTool::Engine, DesignTool::Values]),
-        group(
-            "Design",
-            &[
-                DesignTool::Characters,
-                DesignTool::Kit,
-                DesignTool::World,
-                DesignTool::Table,
-                DesignTool::Book,
-            ],
-        ),
-        group("GM material", &[DesignTool::Scenario]),
-        group("Verification", &[DesignTool::TryIt, DesignTool::Review]),
-    ]
+    let mut row = SidebarRow::new(tool.label())
+        .icon(ruleset_icon(tool))
+        .selected(on)
+        .on_select(move |studio: &mut Studio, _| studio.show_design(tool));
+    if let Some(count) = s.design_count(tool) {
+        row = row.detail(count.to_string());
+    }
+    row.build(k).key(tool.key())
 }
 
 fn ruleset_icon(tool: crate::model::DesignTool) -> &'static Icon {
@@ -429,6 +469,7 @@ fn ruleset_icon(tool: crate::model::DesignTool) -> &'static Icon {
         DesignTool::Scenario => &icons::JOURNAL_SCENARIO,
         DesignTool::TryIt => &icons::LANTERN,
         DesignTool::Review => &icons::QUILL_SEAL,
+        DesignTool::GmDesk => &icons::LANTERN,
     }
 }
 
@@ -1264,6 +1305,85 @@ pub fn small_caps(k: &Kit, size: f32) -> TextStyle {
     }
 }
 
+/// Toolbar for an open ruleset: status, Find, Undo, Redo, Project, Save, Try It.
+fn workbench_actions(s: &Studio, k: &Kit) -> El {
+    let mut band = row()
+        .gap(8.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .clip_soft(0.0)
+        .key("document-actions");
+    let label = if s.dirty { "Unsaved copy" } else { "Saved" };
+    band = band.child(
+        text(label.to_owned())
+            .font(label_style(k))
+            .color(muted())
+            .min_w(0.0)
+            .truncate_fade()
+            .key("toolbar-unsaved"),
+    );
+    if crate::find::available(s) {
+        band = band.child(
+            Button::new("Find")
+                .variant(ButtonVariant::Outline)
+                .help("Search this ruleset (press /)")
+                .on_press(|studio: &mut Studio| crate::find::open(studio))
+                .build(k)
+                .key("find"),
+        );
+    }
+    band = band
+        .child(
+            Button::new("Undo")
+                .variant(ButtonVariant::Outline)
+                .help("Undo the last edit in this ruleset")
+                .on_press(|studio: &mut Studio| studio.undo_authoring())
+                .build(k)
+                .key("toolbar-undo"),
+        )
+        .child(
+            Button::new("Redo")
+                .variant(ButtonVariant::Outline)
+                .help("Redo the edit just undone")
+                .on_press(|studio: &mut Studio| studio.redo_book())
+                .build(k)
+                .key("toolbar-redo"),
+        )
+        .child(
+            Button::new("Project")
+                .variant(ButtonVariant::Outline)
+                .help("Open project files")
+                .on_press(|studio: &mut Studio| studio.show_rules_book_or_shelf())
+                .build(k)
+                .key("toolbar-project"),
+        );
+    let locked = s.open_book_doc().is_some_and(|book| book.built_in) && !s.catalog_owner();
+    if locked {
+        let copy_id = s.book.clone().unwrap_or_default();
+        band = band.child(
+            Button::new("Make a copy")
+                .variant(ButtonVariant::Submit)
+                .help("Create an editable copy that keeps the original designer")
+                .on_press(move |studio: &mut Studio| studio.duplicate_ruleset(&copy_id))
+                .build(k)
+                .key("ownership-copy-toolbar"),
+        );
+    } else {
+        band = band.child(
+            Button::new("Save")
+                .variant(ButtonVariant::Submit)
+                .help("Write the draft to disk")
+                .on_press(|studio: &mut Studio| studio.save())
+                .build(k)
+                .key("save"),
+        );
+    }
+    band.child(crate::paper::command(k, "Try It", "toolbar-try", true, false, |studio| {
+        studio.show_try_it();
+    }))
+}
+
 fn actions(s: &Studio, k: &Kit) -> El {
     let document = matches!(s.surface, Surface::Board | Surface::Rules);
     let archive = matches!(
@@ -1279,6 +1399,9 @@ fn actions(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .clip_soft(0.0)
         .key("document-actions");
+    if s.surface == Surface::Rules && s.book.is_some() {
+        return workbench_actions(s, k);
+    }
     if s.dirty && document {
         band = band.child(
             text("Unsaved".to_owned())
@@ -1306,7 +1429,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
             );
         }
     }
-    if let Some(label) = crate::find::back_label(s).filter(|_| matches!(s.surface, Surface::Rules | Surface::Board)) {
+    if let Some(label) = crate::find::back_label(s).filter(|_| s.surface == Surface::Board || (s.surface == Surface::Rules && s.book.is_none())) {
         let searched = s.find_return.is_some();
         band = band.child(
             Button::new("Back")
@@ -1356,7 +1479,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
                 .key("new-scenario"),
         );
     }
-    if archive {
+    if archive && s.book.is_none() {
         band = band.child(archived_pill(k, s.archived_view));
     }
     if !document {
@@ -1398,14 +1521,20 @@ fn actions(s: &Studio, k: &Kit) -> El {
                 .key("ownership-copy-toolbar"),
         );
     }
-    band.child(
+    let band = band.child(
         Button::new("Save")
             .variant(ButtonVariant::Submit)
             .help("Write the draft to disk")
             .on_press(|s: &mut Studio| s.save())
             .build(k)
             .key("save"),
-    )
+    );
+    if s.surface == Surface::Rules && s.book.is_some() {
+        return band.child(crate::paper::command(k, "Try It", "toolbar-try", true, false, |studio| {
+            studio.show_try_it();
+        }));
+    }
+    band
 }
 
 /// Pending "New campaign?" confirm — toast + Play button label, never sticky chrome.

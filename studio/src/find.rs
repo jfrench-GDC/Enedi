@@ -401,8 +401,19 @@ pub fn open(s: &mut Studio) {
     if !available(s) {
         return;
     }
+    // A field on the page underneath keeps the keys unless the query takes focus.
+    s.name_edit.focused = false;
+    s.body_edit.focused = false;
+    for edit in s.drafts.values_mut() {
+        edit.focused = false;
+    }
     s.draft_mut(OPEN).text = "1".into();
     s.draft_mut(AT).text = "0".into();
+    let query = s.draft_mut(QUERY);
+    query.text.clear();
+    query.anchor = 0;
+    query.focus = 0;
+    query.focused = true;
 }
 
 /// True on a ruleset page with a ruleset open: the Engine, Kit, World and the rest, and the
@@ -531,9 +542,13 @@ fn restore(s: &mut Studio, from: Return) {
     if s.kit {
         s.load_fields();
     }
-    for (key, value) in from.drafts {
-        s.draft_mut(&key).text = value;
+    let saved: Vec<(String, String)> = from.drafts.clone();
+    for (key, value) in &saved {
+        s.draft_mut(key).text = value.clone();
     }
+    // A field reload keeps every @ draft. Back returns to the place that was saved,
+    // so a beat or other page opened after that snapshot does not stay open.
+    s.drafts.retain(|key, _| !key.starts_with('@') || saved.iter().any(|(saved_key, _)| saved_key == key));
     s.world_test_refresh();
 }
 

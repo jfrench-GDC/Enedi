@@ -75,7 +75,11 @@ use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Keybind, Tx};
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let auto = shell::ui_zoom(s.ui_zoom.get(), cx.env().scale, cx.window_size());
-    let zoom = shell::applied_ui_zoom(auto, s.ui_zoom_user);
+    // The workbench is measured in the same pixels as the HTML: a 1250-wide column and
+    // 17–44px type. The 4K desk zoom doubles those, so the column fills the paper and the
+    // type looks twice the size of the workbench.
+    let workbench = s.book.is_some() && matches!(s.surface, model::Surface::Rules | model::Surface::Desk);
+    let zoom = shell::applied_ui_zoom(if workbench { 1.0 } else { auto }, s.ui_zoom_user);
     s.ui_zoom.set(zoom);
     // Prefer the measured shelf; otherwise seed from the window so the first
     // paint does not lock to a single column while the inspector is open.
@@ -1155,7 +1159,7 @@ mod tests {
         // Rules in Your Stuff returns to that ruleset's book, then to the shelf.
         click(&mut rt, "nav-my-rules");
         assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
-        assert_eq!(rt.state.design_tool(), None);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Book));
         assert!(rt.find("chapter-resolution").is_some());
         click(&mut rt, "nav-my-rules");
         assert_eq!(rt.state.book, None);
@@ -1197,7 +1201,9 @@ mod tests {
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Characters));
         scroll_sidebar(&mut rt, "nav-design-book");
         click(&mut rt, "nav-design-book");
-        assert_eq!(rt.state.design_tool(), None, "the book is the written rules, not a tool mode");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Book));
+        assert!(rt.find("book-tab-entry").is_some());
+        assert!(rt.find("book-tab-authority").is_some());
         let chapter = rt.state.chapter.clone();
         assert!(!chapter.is_empty());
         assert!(rt.find(&format!("chapter-{chapter}")).is_some());
@@ -1595,7 +1601,9 @@ mod tests {
         click(&mut rt, "nav-design-overview");
         click(&mut rt, "book-dicebound");
         settle(&mut rt);
-        click(&mut rt, "overview-group-0");
+        rt.state.show_design(model::DesignTool::Engine);
+        crate::procedure_ui::show_group(&mut rt.state, "Rounds and resolution");
+        rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "procedure-open_pool");
         settle(&mut rt);
@@ -1738,11 +1746,14 @@ mod tests {
         settle(&mut rt);
         // The overview is built from the document: counts, a first turn, and the groups.
         assert!(rt.find("summary-procedures").is_some());
+        assert!(rt.find("summary-characters").is_some());
         assert!(rt.find("overview-start-steps").is_some());
-        assert!(rt.find("overview-group-1").is_some(), "the second group is on the map");
+        assert!(rt.find("overview-review").is_some());
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(7));
-        // A group opens the Engine at that group.
-        click(&mut rt, "overview-group-1");
+        // Combat is a group on the Engine, not a second list on the Overview.
+        rt.state.show_design(DesignTool::Engine);
+        crate::procedure_ui::show_group(&mut rt.state, "Combat");
+        rt.invalidate();
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
         assert!(rt.find("procedure-attack").is_some(), "Combat lists its rules");
@@ -1829,7 +1840,7 @@ mod tests {
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
         assert_eq!(rt.state.design_count(DesignTool::Values), Some(1));
         assert!(rt.find("summary-procedures").is_some(), "the procedure count comes from the index");
-        assert!(rt.find("summary-values").is_some(), "only the typed setting is counted");
+        assert!(rt.find("summary-values").is_none(), "engine values stay off this summary");
         assert!(rt.find("overview-start-action").is_none());
         assert!(rt.find("overview-start-steps").is_some());
     }
@@ -1988,6 +1999,63 @@ mod tests {
         assert_eq!(reopened["play"]["missed"], false);
     }
 
+    #[test]
+    fn a_blank_ruleset_uses_its_sheet_its_numbers_and_its_cards() {
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Any Game");
+        rt.state.write_ruleset();
+        assert_eq!(rt.state.book.as_deref(), Some("any-game"));
+
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Brawn");
+        rt.state.set_draft("@character.person", "Mara");
+        click(&mut rt, "character-add-field");
+        click(&mut rt, "character-add-person");
+        assert!(rt.find("character-person-mara").is_some(), "the character is on the sheet");
+        assert!(rt.find("character-mara-brawn").is_some(), "her Brawn can be changed");
+
+        rt.state.show_design(model::DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@engine.value.name", "target");
+        rt.state.set_draft("@engine.value.amount", "12");
+        click(&mut rt, "value-add-number");
+
+        rt.state.show_kit();
+        rt.state.open_kit_kind("cards");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "kit-add-first");
+
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "step-any-game-check-1-0-plus-brawn");
+        click(&mut rt, "procedure-add-compare");
+        click(&mut rt, "procedure-add-draw");
+
+        let doc = rt.state.mechanic("procedures").unwrap_or(serde_json::json!({}));
+        let resources = doc["resources"].as_array().cloned().unwrap_or_default();
+        assert!(resources.iter().any(|row| row["id"] == "brawn" && row["initial"] == 1));
+        assert!(doc["values"].as_array().unwrap().iter().any(|row| row["id"] == "target" && row["initial"] == 12));
+        let draw = doc["zones"].as_array().unwrap().iter().find(|zone| zone["id"] == "draw").unwrap();
+        assert_eq!(draw["initial"][0]["id"], "new-card");
+        let steps = doc["procedures"][0]["steps"].as_array().unwrap();
+        assert!(steps.iter().any(|step| step["op"] == "compare" && step["right"]["ref"] == "value.target"));
+        assert!(steps.iter().any(|step| step["op"] == "draw"));
+        let played = procedure_ui::sample_procedure(&mut rt.state, "any-game", "check-1");
+        assert!(played.is_ok(), "{played:?}");
+    }
+
     fn save_twice(book: &model::Book) -> serde_json::Value {
         use std::io::Write;
         use std::process::Stdio;
@@ -2083,14 +2151,15 @@ with tempfile.TemporaryDirectory() as directory:
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        rt.state.show_design(DesignTool::Overview);
+        rt.state.show_design(DesignTool::Engine);
+        crate::procedure_ui::show_group(&mut rt.state, "Combat");
         rt.invalidate();
-        settle(&mut rt);
-        click(&mut rt, "overview-group-1");
         settle(&mut rt);
         click(&mut rt, "procedure-counter");
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
         settle(&mut rt);
         click(&mut rt, "engine-cost-reaction");
         settle(&mut rt);
@@ -2098,7 +2167,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("engine-steps").is_none());
         click(&mut rt, "find-back");
         settle(&mut rt);
-        assert!(rt.find("engine-steps").is_some());
+        assert!(rt.find("engine-procedure-counter").is_some());
         assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("counter"));
         assert_eq!(rt.state.drafts.get("@engine.step").map(|edit| edit.text.as_str()), Some("0"));
     }
@@ -2134,10 +2203,9 @@ with tempfile.TemporaryDirectory() as directory:
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        rt.state.show_design(DesignTool::Overview);
+        rt.state.show_design(DesignTool::Engine);
+        crate::procedure_ui::show_group(&mut rt.state, "Combat");
         rt.invalidate();
-        settle(&mut rt);
-        click(&mut rt, "overview-group-1");
         settle(&mut rt);
         click(&mut rt, "procedure-counter");
         settle(&mut rt);
@@ -2187,11 +2255,13 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "overview-group-0");
+        rt.state.show_design(model::DesignTool::Engine);
+        crate::procedure_ui::show_group(&mut rt.state, "Rounds and resolution");
+        rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "procedure-open_pool");
         settle(&mut rt);
-        click(&mut rt, "engine-tab-runner");
+        click(&mut rt, "engine-tab-preview");
         settle(&mut rt);
         click(&mut rt, "pool-fixture-open");
         settle(&mut rt);
@@ -2221,11 +2291,13 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "overview-group-0");
+        rt.state.show_design(model::DesignTool::Engine);
+        crate::procedure_ui::show_group(&mut rt.state, "Rounds and resolution");
+        rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "procedure-open_pool");
         settle(&mut rt);
-        click(&mut rt, "engine-tab-sources");
+        click(&mut rt, "engine-tab-connections");
         settle(&mut rt);
         click(&mut rt, "engine-source-read");
         settle(&mut rt);
@@ -2296,7 +2368,53 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "build-step-5");
         settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), None);
+        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Book));
+    }
+
+    #[test]
+    fn the_authoring_rail_lists_twelve_destinations_and_book_undoes_a_decision() {
+        use model::DesignTool;
+        let mut rt = studio();
+        for tool in DesignTool::ORDER {
+            assert!(rt.find(tool.key()).is_some(), "sidebar lacks {}", tool.label());
+        }
+        click(&mut rt, "nav-design-gm");
+        click(&mut rt, "book-dicebound");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::GmDesk));
+        assert!(rt.find("gm-desk-page").is_some());
+        rt.state.duplicate_ruleset("dicebound");
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Book));
+        click(&mut rt, "book-tab-authority");
+        settle(&mut rt);
+        assert_eq!(rt.state.book_page(), "authority");
+        click(&mut rt, "book-add-decision");
+        settle(&mut rt);
+        let decisions = |rt: &Runtime<Studio>| {
+            rt.state
+                .open_book_doc()
+                .unwrap()
+                .chapters
+                .iter()
+                .flat_map(|chapter| &chapter.entries)
+                .filter(|entry| entry.details.authority == "decision")
+                .count()
+        };
+        assert_eq!(decisions(&rt), 1);
+        assert_eq!(rt.state.selected_rule_entry().unwrap().details.job, "gm");
+        click(&mut rt, "book-decision-role-player");
+        settle(&mut rt);
+        assert_eq!(rt.state.selected_rule_entry().unwrap().details.job, "player");
+        click(&mut rt, "toolbar-undo");
+        settle(&mut rt);
+        assert_eq!(rt.state.selected_rule_entry().unwrap().details.job, "gm");
+        click(&mut rt, "toolbar-undo");
+        settle(&mut rt);
+        assert_eq!(decisions(&rt), 0);
+        click(&mut rt, "toolbar-redo");
+        settle(&mut rt);
+        assert_eq!(decisions(&rt), 1);
     }
 
     #[test]

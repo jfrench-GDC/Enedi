@@ -50,6 +50,9 @@ def resolve(family: str, call: str, faces: list, params: dict):
     key = (str(family or ""), str(call or ""))
     handler = _CALLS.get(key)
     if handler is None:
+        from .mechanic_procedures import call_handler
+        handler = call_handler(key[0], key[1])
+    if handler is None:
         from .procedures import ProcedureError
         raise ProcedureError(f"missing reference {family}.{call}")
     return handler(list(faces or []), params or {})
@@ -109,11 +112,22 @@ def _dicebound_gate(faces, params):
     )
 
 
-def _attack_outcome(natural, to_hit, ac):
+def _attack_outcome(natural, to_hit, ac, params=None):
     from .rules import resolve_attack
-    out = resolve_attack(int(natural), int(to_hit), int(ac))
+    extra = {}
+    params = params or {}
+    if "crit_natural" in params:
+        extra["crit_on"] = _num(params, "crit_natural")
+    if "fumble_natural" in params:
+        extra["fumble_on"] = _num(params, "fumble_natural")
+    if "crit_multiplier" in params:
+        extra["crit_multiplier"] = _num(params, "crit_multiplier")
+    if "damage" in params:
+        extra["damage_total"] = _num(params, "damage")
+    out = resolve_attack(int(natural), int(to_hit), int(ac), **extra)
     level = "critical" if out.critical else "fumble" if out.fumble else "hit" if out.hit else "miss"
-    return _o(out.hit, out.total, out.total - out.ac, level=level, natural=natural, difficulty=out.ac)
+    return _o(out.hit, out.total, out.damage if "damage" in params else out.total - out.ac,
+              level=level, natural=natural, difficulty=out.ac)
 
 
 def _plain_check(faces, params):
@@ -181,10 +195,10 @@ def _calls() -> dict:
         ("dicebound", "gate"): _dicebound_gate,
         ("dicebound", "check"): _plain_check,
         ("dicebound", "attack"): lambda faces, params: _attack_outcome(
-            _face(faces), _num(params, "to_hit"), _num(params, "ac", 10)),
+            _face(faces), _num(params, "to_hit"), _num(params, "ac", 10), params),
         ("dicebound", "boss"): lambda faces, params: _attack_outcome(
             max(int(face) for face in faces) if faces else 1,
-            _num(params, "to_hit"), _num(params, "ac", 10)),
+            _num(params, "to_hit"), _num(params, "ac", 10), params),
         ("ember", "check"): _plain_check,
         ("ember", "attack"): lambda faces, params: _attack_outcome(
             _face(faces), _num(params, "to_hit"), _num(params, "ac", 10)),
@@ -1224,7 +1238,11 @@ def for_profile(profile: dict) -> dict | None:
     if not isinstance(profile, dict):
         return None
     family = str(profile.get("family") or "")
-    return annotate(_for_profile(profile), family)
+    built = annotate(_for_profile(profile), family)
+    if not isinstance(built, dict):
+        return built
+    from .mechanic_procedures import attach
+    return attach(built, profile)
 
 
 def _for_profile(profile: dict) -> dict | None:

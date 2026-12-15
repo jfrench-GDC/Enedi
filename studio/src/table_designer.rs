@@ -132,7 +132,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             Button::new("Table settings")
                 .variant(ButtonVariant::Outline)
                 .pressed(s.inspector.is_open())
-                .on_press(|s: &mut Studio| s.inspector.toggle())
+                .on_press(|s: &mut Studio| {
+                    let settings = s.drafts.get("@table.side").map(|edit| edit.text.as_str()) != Some("canvas");
+                    s.draft_mut("@table.side").text = if settings { "canvas".into() } else { "settings".into() };
+                    s.inspector.set_open(true);
+                })
                 .build(k)
                 .press_on_return()
                 .key("designer-settings"),
@@ -160,9 +164,10 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .fill(crate::paper::paper())
         .padding(16.0)
         .gap(10.0)
-        .child(shell::kicker(k, "Layout"))
+        .child(crate::paper::hero(&shell::paper_kit(), "Presentation / Dicebound", "Table Designer"))
         .child(shell::prose(
             k,
             "Preview with sample data. Save to publish the layout to the table.",
@@ -528,6 +533,24 @@ fn tabs(book: &Book, face: DeskFace) -> Vec<(&ScreenZone, &str)> {
         .collect()
 }
 
+fn panel_shown(s: &Studio, title: &str) -> bool {
+    let lower = title.to_lowercase();
+    let key = if lower.contains("trace") || lower.contains("log") {
+        "trace"
+    } else if lower.contains("action") {
+        "actions"
+    } else if lower.contains("scene") || lower.contains("scenario") || lower.contains("place") {
+        "scene"
+    } else if lower.contains("track") || lower.contains("balance") || lower.contains("health") {
+        "tracks"
+    } else if lower.contains("name") {
+        "name"
+    } else {
+        return true;
+    };
+    s.drafts.get(&format!("@table.show.{key}")).map(|edit| edit.text.as_str()) != Some("off")
+}
+
 fn preview(
     s: &Studio,
     k: &Kit,
@@ -605,7 +628,7 @@ fn preview(
         .child(shell::kicker(k, label));
     if let Some(zone) = current {
         let sample = sample_state(book);
-        for (index, block) in zone.blocks.iter().enumerate() {
+        for (index, block) in zone.blocks.iter().enumerate().filter(|(_, block)| panel_shown(s, &block.title)) {
             let at = ScreenInsertion {
                 zone: zone.id.clone(),
                 index,

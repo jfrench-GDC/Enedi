@@ -202,9 +202,8 @@ impl Section {
     }
 }
 
-/// One row of the ruleset nav. The four groups (Ruleset, Design, GM material,
-/// Verification) replace the old single Design list. `ALL` is the original four
-/// tools the shelf and the build guide still treat as the working set.
+/// One destination on the authoring rail, in the order a blank ruleset is built.
+/// `ALL` is the original four tools the shelf and the build guide still treat as the working set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesignTool {
     Overview,
@@ -218,6 +217,7 @@ pub enum DesignTool {
     Scenario,
     TryIt,
     Review,
+    GmDesk,
 }
 
 impl DesignTool {
@@ -226,6 +226,22 @@ impl DesignTool {
         DesignTool::Kit,
         DesignTool::Engine,
         DesignTool::World,
+    ];
+
+    /// The twelve authoring destinations, in the order the rail shows them.
+    pub const ORDER: [DesignTool; 12] = [
+        DesignTool::Overview,
+        DesignTool::Book,
+        DesignTool::Engine,
+        DesignTool::Values,
+        DesignTool::Characters,
+        DesignTool::Kit,
+        DesignTool::World,
+        DesignTool::Table,
+        DesignTool::Scenario,
+        DesignTool::GmDesk,
+        DesignTool::TryIt,
+        DesignTool::Review,
     ];
 
     pub fn label(self) -> &'static str {
@@ -239,8 +255,9 @@ impl DesignTool {
             DesignTool::Table => "Table Designer",
             DesignTool::Book => "Book",
             DesignTool::Scenario => "Scenario",
-            DesignTool::TryIt => "Try it",
+            DesignTool::TryIt => "Try It",
             DesignTool::Review => "Review",
+            DesignTool::GmDesk => "GM desk",
         }
     }
 
@@ -257,6 +274,7 @@ impl DesignTool {
             DesignTool::Scenario => "nav-design-scenario",
             DesignTool::TryIt => "nav-design-try",
             DesignTool::Review => "nav-design-review",
+            DesignTool::GmDesk => "nav-design-gm",
         }
     }
 
@@ -274,6 +292,7 @@ impl DesignTool {
             DesignTool::Scenario => "Pick a ruleset to see the scenarios that run on it.",
             DesignTool::TryIt => "Pick a ruleset to run one of its procedures.",
             DesignTool::Review => "Pick a ruleset to see what is ready and what is still missing.",
+            DesignTool::GmDesk => "Pick a ruleset to open its scenes and start a live desk.",
         }
     }
 }
@@ -707,6 +726,7 @@ pub struct RulesKit {
 impl RulesKit {
     pub const KINDS: &'static [(&'static str, &'static str)] = &[
         ("items", "Items"),
+        ("cards", "Cards"),
         ("npcs", "NPCs"),
         ("enemies", "Enemies"),
         ("puzzles", "Puzzles"),
@@ -1333,6 +1353,9 @@ pub struct Chapter {
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub required: bool,
+    /// Who this chapter is written for. Empty means players and the GM.
+    #[serde(default)]
+    pub audience: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -2653,6 +2676,11 @@ pub struct Studio {
     /// The open book is showing Screens, the player and GM desks, rather than a chapter.
     pub screens: bool,
     pub designer: ScreenDesigner,
+    /// Chapter snapshots for Book edits. Undo restores one; redo keeps the other direction.
+    book_undo: Vec<rulebook::BookSnap>,
+    book_redo: Vec<rulebook::BookSnap>,
+    /// The field whose keystrokes share the latest undo snapshot.
+    book_coalesce: Option<String>,
     pub engine: bool,
     /// The open book is showing the World catalog (climates, clocks, triggers).
     pub world: bool,
@@ -3060,6 +3088,9 @@ impl Studio {
             chapter: "resolution".into(),
             screens: false,
             designer: ScreenDesigner::default(),
+            book_undo: Vec::new(),
+            book_redo: Vec::new(),
+            book_coalesce: None,
             engine: false,
             world: false,
             kit: false,
@@ -3217,7 +3248,7 @@ impl Studio {
             display_fit: false,
             phone: std::cell::Cell::new(false),
             phone_side: false,
-            sidebar: PaneState::new(240.0).range(200.0, 480.0),
+            sidebar: PaneState::new(220.0).range(200.0, 480.0),
             // The player and GM rail starts at the wide end of its range.
             inspector: PaneState::new(360.0).range(260.0, 480.0),
             inspector_before_desk: None,
@@ -3572,6 +3603,8 @@ impl Studio {
         match self.rules_focus() {
             "scenario" => Some(DesignTool::Scenario),
             "review" => Some(DesignTool::Review),
+            "gm" => Some(DesignTool::GmDesk),
+            "book" => Some(DesignTool::Book),
             _ => None,
         }
     }
@@ -3624,16 +3657,34 @@ impl Studio {
     pub fn rules_index(&self) -> Option<RulesIndex> {
         let book = self.open_book_doc()?;
         Some(RulesIndex {
-            procedures: book
-                .mechanics
-                .get("procedures")
-                .and_then(|doc| doc.get("procedures"))
-                .and_then(|value| value.as_array())
-                .map_or(0, Vec::len),
+            procedures: {
+                let mut ids = std::collections::BTreeSet::new();
+                let take = |ids: &mut std::collections::BTreeSet<String>, rows: &[serde_json::Value]| {
+                    for row in rows {
+                        if let Some(id) = row.get("id").and_then(|value| value.as_str()).filter(|id| !id.is_empty()) {
+                            ids.insert(id.to_string());
+                        }
+                    }
+                };
+                if let Some(rows) = book
+                    .mechanics
+                    .get("procedures")
+                    .and_then(|doc| doc.get("procedures"))
+                    .and_then(|value| value.as_array())
+                {
+                    take(&mut ids, rows);
+                }
+                if let Some(rows) = book.mechanics.get("catalogue").and_then(|value| value.as_array()) {
+                    take(&mut ids, rows);
+                }
+                ids.len()
+            },
             values: book
                 .mechanics
                 .iter()
-                .filter(|(key, value)| key.as_str() != "procedures" && typed_setting(value))
+                .filter(|(key, value)| {
+                    key.as_str() != "procedures" && key.as_str() != "catalogue" && typed_setting(value)
+                })
                 .count(),
             characters: book.characters.len()
                 + book
@@ -3884,6 +3935,7 @@ impl Studio {
             DesignTool::Scenario => self.show_ruleset_scenario(),
             DesignTool::TryIt => self.show_try_it(),
             DesignTool::Review => self.show_rules_review(),
+            DesignTool::GmDesk => self.show_gm_desk(),
         }
     }
 
@@ -3896,11 +3948,16 @@ impl Studio {
         self.kit = false;
         self.overview = true;
         self.selection = Selection::None;
+        if let Some(name) = self.open_book_doc().map(|book| book.name.clone()) {
+            self.draft_mut("overview-ruleset-name").text = name;
+        }
     }
 
     pub fn show_engine_procedures(&mut self) {
         self.show_engine();
         self.draft_mut("@engine.pane").text = "procedures".into();
+        self.draft_mut("@engine.group").text.clear();
+        self.draft_mut("@engine.proc").text.clear();
         self.draft_mut("@rules.focus").text.clear();
     }
 
@@ -3923,8 +3980,9 @@ impl Studio {
         }
     }
 
-    /// The written book. This is not a design-tool mode: `design_tool` stays empty.
+    /// The written book: chapters, rules, and the other authoring sub-pages.
     pub fn show_book_nav(&mut self) {
+        self.enter_surface(Surface::Rules);
         let chapter = if self.open_book_doc().is_some_and(|book| book.chapters.iter().any(|c| c.id == self.chapter)) {
             self.chapter.clone()
         } else {
@@ -3936,6 +3994,24 @@ impl Studio {
         if self.compiles_from_rules() {
             self.seed_book_notes();
         }
+    }
+
+    /// GM Desk. A running table opens the live face. Otherwise the ruleset's scenes
+    /// stay on the authoring page until a table is started.
+    pub fn show_gm_desk(&mut self) {
+        if self.desk.is_some() {
+            self.show_desk(DeskFace::Gm);
+            return;
+        }
+        self.enter_surface(Surface::Rules);
+        self.screens = false;
+        self.engine = false;
+        self.world = false;
+        self.kit = false;
+        self.overview = false;
+        self.rest_rules_nav();
+        self.draft_mut("@rules.focus").text = "gm".into();
+        self.selection = Selection::None;
     }
 
     pub fn show_ruleset_scenario(&mut self) {
@@ -3999,7 +4075,10 @@ impl Studio {
     /// Sidebar → Rules. From inside a Design tool this returns to the same ruleset's book;
     /// otherwise it opens the shelf.
     pub fn show_rules_book_or_shelf(&mut self) {
-        if self.surface == Surface::Rules && self.book.is_some() && self.design_tool().is_some() {
+        if self.surface == Surface::Rules
+            && self.book.is_some()
+            && self.design_tool().is_some_and(|tool| tool != DesignTool::Book)
+        {
             let chapter = self
                 .open_book_doc()
                 .and_then(|book| book.chapters.iter().find(|c| c.id == self.chapter).or(book.chapters.first()))
@@ -5740,6 +5819,8 @@ impl Studio {
         self.graph_edge = None;
         self.selection = Selection::Place(id.to_string());
         self.section = Section::Locations;
+        // A new place opens on Basics. The tab is session state, so a field reload would keep it.
+        self.drafts.remove("@inspector.tab");
         self.load_fields();
         self.pan_selection_into_view();
     }
@@ -7054,6 +7135,9 @@ impl Studio {
             if let (Some(id), Some(spec)) = (self.book.clone(), self.engine_template_named(name)) {
                 self.engine_drafts.insert(id, EngineDraft::new(spec, false));
             }
+        }
+        if self.engine_draft().is_some() {
+            self.draft_mut("@engine.pane").text = "starter".into();
         }
     }
 
@@ -9027,6 +9111,12 @@ impl Studio {
             },
             _ => Selection::None,
         };
+        self.draft_mut("@rules.focus").text = "book".into();
+        if !self.drafts.contains_key("@book.find") {
+            self.drafts.insert("@book.find".into(), TextEdit::new(""));
+        }
+        let title = self.current_chapter().map(|chapter| chapter.title.clone()).unwrap_or_default();
+        self.draft_mut("@book.chapter-title").text = title;
         self.load_fields();
     }
 
@@ -9847,7 +9937,7 @@ impl Studio {
         self.show_flash("Editable copy created.");
     }
 
-    /// A blank scenario of the author's own on the Dicebound rules.
+    /// A blank scenario for the open ruleset. The shelf falls back to a catalog ruleset.
     pub fn new_scenario(&mut self) {
         let mut n = 1;
         let (id, title) = loop {
@@ -9858,12 +9948,18 @@ impl Studio {
             }
             n += 1;
         };
-        let ruleset = if self.books.iter().any(|book| book.id == "dicebound") { "dicebound" } else { "ember-lite" };
+        let ruleset = self.book.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| {
+            if self.books.iter().any(|book| book.id == "dicebound") {
+                "dicebound".into()
+            } else {
+                "ember-lite".into()
+            }
+        });
         if cfg!(test) {
             self.status = "Not written. Use an isolated scenario folder to test creating.".into();
             return;
         }
-        match crate::catalog::create_scenario(&id, &title, ruleset) {
+        match crate::catalog::create_scenario(&id, &title, &ruleset) {
             Ok(mut scene) => {
                 scene.built_in = false;
                 if scene.credit.author.is_empty() && !self.account.name.trim().is_empty() {
@@ -10098,6 +10194,12 @@ impl Studio {
             .filter(|entry| matches!(entry.kind.as_str(), "track" | "clock"))
             .map(|entry| entry.details.size as f64));
         let kit_face = self.drafts.get("@kit.face").map(|edit| edit.text.clone());
+        let session: Vec<(String, String)> = self
+            .drafts
+            .iter()
+            .filter(|(key, _)| key.starts_with('@'))
+            .map(|(key, edit)| (key.clone(), edit.text.clone()))
+            .collect();
         let pairs = self.draft_pairs();
         self.drafts.clear();
         for (key, value) in pairs {
@@ -10133,6 +10235,9 @@ impl Studio {
         }
         if let Some(face) = kit_face {
             self.draft_mut("@kit.face").text = face;
+        }
+        for (key, value) in session {
+            self.drafts.entry(key).or_insert_with(|| TextEdit::new(value));
         }
     }
 
@@ -11513,6 +11618,18 @@ impl Studio {
                 }
             }
             Selection::Entry { book, chapter, id } => {
+                let locked = self
+                    .books
+                    .iter()
+                    .find(|b| b.id == book)
+                    .and_then(|b| b.chapters.iter().find(|c| c.id == chapter))
+                    .and_then(|c| c.entries.iter().find(|e| e.id == id))
+                    .is_some_and(|entry| entry.locked);
+                if locked {
+                    self.status = "This entry is owned by the rules engine.".into();
+                    return;
+                }
+                self.remember_book(Some(if name { "entry-title" } else { "entry-text" }));
                 if let Some(entry) = self
                     .books
                     .iter_mut()
@@ -11520,10 +11637,6 @@ impl Studio {
                     .and_then(|b| b.chapters.iter_mut().find(|c| c.id == chapter))
                     .and_then(|c| c.entries.iter_mut().find(|e| e.id == id))
                 {
-                    if entry.locked {
-                        self.status = "This entry is owned by the rules engine.".into();
-                        return;
-                    }
                     if name {
                         entry.title = text;
                     } else {
@@ -13110,6 +13223,7 @@ fn empty_chapters() -> Vec<Chapter> {
             about: (*about).into(),
             entries: Vec::new(),
             required: false,
+            audience: String::new(),
         })
         .collect()
 }

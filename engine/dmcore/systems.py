@@ -1269,6 +1269,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     else:
         merged["procedures_origin"] = "none"
         merged["procedures_revision"] = ""
+    from .mechanic_index import for_profile as mechanic_catalogue
+    merged["mechanic_catalogue"] = mechanic_catalogue(merged)
     if book:
         from . import book_plan
         merged["book_plan"] = book_plan.compile(merged.get("book") or {})
