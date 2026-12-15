@@ -17,7 +17,8 @@ import sqlite3
 from typing import Any
 
 from .contract import digest_of
-from .procedures import ProcedureError, resume, run, view
+from .contract import _require_public
+from .procedures import ProcedureError, Runner, resume, run, view
 
 LIMITS = {"frames": 32, "iterations": 256, "events": 1024, "instructions": 10000}
 STAGES = ("propose", "replace", "before", "apply", "after", "close")
@@ -346,10 +347,14 @@ class Host:
             raise
         response = _response(full, command.get("seat"))
         response["receipt"] = command_id
-        if self.listeners and full.get("status") == "completed":
+        if full.get("settled"):
+            response["settled"] = full["settled"]
+        elif self.listeners and full.get("status") == "completed":
             proposed = full.get("outputs", {}).get("total")
-            if isinstance(proposed, int):
+            if isinstance(proposed, int) and not isinstance(proposed, bool):
                 response["settled"] = settle(proposed, self.listeners, lineage=command_id)
+        if full.get("originals"):
+            response["originals"] = full["originals"]
         sequence = 1 if current is None else current["sequence"] + 1
         budgets = dict(LIMITS if current is None else current["budgets"])
         used = len(full.get("trace") or [])
@@ -403,6 +408,37 @@ class Host:
             outputs.update(frame.get("outputs") or {})
         return view({"status": current["phase"], "session": session, "events": events, "outputs": outputs}, who)
 
+    def _start(self, command: dict, current: dict | None) -> dict:
+        """Start the named procedure on this campaign.
+
+        The seat on the command is the actor. A later start sees what the
+        earlier one committed. A procedure kept in the document but left out
+        of the public entry cannot be started from outside.
+        """
+        plan = self.published["plan"]
+        procedure = str(command.get("procedure") or "")
+        _require_public(plan, procedure)
+        inputs = dict(command.get("inputs") or {})
+        inputs.pop("actor", None)
+        seat = command.get("seat")
+        actor = str(seat) if seat else "table"
+        if current is not None and current.get("session") and current["phase"] in ("completed", "refused", "cancelled"):
+            runner = Runner.from_dict(current["session"])
+            runner.listeners = list(self.listeners)
+            if command.get("force"):
+                runner.force = {key: list(value) for key, value in command["force"].items()}
+            return runner.start(procedure, inputs, actor=actor)
+        return run(
+            plan["document"],
+            procedure,
+            inputs,
+            revision=plan["document"].get("revision"),
+            seed=int(command.get("seed") or 1),
+            force=command.get("force"),
+            actor=actor,
+            listeners=self.listeners,
+        )
+
     def _apply(self, command: dict, current: dict | None) -> dict:
         kind = command["kind"]
         plan = self.published["plan"]
@@ -413,14 +449,7 @@ class Host:
                 raise ProcedureError("a decision is already open")
             if current is not None and current["phase"] == "faulted":
                 raise ProcedureError("PLAN_UNAVAILABLE")
-            return run(
-                plan["document"],
-                str(command.get("procedure") or ""),
-                command.get("inputs") or {},
-                revision=plan["document"].get("revision"),
-                seed=int(command.get("seed") or 1),
-                force=command.get("force"),
-            )
+            return self._start(command, current)
         if kind == "recover":
             return {"status": "faulted", "reason": "bounded", "events": [], "outputs": {}, "trace": [], "session": current["session"]}
         if current is None or not str(current["phase"]).startswith("waiting"):

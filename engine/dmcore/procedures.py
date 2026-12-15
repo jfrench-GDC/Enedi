@@ -96,6 +96,14 @@ _STEP_KEYS = {
     "reroll": _STEP_COMMON | {"roll", "count", "indices", "success_at", "sides"},
 }
 
+# A family roll reads these. Anything else on the step is an argument the
+# call would ignore, so the document is refused instead of run.
+_FAMILY_IGNORED = (
+    "difficulty", "again", "cancel_ones", "botch", "marginal_at", "complete_at",
+    "exceptional_at", "success_at", "modifiers", "extra", "keep", "keep_n", "explode",
+)
+_DIFFICULTY_KEYS = ("dc", "difficulty", "ac", "target")
+
 
 class ProcedureError(ValueError):
     def __init__(self, message: str, diagnostics: list | None = None):
@@ -274,6 +282,11 @@ def diagnose(document: dict) -> list:
         return diags
 
     by_id: dict[str, dict] = {}
+    known = {
+        str(row.get("id")): row
+        for row in procedures
+        if isinstance(row, dict) and row.get("id")
+    }
     calls: dict[str, list] = {}
     for index, proc in enumerate(procedures):
         path = f"procedures.{index}"
@@ -337,7 +350,7 @@ def diagnose(document: dict) -> list:
             steps = []
         assigned: set[str] = set()
         calls[pid] = []
-        _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources)
+        _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources, known)
         for out in proc.get("outputs") or []:
             if not isinstance(out, dict) or out.get("type") not in TYPES:
                 diags.append(_diag(path + ".outputs", "an output needs a name and a type"))
@@ -359,7 +372,7 @@ def diagnose(document: dict) -> list:
     return diags
 
 
-def _walk_steps(steps, env, assigned, calls, path, diags, resources) -> None:
+def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None) -> None:
     if not isinstance(steps, list):
         diags.append(_diag(path, "steps are a list"))
         return
@@ -384,6 +397,12 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources) -> None:
                 else:
                     for key, node in passed.items():
                         _value_type(node, env, f"{at}.with.{key}", diags)
+                for key in _FAMILY_IGNORED:
+                    if key in step:
+                        diags.append(_diag(at + "." + key, "ignored argument " + key))
+                named = passed if isinstance(passed, dict) else {}
+                if "against" in step and not any(key in named for key in _DIFFICULTY_KEYS):
+                    diags.append(_diag(at + ".against", "ignored argument against"))
             name = str(step.get("as") or "")
             if not name:
                 diags.append(_diag(at + ".as", "a roll needs a name"))
@@ -438,6 +457,16 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources) -> None:
             else:
                 for key, value in inputs.items():
                     _value_type(value, env, f"{at}.inputs.{key}", diags)
+            callee_proc = (procedures or {}).get(callee) if callee else None
+            if isinstance(callee_proc, dict):
+                for out in callee_proc.get("outputs") or []:
+                    if isinstance(out, dict) and out.get("name"):
+                        produced = str(out["name"])
+                        env[produced] = out.get("type") or "number"
+                        assigned.add(produced)
+                if step.get("as"):
+                    env[str(step["as"])] = "number"
+                    assigned.add(str(step["as"]))
             if step.get("max_depth") is not None and (
                 not _is_int(step["max_depth"]) or not 1 <= step["max_depth"] <= 32
             ):
@@ -454,7 +483,7 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources) -> None:
                 if step.get("as"):
                     env[str(step["as"])] = "entity"
                     assigned.add(str(step["as"]))
-            _walk_steps(step.get("steps") or [], env, assigned, calls, at + ".steps", diags, resources)
+            _walk_steps(step.get("steps") or [], env, assigned, calls, at + ".steps", diags, resources, procedures)
         elif op == "branch":
             when = step.get("when")
             _value_type(when, env, at + ".when", diags) if not isinstance(when, dict) or "fact" not in when else None
@@ -462,8 +491,8 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources) -> None:
                 diags.append(_diag(at + ".then", "this branch can never run"))
             if isinstance(when, dict) and when.get("lit") is True and step.get("else"):
                 diags.append(_diag(at + ".else", "this branch can never run"))
-            _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources)
-            _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources)
+            _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures)
+            _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures)
         elif op == "adjust":
             if step.get("resource") and step["resource"] not in resources:
                 diags.append(_diag(at + ".resource", "missing reference " + str(step.get("resource"))))
@@ -991,6 +1020,15 @@ def count_at(faces: list, at: int) -> int:
     return sum(1 for face in faces if int(face) >= int(at))
 
 
+def _bind_difficulty(params: dict, bound: int) -> bool:
+    """A bound difficulty replaces the number the call actually resolves against."""
+    for key in _DIFFICULTY_KEYS:
+        if key in params:
+            params[key] = bound
+            return True
+    return False
+
+
 # --- runner ---
 
 
@@ -1019,12 +1057,16 @@ class _Rng:
 
 class Runner:
     def __init__(self, doc: dict, seed: int = 1, force: dict | None = None,
-                 choices: list | None = None, stepping: bool = False):
+                 choices: list | None = None, stepping: bool = False,
+                 listeners: list | None = None):
         self.doc = doc
         self.rng = _Rng(seed)
         self.force = {key: list(value) for key, value in (force or {}).items()}
         self.queue = list(choices or [])
         self.stepping = stepping
+        self.listeners = list(listeners or [])
+        self.settled = None
+        self.originals: dict = {}
         self.stack: list = []
         self.values: dict = {}
         self.facts = set(doc.get("facts") or [])
@@ -1429,8 +1471,15 @@ class Runner:
         params = {}
         for key, node in (step.get("with") or {}).items():
             params[key] = self._eval(frame, node)
+        if "against" in step:
+            bound = self._eval(frame, step["against"])
+            if not _is_int(bound) or not _bind_difficulty(params, int(bound)):
+                raise ProcedureError("ignored argument against")
         outcome = resolve(str(step.get("family") or ""), str(step.get("call") or ""), faces, params)
         success, total, margin, level = parts(outcome)
+        # A near miss is its own band. It must not read as a full success.
+        if level == "partial":
+            success = False
         cap = self._store_roll(
             frame, step, list(faces),
             successes=total, margin=margin, level=level or None,
@@ -1546,11 +1595,20 @@ class Runner:
 
     def _op_set(self, frame, step) -> str:
         value = self._eval(frame, step.get("value"))
+        name = str(step.get("name") or step.get("as"))
+        if self.listeners and _is_int(value) and self.settled is None:
+            from .runtime import settle
+            proposed = int(value)
+            self.settled = settle(proposed, self.listeners, lineage=name)
+            self.originals[name] = proposed
+            value = self.settled["value"]
         kind = step.get("type") or ("boolean" if isinstance(value, bool) else "number")
-        self._bind(frame, str(step.get("name") or step.get("as")), value, kind,
+        self._bind(frame, name, value, kind,
                    scope=step.get("scope", "procedure"),
                    lifetime=step.get("lifetime", "temporary"),
                    visibility=step.get("visibility", "public"))
+        if name in self.originals:
+            frame["locals_meta"][name]["original"] = self.originals[name]
         return "next"
 
     def _op_adjust(self, frame, step) -> str:
@@ -2110,7 +2168,9 @@ class Runner:
         outputs = {}
         for out in frame["procedure"].get("outputs") or []:
             name = out.get("name")
-            if name in frame["locals"]:
+            if name in self.originals:
+                outputs[name] = self.originals[name]
+            elif name in frame["locals"]:
                 outputs[name] = frame["locals"][name]
         frame["outputs"] = outputs
 
@@ -2202,7 +2262,7 @@ class Runner:
         status = self.pause["kind"] if self.pause else frame.get("status", "completed")
         if status == "running":
             status = "completed"
-        return {
+        result = {
             "status": status,
             "reason": frame.get("reason") or "",
             "outputs": dict(frame.get("outputs") or {}),
@@ -2221,6 +2281,11 @@ class Runner:
             "values": {json.dumps(list(key)) if isinstance(key, tuple) else str(key): value
                        for key, value in self.values.items()},
         }
+        if self.settled is not None:
+            result["settled"] = self.settled
+        if self.originals:
+            result["originals"] = dict(self.originals)
+        return result
 
     def to_dict(self) -> dict:
         frames = []
@@ -2444,9 +2509,11 @@ def _checked(doc: dict, revision: str | None) -> dict:
 
 def run(doc: dict, procedure_id: str, inputs: dict | None = None, *, seed: int = 1,
         choices: list | None = None, force: dict | None = None, revision: str | None = None,
-        actor: str = "table", debug: bool = False) -> dict:
+        actor: str = "table", debug: bool = False, listeners: list | None = None) -> dict:
     checked = _checked(doc, revision)
-    runner = Runner(checked, seed=seed, force=force, choices=choices, stepping=debug)
+    runner = Runner(
+        checked, seed=seed, force=force, choices=choices, stepping=debug, listeners=listeners,
+    )
     return runner.start(procedure_id, inputs or {}, actor=actor)
 
 
