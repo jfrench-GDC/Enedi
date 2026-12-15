@@ -463,7 +463,12 @@ impl Fill<'_> {
                             if let Some(name) = ability.as_str() {
                                 return Some((String::new(), name.to_string(), String::new()));
                             }
-                            let name = ability.get("name")?.as_str()?.replace('_', " ");
+                            let name = ability
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .filter(|text| !text.trim().is_empty())
+                                .or_else(|| ability.get("name").and_then(Value::as_str))?
+                                .replace('_', " ");
                             let cost = ability.get("cost").map(plain).unwrap_or_default();
                             let dc = ability.pointer("/check/dc").map(plain).map(|dc| format!("DC {dc}")).unwrap_or_default();
                             let tail = [cost, dc].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");

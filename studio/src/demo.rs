@@ -146,6 +146,7 @@ fn kit_card(s: &mut Studio, book: &str, kind: &str, id: &str) {
     s.open_rules_book(book);
     s.open_kit_kind(kind);
     s.select_kit_entry(kind, id);
+    s.draft_mut("@kit.face").text = "open".into();
 }
 
 pub fn cards(s: &mut Studio) {
@@ -157,6 +158,7 @@ pub fn cards_edit(s: &mut Studio) {
     s.duplicate_ruleset("dicebound");
     s.open_kit_kind("enemies");
     s.select_kit_entry("enemies", "sealed-abomata");
+    s.draft_mut("@kit.face").text = "open".into();
     s.select_card_slot("attacks");
 }
 

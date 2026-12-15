@@ -24,7 +24,14 @@ const SHOWN: usize = 40;
 
 /// Drafts that hold where an author is inside a ruleset. A search jump saves these so Back
 /// can put them back exactly.
-const POSITION_DRAFTS: &[&str] = &["@engine.", "@screens.", "@rules.", "@world.", "chargen-library-pick"];
+const POSITION_DRAFTS: &[&str] = &[
+    "@engine.",
+    "@screens.",
+    "@rules.",
+    "@world.",
+    "@kit.",
+    "chargen-library-pick",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
@@ -470,7 +477,12 @@ fn position(place: &Return) -> Vec<(String, String)> {
     let mut rows: Vec<_> = place
         .drafts
         .iter()
-        .filter(|(key, _)| key.starts_with("@engine.") || key.starts_with("@screens.") || key.starts_with("@rules."))
+        .filter(|(key, _)| {
+            key.starts_with("@engine.")
+                || key.starts_with("@screens.")
+                || key.starts_with("@rules.")
+                || key.starts_with("@kit.")
+        })
         .cloned()
         .collect();
     rows.sort();
@@ -510,12 +522,17 @@ pub fn remember(s: &mut Studio) {
 fn restore(s: &mut Studio, from: Return) {
     s.book = Some(from.book.clone());
     s.open_design_tool(from.tool);
-    for (key, value) in from.drafts {
-        s.draft_mut(&key).text = value;
-    }
     s.chapter = from.chapter;
     s.kit_kind = from.kit_kind;
     s.selection = from.selection;
+    // The kit detail reads the selected template. Reload its fields after the
+    // tool open, then put the saved place back on top.
+    if s.kit {
+        s.load_fields();
+    }
+    for (key, value) in from.drafts {
+        s.draft_mut(&key).text = value;
+    }
     s.world_test_refresh();
 }
 

@@ -435,7 +435,8 @@ fn storyteller_item_abilities(s: &Studio, k: &Kit) -> El {
                 .radius(4.0)
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Ability {}", index + 1)))
-                .child(ability_line(s, k, index, "Name", "name"))
+                .child(ability_line(s, k, index, "Label", "label"))
+                .child(ability_line(s, k, index, "Id", "name"))
                 .child(pickers::choice_chips(
                     k,
                     "Attribute",
@@ -538,7 +539,8 @@ fn item_abilities(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .radius(4.0)
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Ability {}", index + 1)))
-                .child(ability_line(s, k, index, "Name", "name"))
+                .child(ability_line(s, k, index, "Label", "label"))
+                .child(ability_line(s, k, index, "Id", "name"))
                 .child(kc::pairs(
                     k, layer, s, "Cost (dice spent)", &key("cost"), &attr_options, true, 0..=6,
                     af("cost"),

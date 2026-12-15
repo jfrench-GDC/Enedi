@@ -655,6 +655,10 @@ def _normalize_abilities(value: Any) -> list:
         ability: dict[str, Any] = {
             "name": str(row.get("name") or "")[:80],
         }
+        # A printed label is not the id the table calls.
+        label = str(row.get("label") or "").strip()[:80]
+        if label:
+            ability["label"] = label
         cost = row.get("cost")
         if isinstance(cost, dict):
             cleaned = {}

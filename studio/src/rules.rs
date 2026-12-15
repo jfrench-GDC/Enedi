@@ -28,6 +28,8 @@ mod kit_view;
 mod world_view;
 #[path = "card_designer.rs"]
 mod card_designer;
+#[path = "kit_detail.rs"]
+mod kit_detail;
 
 pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.book.is_some() && s.engine {
@@ -41,9 +43,14 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     } else if s.book.is_some() && s.world {
         (contents(s, k, layer), world_view::workspace(s, k, layer), world_view::inspector(s, k))
     } else if s.book.is_some() && s.kit {
+        let workspace = if s.drafts.get("@kit.face").is_some_and(|edit| edit.text == "open") {
+            card_designer::workspace(s, k, layer)
+        } else {
+            kit_detail::workspace(s, k)
+        };
         (
             contents(s, k, layer),
-            card_designer::workspace(s, k, layer),
+            workspace,
             kit_view::inspector(s, k, layer),
         )
     } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::Overview) {

@@ -247,3 +247,56 @@ def test_catalog_card_art_points_at_shipped_pictures():
                 assert any(os.path.isfile(p) for p in found), art
                 refs += 1
     assert refs >= 6
+
+
+def test_a_printed_label_does_not_rename_the_ability():
+    from dmcore.engine import find_ability
+
+    filled = kit.normalize_kit({
+        "items": {
+            "lantern": {
+                "name": "Dock Lantern",
+                "abilities": [{
+                    "name": "decipher",
+                    "label": "Read the mark",
+                    "cost": {"Vision": 1},
+                    "check": {"ability": "Vision", "dc": 12, "partial": 3, "tag": "perception"},
+                }],
+            },
+        },
+    })
+    ability = filled["items"]["lantern"]["abilities"][0]
+    assert ability["name"] == "decipher"
+    assert ability["label"] == "Read the mark"
+    card = {"abilities": [ability]}
+    assert find_ability(card, "decipher")["name"] == "decipher"
+    assert find_ability(card, "Read the mark") is None
+    blank = kit.normalize_kit({
+        "items": {
+            "lantern": {
+                "name": "Dock Lantern",
+                "abilities": [{"name": "decipher", "label": "   "}],
+            },
+        },
+    })
+    assert "label" not in blank["items"]["lantern"]["abilities"][0]
+
+
+def test_an_explicit_scenario_ability_wins_over_the_template():
+    template = {
+        "id": "lantern",
+        "name": "Dock Lantern",
+        "abilities": [{"name": "decipher", "check": {"ability": "Vision", "dc": 14, "partial": 3}}],
+    }
+    explicit = {
+        "id": "lantern",
+        "template_id": "lantern",
+        "abilities": [{"name": "decipher", "check": {"ability": "Vision", "dc": 12, "partial": 3}}],
+    }
+    merged = kit.merge_template(explicit, template)
+    assert merged["id"] == "lantern"
+    assert merged["template_id"] == "lantern"
+    assert merged["abilities"][0]["check"]["dc"] == 12
+    inherited = kit.merge_template({"id": "spare", "template_id": "lantern"}, template)
+    assert inherited["id"] == "spare"
+    assert inherited["abilities"][0]["check"]["dc"] == 14

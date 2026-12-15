@@ -2003,6 +2003,127 @@ mod tests {
     }
 
     #[test]
+    fn decipher_on_a_copy_keeps_the_card_the_procedure_and_the_override_apart() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-kit");
+        settle(&mut rt);
+        assert!(rt.find("card-tpl-items-lantern").is_some());
+        assert!(rt.find("card-tpl-items-dock-lantern").is_some());
+        click(&mut rt, "card-tpl-items-lantern");
+        settle(&mut rt);
+        let before = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "minster-requiem")
+            .and_then(|scene| scene.items.iter().find(|item| item.id == "lantern"))
+            .map(|item| item.abilities.clone())
+            .expect("slipway lantern");
+        for key in [
+            "kit-template-lantern",
+            "kit-card-preview",
+            "kit-face-label-decipher",
+            "kit-face-dc-12",
+            "kit-exec-decipher",
+            "kit-rule-dc-12",
+            "kit-open-procedure",
+            "kit-link-hands",
+            "kit-link-payment",
+            "kit-cost-Vision-1",
+            "kit-link-outcome",
+            "kit-effect-success-journal",
+            "kit-effect-success-learn-sigil-true",
+            "kit-effect-success-sanity-1",
+            "kit-effect-partial-journal",
+            "kit-effect-fail-sanity-down",
+            "kit-link-light",
+            "kit-light-2",
+            "kit-test-default",
+            "kit-test-dc-12",
+            "kit-partial-3",
+            "kit-scenario-override",
+            "kit-placed-the-dock-lantern",
+            "kit-override-dc-12",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        rt.state.set_kit_ability_field(0, "label", "Read the mark");
+        rt.state.set_kit_ability_field(0, "check_dc", "14");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("kit-face-label-read-the-mark").is_some());
+        assert!(rt.find("kit-face-label-decipher").is_none());
+        assert!(rt.find("kit-exec-decipher").is_some(), "the label renamed the ability");
+        assert!(rt.find("kit-face-dc-14").is_some());
+        assert!(rt.find("kit-rule-dc-14").is_some());
+        assert!(rt.find("kit-test-dc-14").is_some());
+        assert!(rt.find("kit-test-dc-12").is_none());
+        assert!(rt.find("kit-override-dc-12").is_some(), "the scenario copy followed the template");
+        let ability = rt
+            .state
+            .open_book_doc()
+            .unwrap()
+            .kit
+            .table("items")
+            .get("lantern")
+            .unwrap()["abilities"][0]
+            .clone();
+        assert_eq!(ability["name"], "decipher");
+        assert_eq!(ability["label"], "Read the mark");
+        assert_eq!(ability["check"]["dc"], 14);
+        let after = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "minster-requiem")
+            .and_then(|scene| scene.items.iter().find(|item| item.id == "lantern"))
+            .map(|item| item.abilities.clone())
+            .unwrap();
+        assert_eq!(after, before);
+        click(&mut rt, "kit-open-procedure");
+        settle(&mut rt);
+        assert!(rt.find("engine-procedure-gate").is_some());
+        click(&mut rt, "find-back");
+        settle(&mut rt);
+        assert!(rt.find("kit-template-lantern").is_some());
+        assert!(rt.find("kit-exec-decipher").is_some());
+        assert!(rt.find("kit-override-dc-12").is_some());
+        click(&mut rt, "kit-open-face");
+        settle(&mut rt);
+        click(&mut rt, "card-slot-pick-abilities");
+        rt.state.set_card_slot_label("Plays");
+        rt.invalidate();
+        rt.frame(0.0);
+        let slot = rt
+            .state
+            .open_book_doc()
+            .unwrap()
+            .kit
+            .face_for("items")
+            .unwrap()
+            .slots
+            .iter()
+            .find(|slot| slot.id == "abilities")
+            .unwrap();
+        assert_eq!(slot.label, "Plays");
+        assert_eq!(slot.bind, "abilities");
+        assert!(rt.find("card-slot-label-plays").is_some());
+        click(&mut rt, "kit-face-back");
+        settle(&mut rt);
+        assert!(rt.find("kit-template-lantern").is_some());
+        click(&mut rt, "card-tpl-items-dock-lantern");
+        settle(&mut rt);
+        assert!(rt.find("kit-template-dock-lantern").is_some());
+        assert!(rt.find("kit-template-lantern").is_none());
+        assert!(rt.find("kit-exec-decipher").is_some());
+        assert!(rt.find("kit-effect-success-learn-sigil-true").is_none());
+        assert!(rt.find("kit-effect-partial-none").is_some());
+        assert!(rt.find("kit-placed-the-dock-lantern").is_none());
+        assert!(rt.find("kit-override-none").is_some());
+    }
+
+    #[test]
     fn kit_entries_edit_with_typed_controls() {
         use model::Selection;
         let mut rt = studio();

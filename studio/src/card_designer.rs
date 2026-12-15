@@ -34,6 +34,15 @@ pub fn workspace(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .gap(12.0)
         .items_center()
+        .child(
+            Button::new("Template")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut Studio| {
+                    s.draft_mut("@kit.face").text.clear();
+                })
+                .build(k)
+                .key("kit-face-back"),
+        )
         .child(shell::stack_title(k, &format!("{title} card")).grow(1.0).min_w(0.0));
     if editable {
         head = head.child(
@@ -81,7 +90,7 @@ pub fn workspace(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     shell::scrolling(page)
 }
 
-fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
+pub(crate) fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
     let Some(book) = s.open_book_doc() else {
         return col();
     };
@@ -149,15 +158,7 @@ fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
     } else if shown == 0 {
         column = column.child(shell::prose(k, "No templates match this filter."));
     } else {
-        column = column.child(
-            col()
-                .w_full()
-                .max_h(150.0)
-                .clip_soft(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(chips)
-                .key(format!("card-templates-{kind}")),
-        );
+        column = column.child(chips.key(format!("card-templates-{kind}")));
     }
     column
 }
@@ -228,6 +229,12 @@ fn slot_tools(s: &Studio, k: &Kit, layer: &mut Vec<El>, face: &CardFace) -> El {
         if let Some(slot) = face.slots.iter().find(|slot| slot.id == *slot_id) {
             col_ = col_
                 .child(shell::kicker(k, &format!("{} slot", slot.label)))
+                .child(
+                    pickers::text_line(k, s, "card-slot-label", "Label", |studio, value| {
+                        studio.set_card_slot_label(&value);
+                    })
+                    .key(format!("card-slot-label-{}", slot_token(&slot.label))),
+                )
                 .child(bind_picker(s, k, layer, &kind_fields, slot))
                 .child(shell::kicker(k, "Position and size (% of the card)"))
                 .child(
@@ -391,6 +398,18 @@ fn geom(s: &Studio, k: &Kit, slot: &CardSlot, field: &'static str, label: &str, 
         0..=100,
         move |s, percent| s.set_card_slot_geom(field, percent),
     )
+}
+
+fn slot_token(label: &str) -> String {
+    let mut out = String::new();
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
 }
 
 fn nudge(k: &Kit, label: &str, help: &str, dx: f32, dy: f32, dw: f32, dh: f32) -> El {

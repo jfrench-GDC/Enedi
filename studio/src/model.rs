@@ -7554,6 +7554,8 @@ impl Studio {
         self.selection = Selection::None;
         self.card_slot = None;
         self.open_kit_kind(&self.kit_kind.clone());
+        // The template detail comes first. The face designer is a step in from it.
+        self.draft_mut("@kit.face").text.clear();
     }
 
     pub fn open_kit_kind(&mut self, kind: &str) {
@@ -7613,6 +7615,13 @@ impl Studio {
 
     pub fn select_card_slot(&mut self, id: &str) {
         self.card_slot = Some(id.to_string());
+        let label = self
+            .open_book_doc()
+            .and_then(|book| book.kit.face_for(&self.kit_kind))
+            .and_then(|face| face.slots.iter().find(|slot| slot.id == id))
+            .map(|slot| slot.label.clone())
+            .unwrap_or_default();
+        self.draft_mut("card-slot-label").text = label;
     }
 
     pub fn nudge_card_slot(&mut self, dx: f32, dy: f32, dw: f32, dh: f32) {
@@ -7696,6 +7705,38 @@ impl Studio {
         };
         slot.bind = bind.to_string();
         self.dirty = true;
+    }
+
+    /// Rename the slot's caption. The bind, which is what the face paints, stays.
+    pub fn set_card_slot_label(&mut self, label: &str) {
+        let trimmed: String = label.trim().chars().take(40).collect();
+        if trimmed.is_empty() {
+            return;
+        }
+        let kind = self.kit_kind.clone();
+        let slot_id = self.card_slot.clone();
+        let Some(slot_id) = slot_id else { return };
+        let updated = {
+            let Some(book) = self
+                .books
+                .iter_mut()
+                .find(|book| Some(&book.id) == self.book.as_ref())
+            else {
+                return;
+            };
+            let Some(face) = book.kit.face_for_mut(&kind) else {
+                return;
+            };
+            let Some(slot) = face.slots.iter_mut().find(|slot| slot.id == slot_id) else {
+                return;
+            };
+            slot.label = trimmed.clone();
+            true
+        };
+        if updated {
+            self.draft_mut("card-slot-label").text = trimmed;
+            self.dirty = true;
+        }
     }
 
     pub fn add_card_slot(&mut self, catalog_id: &str) {
@@ -8108,6 +8149,13 @@ impl Studio {
             "name" => {
                 entry.insert("name".into(), trimmed.into());
             }
+            "label" => {
+                if trimmed.is_empty() {
+                    entry.remove("label");
+                } else {
+                    entry.insert("label".into(), trimmed.into());
+                }
+            }
             "cost" => {
                 let cost = parse_tag_map(trimmed);
                 if cost.is_empty() {
@@ -8215,6 +8263,12 @@ impl Studio {
                 .unwrap_or("");
             self.drafts
                 .insert(format!("ab.{index}.name"), TextEdit::new(name));
+            let label = obj
+                .and_then(|m| m.get("label"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            self.drafts
+                .insert(format!("ab.{index}.label"), TextEdit::new(label));
             let cost = obj
                 .and_then(|m| m.get("cost"))
                 .map(format_tag_map)
@@ -9733,6 +9787,7 @@ impl Studio {
         self.rule_size_edit = NumberFieldState::new(self.selected_rule_entry()
             .filter(|entry| matches!(entry.kind.as_str(), "track" | "clock"))
             .map(|entry| entry.details.size as f64));
+        let kit_face = self.drafts.get("@kit.face").map(|edit| edit.text.clone());
         let pairs = self.draft_pairs();
         self.drafts.clear();
         for (key, value) in pairs {
@@ -9765,6 +9820,9 @@ impl Studio {
         }
         if matches!(self.selection, Selection::Threat(_)) {
             self.seed_all_enemy_clock_drafts();
+        }
+        if let Some(face) = kit_face {
+            self.draft_mut("@kit.face").text = face;
         }
     }
 
