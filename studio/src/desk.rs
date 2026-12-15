@@ -1722,6 +1722,13 @@ fn rail(s: &Studio, k: &Kit) -> El {
             body = body.child(view);
         }
     }
+    if play_page {
+        if let Some(state) = state {
+            if offer_standard_answer(s, state) {
+                body = body.child(standard_answer(s, k, state));
+            }
+        }
+    }
     let pool = authored.is_none() && state.is_some_and(|state| {
         truth(state.get("system").unwrap_or(&Value::Null), "pool")
     });
@@ -2584,6 +2591,55 @@ fn reaction_waiting(state: &Value) -> bool {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let pending = pc.get("pending_attack").cloned().unwrap_or(Value::Null);
     pending.is_object()
+}
+
+/// The seated person is the one the blow is waiting on. A different seat, and the GM, are not.
+fn seated_can_answer(state: &Value) -> bool {
+    let pc = state.get("pc").unwrap_or(&Value::Null);
+    if !pc.get("pending_attack").is_some_and(Value::is_object) {
+        return false;
+    }
+    let seat = string(state, "seat");
+    let id = string(pc, "id");
+    seat.is_empty() || id.is_empty() || seat == id
+}
+
+fn reactions_placed(s: &Studio) -> bool {
+    ["play", "hero", "pack", "journal", "hands"].iter().any(|zone| {
+        zone_blocks(s, DeskFace::Player, zone)
+            .iter()
+            .any(|block| block.id == "reactions")
+    })
+}
+
+/// The layout has no reaction control. The person the blow belongs to still gets one answer.
+fn offer_standard_answer(s: &Studio, state: &Value) -> bool {
+    if s.desk_face != DeskFace::Player || !seated_can_answer(state) {
+        return false;
+    }
+    let system = state.get("system").unwrap_or(&Value::Null);
+    if truth_false(system, "reactions")
+        || pending_theater(s).is_some()
+        || campaign_ending(state).is_some()
+        || authored_panel(state).is_some()
+        || reactions_placed(s)
+    {
+        return false;
+    }
+    true
+}
+
+fn standard_answer(s: &Studio, k: &Kit, state: &Value) -> El {
+    col()
+        .key("standard-answer")
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Answer"))
+        .child(shell::prose(
+            k,
+            "This layout has no reaction control. The person the blow belongs to can still answer.",
+        ))
+        .child(reactions_block(s, k, state))
 }
 
 fn scene_block(s: &Studio, k: &Kit, state: &Value) -> El {

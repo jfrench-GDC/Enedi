@@ -3306,6 +3306,108 @@ mod tests {
     }
 
     #[test]
+    fn hiding_a_player_component_leaves_the_gm_layout_and_the_reaction() {
+        let mut rt = studio();
+        let zone = |rt: &Runtime<Studio>, face: model::DeskFace, id: &str| -> Vec<String> {
+            rt.state
+                .open_book_doc()
+                .and_then(|book| {
+                    book.screens.zones(face).iter().find(|zone| zone.id == id).map(|zone| {
+                        zone.blocks.iter().map(|block| block.id.clone()).collect()
+                    })
+                })
+                .unwrap_or_default()
+        };
+        click(&mut rt, "nav-design-table");
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        let catalog_play = zone(&rt, model::DeskFace::Player, "play");
+        assert!(catalog_play.iter().any(|id| id == "reactions"), "Dicebound plays with Reactions");
+        click(&mut rt, "designer-hide-reactions");
+        assert_eq!(zone(&rt, model::DeskFace::Player, "play"), catalog_play, "a catalog layout is not edited in place");
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-table");
+        settle(&mut rt);
+        let copy = rt.state.book.clone().expect("the copy");
+        assert_ne!(copy, "dicebound");
+        let gm_scene = zone(&rt, model::DeskFace::Gm, "scene");
+        let gm_table = zone(&rt, model::DeskFace::Gm, "table");
+        assert!(gm_scene.iter().any(|id| id == "advance"), "the GM scene still carries Advance: {gm_scene:?}");
+        click(&mut rt, "designer-hide-reactions");
+        assert!(!zone(&rt, model::DeskFace::Player, "play").iter().any(|id| id == "reactions"));
+        assert!(zone(&rt, model::DeskFace::Player, "off").iter().any(|id| id == "reactions"));
+        assert_eq!(zone(&rt, model::DeskFace::Gm, "scene"), gm_scene);
+        assert_eq!(zone(&rt, model::DeskFace::Gm, "table"), gm_table);
+        click(&mut rt, "designer-gm");
+        assert!(rt.find("designer-preview-gm").is_some(), "the GM view is its own layout");
+        assert_eq!(zone(&rt, model::DeskFace::Gm, "scene"), gm_scene);
+        click(&mut rt, "designer-view-availability");
+        assert!(rt.find("designer-open-counter").is_some(), "a reaction is the engine's procedure");
+        click(&mut rt, "designer-view-player");
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.desk_tab = "play".into();
+        let pending = serde_json::json!({
+            "attacker_name": "Foe", "d20": 14, "to_hit": 0, "ac": 10, "effective_ac": 10,
+            "would_hit": true, "defence": 0, "used": [],
+            "reactions": [{"id": "dodge", "name": "Dodge", "defence": 2, "cost": {"Finesse": 1}}]
+        });
+        rt.state.table_state = Some(serde_json::json!({
+            "system": {"id": copy, "reactions": true, "pool": true, "sheet": "dice",
+                "rail": {"play": "Play", "you": "You"}},
+            "seat": "ada",
+            "pc": {"id": "pc", "name": "Charles Mayhew", "pool": {"Finesse": 1}, "pending_attack": pending}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("standard-answer").is_none(), "Ada is not the person the blow belongs to");
+        assert!(rt.find("react-dodge").is_none());
+        rt.state.table_state.as_mut().unwrap()["seat"] = serde_json::json!("pc");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("block-reactions").is_none(), "a hidden reaction control stays hidden");
+        assert!(rt.find("standard-answer").is_some(), "the layout still owes Charles an answer");
+        click(&mut rt, "react-dodge");
+        assert_eq!(rt.state.desk_reaction.as_deref(), Some("dodge"));
+        rt.state.desk_face = model::DeskFace::Gm;
+        rt.state.desk_tab = "scene".into();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("gm-stages").is_some(), "the GM desk is its own view");
+        assert!(rt.find("react-dodge").is_none(), "the GM does not take Charles's reaction");
+        assert!(rt.find("standard-answer").is_none());
+        click(&mut rt, "gm-stage-table");
+        assert!(rt.find("block-advance").is_some(), "the GM table still has Advance");
+        assert!(rt.find("react-dodge").is_none());
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.desk_tab = "play".into();
+        {
+            let book = rt.state.books.iter_mut().find(|book| book.id == copy).expect("copy");
+            let kept = book
+                .screens
+                .player
+                .iter()
+                .find(|zone| zone.id == "off")
+                .and_then(|zone| zone.blocks.iter().find(|block| block.id == "reactions"))
+                .cloned()
+                .expect("reactions stayed off");
+            book.screens.player.iter_mut().find(|zone| zone.id == "play").unwrap().blocks.push(kept);
+        }
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("block-reactions").is_none(), "off the desk wins over a second placement");
+        assert!(rt.find("standard-answer").is_some());
+        {
+            let book = rt.state.books.iter_mut().find(|book| book.id == copy).unwrap();
+            book.screens.player.iter_mut().find(|zone| zone.id == "off").unwrap().blocks.retain(|block| block.id != "reactions");
+        }
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("block-reactions").is_some(), "the reaction control shows once it is back on the layout");
+        assert!(rt.find("standard-answer").is_none());
+    }
+
+    #[test]
     fn dicebound_opens_on_the_binding_screen() {
         let mut rt = studio();
         rt.state.surface = model::Surface::Desk;

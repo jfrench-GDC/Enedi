@@ -137,6 +137,23 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 .press_on_return()
                 .key("designer-settings"),
         );
+    let view = s.drafts.get("@screens.view").map(|edit| edit.text.clone()).unwrap_or_default();
+    let body = if matches!(view.as_str(), "availability" | "dice" | "wording" | "help") {
+        reference(k, book, &view)
+    } else {
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(12.0)
+            .child(preview(s, k, book, face, &tabs, zone).grow(1.0).min_w(0.0))
+            .child(
+                palette(s, k, book, face, zone)
+                    .w(184.0)
+                    .min_w(133.0)
+                    .shrink(),
+            )
+    };
     col()
         .key("table-designer")
         .w_full()
@@ -151,20 +168,9 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             "Preview with sample data. Save to publish the layout to the table.",
         ))
         .child(controls)
-        .child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .gap(12.0)
-                .child(preview(s, k, book, face, &tabs, zone).grow(1.0).min_w(0.0))
-                .child(
-                    palette(s, k, book, face, zone)
-                        .w(184.0)
-                        .min_w(133.0)
-                        .shrink(),
-                ),
-        )
+        .child(view_row(k, &view))
+        .child(hide_row(s, k, book, face))
+        .child(body)
         .child(text(status).color(k.c.text_muted).font(k.ty.small).wrap())
         .on_key(|s: &mut Studio, event, _| {
             if event.is_command('z')
@@ -176,6 +182,166 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             }
             false
         })
+}
+
+fn view_row(k: &Kit, current: &str) -> El {
+    let pick = |label: &str, id: &str| {
+        let id = id.to_string();
+        let key = format!("designer-view-{id}");
+        Button::new(label)
+            .variant(if current == id { ButtonVariant::Submit } else { ButtonVariant::Outline })
+            .on_press(move |s: &mut Studio| {
+                if id == "player" {
+                    s.select_screen_face(DeskFace::Player);
+                    s.draft_mut("@screens.view").text.clear();
+                } else if id == "gm" {
+                    s.select_screen_face(DeskFace::Gm);
+                    s.draft_mut("@screens.view").text.clear();
+                } else {
+                    s.draft_mut("@screens.view").text = id.clone();
+                }
+            })
+            .build(k)
+            .press_on_return()
+            .key(key)
+    };
+    row()
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .child(pick("Player", "player"))
+        .child(pick("GM", "gm"))
+        .child(pick("Availability", "availability"))
+        .child(pick("Dice", "dice"))
+        .child(pick("Wording", "wording"))
+        .child(pick("Help", "help"))
+}
+
+/// Hide sits in the page, not the preview's own scroll, so it can be used without a drag.
+fn hide_row(s: &Studio, k: &Kit, book: &Book, face: DeskFace) -> El {
+    let zones = book.screens.zones(face);
+    let zone = zones
+        .iter()
+        .find(|zone| zone.id == s.designer.tab && zone.id != "off")
+        .or_else(|| zones.iter().find(|zone| zone.id != "off"));
+    let Some(zone) = zone else {
+        return row();
+    };
+    if zones.iter().all(|zone| zone.id != "off") {
+        return row();
+    }
+    let mut line = row().key("designer-hide").w_full().gap(6.0).flex_wrap();
+    for block in &zone.blocks {
+        let id = block.id.clone();
+        let key = format!("designer-hide-{id}");
+        let title = block.title.clone();
+        line = line.child(
+            Button::new(format!("Hide {title}"))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| {
+                    let len = s
+                        .open_book_doc()
+                        .and_then(|book| book.screens.zones(face).iter().find(|zone| zone.id == "off"))
+                        .map(|zone| zone.blocks.len())
+                        .unwrap_or(0);
+                    s.place_screen_block(face, &id, &ScreenInsertion { zone: "off".into(), index: len });
+                })
+                .build(k)
+                .press_on_return()
+                .key(key),
+        );
+    }
+    line
+}
+
+fn reference(k: &Kit, book: &Book, view: &str) -> El {
+    match view {
+        "dice" => dice_view(k, book),
+        "wording" => wording_view(k, book),
+        "help" => help_view(k),
+        _ => availability(k),
+    }
+}
+
+fn procedure_link(k: &Kit, label: &str, id: &'static str) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .on_press(move |s: &mut Studio| {
+            crate::find::remember(s);
+            s.show_engine_procedures();
+            crate::procedure_ui::open_procedure(s, id);
+        })
+        .build(k)
+        .press_on_return()
+        .key(format!("designer-open-{id}"))
+}
+
+fn availability(k: &Kit) -> El {
+    col()
+        .key("designer-availability")
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Availability"))
+        .child(shell::prose(
+            k,
+            "Which verbs a seat can use is the engine's. Hiding a component does not take the reaction away from the person it belongs to.",
+        ))
+        .child(procedure_link(k, "Check availability", "gate"))
+        .child(procedure_link(k, "Open a turn", "open_pool"))
+        .child(procedure_link(k, "Spend a reaction", "counter"))
+        .child(shell::prose(k, "Settle and resume is the table's resolve, after that reaction.").key("designer-settle-resume"))
+}
+
+fn dice_view(k: &Kit, book: &Book) -> El {
+    let pool = book.flags.get("pool").copied().unwrap_or(false);
+    col()
+        .key("designer-dice")
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Dice"))
+        .child(shell::prose(
+            k,
+            &if pool {
+                "This ruleset reads a pool. Shape, count and faces stay on the dice the engine rolls.".to_string()
+            } else {
+                "This ruleset has not put a pool on the table.".to_string()
+            },
+        ).key(if pool { "designer-dice-pool" } else { "designer-dice-none" }))
+}
+
+fn wording_view(k: &Kit, book: &Book) -> El {
+    let mut column = col()
+        .key("designer-wording")
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Wording"))
+        .child(shell::prose(k, "Labels, waiting lines and voice guidance. They do not decide who may react."));
+    if book.wait_lines.is_empty() {
+        column = column.child(shell::prose(k, "No waiting lines yet.").key("designer-wording-empty"));
+    }
+    for (id, line) in &book.wait_lines {
+        column = column.child(shell::prose(k, &format!("{id}: {line}")).key(format!("designer-wording-{id}")));
+    }
+    column
+}
+
+fn help_view(k: &Kit) -> El {
+    row()
+        .key("designer-help")
+        .w_full()
+        .gap(16.0)
+        .child(
+            col()
+                .gap(6.0)
+                .child(shell::kicker(k, "Desk"))
+                .child(shell::prose(k, "What a seat sees while playing: the layout, the preview and a reaction when one is waiting.").key("designer-help-desk")),
+        )
+        .child(
+            col()
+                .gap(6.0)
+                .child(shell::kicker(k, "Book"))
+                .child(shell::prose(k, "The written rules. They are not the desk, and a layout cannot make a hidden action reappear.").key("designer-help-book")),
+        )
 }
 
 fn tabs(book: &Book, face: DeskFace) -> Vec<(&ScreenZone, &str)> {
@@ -737,6 +903,7 @@ mod tests {
             {"id": "pack", "title": "Pack", "group": "shared", "faces": {"player": {"zones": ["play", "pack", "off"]}}},
             {"id": "fixture", "title": "New component", "group": "fixture", "faces": {"gm": {"zones": ["scene", "off"]}}},
         ])).unwrap();
+        book.built_in = false;
         s.open_rules_book(&id);
         s.show_screens();
         let mut rt = Runtime::new(

@@ -8787,6 +8787,10 @@ impl Studio {
     }
 
     pub fn place_screen_block(&mut self, face: DeskFace, id: &str, at: &ScreenInsertion) -> bool {
+        if !self.book_editable() {
+            self.status = "Catalog ruleset — make a copy to change its layout.".into();
+            return false;
+        }
         if !self.screen_block_can_move(face, id, &at.zone) {
             return false;
         }
