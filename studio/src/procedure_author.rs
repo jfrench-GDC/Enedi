@@ -1,0 +1,608 @@
+//! Authoring controls shared by the Overview, procedure inspector and Engine values.
+//! Edit the same document that the catalogue saves and Try It submits.
+use super::*;
+use crate::{paper, pickers};
+
+const VALUE: &str = "@engine.definition";
+const SECTION: &str = "@engine.value_section";
+
+fn focus(s: &Studio, key: &str) -> String {
+    s.drafts.get(key).map(|v| v.text.clone()).unwrap_or_default()
+}
+
+fn unique(rows: &[Value], prefix: &str) -> String {
+    let mut n = rows.len() + 1;
+    while rows.iter().any(|v| pid(v) == format!("{prefix}-{n}")) {
+        n += 1;
+    }
+    format!("{prefix}-{n}")
+}
+
+fn change(s: &mut Studio, f: impl FnOnce(&mut Value)) {
+    if !s.book_editable() { return; }
+    let mut doc = document_map(s);
+    let id = open_id(s);
+    if let Some(p) = doc.get_mut("procedures").and_then(Value::as_array_mut)
+        .and_then(|rows| rows.iter_mut().find(|p| pid(p) == id)) {
+        f(p);
+        save_document(s, doc);
+    }
+}
+
+fn patch_step(s: &mut Studio, at: usize, f: impl FnOnce(&mut Value)) {
+    change(s, |p| {
+        if let Some(step) = p["steps"].get_mut(at) { f(step); }
+    });
+}
+
+fn definitions(s: &Studio, kind: &str) -> Vec<Value> {
+    document_map(s).get(kind).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+pub(crate) fn count(s: &Studio) -> usize {
+    definitions(s, "resources").len() + definitions(s, "tracks").len()
+}
+
+fn select_value(s: &mut Studio, kind: &str, id: &str) {
+    remember(s, SECTION, kind);
+    remember(s, VALUE, id);
+    s.inspector.set_open(true);
+}
+
+fn create_value(s: &mut Studio, kind: &str) {
+    if !s.book_editable() { return; }
+    let mut doc = document_map(s);
+    let Some(rows) = doc.entry(kind).or_insert_with(|| json!([])).as_array_mut() else { return };
+    let track = kind == "tracks";
+    let id = unique(rows, if track { "track" } else { "resource" });
+    let initial = if track { 0 } else { 1 };
+    let mut v = json!({"id":id,"label":pretty(&id),"initial":initial,"min":0,"max":6});
+    if !track { v["owner"] = json!("personal"); }
+    rows.push(v);
+    save_document(s, doc);
+    select_value(s, kind, &id);
+}
+
+fn patch_value(s: &mut Studio, kind: &str, id: &str, field: &str, value: Value) {
+    let mut doc = document_map(s);
+    if let Some(item) = doc.get_mut(kind).and_then(Value::as_array_mut)
+        .and_then(|a| a.iter_mut().find(|v| pid(v) == id)) {
+        item[field] = value;
+        save_document(s, doc);
+    }
+}
+
+pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
+    let mut links = row().w_full().flex_wrap().gap(8.0);
+    if s.book_editable() {
+        links = links.child(press(k, "+ Procedure", "overview-new-action", true, new_action));
+    }
+    let exposed = procedures(s).iter().filter(|p| p["player_action"] == true).count();
+    col().w_full().gap(8.0)
+        .child(paper::label(k, "Authoring workspace"))
+        .child(links
+            .child(press(k, "Engine", "overview-edit", false, |s| {
+                s.show_engine_procedures();
+                remember(s, OPEN, "");
+            }))
+            .child(press(k, "Engine values", "overview-definitions", false, |s| {
+                s.show_engine_values();
+                remember(s, SECTION, "resources");
+            }))
+            .child(press(k, "Table Designer", "overview-table", false, |s| s.show_table_designer())))
+        .child(paper::support(k, &format!("{exposed} player actions · {} resources and tracks · {}",
+            count(s), if s.dirty { "Unsaved changes" } else { "Saved" })))
+}
+
+pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
+    let section = focus(s, SECTION);
+    let mut bar = row().w_full().gap(8.0).flex_wrap();
+    for (kind, title) in [("", "Rules"), ("index", "Index"), ("resources", "Resources"), ("tracks", "Tracks")] {
+        bar = bar.child(press(k, title, format!("values-tab-{kind}"), section == kind,
+            move |s| select_value(s, kind, "")));
+    }
+    bar
+}
+
+pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
+    let section = focus(s, SECTION);
+    let (kind, title) = match section.as_str() {
+        "index" => return settings_index(s,k),
+        "resources" => ("resources", "Resource"),
+        "tracks" => ("tracks", "Track"),
+        _ => return None,
+    };
+    let mut body = col().w_full().gap(10.0).child(value_tabs(s, k))
+        .child(paper::lead(k, if kind == "resources" {
+            "Spend a resource before a roll, add its balance to a check or restore it with an effect."
+        } else {
+            "Tracks are shared by the table. Advance one on an outcome and use its level to open another action."
+        }));
+    if s.book_editable() {
+        body = body.child(press(k, &format!("+ {title}"), "value-create", true, move |s| create_value(s, kind)));
+    }
+    let from = focus(s, "@binding.from");
+    if !from.is_empty() {
+        let index = focus(s, "@binding.step");
+        let section = focus(s, "@binding.tab");
+        body = body.child(press(k, "Return to procedure", "binding-return", false, move |s| {
+            s.open_named_procedure(&from);
+            remember(s, TAB, &section);
+            remember(s, STEP, &index);
+        }));
+    }
+    let selected = focus(s, VALUE);
+    for (i, item) in definitions(s, kind).iter().enumerate() {
+        let id = pid(item);
+        let desc = format!("Starts at {} · {} to {}", item["initial"], item["min"].as_i64().unwrap_or(0), item["max"]);
+        body = body.child(paper::entry(k, format!("definition-{id}"), &(i+1).to_string(),
+            &label_of(item), &desc, item["owner"].as_str().unwrap_or("Table"), selected == id,
+            move |s| select_value(s, kind, &id)));
+    }
+    Some(paper::page(k, "engine-definitions", "Ruleset / Shared inputs", "Engine values", body))
+}
+
+fn jump(s: &mut Studio, procedure: &str, index: Option<usize>) {
+    s.open_named_procedure(procedure);
+    if let Some(i) = index { remember(s, STEP, &i.to_string()); }
+    else { remember(s, TAB, "details"); }
+}
+
+fn uses(value: &Value, id: &str, kind: &str) -> bool {
+    let key = if kind == "tracks" { "track" } else { "resource" };
+    match value {
+        Value::Object(obj) => obj.get(key).and_then(Value::as_str) == Some(id)
+            || obj.get("ref").and_then(Value::as_str).is_some_and(|r| r == format!("{key}.{id}"))
+            || obj.values().any(|v| uses(v, id, kind)),
+        Value::Array(items) => items.iter().any(|v| uses(v, id, kind)),
+        _ => false,
+    }
+}
+
+pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
+    let section = focus(s, SECTION);
+    let kind = match section.as_str() {
+        "index" => return setting_editor(s,k),
+        "resources" => "resources",
+        "tracks" => "tracks",
+        _ => return None,
+    };
+    let id = focus(s, VALUE);
+    let mut panel = col().w_full().min_w(0.0).padding(16.0).gap(10.0)
+        .child(shell::kicker(k, "Engine value"));
+    let Some(v) = definitions(s, kind).into_iter().find(|v| pid(v) == id) else {
+        return Some(panel.child(shell::prose(k, "Select a definition to edit its bounds and follow its readers.")));
+    };
+    panel = panel.child(shell::stack_title(k, &label_of(&v)));
+    if s.book_editable() {
+        let name_id = id.clone();
+        let prefix = format!("definition-{}-{kind}-{id}", s.book.as_deref().unwrap_or(""));
+        panel = panel.child(pickers::text_line(k, s, &format!("{prefix}-name"), "Rename", move |s, name| {
+            if !name.trim().is_empty() { patch_value(s, kind, &name_id, "label", json!(name.trim())); }
+        }));
+        for (key, title) in [("initial", "Starting value"), ("min", "Minimum"), ("max", "Maximum")] {
+            let value_id = id.clone();
+            panel = panel.child(pickers::number(k, s, &format!("{prefix}-{key}"), title,
+                v[key].as_i64().unwrap_or(0), 0..=9999,
+                move |s, n| patch_value(s, kind, &value_id, key, json!(n))));
+        }
+        if kind == "resources" {
+            for owner in ["personal", "shared"] {
+                let picked = id.clone();
+                panel = panel.child(press(k, &pretty(owner), format!("{prefix}-{owner}"),
+                    v["owner"].as_str() == Some(owner),
+                    move |s| patch_value(s, kind, &picked, "owner", json!(owner))));
+            }
+        }
+    }
+    panel = panel.child(shell::kicker(k, "Used by"));
+    let mut linked = false;
+    for p in procedures(s) {
+        let name = pid(&p);
+        if uses(&p["cost"], &id, kind) || uses(&p["available"], &id, kind) {
+            linked = true;
+            let proc_id = name.clone();
+            panel = panel.child(follow(k, format!("dep-{name}-cost"), &format!("{} · Requirements", label_of(&p)),
+                move |s| jump(s, &proc_id, None)));
+        }
+        for (at, step) in p["steps"].as_array().into_iter().flatten().enumerate() {
+            if !uses(step, &id, kind) { continue; }
+            linked = true;
+            let proc_id = name.clone();
+            panel = panel.child(follow(k, format!("dep-{name}-{at}"), &format!("{} · Step {}", label_of(&p), at+1),
+                move |s| jump(s, &proc_id, Some(at))));
+        }
+    }
+    if !linked { panel = panel.child(shell::prose(k, "No procedure uses this value yet.")); }
+    Some(shell::scrolling(panel.child(follow(k, "definition-engine".into(), "Open Engine", |s| s.show_engine_procedures()))))
+}
+
+pub(crate) fn new_action(s: &mut Studio) {
+    s.show_engine_procedures();
+    add_check(s);
+    remember(s, TAB, "details");
+}
+
+pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
+    let mut body = col().w_full().gap(10.0)
+        .child(paper::label(k, "Who can start this procedure?"));
+    if !s.book_editable() {
+        return body.child(paper::lead(k, &when_line(p)))
+            .child(paper::support(k, &cost_line(p)))
+            .child(paper::support(k, "Make a working copy to change this procedure."));
+    }
+    let mut roles = row().w_full().gap(8.0).flex_wrap();
+    for (flag, title) in [(true,"Player action"),(false,"Internal call")] {
+        roles = roles.child(press(k, title, format!("role-{flag}"), p["player_action"] == flag,
+            move |s| change(s, |p| p["player_action"] = json!(flag))));
+    }
+    body = body.child(roles).child(paper::support(k,
+        "Player actions appear on procedure-backed tables. Internal procedures run through a call. Existing native rulesets keep their own dispatcher."))
+        .child(paper::label(k, "Cost before resolution"));
+    for (i, cost) in p["cost"].as_array().into_iter().flatten().enumerate() {
+        let label = definitions(s, "resources").iter().find(|r| r["id"] == cost["resource"])
+            .map(label_of).unwrap_or_else(|| "Missing resource".into());
+        body = body.child(pickers::number(k, s, &format!("{}-cost-{i}", pid(p)), &label,
+            cost["amount"].as_i64().unwrap_or(1), 1..=9999, move |s, n| change(s, |p| p["cost"][i]["amount"] = json!(n))))
+            .child(press(k, "Remove cost", format!("delete-cost-{i}"), false, move |s| change(s, |p| {
+                if let Some(a) = p["cost"].as_array_mut() { if i < a.len() { a.remove(i); } }
+            })));
+    }
+    let mut costs = row().w_full().flex_wrap().gap(8.0);
+    for r in definitions(s, "resources") {
+        let id = pid(&r);
+        if uses(&p["cost"], &id, "resources") { continue; }
+        costs = costs.child(press(k, &format!("Spend {}", label_of(&r)), format!("spend-{id}"), false,
+            move |s| change(s, |p| {
+                if p["cost"].is_null() { p["cost"] = json!([]); }
+                if let Some(a) = p["cost"].as_array_mut() { a.push(json!({"resource":id,"amount":1})); }
+            })));
+    }
+    body = body.child(costs.child(press(k, "+ Resource", "go-resources", false, |s| {
+        open_definitions(s, "resources", "");
+    }))).child(paper::label(k, "Availability"));
+    if p.get("available").is_some() {
+        if let Some(level) = p["available"].pointer("/of/1/lit").and_then(Value::as_i64) {
+            body = body.child(pickers::number(k, s, &format!("{}-guard", pid(p)), "Minimum level", level, 0..=9999,
+                |s,n| change(s, |p| p["available"]["of"][1]["lit"] = json!(n))));
+        }
+        body = body.child(press(k, "Clear requirement", "clear-guard", false, |s| change(s, |p| {
+            if let Some(obj) = p.as_object_mut() { obj.remove("available"); }
+        })));
+    }
+    let fact_key = format!("guard-fact-{}-{}", s.book.as_deref().unwrap_or(""), pid(p));
+    let caption = p["available"]["fact"].as_str().map(|id| format!("Requires knowledge of {id}"))
+        .unwrap_or_else(|| "Required scenario fact ID".into());
+    body = body.child(pickers::text_line(k,s,&fact_key,&caption,|_,_|{}))
+        .child(press(k,"Require this knowledge","guard-fact",false,move |s| {
+            let fact = focus(s,&fact_key);
+            if !fact.trim().is_empty() {
+                change(s,|p| p["available"] = json!({"fact":fact.trim()}));
+            }
+        }));
+    for track in definitions(s, "tracks") {
+        let id = pid(&track);
+        let path = format!("track.{id}");
+        body = body.child(press(k, &format!("Require {}", label_of(&track)), format!("guard-{id}"),
+            uses(&p["available"], &id, "tracks"), move |s| change(s, |p| {
+                p["available"] = json!({"calc":"gte","of":[{"ref":path},{"lit":1}]});
+            })));
+    }
+    body.child(press(k, "+ Track", "go-tracks", false, |s| {
+        open_definitions(s, "tracks", "");
+    })).child(press(k, "Edit steps", "details-steps", true, |s| remember(s, TAB, "steps")))
+}
+
+fn append_effect(s: &mut Studio, at: usize, side: &'static str, effect: Value) {
+    patch_step(s, at, |step| {
+        if step[side].is_null() { step[side] = json!([]); }
+        if let Some(items) = step[side].as_array_mut() { items.push(effect); }
+    });
+}
+
+fn options(s: &Studio, k: &Kit, at: usize, side: &'static str) -> El {
+    let mut list = col().w_full().gap(5.0);
+    for kind in ["resources", "tracks"] {
+        for item in definitions(s, kind) {
+            let id = pid(&item);
+            let op = if kind == "resources" {
+                json!({"op":"adjust","resource":id,"amount":{"lit":1}})
+            } else {
+                json!({"op":"advance","track":id,"amount":{"lit":1}})
+            };
+            list = list.child(follow(k, format!("insert-{at}-{side}-{kind}-{id}"),
+                &format!("+ Change {}", label_of(&item)), move |s| {
+                    if side.is_empty() { add_step(s, op.clone()); }
+                    else { append_effect(s, at, side, op.clone()); }
+                }));
+        }
+    }
+    for p in procedures(s) {
+        let id = pid(&p);
+        if id == open_id(s) { continue; }
+        list = list.child(follow(k, format!("insert-{at}-{side}-call-{id}"),
+            &format!("+ Call {}", label_of(&p)), move |s| {
+                let call = json!({"op":"call","procedure":id,"max_depth":8});
+                if side.is_empty() { add_step(s, call); }
+                else { append_effect(s, at, side, call); }
+            }));
+    }
+    let key = format!("fact-{}-{}-{at}-{side}", s.book.as_deref().unwrap_or(""), open_id(s));
+    list.child(pickers::text_line(k, s, &key, "Scenario fact ID", |_,_| {}))
+        .child(follow(k, format!("grant-{at}-{side}"), "+ Teach acting character", move |s| {
+            let fact = focus(s, &key);
+            if fact.trim().is_empty() { s.status = "Enter the scenario fact ID.".into(); return; }
+            let effect = json!({"op":"emit","for":"scenario","event":"learn","payload":{"fact":fact.trim()}});
+            if side.is_empty() { add_step(s, effect); } else { append_effect(s, at, side, effect); }
+        }))
+}
+
+pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
+    let mut body = col().w_full().min_w(0.0).gap(8.0);
+    if !s.book_editable() { return body; }
+    let prefix = format!("step-{}-{}-{at}", s.book.as_deref().unwrap_or(""), open_id(s));
+    match step["op"].as_str().unwrap_or("") {
+        "roll" => {
+            if let Some(sides) = step["sides"].as_i64() {
+                body = body.child(pickers::number(k, s, &format!("{prefix}-sides"), "Die sides", sides, 2..=1000,
+                    move |s,n| patch_step(s, at, |step| step["sides"] = json!(n))));
+            }
+            for (field,title) in [("count","Dice"),("against","Difficulty")] {
+                if let Some(v) = step[field]["lit"].as_i64() {
+                    body = body.child(pickers::number(k, s, &format!("{prefix}-{field}"), title, v,
+                        if field == "count" {1..=100} else {0..=9999},
+                        move |s,n| patch_step(s, at, |step| step[field]["lit"] = json!(n))));
+                }
+            }
+            body = body.child(shell::kicker(k, "Add a rating"));
+            for item in definitions(s,"resources") {
+                let id = pid(&item);
+                let reference = format!("resource.{id}");
+                let on = uses(&step["modifiers"], &id, "resources");
+                let title = label_of(&item);
+                body = body.child(press(k, &title, format!("{prefix}-plus-{id}"), on, move |s| {
+                    patch_step(s, at, |step| {
+                        if step["modifiers"].is_null() { step["modifiers"] = json!([]); }
+                        if let Some(mods) = step["modifiers"].as_array_mut() {
+                            if on { mods.retain(|m| m["value"]["ref"] != reference.as_str()); }
+                            else { mods.push(json!({"label":title,"value":{"ref":reference}})); }
+                        }
+                    });
+                }));
+            }
+        }
+        "call" => {
+            for other in procedures(s) {
+                let id = pid(&other);
+                if id == open_id(s) { continue; }
+                body = body.child(press(k, &label_of(&other), format!("{prefix}-call-{id}"),
+                    step["procedure"] == id.as_str(), move |s| patch_step(s, at, |step| {
+                        step["procedure"] = json!(id);
+                        step["inputs"] = json!({});
+                    })));
+            }
+        }
+        "adjust" | "advance" => {
+            if let Some(n) = step["amount"]["lit"].as_i64() {
+                body = body.child(pickers::number(k,s,&format!("{prefix}-amount"),"Change by", n, -9999..=9999,
+                    move |s,n| patch_step(s, at, |step| step["amount"]["lit"] = json!(n))));
+            }
+        }
+        "branch" => {
+            let outcomes = step["when"]["ref"] == "success";
+            for side in ["then","else"] {
+                let title = match (outcomes, side) {
+                    (true,"then") => "On success", (true,_) => "On failure",
+                    (false,"then") => "When true", _ => "When false",
+                };
+                body = body.child(shell::kicker(k,title));
+                for (i, child) in step[side].as_array().into_iter().flatten().enumerate() {
+                    body = body.child(shell::prose(k, &step_sentence(child)));
+                    if let Some(n) = child["amount"]["lit"].as_i64() {
+                        body = body.child(pickers::number(k,s,&format!("{prefix}-{side}-{i}"),"Change by",n,-9999..=9999,
+                            move |s,n| patch_step(s, at, |step| step[side][i]["amount"]["lit"] = json!(n))));
+                    }
+                    body = body.child(follow(k,format!("{prefix}-{side}-delete-{i}"),"Remove effect",move |s| {
+                        patch_step(s, at, |step| {
+                            if let Some(a) = step[side].as_array_mut() { if i < a.len() { a.remove(i); } }
+                        });
+                    }));
+                }
+                body = body.child(options(s,k,at,side));
+            }
+        }
+        _ => {}
+    }
+    body.child(row().flex_wrap().gap(6.0)
+        .child(press(k,"Up","step-up",false,|s| move_selected(s,-1)))
+        .child(press(k,"Down","step-down",false,|s| move_selected(s,1)))
+        .child(press(k,"Remove","step-remove",false,move |s| {
+            change(s, |p| {
+                if let Some(a) = p["steps"].as_array_mut() { if at < a.len() { a.remove(at); } }
+            });
+            remember(s, STEP, "");
+        })))
+        .child(follow(k, "step-add-effect".into(), "Add effect or call", add_effect))
+}
+
+pub(crate) fn insert_outcome(s: &mut Studio) {
+    let Some(p) = procedures(s).into_iter().find(|v| pid(v) == open_id(s)) else { return };
+    if !p["steps"].as_array().into_iter().flatten().any(|step| step["name"] == "success") {
+        s.status = "Start with a check to branch on success.".into();
+        return;
+    }
+    add_step(s, json!({"op":"branch","when":{"ref":"success"},"then":[{"op":"commit"}],"else":[]}));
+}
+
+pub(crate) fn add_effect(s: &mut Studio) {
+    remember(s, STEP, "");
+    remember(s, TAB, "effects");
+}
+
+pub(crate) fn effects(s: &Studio, k: &Kit) -> El {
+    col().w_full().gap(8.0)
+        .child(paper::lead(k,"Choose a value, procedure or scenario fact. Add a resource or track in Engine values first."))
+        .child(options(s,k,0,""))
+        .child(press(k,"Back to steps","effects-back",false,|s| remember(s,TAB,"steps")))
+}
+
+pub(crate) fn next_id(rows: &[Value], prefix: &str) -> String { unique(rows, prefix) }
+
+
+/// Source references are presentation metadata. Renaming a Book entry does not
+/// change a roll or its identity, and two chapters can use the same local ID.
+pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El {
+    let mut body = col().w_full().gap(6.0);
+    let chapter = s.chapter.clone();
+    let id = entry.id.clone();
+    let doc = Value::Object(document_map(s));
+    let links = &doc["presents"]["studio_book"];
+    let mut found = false;
+    for proc in procedures(s) {
+        let name = pid(&proc);
+        let link = &links[name.as_str()];
+        if link["chapter"] == chapter.as_str() && link["entry"] == id.as_str() {
+            found = true;
+            body = body.child(follow(k, format!("entry-proc-{name}"),
+                &format!("Open in Engine · {}", label_of(&proc)), move |s| s.open_named_procedure(&name)));
+        }
+    }
+    if !found && s.book_editable() && !entry.locked && matches!(entry.kind.as_str(), "rule" | "resolution") {
+        let title = entry.display_title().to_string();
+        body = body.child(follow(k, "entry-create-action".into(), "Create linked check", move |s| {
+            if !s.book_editable() { return; }
+            let mut doc = document_map(s);
+            let presents = doc.entry("presents").or_insert_with(|| json!({}));
+            if !presents.is_object() || !(presents["studio_book"].is_null() || presents["studio_book"].is_object()) {
+                s.status = "This presentation format cannot store a Book link.".into();
+                return;
+            }
+            new_action(s);
+            let proc_id = open_id(s);
+            let mut doc = document_map(s);
+            let presents = doc.entry("presents").or_insert_with(|| json!({}));
+            presents["studio_book"][proc_id.as_str()] = json!({"chapter":chapter, "entry":id});
+            save_document(s, doc);
+            rename_open(s, title.clone());
+            remember(s, "@engine.label", &title);
+        })).child(shell::prose(k, "The wording stays here. Choose the cost, dice and outcomes in Engine."));
+    }
+    body
+}
+
+pub(crate) fn back_to_entry(s: &Studio, k: &Kit, id: &str) -> Option<El> {
+    let doc = Value::Object(document_map(s));
+    let link = &doc["presents"]["studio_book"][id];
+    let chapter = link["chapter"].as_str()?.to_owned();
+    let entry = link["entry"].as_str()?.to_owned();
+    Some(press(k, "Back to Book", "procedure-book", false, move |s| {
+        s.open_chapter(&chapter);
+        s.select_entry(&entry);
+        s.inspector.set_open(true);
+    }))
+}
+
+pub(crate) fn new_plain(s: &mut Studio) {
+    if !s.book_editable() { return; }
+    let mut doc = document_map(s);
+    let Some(items) = doc.entry("procedures").or_insert_with(|| json!([])).as_array_mut() else { return };
+    let id = unique(items, "action");
+    items.push(json!({"id":id,"label":"New action","player_action":false,
+        "steps":[{"op":"commit"}],"inputs":[],"outputs":[]}));
+    save_document(s, doc);
+    note_open(s, &id);
+    remember(s, TAB, "details");
+}
+
+
+fn open_definitions(s: &mut Studio, kind: &str, id: &str) {
+    let from = open_id(s);
+    let index = focus(s, STEP);
+    let tab = tab(s);
+    s.show_engine_values();
+    select_value(s, kind, id);
+    remember(s, "@binding.from", &from);
+    remember(s, "@binding.tab", tab);
+    remember(s, "@binding.step", &index);
+}
+
+pub(super) fn dependencies(s: &Studio, k: &Kit, p: &Value) -> El {
+    let mut links = col().w_full().gap(6.0);
+    for kind in ["resources","tracks"] {
+        for v in definitions(s, kind) {
+            let id = pid(&v);
+            if !uses(p, &id, kind) { continue; }
+            let mut impact = Vec::new();
+            if uses(&p["cost"], &id, kind) { impact.push("cost".to_owned()); }
+            if uses(&p["available"], &id, kind) { impact.push("availability".to_owned()); }
+            for (i, step) in p["steps"].as_array().into_iter().flatten().enumerate() {
+                if uses(step, &id, kind) { impact.push(format!("step {}", i+1)); }
+            }
+            links = links.child(press(k, &format!("{} · {}", label_of(&v), impact.join(", ")),
+                format!("dependency-{kind}-{id}"), false, move |s| open_definitions(s, kind, &id)));
+        }
+    }
+    links
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_ignore_words_and_follow_nested_effects() {
+        let nested = json!({"op":"branch","then":[{"op":"advance","track":"hope","amount":{"lit":1}}]});
+        assert!(uses(&nested, "hope", "tracks"));
+        assert!(!uses(&nested, "hope", "resources"));
+        assert!(!uses(&json!({"label":"hope"}), "hope", "tracks"));
+        assert!(uses(&json!({"modifiers":[{"value":{"ref":"resource.wit"}}]}), "wit", "resources"));
+    }
+
+    #[test]
+    fn identity_survives_a_gap_in_the_catalogue() {
+        assert_eq!(unique(&[json!({"id":"check-2"})], "check"), "check-3");
+    }
+}
+
+
+fn settings_index(s: &Studio, k: &Kit) -> Option<El> {
+    let book = s.open_book_doc()?;
+    let selected = focus(s, VALUE);
+    let mut body = col().w_full().gap(8.0).child(value_tabs(s,k))
+        .child(paper::lead(k, "Select a shared setting to edit it and follow its readers. The Rules tab keeps the grouped explanations."));
+    let rows = procedures(s);
+    for (i, (key, v)) in book.mechanics.iter().filter(|(key, _)| key.as_str() != "procedures").enumerate() {
+        let id = key.clone();
+        let detail = match v {
+            Value::Array(a) => format!("{} entries",a.len()),
+            Value::Object(a) => format!("{} fields",a.len()),
+            Value::String(x) => x.clone(),
+            _ => v.to_string(),
+        };
+        let readers = rows.iter().filter(|p| reads_setting(p,key)).count();
+        body = body.child(paper::entry(k,format!("setting-{key}"),&(i+1).to_string(),&pretty(key),
+            &detail,&format!("{readers} readers"),selected == *key,move |s| select_value(s,"index",&id)));
+    }
+    Some(paper::page(k, "engine-settings-index", "Ruleset / Shared inputs", "Engine values", body))
+}
+
+fn setting_editor(s: &Studio, k: &Kit) -> Option<El> {
+    let book = s.open_book_doc()?;
+    let id = focus(s, VALUE);
+    let mut panel = col().w_full().min_w(0.0).padding(16.0).gap(10.0)
+        .child(shell::kicker(k,"Shared setting"));
+    if let Some(value) = book.mechanics.get(&id).filter(|_| id != "procedures") {
+        panel = panel.child(shell::stack_title(k,&pretty(&id)));
+        if let Some(field) = book.ruling_sections.iter().flat_map(|g| g.fields.iter()).find(|f| f.key == id) {
+            panel = panel.child(crate::engine_values::field(s,k,book,field));
+        } else {
+            panel = panel.child(crate::engine_values::loose_field(s,k,&id,value));
+        }
+        if let Some(links) = read_by(s,k,&id) { panel = panel.child(links); }
+        else { panel = panel.child(shell::prose(k,"No procedure names this setting directly.")); }
+    } else {
+        panel = panel.child(shell::prose(k,"Choose a setting from the index."));
+    }
+    Some(shell::scrolling(panel))
+}
+

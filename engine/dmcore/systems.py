@@ -847,7 +847,7 @@ def _component_available(profile: dict, capability: str | None) -> bool:
     if capability is None:
         return True
     if capability == "authored":
-        return profile.get("runtime_status") == "declarative" and not profile.get("quorum")
+        return profile.get("runtime_status") in ("declarative", "procedures") and not profile.get("quorum")
     if capability == "dicebound":
         return profile.get("id") == "dicebound" and bool(profile.get("pool"))
     return bool(profile.get(capability))
@@ -1047,6 +1047,19 @@ def _blank_allowance_steps(steps) -> None:
             _blank_allowance_steps(step.get(key))
 
 
+def _studio_document(document: dict) -> dict:
+    """Allow a definition-only draft. It cannot become a campaign plan."""
+    from . import procedures
+    if document.get("procedures") == [] and (document.get("resources") or document.get("tracks")):
+        # Use the same definition checks as a full document without installing a dummy action.
+        errors = [d for d in procedures.diagnose(document)
+                  if d["message"] != "a ruleset needs a procedure"]
+        if errors:
+            raise procedures.ProcedureError(errors[0]["message"], errors)
+        return copy.deepcopy(document)
+    return procedures.normalize(document)
+
+
 def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     """The procedure document is what the ruleset runs.
 
@@ -1059,7 +1072,9 @@ def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     posted = (overlay or {}).get("procedures")
     if isinstance(posted, dict):
         try:
-            merged["procedures"] = procedures.normalize(posted)
+            merged["procedures"] = _studio_document(posted)
+            if not merged["procedures"]["procedures"]:
+                return
         except procedures.ProcedureError as exc:
             merged["runtime_status"] = "invalid"
             merged["runtime_error"] = str(exc)
@@ -1203,6 +1218,7 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             merged["attributes"] = list(merged["rules"]["abilities"])
         if isinstance(posted_rules.get("labels"), dict):
             merged["labels"] = {**merged["labels"], **merged["rules"]["labels"]}
+    _attach_procedures(merged, overlay)
     merged["layout"] = normalize_layout(merged, saved_layout)
     rail = dict(base.get("rail") or _rail())
     if isinstance((overlay or {}).get("rail"), dict):
@@ -1237,7 +1253,6 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     stored_groups = (overlay or {}).get("ruling_sections")
     if isinstance(stored_groups, list) and stored_groups:
         merged["ruling_sections"] = stored_groups
-    _attach_procedures(merged, overlay)
     if book:
         merged["revision"] = profile_revision(merged)
     return merged
@@ -1252,7 +1267,8 @@ def resolve_runtime(ruleset: str) -> dict:
         return {"kind": "declarative", "spec": profile["kernels"],
                 "revision": profile["revision"]}
     if profile["runtime_status"] == "procedures":
-        return {"kind": "procedures", "revision": profile["revision"]}
+        return {"kind": "procedures", "revision": profile["revision"],
+                "document": profile["procedures"]}
     if profile["runtime_status"] == "authored":
         return {
             "kind": "authored",
@@ -1564,15 +1580,15 @@ def _save_profile(posted: dict) -> dict:
             if stored_rules is not None:
                 out["procedures"] = stored_rules
         else:
-            from . import procedures as procedure_mod
-            out["procedures"] = procedure_mod.normalize(document)
+            out["procedures"] = _studio_document(document)
     elif stored_rules is not None:
         out["procedures"] = stored_rules
     if spec is not None:
         out["kernels"] = spec
     posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
     # engine:true only for ids in PROFILES; kernels overlays are declarative, not builtin.
-    runtime_status = ("builtin" if engine else "declarative" if "kernels" in out else "book_only")
+    runtime_status = ("builtin" if engine else "declarative" if "kernels" in out
+                      else "procedures" if out.get("procedures", {}).get("procedures") else "book_only")
     layout_profile = {**out, "runtime_status": runtime_status,
                       "quorum": protocol or bool(engine and current.get("quorum"))}
     out["layout"] = normalize_layout(layout_profile, posted_layout)
@@ -1815,6 +1831,7 @@ def _validate_ruleset_candidate(candidate: dict) -> list[str]:
         candidate.get("engine")
         and str(candidate.get("id") or "") not in PROFILES
         and candidate.get("runtime_status") not in ("authored", "declarative")
+        and not (candidate.get("runtime_status") == "procedures" and candidate.get("procedures"))
     ):
         issues.append("cannot invent engine:true for a custom ruleset id")
     book = candidate.get("book")

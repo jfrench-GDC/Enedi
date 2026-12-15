@@ -956,6 +956,12 @@ class App:
         pc = self._pc()
         loc = self.scenario.location(c.current_location) if c.current_location else None
         profile = profile_for(c.ruleset, runtime_spec=self.engine.runtime_spec)
+        if getattr(self.engine, "procedure_doc", None) is not None:
+            # Never send the authored document (including hidden fact IDs) to the desk.
+            from .systems import normalize_layout
+            profile = dict(profile, runtime_status="procedures", engine=True)
+            profile.pop("procedures", None)
+            profile["layout"] = normalize_layout(profile, profile.get("layout"))
         # A plea that already succeeded used to leave you standing on the dock.
         self._close_stuck_plea()
         # Saved die_count / die_sides reshape existing characters before the UI
@@ -2219,6 +2225,9 @@ class App:
         self.last_theater = dict(gate)
 
     def _kernel_panel(self, pc) -> dict | None:
+        if getattr(self.engine, "procedure_doc", None) is not None:
+            from .procedure_play import panel
+            return panel(self.engine, pc)
         spec = self.engine.kernel_spec
         if spec is None:
             return None
@@ -2288,7 +2297,7 @@ class App:
             public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
-        if self.engine.runtime_host == kernels.HOST:
+        if self.engine.runtime_host == kernels.HOST or getattr(self.engine, "procedure_doc", None) is not None:
             return False, "Use an action from this ruleset", self.state_payload()
         family = self._campaign_family()
         claimed_seat = getattr(_request_ctx, "seat", None)

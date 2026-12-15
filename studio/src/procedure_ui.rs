@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use crate::model::Studio;
 use crate::shell;
 
+#[path = "procedure_author.rs"]
+pub(crate) mod author;
+
 const PANE: &str = "@engine.pane";
 const OPEN: &str = "@engine.proc";
 const TAB: &str = "@engine.tab";
@@ -38,7 +41,7 @@ pub fn pane(s: &Studio) -> String {
             return edit.text.clone();
         }
     }
-    if procedures(s).is_empty() {
+    if procedures(s).is_empty() && s.open_book_doc().is_some_and(|b| b.family != "blank") {
         "starter".into()
     } else {
         "procedures".into()
@@ -138,7 +141,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     if rows.is_empty() {
         page = page.child(shell::prose(
             k,
-            "No procedures on this ruleset yet. A check starts from a roll. Resolve Fear is a published procedure a copy can begin from.",
+            "Start with a blank action or a check. Add resources and tracks in Engine values, then connect them to costs and outcomes.",
         ));
     } else {
         let groups = grouped(&rows);
@@ -164,7 +167,11 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
                 &format!("{}", at + 1),
                 &label_of(row),
                 &when_line(row),
-                "",
+                match row["player_action"].as_bool() {
+                    Some(true) => "Player action",
+                    Some(false) => "Internal",
+                    None => "",
+                },
                 false,
                 move |studio| note_open(studio, &id),
             ));
@@ -172,6 +179,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     }
     if s.book_editable() {
         let mut actions = row().w_full().gap(8.0).flex_wrap();
+        actions = actions.child(press(k, "+ Blank action", "procedure-create", true, author::new_plain));
         actions = actions.child(press(k, "New check", "procedure-new", false, |studio| add_check(studio)));
         if rows.is_empty() {
             actions = actions.child(press(k, "Resolve Fear", "procedure-fear", false, |studio| {
@@ -248,7 +256,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
     let procedure = id.clone();
     panel = panel
         .child(shell::kicker(k, "Procedure"))
-        .child(shell::stack_title(k, &group_name(proc)))
+        .child(shell::stack_title(k, &label_of(proc)))
         .child(shell::prose(k, &when_line(proc)))
         .child(press(k, "Try it", "procedure-try", true, move |studio| {
             try_it(studio, &ruleset, &procedure);
@@ -258,7 +266,11 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             .child(shell::kicker(k, &format!("Step {}", step.0 + 1)))
             .child(shell::prose(k, &step_sentence(&step.1)))
             .key("engine-inspector-step");
-        if step.1.get("op").and_then(Value::as_str) == Some("roll") {
+        panel = panel.child(author::step_controls(s, k, step.0, &step.1));
+        if step.1.get("op").and_then(Value::as_str) == Some("roll")
+            && step.1["sides"] == 20 && step.1["count"]["lit"] == 1
+            && step.1["against"]["lit"].is_i64()
+            && step.1.get("modifiers").is_none() && s.book_editable() {
             panel = panel.child(check_study(s, k));
         }
     }
@@ -400,12 +412,20 @@ pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
         let id = pid(&row);
         let key_id = id.clone();
         let label = label_of(&row);
+        let step_index = row["steps"].as_array().and_then(|items| items.iter().position(|step| {
+            mentions(step, key) || (key == "reactions_per_round" && mentions(step, "reaction"))
+        }));
         line = line.child(
             Button::new(label)
                 .variant(ButtonVariant::Outline)
                 .on_press(move |studio: &mut Studio| {
+                    crate::find::remember(studio);
                     note_open(studio, &id);
-                    remember(studio, TAB, "sources");
+                    if let Some(i) = step_index {
+                        remember(studio, STEP, &i.to_string());
+                    } else {
+                        remember(studio, TAB, "details");
+                    }
                 })
                 .build(k)
                 .key(format!("engine-read-{key}-{key_id}")),
@@ -424,6 +444,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
         .child(press(k, &format!("‹ {}", group_name(proc)), "engine-proc-back", false, |studio| {
             remember(studio, OPEN, "");
         }));
+    if let Some(back) = author::back_to_entry(s, k, &id) { page = page.child(back); }
     if s.book_editable() {
         page = page
             .child(crate::pickers::text_line(k, s, "@engine.label", "Name", |studio, value| {
@@ -441,7 +462,9 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
     }
     page = page.child(tabs(k, mode));
     page = match mode {
-        "connections" => page.child(connections(k, rows, proc)),
+        "details" => page.child(author::details(s, k, proc)),
+        "effects" => page.child(author::effects(s, k)),
+        "connections" => page.child(author::dependencies(s, k, proc)).child(connections(k, rows, proc)),
         "runner" => page.child(runner(s, k, proc)),
         "sources" => page.child(sources(s, k, proc)),
         _ => page.child(steps(s, k, proc)),
@@ -458,6 +481,7 @@ fn tabs(k: &Kit, mode: &str) -> El {
         .label("Procedure");
     for (id, label) in [
         ("steps", "Steps"),
+        ("details", "Details"),
         ("connections", "Connections"),
         ("runner", "Runner"),
         ("sources", "Sources"),
@@ -506,25 +530,20 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
     if s.book_editable() {
         let mut actions = row().w_full().gap(8.0).flex_wrap();
         actions = actions
+            .child(press(k, "+ Effect or call", "procedure-add-effect", true, author::add_effect))
             .child(press(k, "Add a roll", "procedure-add-roll", false, |studio| {
-                add_step(studio, json!({"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 20}));
+                let name = format!("roll_{}", procedures(studio).iter().find(|p| pid(p) == open_id(studio))
+                    .and_then(|p| p["steps"].as_array()).map_or(1, |a| a.len() + 1));
+                add_step(studio, json!({"op": "roll", "as": name, "count": {"lit": 1}, "sides": 20, "against":{"lit":12}}));
             }))
-            .child(press(k, "Add a choice", "procedure-add-choice", false, |studio| {
+            .child(press(k, "Choice · Try It only", "procedure-add-choice", false, |studio| {
                 add_step(studio, json!({
                     "op": "choice", "as": "answer", "type": "boolean",
                     "options": [{"id": "accept", "value": true}, {"id": "refuse", "value": false}]
                 }));
             }))
-            .child(press(k, "Add a call", "procedure-add-call", false, |studio| add_call(studio)))
-            .child(press(k, "Add a branch", "procedure-add-branch", false, |studio| {
-                add_step(studio, json!({
-                    "op": "branch",
-                    "when": {"lit": true, "type": "boolean"},
-                    "then": [{"op": "set", "name": "held", "type": "number", "value": {"lit": 1}}],
-                    "else": []
-                }));
-            }))
-            .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)))
+            .child(press(k, "Route result", "procedure-add-branch", false, author::insert_outcome))
+            .child(press(k, "Duplicate procedure", "procedure-duplicate", false, |studio| duplicate_selected(studio)))
             .child(press(k, "Move up", "procedure-move-up", false, |studio| move_selected(studio, -1)));
         page = page.child(actions);
     }
@@ -544,6 +563,7 @@ fn cost_block(k: &Kit, proc: &Value) -> El {
         block = block.child(press(k, "Reaction allowance", "engine-cost-reaction", false, |studio| {
             crate::find::remember(studio);
             studio.show_engine_values();
+            remember(studio, "@engine.value_section", "");
             studio.draft_mut("@engine.value").text = "reactions_per_round".into();
         }));
     }
@@ -1109,7 +1129,7 @@ fn move_selected(s: &mut Studio, delta: isize) {
         return;
     };
     let next = next as usize;
-    if next >= steps.len() {
+    if at >= steps.len() || next >= steps.len() {
         return;
     }
     steps.swap(at, next);
@@ -1171,6 +1191,8 @@ fn open_id(s: &Studio) -> String {
 
 fn tab(s: &Studio) -> &'static str {
     match s.drafts.get(TAB).map(|edit| edit.text.as_str()) {
+        Some("details") => "details",
+        Some("effects") => "effects",
         Some("connections") => "connections",
         Some("runner") => "runner",
         Some("sources") => "sources",
@@ -1194,6 +1216,8 @@ fn note_open(s: &mut Studio, id: &str) {
         remember(s, GROUP, &group);
     }
     remember(s, OPEN, id);
+    let label = procedures(s).iter().find(|p| pid(p) == id).map(label_of).unwrap_or_default();
+    remember(s, "@engine.label", &label);
     remember(s, TAB, "steps");
     remember(s, STEP, "");
     s.inspector.set_open(true);
@@ -1265,7 +1289,8 @@ fn step_sentence(step: &Value) -> String {
             let count = value_brief(step.get("count"));
             let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(0);
             let tail = if named.is_empty() { String::new() } else { format!(", kept as {named}") };
-            format!("Roll {count}d{sides}{tail}")
+            let dc = step.get("against").map(|v| format!(" against {}", value_brief(Some(v)))).unwrap_or_default();
+            format!("Roll {count}d{sides}{dc}{tail}")
         }
         "set" => format!("Set {}", step.get("name").and_then(Value::as_str).unwrap_or("a value")),
         "call" => format!("Call {}", step.get("procedure").and_then(Value::as_str).unwrap_or("a procedure")),
@@ -1279,6 +1304,7 @@ fn step_sentence(step: &Value) -> String {
             format!("Wait for a {kind}{extra}")
         }
         "choice" => "Offer a choice".into(),
+        "branch" if step["when"]["ref"] == "success" => "Route success and failure".into(),
         "branch" => "Branch on a result already held".into(),
         "compare" => {
             if named.is_empty() {
@@ -1293,6 +1319,7 @@ fn step_sentence(step: &Value) -> String {
         ),
         "reroll" => format!("Reroll {}", step.get("roll").and_then(Value::as_str).unwrap_or("the roll")),
         "condition" => format!("Apply {}", step.get("id").and_then(Value::as_str).unwrap_or("a condition")),
+        "emit" if step["event"] == "learn" => format!("Teach the actor {}", step["payload"]["fact"].as_str().unwrap_or("a fact")),
         "emit" => format!("Publish {}", step.get("event").and_then(Value::as_str).unwrap_or("an event")),
         "read" => format!("Read {}", step.get("roll").and_then(Value::as_str).unwrap_or("a result")),
         "commit" => "Commit what this procedure has staged".into(),
@@ -1479,11 +1506,11 @@ fn save_document(s: &mut Studio, doc: serde_json::Map<String, Value>) {
 fn add_check(s: &mut Studio) {
     let mut doc = document_map(s);
     let rows = doc.entry("procedures").or_insert_with(|| json!([]));
-    let list = rows.as_array_mut().expect("procedures are a list");
-    let id = format!("check-{}", list.len() + 1);
+    let Some(list) = rows.as_array_mut() else { return };
+    let id = author::next_id(list, "check");
     list.push(json!({
         "id": id,
-        "label": "Check",
+        "label": "Check", "player_action": true,
         "inputs": [{"name": "actor", "type": "entity"}],
         "outputs": [{"name": "success", "type": "boolean"}],
         "steps": [
@@ -1492,8 +1519,8 @@ fn add_check(s: &mut Studio) {
              "value": {"calc": "gte", "of": [{"read": "roll", "reading": "margin"}, {"lit": 0}]}}
         ]
     }));
-    note_open(s, &id);
     save_document(s, doc);
+    note_open(s, &id);
 }
 
 fn duplicate_selected(s: &mut Studio) {
@@ -1507,14 +1534,14 @@ fn duplicate_selected(s: &mut Studio) {
     let Some(mut copy) = rows.into_iter().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) else {
         return;
     };
-    let id = format!("{current}-copy");
+    let id = author::next_id(doc["procedures"].as_array().unwrap(), "copy");
     if let Some(object) = copy.as_object_mut() {
         object.insert("id".into(), json!(id));
         object.insert("label".into(), json!(format!("{current} copy")));
     }
     doc.get_mut("procedures").and_then(Value::as_array_mut).map(|list| list.push(copy));
-    note_open(s, &id);
     save_document(s, doc);
+    note_open(s, &id);
 }
 
 fn add_step(s: &mut Studio, step: Value) {
@@ -1529,19 +1556,12 @@ fn add_step(s: &mut Studio, step: Value) {
         let steps = proc.as_object_mut().and_then(|object| object.get_mut("steps")).and_then(Value::as_array_mut);
         if let Some(steps) = steps {
             steps.push(step);
+            remember(s, STEP, &(steps.len() - 1).to_string());
+            remember(s, TAB, "steps");
+            s.inspector.set_open(true);
         }
     }
     save_document(s, doc);
-}
-
-fn add_call(s: &mut Studio) {
-    let rows = procedures(s);
-    let current = current_id(s);
-    let other = rows.iter().map(pid).find(|id| Some(id) != current.as_ref());
-    let Some(procedure) = other.or(current) else {
-        return;
-    };
-    add_step(s, json!({"op": "call", "procedure": procedure, "max_depth": 4}));
 }
 
 fn insert_template(s: &mut Studio, template: &str) {
@@ -1592,6 +1612,11 @@ fn render_sample(body: &Value) -> String {
                 "suspended" => "Waiting for a choice.".into(),
                 other => format!("Stopped: {other}."),
             });
+        }
+        if let Some(changes) = result.get("changes").and_then(Value::as_array) {
+            for item in changes {
+                if let Some(line) = item.as_str() { lines.push(line.to_string()); }
+            }
         }
         if let Some(outputs) = result.get("outputs") {
             lines.push(passed_on(outputs));

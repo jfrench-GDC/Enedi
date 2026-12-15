@@ -49,7 +49,7 @@ _DOC_KEYS = {
     "tokens", "procedures", "time", "ends", "events", "sheet", "presents", "facts",
 }
 _PROC_KEYS = {
-    "id", "label", "inputs", "outputs", "actor", "available", "cost", "reads",
+    "id", "label", "player_action", "inputs", "outputs", "actor", "available", "cost", "reads",
     "steps", "visibility", "group", "when",
 }
 _STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source"}
@@ -251,13 +251,15 @@ def diagnose(document: dict) -> list:
             continue
         _unknown(row, path, {"id", "label", "min", "max", "initial", "owner"}, diags)
         rid = _id(row.get("id"), path + ".id", diags)
+        if rid in resources:
+            diags.append(_diag(path, "duplicate resource"))
         resources[rid] = row
         owner = row.get("owner", "personal")
         if owner not in OWNERS:
             diags.append(_diag(path + ".owner", "unknown ownership"))
         initial = row.get("initial", 0)
         maximum = row.get("max", initial)
-        if not _is_int(initial) or not _is_int(maximum):
+        if not all(_is_int(n) for n in (initial, maximum, row.get("min", 0))):
             diags.append(_diag(path, "amounts are whole numbers"))
         elif initial > maximum or initial < int(row.get("min", 0) or 0):
             diags.append(_diag(path + ".initial", "the starting amount does not fit"))
@@ -266,7 +268,17 @@ def diagnose(document: dict) -> list:
     for index, row in enumerate(document.get("tracks") or []):
         path = f"tracks.{index}"
         if isinstance(row, dict) and row.get("id"):
-            tracks[str(row["id"])] = row
+            tid = _id(row["id"], path + ".id", diags)
+            if tid in tracks:
+                diags.append(_diag(path, "duplicate track"))
+            tracks[tid] = row
+            lo, start, hi = row.get("min", 0), row.get("initial", 0), row.get("max")
+            if not _is_int(lo) or not _is_int(start) or start < lo or (
+                hi is not None and (not _is_int(hi) or start > hi)
+            ):
+                diags.append(_diag(path, "check the starting value and track bounds"))
+        else:
+            diags.append(_diag(path, "a track needs an id"))
 
     procedures = document.get("procedures")
     if not isinstance(procedures, list) or not procedures:
@@ -281,6 +293,8 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path, "a procedure is a document"))
             continue
         _unknown(proc, path, _PROC_KEYS, diags)
+        if "player_action" in proc and not isinstance(proc["player_action"], bool):
+            diags.append(_diag(path + ".player_action", "choose player action or internal call"))
         pid = _id(proc.get("id"), path + ".id", diags)
         path = f"procedures.{pid or index}"
         if pid in by_id:
@@ -319,6 +333,11 @@ def diagnose(document: dict) -> list:
             env[f"resource.{rid}"] = "number"
         for tid in tracks:
             env[f"track.{tid}"] = "number"
+        if proc.get("player_action") and proc.get("available") is not None:
+            guard = proc["available"]
+            if isinstance(guard, dict) and "calc" in guard:
+                if _value_type(guard, env, path + ".available", diags) != "boolean":
+                    diags.append(_diag(path + ".available", "a requirement must be boolean"))
         for cost in proc.get("cost") or []:
             cpath = path + ".cost"
             if not isinstance(cost, dict) or cost.get("resource") not in resources:
@@ -464,7 +483,11 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources) -> None:
                 diags.append(_diag(at + ".else", "this branch can never run"))
             _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources)
             _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources)
-        elif op == "adjust":
+        elif op in ("adjust", "advance"):
+            if op == "advance" and not step.get("track"):
+                diags.append(_diag(at + ".track", "choose a track"))
+            if step.get("track") and "track." + str(step["track"]) not in env:
+                diags.append(_diag(at + ".track", "missing reference " + str(step["track"])))
             if step.get("resource") and step["resource"] not in resources:
                 diags.append(_diag(at + ".resource", "missing reference " + str(step.get("resource"))))
             if "amount" in step:
@@ -1077,6 +1100,17 @@ class Runner:
         self.ensure_actor(actor)
         return int(self.values.get(self.slot(resource_id, actor), 0))
 
+    def restore_campaign(self, state: dict) -> None:
+        """Restore durable data without replaying the last command or its outputs."""
+        if "values" in state:
+            self.values = {tuple(json.loads(k)): v for k, v in state["values"].items()}
+        for name in ("zones", "conditions", "effects", "unlocked", "ended", "revealed"):
+            if name in state:
+                setattr(self, name, copy.deepcopy(state[name]))
+        for name in ("facts", "fired"):
+            if name in state:
+                setattr(self, name, set(state[name]))
+
     def start(self, procedure_id: str, inputs: dict | None = None, *, actor: str = "table") -> dict:
         self.snapshots.append(self._snapshot_state())
         frame = self._open(procedure_id, inputs or {}, actor=actor, parent=None)
@@ -1108,13 +1142,16 @@ class Runner:
             frame["reason"] = "unavailable"
             self._line(frame, "refused", "unavailable")
             return frame
+        totals = {}
         for cost in proc.get("cost") or []:
-            need = int(cost.get("amount", 1))
-            have = self.amount(cost["resource"], who)
-            if have < need:
+            rid = cost["resource"]
+            totals[rid] = totals.get(rid, 0) + int(cost.get("amount", 1))
+        for rid, need in totals.items():
+            have = self.amount(rid, who)
+            if have - need < self.resources[rid].get("min", 0):
                 frame["status"] = "refused"
                 frame["reason"] = "illegal"
-                self._line(frame, "refused", f"cannot pay {need} {cost['resource']}")
+                self._line(frame, "refused", f"cannot pay {need} {rid}")
                 return frame
         for cost in proc.get("cost") or []:
             need = int(cost.get("amount", 1))
@@ -2894,6 +2931,17 @@ def _try_authored(payload: dict) -> dict:
         stored = archive.command("sample", "sample-1")
     full = ((stored or {}).get("result") or {}).get("full") or {}
     session = full.get("session") or {}
+    changes = []
+    for mutation in session.get("mutations") or []:
+        key = mutation.get("key") or []
+        if len(key) == 2 and not mutation.get("refunded"):
+            source = "tracks" if key[0] == "track" else "resources"
+            label = next((row.get("label") or row["id"] for row in doc.get(source, [])
+                          if row["id"] == key[1]), key[1])
+            changes.append(f"{label} · {mutation['before']} → {mutation['after']}")
+    for event in full.get("events") or []:
+        if event.get("id") == "learn" and event.get("for") == "scenario":
+            changes.append(f"Teach the actor · {event.get('payload', {}).get('fact', '')}")
     result = tried["result"]
     body = {
         "diagnostics": [],
@@ -2903,6 +2951,7 @@ def _try_authored(payload: dict) -> dict:
             "status": result.get("status"),
             "outputs": result.get("outputs") or {},
             "explanation": session.get("explanation") or [],
+            "changes": changes,
             "events": (result.get("events") or [])[:8],
             "trace": (session.get("trace") or [])[-12:],
             "pool": pool_counts(full.get("values")),

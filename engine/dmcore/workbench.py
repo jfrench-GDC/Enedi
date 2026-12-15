@@ -195,6 +195,10 @@ class Workbench:
         """Run the selected procedure on the table host. The case is the command."""
         procedure_id = command.get("procedure") or self.focus["procedure"]
         closed = self.closure(procedure_id)
+        # Try It exposes only the selected root in its isolated closure.
+        if any("player_action" in row for row in closed["procedures"]):
+            for row in closed["procedures"]:
+                row["player_action"] = row["id"] == procedure_id
         compiled = compile_document(closed)
         if not compiled.get("ok"):
             return {"ok": False, "diagnostics": compiled["diagnostics"]}

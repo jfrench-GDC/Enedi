@@ -365,7 +365,8 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(tools);
     page = page
         .key(format!("entry-inspector-{}", entry.id))
-        .child(header);
+        .child(header)
+        .child(crate::procedure_ui::author::book_link(s, k, entry));
     if locked {
         if !entry.text.trim().is_empty() {
             page = page.child(shell::prose(k, &entry.text));

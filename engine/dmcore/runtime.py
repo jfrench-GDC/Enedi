@@ -17,7 +17,7 @@ import sqlite3
 from typing import Any
 
 from .contract import digest_of
-from .procedures import ProcedureError, resume, run, view
+from .procedures import ProcedureError, Runner, resume, view
 
 LIMITS = {"frames": 32, "iterations": 256, "events": 1024, "instructions": 10000}
 STAGES = ("propose", "replace", "before", "apply", "after", "close")
@@ -408,19 +408,26 @@ class Host:
         plan = self.published["plan"]
         if plan["digest"] != self.published["digest"]:
             raise ProcedureError("PLAN_UNAVAILABLE")
+        if current and current["digest"] != plan["digest"]:
+            raise ProcedureError("PLAN_UNAVAILABLE")
         if kind == "start":
             if current is not None and current["phase"] not in ("completed", "refused", "cancelled", "faulted"):
                 raise ProcedureError("a decision is already open")
             if current is not None and current["phase"] == "faulted":
                 raise ProcedureError("PLAN_UNAVAILABLE")
-            return run(
-                plan["document"],
-                str(command.get("procedure") or ""),
-                command.get("inputs") or {},
-                revision=plan["document"].get("revision"),
-                seed=int(command.get("seed") or 1),
-                force=command.get("force"),
-            )
+            doc = plan["document"]
+            name = str(command.get("procedure") or "")
+            rows = doc["procedures"]
+            if any("player_action" in row for row in rows) and not any(
+                row["id"] == name and row.get("player_action") for row in rows
+            ):
+                raise ProcedureError("not a public procedure")
+            runner = Runner(doc, seed=int(command.get("seed") or 1), force=command.get("force"))
+            if current:
+                runner.restore_campaign(current["session"])
+                if runner.ended:
+                    raise ProcedureError("campaign ended")
+            return runner.start(name, command.get("inputs") or {})
         if kind == "recover":
             return {"status": "faulted", "reason": "bounded", "events": [], "outputs": {}, "trace": [], "session": current["session"]}
         if current is None or not str(current["phase"]).startswith("waiting"):

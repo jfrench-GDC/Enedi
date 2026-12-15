@@ -830,6 +830,9 @@ class Scenario:
         snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
                     if runtime["kind"] == "declarative" else None)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
+        if runtime["kind"] == "procedures":
+            from .procedure_play import pin
+            snapshot = pin(runtime["document"], runtime["revision"])
 
         c = Campaign(
             id=campaign_id,
@@ -1097,7 +1100,7 @@ class Scenario:
         if snapshot is not None:
             for ent in c.entities.values():
                 if ent.kind in KERNEL_ACTOR_KINDS:
-                    if snapshot["spec"]["host"] == kernels.HOST:
+                    if snapshot["kind"] == "declarative" and snapshot["spec"]["host"] == kernels.HOST:
                         ent.data.update(kernels.initial_actor_state(snapshot["spec"], opposition=ent.kind != "pc"))
                     ref = ent.data.get("location")
                     location = self.location(ref) if isinstance(ref, str) else None

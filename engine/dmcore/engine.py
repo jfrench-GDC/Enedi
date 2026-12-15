@@ -467,6 +467,8 @@ class Engine:
     ) -> None:
         self.campaign = campaign
         self._runtime_spec = campaign.runtime_spec()
+        self.procedure_doc = ((campaign.runtime or {}).get("document")
+                              if (campaign.runtime or {}).get("kind") == "procedures" else None)
         self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
         self._kernel_spec = self._runtime_spec if self.runtime_host == kernels.HOST else None
         self.store = store
@@ -838,6 +840,11 @@ class Engine:
 
     def kernel_action(self, actor: str, action_id: str | None, target: str | None = None) -> dict:
         """Resolve a player action against pinned rules and the authoritative scene."""
+        if self.procedure_doc is not None:
+            from .procedure_play import perform
+            if target not in (None, "", actor):
+                raise EngineError("This action targets yourself")
+            return perform(self, actor, action_id)
         spec = self._kernel_spec
         if spec is None:
             raise EngineError("This campaign has no authored actions")
@@ -1451,6 +1458,9 @@ class Engine:
         receive events; they do not patch the resources themselves.
         """
         from . import procedures, systems
+        if self.procedure_doc is not None:
+            from .procedure_play import perform
+            return perform(self, (inputs or {}).get("actor", "pc"), procedure_id)
         profile = systems.profile_for(getattr(self.campaign, "ruleset", "") or "")
         doc = profile.get("procedures")
         if not isinstance(doc, dict):

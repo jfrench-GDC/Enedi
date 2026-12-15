@@ -67,6 +67,9 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         );
     }
     if pane == "values" {
+        if let Some(page) = crate::procedure_ui::author::values(s, &paper_k) {
+            return page;
+        }
         let count = book.mechanics.keys().filter(|key| key.as_str() != "procedures").count();
         return crate::paper::page(
             &paper_k,
@@ -78,6 +81,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 .min_w(0.0)
                 .gap(14.0)
                 .key(format!("engine-{}", book.id))
+                .child(crate::procedure_ui::author::value_tabs(s, &paper_k))
                 .child(crate::paper::lead(
                     &paper_k,
                     "Choose a setting to see which procedures read it. A value changed here applies to every procedure that reads it.",
@@ -304,6 +308,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
+    if crate::procedure_ui::pane(s) == "values" {
+        if let Some(panel) = crate::procedure_ui::author::value_inspector(s, k) {
+            return panel;
+        }
+    }
     if crate::procedure_ui::pane(s) == "procedures" {
         return crate::procedure_ui::inspector(s, k);
     }

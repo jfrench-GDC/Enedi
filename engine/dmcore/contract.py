@@ -476,7 +476,13 @@ def _compile_v2(document: dict) -> dict:
     found = diagnose_v2(document)
     if found:
         return {"ok": False, "diagnostics": found}
-    lowered = lower_v2(document)
+    lowered = copy.deepcopy(lower_v2(document))
+    entry = document["entry"]
+    public = {entry["start"], *(entry.get("actions") or [])}
+    for row in lowered["procedures"]:
+        row.pop("player_action", None)
+        if len(public) < len(lowered["procedures"]):
+            row["player_action"] = row["id"] in public
     plan = _plan_from_v1(lowered)
     return {"ok": True, "digest": plan["digest"], "plan": plan}
 
