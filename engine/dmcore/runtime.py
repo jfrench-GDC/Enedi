@@ -45,6 +45,11 @@ def settle(proposed: int, listeners: list, *, lineage: str = "event") -> dict:
             trace.append({"stage": stage, "delta": committed})
             continue
         rows = list(by_stage[stage])
+        if not rows:
+            trace.append({"stage": stage, "stop": "empty", "delay": 0})
+            if stage == "close":
+                trace.append({"stage": stage, "delta": committed if committed is not None else delta})
+            continue
         if stage == "before":
             rows.sort(key=lambda row: (
                 0 if row.get("mandatory", True) else 1,
@@ -61,6 +66,12 @@ def settle(proposed: int, listeners: list, *, lineage: str = "event") -> dict:
             if row.get("once", True) and (lineage, str(row.get("source") or ""), str(row.get("id") or "")) in {
                 (item[0], item[2], item[3]) for item in used
             }:
+                continue
+            if row.get("pass"):
+                trace.append({
+                    "stage": stage, "id": row.get("id"), "passed": True,
+                    "uses": int(row.get("uses") or 0),
+                })
                 continue
             used.add(key)
             if stage in ("after", "close") and committed is not None and "set" in row:

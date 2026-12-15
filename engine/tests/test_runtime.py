@@ -79,6 +79,20 @@ class TestWindow(unittest.TestCase):
         ])
         self.assertEqual(settled["value"], 3)
 
+    def test_an_empty_window_is_a_stop_and_a_pass_keeps_its_use(self):
+        settled = settle(4, [
+            {"id": "opt", "source": "prism", "stage": "before", "priority": 2,
+             "mandatory": False, "pass": True, "uses": 1},
+            {"id": "opt", "source": "prism", "stage": "before", "priority": 1,
+             "mandatory": False, "add": 1, "uses": 1},
+        ])
+        self.assertEqual(settled["value"], 5)
+        stops = [row["stage"] for row in settled["trace"] if row.get("stop") == "empty"]
+        self.assertEqual(stops, ["replace", "after", "close"])
+        passed = next(row for row in settled["trace"] if row.get("passed"))
+        self.assertEqual(passed["uses"], 1)
+        self.assertEqual(passed["id"], "opt")
+
 
 class TestGroup(unittest.TestCase):
     def test_arrival_order_does_not_change_the_settlement(self):
