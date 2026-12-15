@@ -1994,4 +1994,69 @@ mod tests {
         assert_eq!(crate::procedure_ui::draft_digest(&doc).len(), 64);
         assert!(id.starts_with("check"));
     }
+
+    #[test]
+    fn a_call_waits_for_a_named_procedure_and_a_branch_can_gain_a_step() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Call Target");
+        studio.write_ruleset();
+        studio.show_engine();
+        studio.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "revision": "call-1",
+                "procedures": [
+                    {
+                        "id": "search",
+                        "label": "Search",
+                        "steps": [{"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20}]
+                    },
+                    {
+                        "id": "helper",
+                        "label": "Helper",
+                        "inputs": [{"name": "room", "type": "number"}],
+                        "steps": [{"op": "set", "name": "found", "type": "number", "value": {"lit": 1}}]
+                    }
+                ]
+            }),
+        );
+        let env = Env { system_dark: true, scale: 1.0 };
+        let panes = |s: &Studio, _: &mut Cx<Studio>| {
+            col()
+                .child(workspace(s, &shell::theme()))
+                .child(inspector(s, &shell::theme()))
+        };
+        let mut rt = Runtime::new(studio, panes, (900.0, 1800.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "procedure-search");
+        click(&mut rt, "procedure-add-call");
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        let call = &doc["procedures"][0]["steps"][1];
+        assert_eq!(call["op"], "call");
+        assert_eq!(call["procedure"], "", "a new call does not take the first procedure");
+        click(&mut rt, "engine-step-1");
+        assert!(rt.find("engine-bound-call").is_some());
+        click(&mut rt, "engine-call-helper");
+        click(&mut rt, "engine-map-room");
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        let call = &doc["procedures"][0]["steps"][1];
+        assert_eq!(call["procedure"], "helper");
+        assert!(call["inputs"].get("room").is_some());
+        click(&mut rt, "procedure-add-branch");
+        click(&mut rt, "engine-step-2");
+        click(&mut rt, "engine-branch-add-then");
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        assert_eq!(doc["procedures"][0]["steps"][2]["then"].as_array().unwrap().len(), 2);
+        click(&mut rt, "procedure-add-loop");
+        click(&mut rt, "engine-step-3");
+        assert!(rt.find("engine-bound-repeat").is_some());
+    }
 }

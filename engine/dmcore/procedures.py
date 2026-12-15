@@ -507,6 +507,13 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                     _value_type(value, env, f"{at}.inputs.{key}", diags)
             callee_proc = (procedures or {}).get(callee) if callee else None
             if isinstance(callee_proc, dict):
+                mapped = inputs if isinstance(inputs, dict) else {}
+                for spec in callee_proc.get("inputs") or []:
+                    if isinstance(spec, dict) and spec.get("name") and spec["name"] not in mapped:
+                        diags.append(_diag(
+                            at + ".inputs." + str(spec["name"]),
+                            "map the input " + str(spec["name"]),
+                        ))
                 for out in callee_proc.get("outputs") or []:
                     if isinstance(out, dict) and out.get("name"):
                         produced = str(out["name"])

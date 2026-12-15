@@ -601,7 +601,12 @@ def compile_profile(profile: dict) -> dict:
         "seats": copy.deepcopy(profile.get("layout") or {}),
         "entry": {
             "start": procedures[0]["id"] if procedures else "",
-            "actions": [row["id"] for row in procedures if row.get("id")],
+            "actions": [
+                row["id"] for row in procedures
+                if row.get("id") and not (
+                    isinstance(row.get("available"), dict) and row["available"].get("after")
+                )
+            ],
             "resume": "continue",
         },
         "presentation": {},
@@ -611,6 +616,24 @@ def compile_profile(profile: dict) -> dict:
     compiled["document"] = document
     compiled["sources"] = sources
     return compiled
+
+
+def offered_actions(compiled: dict) -> list:
+    """Procedures a seat can start. A follow-up is called, not offered."""
+    if not isinstance(compiled, dict):
+        return []
+    plan = compiled.get("plan") if isinstance(compiled.get("plan"), dict) else {}
+    public = plan.get("public")
+    if isinstance(public, list):
+        return [str(action) for action in public]
+    document = plan.get("document") if isinstance(plan.get("document"), dict) else {}
+    return [
+        str(row.get("id"))
+        for row in document.get("procedures") or []
+        if isinstance(row, dict) and row.get("id") and not (
+            isinstance(row.get("available"), dict) and row["available"].get("after")
+        )
+    ]
 
 
 def compile_document(document: dict) -> dict:

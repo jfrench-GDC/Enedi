@@ -554,7 +554,11 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
     let list = proc.get("steps").and_then(Value::as_array);
     if let Some(list) = list {
         for (index, step) in list.iter().enumerate() {
+            let selected = s.drafts.get(STEP).is_some_and(|edit| edit.text == index.to_string());
             page = page.child(step_row(s, k, index, step));
+            if selected {
+                page = page.child(step_controls(s, k, step));
+            }
             if step.get("op").and_then(Value::as_str) == Some("branch") && branch_open(s, index) {
                 page = page.child(branch_children(k, index, step));
             }
@@ -578,6 +582,9 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                 }));
             }))
             .child(press(k, "Add a call", "procedure-add-call", false, |studio| add_call(studio)))
+            .child(press(k, "Add a loop", "procedure-add-loop", false, |studio| {
+                add_step(studio, json!({"op": "repeat", "max": 2, "steps": []}));
+            }))
             .child(press(k, "Add a branch", "procedure-add-branch", false, |studio| {
                 add_step(studio, json!({
                     "op": "branch",
@@ -2099,13 +2106,179 @@ fn add_step(s: &mut Studio, step: Value) {
 }
 
 fn add_call(s: &mut Studio) {
-    let rows = procedures(s);
-    let current = current_id(s);
-    let other = rows.iter().map(pid).find(|id| Some(id) != current.as_ref());
-    let Some(procedure) = other.or(current) else {
+    add_step(s, json!({"op": "call", "procedure": "", "inputs": {}, "max_depth": 4}));
+}
+
+fn edit_selected(s: &mut Studio, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    let Some(current) = current_id(s) else { return };
+    let Some(at) = s.drafts.get(STEP).and_then(|row| row.text.parse::<usize>().ok()) else { return };
+    let mut doc = document_map(s);
+    let Some(step) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())))
+        .and_then(|proc| proc.get_mut("steps"))
+        .and_then(Value::as_array_mut)
+        .and_then(|steps| steps.get_mut(at))
+    else {
         return;
     };
-    add_step(s, json!({"op": "call", "procedure": procedure, "max_depth": 4}));
+    let Some(object) = step.as_object_mut() else { return };
+    edit(object);
+    save_document(s, doc);
+}
+
+fn push_nested(s: &mut Studio, side: &'static str) {
+    edit_selected(s, move |object| {
+        let list = object.entry(side).or_insert_with(|| json!([]));
+        if let Some(rows) = list.as_array_mut() {
+            rows.push(json!({"op": "set", "name": "held", "type": "number", "value": {"lit": 1}}));
+        }
+    });
+}
+
+/// The field the evaluator reads for this operation. A control is offered only for that field.
+fn primary_field(op: &str) -> Option<(&'static str, &'static str)> {
+    match op {
+        "read" | "reroll" => Some(("roll", "Roll")),
+        "compare" | "exchange" => Some(("left", "Left")),
+        "set" => Some(("name", "Name")),
+        "adjust" => Some(("resource", "Resource")),
+        "condition" | "effect" => Some(("id", "Id")),
+        "wait" => Some(("kind", "Kind")),
+        "draw" | "token_draw" => Some(("from", "From")),
+        "shuffle" | "search" => Some(("zone", "Zone")),
+        "move" | "reveal" | "exhaust" | "ready" => Some(("card", "Card")),
+        "token_transfer" | "token_face" | "token_return" => Some(("token", "Token")),
+        "emit" => Some(("event", "Event")),
+        "end" => Some(("outcome", "Outcome")),
+        "advance" => Some(("track", "Track")),
+        "unlock" => Some(("ability", "Ability")),
+        "target" => Some(("who", "Who")),
+        _ => None,
+    }
+}
+
+fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
+    let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
+    let mut panel = col().w_full().gap(6.0).key(format!("engine-bound-{op}"));
+    if !s.book_editable() {
+        return panel;
+    }
+    match op {
+        "call" => panel = panel.child(call_controls(s, k, step)),
+        "branch" => {
+            panel = panel
+                .child(press(k, "Add to then", "engine-branch-add-then", false, |studio| push_nested(studio, "then")))
+                .child(press(k, "Add to else", "engine-branch-add-else", false, |studio| push_nested(studio, "else")));
+        }
+        "repeat" => {
+            panel = panel.child(crate::pickers::text_line(k, s, "@engine.repeat.max", "Times", |studio, value| {
+                let Ok(max) = value.trim().parse::<i64>() else { return };
+                if (1..=32).contains(&max) {
+                    edit_selected(studio, |object| {
+                        object.insert("max".into(), json!(max));
+                    });
+                }
+            }));
+        }
+        "choice" => {
+            let kind = step.get("type").and_then(Value::as_str).unwrap_or("boolean");
+            panel = panel
+                .child(press(k, "Yes or no", "engine-choice-boolean", kind == "boolean", |studio| {
+                    edit_selected(studio, |object| {
+                        object.insert("type".into(), json!("boolean"));
+                    });
+                }))
+                .child(press(k, "A number", "engine-choice-number", kind == "number", |studio| {
+                    edit_selected(studio, |object| {
+                        object.insert("type".into(), json!("number"));
+                    });
+                }));
+        }
+        "commit" => {
+            panel = panel.child(shell::prose(k, "Commit stores the changes made so far."));
+        }
+        "cancel" => {
+            let refund = step.get("refund").and_then(Value::as_bool).unwrap_or(false);
+            panel = panel.child(press(k, "Refund the cost", "engine-cancel-refund", refund, |studio| {
+                edit_selected(studio, |object| {
+                    let next = !object.get("refund").and_then(Value::as_bool).unwrap_or(false);
+                    object.insert("refund".into(), json!(next));
+                });
+            }));
+        }
+        _ => {
+            if let Some((field, label)) = primary_field(op) {
+                panel = panel.child(crate::pickers::text_line(
+                    k,
+                    s,
+                    &format!("@engine.step.{field}"),
+                    label,
+                    move |studio, value| {
+                        edit_selected(studio, move |object| {
+                            object.insert(field.into(), json!(value));
+                        });
+                    },
+                ));
+            }
+        }
+    }
+    panel
+}
+
+fn call_controls(s: &Studio, k: &Kit, step: &Value) -> El {
+    let chosen = step.get("procedure").and_then(Value::as_str).unwrap_or("");
+    let open = open_id(s);
+    let mut choices = row().w_full().gap(8.0).flex_wrap();
+    for other in procedures(s) {
+        let id = pid(&other);
+        if id.is_empty() || id == open {
+            continue;
+        }
+        let selected = chosen == id;
+        let pick = id.clone();
+        let label = label_of(&other);
+        choices = choices.child(press(k, &label, format!("engine-call-{id}"), selected, move |studio| {
+            let pick = pick.clone();
+            edit_selected(studio, move |object| {
+                object.insert("procedure".into(), json!(pick));
+                if !object.get("inputs").is_some_and(Value::is_object) {
+                    object.insert("inputs".into(), json!({}));
+                }
+            });
+        }));
+    }
+    let mut panel = col()
+        .w_full()
+        .gap(6.0)
+        .child(shell::kicker(k, "Procedure"))
+        .child(choices);
+    let Some(callee) = procedures(s).into_iter().find(|row| pid(row) == chosen) else {
+        return panel.child(shell::prose(k, "Choose the procedure this step runs."));
+    };
+    let Some(inputs) = callee.get("inputs").and_then(Value::as_array) else {
+        return panel;
+    };
+    let mapped = step.get("inputs").cloned().unwrap_or_else(|| json!({}));
+    for spec in inputs {
+        let Some(name) = spec.get("name").and_then(Value::as_str).map(str::to_string) else { continue };
+        if name.is_empty() {
+            continue;
+        }
+        let on = mapped.get(&name).is_some();
+        let key = name.clone();
+        panel = panel.child(press(k, &format!("Map {name}"), format!("engine-map-{name}"), on, move |studio| {
+            let key = key.clone();
+            edit_selected(studio, move |object| {
+                let inputs = object.entry("inputs").or_insert_with(|| json!({}));
+                if let Some(map) = inputs.as_object_mut() {
+                    map.insert(key, json!({"lit": 1}));
+                }
+            });
+        }));
+    }
+    panel
 }
 
 fn insert_template(s: &mut Studio, template: &str) {
