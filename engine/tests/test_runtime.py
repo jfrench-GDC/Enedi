@@ -12,7 +12,7 @@ from dmcore.runtime import (
     dispose, expire_effect, load_effects, make_effect, pin_campaign_plan, read_derived,
     recalculate, require_acyclic, reserve, resolve_endings, settle, stack_effects, suppress,
 )
-from dmcore.state import SCHEMA_VERSION, StateStore
+from dmcore.state import SCHEMA_VERSION, Campaign, Entity, StateStore
 from dmcore.procedures import ProcedureError
 
 
@@ -506,6 +506,76 @@ class TestCampaignSegment(unittest.TestCase):
             ).fetchone()
             self.assertEqual(json.loads(pinned["document"]), {"version": 1})
             self.assertEqual(pinned["scenario_digest"], "scene-1")
+            recovered.close()
+        finally:
+            folder.cleanup()
+
+    def test_a_command_commits_the_campaign_once_or_not_at_all(self):
+        folder = tempfile.TemporaryDirectory()
+        path = str(Path(folder.name) / "camp.sqlite")
+        store = StateStore(path, enable_mirror=False)
+        try:
+            campaign = Campaign(
+                id="camp", scenario_id="scene", ruleset="blank",
+                entities={"ada": Entity("ada", "pc", "Ada", {"light": 1})},
+            )
+            store.save(campaign)
+            published = publish(document([construct(
+                "search", "Search",
+                [{"op": "set", "name": "found", "type": "number", "value": {"lit": 1}}],
+                outputs=[{"name": "found", "type": "number"}],
+            )], revision="one-commit"), ruleset_id="blank")
+            host = Host(Archive.on(store.conn), published, campaign_id="camp")
+            host.pending = {"entity": ("ada", {"light": 0}), "edge": ("ada", "room", "in")}
+            host.crash_before_commit = True
+            with self.assertRaises(ProcedureError):
+                host.command({"command_id": "c1", "kind": "start", "procedure": "search", "seat": "ada"})
+            store.close()
+            reopened = StateStore(path, enable_mirror=False)
+            self.assertIsNone(reopened.conn.execute("SELECT receipt FROM procedure_commands").fetchone())
+            self.assertIsNone(reopened.conn.execute("SELECT src FROM edges").fetchone())
+            self.assertEqual(
+                json.loads(reopened.conn.execute("SELECT data FROM entities WHERE id='ada'").fetchone()["data"])["light"],
+                1,
+            )
+            self.assertIsNone(reopened.conn.execute("SELECT sequence FROM procedure_sessions").fetchone())
+
+            host = Host(Archive.on(reopened.conn), published, campaign_id="camp")
+            host.pending = {"entity": ("ada", {"light": 0}), "edge": ("ada", "room", "in")}
+            host.crash_after_commit = True
+            with self.assertRaises(ProcedureError):
+                host.command({"command_id": "c1", "kind": "start", "procedure": "search", "seat": "ada"})
+            reopened.close()
+            recovered = StateStore(path, enable_mirror=False)
+            self.assertEqual(
+                recovered.conn.execute("SELECT receipt FROM procedure_commands").fetchone()["receipt"],
+                "c1",
+            )
+            self.assertEqual(
+                recovered.conn.execute("SELECT sequence FROM procedure_sessions").fetchone()["sequence"],
+                1,
+            )
+            self.assertEqual(recovered.conn.execute("SELECT relation FROM edges").fetchone()["relation"], "in")
+            self.assertEqual(
+                json.loads(recovered.conn.execute("SELECT data FROM entities WHERE id='ada'").fetchone()["data"])["light"],
+                0,
+            )
+            again = Host(Archive.on(recovered.conn), published, campaign_id="camp")
+            replay = again.command({"command_id": "c1", "kind": "start", "procedure": "search", "seat": "ada"})
+            self.assertEqual(replay["receipt"], "c1")
+            self.assertEqual(
+                recovered.conn.execute("SELECT sequence FROM procedure_sessions").fetchone()["sequence"],
+                1,
+            )
+            again.pending = {"entity": ("ada", {"light": 0}), "edge": ("ada", "hall", "in")}
+            second = again.command({"command_id": "c2", "kind": "start", "procedure": "search", "seat": "ada"})
+            self.assertEqual(second["receipt"], "c2")
+            self.assertEqual(
+                recovered.conn.execute("SELECT sequence FROM procedure_sessions").fetchone()["sequence"],
+                2,
+            )
+            self.assertEqual(recovered.conn.execute("SELECT COUNT(*) AS n FROM edges").fetchone()["n"], 2)
+            self.assertEqual(recovered.schema_version(), 3)
             recovered.close()
         finally:
             folder.cleanup()

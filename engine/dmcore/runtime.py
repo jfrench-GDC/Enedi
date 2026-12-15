@@ -439,13 +439,27 @@ def copy_snapshot(snapshot: dict) -> dict:
 
 
 class Archive:
-    """Procedure campaigns, in their own tables. Opening one never migrates a table campaign."""
+    """Procedure rows on a SQLite connection.
+
+    A campaign passes its own connection, so a command commits the procedure
+    records with the campaign. An isolated try still opens a file of its own.
+    """
 
     def __init__(self, path: str):
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
         self._migrate()
+
+    @classmethod
+    def on(cls, connection) -> "Archive":
+        """Use the caller's connection. Do not open a second database."""
+        archive = cls.__new__(cls)
+        archive.conn = connection
+        if connection.row_factory is None:
+            connection.row_factory = sqlite3.Row
+        archive._migrate()
+        return archive
 
     def _migrate(self) -> None:
         self.conn.executescript(
@@ -569,7 +583,8 @@ class Archive:
             "budgets": json.loads(row["budgets"]),
         }
 
-    def commit_turn(self, campaign_id: str, session_row: dict, command_row: dict, events: list) -> None:
+    def commit_turn(self, campaign_id: str, session_row: dict, command_row: dict, events: list, *, pending=None, crash: bool = False) -> None:
+        """Session, receipt, events, outbox, and any staged campaign rows commit once."""
         with self.conn:
             self.conn.execute(
                 """
@@ -631,6 +646,31 @@ class Archive:
                     """,
                     (event_id,),
                 )
+            self._write_pending(campaign_id, pending)
+            if crash:
+                raise ProcedureError("crash")
+
+    def _write_pending(self, campaign_id: str, pending) -> None:
+        """Campaign rows staged for this command. They share its transaction."""
+        if not pending:
+            return
+        entity = pending.get("entity")
+        if entity:
+            entity_id, data = entity
+            self.conn.execute(
+                "UPDATE entities SET data = ? WHERE campaign_id = ? AND id = ?",
+                (json.dumps(data), campaign_id, entity_id),
+            )
+        edge = pending.get("edge")
+        if edge:
+            src, dst, relation = edge
+            self.conn.execute(
+                """
+                INSERT INTO edges (campaign_id, src, dst, relation, data)
+                VALUES (?, ?, ?, ?, '{}')
+                """,
+                (campaign_id, src, dst, relation),
+            )
 
     def acknowledge(self, event_id: str, sink: str = "table") -> str:
         with self.conn:
@@ -795,6 +835,9 @@ class Host:
         self.published = published
         self.campaign_id = campaign_id
         self.listeners = list(listeners or [])
+        self.pending = None
+        self.crash_before_commit = False
+        self.crash_after_commit = False
         if published["plan"]["catalogue_digest"] and published["digest"] != published["plan"]["digest"]:
             raise ProcedureError("PLAN_UNAVAILABLE")
         archive.put_plan(published)
@@ -858,7 +901,12 @@ class Host:
                 "receipt": command_id,
             },
             events,
+            pending=self.pending,
+            crash=self.crash_before_commit,
         )
+        self.pending = None
+        if self.crash_after_commit:
+            raise ProcedureError("crash")
         return response
 
     def accept_offer(self, offer: dict, *, seat: str) -> dict:
