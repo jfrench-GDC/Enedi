@@ -1451,33 +1451,6 @@ class Engine:
         from .engines import family_for
         return family_for(getattr(self.campaign, "ruleset", "") or "") == "storyteller"
 
-    def run_procedure(self, procedure_id: str, inputs: dict | None = None, **kwargs):
-        """Start a published procedure. Scenario, kit, and the GM call this.
-
-        The procedure document is the only writer of its own resources. Callers
-        receive events; they do not patch the resources themselves.
-        """
-        from . import procedures, systems
-        if self.procedure_doc is not None:
-            from .procedure_play import perform
-            return perform(self, (inputs or {}).get("actor", "pc"), procedure_id)
-        profile = systems.profile_for(getattr(self.campaign, "ruleset", "") or "")
-        doc = profile.get("procedures")
-        if not isinstance(doc, dict):
-            raise EngineError("This ruleset has no procedures.")
-        return procedures.invoke(doc, procedure_id, inputs or {}, **kwargs)
-
-    def apply_procedure_events(self, events: list) -> list:
-        """Deliver procedure events. World clocks advance through the engine."""
-        delivered = []
-        for event in events or []:
-            payload = dict(event.get("payload") or {})
-            clocks = []
-            if event.get("for") == "world" and payload.get("clock"):
-                clocks = self.emit_clock_event("event")
-            delivered.append({"event": dict(event), "clocks": clocks})
-        return delivered
-
     def _storyteller_pool_size(self, ent, spec: dict) -> int:
         """Dice in a blow: an authored pool, else the attack attribute + ability, else NdM's count."""
         from . import engines

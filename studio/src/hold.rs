@@ -347,11 +347,6 @@ fn find_python() -> String {
         .unwrap_or_else(|| candidates.last().cloned().unwrap_or_else(|| "python3".into()))
 }
 
-/// Whether the chosen Python can run the table. Shown during first-run setup.
-pub fn python_ready() -> bool {
-    python_runs(&python_program(), "import yaml")
-}
-
 fn archive_path() -> PathBuf {
     let path = data_root().join("archive.json");
     let legacy = engine_root().join("archive.json");

@@ -1244,7 +1244,6 @@ pub fn serif(k: &Kit, size: f32) -> TextStyle {
 }
 
 /// Site body.
-#[allow(dead_code)]
 pub fn sans(k: &Kit, size: f32) -> TextStyle {
     TextStyle {
         family: Family::Named("Alegreya"),

@@ -371,7 +371,7 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
             let mut faces = row().w_full().gap(4.0);
             for face in 0..sides {
                 faces = faces.child(
-                    face_chip(s, k, die, face, sides, slots, &name).grow(1.0).min_w(0.0),
+                    face_chip(s, die, face, sides, slots, &name).grow(1.0).min_w(0.0),
                 );
             }
             pair = pair.child(
@@ -419,7 +419,6 @@ fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
 /// One face of a die — compact chip, not a tall empty card.
 fn face_chip(
     s: &Studio,
-    k: &Kit,
     die: usize,
     face: usize,
     sides: usize,
@@ -9170,10 +9169,6 @@ fn die_face_shape_dressed(
     dressing: &dice::Dressing,
 ) -> Shape {
     dice::shape_dressed(sides, fill, stroke, plant, rim, dressing)
-}
-
-fn spend_red() -> rune::Color {
-    dice::spend_red()
 }
 
 impl DieUse {

@@ -185,16 +185,6 @@ def _effect_label(effect: dict) -> str:
     return "; ".join(bits)
 
 
-def _gate_line(g: dict) -> str:
-    parts = [f"d20 {g.get('d20')}"]
-    if g.get("proficiency"):
-        parts.append(_signed(g.get("proficiency")))
-    if g.get("excess"):
-        parts.append(f"excess {_signed(g.get('excess'))}")
-    return (f"{' '.join(parts)} = {g.get('total')} vs DC "
-            f"{g.get('effective_dc')} → {g.get('outcome')}")
-
-
 def describe_result(r: dict) -> str:
     """One readable system line for an engine result."""
     kind = r.get("kind")
@@ -1990,11 +1980,6 @@ class App:
                     bits.append(line)
         return "\n\n".join(b for b in bits if b).strip()
 
-    def _document_theater(self, result: dict) -> str:
-        """Gothic read aloud of a page: LLM fed the words, else the page itself."""
-        name = str(result.get("name") or result.get("item") or "the page").strip()
-        return self._scene_theater([result], f"I read {name}.")
-
     @staticmethod
     def _page_fields(result: dict) -> tuple[str, str]:
         """Authoritative document body + display name for a read result."""
@@ -2754,15 +2739,6 @@ class App:
         self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
         self._notice([r])
         return True, None
-
-    def _knife_is_on_his_belt(self, pc) -> bool:
-        """The blade stays his until an Insight ask (or a Brawn force) gets it off him."""
-        if self.engine.captain_state(pc.id) != "here":
-            return False
-        if self.engine.has_item(pc.id, "knife"):
-            return False
-        world = self.engine._world_item("knife")
-        return bool(world is not None and world.data.get("held_by") == "the-captain")
 
     def talk(self, topic: str, ability: str | None = None) -> tuple[bool, str | None]:
         try:

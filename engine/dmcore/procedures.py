@@ -1936,8 +1936,6 @@ class Runner:
         if "value" not in state:
             if self.queue:
                 state["value"] = self.queue.pop(0)
-            elif step.get("optional") and False:
-                state["value"] = "pass"
             else:
                 kind = "waiting_reaction" if step.get("kind") == "reaction" else "waiting_participant"
                 self.pause = self._offer(frame, step, {

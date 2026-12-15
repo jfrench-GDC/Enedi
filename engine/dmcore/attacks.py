@@ -70,13 +70,6 @@ def parse_range(value: Any) -> tuple[int, int] | None:
     return lo, int(match.group(2) or lo)
 
 
-def has_selection(enemy: dict | None) -> bool:
-    """True when the enemy opts in to the multi-attack selection die."""
-    if not isinstance(enemy, dict):
-        return False
-    return bool(enemy.get("attacks")) and isinstance(enemy.get("attack_choice"), dict)
-
-
 def attack_by_id(enemy: dict, attack_id: str) -> dict | None:
     for row in enemy.get("attacks") or []:
         if isinstance(row, dict) and str(row.get("id") or "") == str(attack_id):

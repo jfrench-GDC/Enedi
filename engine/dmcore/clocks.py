@@ -5,7 +5,6 @@ event context and how to bump schedule/progress counters. Ops stay in the engine
 """
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 
@@ -305,18 +304,3 @@ def runtime_bucket(owner_data: dict, clock_id: str) -> dict:
         bucket = {}
         store[clock_id] = bucket
     return bucket
-
-
-def normalize_clock_row(row: dict) -> dict:
-    """Author-facing cleanup for one clock dict."""
-    out = copy.deepcopy(row) if isinstance(row, dict) else {}
-    out["id"] = str(out.get("id") or "clock").strip() or "clock"
-    out["type"] = str(out.get("type") or "place").strip() or "place"
-    shape = str(out.get("shape") or "schedule").strip().lower()
-    out["shape"] = shape if shape in ("schedule", "progress") else "schedule"
-    out["label"] = str(out.get("label") or out["id"]).strip()
-    vis = str(out.get("visibility") or "gm").strip().lower()
-    out["visibility"] = vis if vis in ("player", "gm", "hidden") else "gm"
-    if isinstance(out.get("when"), dict):
-        out["when"] = dict(out["when"])
-    return out

@@ -957,35 +957,6 @@ class StateStore:
             })
         return c
 
-    def list_campaigns(self) -> list[dict]:
-        rows = self.conn.execute(
-            """SELECT id, scenario_id, ruleset, status, created_at, updated_at,
-                      current_location, play_source, scenario_revision, seed, deterministic
-               FROM campaigns ORDER BY updated_at DESC"""
-        ).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["deterministic"] = bool(d.get("deterministic", 1))
-            out.append(d)
-        return out
-
-    def campaigns_for_scenario(self, scenario_id: str) -> list[dict]:
-        rows = self.conn.execute(
-            """SELECT id, scenario_id, ruleset, status, created_at, updated_at,
-                      current_location, play_source, scenario_revision, seed, deterministic,
-                      objectives
-               FROM campaigns WHERE scenario_id=? ORDER BY updated_at DESC""",
-            (scenario_id,),
-        ).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["deterministic"] = bool(d.get("deterministic", 1))
-            d["objectives"] = json.loads(d.get("objectives") or "{}")
-            out.append(d)
-        return out
-
     @staticmethod
     def content_revision(document: dict) -> str:
         """Path-independent digest of a scenario document for scenario_versions."""

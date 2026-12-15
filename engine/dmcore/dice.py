@@ -123,7 +123,6 @@ class Roller:
 # die can be inspected on its own; the budget is checked when a character is forged.
 FACE_CAP = 1
 POINT_BUDGET = 10
-PROF_CAP = 3
 DIE_SIDES = 4
 # Progression: unspent face-points earned in play (combat / passed gates).
 FACE_POINT_COMBAT = 1
@@ -169,23 +168,6 @@ def attribute_points(dice) -> dict:
             for attr, pts in normalise_face(face).items():
                 totals[str(attr)] = totals.get(str(attr), 0) + int(pts)
     return totals
-
-
-def proficiency_from_points(totals: dict, *, cap: int | None = None, divisor: int | None = None) -> dict:
-    """Proficiency is derived from the stats, not authored beside them.
-
-    ``min(PROF_CAP, points // 2)`` for each attribute, in :data:`ATTRIBUTES`
-    order, omitting zeroes. A test may overwrite the stored table after load.
-    """
-    out = {}
-    keys = list(ATTRIBUTES) + [k for k in totals if k not in ATTRIBUTES]
-    for attr in keys:
-        limit = PROF_CAP if cap is None else int(cap)
-        step = 2 if divisor is None else max(1, int(divisor))
-        prof = min(limit, int(totals.get(attr, 0) or 0) // step)
-        if prof:
-            out[attr] = prof
-    return out
 
 
 def proficiency_from_dice(dice, *, cap: int | None = None, divisor: int | None = None,

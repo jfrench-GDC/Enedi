@@ -42,12 +42,6 @@ fn rule() -> Color {
     ink().alpha(0.16)
 }
 
-/// Positive text on paper. Always paired with a word or a mark.
-#[allow(dead_code)]
-pub fn good() -> Color {
-    shell::color("#486554")
-}
-
 fn art() -> Option<rune::Pixels> {
     static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
     let path = FILE
@@ -288,7 +282,6 @@ pub fn entry(
 }
 
 /// A link line, like an entry without a medal: for the inspector's follow lists on paper.
-#[allow(dead_code)]
 pub fn option_pills(k: &Kit, key: &str, options: Vec<(String, String, bool)>, pick: impl Fn(&mut Studio, &str) + Clone + 'static) -> El {
     let mut rail = row().w_full().gap(6.0).flex_wrap().role("tablist");
     for (id, name, on) in options {

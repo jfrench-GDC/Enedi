@@ -1453,12 +1453,6 @@ class Session:
         self.turns.append(tr)
         return tr
 
-    def run_turns(self, inputs: list[str]) -> list[TurnResult]:
-        """Non-interactive run (for tests and demos)."""
-        for text in inputs:
-            self.turn(text)
-        return self.turns
-
     def interactive(self, *, max_turns: int | None = None) -> None:
         """Interactive loop. Ctrl-D / 'end' stops."""
         self.out(self.intro())

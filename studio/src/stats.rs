@@ -2,7 +2,6 @@
 
 use rune::{El, Family, TextStyle, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit};
-use serde_json::Value;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use crate::model::{Section, Selection, Studio, Surface};

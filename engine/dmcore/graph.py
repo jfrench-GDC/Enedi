@@ -461,10 +461,11 @@ def evidence(campaign, knower: str, mirror=None) -> set[str]:
     person's own scene already records it. A hidden feature likewise. Another
     person's private facts are not reached from here. This walk does not write.
 
-    Slice 1 reads the committed campaign only. A mirror, even one that is a step
-    behind, does not decide what this person may hear.
+    Slice 1 reads the committed campaign only. ``mirror`` is kept so callers
+    do not change. A mirror, even one that is a step behind, does not decide
+    what this person may hear.
     """
-    del mirror
+    _ = mirror
     ent = campaign.entities.get(knower)
     reached: set[str] = {knower}
     loc = None
@@ -1352,7 +1353,7 @@ def ground_text(campaign, text: str, mirror=None, *, listeners=None) -> str:
     audience = _table_listeners(campaign, listeners)
     packs = [evidence(campaign, who) for who in audience]
     allowed = set.intersection(*packs) if packs else set()
-    del mirror
+    _ = mirror
     phrases, _tokens = _forbidden(campaign, allowed)
     # Line breaks carry structure: ``Name: "line"`` dialogue sits on its own line,
     # and the dialogue split downstream reads it per line.

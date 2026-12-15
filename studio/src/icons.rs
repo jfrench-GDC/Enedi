@@ -45,11 +45,6 @@ pub static QUILL: Icon = Icon::svg(
     include_str!("../assets/icons/compact/dm-quill.svg"),
 );
 
-pub static BLADE: Icon = Icon::svg(
-    "dm-blade",
-    include_str!("../assets/icons/compact/dm-blade.svg"),
-);
-
 pub static CHAINED_TOME: Icon = Icon::svg(
     "dm-chained-tome",
     include_str!("../assets/icons/compact/dm-chained-tome.svg"),
@@ -175,11 +170,6 @@ pub static SCROLL: Icon = Icon::svg(
 pub static DOOR: Icon = Icon::svg(
     "dm-door",
     include_str!("../assets/icons/compact/dm-door.svg"),
-);
-
-pub static HOURGLASS: Icon = Icon::svg(
-    "dm-hourglass",
-    include_str!("../assets/icons/compact/dm-hourglass.svg"),
 );
 
 pub static OUTCOMES: Icon = Icon::svg(

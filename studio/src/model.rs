@@ -4011,19 +4011,6 @@ impl Studio {
         self.show_my_rules();
     }
 
-    pub fn show_rule_editor(&mut self) {
-        self.stuff_open = true;
-        self.rules_mine = true;
-        self.enter_surface(Surface::Rules);
-        if self.book.is_none() {
-            self.screens = false;
-            self.engine = false;
-            self.overview = false;
-            self.selection = Selection::None;
-            self.load_fields();
-        }
-    }
-
     pub fn set_company(&mut self, company: Company) {
         self.table.company = Some(company);
         if company == Company::Solo {
@@ -4840,39 +4827,6 @@ impl Studio {
         self.desk_line = TextEdit::new(text);
     }
 
-    pub fn import_voice(&mut self, tx: &mut rune::Tx) {
-        if self.desk_transcription.is_some() {
-            return;
-        }
-        let Some(desk) = self.desk.as_ref() else { return; };
-        let port = desk.port;
-        let token = desk.token().to_string();
-        let face = self.desk_face;
-        let campaign = self.table_state.as_ref().map(|state| state["campaign_id"].clone())
-            .unwrap_or_default();
-        let options = rune::FileDialogOptions { title: "Transcribe a recording".into(), ..Default::default() }
-            .filter("Recordings", &["wav", "m4a", "mp4", "ogg", "opus", "webm", "flac", "mp3"]);
-        tx.open_file(options, move |s: &mut Studio, result, _| {
-            match result {
-                Ok(Some(file)) => {
-                    if s.desk.as_ref().is_none_or(|desk| desk.port != port || desk.token() != token) ||
-                        s.desk_face != face || s.desk_recording.is_some() || s.desk_transcription.is_some() ||
-                        s.table_state.as_ref().is_none_or(|state| state["campaign_id"] != campaign) {
-                        return;
-                    }
-                    let (send, receive) = std::sync::mpsc::channel();
-                    crate::net::background(move || {
-                        let _ = send.send(crate::table::transcribe(port, &token, &file));
-                    });
-                    s.desk_transcription = Some((port, campaign, face, receive));
-                    s.desk_voice_note = "Transcribing…".into();
-                }
-                Ok(None) => {}
-                Err(error) => s.desk_voice_note = format!("Could not open the recording: {error:?}"),
-            }
-        });
-    }
-
     pub fn toggle_recording(&mut self) {
         if self.desk_recording.is_some() {
             self.finish_recording();
@@ -5631,20 +5585,6 @@ impl Studio {
         self.selection = Selection::Scenario(id.to_string());
         self.enter_surface(Surface::Library);
         self.load_fields();
-    }
-
-    /// The scenario open in the library is the one the Player and GM desks run.
-    pub fn stage_picked(&mut self) {
-        let Some(id) = self.scenario.clone() else {
-            return;
-        };
-        if self
-            .scenarios
-            .iter()
-            .any(|scene| scene.id == id && !scene.file.is_empty())
-        {
-            self.table.scenario = Some(id);
-        }
     }
 
     /// Select a scenario without leaving the page you are on.

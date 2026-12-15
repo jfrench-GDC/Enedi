@@ -114,11 +114,6 @@ pub struct Paint {
 
 const SPEND_RED: Swatch = Swatch::of("#A8322A");
 
-/// Brass-red used for spending: the face is being paid out of the pool.
-pub fn spend_red() -> Color {
-    SPEND_RED.color()
-}
-
 impl Spend {
     #[cfg(test)]
     pub const ALL: [Spend; 4] = [Spend::Open, Spend::Partial, Spend::Spending, Spend::Spent];
