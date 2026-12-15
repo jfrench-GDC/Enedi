@@ -12,6 +12,7 @@ the delta once. Later stages cannot edit it.
 
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
 from typing import Any
@@ -127,6 +128,223 @@ def dispose(balances: dict, claims: dict, claim_id: str, disposition: str) -> di
         return claims[claim_id]
     claims[claim_id] = receipt
     return receipt
+
+
+def make_effect(effect_id: str, definition: str, source: str, controller: str, field: str, **extra) -> dict:
+    """One modifier. Source and expiry stay on the record."""
+    stage = extra.get("stage") or "add"
+    if stage not in ("scale", "floor", "add", "outcome"):
+        raise ProcedureError("ambiguous stage")
+    return {
+        "id": effect_id,
+        "definition": definition,
+        "source": source,
+        "controller": controller,
+        "subjects": list(extra.get("subjects") or []),
+        "layer": extra.get("layer") or "arithmetic",
+        "priority": int(extra.get("priority") or 0),
+        "sequence": int(extra.get("sequence") or 0),
+        "expiry": extra.get("expiry") or "removed",
+        "uses": extra.get("uses"),
+        "stack": extra.get("stack") or source,
+        "visibility": extra.get("visibility") or "public",
+        "field": field,
+        "add": int(extra.get("add") or 0),
+        "by": extra.get("by"),
+        "stage": stage,
+        "floor": extra.get("floor"),
+        "cap": extra.get("cap"),
+        "outcome": extra.get("outcome"),
+        "expired": bool(extra.get("expired")),
+        "listen": extra.get("listen"),
+        "rounds": extra.get("rounds"),
+    }
+
+
+def effect_indexes(effects: list) -> dict:
+    listeners: dict = {}
+    modifiers: dict = {}
+    for row in effects:
+        listen = row.get("listen") if isinstance(row.get("listen"), dict) else {}
+        if listen.get("event") and listen.get("window"):
+            listeners.setdefault((listen["event"], listen["window"]), []).append(row["id"])
+        if row.get("field"):
+            modifiers.setdefault(row["field"], []).append(row["id"])
+    return {"listeners": listeners, "modifiers": modifiers}
+
+
+def scan_effects(effects: list) -> dict:
+    """The same coverage, built by walking every record rather than the index."""
+    listeners: dict = {}
+    modifiers: dict = {}
+    for row in list(effects):
+        listen = row.get("listen") or {}
+        event = listen.get("event") if isinstance(listen, dict) else None
+        window = listen.get("window") if isinstance(listen, dict) else None
+        if event and window:
+            key = (event, window)
+            listeners[key] = list(listeners.get(key) or []) + [row["id"]]
+        field = row.get("field")
+        if field:
+            modifiers[field] = list(modifiers.get(field) or []) + [row["id"]]
+    return {"listeners": listeners, "modifiers": modifiers}
+
+
+def load_effects(effects: list) -> dict:
+    rows = copy.deepcopy(effects)
+    built = effect_indexes(rows)
+    if built != scan_effects(rows):
+        raise ProcedureError("index mismatch")
+    return {"effects": rows, "indexes": built}
+
+
+def recalculate(base, modifiers: list) -> dict:
+    """Start from the captured base. An expired modifier is not applied again."""
+    if isinstance(base, bool) or not isinstance(base, (int, float)):
+        raise ProcedureError("a boolean is not a number")
+    active = [row for row in modifiers if not row.get("expired")]
+    for row in active:
+        if (row.get("stage") or "add") not in ("scale", "floor", "add", "outcome"):
+            raise ProcedureError("ambiguous stage")
+    floors = [int(row["floor"]) for row in active if row.get("floor") is not None]
+    caps = [int(row["cap"]) for row in active if row.get("cap") is not None]
+    if floors and caps and max(floors) > min(caps):
+        raise ProcedureError("contradictory bounds")
+    value = base
+    trace = [{"operand": "base", "value": base}]
+    outcome = None
+    for stage in ("scale", "floor", "add"):
+        for row in active:
+            if (row.get("stage") or "add") != stage:
+                continue
+            if stage == "scale":
+                value = value * row["by"]
+            elif stage == "floor":
+                value = int(value) if float(value).is_integer() else int(value // 1)
+            else:
+                value = value + int(row.get("add") or 0)
+            trace.append({"operand": row["id"], "source": row["source"], "value": value})
+    if isinstance(value, float):
+        if not float(value).is_integer():
+            raise ProcedureError("ambiguous stage")
+        value = int(value)
+    for bound in floors:
+        if value < bound:
+            value = bound
+            trace.append({"operand": "floor", "value": value})
+    for bound in caps:
+        if value > bound:
+            value = bound
+            trace.append({"operand": "cap", "value": value})
+    for row in active:
+        if row.get("outcome"):
+            outcome = row["outcome"]
+    return {"base": base, "value": value, "trace": trace, "outcome": outcome}
+
+
+def suppress(capture: dict, modifiers: list, effect_id: str) -> dict:
+    """Drop one modifier. The captured dice stay."""
+    result = recalculate(capture["base"], [row for row in modifiers if row["id"] != effect_id])
+    result["dice"] = copy.deepcopy(capture.get("dice"))
+    return result
+
+
+def stack_effects(effects: list, incoming: dict, policy: str) -> list:
+    if policy not in ("accumulate", "refresh", "replace", "highest", "unique"):
+        raise ProcedureError(f"unknown stack {policy}")
+    matches = [
+        row for row in effects
+        if row.get("stack") == incoming.get("stack") and row.get("field") == incoming.get("field")
+    ]
+    rest = [row for row in effects if row not in matches]
+    if policy == "accumulate":
+        return list(effects) + [incoming]
+    if policy == "unique":
+        if any(row.get("source") == incoming.get("source") for row in matches):
+            raise ProcedureError("unique per source")
+        return list(effects) + [incoming]
+    if policy == "refresh":
+        updated = []
+        found = False
+        for row in effects:
+            if row.get("source") == incoming.get("source") and row in matches:
+                copy_row = dict(row)
+                copy_row["expiry"] = incoming.get("expiry")
+                copy_row["rounds"] = incoming.get("rounds")
+                updated.append(copy_row)
+                found = True
+            else:
+                updated.append(row)
+        if not found:
+            updated.append(incoming)
+        return updated
+    if policy == "replace":
+        higher = [row for row in matches if int(row.get("priority") or 0) > int(incoming.get("priority") or 0)]
+        if higher:
+            return list(effects)
+        return rest + [incoming]
+    best = max([int(row.get("add") or 0) for row in matches] + [int(incoming.get("add") or 0)])
+    chosen = incoming if int(incoming.get("add") or 0) == best else max(matches, key=lambda row: int(row.get("add") or 0))
+    return rest + [chosen]
+
+
+def require_acyclic(graph: dict) -> None:
+    visiting: list[str] = []
+
+    def walk(node: str) -> None:
+        if node in visiting:
+            path = visiting[visiting.index(node):] + [node]
+            raise ProcedureError("cycle " + " -> ".join(path))
+        if node in seen:
+            return
+        visiting.append(node)
+        for dep in graph.get(node) or []:
+            walk(dep)
+        visiting.pop()
+        seen.add(node)
+
+    seen: set[str] = set()
+    for node in graph:
+        walk(node)
+
+
+def expire_effect(effect: dict, events: list) -> dict:
+    if effect.get("expired"):
+        return effect
+    effect["expired"] = True
+    events.append({"id": "expired", "source": effect["source"], "effect": effect["id"]})
+    return effect
+
+
+def commit_total(sheet: dict, total: int) -> dict:
+    if sheet.get("settled"):
+        raise ProcedureError("P4")
+    sheet["settled"] = True
+    sheet["total"] = total
+    return sheet
+
+
+def read_derived(state: dict, base, modifiers: list) -> dict:
+    """A read does not spend a charge, replay a check, or reveal a hidden fact."""
+    before = copy.deepcopy(state)
+    result = recalculate(base, modifiers)
+    if state != before:
+        raise ProcedureError("a read changed state")
+    return result
+
+
+def consequences(delta: dict, rules: list) -> list:
+    """Only an actual change fires a rule, and only at that rule's boundary."""
+    fired = []
+    for rule in rules:
+        if rule.get("field") != delta.get("field"):
+            continue
+        if rule.get("boundary") != delta.get("boundary"):
+            continue
+        if not delta.get("amount"):
+            continue
+        fired.append(rule["id"])
+    return fired
 
 
 class Group:

@@ -7,7 +7,11 @@ from pathlib import Path
 
 from dmcore.contract import publish
 from dmcore.procedures import construct, document, run, view
-from dmcore.runtime import LIMITS, Archive, Group, Host, dispose, reserve, settle
+from dmcore.runtime import (
+    LIMITS, Archive, Group, Host, commit_total, consequences, dispose, expire_effect,
+    load_effects, make_effect, read_derived, recalculate, require_acyclic, reserve,
+    settle, stack_effects, suppress,
+)
 from dmcore.procedures import ProcedureError
 
 
@@ -120,6 +124,91 @@ class TestPayment(unittest.TestCase):
         self.assertEqual(released["disposition"], "released")
         self.assertEqual(balances["actions"], 1)
         self.assertEqual(dispose(balances, claims, "pay-2", "paid")["disposition"], "released")
+
+
+class TestEffects(unittest.TestCase):
+    def test_a_recalculation_starts_from_the_capture(self):
+        fog = make_effect("fog", "weather", "table", "table", "vision", add=-2)
+        fresh = recalculate(8, [fog])
+        self.assertEqual(fresh["value"], 6)
+        self.assertEqual(fresh["trace"][0], {"operand": "base", "value": 8})
+        self.assertEqual(recalculate(8, [fog])["value"], 6)
+        fog["expired"] = True
+        self.assertEqual(recalculate(8, [fog])["value"], 8)
+        half = make_effect("half", "rule", "book", "table", "health", stage="scale", by=0.5)
+        boundary = make_effect("down", "rule", "book", "table", "health", stage="floor")
+        bonus = make_effect("aid", "rule", "ally", "table", "health", stage="add", add=2)
+        self.assertEqual(recalculate(7, [bonus, half, boundary])["value"], 5)
+        with self.assertRaises(ProcedureError) as bounds:
+            recalculate(4, [
+                make_effect("low", "rule", "book", "table", "health", floor=5),
+                make_effect("high", "rule", "book", "table", "health", cap=3),
+            ])
+        self.assertIn("contradictory", str(bounds.exception))
+        flagged = recalculate(6, [make_effect("miss", "rule", "book", "table", "check", stage="outcome", outcome="failure")])
+        self.assertEqual(flagged["value"], 6)
+        self.assertEqual(flagged["outcome"], "failure")
+        kept = suppress({"base": 8, "dice": [8, 15]}, [fog], "fog")
+        self.assertEqual(kept["dice"], [8, 15])
+        self.assertEqual(kept["value"], 8)
+
+    def test_a_settled_total_is_not_appended_and_a_read_does_not_charge(self):
+        fog = make_effect(
+            "fog", "weather", "table", "table", "vision", add=-2,
+            listen={"event": "check", "window": "before"},
+        )
+        sheet = {}
+        commit_total(sheet, 6)
+        with self.assertRaises(ProcedureError) as refused:
+            commit_total(sheet, 9)
+        self.assertEqual(str(refused.exception), "P4")
+        state = {"charges": 1, "toll": 1, "hidden": "omen"}
+        before = {"charges": 1, "toll": 1, "hidden": "omen"}
+        self.assertEqual(read_derived(state, 8, [fog])["value"], 6)
+        self.assertEqual(state, before)
+        loaded = load_effects([fog])
+        self.assertEqual(loaded["indexes"]["modifiers"]["vision"], ["fog"])
+        self.assertEqual(loaded["indexes"]["listeners"][("check", "before")], ["fog"])
+        events = []
+        expire_effect(fog, events)
+        expire_effect(fog, events)
+        self.assertEqual(events, [{"id": "expired", "source": "table", "effect": "fog"}])
+        with self.assertRaises(ProcedureError) as cycle:
+            require_acyclic({"vision": ["light"], "light": ["vision"]})
+        self.assertIn("vision -> light -> vision", str(cycle.exception))
+        fired = consequences(
+            {"field": "light", "amount": 1, "boundary": "now"},
+            [
+                {"id": "vision", "field": "light", "boundary": "now"},
+                {"id": "toll", "field": "light", "boundary": "round"},
+            ],
+        )
+        self.assertEqual(fired, ["vision"])
+        self.assertEqual(consequences({"field": "light", "amount": 0, "boundary": "now"}, [
+            {"id": "vision", "field": "light", "boundary": "now"},
+        ]), [])
+
+    def test_stacking_keeps_the_policy_the_author_chose(self):
+        lens = make_effect("lens", "die", "lens", "ada", "vision", add=1, stack="focus")
+        again = make_effect("lens-2", "die", "lens", "ada", "vision", add=4, stack="focus")
+        glass = make_effect("glass", "die", "glass", "ada", "vision", add=1, stack="focus")
+        with self.assertRaises(ProcedureError) as unique:
+            stack_effects([lens], again, "unique")
+        self.assertIn("unique", str(unique.exception))
+        self.assertEqual([row["id"] for row in stack_effects([lens], glass, "unique")], ["lens", "glass"])
+        highest = stack_effects([lens], again, "highest")
+        self.assertEqual([row["id"] for row in highest], ["lens-2"])
+        self.assertEqual(highest[0]["add"], 4)
+        replaced = stack_effects(
+            [make_effect("old", "die", "lens", "ada", "vision", add=1, stack="focus", priority=1)],
+            make_effect("new", "die", "book", "ada", "vision", add=3, stack="focus", priority=2),
+            "replace",
+        )
+        self.assertEqual([row["id"] for row in replaced], ["new"])
+        refreshed = stack_effects([lens], {**lens, "expiry": "next round", "rounds": 2}, "refresh")
+        self.assertEqual(len(refreshed), 1)
+        self.assertEqual(refreshed[0]["expiry"], "next round")
+        self.assertEqual(len(stack_effects([lens], glass, "accumulate")), 2)
 
 
 class TestGroup(unittest.TestCase):
