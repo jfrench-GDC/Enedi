@@ -1638,6 +1638,57 @@ mod tests {
     }
 
     #[test]
+    fn the_reaction_allowance_returns_to_the_same_step() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-group-1");
+        settle(&mut rt);
+        click(&mut rt, "procedure-counter");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "engine-cost-reaction");
+        settle(&mut rt);
+        assert!(rt.find("ev:reactions_per_round").is_some(), "the allowance is the reaction limit");
+        assert!(rt.find("engine-steps").is_none());
+        click(&mut rt, "find-back");
+        settle(&mut rt);
+        assert!(rt.find("engine-steps").is_some());
+        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("counter"));
+        assert_eq!(rt.state.drafts.get("@engine.step").map(|edit| edit.text.as_str()), Some("0"));
+    }
+
+    #[test]
+    fn an_open_branch_stays_open_after_the_check_is_undone() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-branch");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        assert!(rt.find("engine-branch-2-then-0").is_some(), "the nested step is visible");
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "check-target");
+        settle(&mut rt);
+        assert_eq!(rt.state.check_study.reading().percent, 35);
+        click(&mut rt, "check-undo");
+        settle(&mut rt);
+        assert_eq!(rt.state.check_study.reading().percent, 40);
+        assert!(rt.find("engine-branch-2-then-0").is_some(), "undo does not close the branch");
+    }
+
+    #[test]
     fn building_a_ruleset_has_an_order_and_says_where_you_are() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");

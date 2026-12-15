@@ -21,6 +21,7 @@ const OPEN: &str = "@engine.proc";
 const TAB: &str = "@engine.tab";
 const GROUP: &str = "@engine.group";
 const STEP: &str = "@engine.step";
+const BRANCH: &str = "@engine.branch";
 
 static TRANSCRIPT: Mutex<String> = Mutex::new(String::new());
 
@@ -471,12 +472,15 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         .child(shell::kicker(k, "Who"))
         .child(shell::prose(k, &who_line(proc)))
         .child(shell::kicker(k, "Cost"))
-        .child(shell::prose(k, &cost_line(proc)))
+        .child(cost_block(k, proc))
         .child(shell::kicker(k, "Steps"));
     let list = proc.get("steps").and_then(Value::as_array);
     if let Some(list) = list {
         for (index, step) in list.iter().enumerate() {
             page = page.child(step_row(s, k, index, step));
+            if step.get("op").and_then(Value::as_str) == Some("branch") && branch_open(s, index) {
+                page = page.child(branch_children(k, index, step));
+            }
         }
     } else {
         page = page.child(shell::prose(k, "This procedure has no steps yet."));
@@ -497,10 +501,82 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                 }));
             }))
             .child(press(k, "Add a call", "procedure-add-call", false, |studio| add_call(studio)))
+            .child(press(k, "Add a branch", "procedure-add-branch", false, |studio| {
+                add_step(studio, json!({
+                    "op": "branch",
+                    "when": {"lit": true, "type": "boolean"},
+                    "then": [{"op": "set", "name": "held", "type": "number", "value": {"lit": 1}}],
+                    "else": []
+                }));
+            }))
             .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)));
         page = page.child(actions);
     }
     page
+}
+
+fn cost_block(k: &Kit, proc: &Value) -> El {
+    let mut block = col()
+        .w_full()
+        .gap(6.0)
+        .child(shell::prose(k, &cost_line(proc)));
+    let reaction = proc
+        .get("cost")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|row| row.get("resource").and_then(Value::as_str) == Some("reaction")));
+    if reaction {
+        block = block.child(press(k, "Reaction allowance", "engine-cost-reaction", false, |studio| {
+            crate::find::remember(studio);
+            studio.show_engine_values();
+            studio.draft_mut("@engine.value").text = "reactions_per_round".into();
+        }));
+    }
+    block
+}
+
+fn branch_open(s: &Studio, index: usize) -> bool {
+    s.drafts.get(BRANCH).is_some_and(|edit| {
+        edit.text.split(',').any(|part| part == index.to_string())
+    })
+}
+
+fn toggle_branch(s: &mut Studio, index: usize) {
+    let mut open: Vec<String> = s
+        .drafts
+        .get(BRANCH)
+        .map(|edit| edit.text.split(',').filter(|part| !part.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    let key = index.to_string();
+    if let Some(at) = open.iter().position(|part| part == &key) {
+        open.remove(at);
+    } else {
+        open.push(key);
+    }
+    remember(s, BRANCH, &open.join(","));
+}
+
+fn branch_children(k: &Kit, index: usize, step: &Value) -> El {
+    let mut nest = col().w_full().gap(4.0).key(format!("engine-branch-{index}"));
+    for (side, label) in [("then", "Then"), ("else", "Else")] {
+        let rows = step.get(side).and_then(Value::as_array);
+        match rows {
+            Some(rows) if !rows.is_empty() => {
+                for (child, step) in rows.iter().enumerate() {
+                    nest = nest.child(
+                        shell::prose(k, &format!("{label}. {}", step_sentence(step)))
+                            .key(format!("engine-branch-{index}-{side}-{child}")),
+                    );
+                }
+            }
+            _ => {
+                nest = nest.child(
+                    shell::prose(k, &format!("{label} does nothing."))
+                        .key(format!("engine-branch-{index}-{side}-empty")),
+                );
+            }
+        }
+    }
+    nest
 }
 
 fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
@@ -508,6 +584,7 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
     let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
     let seeded = step.get("against").and_then(|value| value.get("lit")).and_then(Value::as_i64);
     let roll = op == "roll";
+    let branch = op == "branch";
     let mut sentence = step_sentence(step);
     if op == "branch" {
         let then_n = step.get("then").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
@@ -524,6 +601,9 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
         on,
         move |studio| {
             remember(studio, STEP, &index.to_string());
+            if branch {
+                toggle_branch(studio, index);
+            }
             if roll && studio.check_study.untouched() {
                 if let Some(target) = seeded {
                     studio.check_study.target = target;

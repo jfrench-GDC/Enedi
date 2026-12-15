@@ -462,6 +462,21 @@ pub fn on_slash(s: &mut Studio, ev: &KeyEvent, tx: &Tx) -> bool {
     true
 }
 
+fn same_place(left: &Return, right: &Return) -> bool {
+    left.tool == right.tool && left.book == right.book && left.selection == right.selection && position(left) == position(right)
+}
+
+fn position(place: &Return) -> Vec<(String, String)> {
+    let mut rows: Vec<_> = place
+        .drafts
+        .iter()
+        .filter(|(key, _)| key.starts_with("@engine.") || key.starts_with("@screens.") || key.starts_with("@rules."))
+        .cloned()
+        .collect();
+    rows.sort();
+    rows
+}
+
 fn snapshot(s: &Studio) -> Option<Return> {
     let book = s.book.clone()?;
     let tool = s.design_tool().unwrap_or(DesignTool::Book);
@@ -486,7 +501,7 @@ fn snapshot(s: &Studio) -> Option<Return> {
 /// Remember the page a cross-link is leaving, so Back can return to it.
 pub fn remember(s: &mut Studio) {
     let Some(place) = snapshot(s) else { return };
-    if s.trail.last().is_some_and(|prev| prev.tool == place.tool && prev.label == place.label && prev.book == place.book) {
+    if s.trail.last().is_some_and(|prev| same_place(prev, &place)) {
         return;
     }
     s.trail.push(place);
