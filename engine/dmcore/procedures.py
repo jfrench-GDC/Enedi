@@ -941,6 +941,10 @@ def storyteller_document(spec: dict | None = None) -> dict:
 # --- values and readings ---
 
 
+_INT64_MIN = -2**63
+_INT64_MAX = 2**63 - 1
+
+
 def _round(value: float, mode: str) -> int:
     if mode == "ceil":
         import math
@@ -949,6 +953,15 @@ def _round(value: float, mode: str) -> int:
         return int(round(value))
     import math
     return int(math.floor(value))
+
+
+def _fit(value: int) -> int:
+    """Signed 64-bit results. Overflow fails before a commit."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ProcedureError("arithmetic overflow")
+    if value < _INT64_MIN or value > _INT64_MAX:
+        raise ProcedureError("arithmetic overflow")
+    return value
 
 
 def _readings_of(faces: list, *, successes: int | None = None, margin: int | None = None,
@@ -2311,24 +2324,26 @@ def _calc(op: str, args: list, rounding: str):
         return left <= right
     vals = [int(arg) for arg in numbers]
     if op == "add":
-        return sum(vals)
+        return _fit(sum(vals))
     if op == "sub":
-        return vals[0] - sum(vals[1:])
+        return _fit(vals[0] - sum(vals[1:]))
     if op == "mul":
         total = 1
         for val in vals:
             total *= val
-        return total
+        return _fit(total)
     if op == "div":
-        return _round(vals[0] / vals[1], rounding)
+        if len(vals) < 2 or vals[1] == 0:
+            raise ProcedureError("division by zero")
+        return _fit(_round(vals[0] / vals[1], rounding))
     if op == "half":
-        return _round(vals[0] / 2, rounding)
+        return _fit(_round(vals[0] / 2, rounding))
     if op == "cap":
-        return min(vals[0], vals[1])
+        return _fit(min(vals[0], vals[1]))
     if op == "min":
-        return min(vals)
+        return _fit(min(vals))
     if op == "max":
-        return max(vals)
+        return _fit(max(vals))
     raise ProcedureError(f"unknown arithmetic {op}")
 
 

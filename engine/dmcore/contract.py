@@ -1,0 +1,751 @@
+"""The ruleset contract.
+
+A draft may be incomplete. Publishing checks it and freezes a plan whose
+digest covers the calculation, not the spelling of a label or the edit
+revision. A campaign runs that plan. It does not run whatever document now
+uses the ruleset's name.
+
+Version 1 documents stay readable. Version 2 adds definitions, an entry
+point, and a presentation block, and lowers onto the same plan. The host
+publishes one catalogue entry per operation it can actually run. A proposed
+operation stays out of that catalogue until it has an evaluator.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from typing import Any
+
+from .procedures import (
+    OPS,
+    Runner,
+    ProcedureError,
+    _STEP_COMMON,
+    _STEP_KEYS,
+    _calc,
+    construct,
+    diagnose,
+    document,
+    normalize,
+    run,
+)
+
+COMPILER_VERSION = 1
+
+# Operations the design names and this host does not run yet. They stay out of
+# the published catalogue, so an editor cannot offer them.
+PROPOSED = (
+    "query", "aggregate", "create", "retire", "relate", "unlink", "travel",
+    "reserve", "pay", "release", "contribute", "collect", "window", "amend",
+    "resolve_symbol", "checkpoint", "transition",
+)
+
+_STRIP_DOC = {"revision", "presents"}
+_STRIP_PROC = {"label", "group"}
+_STRIP_STEP = {"label", "source"}
+
+# key -> (type, control) for the fields a step actually accepts.
+_FIELDS = {
+    "count": ("number", "number"),
+    "sides": ("number", "number"),
+    "mode": ("enum", "choice"),
+    "instrument": ("enum", "choice"),
+    "difficulty": ("number", "number"),
+    "again": ("number", "number"),
+    "cancel_ones": ("boolean", "switch"),
+    "botch": ("boolean", "switch"),
+    "marginal_at": ("number", "number"),
+    "complete_at": ("number", "number"),
+    "exceptional_at": ("number", "number"),
+    "success_at": ("number", "number"),
+    "modifiers": ("list", "list"),
+    "against": ("number", "number"),
+    "extra": ("number", "number"),
+    "keep": ("enum", "choice"),
+    "keep_n": ("number", "number"),
+    "explode": ("boolean", "switch"),
+    "family": ("text", "text"),
+    "call": ("text", "text"),
+    "with": ("map", "list"),
+    "roll": ("roll", "reference"),
+    "reading": ("enum", "choice"),
+    "at": ("number", "number"),
+    "left": ("value", "reference"),
+    "right": ("value", "reference"),
+    "lower_wins": ("boolean", "switch"),
+    "name": ("text", "text"),
+    "value": ("value", "reference"),
+    "type": ("enum", "choice"),
+    "resource": ("resource", "reference"),
+    "track": ("track", "reference"),
+    "amount": ("number", "number"),
+    "set": ("number", "number"),
+    "target": ("entity", "reference"),
+    "id": ("text", "text"),
+    "duration": ("duration", "choice"),
+    "remove": ("boolean", "switch"),
+    "options": ("list", "list"),
+    "participant": ("entity", "reference"),
+    "prompt": ("text", "text"),
+    "kind": ("enum", "choice"),
+    "procedure": ("procedure", "reference"),
+    "optional": ("boolean", "switch"),
+    "inputs": ("map", "list"),
+    "max_depth": ("number", "number"),
+    "max": ("number", "number"),
+    "steps": ("steps", "list"),
+    "stop_when": ("boolean", "reference"),
+    "over": ("collection", "reference"),
+    "when": ("boolean", "reference"),
+    "then": ("steps", "list"),
+    "else": ("steps", "list"),
+    "refund": ("list", "list"),
+    "stop": ("boolean", "switch"),
+    "from": ("zone", "zone"),
+    "to": ("zone", "zone"),
+    "reshuffle_from": ("zone", "zone"),
+    "zone": ("zone", "zone"),
+    "into": ("zone", "zone"),
+    "card": ("card", "reference"),
+    "reveal": ("boolean", "switch"),
+    "token": ("token", "reference"),
+    "face": ("text", "text"),
+    "priority": ("number", "number"),
+    "while": ("boolean", "reference"),
+    "listen": ("enum", "choice"),
+    "add": ("number", "number"),
+    "when_other": ("boolean", "switch"),
+    "owner": ("entity", "reference"),
+    "on_expire": ("text", "text"),
+    "event": ("text", "text"),
+    "for": ("text", "text"),
+    "payload": ("map", "list"),
+    "outcome": ("text", "text"),
+    "ability": ("text", "text"),
+    "who": ("enum", "choice"),
+    "of": ("collection", "reference"),
+    "indices": ("list", "list"),
+}
+
+_ABOUT = {
+    "roll": ("Roll dice", "Dice", "roll", ["capture"], [], False, False,
+             ["UNKNOWN_FIELD"], "Roll {count}d{sides} and keep the faces as {as}."),
+    "read": ("Read a captured roll", "Dice", "reference", [], [], False, True,
+             ["UNKNOWN_FIELD", "MISSING_REFERENCE"], "Read {reading} from {roll}."),
+    "reroll": ("Reroll captured faces", "Dice", "roll", ["capture"], [], False, False,
+               ["UNKNOWN_FIELD", "MISSING_REFERENCE"], "Reroll faces of {roll} and keep the earlier faces."),
+    "compare": ("Compare two values", "Values", "reference", [], [], False, True,
+                ["UNKNOWN_FIELD", "TYPE_MISMATCH"], "Compare {left} with {right}."),
+    "set": ("Set a named value", "Values", "reference", ["binding"], [], False, True,
+            ["UNKNOWN_FIELD", "MISSING_REFERENCE"], "Set {name} from {value}."),
+    "adjust": ("Change a resource or track", "Values", "number", ["resource"], [], False, True,
+               ["UNKNOWN_FIELD", "MISSING_REFERENCE"], "Change {resource} by {amount}."),
+    "condition": ("Add or remove a condition", "Effects", "choice", ["condition"], [], False, True,
+                  ["UNKNOWN_FIELD"], "Set condition {id} on {target}."),
+    "effect": ("Listen for a later change", "Effects", "choice", ["effect"], [], False, True,
+               ["UNKNOWN_FIELD"], "While {while}, {listen} changes {resource}."),
+    "emit": ("Publish an event", "Effects", "text", [], ["event"], False, True,
+             ["UNKNOWN_FIELD"], "Emit {event} for {for}."),
+    "choice": ("Ask a seat to choose", "Decisions", "choice", ["binding"], [], True, True,
+               ["UNKNOWN_FIELD"], "Ask {participant} to choose {as}."),
+    "wait": ("Wait for a seat or a reaction", "Decisions", "choice", [], [], True, True,
+             ["UNKNOWN_FIELD"], "Wait for {kind} before continuing."),
+    "target": ("Choose a target", "Decisions", "reference", ["binding"], [], False, False,
+               ["UNKNOWN_FIELD"], "Choose {who} from {of}."),
+    "call": ("Call a procedure", "Composition", "reference", [], [], False, True,
+             ["UNKNOWN_FIELD", "MISSING_REFERENCE"], "Call {procedure} and use its outputs."),
+    "repeat": ("Repeat a bounded list of steps", "Composition", "list", [], [], False, True,
+               ["UNKNOWN_FIELD"], "Repeat the nested steps at most {max} times."),
+    "branch": ("Take one of two paths", "Composition", "choice", [], [], False, True,
+               ["UNKNOWN_FIELD"], "When {when} holds, take one path."),
+    "commit": ("Keep staged changes", "Transactions", "switch", ["mutations"], [], False, True,
+               ["UNKNOWN_FIELD"], "Commit the staged changes."),
+    "cancel": ("Refund a named group", "Transactions", "switch", ["mutations"], [], False, True,
+               ["UNKNOWN_FIELD"], "Refund {refund} and stop when asked."),
+    "draw": ("Draw cards", "Cards", "zone", ["membership"], ["empty_supply"], False, False,
+             ["UNKNOWN_FIELD"], "Draw {count} from {from} into {to}."),
+    "shuffle": ("Shuffle one zone into another", "Cards", "zone", ["membership"], [], False, False,
+                ["UNKNOWN_FIELD"], "Shuffle {zone} into {into}."),
+    "move": ("Move a card", "Cards", "zone", ["membership"], ["invalid_target"], False, True,
+             ["UNKNOWN_FIELD"], "Move {card} from {from} to {to}."),
+    "reveal": ("Reveal a card", "Cards", "reference", [], ["card_revealed"], False, True,
+               ["UNKNOWN_FIELD"], "Reveal {card}."),
+    "search": ("Find a card in a zone", "Cards", "reference", ["binding"], [], False, True,
+               ["UNKNOWN_FIELD"], "Search {zone} for {card}."),
+    "exchange": ("Swap two cards", "Cards", "reference", ["membership"], [], False, True,
+                 ["UNKNOWN_FIELD"], "Exchange {left} and {right}."),
+    "exhaust": ("Exhaust a card", "Cards", "reference", ["card"], [], False, True,
+                ["UNKNOWN_FIELD"], "Exhaust {card}."),
+    "ready": ("Ready a card", "Cards", "reference", ["card"], [], False, True,
+              ["UNKNOWN_FIELD"], "Ready {card}."),
+    "token_draw": ("Draw a token", "Tokens", "zone", ["membership"], ["empty_supply"], False, False,
+                   ["UNKNOWN_FIELD"], "Draw a token from {from}."),
+    "token_transfer": ("Give a token an owner", "Tokens", "reference", ["token"], [], False, True,
+                       ["UNKNOWN_FIELD"], "Transfer {token} to {to}."),
+    "token_face": ("Change a token's face", "Tokens", "text", ["token"], [], False, True,
+                   ["UNKNOWN_FIELD"], "Turn {token} to {face}."),
+    "token_return": ("Return a token", "Tokens", "zone", ["membership"], [], False, True,
+                     ["UNKNOWN_FIELD"], "Return {token} to {to}."),
+    "advance": ("Advance a track", "Progress", "number", ["track"], [], False, True,
+                ["UNKNOWN_FIELD"], "Advance {track} by {amount}."),
+    "unlock": ("Unlock an ability", "Progress", "text", ["ability"], [], False, True,
+               ["UNKNOWN_FIELD"], "Unlock {ability} for {target}."),
+    "end": ("End with an outcome", "Progress", "text", [], ["outcome"], False, True,
+            ["UNKNOWN_FIELD"], "End with {outcome}."),
+}
+
+
+def canonical(value: Any) -> str:
+    """Sorted keys, UTF-8, integers unchanged. The bytes a digest is taken from."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def digest_of(value: Any) -> str:
+    return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
+
+
+def _diag(path: str, message: str, code: str) -> dict:
+    return {"path": path, "message": message, "severity": "error", "code": code}
+
+
+def code_for(diagnostic: dict) -> str:
+    """Map a v1 diagnostic onto a catalogue error code."""
+    message = str(diagnostic.get("message") or "")
+    if message.startswith("unknown field"):
+        return "UNKNOWN_FIELD"
+    if "unknown operation" in message:
+        return "UNKNOWN_OPERATION"
+    if "missing reference" in message or "does not exist" in message:
+        return "MISSING_REFERENCE"
+    if "different kinds" in message:
+        return "TYPE_MISMATCH"
+    if "never be paid" in message:
+        return "UNAFFORDABLE"
+    if "contradict" in message:
+        return "CONTRADICTION"
+    return "INVALID"
+
+
+def catalogue() -> list:
+    """One descriptor for every operation the runner evaluates."""
+    if set(_ABOUT) != set(OPS):
+        missing = sorted(set(OPS) - set(_ABOUT))
+        extra = sorted(set(_ABOUT) - set(OPS))
+        raise ProcedureError(f"catalogue does not match the runner: missing {missing} extra {extra}")
+    rows = []
+    for op in OPS:
+        label, group, control, writes, emits, suspend, deterministic, errors, explanation = _ABOUT[op]
+        evaluator = f"_op_{op}"
+        if not hasattr(Runner, evaluator):
+            raise ProcedureError(f"{op} has no evaluator")
+        inputs = {}
+        for key in sorted(_STEP_KEYS[op] - _STEP_COMMON):
+            if key not in _FIELDS:
+                raise ProcedureError(f"{op}.{key} has no catalogue field")
+            kind, field_control = _FIELDS[key]
+            inputs[key] = {"type": kind, "control": field_control}
+        rows.append({
+            "op": op,
+            "version": 1,
+            "label": label,
+            "group": group,
+            "control": control,
+            "inputs": inputs,
+            "outputs": {},
+            "writes": list(writes),
+            "emits": list(emits),
+            "can_suspend": suspend,
+            "deterministic": deterministic,
+            "errors": list(errors),
+            "explanation": explanation,
+            "evaluator": evaluator,
+        })
+    return rows
+
+
+def catalogue_digest() -> str:
+    return digest_of(catalogue())
+
+
+def operation(op: str) -> dict:
+    """The published descriptor. Proposed and unknown operations are refused."""
+    if op in PROPOSED:
+        raise ProcedureError(f"{op} is not in the published catalogue")
+    for row in catalogue():
+        if row["op"] == op:
+            if not hasattr(Runner, row["evaluator"]):
+                raise ProcedureError(f"{op} has no evaluator")
+            return row
+    raise ProcedureError(f"unknown operation {op}")
+
+
+def executable_document(document: dict) -> dict:
+    """The calculation, without labels, groups, or the edit revision."""
+    doc = copy.deepcopy(document)
+    for key in _STRIP_DOC:
+        doc.pop(key, None)
+    for proc in doc.get("procedures") or []:
+        if not isinstance(proc, dict):
+            continue
+        for key in _STRIP_PROC:
+            proc.pop(key, None)
+        _strip_steps(proc.get("steps"))
+    return doc
+
+
+def _strip_steps(steps) -> None:
+    if not isinstance(steps, list):
+        return
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        for key in _STRIP_STEP:
+            step.pop(key, None)
+        _strip_steps(step.get("steps"))
+        _strip_steps(step.get("then"))
+        _strip_steps(step.get("else"))
+
+
+def source_map(document: dict) -> list:
+    """Stable procedure, step, and field paths for the steps a plan will run."""
+    rows = []
+    for proc in document.get("procedures") or []:
+        if isinstance(proc, dict):
+            _map_steps(proc.get("steps") or [], str(proc.get("id") or ""), f"procedures.{proc.get('id')}.steps", rows)
+    return rows
+
+
+def _map_steps(steps, procedure: str, path: str, rows: list) -> None:
+    if not isinstance(steps, list):
+        return
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            continue
+        here = f"{path}.{index}"
+        op = step.get("op")
+        version = 1
+        for row in catalogue():
+            if row["op"] == op:
+                version = row["version"]
+                break
+        rows.append({
+            "procedure": procedure,
+            "step": index,
+            "op": op,
+            "path": here,
+            "version": version,
+        })
+        for key in ("steps", "then", "else"):
+            if isinstance(step.get(key), list):
+                _map_steps(step[key], procedure, f"{here}.{key}", rows)
+
+
+def _manifest(document: dict) -> list:
+    found = []
+    seen = set()
+    for row in source_map(document):
+        op = row.get("op")
+        if op in seen or op not in OPS:
+            continue
+        seen.add(op)
+        found.append({"op": op, "version": 1})
+    return sorted(found, key=lambda item: item["op"])
+
+
+def _plan_from_v1(document: dict) -> dict:
+    checked = normalize(document)
+    body = {
+        "compiler": COMPILER_VERSION,
+        "catalogue": catalogue_digest(),
+        "operations": _manifest(checked),
+        "document": executable_document(checked),
+    }
+    return {
+        "record": "plan",
+        "compiler": COMPILER_VERSION,
+        "catalogue_digest": body["catalogue"],
+        "digest": digest_of(body),
+        "revision": checked.get("revision"),
+        "document": checked,
+        "source": source_map(checked),
+        "operations": body["operations"],
+    }
+
+
+def compile_document(document: dict) -> dict:
+    """A plan, or every diagnostic. An invalid document does not publish."""
+    if not isinstance(document, dict):
+        return {"ok": False, "diagnostics": [_diag("procedures", "a ruleset is a procedure document", "INVALID")]}
+    version = document.get("version")
+    if version == 2:
+        return _compile_v2(document)
+    if version != 1:
+        return {"ok": False, "diagnostics": [_diag("procedures.version", "version 1 or 2 is required", "INVALID")]}
+    found = diagnose(document)
+    if found:
+        diagnostics = []
+        for row in found:
+            item = dict(row)
+            item["code"] = code_for(row)
+            diagnostics.append(item)
+        return {"ok": False, "diagnostics": diagnostics}
+    plan = _plan_from_v1(document)
+    return {"ok": True, "digest": plan["digest"], "plan": plan}
+
+
+def open_draft(document: dict, *, draft_id: str, base_revision: str = "") -> dict:
+    """A mutable document. Diagnostics stay on the draft. It is not a plan."""
+    compiled = compile_document(document) if isinstance(document, dict) else {"diagnostics": []}
+    return {
+        "record": "draft",
+        "id": draft_id,
+        "base_revision": base_revision,
+        "sequence": 0,
+        "document": copy.deepcopy(document) if isinstance(document, dict) else document,
+        "diagnostics": list(compiled.get("diagnostics") or []),
+    }
+
+
+def publish(document: dict, *, ruleset_id: str) -> dict:
+    """An immutable ruleset revision. The digest names the calculation."""
+    compiled = compile_document(document)
+    if not compiled.get("ok"):
+        found = compiled.get("diagnostics") or []
+        message = found[0]["message"] if found else "this ruleset cannot be published"
+        raise ProcedureError(message, found)
+    plan = compiled["plan"]
+    return {
+        "record": "ruleset",
+        "id": ruleset_id,
+        "revision": document.get("revision"),
+        "digest": plan["digest"],
+        "plan": copy.deepcopy(plan),
+    }
+
+
+def scenario_record(scenario_id: str, *, ruleset_digest: str, bindings: dict | None = None) -> dict:
+    """Pins a ruleset calculation. Bindings are the scenario's, not the procedure's."""
+    bound = copy.deepcopy(bindings or {})
+    return {
+        "record": "scenario",
+        "id": scenario_id,
+        "ruleset": ruleset_digest,
+        "bindings": bound,
+        "digest": digest_of({"ruleset": ruleset_digest, "bindings": bound}),
+    }
+
+
+class PlanStore:
+    """Plans are immutable and addressed by digest."""
+
+    def __init__(self):
+        self.plans: dict[str, dict] = {}
+
+    def add(self, published: dict) -> None:
+        digest = published["digest"]
+        if digest not in self.plans:
+            self.plans[digest] = copy.deepcopy(published["plan"])
+
+    def pin(self, published: dict, *, campaign_id: str) -> dict:
+        """A campaign remembers the digest, not the ruleset's name."""
+        self.add(published)
+        return {
+            "record": "campaign",
+            "id": campaign_id,
+            "digest": published["digest"],
+            "catalogue": published["plan"]["catalogue_digest"],
+            "ruleset": published["id"],
+            "revision": published["revision"],
+        }
+
+    def resolve(self, pin: dict, procedure_id: str, inputs: dict | None = None, **kwargs):
+        plan = self.plans.get(pin.get("digest"))
+        if plan is None:
+            raise ProcedureError("PLAN_UNAVAILABLE")
+        if pin.get("catalogue") and pin["catalogue"] != plan["catalogue_digest"]:
+            raise ProcedureError("PLAN_UNAVAILABLE")
+        return run(
+            plan["document"], procedure_id, inputs or {},
+            revision=plan["document"].get("revision"), **kwargs,
+        )
+
+
+def _compile_v2(document: dict) -> dict:
+    found = diagnose_v2(document)
+    if found:
+        return {"ok": False, "diagnostics": found}
+    lowered = lower_v2(document)
+    plan = _plan_from_v1(lowered)
+    return {"ok": True, "digest": plan["digest"], "plan": plan}
+
+
+def diagnose_v2(document: dict) -> list:
+    diags = []
+    if not isinstance(document, dict):
+        return [_diag("procedures", "a ruleset is a procedure document", "INVALID")]
+    allowed = {
+        "version", "id", "revision", "catalogue", "capabilities", "runtime",
+        "definitions", "behaviour", "entry", "presentation",
+    }
+    for key in document:
+        if key not in allowed:
+            diags.append(_diag(f"procedures.{key}", f"unknown field {key}", "UNKNOWN_FIELD"))
+    if document.get("version") != 2:
+        diags.append(_diag("procedures.version", "version 2 is required", "INVALID"))
+    if not str(document.get("id") or "").strip():
+        diags.append(_diag("procedures.id", "a document id is required", "INVALID"))
+    if not str(document.get("revision") or "").strip():
+        diags.append(_diag("procedures.revision", "a ruleset revision is required", "INVALID"))
+    if document.get("runtime") != "procedure":
+        diags.append(_diag("procedures.runtime", "runtime must be procedure", "INVALID"))
+    if document.get("catalogue") != catalogue_digest():
+        diags.append(_diag("procedures.catalogue", "the catalogue digest does not match this host", "PLAN_UNAVAILABLE"))
+    capabilities = document.get("capabilities")
+    if not isinstance(capabilities, list) or not capabilities:
+        diags.append(_diag("procedures.capabilities", "name the operations this document requires", "INVALID"))
+        capabilities = []
+    known = set(OPS)
+    for op in capabilities:
+        if op not in known:
+            diags.append(_diag(f"procedures.capabilities.{op}", f"{op} is not in the published catalogue", "UNKNOWN_OPERATION"))
+    behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
+    procedures = behaviour.get("procedures")
+    if not isinstance(procedures, list) or not procedures:
+        diags.append(_diag("behaviour.procedures", "a ruleset needs a procedure", "INVALID"))
+        procedures = []
+    entry = document.get("entry") if isinstance(document.get("entry"), dict) else {}
+    start = str(entry.get("start") or "")
+    ids = [row.get("id") for row in procedures if isinstance(row, dict)]
+    if not start or start not in ids:
+        diags.append(_diag("entry.start", "the entry names a procedure in this document", "MISSING_REFERENCE"))
+    for action in entry.get("actions") or []:
+        if action not in ids:
+            diags.append(_diag(f"entry.actions.{action}", "missing reference " + str(action), "MISSING_REFERENCE"))
+    if entry.get("resume") not in (None, "continue", "restart"):
+        diags.append(_diag("entry.resume", "resume is continue or restart", "INVALID"))
+    for proc in procedures:
+        if not isinstance(proc, dict):
+            continue
+        for step in proc.get("steps") or []:
+            if isinstance(step, dict) and step.get("op") not in capabilities:
+                diags.append(_diag(
+                    f"procedures.{proc.get('id')}.steps",
+                    f"{step.get('op')} is not a capability of this document",
+                    "UNKNOWN_OPERATION",
+                ))
+    if not diags:
+        lowered = lower_v2(document)
+        for row in diagnose(lowered):
+            item = dict(row)
+            item["code"] = code_for(row)
+            diags.append(item)
+    return diags
+
+
+def lower_v2(document: dict) -> dict:
+    """Version 2 presentation stays out of the version 1 plan."""
+    definitions = document.get("definitions") if isinstance(document.get("definitions"), dict) else {}
+    behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
+    return document_from_parts(
+        behaviour.get("procedures") or [],
+        revision=str(document.get("revision") or "1"),
+        definitions=definitions,
+    )
+
+
+def document_from_parts(procedures: list, *, revision: str, definitions: dict) -> dict:
+    return document(
+        procedures,
+        revision=revision,
+        resources=definitions.get("resources"),
+        tracks=definitions.get("tracks"),
+        zones=definitions.get("zones"),
+        cards=definitions.get("cards"),
+        tokens=definitions.get("tokens"),
+        conditions=definitions.get("conditions"),
+        time=definitions.get("time"),
+        ends=definitions.get("ends"),
+        events=definitions.get("events"),
+        sheet=definitions.get("sheet"),
+    )
+
+
+def halve_then_add(total: int, bonus: int, rounding: str = "floor") -> int:
+    """Floor the half, then add. 7 and 2 make 5, not 4."""
+    halved = _calc("half", [total], rounding)
+    return _calc("add", [halved, bonus], rounding)
+
+
+def halve_of_sum(total: int, bonus: int, rounding: str = "floor") -> int:
+    """Add first, then floor the half. 7 and 2 make 4."""
+    return _calc("half", [_calc("add", [total, bonus], rounding)], rounding)
+
+
+def make_type(type_id: str, fields: list) -> dict:
+    return {"record": "type", "id": type_id, "fields": copy.deepcopy(fields)}
+
+
+def make_definition(definition_id: str, type_id: str, *, label: str, fields=None, abilities=None) -> dict:
+    return {
+        "record": "definition",
+        "id": definition_id,
+        "type": type_id,
+        "label": label,
+        "fields": copy.deepcopy(fields or {}),
+        "abilities": copy.deepcopy(abilities or []),
+    }
+
+
+def make_instance(instance_id: str, definition_id: str, *, owner: str, controller: str | None = None, fields=None) -> dict:
+    return {
+        "record": "instance",
+        "id": instance_id,
+        "definition": definition_id,
+        "owner": owner,
+        "controller": controller if controller is not None else owner,
+        "fields": copy.deepcopy(fields or {}),
+        "zone": None,
+    }
+
+
+def make_zone(zone_id: str, *, owner: str, kinds: list, capacity: int | None = None, audience: str = "public") -> dict:
+    return {
+        "record": "zone",
+        "id": zone_id,
+        "owner": owner,
+        "kinds": list(kinds),
+        "capacity": capacity,
+        "audience": audience,
+        "members": [],
+    }
+
+
+def make_relation(relation_id: str, source: str, dest: str, role: str) -> dict:
+    return {"record": "relation", "id": relation_id, "source": source, "dest": dest, "role": role}
+
+
+def rename_definition(definition: dict, label: str) -> dict:
+    """A new label. The id, and every reference to it, stay."""
+    renamed = copy.deepcopy(definition)
+    renamed["label"] = label
+    return renamed
+
+
+def duplicate_definition(definition: dict) -> dict:
+    """New ids for the definition and its abilities. External names stay."""
+    copy_of = copy.deepcopy(definition)
+    owned = {copy_of["id"]}
+    for ability in copy_of.get("abilities") or []:
+        if isinstance(ability, dict) and ability.get("id"):
+            owned.add(ability["id"])
+    mapping = {old: _fresh(old) for old in owned}
+    _rewrite(copy_of, mapping, owned)
+    return copy_of
+
+
+def _fresh(old: str) -> str:
+    if old.endswith("-copy"):
+        return old + "-2"
+    return old + "-copy"
+
+
+def _rewrite(node, mapping: dict, owned: set) -> None:
+    if isinstance(node, dict):
+        for key, value in list(node.items()):
+            if isinstance(value, str) and value in owned:
+                node[key] = mapping[value]
+            else:
+                _rewrite(value, mapping, owned)
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            if isinstance(value, str) and value in owned:
+                node[index] = mapping[value]
+            else:
+                _rewrite(value, mapping, owned)
+
+
+class World:
+    """Definitions, instances, and one primary zone each."""
+
+    def __init__(self):
+        self.types: dict[str, dict] = {}
+        self.definitions: dict[str, dict] = {}
+        self.instances: dict[str, dict] = {}
+        self.zones: dict[str, dict] = {}
+        self.relations: list[dict] = []
+
+    def add_type(self, row: dict) -> None:
+        self.types[row["id"]] = row
+
+    def add_definition(self, row: dict) -> None:
+        self.definitions[row["id"]] = row
+
+    def add_instance(self, row: dict) -> None:
+        self.instances[row["id"]] = copy.deepcopy(row)
+
+    def add_zone(self, row: dict) -> None:
+        self.zones[row["id"]] = copy.deepcopy(row)
+
+    def place(self, instance_id: str, zone_id: str) -> None:
+        inst = self.instances[instance_id]
+        zone = self.zones[zone_id]
+        definition = self.definitions.get(inst["definition"])
+        kind = definition["type"] if definition else inst.get("kind")
+        if zone["kinds"] and kind not in zone["kinds"]:
+            raise ProcedureError("WRONG_KIND")
+        if zone["capacity"] is not None and instance_id not in zone["members"] and len(zone["members"]) >= zone["capacity"]:
+            raise ProcedureError("ZONE_FULL")
+        for other in self.zones.values():
+            if instance_id in other["members"]:
+                other["members"].remove(instance_id)
+        zone["members"].append(instance_id)
+        inst["zone"] = zone_id
+
+    def retire_definition(self, definition_id: str) -> None:
+        """A later edition may drop a definition. Pinned instances keep their id."""
+        self.definitions.pop(definition_id, None)
+
+    def relate(self, source: str, dest: str, role: str) -> dict:
+        if role == "contains" and self._reaches(dest, source):
+            raise ProcedureError("CONTAINMENT_CYCLE")
+        row = make_relation(f"{source}:{role}:{dest}", source, dest, role)
+        self.relations.append(row)
+        return row
+
+    def _reaches(self, start: str, goal: str) -> bool:
+        seen = set()
+        pile = [start]
+        while pile:
+            current = pile.pop()
+            if current == goal:
+                return True
+            if current in seen:
+                continue
+            seen.add(current)
+            for row in self.relations:
+                if row["role"] == "contains" and row["source"] == current:
+                    pile.append(row["dest"])
+        return False
+
+
+def sample_v1() -> dict:
+    """The pair and the gap. Two procedures, one captured roll, one pure difference."""
+    pair = construct(
+        "pair", "Read a pair",
+        [
+            {"op": "roll", "as": "dice", "count": {"lit": 2}, "sides": 20},
+            {"op": "set", "name": "high", "type": "number", "value": {"read": "dice", "reading": "highest"}},
+            {"op": "set", "name": "sum", "type": "number", "value": {"read": "dice", "reading": "sum"}},
+        ],
+        outputs=[{"name": "high", "type": "number"}, {"name": "sum", "type": "number"}],
+    )
+    gap = construct(
+        "gap", "Read the gap",
+        [{"op": "set", "name": "difference", "type": "number",
+          "value": {"calc": "sub", "of": [{"ref": "input.left"}, {"ref": "input.right"}]}}],
+        inputs=[{"name": "left", "type": "number"}, {"name": "right", "type": "number"}],
+        outputs=[{"name": "difference", "type": "number"}],
+    )
+    return document([pair, gap], revision="sample-1")
