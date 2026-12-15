@@ -519,6 +519,25 @@ class Archive:
         ).fetchone()
         return json.loads(row["document"]) if row else None
 
+    def note_command(self, campaign_id: str, command_row: dict) -> None:
+        """Record a proposal or confirmation without touching the open session."""
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO procedure_commands
+                    (campaign_id, command_id, kind, request_digest, result, receipt)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    campaign_id,
+                    command_row["command_id"],
+                    command_row["kind"],
+                    command_row["request"],
+                    json.dumps(command_row["stored"]),
+                    command_row["receipt"],
+                ),
+            )
+
     def command(self, campaign_id: str, command_id: str):
         row = self.conn.execute(
             """
@@ -841,6 +860,89 @@ class Host:
             events,
         )
         return response
+
+    def accept_offer(self, offer: dict, *, seat: str) -> dict:
+        """A seat's request. The host derives the actor and refuses a client total."""
+        allowed = {
+            "command_id", "campaign_id", "root_id", "seen_sequence",
+            "prompt_epoch", "kind", "decision_id", "selections", "procedure",
+        }
+        unknown = [key for key in offer if key not in allowed]
+        if unknown:
+            raise ProcedureError("unknown field " + str(unknown[0]))
+        if offer.get("campaign_id") not in (None, self.campaign_id):
+            raise ProcedureError("campaign mismatch")
+        kind = offer.get("kind")
+        if kind not in ("start", "answer", "pass", "propose", "confirm", "rule", "intervene", "recover"):
+            raise ProcedureError("unknown command")
+        if kind in ("rule", "intervene") and seat != "gm":
+            raise ProcedureError("denied")
+        current = self.archive.session(self.campaign_id)
+        if "seen_sequence" in offer and current is not None and int(offer["seen_sequence"]) != int(current["sequence"]):
+            raise ProcedureError("revalidate")
+        if kind in ("propose", "confirm"):
+            return self._decision(offer, seat, kind)
+        internal = {
+            "command_id": str(offer.get("command_id") or ""),
+            "kind": kind,
+            "seat": seat,
+            "procedure": offer.get("procedure"),
+        }
+        if kind == "answer":
+            internal["choice"] = {
+                "step": offer.get("decision_id"),
+                "selections": list(offer.get("selections") or []),
+            }
+        return self.command(internal)
+
+    def _decision(self, offer: dict, seat: str, kind: str) -> dict:
+        command_id = str(offer.get("command_id") or "")
+        request = digest_of({key: value for key, value in offer.items() if key != "command_id"})
+        existing = self.archive.command(self.campaign_id, command_id)
+        if existing is not None:
+            if existing["request"] != request:
+                raise ProcedureError("reused command")
+            return existing["result"]["response"]
+        decision = str(offer.get("decision_id") or "")
+        selections = list(offer.get("selections") or [])
+        if not decision:
+            raise ProcedureError("a proposal needs a decision")
+        if kind == "confirm":
+            proposal = self._proposal(decision, seat)
+            if proposal is None or proposal["selections"] != selections:
+                raise ProcedureError("denied")
+        response = {
+            "status": "confirmed" if kind == "confirm" else "proposed",
+            "receipt": command_id,
+            "decision_id": decision,
+            "selections": selections,
+        }
+        self.archive.note_command(
+            self.campaign_id,
+            {
+                "command_id": command_id,
+                "kind": kind,
+                "request": request,
+                "stored": {"response": response, "seat": seat},
+                "receipt": command_id,
+            },
+        )
+        return response
+
+    def _proposal(self, decision: str, seat: str):
+        rows = self.archive.conn.execute(
+            """
+            SELECT result FROM procedure_commands
+            WHERE campaign_id = ? AND kind = 'propose'
+            """,
+            (self.campaign_id,),
+        ).fetchall()
+        for row in rows:
+            stored = json.loads(row["result"])
+            response = stored.get("response") or {}
+            if stored.get("seat") == seat and response.get("decision_id") == decision:
+                return response
+        return None
 
     def view(self, who: str) -> dict:
         current = self.archive.session(self.campaign_id)

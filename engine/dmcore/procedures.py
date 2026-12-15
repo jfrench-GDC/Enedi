@@ -2746,11 +2746,16 @@ def save_case(doc: dict, procedure_id: str, inputs: dict, result: dict, *, seed:
 
 
 def replay(case: dict) -> dict:
-    return run(
+    result = run(
         case["document"], case["procedure"], case.get("inputs") or {},
         seed=int(case.get("seed") or 1), choices=case.get("choices") or [],
         revision=case.get("revision"),
     )
+    post = (case.get("expect") or {}).get("post")
+    actual = {"status": result["status"], "outputs": result["outputs"]}
+    if post is not None and post != actual:
+        raise ProcedureError("divergent")
+    return result
 
 
 def view(result: dict, who: str) -> dict:

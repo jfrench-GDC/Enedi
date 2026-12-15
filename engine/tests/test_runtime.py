@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from dmcore.contract import publish
-from dmcore.procedures import construct, document, run, view
+from dmcore.procedures import construct, document, replay, run, view
 from dmcore.runtime import (
     LIMITS, Archive, Group, Host, Round, commit_campaign_segment, commit_total, consequences,
     dispose, expire_effect, load_effects, make_effect, pin_campaign_plan, read_derived,
@@ -509,6 +509,80 @@ class TestCampaignSegment(unittest.TestCase):
             recovered.close()
         finally:
             folder.cleanup()
+
+
+class TestOffer(unittest.TestCase):
+    def test_an_offer_refuses_a_client_total_and_a_stale_sequence(self):
+        hidden = construct("hidden", "Hidden", [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}])
+        look = construct(
+            "look", "Look",
+            [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+            outputs=[{"name": "n", "type": "number"}],
+        )
+        host = _host(document([look, hidden], revision="offer"), "camp")
+        host.published["plan"]["public"] = ["look"]
+        with self.assertRaises(ProcedureError) as forced:
+            host.accept_offer({
+                "command_id": "c-force", "campaign_id": "camp", "kind": "start",
+                "procedure": "look", "force": {"n": [1]},
+            }, seat="ada")
+        self.assertIn("unknown field", str(forced.exception))
+        self.assertNotIn("omen", str(forced.exception))
+        started = host.accept_offer({
+            "command_id": "c-704", "campaign_id": "camp", "kind": "start",
+            "procedure": "look", "seen_sequence": 0, "root_id": "r-27",
+        }, seat="ada")
+        self.assertEqual(started["outputs"]["n"], 1)
+        self.assertEqual(started["receipt"], "c-704")
+        with self.assertRaises(ProcedureError) as stale:
+            host.accept_offer({
+                "command_id": "c-stale", "campaign_id": "camp", "kind": "start",
+                "procedure": "look", "seen_sequence": 0,
+            }, seat="ada")
+        self.assertEqual(str(stale.exception), "revalidate")
+        with self.assertRaises(ProcedureError) as private:
+            host.accept_offer({
+                "command_id": "c-hidden", "campaign_id": "camp", "kind": "start",
+                "procedure": "hidden",
+            }, seat="ada")
+        self.assertEqual(str(private.exception), "not a public entry")
+        proposed = host.accept_offer({
+            "command_id": "c-propose", "campaign_id": "camp", "kind": "propose",
+            "decision_id": "d-19", "selections": ["omen-9"], "prompt_epoch": 3,
+        }, seat="ada")
+        self.assertEqual(proposed["status"], "proposed")
+        with self.assertRaises(ProcedureError) as denied:
+            host.accept_offer({
+                "command_id": "c-other", "campaign_id": "camp", "kind": "confirm",
+                "decision_id": "d-19", "selections": ["omen-9"],
+            }, seat="bo")
+        self.assertEqual(str(denied.exception), "denied")
+        self.assertNotIn("omen-9", str(denied.exception))
+        confirmed = host.accept_offer({
+            "command_id": "c-confirm", "campaign_id": "camp", "kind": "confirm",
+            "decision_id": "d-19", "selections": ["omen-9"],
+        }, seat="ada")
+        self.assertEqual(confirmed["status"], "confirmed")
+        self.assertEqual(
+            host.accept_offer({
+                "command_id": "c-confirm", "campaign_id": "camp", "kind": "confirm",
+                "decision_id": "d-19", "selections": ["omen-9"],
+            }, seat="ada")["receipt"],
+            "c-confirm",
+        )
+        first = run(document([look], revision="offer"), "look")
+        replay({
+            "document": document([look], revision="offer"),
+            "procedure": "look",
+            "expect": {"post": {"status": first["status"], "outputs": first["outputs"]}},
+        })
+        with self.assertRaises(ProcedureError) as divergent:
+            replay({
+                "document": document([look], revision="offer"),
+                "procedure": "look",
+                "expect": {"post": {"status": "completed", "outputs": {"n": 9}}},
+            })
+        self.assertEqual(str(divergent.exception), "divergent")
 
 
 class TestProjection(unittest.TestCase):
