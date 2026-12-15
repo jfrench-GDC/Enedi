@@ -1,0 +1,445 @@
+use crate::model::*;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Serialize)]
+pub struct Diagnostic {
+    pub path: String,
+    pub code: &'static str,
+    pub message: String,
+}
+#[derive(Debug, Serialize, Default)]
+pub struct Report {
+    pub diagnostics: Vec<Diagnostic>,
+    pub index: BTreeMap<String, String>,
+    pub readers: BTreeMap<String, BTreeSet<String>>,
+    pub affected: BTreeMap<String, BTreeSet<String>>,
+    pub actions: BTreeMap<String, Vec<String>>,
+    pub digest: Option<String>,
+    pub plan: Option<Value>,
+}
+#[derive(Default)]
+struct Checks {
+    report: Report,
+    kinds: BTreeMap<String, &'static str>,
+    numeric: BTreeSet<String>,
+}
+fn atom(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+impl Checks {
+    fn error(&mut self, path: &str, code: &'static str, message: impl Into<String>) {
+        self.report.diagnostics.push(Diagnostic {
+            path: path.into(),
+            code,
+            message: message.into(),
+        })
+    }
+    fn register(&mut self, key: String, kind: &'static str, path: String) {
+        if self.kinds.insert(key.clone(), kind).is_some() {
+            self.error(&path, "DUPLICATE_ID", &key);
+        }
+        self.report.index.insert(key, path);
+    }
+    fn link(&mut self, src: &str, path: &str, key: &str, accepted: &[&str]) {
+        if !self.kinds.get(key).is_some_and(|k| accepted.contains(k)) {
+            self.error(
+                path,
+                "INVALID_REFERENCE",
+                format!("{key} must refer to {}", accepted.join(" or ")),
+            );
+        } else {
+            self.report
+                .readers
+                .entry(key.into())
+                .or_default()
+                .insert(src.into());
+        }
+    }
+    fn amount(&mut self, src: &str, path: &str, a: &Amount) {
+        if let Amount::Read(k) = a {
+            if !self.numeric.contains(k) {
+                self.error(path, "NON_NUMERIC", k);
+            } else {
+                self.link(src, path, k, &["value", "field", "resource", "track"]);
+            }
+        }
+    }
+    fn cost(&mut self, src: &str, path: &str, c: &Cost) {
+        self.link(
+            src,
+            &format!("{path}/account"),
+            &c.account,
+            &["track", "resource"],
+        );
+        self.amount(src, &format!("{path}/amount"), &c.amount);
+        if matches!(c.amount, Amount::Literal(n) if n < 0) {
+            self.error(path, "NEGATIVE_COST", "Cost must be non-negative")
+        }
+    }
+    fn effect(&mut self, src: &str, path: &str, e: &Effect) {
+        match e {
+            Effect::Adjust { account, delta } => {
+                self.link(
+                    src,
+                    &format!("{path}/account"),
+                    account,
+                    &["track", "resource"],
+                );
+                self.amount(src, &format!("{path}/delta"), delta);
+            }
+            Effect::Call { procedure } => {
+                self.link(src, &format!("{path}/procedure"), procedure, &["procedure"])
+            }
+            Effect::Apply { condition } => {
+                self.link(src, &format!("{path}/condition"), condition, &["condition"])
+            }
+        }
+    }
+    fn effects(&mut self, src: &str, path: &str, es: &[Effect]) {
+        for (i, e) in es.iter().enumerate() {
+            self.effect(src, &format!("{path}/{i}"), e)
+        }
+    }
+    fn modifiers(&mut self, key: &str, path: &str, mods: &[Modifier]) {
+        for (j, m) in mods.iter().enumerate() {
+            let at = format!("{path}/modifiers/{j}");
+            self.amount(
+                key,
+                &format!("{at}/target"),
+                &Amount::Read(m.target.clone()),
+            );
+            self.amount(key, &format!("{at}/delta"), &m.delta);
+        }
+    }
+    fn value(&mut self, src: &str, path: &str, v: &TypedValue) {
+        match v {
+            TypedValue::Instrument(k) => self.link(src, path, k, &["die"]),
+            TypedValue::Lookup(k) => self.link(src, path, k, &["table"]),
+            _ => {}
+        }
+    }
+}
+
+/// Qualified names are owner.kind.local_id. The owner and template keys of
+/// abilities are preserved even when several objects expose the same verb.
+pub fn compile(doc: &Ruleset) -> Report {
+    let mut c = Checks::default();
+    let r = &doc.rules;
+    let mut owners = BTreeSet::new();
+    for (i, o) in r.owners.iter().enumerate() {
+        if !atom(&o.id) || !owners.insert(&o.id) {
+            c.error(&format!("/rules/owners/{i}/id"), "INVALID_OWNER", &o.id);
+        }
+    }
+    let mut windows = BTreeMap::new();
+    macro_rules! register {
+        ($($rows:ident => $kind:literal),* $(,)?) => {
+            $(for (i, x) in r.$rows.iter().enumerate() {
+                let path = format!("/rules/{}/{i}", stringify!($rows));
+                if !owners.contains(&x.owner) {
+                    c.error(&format!("{path}/owner"), "UNKNOWN_OWNER", &x.owner);
+                }
+                if !atom(&x.id) {
+                    c.error(&format!("{path}/id"), "INVALID_ID", &x.id);
+                }
+                c.register(format!("{}.{}.{}", x.owner, $kind, x.id), $kind, path);
+            })*
+        };
+    }
+    register!(
+        fields => "field",
+        values => "value",
+        tracks => "track",
+        resources => "resource",
+        dice => "die",
+        zones => "zone",
+        decks => "deck",
+        object_types => "type",
+        templates => "template",
+        places => "place",
+        connections => "connection",
+        climates => "climate",
+        conditions => "condition",
+        clocks => "clock",
+        tables => "table",
+        procedures => "procedure",
+        actions => "action",
+        seats => "seat",
+    );
+    macro_rules! each {
+        ($rows:ident,$kind:literal,|$x:ident,$key:ident,$path:ident| $body:block) => {
+            for (i, $x) in r.$rows.iter().enumerate() {
+                let $key = &format!("{}.{}.{}", $x.owner, $kind, $x.id);
+                let $path = &format!("/rules/{}/{i}", stringify!($rows));
+                $body
+            }
+        };
+    }
+    for (rows, kind) in [(&r.fields, "field"), (&r.values, "value")] {
+        for x in rows {
+            let key = format!("{}.{kind}.{}", x.owner, x.id);
+            if matches!(x.initial, TypedValue::Number(_)) {
+                c.numeric.insert(key.clone());
+            }
+            c.value(
+                &key,
+                &format!("{}/initial", c.report.index[&key]),
+                &x.initial,
+            );
+        }
+    }
+    for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
+        for x in rows {
+            let key = format!("{}.{kind}.{}", x.owner, x.id);
+            if !(x.min..=x.max).contains(&x.initial) {
+                c.error(
+                    &format!("{}/initial", c.report.index[&key]),
+                    "OUT_OF_RANGE",
+                    "Initial balance is outside its bounds",
+                )
+            }
+            c.numeric.insert(key);
+        }
+    }
+    each!(dice, "die", |x, key, path| {
+        if x.faces.is_empty() || x.faces.iter().any(|f| f.weight == 0) {
+            c.error(&format!("{path}/faces"), "INVALID_FACES", key)
+        }
+    });
+    each!(object_types, "type", |x, key, path| {
+        for (i, id) in x.fields.iter().enumerate() {
+            c.link(key, &format!("{path}/fields/{i}"), id, &["field"])
+        }
+    });
+    each!(templates, "template", |x, key, path| {
+        c.link(
+            key,
+            &format!("{path}/object_type"),
+            &x.object_type,
+            &["type"],
+        );
+        for (j, a) in x.abilities.iter().enumerate() {
+            let p = format!("{path}/abilities/{j}");
+            let id = format!("{key}.ability.{}", a.id);
+            if !atom(&a.id) {
+                c.error(&p, "INVALID_ID", &a.id)
+            }
+            c.register(id.clone(), "ability", p.clone());
+            windows.insert(id.clone(), a.window);
+            for (k, cost) in a.costs.iter().enumerate() {
+                c.cost(&id, &format!("{p}/costs/{k}"), cost)
+            }
+            c.effects(&id, &format!("{p}/effects"), &a.effects);
+        }
+    });
+    let mut usage: BTreeMap<&str, usize> = BTreeMap::new();
+    each!(decks, "deck", |x, key, path| {
+        c.link(key, &format!("{path}/zone"), &x.zone, &["zone"]);
+        *usage.entry(&x.zone).or_default() += x.cards.len();
+        for (j, card) in x.cards.iter().enumerate() {
+            c.link(key, &format!("{path}/cards/{j}"), card, &["template"])
+        }
+    });
+    each!(zones, "zone", |x, key, path| {
+        if usage.get(key.as_str()).copied().unwrap_or(0) > x.capacity as usize {
+            c.error(path, "ZONE_FULL", key)
+        }
+    });
+    each!(places, "place", |x, key, path| {
+        c.effects(key, &format!("{path}/on_enter"), &x.on_enter)
+    });
+    each!(connections, "connection", |x, key, path| {
+        c.link(key, &format!("{path}/from"), &x.from, &["place"]);
+        c.link(key, &format!("{path}/to"), &x.to, &["place"]);
+        for (i, cost) in x.costs.iter().enumerate() {
+            c.cost(key, &format!("{path}/costs/{i}"), cost)
+        }
+    });
+    each!(climates, "climate", |x, key, path| {
+        c.modifiers(key, path, &x.modifiers)
+    });
+    each!(conditions, "condition", |x, key, path| {
+        c.modifiers(key, path, &x.modifiers);
+        if x.turns == 0 {
+            c.error(path, "ZERO_DURATION", key)
+        }
+    });
+    each!(clocks, "clock", |x, key, path| {
+        if x.segments == 0 {
+            c.error(path, "EMPTY_CLOCK", key)
+        }
+        c.effects(key, &format!("{path}/complete"), &x.complete);
+    });
+    each!(tables, "table", |x, key, path| {
+        let mut next = i128::from(x.min);
+        for (j, b) in x.rows.iter().enumerate() {
+            let p = format!("{path}/rows/{j}");
+            if i128::from(b.low) != next || b.low > b.high {
+                c.error(&p, "INVALID_BAND", "Expected contiguous, ordered bands")
+            }
+            c.value(key, &format!("{p}/result"), &b.result);
+            next = i128::from(b.high) + 1;
+        }
+        if x.min > x.max || next != i128::from(x.max) + 1 {
+            c.error(path, "TABLE_DOMAIN", key)
+        }
+    });
+    each!(procedures, "procedure", |x, key, path| {
+        if x.steps.is_empty() {
+            c.error(path, "EMPTY_PROCEDURE", key)
+        }
+        for (j, s) in x.steps.iter().enumerate() {
+            let p = format!("{path}/steps/{j}");
+            match s {
+                Step::Pay { cost } => c.cost(key, &format!("{p}/cost"), cost),
+                Step::Effect { effect } => c.effect(key, &format!("{p}/effect"), effect),
+                Step::Roll { die } => c.link(key, &format!("{p}/die"), die, &["die"]),
+                Step::Travel { connection } => {
+                    c.link(key, &format!("{p}/connection"), connection, &["connection"])
+                }
+                Step::Invoke { ability, window } => {
+                    c.link(key, &format!("{p}/ability"), ability, &["ability"]);
+                    if windows.get(ability) != Some(window) {
+                        c.error(&format!("{p}/window"), "WINDOW_MISMATCH", ability)
+                    }
+                }
+                Step::Tick { clock, amount } => {
+                    c.link(key, &format!("{p}/clock"), clock, &["clock"]);
+                    c.amount(key, &format!("{p}/amount"), amount)
+                }
+                Step::Lookup { table, input } => {
+                    c.link(key, &format!("{p}/table"), table, &["table"]);
+                    c.amount(key, &format!("{p}/input"), input)
+                }
+                Step::Compare {
+                    left,
+                    right,
+                    pass,
+                    fail,
+                } => {
+                    c.amount(key, &format!("{p}/left"), left);
+                    c.amount(key, &format!("{p}/right"), right);
+                    c.effects(key, &format!("{p}/pass"), pass);
+                    c.effects(key, &format!("{p}/fail"), fail);
+                }
+            }
+        }
+    });
+    let seats: BTreeMap<_, _> = r
+        .seats
+        .iter()
+        .map(|x| (format!("{}.seat.{}", x.owner, x.id), x.role))
+        .collect();
+    let access: BTreeMap<_, _> = r
+        .procedures
+        .iter()
+        .map(|x| (format!("{}.procedure.{}", x.owner, x.id), x.access))
+        .collect();
+    each!(seats, "seat", |x, key, path| {
+        if x.role == Access::Helper {
+            c.error(path, "INVALID_SEAT", key)
+        }
+    });
+    each!(actions, "action", |x, key, path| {
+        c.link(key, &format!("{path}/seat"), &x.seat, &["seat"]);
+        c.link(
+            key,
+            &format!("{path}/procedure"),
+            &x.procedure,
+            &["procedure"],
+        );
+        if seats.get(&x.seat) != access.get(&x.procedure)
+            || access.get(&x.procedure) == Some(&Access::Helper)
+        {
+            c.error(path, "ENTRY_FORBIDDEN", key);
+        } else {
+            c.report
+                .actions
+                .entry(x.seat.clone())
+                .or_default()
+                .push(key.clone());
+        }
+    });
+    for (i, panel) in doc.presentation.panels.iter().enumerate() {
+        let path = format!("/presentation/panels/{i}");
+        if !seats.contains_key(&panel.seat) {
+            c.error(&path, "UNKNOWN_SEAT", &panel.seat)
+        }
+        for (j, k) in panel.bindings.iter().enumerate() {
+            if !c.kinds.contains_key(k)
+                || c.kinds.get(k) == Some(&"action")
+                    && !c
+                        .report
+                        .actions
+                        .get(&panel.seat)
+                        .is_some_and(|a| a.contains(k))
+            {
+                c.error(&format!("{path}/bindings/{j}"), "INVALID_BINDING", k)
+            }
+        }
+    }
+    // Direct readers retain the first edge for the inspector. The closure also
+    // includes consumers reached through a helper, clock, place or ability.
+    let modes: BTreeMap<_, _> = r
+        .procedures
+        .iter()
+        .map(|p| {
+            (
+                format!("{}.procedure.{}", p.owner, p.id),
+                p.automation_level,
+            )
+        })
+        .collect();
+    for (id, path) in &c.report.index {
+        let mut pending = vec![id];
+        let mut reached = BTreeSet::new();
+        while let Some(next) = pending.pop() {
+            if let Some(users) = c.report.readers.get(next) {
+                for user in users {
+                    if reached.insert(user.clone()) {
+                        pending.push(user)
+                    }
+                }
+            }
+        }
+        if reached.contains(id) && modes.contains_key(id) {
+            c.report.diagnostics.push(Diagnostic {
+                code: "UNBOUNDED_CALL",
+                path: path.clone(),
+                message: format!("Recursive procedure {id}"),
+            });
+        }
+        if modes.get(id).is_some_and(|m| *m != Automation::Automated) {
+            for caller in &reached {
+                if modes.get(caller) == Some(&Automation::Automated) {
+                    c.report.diagnostics.push(Diagnostic {
+                        code: "EXTERNAL_DECISION",
+                        path: format!("{}/automation_level", c.report.index[caller]),
+                        message: format!("Automated procedure reaches {id}"),
+                    });
+                }
+            }
+        }
+        if !reached.is_empty() {
+            c.report.affected.insert(id.clone(), reached);
+        }
+    }
+    if c.report.diagnostics.is_empty() {
+        let mut plan = json!({"format":doc.format,"rules":doc.rules});
+        plan.sort_all_objects();
+        c.report.digest = Some(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&plan).unwrap())
+        ));
+        c.report.plan = Some(plan);
+    } else {
+        c.report.actions.clear()
+    }
+    c.report
+}

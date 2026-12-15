@@ -1,7 +1,7 @@
 """Choose the procedure executor: this package's Python runner, or the Rust core.
 
-The Rust core (``core/`` in the repository, Python module ``enedi_core``) is a
-port of ``procedures.Runner`` that must reproduce every golden tape in
+The Rust core (``core/`` in the repository, Python module ``enedi_core``) ships a
+compiler first. An executor must reproduce every golden tape in
 ``tests/golden/procedure_tapes.json``. Until it is the default, a campaign opts in
 with ``executor="rust"`` on its host. A missing module is an error for that
 campaign, never a silent fall back to Python, so a table cannot change rules
@@ -26,10 +26,19 @@ EXECUTORS = (PYTHON, RUST)
 
 def rust_available() -> bool:
     try:
-        import enedi_core  # noqa: F401
+        import enedi_core
     except ImportError:
         return False
-    return True
+    return all(callable(getattr(enedi_core, name, None)) for name in ("start", "resume"))
+
+
+def compile_authoring(document: dict) -> dict:
+    """Compile the explicit authoring_v2 format. No runtime substitution."""
+    try:
+        from enedi_core import compile_authoring as compile_json
+    except ImportError as exc:
+        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(compile_json, json.dumps(document, allow_nan=False))
 
 
 def _core():
@@ -37,6 +46,8 @@ def _core():
         import enedi_core
     except ImportError as exc:
         raise ProcedureError("EXECUTOR_UNAVAILABLE: the Rust core is not installed") from exc
+    if not rust_available():
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: this core has no executor")
     return enedi_core
 
 

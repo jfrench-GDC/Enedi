@@ -30,7 +30,7 @@ from pathlib import Path
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
 
-from dmcore import procedures  # noqa: E402
+from dmcore import core_bridge, procedures  # noqa: E402
 from dmcore.contract import canonical, digest_of  # noqa: E402
 
 TAPES = ENGINE / "tests" / "golden" / "procedure_tapes.json"
@@ -182,13 +182,16 @@ def record() -> int:
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(loader.loadTestsFromName(name) for name in SUITES)
     outcome = unittest.TextTestRunner(verbosity=0, stream=sys.stderr).run(suite)
+    if not outcome.wasSuccessful() or not recorder.tapes:
+        print("Recording failed, original tapes retained", file=sys.stderr)
+        return 1
     recorder.write(TAPES)
     print(f"{len(recorder.tapes)} tapes, {len(recorder.documents)} documents -> {TAPES.relative_to(ENGINE)}")
     return 0 if outcome.wasSuccessful() else 1
 
 
-def replay(tape: dict, documents: dict) -> dict:
-    """Run one tape through the current Python runner and return its digests."""
+def replay(tape: dict, documents: dict, executor: str = core_bridge.PYTHON) -> dict:
+    """Run one tape through the selected bridge and return its digests."""
     doc = copy.deepcopy(documents[tape["document"]])
     if tape["kind"] == "start":
         session = copy.deepcopy(tape["session"])
@@ -196,21 +199,27 @@ def replay(tape: dict, documents: dict) -> dict:
         runner = procedures.Runner.from_dict(session)
         runner.listeners = copy.deepcopy(tape["listeners"])
         runner.break_after_pay = tape["break_after_pay"]
-        result = runner.start(tape["procedure"], copy.deepcopy(tape["inputs"]), actor=tape["actor"])
+        result = core_bridge.start_runner(
+            executor, runner, tape["procedure"], copy.deepcopy(tape["inputs"]), actor=tape["actor"]
+        )
     else:
         session = copy.deepcopy(tape["session"])
         session["document"] = doc
-        result = procedures.resume(session, copy.deepcopy(tape["choice"]),
-                                   break_after_pay=tape["break_after_pay"])
+        result = core_bridge.resume(
+            executor, session, copy.deepcopy(tape["choice"]), break_after_pay=tape["break_after_pay"]
+        )
     return digests(_plain(result))
 
 
-def check() -> int:
+def check(executor: str = core_bridge.PYTHON) -> int:
+    if executor == core_bridge.RUST and not core_bridge.rust_available():
+        print("EXECUTOR_UNAVAILABLE: no Rust executor to compare", file=sys.stderr)
+        return 2
     data = json.loads(TAPES.read_text(encoding="utf-8"))
     failures = 0
     for index, tape in enumerate(data["tapes"]):
         try:
-            got = replay(tape, data["documents"])
+            got = replay(tape, data["documents"], executor)
         except Exception as exc:  # a tape that now raises is a difference too
             got = {"error": f"{type(exc).__name__}: {exc}"}
         if got != tape["expect"]:
@@ -224,8 +233,11 @@ def check() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="replay the tapes instead of recording")
+    parser.add_argument("--executor", choices=core_bridge.EXECUTORS, default=core_bridge.PYTHON)
     args = parser.parse_args()
-    return check() if args.check else record()
+    if args.executor != core_bridge.PYTHON and not args.check:
+        parser.error("use --check when selecting the Rust executor")
+    return check(args.executor) if args.check else record()
 
 
 if __name__ == "__main__":

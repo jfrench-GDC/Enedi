@@ -1,0 +1,71 @@
+//! In-process authoring compiler. No legacy lowering or execution.
+mod compiler;
+pub mod model;
+pub use compiler::{compile, Report};
+use model::Ruleset;
+use serde_json::{json, Value};
+
+/// Every field is classified by its owning subdocument. Only rules and the
+/// format version enter the digest. No string-pattern checks on field names.
+pub fn schema() -> Value {
+    fn mark(x: &mut Value, role: &str) {
+        if let Some(props) = x.get_mut("properties").and_then(Value::as_object_mut) {
+            for v in props.values_mut() {
+                v["x-enedi-role"] = json!(role);
+            }
+        }
+        match x {
+            Value::Object(m) => {
+                for c in m.values_mut() {
+                    mark(c, role)
+                }
+            }
+            Value::Array(a) => {
+                for c in a {
+                    mark(c, role)
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut s = serde_json::to_value(schemars::schema_for!(Ruleset)).unwrap();
+    mark(&mut s, "executable");
+    s["properties"]["presentation"]["x-enedi-role"] = json!("presentation");
+    for key in ["Presentation", "Panel"] {
+        mark(&mut s["$defs"][key], "presentation")
+    }
+    s
+}
+
+pub fn compile_json(source: &str) -> Result<String, serde_json::Error> {
+    let doc: Ruleset = serde_json::from_str(source)?;
+    serde_json::to_string(&compile(&doc))
+}
+
+#[cfg(feature = "python")]
+mod python {
+    use super::*;
+    use pyo3::{exceptions::PyValueError, prelude::*};
+
+    #[pyfunction]
+    fn compile_authoring(source: &str) -> PyResult<String> {
+        compile_json(source).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+    #[pyfunction]
+    fn authoring_schema() -> String {
+        schema().to_string()
+    }
+    #[pyfunction]
+    fn round_trip(source: &str) -> PyResult<String> {
+        serde_json::from_str::<Ruleset>(source)
+            .and_then(|v| serde_json::to_string(&v))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+    #[pymodule]
+    fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
+        m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
+        m.add_function(wrap_pyfunction!(round_trip, m)?)?;
+        Ok(())
+    }
+}
