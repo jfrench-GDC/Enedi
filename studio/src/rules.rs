@@ -1724,10 +1724,47 @@ fn section_option(book: &crate::model::Book, section: &crate::model::RulingSecti
 
 fn with_readers(s: &Studio, k: &Kit, key: &str, control: El) -> El {
     let mut block = col().w_full().min_w(0.0).gap(4.0).key(format!("value-{key}")).child(control);
+    if key == "reactions_per_round" {
+        block = block.child(reaction_limit_value(s, k));
+    }
     if let Some(readers) = crate::procedure_ui::read_by(s, k, key) {
         block = block.child(readers);
     }
     block
+}
+
+/// Type, default, the live allowance, and what one extra response does.
+fn reaction_limit_value(s: &Studio, k: &Kit) -> El {
+    let current = s
+        .mechanic("reactions_per_round")
+        .and_then(|value| value.as_i64())
+        .unwrap_or(1)
+        .clamp(1, 9);
+    let case = if current == 1 {
+        "One response. A second is refused.".to_string()
+    } else {
+        format!("{current} responses. The next is refused.")
+    };
+    let standing = if current == 1 { "Using the default." } else { "Override." };
+    let standing_key = if current == 1 {
+        "value-reactions-inherited"
+    } else {
+        "value-reactions-override"
+    };
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .key("value-reactions-facts")
+        .child(shell::prose(k, "Type. Number").key("value-reactions-type-number"))
+        .child(shell::prose(k, "Default. 1").key("value-reactions-default-1"))
+        .child(shell::prose(k, &format!("Current. {current}")).key(format!("value-reactions-current-{current}")))
+        .child(
+            shell::prose(k, &format!("Open the pool sets the reaction allowance to {current}."))
+                .key(format!("value-reactions-step-{current}")),
+        )
+        .child(shell::prose(k, &case).key(format!("value-reactions-case-{current}")))
+        .child(shell::prose(k, standing).key(standing_key))
 }
 
 fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {

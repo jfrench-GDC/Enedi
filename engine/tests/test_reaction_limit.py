@@ -21,6 +21,17 @@ from ._util import BaseTest, FakeRoller, signature
 from .test_dicebound import dock, townsman_here
 
 
+def _allowance(profile):
+    """The number the pool step writes onto the reaction resource."""
+    for proc in profile["procedures"]["procedures"]:
+        if proc.get("id") != "open_pool":
+            continue
+        for step in proc.get("steps") or []:
+            if step.get("op") == "adjust" and step.get("resource") == "reaction":
+                return step["set"]["lit"]
+    raise AssertionError("open_pool has no reaction allowance")
+
+
 def _limit(eng, value, resolves=None):
     """Run ``eng`` under a ruleset whose ``reactions_per_round`` is ``value``.
 
@@ -376,6 +387,47 @@ class TestRoundsAndFoes(BaseTest):
         eng.resolve_pending("pc")
         self.assertIsNone(eng._resolve("pc").data.get("pending_attack_queue"))
         self.assertIsNone(eng._resolve("pc").data.get("pending_attack"))
+
+    def test_a_reopened_copy_at_two_allows_a_second_response(self):
+        """The limit, the pool step, and a second response survive reopening the copy."""
+        import tempfile
+        from pathlib import Path
+
+        from dmcore import systems
+        from dmcore.systems import save_profile
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(systems, "OVERLAY_DIR", Path(tmp)):
+            made = save_profile({"name": "Bell copy", "family": "dicebound"})
+            opened = copy.deepcopy(made)
+            opened["rules"]["reactions_per_round"] = 2
+            save_profile(opened)
+            reopened = systems.profile_for(made["id"])
+            self.assertEqual(reopened["rules"]["reactions_per_round"], 2)
+            self.assertEqual(_allowance(reopened), 2)
+            self.assertNotIn('"procedures"', Path(tmp, f"{made['id']}.json").read_text())
+            builtin = systems.profile_for("dicebound")
+            self.assertEqual(builtin["rules"]["reactions_per_round"], 1)
+            self.assertEqual(_allowance(builtin), 1)
+            self.assertFalse(Path(tmp, "dicebound.json").exists())
+            rules = copy.deepcopy(reopened["rules"])
+
+        # Combat stays on the Dicebound ruleset. The allowance is the reopened copy.
+        _, eng, _ = dock()
+        eng._rules = lambda: dict(rules)
+        self.assertEqual(eng.reaction_limit(), 2)
+        self.assertEqual(systems.profile_for("dicebound")["rules"]["reactions_per_round"], 1)
+        _stage(eng, foe_d20=10, pool={"Brawn": 1, "Finesse": 1, "Vision": 1})
+        eng.roller = FakeRoller(faces=[19])
+        eng.react("pc", "block")
+        state = eng.phase("pc")["reaction"]
+        self.assertEqual((state["used"], state["limit"], state["remaining"]), (1, 2, 1))
+        eng.roller = FakeRoller(faces=[19])
+        eng.react("pc", "dodge")
+        self.assertFalse(eng.phase("pc")["reaction"]["allowed"])
+        self.assertEqual(eng.phase("pc")["reaction"]["code"], "spent")
+        with self.assertRaises(ReactionSpentError):
+            eng.react("pc", "cover")
+        self.assertEqual(systems.profile_for("dicebound")["rules"]["reactions_per_round"], 1)
 
     def test_a_ruleset_value_of_two_changes_the_limit(self):
         _, eng, _ = dock()

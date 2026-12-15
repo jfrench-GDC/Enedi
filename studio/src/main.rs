@@ -1507,6 +1507,46 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_reaction_limit_of_two_reopens_on_the_value() {
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        click(&mut rt, "nav-design-values");
+        settle(&mut rt);
+        assert!(rt.find("value-reactions-current-1").is_some(), "the copy opens at the default");
+        assert!(rt.find("value-reactions-inherited").is_some());
+        assert!(rt.find("value-reactions-case-1").is_some());
+        assert!(rt.find("engine-read-reactions_per_round-open_pool").is_some(), "the pool reads the allowance");
+        rt.state.set_mechanic("reactions_per_round", serde_json::json!(2));
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("value-reactions-type-number").is_some());
+        assert!(rt.find("value-reactions-default-1").is_some(), "the default stays one");
+        assert!(rt.find("value-reactions-current-2").is_some());
+        assert!(rt.find("value-reactions-step-2").is_some(), "the pool step explains two");
+        assert!(rt.find("value-reactions-case-2").is_some(), "two responses, then a refusal");
+        assert!(rt.find("value-reactions-override").is_some());
+        assert!(rt.find("value-reactions-inherited").is_none());
+        assert!(rt.find("value-reactions-current-1").is_none());
+        let copy = rt.state.book.clone().expect("the copy is open");
+        click(&mut rt, "design-change");
+        click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-values");
+        settle(&mut rt);
+        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(1)));
+        assert!(rt.find("value-reactions-current-1").is_some(), "the built-in stays at one");
+        assert!(rt.find("value-reactions-case-1").is_some());
+        assert!(rt.find("value-reactions-inherited").is_some());
+        assert!(rt.find("value-reactions-override").is_none());
+        click(&mut rt, "design-change");
+        click(&mut rt, &format!("book-{copy}"));
+        click(&mut rt, "nav-design-values");
+        settle(&mut rt);
+        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(2)));
+        assert!(rt.find("value-reactions-step-2").is_some(), "reopening the copy keeps two");
+        assert!(rt.find("value-reactions-case-2").is_some());
+    }
+
+    #[test]
     fn a_catalog_ruleset_refuses_engine_edits() {
         let mut rt = studio();
         click(&mut rt, "nav-design-engine");

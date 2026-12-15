@@ -386,7 +386,7 @@ pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
     if key == "procedures" || key.is_empty() {
         return None;
     }
-    let hits: Vec<Value> = procedures(s).into_iter().filter(|row| mentions(row, key)).collect();
+    let hits: Vec<Value> = procedures(s).into_iter().filter(|row| reads_setting(row, key)).collect();
     if hits.is_empty() {
         return None;
     }
@@ -1415,6 +1415,14 @@ fn push_unique(names: &mut Vec<String>, name: &str) {
     if !name.is_empty() && !names.iter().any(|have| have == name) {
         names.push(name.to_string());
     }
+}
+
+fn reads_setting(row: &Value, key: &str) -> bool {
+    if mentions(row, key) {
+        return true;
+    }
+    // The allowance is baked as the reaction resource, not the setting's name.
+    key == "reactions_per_round" && mentions(row, "reaction")
 }
 
 fn mentions(value: &Value, key: &str) -> bool {

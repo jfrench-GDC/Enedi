@@ -1016,6 +1016,37 @@ def _with_catalog_kit(key: str, kit: dict) -> dict:
     return kits.normalize_kit(out)
 
 
+def _same_allowance(posted: dict, generated: dict | None) -> bool:
+    """True when two procedure documents differ only by the baked reaction allowance."""
+    if not isinstance(generated, dict):
+        return False
+    return _blank_allowance(posted) == _blank_allowance(generated)
+
+
+def _blank_allowance(document: dict) -> dict:
+    document = copy.deepcopy(document)
+    for resource in document.get("resources") or []:
+        if isinstance(resource, dict) and resource.get("id") == "reaction":
+            resource["max"] = 0
+            resource["initial"] = 0
+    for proc in document.get("procedures") or []:
+        if isinstance(proc, dict):
+            _blank_allowance_steps(proc.get("steps"))
+    return document
+
+
+def _blank_allowance_steps(steps) -> None:
+    if not isinstance(steps, list):
+        return
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("op") == "adjust" and step.get("resource") == "reaction" and isinstance(step.get("set"), dict):
+            step["set"]["lit"] = 0
+        for key in ("steps", "then", "else"):
+            _blank_allowance_steps(step.get(key))
+
+
 def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     """The procedure document is what the ruleset runs.
 
@@ -1525,10 +1556,11 @@ def _save_profile(posted: dict) -> dict:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.
             out["procedures"] = stored_rules
-        elif document in (generated, echoed):
+        elif document in (generated, echoed) or _same_allowance(document, generated):
             # A client posting the profile back is echoing what it was shown.
-            # Keep stored author rules over it; with none stored, a generated
-            # preview stays generated and is never written down.
+            # The reaction allowance is baked into that preview, so a new limit
+            # must not freeze the old number. Keep stored author rules over an
+            # echo; with none stored, the preview stays generated.
             if stored_rules is not None:
                 out["procedures"] = stored_rules
         else:
