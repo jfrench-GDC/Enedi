@@ -433,6 +433,74 @@ class StateStore:
                 self._migrate_to_v3()
             self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self.conn.commit()
+        self._migrate_procedure_tables()
+
+    def _migrate_procedure_tables(self) -> None:
+        """Procedure runtime records on the campaign connection. Schema stays 3."""
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS procedure_plans (
+                digest TEXT PRIMARY KEY,
+                compiler INTEGER NOT NULL,
+                catalogue TEXT NOT NULL,
+                document TEXT NOT NULL,
+                source TEXT NOT NULL,
+                operations TEXT NOT NULL,
+                scenario_digest TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS procedure_sessions (
+                campaign_id TEXT PRIMARY KEY,
+                digest TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                phase TEXT NOT NULL,
+                session TEXT NOT NULL,
+                random_state TEXT NOT NULL,
+                budgets TEXT NOT NULL,
+                claims TEXT NOT NULL DEFAULT '{}',
+                effects TEXT NOT NULL DEFAULT '[]',
+                epochs TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE IF NOT EXISTS procedure_commands (
+                campaign_id TEXT NOT NULL,
+                command_id TEXT NOT NULL,
+                seat TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL,
+                request_digest TEXT NOT NULL,
+                base_version INTEGER NOT NULL DEFAULT 0,
+                outcome_version INTEGER NOT NULL DEFAULT 0,
+                input TEXT NOT NULL DEFAULT '{}',
+                result TEXT NOT NULL,
+                receipt TEXT NOT NULL,
+                PRIMARY KEY (campaign_id, command_id)
+            );
+            CREATE TABLE IF NOT EXISTS procedure_events (
+                campaign_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                ordinal INTEGER NOT NULL,
+                visibility TEXT NOT NULL,
+                event_type TEXT NOT NULL DEFAULT '',
+                lineage TEXT NOT NULL DEFAULT '',
+                causation TEXT NOT NULL DEFAULT '',
+                source_path TEXT NOT NULL DEFAULT '',
+                before_delta TEXT NOT NULL DEFAULT '',
+                after_delta TEXT NOT NULL DEFAULT '',
+                tape TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL,
+                PRIMARY KEY (campaign_id, seq, ordinal)
+            );
+            CREATE INDEX IF NOT EXISTS procedure_events_campaign
+                ON procedure_events(campaign_id, seq);
+            CREATE TABLE IF NOT EXISTS procedure_outbox (
+                event_id TEXT NOT NULL,
+                sink TEXT NOT NULL,
+                state TEXT NOT NULL,
+                sequence INTEGER NOT NULL DEFAULT 0,
+                retry INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (event_id, sink)
+            );
+            """
+        )
+        self.conn.commit()
 
     def _migrate_to_v2(self) -> None:
         """Playtest Stats: campaign provenance, scenario_versions, action_log."""

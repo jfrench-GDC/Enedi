@@ -8,10 +8,11 @@ from pathlib import Path
 from dmcore.contract import publish
 from dmcore.procedures import construct, document, run, view
 from dmcore.runtime import (
-    LIMITS, Archive, Group, Host, Round, commit_total, consequences, dispose, expire_effect,
-    load_effects, make_effect, read_derived, recalculate, require_acyclic, reserve,
-    resolve_endings, settle, stack_effects, suppress,
+    LIMITS, Archive, Group, Host, Round, commit_campaign_segment, commit_total, consequences,
+    dispose, expire_effect, load_effects, make_effect, pin_campaign_plan, read_derived,
+    recalculate, require_acyclic, reserve, resolve_endings, settle, stack_effects, suppress,
 )
+from dmcore.state import SCHEMA_VERSION, StateStore
 from dmcore.procedures import ProcedureError
 
 
@@ -428,6 +429,86 @@ class TestHost(unittest.TestCase):
         reloaded = Host(host.archive, host.published, campaign_id="camp")
         self.assertEqual(reloaded.view("ada")["status"], "waiting_reaction")
         self.assertEqual(reloaded.archive.plan_document(host.published["digest"])["revision"], "interrupt")
+
+
+class TestCampaignSegment(unittest.TestCase):
+    def _rows(self):
+        session = {
+            "digest": "plan-1", "sequence": 1, "phase": "completed",
+            "session": {"stack": []}, "random_state": {"cursor": 4},
+            "budgets": {"frames": 32}, "claims": {"pay-1": "paid"},
+            "effects": [], "epochs": {"group": 1},
+        }
+        command = {
+            "command_id": "c1", "seat": "ada", "kind": "answer",
+            "request": "req-1", "stored": {"status": "completed"},
+            "receipt": "rcpt-1", "input": {"step": "draw"},
+            "base_version": 0, "outcome_version": 1,
+        }
+        events = [{
+            "type": "draw", "visibility": "owner", "lineage": "hand",
+            "source": "procedures.draw", "before": {"hand": 0}, "after": {"hand": 1},
+            "tape": "4",
+        }]
+        return session, command, events
+
+    def test_a_crash_before_commit_leaves_the_campaign_unchanged(self):
+        folder = tempfile.TemporaryDirectory()
+        path = str(Path(folder.name) / "camp.sqlite")
+        store = StateStore(path, enable_mirror=False)
+        try:
+            self.assertEqual(store.schema_version(), 3)
+            self.assertEqual(SCHEMA_VERSION, 3)
+            session, command, events = self._rows()
+            with self.assertRaises(ProcedureError):
+                commit_campaign_segment(store, "camp", session, command, events, crash=True)
+            store.close()
+            reopened = StateStore(path, enable_mirror=False)
+            self.assertIsNone(reopened.conn.execute("SELECT receipt FROM procedure_commands").fetchone())
+            self.assertIsNone(reopened.conn.execute("SELECT id FROM event_log").fetchone())
+            receipt = commit_campaign_segment(reopened, "camp", session, command, events)
+            self.assertEqual(receipt, "rcpt-1")
+            reopened.close()
+            recovered = StateStore(path, enable_mirror=False)
+            row = recovered.conn.execute(
+                "SELECT receipt, seat, outcome_version FROM procedure_commands"
+            ).fetchone()
+            self.assertEqual(row["receipt"], "rcpt-1")
+            self.assertEqual(row["seat"], "ada")
+            self.assertEqual(row["outcome_version"], 1)
+            saved = recovered.conn.execute(
+                "SELECT random_state, claims FROM procedure_sessions"
+            ).fetchone()
+            self.assertEqual(json.loads(saved["random_state"])["cursor"], 4)
+            self.assertEqual(json.loads(saved["claims"])["pay-1"], "paid")
+            self.assertEqual(
+                recovered.conn.execute("SELECT type FROM event_log").fetchone()["type"],
+                "procedure",
+            )
+            with self.assertRaises(Exception):
+                commit_campaign_segment(recovered, "camp", session, command, events)
+            self.assertEqual(
+                recovered.conn.execute("SELECT COUNT(*) AS n FROM procedure_commands").fetchone()["n"],
+                1,
+            )
+            published = {
+                "digest": "plan-1",
+                "plan": {
+                    "compiler": 1, "catalogue_digest": "cat",
+                    "document": {"version": 1}, "source": {}, "operations": [],
+                },
+            }
+            pin_campaign_plan(recovered, published, "scene-1")
+            published["plan"]["document"] = {"version": 1, "changed": True}
+            pin_campaign_plan(recovered, published, "scene-9")
+            pinned = recovered.conn.execute(
+                "SELECT document, scenario_digest FROM procedure_plans WHERE digest = 'plan-1'"
+            ).fetchone()
+            self.assertEqual(json.loads(pinned["document"]), {"version": 1})
+            self.assertEqual(pinned["scenario_digest"], "scene-1")
+            recovered.close()
+        finally:
+            folder.cleanup()
 
 
 class TestProjection(unittest.TestCase):

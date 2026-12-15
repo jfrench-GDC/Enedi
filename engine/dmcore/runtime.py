@@ -640,6 +640,134 @@ class Archive:
         }
 
 
+def pin_campaign_plan(store, published: dict, scenario_digest: str) -> None:
+    """A referenced plan is not replaced."""
+    plan = published["plan"]
+    store.conn.execute(
+        """
+        INSERT OR IGNORE INTO procedure_plans
+            (digest, compiler, catalogue, document, source, operations, scenario_digest)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            published["digest"],
+            int(plan["compiler"]),
+            plan["catalogue_digest"],
+            json.dumps(plan["document"]),
+            json.dumps(plan["source"]),
+            json.dumps(plan["operations"]),
+            scenario_digest,
+        ),
+    )
+    store.conn.commit()
+
+
+def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_row: dict, events: list, *, crash: bool = False) -> str:
+    """Session, receipt, events, and the campaign log commit together or not at all."""
+    conn = store.conn
+    conn.execute("BEGIN")
+    try:
+        conn.execute(
+            """
+            INSERT INTO procedure_commands (
+                campaign_id, command_id, seat, kind, request_digest,
+                base_version, outcome_version, input, result, receipt
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                campaign_id,
+                command_row["command_id"],
+                command_row.get("seat") or "",
+                command_row["kind"],
+                command_row["request"],
+                int(command_row.get("base_version") or session_row["sequence"]),
+                int(command_row.get("outcome_version") or session_row["sequence"]),
+                json.dumps(command_row.get("input") or {}),
+                json.dumps(command_row["stored"]),
+                command_row["receipt"],
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO procedure_sessions (
+                campaign_id, digest, sequence, phase, session, random_state,
+                budgets, claims, effects, epochs
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(campaign_id) DO UPDATE SET
+                sequence = excluded.sequence,
+                phase = excluded.phase,
+                session = excluded.session,
+                random_state = excluded.random_state,
+                budgets = excluded.budgets,
+                claims = excluded.claims,
+                effects = excluded.effects,
+                epochs = excluded.epochs
+            """,
+            (
+                campaign_id,
+                session_row["digest"],
+                session_row["sequence"],
+                session_row["phase"],
+                json.dumps(session_row["session"]),
+                json.dumps(session_row["random_state"]),
+                json.dumps(session_row["budgets"]),
+                json.dumps(session_row.get("claims") or {}),
+                json.dumps(session_row.get("effects") or []),
+                json.dumps(session_row.get("epochs") or {}),
+            ),
+        )
+        for ordinal, event in enumerate(events):
+            event_id = f"{campaign_id}:{session_row['sequence']}:{ordinal}"
+            conn.execute(
+                """
+                INSERT INTO procedure_events (
+                    campaign_id, seq, ordinal, visibility, event_type, lineage,
+                    causation, source_path, before_delta, after_delta, tape, body
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    campaign_id,
+                    session_row["sequence"],
+                    ordinal,
+                    event.get("visibility", "public"),
+                    event.get("type") or "",
+                    event.get("lineage") or "",
+                    event.get("causation") or command_row["command_id"],
+                    event.get("source") or "",
+                    json.dumps(event.get("before") or {}),
+                    json.dumps(event.get("after") or {}),
+                    event.get("tape") or "",
+                    json.dumps(event),
+                ),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO procedure_outbox (event_id, sink, state, sequence, retry)
+                VALUES (?, 'table', 'pending', ?, 0)
+                """,
+                (event_id, session_row["sequence"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO event_log (id, campaign_id, ts, type, payload)
+                VALUES (?, ?, ?, 'procedure', ?)
+                """,
+                (
+                    event_id,
+                    campaign_id,
+                    command_row["receipt"],
+                    json.dumps({"receipt": command_row["receipt"]}),
+                ),
+            )
+        if crash:
+            raise ProcedureError("crash")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return command_row["receipt"]
+
+
 class Host:
     """One campaign. Commands are the only way in."""
 
