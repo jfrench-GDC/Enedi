@@ -350,42 +350,51 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     };
     let rows = crate::procedure_ui::rows(s);
     let groups = crate::procedure_ui::grouped(&rows);
-    let values = book.mechanics.keys().filter(|key| key.as_str() != "procedures").count();
-    let characters = book.characters.len()
-        + book
-            .character_library
-            .get("shipped")
-            .and_then(|value| value.as_array())
-            .map_or(0, Vec::len);
-    let kit = ["items", "npcs", "enemies", "puzzles", "tokens"]
-        .iter()
-        .map(|kind| book.kit.table(kind).len())
-        .sum::<usize>();
-    let world = book.world.as_object().map_or(0, |map| map.len());
+    let index = s.rules_index();
+    let procedures = index.as_ref().map(|row| row.procedures).unwrap_or(0);
+    let values = index.as_ref().map(|row| row.values).unwrap_or(0);
+    let characters = index.as_ref().map(|row| row.characters).unwrap_or(0);
+    let objects = index.as_ref().map(|row| row.objects).unwrap_or(0);
+    let world = index.as_ref().map(|row| row.world).unwrap_or(0);
     let mut body = col().w_full().min_w(0.0).gap(14.0).key("overview-map");
     if !book.says.trim().is_empty() {
         body = body.child(paper::lead(k, book.says.trim()));
     }
-    // The rail already counts Kit and World. The strip is the round: the rules, the settings
-    // and the sheets those rules read. Each figure opens that page.
-    let mut figures = vec![
-        paper::Figure::new("procedures", rows.len(), "Procedures").opens(|studio| {
+    // Each figure is a compiled count and opens that page. A zero is not a summary.
+    let mut figures = Vec::new();
+    if procedures > 0 {
+        figures.push(paper::Figure::new("procedures", procedures, "Procedures").opens(|studio| {
             crate::find::remember(studio);
             studio.show_engine_procedures();
-        }),
-        paper::Figure::new("values", values, "Engine settings").opens(|studio| {
+        }));
+    }
+    if values > 0 {
+        figures.push(paper::Figure::new("values", values, "Engine settings").opens(|studio| {
             crate::find::remember(studio);
             studio.show_engine_values();
-        }),
-    ];
+        }));
+    }
     if characters > 0 {
         figures.push(paper::Figure::new("characters", characters, "Characters").opens(|studio| {
             crate::find::remember(studio);
             studio.show_characters();
         }));
     }
-    let _ = (kit, world);
-    body = body.child(paper::summary(k, figures));
+    if objects > 0 {
+        figures.push(paper::Figure::new("objects", objects, "Objects").opens(|studio| {
+            crate::find::remember(studio);
+            studio.show_kit();
+        }));
+    }
+    if world > 0 {
+        figures.push(paper::Figure::new("world", world, "World").opens(|studio| {
+            crate::find::remember(studio);
+            studio.show_world();
+        }));
+    }
+    if !figures.is_empty() {
+        body = body.child(paper::summary(k, figures));
+    }
 
     if let Some(first) = rows.first() {
         let id = first.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -421,6 +430,48 @@ fn overview(s: &Studio, _k: &Kit) -> El {
                     crate::find::remember(studio);
                     studio.open_named_procedure(&try_id);
                     crate::procedure_ui::try_it(studio, &ruleset, &try_id);
+                },
+            ));
+    } else if s.compiles_from_rules() {
+        body = body
+            .child(paper::label(k, "Start here"))
+            .child(paper::entry(
+                k,
+                "overview-start-action".into(),
+                "1",
+                "Create action",
+                "A procedure is what the game does. Start with a check.",
+                "Engine",
+                false,
+                |studio| {
+                    crate::find::remember(studio);
+                    studio.show_engine_procedures();
+                },
+            ))
+            .child(paper::entry(
+                k,
+                "overview-start-object".into(),
+                "2",
+                "Define an object",
+                "An object is something a procedure can spend, move, or read.",
+                "Kit",
+                false,
+                |studio| {
+                    crate::find::remember(studio);
+                    studio.show_kit();
+                },
+            ))
+            .child(paper::entry(
+                k,
+                "overview-start-test".into(),
+                "3",
+                "Add a test",
+                "Play the action and see what the plan does.",
+                "Try it",
+                false,
+                |studio| {
+                    crate::find::remember(studio);
+                    studio.show_try_it();
                 },
             ));
     } else {
@@ -536,17 +587,19 @@ fn overview_note(s: &Studio, k: &Kit) -> El {
             );
         }
     }
-    note = note
-        .child(shell::kicker(k, "Migration review"))
-        .child(
-            Button::new("Review")
-                .variant(ButtonVariant::Outline)
-                .on_press(|studio: &mut Studio| studio.show_rules_review())
-                .build(k)
-                .w_full()
-                .key("overview-review"),
-        )
-        .child(
+    if !(s.compiles_from_rules() && rows.is_empty()) {
+        note = note
+            .child(shell::kicker(k, "Migration review"))
+            .child(
+                Button::new("Review")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|studio: &mut Studio| studio.show_rules_review())
+                    .build(k)
+                    .w_full()
+                    .key("overview-review"),
+            );
+    }
+    note = note.child(
             Button::new("Open the book")
                 .variant(ButtonVariant::Outline)
                 .on_press(|studio: &mut Studio| studio.show_rules_book_or_shelf())

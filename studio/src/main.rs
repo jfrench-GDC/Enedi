@@ -1779,6 +1779,62 @@ mod tests {
     }
 
     #[test]
+    fn a_new_ruleset_starts_from_the_index_without_an_empty_dicebound_summary() {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_name = TextEdit::new("Overview Book");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("overview-start-action").is_some(), "create action");
+        assert!(rt.find("overview-start-object").is_some(), "define an object");
+        assert!(rt.find("overview-start-test").is_some(), "add a test");
+        assert!(rt.find("summary-procedures").is_none(), "no empty procedure count");
+        assert!(rt.find("summary-values").is_none(), "no empty settings count");
+        assert!(rt.find("overview-group-0").is_none());
+        assert!(rt.find("overview-review").is_none(), "no dicebound migration summary");
+        assert_eq!(rt.state.design_count(DesignTool::Engine), None);
+        assert_eq!(rt.state.design_count(DesignTool::Values), None);
+        click(&mut rt, "overview-start-action");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-start-object");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-start-test");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::TryIt));
+
+        rt.state.set_mechanic("target", serde_json::json!(4));
+        rt.state.set_mechanic("note", serde_json::json!({"label": "Fog"}));
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{"id": "search", "label": "Search", "steps": []}]
+            }),
+        );
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
+        assert_eq!(rt.state.design_count(DesignTool::Values), Some(1));
+        assert!(rt.find("summary-procedures").is_some(), "the procedure count comes from the index");
+        assert!(rt.find("summary-values").is_some(), "only the typed setting is counted");
+        assert!(rt.find("overview-start-action").is_none());
+        assert!(rt.find("overview-start-steps").is_some());
+    }
+
+    #[test]
     fn a_check_target_updates_the_odds_and_one_undo_restores_them() {
         use model::DesignTool;
         let mut rt = studio();

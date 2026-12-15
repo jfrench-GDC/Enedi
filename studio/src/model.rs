@@ -2951,6 +2951,41 @@ pub fn default_pack_ruleset(books: &[Book]) -> String {
         .unwrap_or_else(|| "ember-lite".into())
 }
 
+/// The counts a compiled ruleset publishes. A stored key counts only when it is a typed value.
+pub struct RulesIndex {
+    pub procedures: usize,
+    pub values: usize,
+    pub characters: usize,
+    pub objects: usize,
+    pub world: usize,
+    pub book: usize,
+}
+
+fn typed_setting(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Bool(_) => true,
+        serde_json::Value::Number(number) => number.is_i64(),
+        serde_json::Value::String(text) => dice_notation(text),
+        serde_json::Value::Array(items) => items.iter().all(|item| item.is_string()),
+        serde_json::Value::Object(map) => {
+            !map.is_empty() && map.values().all(|item| item.as_i64().is_some())
+        }
+        serde_json::Value::Null => false,
+    }
+}
+
+fn dice_notation(text: &str) -> bool {
+    let Some((count, sides)) = text.split_once('d') else {
+        return false;
+    };
+    count.chars().all(|ch| ch.is_ascii_digit())
+        && sides.chars().all(|ch| ch.is_ascii_digit())
+        && !count.is_empty()
+        && !sides.is_empty()
+        && count.parse::<u32>().unwrap_or(0) >= 1
+        && sides.parse::<u32>().unwrap_or(0) >= 2
+}
+
 impl Studio {
     pub fn sample() -> Studio {
         let account = crate::account::Account::load();
@@ -3563,31 +3598,45 @@ impl Studio {
 
     /// How many records a design page holds, read from the open ruleset. The sidebar
     /// shows it beside the page name.
-    pub fn design_count(&self, tool: DesignTool) -> Option<usize> {
+    /// Procedures, typed settings, sheets, objects, and places. Overview and the rail share this.
+    pub fn rules_index(&self) -> Option<RulesIndex> {
         let book = self.open_book_doc()?;
-        let procedures = book
-            .mechanics
-            .get("procedures")
-            .and_then(|doc| doc.get("procedures"))
-            .and_then(|value| value.as_array())
-            .map_or(0, Vec::len);
-        let count = match tool {
-            DesignTool::Engine | DesignTool::TryIt => procedures,
-            DesignTool::Values => book.mechanics.keys().filter(|key| key.as_str() != "procedures").count(),
-            DesignTool::Characters => {
-                book.characters.len()
-                    + book
-                        .character_library
-                        .get("shipped")
-                        .and_then(|value| value.as_array())
-                        .map_or(0, Vec::len)
-            }
-            DesignTool::Kit => ["items", "npcs", "enemies", "puzzles", "tokens"]
+        Some(RulesIndex {
+            procedures: book
+                .mechanics
+                .get("procedures")
+                .and_then(|doc| doc.get("procedures"))
+                .and_then(|value| value.as_array())
+                .map_or(0, Vec::len),
+            values: book
+                .mechanics
+                .iter()
+                .filter(|(key, value)| key.as_str() != "procedures" && typed_setting(value))
+                .count(),
+            characters: book.characters.len()
+                + book
+                    .character_library
+                    .get("shipped")
+                    .and_then(|value| value.as_array())
+                    .map_or(0, Vec::len),
+            objects: ["items", "npcs", "enemies", "puzzles", "tokens"]
                 .iter()
                 .map(|kind| book.kit.table(kind).len())
                 .sum(),
-            DesignTool::World => book.world.as_object().map_or(0, |map| map.len()),
-            DesignTool::Book => book.chapters.iter().map(|chapter| chapter.entries.len()).sum(),
+            world: book.world.as_object().map_or(0, |map| map.len()),
+            book: book.chapters.iter().map(|chapter| chapter.entries.len()).sum(),
+        })
+    }
+
+    pub fn design_count(&self, tool: DesignTool) -> Option<usize> {
+        let index = self.rules_index()?;
+        let count = match tool {
+            DesignTool::Engine | DesignTool::TryIt => index.procedures,
+            DesignTool::Values => index.values,
+            DesignTool::Characters => index.characters,
+            DesignTool::Kit => index.objects,
+            DesignTool::World => index.world,
+            DesignTool::Book => index.book,
             _ => 0,
         };
         (count > 0).then_some(count)
