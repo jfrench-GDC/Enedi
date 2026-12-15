@@ -28,6 +28,24 @@ The Harbour fixture uses separate owners for Ada, Bo, a lamp and the port. A ref
 - The plan retains every typed rule and excludes the presentation block. The SHA-256 digest covers canonical UTF-8 JSON with sorted keys. This digest is specific to this draft format.
 - Semantic errors retain the index and diagnostics and suppress the plan, digest and actions. Invalid JSON, unknown fields and structurally invalid variants fail deserialization.
 
+## Check an Engine Value in native Studio
+
+The Studio crate links this crate directly. Its **Native check** section appears in the Engine and Try It inspectors for single numeric rolls in eligible blank rulesets. **Test in Rust** compiles the working copy on demand. The normal Run command and campaigns keep their existing execution paths. Native rehearsal never writes back a converted document.
+
+1. Start a blank ruleset. In Engine Values, add a number called Target with a value of 15.
+2. In Engine, add a check, select its roll step and choose Target as the difficulty source.
+3. In Try It, set the fixed d20 face to 14 and choose **Test in Rust**. Expect failure by one.
+4. Choose **Edit shared value** and change Target to 14. Follow **Read by** back to the check. The previous result is stale. Run again to see a pass with margin zero.
+5. Add an unsupported operation to the check. Native testing must explain the refusal. The regular procedure editor and runner remain available.
+
+A named integer appears once in the plan as `settings.value.<id>`. The compiler follows it to every dependent check and action. Literal difficulties retain their actor-scoped identities. The importer checks the entire v1 procedure document, so an unsupported sibling procedure also prevents this preview. The native panel currently handles numeric checks only. It cannot yet reopen a pending SQLite choice, execute a Dicebound pool or test a mixed instrument draft.
+
+From the repository root, run the Rune interaction test with checkout content even when Cargo builds outside the tree.
+
+```sh
+DM_ENGINE_DIR="$PWD/engine" DM_CONTENT="$PWD/engine" cargo test --locked --manifest-path studio/Cargo.toml native_bound_check
+```
+
 ## Rehearse an authored action
 
 Run from the repository root. Use a new filename for the import. The CLI reads the source and prints JSON on stdout.
@@ -68,6 +86,6 @@ The Rust stack holds the remaining steps and effects within a run. Across proces
 
 1. Extend import coverage against saved Studio documents. Preserve owner identities and separate guidance from mechanical obligations. Keep native profiles on their existing path.
 2. Compare more shared fixtures and prove each executable field changes play. Test live starts, resumes and campaign commands separately. The Python reference tapes cover individual runner calls.
-3. Connect Studio to the crate after equivalence checks. Require a recorded native authoring run and human review before closing a task.
+3. Extend the native inspector beyond single numeric checks. Verify choice controls, live parity and save compatibility before replacing the existing executor. Require a recorded native authoring run and human review before closing a task.
 
 The audit in docs/audit-t05-t1.md identifies outstanding integration checks. No release gate is closed by this branch.

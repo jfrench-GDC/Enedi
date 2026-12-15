@@ -1472,15 +1472,18 @@ mod tests {
         assert!(find::results(&rt.state).iter().all(|doc| doc.area == "World"));
         click(&mut rt, "find-area-all");
         // Down moves the highlight; Enter opens it.
-        // An entry whose ID is the word ranks above a procedure that merely contains it.
+        // Exact matches in the engine and book precede a partial title match.
         let docs = find::results(&rt.state);
-        assert_eq!(docs[0].kind, "Entry");
-        assert_eq!(docs[1].title, "Open the pool");
+        assert_eq!((docs[0].kind, docs[0].id.as_str()), ("Procedure", "pool"));
+        assert_eq!((docs[1].kind, docs[1].id.as_str()), ("Entry", "pool"));
+        assert_eq!(docs[2].title, "Open the pool");
         press(&mut rt, rune::Key::Down);
         assert_eq!(find::at(&rt.state), 1);
         press(&mut rt, rune::Key::Up);
         assert_eq!(find::at(&rt.state), 0);
         press(&mut rt, rune::Key::Down);
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(find::at(&rt.state), 2);
         press(&mut rt, rune::Key::Enter);
         settle(&mut rt);
         assert!(!find::is_open(&rt.state));
@@ -1749,7 +1752,9 @@ mod tests {
         assert!(rt.find("summary-characters").is_some());
         assert!(rt.find("overview-start-steps").is_some());
         assert!(rt.find("overview-review").is_some());
-        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(7));
+        let rows = procedure_ui::rows(&rt.state);
+        assert_eq!(rows.len(), 65);
+        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(rows.len()));
         // Combat is a group on the Engine, not a second list on the Overview.
         rt.state.show_design(DesignTool::Engine);
         crate::procedure_ui::show_group(&mut rt.state, "Combat");
@@ -1780,7 +1785,8 @@ mod tests {
         click(&mut rt, "overview-start-steps");
         settle(&mut rt);
         assert!(rt.find("engine-steps").is_some());
-        assert_eq!(rt.state.drafts.get("@engine.group").map(|e| e.text.as_str()), Some("Rounds and resolution"));
+        assert_eq!(rt.state.drafts.get("@engine.group").map(|e| e.text.as_str()), Some("Characters"));
+        assert_eq!(rt.state.drafts["@engine.proc"].text, "bind");
         // Back returns to the Overview the journey left.
         crate::find::back(&mut rt.state);
         rt.invalidate();
@@ -2054,6 +2060,60 @@ mod tests {
         assert!(steps.iter().any(|step| step["op"] == "draw"));
         let played = procedure_ui::sample_procedure(&mut rt.state, "any-game", "check-1");
         assert!(played.is_ok(), "{played:?}");
+    }
+
+    #[test]
+    fn native_bound_check_tracks_edits_across_engine_and_try_it() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Signal House");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@engine.value.name", "target");
+        rt.state.set_draft("@engine.value.amount", "15");
+        click(&mut rt, "value-add-number");
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "dc-0-target");
+        let original = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(original["procedures"][0]["steps"][0]["against"]["ref"], "value.target");
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.signal-house.check-1.face-roll", "14");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.signal-house.check-1.native";
+        assert!(rt.state.drafts[key].text.contains("Failed · rolled 14 against 15"), "{}", rt.state.drafts[key].text);
+        click(&mut rt, "native-values");
+        settle(&mut rt);
+        assert!(rt.find("engine-read-target-check-1").is_some());
+        rt.state.set_mechanic("target", serde_json::json!(14));
+        click(&mut rt, "engine-read-target-check-1");
+        settle(&mut rt);
+        assert!(rt.find("native-stale").is_some());
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("Passed · rolled 14 against 14"));
+        assert_eq!(original, rt.state.mechanic("procedures").unwrap());
+
+        // Never silently drop an unsupported effect or reuse the previous pass.
+        let mut changed = original;
+        changed["procedures"][0]["steps"].as_array_mut().unwrap()
+            .push(serde_json::json!({"op":"adjust","resource":"oil","amount":{"lit":-1}}));
+        rt.state.set_mechanic("procedures", changed);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("native-stale").is_some());
+        click(&mut rt, "native-run");
+        assert!(rt.state.drafts[key].text.contains("Cannot rehearse this draft"));
+        assert!(!rt.state.drafts[key].text.contains("Passed ·"));
     }
 
     fn save_twice(book: &model::Book) -> serde_json::Value {

@@ -138,3 +138,29 @@ def test_rejected_check_exposes_only_diagnostic_trace():
     assert rejected["attempted_trace"] and not rejected["trace"]
     assert rejected["outputs"] == rejected["captures"] == {}
     assert valid["accepted"] and valid["captures"]["roll"]["faces"] == [15]
+
+
+def test_two_checks_share_one_engine_value_and_agree_with_python():
+    profile = load(PROFILE)
+    doc = profile["procedures"]
+    doc["values"] = [{"id": "target", "label": "Target", "type": "number", "initial": 15}]
+    first = doc["procedures"][0]
+    first["steps"][0]["against"] = {"ref": "value.target"}
+    doc["procedures"].append({**deepcopy(first), "id": "check-2"})
+    case = load(HERE / "bell-case.json")
+    case["commands"][1].update(action="actor.action.check-2", positions=[14])
+    for target in (15, 14):
+        doc["values"][0]["initial"] = target
+        imported = import_checks(profile)
+        assert imported["source_paths"]["settings.value.target"] == "/procedures/values/0/initial"
+        draft = imported["draft"]
+        assert len(draft["rules"]["values"]) == 1
+        report = compile_authoring(draft)
+        assert {"actor.action.check-1", "actor.action.check-2"} <= set(report["affected"]["settings.value.target"])
+        result = rehearse_authoring(draft, case)
+        for row, receipt in zip(doc["procedures"], result["receipts"], strict=True):
+            legacy = run(doc, row["id"], {"actor": "ada"}, force={"roll": [14]})
+            assert receipt["outputs"] == legacy["outputs"] == {"success": target == 14}
+    doc["values"].clear()
+    with pytest.raises(ProcedureError, match="missing number value.target"):
+        import_checks(profile)

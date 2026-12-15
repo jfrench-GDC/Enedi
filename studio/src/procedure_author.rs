@@ -1022,7 +1022,7 @@ pub(crate) fn new_plain(s: &mut Studio) {
 }
 
 
-fn open_definitions(s: &mut Studio, kind: &str, id: &str) {
+pub(super) fn open_definitions(s: &mut Studio, kind: &str, id: &str) {
     let from = open_id(s);
     let index = focus(s, STEP);
     let tab = tab(s);

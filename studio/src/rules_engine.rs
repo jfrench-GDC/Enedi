@@ -64,7 +64,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         }
         return crate::paper::page(
             &paper_k,
-            "engine-scroll",
+            &crate::procedure_ui::scroll_key(s),
             &kicker,
             &title,
             body.child(crate::procedure_ui::catalog(s, &paper_k)),

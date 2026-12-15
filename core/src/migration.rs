@@ -69,10 +69,32 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset) -> Result<(), String> {
         .as_i64()
         .filter(|v| (2..=1000).contains(v))
         .ok_or_else(|| format!("{at}/steps/0/sides"))?;
-    keys(&roll["against"], &["lit"], &format!("{at}/steps/0/against"))?;
-    let target = roll["against"]["lit"]
-        .as_i64()
-        .ok_or_else(|| format!("{at}/steps/0/against/lit"))?;
+    let against = if let Some(name) = roll["against"]["ref"].as_str() {
+        keys(&roll["against"], &["ref"], &format!("{at}/steps/0/against"))?;
+        let key = name
+            .strip_prefix("value.")
+            .ok_or_else(|| format!("{at}/steps/0/against/ref: expected value reference"))?;
+        if !doc
+            .rules
+            .values
+            .iter()
+            .any(|v| v.owner == "settings" && v.id == key)
+        {
+            return Err(format!("{at}/steps/0/against/ref: missing number {name}"));
+        }
+        Amount::Read(format!("settings.value.{key}"))
+    } else {
+        keys(&roll["against"], &["lit"], &format!("{at}/steps/0/against"))?;
+        let target = roll["against"]["lit"]
+            .as_i64()
+            .ok_or_else(|| format!("{at}/steps/0/against/lit"))?;
+        doc.rules.values.push(Field {
+            owner: "actor".into(),
+            id: id.into(),
+            initial: TypedValue::Number(target),
+        });
+        Amount::Read(format!("actor.value.{id}"))
+    };
     let output = steps[1]["name"]
         .as_str()
         .ok_or_else(|| format!("{at}/steps/1/name"))?;
@@ -85,11 +107,6 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset) -> Result<(), String> {
         ));
     }
     let r = &mut doc.rules;
-    r.values.push(Field {
-        owner: "actor".into(),
-        id: id.into(),
-        initial: TypedValue::Number(target),
-    });
     r.dice.push(Die {
         owner: "actor".into(),
         id: id.into(),
@@ -112,7 +129,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset) -> Result<(), String> {
         automation_level: Automation::Automated,
         steps: vec![Step::Check {
             die: format!("actor.die.{id}"),
-            against: Amount::Read(format!("actor.value.{id}")),
+            against,
             capture: capture.into(),
             output: output.into(),
         }],
@@ -137,7 +154,11 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
         return Err("Only written blank profiles are eligible. Keep the existing runtime.".into());
     }
     let body = &source["procedures"];
-    keys(body, &["version", "revision", "procedures"], "/procedures")?;
+    keys(
+        body,
+        &["version", "revision", "procedures", "values"],
+        "/procedures",
+    )?;
     let rows = body["procedures"]
         .as_array()
         .filter(|v| !v.is_empty() && body["version"] == 1)
@@ -164,14 +185,46 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
         },
     };
     let mut sources = BTreeMap::new();
+    if let Some(values) = body.get("values") {
+        let values = values
+            .as_array()
+            .ok_or("Expected an array at /procedures/values")?;
+        draft.rules.owners.push(Owner {
+            id: "settings".into(),
+            scope: Scope::Global,
+        });
+        for (i, v) in values.iter().enumerate() {
+            let path = format!("/procedures/values/{i}");
+            keys(v, &["id", "label", "type", "initial"], &path)?;
+            let id = v["id"].as_str().ok_or_else(|| format!("{path}/id"))?;
+            if v["type"] != "number" {
+                return Err(format!("{path}/type: expected number"));
+            }
+            let initial = v["initial"]
+                .as_i64()
+                .ok_or_else(|| format!("{path}/initial: expected integer"))?;
+            let key = format!("settings.value.{id}");
+            draft.rules.values.push(Field {
+                owner: "settings".into(),
+                id: id.into(),
+                initial: TypedValue::Number(initial),
+            });
+            if let Some(label) = v["label"].as_str() {
+                draft.presentation.labels.insert(key.clone(), label.into());
+            }
+            sources.insert(key, format!("{path}/initial"));
+        }
+    }
     for (i, row) in rows.iter().enumerate() {
         let path = format!("/procedures/procedures/{i}");
         translate(row, &path, &mut draft)?;
         let id = row["id"].as_str().unwrap();
-        sources.insert(
-            format!("actor.value.{id}"),
-            format!("{path}/steps/0/against/lit"),
-        );
+        if row["steps"][0]["against"].get("lit").is_some() {
+            sources.insert(
+                format!("actor.value.{id}"),
+                format!("{path}/steps/0/against/lit"),
+            );
+        }
         sources.insert(format!("actor.die.{id}"), format!("{path}/steps/0/sides"));
         sources.insert(format!("actor.procedure.{id}"), path);
     }

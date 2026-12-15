@@ -18,6 +18,8 @@ use crate::shell;
 
 #[path = "procedure_author.rs"]
 pub(crate) mod author;
+#[path = "procedure_core.rs"]
+mod native_check;
 
 const PANE: &str = "@engine.pane";
 const OPEN: &str = "@engine.proc";
@@ -531,6 +533,9 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             }
         }
     }
+    if let Some(check) = native_check::controls(s, k, proc) {
+        panel = panel.child(check);
+    }
     let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
     if !transcript.is_empty() {
         panel = panel.child(shell::kicker(k, "Last try"));
@@ -625,6 +630,10 @@ pub fn try_inspector(s: &Studio, k: &Kit) -> El {
     } else {
         pid(runnable[0])
     };
+    if let Some(check) = runnable.iter().find(|p| pid(p) == procedure)
+        .and_then(|p| native_check::controls(s, k, p)) {
+        panel = panel.child(check);
+    }
     panel = panel
         .child(inspector_pair(k, "Decision mode", "Declared"))
         .child(crate::paper::command(k, "Run", "procedure-try", true, true, move |studio| {
@@ -731,7 +740,7 @@ pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
         let key_id = id.clone();
         let label = label_of(&row);
         let step_index = row["steps"].as_array().and_then(|items| items.iter().position(|step| {
-            mentions(step, key) || (key == "reactions_per_round" && mentions(step, "reaction"))
+            value_ref(step, key) || mentions(step, key) || (key == "reactions_per_round" && mentions(step, "reaction"))
         }));
         line = line.child(
             Button::new(label)
@@ -2047,6 +2056,12 @@ fn label_of(row: &Value) -> String {
         .filter(|text| !text.is_empty())
         .unwrap_or(&pid(row))
         .to_string()
+}
+
+// Each destination owns its scroll offset. A deep link from Connections
+// must leave the selected procedure's name and first steps reachable.
+pub(crate) fn scroll_key(s: &Studio) -> String {
+    format!("engine-scroll-{}-{}-{}", s.book.as_deref().unwrap_or(""), open_id(s), tab(s))
 }
 
 fn open_id(s: &Studio) -> String {
