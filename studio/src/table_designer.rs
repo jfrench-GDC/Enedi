@@ -139,7 +139,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         );
     let view = s.drafts.get("@screens.view").map(|edit| edit.text.clone()).unwrap_or_default();
     let body = if matches!(view.as_str(), "availability" | "dice" | "wording" | "help") {
-        reference(k, book, &view)
+        reference(s, k, book, &view)
     } else {
         row()
             .w_full()
@@ -254,12 +254,12 @@ fn hide_row(s: &Studio, k: &Kit, book: &Book, face: DeskFace) -> El {
     line
 }
 
-fn reference(k: &Kit, book: &Book, view: &str) -> El {
+fn reference(s: &Studio, k: &Kit, book: &Book, view: &str) -> El {
     match view {
         "dice" => dice_view(k, book),
         "wording" => wording_view(k, book),
         "help" => help_view(k),
-        _ => availability(k),
+        _ => availability(s, k, book),
     }
 }
 
@@ -276,7 +276,10 @@ fn procedure_link(k: &Kit, label: &str, id: &'static str) -> El {
         .key(format!("designer-open-{id}"))
 }
 
-fn availability(k: &Kit) -> El {
+fn availability(s: &Studio, k: &Kit, book: &Book) -> El {
+    if s.compiles_from_rules() {
+        return plan_availability(s, k, book);
+    }
     col()
         .key("designer-availability")
         .w_full()
@@ -290,6 +293,155 @@ fn availability(k: &Kit) -> El {
         .child(procedure_link(k, "Open a turn", "open_pool"))
         .child(procedure_link(k, "Spend a reaction", "counter"))
         .child(shell::prose(k, "Settle and resume is the table's resolve, after that reaction.").key("designer-settle-resume"))
+}
+
+fn plan_availability(s: &Studio, k: &Kit, book: &Book) -> El {
+    let actions = published_actions(book);
+    let followups = followup_actions(book);
+    let mut column = col()
+        .key("designer-availability")
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, "Availability"))
+        .child(shell::prose(
+            k,
+            "The actions a seat can start are the plan's. A hidden prompt still has a standard answer.",
+        ));
+    if actions.is_empty() {
+        column = column.child(shell::prose(k, "No published action yet.").key("designer-actions-empty"));
+    } else {
+        let names = actions.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>().join(", ");
+        column = column.child(shell::prose(k, &format!("Actions: {names}")).key("designer-bind-actions"));
+        for (id, label) in actions {
+            column = column.child(plan_link(k, label, id));
+        }
+    }
+    if !followups.is_empty() {
+        let names = followups.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>().join(", ");
+        column = column.child(shell::prose(k, &format!("Reactions: {names}")).key("designer-bind-reactions"));
+    }
+    if prompt_is_hidden(book, s.designer.face) {
+        column = column.child(
+            shell::prose(
+                k,
+                "This layout has no control for that prompt. A standard answer stays available.",
+            )
+            .key("designer-fallback"),
+        );
+    }
+    column
+}
+
+fn plan_link(k: &Kit, label: String, id: String) -> El {
+    let key = format!("designer-open-{id}");
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .on_press(move |s: &mut Studio| {
+            crate::find::remember(s);
+            s.show_engine_procedures();
+            crate::procedure_ui::open_procedure(s, &id);
+        })
+        .build(k)
+        .press_on_return()
+        .key(key)
+}
+
+fn book_compiles(book: &Book) -> bool {
+    !book.built_in
+        && book.kernels.is_none()
+        && !matches!(
+            book.runtime_status.as_str(),
+            "declarative" | "authored" | "builtin" | "invalid"
+        )
+}
+
+fn procedure_rows(book: &Book) -> Vec<&Value> {
+    book.mechanics
+        .get("procedures")
+        .and_then(|doc| doc.get("procedures"))
+        .and_then(|value| value.as_array())
+        .map(|rows| rows.iter().collect())
+        .unwrap_or_default()
+}
+
+fn published_actions(book: &Book) -> Vec<(String, String)> {
+    procedure_rows(book).into_iter().filter_map(|row| action_pair(row, true)).collect()
+}
+
+fn followup_actions(book: &Book) -> Vec<(String, String)> {
+    procedure_rows(book).into_iter().filter_map(|row| action_pair(row, false)).collect()
+}
+
+fn action_pair(row: &Value, public: bool) -> Option<(String, String)> {
+    let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
+    if id.is_empty() {
+        return None;
+    }
+    let after = row.get("available").and_then(|value| value.get("after")).is_some();
+    if after == public {
+        return None;
+    }
+    let label = row
+        .get("label")
+        .and_then(|value| value.as_str())
+        .filter(|text| !text.is_empty())
+        .unwrap_or(id);
+    Some((id.to_string(), label.to_string()))
+}
+
+fn prompt_is_hidden(book: &Book, face: DeskFace) -> bool {
+    let mut needs_actions = false;
+    let mut needs_reactions = false;
+    for row in procedure_rows(book) {
+        walk_prompts(row.get("steps"), &mut needs_actions, &mut needs_reactions);
+    }
+    let placed = |id: &str| {
+        book.screens.zones(face).iter().any(|zone| {
+            zone.id != "off" && zone.blocks.iter().any(|block| block.id == id)
+        })
+    };
+    (needs_actions && !placed("actions") && !placed("authored_actions"))
+        || (needs_reactions && !placed("reactions"))
+}
+
+fn walk_prompts(steps: Option<&Value>, needs_actions: &mut bool, needs_reactions: &mut bool) {
+    let Some(steps) = steps.and_then(|value| value.as_array()) else {
+        return;
+    };
+    for step in steps {
+        match step.get("op").and_then(|value| value.as_str()) {
+            Some("choice") => *needs_actions = true,
+            Some("wait") if step.get("optional").and_then(|value| value.as_bool()) != Some(true) => {
+                if step.get("kind").and_then(|value| value.as_str()) == Some("reaction") {
+                    *needs_reactions = true;
+                } else {
+                    *needs_actions = true;
+                }
+            }
+            _ => {}
+        }
+        for key in ["steps", "then", "else"] {
+            walk_prompts(step.get(key), needs_actions, needs_reactions);
+        }
+    }
+}
+
+fn plan_chips(k: &Kit, actions: &[(String, String)]) -> El {
+    row().w_full().gap(5.0).flex_wrap().children(
+        actions
+            .iter()
+            .map(|(id, label)| {
+                col()
+                    .px(7.0)
+                    .py(4.0)
+                    .radius(6.0)
+                    .fill(k.c.layer_02)
+                    .border(1.0, shell::cream().alpha(0.15))
+                    .child(text(label.clone()).font(k.ty.body).color(shell::cream()).wrap())
+                    .key(format!("designer-action-{id}"))
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn dice_view(k: &Kit, book: &Book) -> El {
@@ -842,6 +994,14 @@ fn component(k: &Kit, book: &Book, id: &str) -> El {
             .child(shell::stack_title(k, "The lantern room"))
             .child(details("Rain taps against a high stained-glass window.")),
         "seen" => chips(&["Locked chest", "Brass lantern", "North arch"]),
+        "actions" | "authored_actions" if book_compiles(book) => {
+            let actions = published_actions(book);
+            if actions.is_empty() {
+                details("No published action yet.")
+            } else {
+                plan_chips(k, &actions)
+            }
+        }
         "actions" => chips(&["Look", "Speak", "Move"]),
         "authored_actions" => chips(&["Sample move", "Sample check"]),
         "authored_resources" => chips(&["Sample resource  3 / 5", "Sample reserve  2 / 4"]),
@@ -1092,5 +1252,74 @@ mod tests {
             ids(&rt.state, DeskFace::Player, "play"),
             ["pack", "scene", "seen"]
         );
+    }
+
+    #[test]
+    fn a_ruleset_lists_its_plan_and_keeps_an_answer_when_the_prompt_is_hidden() {
+        use rune::TextEdit;
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Table Book");
+        studio.write_ruleset();
+        studio.set_mechanic(
+            "procedures",
+            json!({
+                "version": 1,
+                "procedures": [
+                    {
+                        "id": "search",
+                        "label": "Search",
+                        "steps": [{
+                            "op": "choice",
+                            "as": "kept",
+                            "type": "boolean",
+                            "prompt": "Keep it?",
+                            "options": [{"id": "yes", "value": true}, {"id": "no", "value": false}]
+                        }]
+                    },
+                    {
+                        "id": "helper",
+                        "label": "Helper",
+                        "available": {"after": "search"},
+                        "steps": [{"op": "set", "name": "found", "value": {"lit": 1}}]
+                    }
+                ]
+            }),
+        );
+        let book = studio.books.iter_mut().find(|book| book.id == "table-book").expect("table book");
+        book.screens = serde_json::from_value(json!({
+            "player": [
+                {"id": "play", "title": "Play", "blocks": [{"id": "actions", "title": "Actions"}]},
+                {"id": "off", "title": "Off screen", "blocks": []}
+            ],
+            "gm": [
+                {"id": "scene", "title": "Scene", "blocks": [{"id": "advance", "title": "Advance"}]},
+                {"id": "off", "title": "Off screen", "blocks": []}
+            ]
+        }))
+        .unwrap();
+        studio.show_table_designer();
+        studio.draft_mut("@screens.view").text = "availability".into();
+        let mut rt = Runtime::new(
+            studio,
+            |s, _| workspace(s, &shell::theme()),
+            (1050.0, 900.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("designer-open-search").is_some(), "the plan's action is listed");
+        assert!(rt.find("designer-bind-actions").is_some(), "actions are bound to the plan");
+        assert!(rt.find("designer-bind-reactions").is_some(), "a follow-up is bound as a reaction");
+        assert!(rt.find("designer-open-helper").is_none(), "a follow-up is not offered");
+        assert!(rt.find("designer-open-gate").is_none(), "a new ruleset does not list the dicebound verbs");
+        assert!(rt.find("designer-fallback").is_none(), "the prompt's control is on screen");
+        let (x, y) = rt.find("designer-hide-actions").expect("hide the prompt");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("designer-fallback").is_some(), "a hidden prompt keeps a standard answer");
+        assert!(rt.find("designer-open-search").is_some(), "hiding the control does not remove the action");
+        assert_eq!(ids(&rt.state, DeskFace::Gm, "scene"), ["advance"]);
+        assert_eq!(ids(&rt.state, DeskFace::Player, "off"), ["actions"]);
     }
 }

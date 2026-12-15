@@ -964,7 +964,111 @@ def compile_profile(profile: dict) -> dict:
     compiled["sources"] = sources
     compiled["readers"] = _value_readers(procedures, [row["id"] for row in values])
     compiled["uses"] = _world_uses(procedures, places, climate_ids, condition_ids)
+    if compiled.get("ok"):
+        compiled["binding"] = project_seats(compiled)
     return compiled
+
+
+def project_seats(compiled: dict) -> dict:
+    """Bind each on-screen component to a plan entry.
+
+    The action list is the plan's public procedures. A required prompt whose
+    component is off screen still has a standard answer.
+    """
+    if not isinstance(compiled, dict):
+        return {}
+    document = compiled.get("document") if isinstance(compiled.get("document"), dict) else {}
+    layout = document.get("seats") if isinstance(document.get("seats"), dict) else {}
+    behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
+    procedures = [row for row in behaviour.get("procedures") or [] if isinstance(row, dict)]
+    public = offered_actions(compiled)
+    prompts = _required_prompts(procedures)
+    faces = {}
+    for face, zones in layout.items():
+        if not isinstance(zones, dict):
+            continue
+        components = []
+        for zone, items in zones.items():
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                ident = str(item)
+                components.append({
+                    "id": ident,
+                    "zone": str(zone),
+                    "binds": _component_binds(ident, public, procedures),
+                })
+        faces[str(face)] = {
+            "actions": list(public),
+            "components": components,
+            "fallback": _fallback(components, prompts),
+        }
+    return faces
+
+
+def _component_binds(ident: str, public: list, procedures: list) -> list:
+    if ident in ("actions", "authored_actions"):
+        return list(public)
+    if ident == "reactions":
+        return [
+            str(row["id"]) for row in procedures
+            if row.get("id") and str(row["id"]) not in public
+        ]
+    return []
+
+
+def _required_prompts(procedures: list) -> list:
+    found = []
+
+    def walk(steps, procedure_id):
+        for step in steps or []:
+            if not isinstance(step, dict):
+                continue
+            op = step.get("op")
+            if op == "choice":
+                found.append({
+                    "procedure": procedure_id,
+                    "kind": "choice",
+                    "component": "actions",
+                    "prompt": str(step.get("prompt") or ""),
+                })
+            elif op == "wait" and step.get("optional") is not True:
+                kind = str(step.get("kind") or "participant")
+                found.append({
+                    "procedure": procedure_id,
+                    "kind": kind,
+                    "component": "reactions" if kind == "reaction" else "actions",
+                    "prompt": str(step.get("prompt") or ""),
+                })
+            for key in ("steps", "then", "else"):
+                nested = step.get(key)
+                if isinstance(nested, list):
+                    walk(nested, procedure_id)
+
+    for proc in procedures:
+        walk(proc.get("steps"), str(proc.get("id") or ""))
+    return found
+
+
+def _fallback(components: list, prompts: list) -> list:
+    answers = []
+    for prompt in prompts:
+        covers = {prompt["component"]}
+        if prompt["component"] == "actions":
+            covers.add("authored_actions")
+        visible = any(
+            row["id"] in covers and row["zone"] != "off" for row in components
+        )
+        if visible:
+            continue
+        answers.append({
+            "id": "answer",
+            "procedure": prompt["procedure"],
+            "kind": prompt["kind"],
+            "prompt": prompt["prompt"],
+            "binds": [prompt["procedure"]],
+        })
+    return answers
 
 
 def offered_actions(compiled: dict) -> list:
