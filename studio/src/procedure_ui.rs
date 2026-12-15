@@ -143,7 +143,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     page = page.child(document_intent(s, k));
     if rows.is_empty() {
         let message = if s.compiles_from_rules() {
-            "No plan yet. Add rules in the book. Compilation writes the plan, and it rolls when a reachable path exists."
+            "No procedures yet. A check starts from a roll. The odds sit beside it."
         } else {
             "No procedures on this ruleset yet. A check starts from a roll. Resolve Fear is a published procedure a copy can begin from."
         };
@@ -181,7 +181,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     if s.book_editable() {
         let mut actions = row().w_full().gap(8.0).flex_wrap();
         actions = actions.child(press(k, "New check", "procedure-new", false, |studio| add_check(studio)));
-        if rows.is_empty() {
+        if rows.is_empty() && !s.compiles_from_rules() {
             actions = actions.child(press(k, "Resolve Fear", "procedure-fear", false, |studio| {
                 insert_template(studio, "fear");
             }));
@@ -267,7 +267,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             .child(shell::prose(k, &step_sentence(&step.1)))
             .key("engine-inspector-step");
         if step.1.get("op").and_then(Value::as_str) == Some("roll") {
-            panel = panel.child(check_study(s, k));
+            panel = panel.child(check_study(s, k, &step.1));
         }
     }
     let calls = calls_of(proc);
@@ -317,7 +317,10 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
     shell::scrolling(panel)
 }
 
-fn check_study(s: &Studio, k: &Kit) -> El {
+fn check_study(s: &Studio, k: &Kit, step: &Value) -> El {
+    if s.compiles_from_rules() {
+        return plain_roll_study(s, k, step);
+    }
     let reading = s.check_study.reading();
     let mut panel = col()
         .w_full()
@@ -344,6 +347,44 @@ fn check_study(s: &Studio, k: &Kit) -> El {
         }))
     };
     panel.child(press(k, "Undo", "check-undo", false, undo_check))
+}
+
+fn write_roll_number(s: &mut Studio, field: &str, raw: &str) {
+    let Ok(number) = raw.trim().parse::<i64>() else { return };
+    if number < 1 {
+        return;
+    }
+    let field = field.to_string();
+    let Some(open) = current_id(s) else { return };
+    let Some(at) = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok()) else { return };
+    let mut doc = document_map(s);
+    let Some(step) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(open.as_str())))
+        .and_then(|proc| proc.get_mut("steps"))
+        .and_then(Value::as_array_mut)
+        .and_then(|steps| steps.get_mut(at))
+    else {
+        return;
+    };
+    if step.get("op").and_then(Value::as_str) != Some("roll") {
+        return;
+    }
+    let Some(object) = step.as_object_mut() else { return };
+    match field.as_str() {
+        "sides" => {
+            object.insert("sides".into(), json!(number));
+        }
+        "count" => {
+            object.insert("count".into(), json!({ "lit": number }));
+        }
+        "against" => {
+            object.insert("against".into(), json!({ "lit": number }));
+        }
+        _ => return,
+    }
+    save_document(s, doc);
 }
 
 fn write_roll_target(s: &mut Studio, target: i64) {
@@ -491,12 +532,21 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         .w_full()
         .gap(8.0)
         .key("engine-steps")
-        .child(shell::kicker(k, "When"))
-        .child(shell::prose(k, &when_line(proc)))
-        .child(shell::kicker(k, "Who"))
-        .child(shell::prose(k, &who_line(proc)))
-        .child(shell::kicker(k, "Cost"))
-        .child(cost_block(k, proc))
+        .child(if s.book_editable() {
+            who_editor(s, k, proc)
+        } else {
+            col().child(shell::kicker(k, "Who")).child(shell::prose(k, &who_line(proc)))
+        })
+        .child(if s.book_editable() {
+            when_editor(s, k, proc)
+        } else {
+            col().child(shell::kicker(k, "When")).child(shell::prose(k, &when_line(proc)))
+        })
+        .child(if s.book_editable() {
+            cost_editor(s, k, proc)
+        } else {
+            cost_block(k, proc)
+        })
         .child(shell::kicker(k, "Steps"));
     let list = proc.get("steps").and_then(Value::as_array);
     if let Some(list) = list {
@@ -538,6 +588,275 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         page = page.child(actions);
     }
     page
+}
+
+/// Odds for the roll the procedure stores. A blank book has no Insight and no fog.
+fn plain_roll_study(s: &Studio, k: &Kit, step: &Value) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .key("check-study")
+        .child(shell::kicker(k, "This roll"))
+        .child(shell::prose(k, &roll_odds(step)).key("check-odds"))
+        .child(crate::pickers::text_line(k, s, "@engine.roll.count", "Dice", |studio, value| {
+            write_roll_number(studio, "count", &value);
+        }))
+        .child(crate::pickers::text_line(k, s, "@engine.roll.sides", "Sides", |studio, value| {
+            write_roll_number(studio, "sides", &value);
+        }))
+        .child(crate::pickers::text_line(k, s, "@engine.roll.target", "Target", |studio, value| {
+            write_roll_number(studio, "against", &value);
+        }))
+}
+
+/// What a stored roll succeeds on. `against` is the face the die must meet.
+pub(crate) fn roll_odds(step: &Value) -> String {
+    let count = step
+        .get("count")
+        .and_then(|value| value.get("lit"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(0).max(0);
+    let against = step.get("against").and_then(|value| value.get("lit")).and_then(Value::as_i64);
+    let Some(against) = against else {
+        return format!("Roll {count}d{sides}. Nothing is set for it to meet.");
+    };
+    if sides == 0 {
+        return format!("Roll {count} dice against {against}.");
+    }
+    let faces = if against <= 1 { sides } else if against > sides { 0 } else { sides - against + 1 };
+    let percent = faces * 100 / sides;
+    format!("Roll {count}d{sides} against {against}. {faces} of {sides} faces succeed. {percent}%.")
+}
+
+fn who_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let actor = proc.get("actor").and_then(Value::as_str).unwrap_or("self");
+    let mut choices = row().w_full().gap(8.0).flex_wrap();
+    choices = choices.child(press(k, "Whoever starts it", "engine-who-self", actor == "self", |studio| {
+        set_actor(studio, "self");
+    }));
+    choices = choices.child(press(k, "The table", "engine-who-table", actor == "table", |studio| {
+        set_actor(studio, "table");
+    }));
+    if let Some(book) = s.open_book_doc() {
+        for row in &book.characters {
+            let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else { continue };
+            if id.is_empty() {
+                continue;
+            }
+            let name = row.get("name").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(&id);
+            let label = name.to_string();
+            let selected = actor == id;
+            let pick = id.clone();
+            choices = choices.child(press(k, &label, format!("engine-who-{id}"), selected, move |studio| {
+                set_actor(studio, &pick);
+            }));
+        }
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .key("engine-who")
+        .child(shell::kicker(k, "Who"))
+        .child(choices)
+}
+
+fn when_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let after = proc.get("available").and_then(|value| value.get("after")).and_then(Value::as_str).unwrap_or("");
+    let open = pid(proc);
+    let mut choices = row().w_full().gap(8.0).flex_wrap();
+    choices = choices.child(press(k, "When it is called", "engine-when-called", after.is_empty(), |studio| {
+        set_after(studio, None);
+    }));
+    for other in procedures(s) {
+        let id = pid(&other);
+        if id.is_empty() || id == open {
+            continue;
+        }
+        let label = format!("After {}", label_of(&other));
+        let selected = after == id;
+        let pick = id.clone();
+        choices = choices.child(press(k, &label, format!("engine-when-after-{id}"), selected, move |studio| {
+            set_after(studio, Some(pick.clone()));
+        }));
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .key("engine-when")
+        .child(shell::kicker(k, "When"))
+        .child(choices)
+}
+
+fn cost_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let resources = resource_rows(s);
+    let mut block = col()
+        .w_full()
+        .gap(6.0)
+        .key("engine-cost")
+        .child(shell::kicker(k, "Cost"))
+        .child(shell::prose(k, &cost_line(proc)));
+    if resources.is_empty() {
+        block = block
+            .child(crate::pickers::text_line(k, s, "@engine.cost.name", "Resource", |_, _| {}))
+            .child(press(k, "Charge 1", "engine-cost-charge", false, |studio| charge_named(studio)));
+    } else {
+        let chosen = s.drafts.get("@engine.cost.resource").map(|edit| edit.text.clone()).unwrap_or_default();
+        let mut picks = row().w_full().gap(8.0).flex_wrap();
+        for (id, label) in resources {
+            let pick = id.clone();
+            let on = chosen == id;
+            picks = picks.child(press(k, &label, format!("engine-cost-resource-{id}"), on, move |studio| {
+                remember(studio, "@engine.cost.resource", &pick);
+            }));
+        }
+        block = block
+            .child(picks)
+            .child(crate::pickers::text_line(k, s, "@engine.cost.amount", "Amount", |_, _| {}))
+            .child(press(k, "Charge", "engine-cost-charge", false, |studio| charge_chosen(studio)))
+            .child(press(k, "No cost", "engine-cost-clear", false, |studio| set_cost(studio, None, 1)));
+    }
+    let reaction = proc
+        .get("cost")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|row| row.get("resource").and_then(Value::as_str) == Some("reaction")));
+    if reaction {
+        block = block.child(press(k, "Reaction allowance", "engine-cost-reaction", false, |studio| {
+            crate::find::remember(studio);
+            studio.show_engine_values();
+            studio.draft_mut("@engine.value").text = "reactions_per_round".into();
+        }));
+    }
+    block
+}
+
+fn set_actor(s: &mut Studio, actor: &str) {
+    let actor = actor.to_string();
+    map_open(s, move |proc| {
+        if actor == "self" {
+            proc.remove("actor");
+        } else {
+            proc.insert("actor".into(), json!(actor));
+        }
+    });
+}
+
+fn set_after(s: &mut Studio, after: Option<String>) {
+    map_open(s, move |proc| {
+        proc.remove("when");
+        match after {
+            Some(id) => {
+                proc.insert("available".into(), json!({ "after": id }));
+            }
+            None => {
+                proc.remove("available");
+            }
+        }
+    });
+}
+
+fn charge_named(s: &mut Studio) {
+    let name = s.drafts.get("@engine.cost.name").map(|edit| edit.text.trim().to_string()).unwrap_or_default();
+    let id = crate::model::slug(&name);
+    if id.is_empty() {
+        s.status = "Name the resource this costs.".into();
+        return;
+    }
+    let label = name;
+    ensure_resource(s, &id, &label, 1);
+    set_cost(s, Some(&id), 1);
+}
+
+fn charge_chosen(s: &mut Studio) {
+    let id = s.drafts.get("@engine.cost.resource").map(|edit| edit.text.clone()).unwrap_or_default();
+    if id.is_empty() {
+        s.status = "Choose the resource this costs.".into();
+        return;
+    }
+    let amount = s
+        .drafts
+        .get("@engine.cost.amount")
+        .and_then(|edit| edit.text.trim().parse::<i64>().ok())
+        .filter(|amount| *amount >= 1)
+        .unwrap_or(1);
+    ensure_resource(s, &id, &id, amount);
+    set_cost(s, Some(&id), amount);
+}
+
+fn set_cost(s: &mut Studio, resource: Option<&str>, amount: i64) {
+    let resource = resource.map(str::to_string);
+    map_open(s, move |proc| match resource {
+        Some(id) => {
+            proc.insert("cost".into(), json!([{ "resource": id, "amount": amount }]));
+        }
+        None => {
+            proc.remove("cost");
+        }
+    });
+}
+
+/// A cost can only name a resource on the document. The pool starts able to pay it.
+fn ensure_resource(s: &mut Studio, id: &str, label: &str, amount: i64) {
+    let id = id.to_string();
+    let label = if label.trim().is_empty() { id.clone() } else { label.to_string() };
+    let amount = amount.max(1);
+    let mut doc = document_map(s);
+    let rows = doc.entry("resources").or_insert_with(|| json!([]));
+    let Some(list) = rows.as_array_mut() else { return };
+    if let Some(found) = list.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(id.as_str())) {
+        if let Some(object) = found.as_object_mut() {
+            let max = object.get("max").and_then(Value::as_i64).unwrap_or(0);
+            if max < amount {
+                object.insert("max".into(), json!(amount));
+            }
+            let initial = object.get("initial").and_then(Value::as_i64).unwrap_or(0);
+            if initial < amount {
+                object.insert("initial".into(), json!(amount));
+            }
+        }
+    } else {
+        list.push(json!({
+            "id": id,
+            "label": label,
+            "min": 0,
+            "max": amount,
+            "initial": amount,
+            "owner": "personal"
+        }));
+    }
+    save_document(s, doc);
+}
+
+fn resource_rows(s: &Studio) -> Vec<(String, String)> {
+    s.mechanic("procedures")
+        .and_then(|value| value.get("resources").cloned())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?.to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(&id).to_string();
+            Some((id, label))
+        })
+        .collect()
+}
+
+fn map_open(s: &mut Studio, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    let Some(current) = current_id(s) else { return };
+    let mut doc = document_map(s);
+    if let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) {
+        if let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str())) {
+            if let Some(object) = proc.as_object_mut() {
+                edit(object);
+            }
+        }
+    }
+    save_document(s, doc);
 }
 
 fn cost_block(k: &Kit, proc: &Value) -> El {
@@ -608,6 +927,8 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
     let on = s.drafts.get(STEP).is_some_and(|edit| edit.text == index.to_string());
     let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
     let seeded = step.get("against").and_then(|value| value.get("lit")).and_then(Value::as_i64);
+    let roll_count = step.get("count").and_then(|value| value.get("lit")).and_then(Value::as_i64).unwrap_or(1);
+    let roll_sides = step.get("sides").and_then(Value::as_i64).unwrap_or(20);
     let roll = op == "roll";
     let branch = op == "branch";
     let mut sentence = step_sentence(step);
@@ -632,6 +953,13 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
             if roll && studio.check_study.untouched() {
                 if let Some(target) = seeded {
                     studio.check_study.target = target;
+                }
+            }
+            if roll {
+                studio.draft_mut("@engine.roll.count").text = roll_count.to_string();
+                studio.draft_mut("@engine.roll.sides").text = roll_sides.to_string();
+                if let Some(target) = seeded {
+                    studio.draft_mut("@engine.roll.target").text = target.to_string();
                 }
             }
         },
@@ -1256,6 +1584,9 @@ fn cost_line(proc: &Value) -> String {
 fn available_line(node: &Value) -> String {
     if let Some(text) = node.as_str() {
         return text.to_string();
+    }
+    if let Some(id) = node.get("after").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        return format!("After {id} has finished.");
     }
     if let Some(fact) = node.get("fact").and_then(Value::as_str) {
         return format!("When {fact} holds.");

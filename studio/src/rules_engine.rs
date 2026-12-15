@@ -1868,4 +1868,57 @@ mod tests {
             "Clear stays until the author chooses another intent"
         );
     }
+
+    #[test]
+    fn a_blank_book_does_not_offer_a_published_procedure() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Test Book");
+        studio.write_ruleset();
+        studio.show_engine_procedures();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("procedure-fear").is_none(), "Resolve Fear is a published procedure");
+        assert!(rt.find("procedure-new").is_some(), "a blank book starts with a check on the Engine");
+        assert!(rt.find("blank-open-book").is_none());
+    }
+
+    #[test]
+    fn a_blank_check_records_who_and_what_it_costs() {
+        let odds = crate::procedure_ui::roll_odds(&serde_json::json!({
+            "count": {"lit": 1}, "sides": 20, "against": {"lit": 15}
+        }));
+        assert_eq!(odds, "Roll 1d20 against 15. 6 of 20 faces succeed. 30%.");
+        assert!(!odds.contains("Insight") && !odds.contains("fog"));
+
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Harbor Bell");
+        studio.write_ruleset();
+        studio.show_engine_procedures();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, view, (800.0, 1200.0), env);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "procedure-new");
+        assert!(rt.find("engine-who-table").is_some());
+        assert!(rt.find("engine-when-called").is_some());
+        assert!(rt.find("engine-cost-charge").is_some());
+        click(&mut rt, "engine-who-table");
+        rt.state.draft_mut("@engine.cost.name").text = "Nerve".into();
+        click(&mut rt, "engine-cost-charge");
+        let doc = rt.state.mechanic("procedures").expect("procedure document");
+        let proc = &doc["procedures"][0];
+        assert_eq!(proc["actor"], "table");
+        assert_eq!(proc["cost"][0]["resource"], "nerve");
+        assert_eq!(proc["cost"][0]["amount"], 1);
+        assert_eq!(doc["resources"][0]["id"], "nerve");
+        assert_eq!(doc["resources"][0]["initial"], 1);
+    }
 }
