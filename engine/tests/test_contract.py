@@ -26,6 +26,7 @@ from dmcore.contract import (
     edit_draft,
     load_recovery,
     lost_copies,
+    migrate,
     open_draft,
     operation,
     publish,
@@ -289,6 +290,39 @@ class TestPublication(unittest.TestCase):
         with self.assertRaises(ProcedureError) as raised:
             store.resolve(pin, "pair", {}, force={"dice": [1, 1]})
         self.assertEqual(str(raised.exception), "PLAN_UNAVAILABLE")
+
+
+class TestMigration(unittest.TestCase):
+    def test_a_migration_is_a_new_draft_until_the_author_answers(self):
+        original = document([construct(
+            "play", "Play",
+            [{"op": "choice", "as": "answer", "type": "boolean", "options": [{"id": "yes", "value": True}]}],
+            cost=[{"resource": "actions", "amount": 1}],
+        )], revision="live", resources=[{"id": "actions", "min": 0, "max": 2, "initial": 2}])
+        opened = migrate(original)
+        self.assertEqual(opened["draft"]["revision"], "live-draft")
+        self.assertEqual(original["revision"], "live")
+        self.assertFalse(original["procedures"][0]["steps"][0].get("visibility"))
+        codes = {row["code"] for row in opened["questions"]}
+        self.assertEqual(codes, {"AMBIGUOUS_OWNER", "AMBIGUOUS_COST", "AMBIGUOUS_VISIBILITY"})
+        self.assertFalse(opened["publish"])
+        answered = migrate(original, {
+            "resources.actions": "personal",
+            "procedures.play.cost": "open",
+            "procedures.play.steps.0.visibility": "owner",
+        })
+        self.assertTrue(answered["publish"])
+        self.assertEqual(answered["questions"], [])
+        self.assertEqual(answered["draft"]["resources"][0]["owner"], "personal")
+        self.assertEqual(answered["draft"]["procedures"][0]["steps"][0]["visibility"], "owner")
+        self.assertFalse(original["resources"][0].get("owner"))
+        refused = migrate(original, {
+            "resources.actions": "personal",
+            "procedures.play.cost": "reveal",
+            "procedures.play.steps.0.visibility": "owner",
+        })
+        self.assertEqual(refused["questions"][0]["code"], "AMBIGUOUS_COST")
+        self.assertFalse(refused["publish"])
 
 
 class TestExpressions(unittest.TestCase):

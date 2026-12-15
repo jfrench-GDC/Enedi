@@ -544,6 +544,38 @@ def load_recovery(directory, draft_id: str) -> dict:
     return loaded
 
 
+def migrate(document: dict, answers: dict | None = None) -> dict:
+    """A new draft. Ownership, visibility, and cost timing stay questions until answered.
+
+    A cost is paid when the procedure opens. Any other timing stays unresolved,
+    because the host does not pay at another moment.
+    """
+    chosen = dict(answers or {})
+    draft = copy.deepcopy(document)
+    draft["revision"] = f"{document.get('revision') or '1'}-draft"
+    questions = []
+    for resource in draft.get("resources") or []:
+        path = f"resources.{resource.get('id')}"
+        if path in chosen:
+            resource["owner"] = chosen[path]
+        if resource.get("owner") not in ("personal", "shared", "party", "opponent", "location", "global"):
+            questions.append({"code": "AMBIGUOUS_OWNER", "path": path})
+    for proc in draft.get("procedures") or []:
+        if proc.get("cost"):
+            path = f"procedures.{proc.get('id')}.cost"
+            if chosen.get(path) != "open":
+                questions.append({"code": "AMBIGUOUS_COST", "path": path})
+        for index, step in enumerate(proc.get("steps") or []):
+            if step.get("op") != "choice" or step.get("visibility"):
+                continue
+            path = f"procedures.{proc.get('id')}.steps.{index}.visibility"
+            if path in chosen:
+                step["visibility"] = chosen[path]
+            else:
+                questions.append({"code": "AMBIGUOUS_VISIBILITY", "path": path})
+    return {"draft": draft, "questions": questions, "publish": not questions}
+
+
 def publish(document: dict, *, ruleset_id: str) -> dict:
     """An immutable ruleset revision. The digest names the calculation."""
     compiled = compile_document(document)
