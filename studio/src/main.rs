@@ -1689,6 +1689,56 @@ mod tests {
     }
 
     #[test]
+    fn the_counters_settlement_names_the_same_step_from_both_sides() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "overview-group-1");
+        settle(&mut rt);
+        click(&mut rt, "procedure-counter");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-connections");
+        settle(&mut rt);
+        assert!(rt.find("engine-settle-gate-4").is_some(), "the roll settles through the gate");
+        click(&mut rt, "engine-settle-gate-4");
+        settle(&mut rt);
+        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("gate"));
+        assert!(rt.find("engine-settled-by-counter-4").is_some(), "the gate names the counter's roll");
+        click(&mut rt, "engine-settled-by-counter-4");
+        settle(&mut rt);
+        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("counter"));
+        assert_eq!(rt.state.drafts.get("@engine.step").map(|edit| edit.text.as_str()), Some("4"));
+        assert!(rt.find("engine-step-4").is_some());
+        rt.state.drafts.insert("@engine.label".into(), rune::TextEdit::new("Reply"));
+        click(&mut rt, "procedure-rename");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        let counter = doc["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "counter"))
+            .expect("counter");
+        assert_eq!(counter["id"], "counter");
+        assert_eq!(counter["label"], "Reply");
+        rt.state.drafts.insert("@engine.label".into(), rune::TextEdit::new("   "));
+        click(&mut rt, "procedure-rename");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        let counter = doc["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "counter"))
+            .expect("counter");
+        assert_eq!(counter["label"], "Reply", "a blank name does not replace the rule");
+        click(&mut rt, "engine-tab-connections");
+        settle(&mut rt);
+        click(&mut rt, "engine-settle-gate-4");
+        settle(&mut rt);
+        assert!(rt.find("engine-settled-by-counter-4").is_some(), "the link follows the id, not the name");
+    }
+
+    #[test]
     fn building_a_ruleset_has_an_order_and_says_where_you_are() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");

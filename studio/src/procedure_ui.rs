@@ -423,8 +423,18 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
         .key(format!("engine-procedure-{id}"))
         .child(press(k, &format!("‹ {}", group_name(proc)), "engine-proc-back", false, |studio| {
             remember(studio, OPEN, "");
-        }))
-        .child(tabs(k, mode));
+        }));
+    if s.book_editable() {
+        page = page
+            .child(crate::pickers::text_line(k, s, "@engine.label", "Name", |studio, value| {
+                rename_open(studio, value);
+            }))
+            .child(press(k, "Keep this name", "procedure-rename", false, |studio| {
+                let value = studio.drafts.get("@engine.label").map(|edit| edit.text.clone()).unwrap_or_default();
+                rename_open(studio, value);
+            }));
+    }
+    page = page.child(tabs(k, mode));
     page = match mode {
         "connections" => page.child(connections(k, rows, proc)),
         "runner" => page.child(runner(k, proc)),
@@ -613,6 +623,30 @@ fn step_row(s: &Studio, k: &Kit, index: usize, step: &Value) -> El {
     )
 }
 
+/// A roll whose family call names another procedure. The step index is the source.
+fn settlement_edges(rows: &[Value]) -> Vec<(String, usize, String)> {
+    let ids: Vec<String> = rows.iter().map(pid).filter(|id| !id.is_empty()).collect();
+    let mut edges = Vec::new();
+    for row in rows {
+        let from = pid(row);
+        let Some(steps) = row.get("steps").and_then(Value::as_array) else {
+            continue;
+        };
+        for (index, step) in steps.iter().enumerate() {
+            if step.get("op").and_then(Value::as_str) != Some("roll") {
+                continue;
+            }
+            let Some(call) = step.get("call").and_then(Value::as_str) else {
+                continue;
+            };
+            if call != from && ids.iter().any(|id| id == call) {
+                edges.push((from.clone(), index, call.to_string()));
+            }
+        }
+    }
+    edges
+}
+
 fn connections(k: &Kit, rows: &[Value], proc: &Value) -> El {
     let id = pid(proc);
     let mut page = col()
@@ -656,7 +690,77 @@ fn connections(k: &Kit, rows: &[Value], proc: &Value) -> El {
                 .key(format!("engine-caller-{key_id}")),
         );
     }
+    let edges = settlement_edges(rows);
+    page = page.child(shell::kicker(k, "Settlement"));
+    let outgoing: Vec<_> = edges.iter().filter(|(from, _, _)| from == &id).cloned().collect();
+    if outgoing.is_empty() {
+        page = page.child(shell::prose(k, "This procedure does not settle through another rule."));
+    }
+    for (_, step, to) in outgoing {
+        let Some(other) = rows.iter().find(|row| pid(row) == to) else {
+            continue;
+        };
+        let jump = to.clone();
+        let name = label_of(other);
+        page = page.child(
+            Button::new(format!("Step {} settles through {name}", step + 1))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |studio: &mut Studio| {
+                    crate::find::remember(studio);
+                    note_open(studio, &jump);
+                    remember(studio, TAB, "connections");
+                })
+                .build(k)
+                .w_full()
+                .key(format!("engine-settle-{to}-{step}")),
+        );
+    }
+    page = page.child(shell::kicker(k, "Settled by"));
+    let incoming: Vec<_> = edges.iter().filter(|(_, _, to)| to == &id).cloned().collect();
+    if incoming.is_empty() {
+        page = page.child(shell::prose(k, "No other rule settles through this one."));
+    }
+    for (from, step, _) in incoming {
+        let Some(other) = rows.iter().find(|row| pid(row) == from) else {
+            continue;
+        };
+        let jump = from.clone();
+        let name = label_of(other);
+        page = page.child(
+            Button::new(format!("{name}, step {}", step + 1))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |studio: &mut Studio| {
+                    crate::find::remember(studio);
+                    note_open(studio, &jump);
+                    remember(studio, STEP, &step.to_string());
+                })
+                .build(k)
+                .w_full()
+                .key(format!("engine-settled-by-{from}-{step}")),
+        );
+    }
     page
+}
+
+fn rename_open(s: &mut Studio, label: String) {
+    let label = label.trim().to_string();
+    if label.is_empty() {
+        return;
+    }
+    let Some(open) = current_id(s) else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(proc) = rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(open.as_str())) else {
+        return;
+    };
+    if let Some(object) = proc.as_object_mut() {
+        object.insert("label".into(), Value::String(label));
+    }
+    save_document(s, doc);
 }
 
 fn runner(k: &Kit, proc: &Value) -> El {
