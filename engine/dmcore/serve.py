@@ -100,6 +100,29 @@ COOKIE = "dm_token"
 GM_COOKIE = "dm_gm"
 ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
+
+
+def _session_identity() -> tuple[str, str]:
+    """The seat and role this request authenticated. Never read from a body."""
+    seat = getattr(_request_ctx, "seat", None) or ""
+    role = "gm" if getattr(_request_ctx, "gm", False) else "player"
+    return str(seat), role
+
+
+def procedure_command(host, body: dict) -> dict:
+    """A live procedure command. The seat is the one this request claimed."""
+    from .session import submit_procedure
+
+    seat, role = _session_identity()
+    return submit_procedure(host, body, seat=seat, role=role)
+
+
+def procedure_projection(host) -> dict:
+    """The committed procedure, as this request's seat is allowed to see it."""
+    from .session import procedure_view
+
+    seat, role = _session_identity()
+    return procedure_view(host, seat=seat, role=role)
 # Host-only faces: set dm_gm so multi-seat players holding the join token
 # cannot read every sheet or call scenario/reset/ruleset mutations.
 _GM_PATHS = frozenset({"/gm", "/edit", "/app", "/studio", "/rules", "/classic/gm"})

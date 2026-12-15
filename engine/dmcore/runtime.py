@@ -1010,7 +1010,7 @@ class Host:
             events.append(json.loads(row["body"]))
         session = current["session"]
         outputs = {}
-        for frame in session.get("frames") or []:
+        for frame in list(session.get("projection") or []) + list(session.get("frames") or []):
             outputs.update(frame.get("outputs") or {})
         return view({"status": current["phase"], "session": session, "events": events, "outputs": outputs}, who)
 
@@ -1071,13 +1071,23 @@ class Host:
 
 
 def _response(full: dict, seat: str | None) -> dict:
+    """Project a result for the seat the session already resolved.
+
+    A named seat never receives the unfiltered output map. An empty view stays
+    empty. The string ``gm`` is the granted role, and only that role skips the
+    hidden-name filter. A command with no seat is the host's own sandbox run.
+    """
     projected = view(full, seat or "table")
     projected["receipt"] = full.get("receipt")
     projected["spent"] = full.get("spent", 0)
-    projected["outputs"] = projected.get("outputs") or dict(full.get("outputs") or {})
-    if seat and seat != "gm":
+    if seat is None:
+        projected["outputs"] = projected.get("outputs") or dict(full.get("outputs") or {})
+        return projected
+    outputs = dict(projected.get("outputs") or {})
+    if seat != "gm":
         hidden = set(projected.get("hidden") or [])
-        projected["outputs"] = {key: value for key, value in projected["outputs"].items() if key not in hidden}
+        outputs = {key: value for key, value in outputs.items() if key not in hidden}
+    projected["outputs"] = outputs
     return projected
 
 

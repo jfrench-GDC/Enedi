@@ -687,5 +687,56 @@ class TestProjection(unittest.TestCase):
         }, "bo")))
 
 
+class TestSessionSeat(unittest.TestCase):
+    def _host(self):
+        look = construct(
+            "look", "Look",
+            [
+                {"op": "set", "name": "seen", "type": "number", "value": {"lit": 1}, "visibility": "public"},
+                {"op": "set", "name": "note", "type": "number", "value": {"lit": 4}, "visibility": "owner"},
+                {"op": "set", "name": "secret", "type": "number", "value": {"lit": 9}, "visibility": "gm"},
+            ],
+            outputs=[
+                {"name": "seen", "type": "number"},
+                {"name": "note", "type": "number"},
+                {"name": "secret", "type": "number"},
+            ],
+        )
+        return _host(document([look], revision="seat"), "camp")
+
+    def test_a_player_cannot_claim_the_gm_seat_and_seats_see_their_own_view(self):
+        from dmcore.serve import _request_ctx, procedure_command, procedure_projection
+
+        host = self._host()
+        _request_ctx.seat = "ada"
+        _request_ctx.gm = False
+        with self.assertRaises(ProcedureError) as refused:
+            procedure_command(host, {
+                "command_id": "c-spoof", "kind": "start", "procedure": "look", "seat": "gm",
+            })
+        self.assertNotIn("9", str(refused.exception))
+        self.assertEqual(host.archive.counts()["commands"], 0)
+
+        ada = procedure_command(host, {"command_id": "c-ada", "kind": "start", "procedure": "look"})
+        self.assertEqual(ada["outputs"].get("seen"), 1)
+        self.assertEqual(ada["outputs"].get("note"), 4)
+        self.assertNotIn("secret", ada["outputs"])
+        self.assertNotIn(9, ada["outputs"].values())
+
+        _request_ctx.seat = "bo"
+        bo = procedure_projection(host)
+        self.assertEqual(bo["outputs"].get("seen"), 1)
+        self.assertNotIn("note", bo["outputs"])
+        self.assertNotIn("secret", bo["outputs"])
+        self.assertNotIn(9, bo["outputs"].values())
+
+        _request_ctx.seat = "ada"
+        _request_ctx.gm = True
+        granted = procedure_projection(host)
+        self.assertEqual(host.archive.session("camp")["sequence"], 1)
+        self.assertEqual(granted["outputs"].get("secret"), 9)
+        self.assertEqual(granted["outputs"].get("note"), 4)
+
+
 if __name__ == "__main__":
     unittest.main()

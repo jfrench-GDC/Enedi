@@ -682,6 +682,46 @@ def _exit_named(engine: Engine, text: str) -> str | None:
     return matched[0] if len(matched) == 1 else None
 
 
+def submit_procedure(host, body: dict, *, seat: str, role: str = "player") -> dict:
+    """Run one procedure command for the seat this session already authenticated.
+
+    The body cannot name a seat or a role. The GM view is the granted role,
+    not a seat id the client wrote.
+    """
+    from .procedures import ProcedureError
+
+    if not isinstance(body, dict) or "seat" in body or "role" in body:
+        raise ProcedureError("denied")
+    if role == "gm":
+        who = "gm"
+    else:
+        who = str(seat or "")
+        if not who or who == "gm":
+            raise ProcedureError("denied")
+    return host.accept_offer(body, seat=who)
+
+
+def procedure_view(host, *, seat: str, role: str = "player") -> dict:
+    """The committed result, projected for this session's seat and role."""
+    from .procedures import ProcedureError
+
+    if role == "gm":
+        who = "gm"
+    else:
+        who = str(seat or "")
+        if not who or who == "gm":
+            raise ProcedureError("denied")
+    shown = dict(host.view(who))
+    hidden = set(shown.get("hidden") or [])
+    shown["outputs"] = {
+        key: value for key, value in (shown.get("outputs") or {}).items() if key not in hidden
+    }
+    shown["values"] = {
+        key: value for key, value in (shown.get("values") or {}).items() if key not in hidden
+    }
+    return shown
+
+
 def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
     """Run one action spec through the engine. Returns a result dict.
 

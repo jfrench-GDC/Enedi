@@ -1152,6 +1152,7 @@ class Runner:
         self.spent = 0
         self.applied = {}
         self.snapshots = []
+        self.projection = []
         self.pause = None
         self.revealed = False
         self.resources = {row["id"]: row for row in doc.get("resources") or []}
@@ -2287,6 +2288,12 @@ class Runner:
         frame["outputs"] = outputs
 
     def _close(self, frame) -> None:
+        # The frame leaves the stack when it finishes. Its visibility stays,
+        # so a later seat still sees only what it was granted.
+        self.projection.append({
+            "locals_meta": copy.deepcopy(frame.get("locals_meta") or {}),
+            "outputs": dict(frame.get("outputs") or {}),
+        })
         if frame in self.stack:
             self.stack.remove(frame)
         if not self.stack:
@@ -2438,6 +2445,7 @@ class Runner:
             "pause": self.pause,
             "revealed": self.revealed,
             "frames": frames,
+            "projection": self.projection,
             "snapshots": self.snapshots,
         }
 
@@ -2467,6 +2475,7 @@ class Runner:
         runner.pause = data.get("pause")
         runner.revealed = bool(data.get("revealed"))
         runner.snapshots = data.get("snapshots") or []
+        runner.projection = list(data.get("projection") or [])
         frames = []
         for item in data.get("frames") or []:
             proc = runner.procedures[item["procedure"]]
@@ -2796,14 +2805,19 @@ def view(result: dict, who: str) -> dict:
     seats that differ only by a secret they cannot see get the same view.
     """
     session = result.get("session") or {}
+    # Closed frames keep their visibility after they leave the stack.
+    # A name still on an open frame uses that later binding.
+    current = {}
+    for frame in list(session.get("projection") or []) + list(session.get("frames") or []):
+        for name, meta in (frame.get("locals_meta") or {}).items():
+            current[name] = meta
     hidden = []
     visible = {}
-    for frame in session.get("frames") or []:
-        for name, meta in (frame.get("locals_meta") or {}).items():
-            if _can_see(meta, who):
-                visible[name] = meta.get("value")
-            else:
-                hidden.append(name)
+    for name, meta in current.items():
+        if _can_see(meta, who):
+            visible[name] = meta.get("value")
+        else:
+            hidden.append(name)
     events = []
     for event in result.get("events") or []:
         meta = {
