@@ -866,6 +866,10 @@ class Host:
                 raise ProcedureError("reused command")
             return existing["result"]["response"]
         current = self.archive.session(self.campaign_id)
+        if kind in ("answer", "pass") and "prompt_epoch" in command:
+            # Check against the snapshot used for resolution, after receipt lookup.
+            selections = [] if kind == "pass" else [command["choice"]["option"]]
+            self._checked_answer({**command, "selections": selections}, command["seat"], current)
         if kind == "recover":
             if current is None or current["phase"] != "faulted":
                 raise ProcedureError("nothing to recover")
@@ -949,15 +953,21 @@ class Host:
             "seat": seat,
             "procedure": offer.get("procedure"),
         }
-        if kind == "answer":
-            command_id = str(offer.get("command_id") or "")
-            existing = self.archive.command(self.campaign_id, command_id) if command_id else None
-            if existing is None:
-                chosen = self._checked_answer(offer, seat, current)
+        if kind in ("answer", "pass"):
+            # Bind retries to the exact prompt even when a subsequent prompt
+            # offers an identically named option.
+            internal["prompt_epoch"] = offer.get("prompt_epoch")
+            internal["decision_id"] = offer.get("decision_id")
+            selections = offer.get("selections", [])
+            if not isinstance(selections, list):
+                raise ProcedureError("denied")
+            if kind == "pass":
+                if selections not in ([], ["pass"]):
+                    raise ProcedureError("denied")
+            elif len(selections) != 1:
+                raise ProcedureError("denied")
             else:
-                selections = list(offer.get("selections") or [])
-                chosen = str(selections[0]) if selections else ""
-            internal["choice"] = {"option": chosen}
+                internal["choice"] = {"option": str(selections[0])}
         return self.command(internal)
 
     def _checked_answer(self, offer: dict, seat: str, current: dict | None) -> str:
@@ -968,16 +978,17 @@ class Host:
         decision = str(offer.get("decision_id") or "")
         if not decision or decision != str(pause.get("decision_id") or ""):
             raise ProcedureError("CHOICE_STALE")
-        try:
-            epoch = int(offer["prompt_epoch"])
-        except (KeyError, TypeError, ValueError):
-            raise ProcedureError("CHOICE_STALE")
-        if epoch != int(pause.get("prompt_epoch") or 0):
+        epoch = offer.get("prompt_epoch")
+        if type(epoch) is not int or epoch != pause.get("prompt_epoch"):
             raise ProcedureError("CHOICE_STALE")
         if str(seat) != str(pause.get("recipient") or ""):
             raise ProcedureError("denied")
         selections = [str(item) for item in (offer.get("selections") or [])]
         handles = [str(item) for item in (pause.get("handles") or [])]
+        if offer["kind"] == "pass":
+            if not pause.get("optional") or "pass" not in handles:
+                raise ProcedureError("denied")
+            return "pass"
         if len(selections) == 1 and selections[0] in handles:
             return selections[0]
         if len(selections) == 1 and _in_domain(pause.get("external"), selections[0]):

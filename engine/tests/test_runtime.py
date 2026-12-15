@@ -837,6 +837,42 @@ def _ask():
 
 
 class TestAnswer(unittest.TestCase):
+    def test_pass_requires_the_current_optional_prompt_and_its_recipient(self):
+        host = _host(_attack())
+        host.accept_offer({
+            "command_id": "open", "kind": "start", "procedure": "attack",
+        }, seat="ada")
+        original = host.archive.session("camp")
+        pause = original["session"]["pause"]
+        offer = {"command_id": "skip", "kind": "pass",
+                 "prompt_epoch": pause["prompt_epoch"], "decision_id": pause["decision_id"]}
+        for seat, override in [
+            ("bo", {}), ("ada", {"prompt_epoch": 0}), ("ada", {"decision_id": "other"}),
+            ("ada", {"selections": ["riposte"]}), ("ada", {"prompt_epoch": True}),
+        ]:
+            with self.subTest(seat=seat, override=override):
+                with self.assertRaises(ProcedureError):
+                    host.accept_offer({**offer, **override}, seat=seat)
+                self.assertEqual(original, host.archive.session("camp"))
+        result = host.accept_offer(offer, seat="ada")
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result, host.accept_offer(offer, seat="ada"))
+        with self.assertRaises(ProcedureError):
+            host.accept_offer({**offer, "decision_id": "different"}, seat="ada")
+
+    def test_required_wait_cannot_be_passed(self):
+        doc = _attack()
+        attack = next(row for row in doc["procedures"] if row["id"] == "attack")
+        attack["steps"][1]["optional"] = False
+        host = _host(doc)
+        host.accept_offer({"command_id": "open", "kind": "start", "procedure": "attack"}, seat="ada")
+        pause = host.archive.session("camp")["session"]["pause"]
+        with self.assertRaises(ProcedureError):
+            host.accept_offer({"command_id": "skip", "kind": "pass",
+                               "decision_id": pause["decision_id"],
+                               "prompt_epoch": pause["prompt_epoch"]}, seat="ada")
+
+
     def test_an_answer_belongs_to_one_seat_one_epoch_and_one_offered_option(self):
         host = _host(_ask(), "ask")
         opened = host.accept_offer({
