@@ -8,9 +8,9 @@ from pathlib import Path
 from dmcore.contract import publish
 from dmcore.procedures import construct, document, run, view
 from dmcore.runtime import (
-    LIMITS, Archive, Group, Host, commit_total, consequences, dispose, expire_effect,
+    LIMITS, Archive, Group, Host, Round, commit_total, consequences, dispose, expire_effect,
     load_effects, make_effect, read_derived, recalculate, require_acyclic, reserve,
-    settle, stack_effects, suppress,
+    resolve_endings, settle, stack_effects, suppress,
 )
 from dmcore.procedures import ProcedureError
 
@@ -209,6 +209,37 @@ class TestEffects(unittest.TestCase):
         self.assertEqual(len(refreshed), 1)
         self.assertEqual(refreshed[0]["expiry"], "next round")
         self.assertEqual(len(stack_effects([lens], glass, "accumulate")), 2)
+
+
+class TestRound(unittest.TestCase):
+    def test_a_skip_runs_only_marked_cleanup_and_a_boundary_refills_actions(self):
+        rnd = Round("round-1", ["mara", "ivo"])
+        ran = rnd.skip("mara", [
+            {"id": "discard", "seat": "mara", "on_skip": True},
+            {"id": "draw", "seat": "mara"},
+            {"id": "ivo-upkeep", "seat": "ivo", "on_skip": True},
+        ])
+        self.assertEqual([hook["id"] for hook in ran], ["discard"])
+        rnd.spend("ivo")
+        self.assertEqual(rnd.budgets["ivo"], 0)
+        with self.assertRaises(ProcedureError):
+            rnd.spend("ivo")
+        self.assertEqual(rnd.budgets["ivo"], 0)
+        extra = rnd.extra_turn("ivo")
+        self.assertEqual(extra, "round-1:ivo:1")
+        self.assertNotEqual(extra, rnd.id)
+        rnd.eliminate("mara")
+        self.assertEqual(rnd.order(), ["ivo"])
+        rnd.boundary()
+        self.assertEqual(rnd.budgets["ivo"], 1)
+        with self.assertRaises(ProcedureError):
+            rnd.spend("mara")
+        self.assertEqual(
+            resolve_endings(["victory", "defeat"], ["defeat", "victory", "stalemate"]),
+            "defeat",
+        )
+        with self.assertRaises(ProcedureError):
+            resolve_endings(["mystery"], ["defeat"])
 
 
 class TestGroup(unittest.TestCase):

@@ -347,6 +347,63 @@ def consequences(delta: dict, rules: list) -> list:
     return fired
 
 
+class Round:
+    """One round. Budgets refresh only when the schedule says the round turned."""
+
+    def __init__(self, round_id: str, seats: list):
+        self.id = round_id
+        self.seats = list(seats)
+        self.cursor = 0
+        self.passed: set[str] = set()
+        self.budgets = {seat: 1 for seat in seats}
+        self.eliminated: set[str] = set()
+        self.extra: list[str] = []
+        self.phase = "open"
+
+    def order(self) -> list:
+        return [seat for seat in self.seats if seat not in self.eliminated]
+
+    def skip(self, seat: str, hooks: list) -> list:
+        """A skipped turn runs only the cleanup marked for a skip."""
+        self.passed.add(seat)
+        return [hook for hook in hooks if hook.get("on_skip") and hook.get("seat") in (None, seat)]
+
+    def extra_turn(self, seat: str) -> str:
+        turn_id = f"{self.id}:{seat}:{len(self.extra) + 1}"
+        self.extra.append(turn_id)
+        return turn_id
+
+    def eliminate(self, seat: str) -> None:
+        self.eliminated.add(seat)
+        self.passed.discard(seat)
+
+    def spend(self, seat: str) -> None:
+        if seat in self.eliminated:
+            raise ProcedureError("ACTION_ILLEGAL")
+        if self.budgets.get(seat, 0) < 1:
+            raise ProcedureError("unaffordable")
+        self.budgets[seat] -= 1
+
+    def boundary(self) -> None:
+        """The schedule moved. Each remaining seat receives a new action."""
+        self.cursor += 1
+        self.passed.clear()
+        for seat in self.order():
+            self.budgets[seat] = 1
+        self.phase = f"round-{self.cursor}"
+
+
+def resolve_endings(flags: list, precedence: list) -> str | None:
+    """Two endings at once. The precedence table picks one."""
+    active = set(flags)
+    for name in precedence:
+        if name in active:
+            return name
+    if active:
+        raise ProcedureError("unresolved ending")
+    return None
+
+
 class Group:
     """Simultaneous answers. Arrival order does not decide the result."""
 
