@@ -18,6 +18,36 @@ def _faces(spec):
 
 
 class RollTests(unittest.TestCase):
+    def test_switching_to_ada_changes_the_pool_and_not_the_die(self):
+        """A test roll changes the points showing. Proficiency and the authored die stay."""
+        import json
+        from pathlib import Path
+
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        cast = json.loads((root / "engine/dmcore/catalog_characters/dicebound.json").read_text())
+        ada = next(row for row in cast if row["id"] == "ada-thorne")
+        story = yaml.safe_load((root / "engine/scenarios/nightmare_dicebound.yaml").read_text())
+        charles = next(row for row in story["party"] if row["id"] == "pc")
+        self.assertEqual(charles["name"], "Charles Mayhew")
+        self.assertEqual(ada["name"], "Ada Thorne")
+        ada_dice = copy.deepcopy(ada["dice"])
+        charles_dice = copy.deepcopy(charles["dice"])
+        authored = copy.deepcopy(ada_dice)
+        first = capture(ada_dice, [1, 1, 1, 1])
+        second = capture(ada_dice, [2, 2, 2, 2])
+        self.assertNotEqual(pool(first), pool(second))
+        self.assertNotEqual(pool(first), pool(capture(charles_dice, [1, 1, 1, 1])))
+        self.assertEqual(proficiency(ada_dice, "Vision"), 4)
+        self.assertEqual(proficiency(authored, "Vision"), 4)
+        self.assertEqual([die["id"] for die in ada_dice], ["lens", "shutter", "plate", "fog"])
+        self.assertEqual(ada_dice, authored)
+        self.assertEqual(charles_dice[0]["id"], "iron")
+        with self.assertRaises(ProcedureError):
+            capture(ada_dice, [5, 1, 1, 1])
+        self.assertEqual(ada_dice, authored)
+
     def test_the_four_shown_faces_and_the_proficiency_are_different(self):
         dice = _faces([
             ("iron", [{"Brawn": 1}, {}, {}, {}]),

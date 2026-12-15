@@ -1507,6 +1507,59 @@ mod tests {
     }
 
     #[test]
+    fn the_sheet_opens_from_the_pool_and_a_test_roll_leaves_the_die() {
+        let mut rt = studio();
+        click(&mut rt, "nav-design-overview");
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        click(&mut rt, "overview-group-0");
+        settle(&mut rt);
+        click(&mut rt, "procedure-open_pool");
+        settle(&mut rt);
+        click(&mut rt, "engine-sheet");
+        settle(&mut rt);
+        assert!(rt.find("chargen-library-play-minster-requiem-pc").is_some(), "Charles is the scenario character");
+        assert!(rt.find("chargen-library-ship-ada-thorne").is_some(), "Ada is a catalogue character");
+        assert!(rt.find("chargen-open-pc").is_some());
+        assert!(rt.find("chargen-die-iron").is_some(), "Charles's authored die");
+        let ada_dice = |rt: &Runtime<model::Studio>| {
+            rt.state
+                .books
+                .iter()
+                .find(|book| book.id == "dicebound")
+                .and_then(|book| book.character_library.get("shipped"))
+                .and_then(|rows| rows.as_array())
+                .and_then(|rows| rows.iter().find(|row| row.get("id").and_then(|id| id.as_str()) == Some("ada-thorne")))
+                .and_then(|row| row.pointer("/sheet/dice").cloned())
+        };
+        let authored = ada_dice(&rt).expect("Ada's dice");
+        click(&mut rt, "chargen-library-ship-ada-thorne");
+        settle(&mut rt);
+        assert!(rt.find("chargen-open-ada-thorne").is_some());
+        assert!(rt.find("chargen-die-lens").is_some());
+        assert!(rt.find("chargen-die-iron").is_none(), "Charles's die is not Ada's");
+        click(&mut rt, "chargen-run-pool");
+        settle(&mut rt);
+        assert!(rt.find("chargen-points-Insight-2").is_some(), "the first faces show two Insight");
+        assert!(rt.find("chargen-proficiency-Vision-4").is_some());
+        click(&mut rt, "chargen-roll-next");
+        settle(&mut rt);
+        assert!(rt.find("chargen-points-Insight-2").is_none(), "the next face spends a different pool");
+        assert!(rt.find("chargen-points-Vision-2").is_some());
+        assert!(rt.find("chargen-proficiency-Vision-4").is_some(), "proficiency stays on the die");
+        assert!(rt.find("chargen-die-lens").is_some());
+        assert_eq!(ada_dice(&rt).as_ref(), Some(&authored), "the authored die is untouched");
+        click(&mut rt, "find-back");
+        settle(&mut rt);
+        assert!(rt.find("engine-procedure-open_pool").is_some(), "Back returns to the pool");
+        click(&mut rt, "engine-proc-back");
+        settle(&mut rt);
+        click(&mut rt, "procedure-check");
+        settle(&mut rt);
+        assert!(rt.find("engine-sheet").is_none(), "a check does not read the sheet");
+    }
+
+    #[test]
     fn a_copied_reaction_limit_of_two_reopens_on_the_value() {
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");

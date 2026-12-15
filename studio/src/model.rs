@@ -1169,6 +1169,9 @@ pub struct Sheet {
     pub name: String,
     pub note: String,
     pub fields: Vec<SheetField>,
+    /// The character's authored dice, kept apart from a test roll.
+    #[serde(default)]
+    pub dice: serde_json::Value,
 }
 
 /// Shop attribution kept as separate roles so the shelf can filter by pill later.

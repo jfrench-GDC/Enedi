@@ -324,24 +324,64 @@ struct Entry {
     concept: String,
     draft: Value,
     sheet: Value,
-    /// Position in the ruleset's own list; `None` for a shipped premade.
+    /// Position in the ruleset's own list; `None` for a shipped premade or a scenario character.
     own: Option<usize>,
+    /// The scenario wrote this character. It is not a ruleset premade.
+    scene: bool,
 }
 
-fn library_entries(book: &Book) -> Vec<Entry> {
+/// The scenario's own characters for this ruleset, Charles before the catalogue.
+fn scenario_entries(s: &Studio, ruleset: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for scene in &s.scenarios {
+        if scene.ruleset != ruleset {
+            continue;
+        }
+        for sheet in &scene.sheets {
+            let dice = if sheet.dice.as_array().is_some() { sheet.dice.clone() } else { json!([]) };
+            if sheet.name.is_empty() && dice.as_array().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let id = sheet.id.clone();
+            out.push(Entry {
+                pick: format!("play:{}:{id}", scene.id),
+                id: id.clone(),
+                name: sheet.name.clone(),
+                concept: String::new(),
+                draft: json!({}),
+                sheet: json!({"name": sheet.name, "dice": dice}),
+                own: None,
+                scene: true,
+            });
+        }
+    }
+    out
+}
+
+/// Open the character sheet from a rule that reads it, and remember that rule.
+pub fn open_sheet(s: &mut Studio) {
+    crate::find::remember(s);
+    let ruleset = s.book.clone().unwrap_or_default();
+    let pick = scenario_entries(s, &ruleset).into_iter().next().map(|entry| entry.pick);
+    s.show_characters();
+    if let Some(pick) = pick {
+        s.draft_mut(LIBRARY_PICK).text = pick;
+    }
+}
+
+fn library_entries(s: &Studio, book: &Book) -> Vec<Entry> {
     let lib = &book.character_library;
-    let mut out: Vec<Entry> = rows(lib, "shipped")
-        .iter()
-        .map(|row| Entry {
-            pick: format!("ship:{}", str_of(row, "id")),
-            id: str_of(row, "id"),
-            name: str_of(row, "name"),
-            concept: str_of(row, "concept"),
-            draft: row.get("draft").cloned().unwrap_or(Value::Null),
-            sheet: row.get("sheet").cloned().unwrap_or(Value::Null),
-            own: None,
-        })
-        .collect();
+    let mut out = scenario_entries(s, &book.id);
+    out.extend(rows(lib, "shipped").iter().map(|row| Entry {
+        pick: format!("ship:{}", str_of(row, "id")),
+        id: str_of(row, "id"),
+        name: str_of(row, "name"),
+        concept: str_of(row, "concept"),
+        draft: row.get("draft").cloned().unwrap_or(Value::Null),
+        sheet: row.get("sheet").cloned().unwrap_or(Value::Null),
+        own: None,
+        scene: false,
+    }));
     for (i, draft) in book.characters.iter().enumerate() {
         let id = str_of(draft, "id");
         let checked = rows(lib, "own").iter().find(|row| str_of(row, "id") == id);
@@ -357,6 +397,7 @@ fn library_entries(book: &Book) -> Vec<Entry> {
             draft: draft.clone(),
             sheet,
             own: Some(i),
+            scene: false,
         });
     }
     out
@@ -386,20 +427,30 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
         }
         return page;
     }
-    let entries = library_entries(book);
+    let entries = library_entries(s, book);
     let current = s.drafts.get(LIBRARY_PICK).map(|edit| edit.text.clone()).unwrap_or_default();
     let picked = entries
         .iter()
         .position(|entry| entry.pick == current)
         .or((!entries.is_empty()).then_some(0));
     let mut list = col().w_full().gap(10.0).padding(14.0).pl(shell::PAGE_INSET);
-    let shipped = entries.iter().filter(|e| e.own.is_none()).count();
+    let mut seen = "";
     for (i, entry) in entries.iter().enumerate() {
-        if i == 0 && shipped > 0 {
-            list = list.child(kicker(k, "SHIPS WITH THE RULESET"));
-        }
-        if i == shipped {
-            list = list.child(kicker(k, "THIS RULESET'S OWN").pt(if shipped > 0 { 6.0 } else { 0.0 }));
+        let role = if entry.scene {
+            "scenario"
+        } else if entry.own.is_none() {
+            "shipped"
+        } else {
+            "own"
+        };
+        if role != seen {
+            let label = match role {
+                "scenario" => "THE SCENARIO",
+                "shipped" => "SHIPS WITH THE RULESET",
+                _ => "THIS RULESET'S OWN",
+            };
+            list = list.child(kicker(k, label).pt(if seen.is_empty() { 0.0 } else { 6.0 }));
+            seen = role;
         }
         let pick = entry.pick.clone();
         list = list.child(
@@ -409,7 +460,7 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
                 .key(format!("chargen-library-{}", entry.pick.replace(':', "-"))),
         );
     }
-    if entries.iter().all(|e| e.own.is_none()) {
+    if !entries.iter().any(|e| e.own.is_some()) {
         list = list.child(kicker(k, "THIS RULESET'S OWN").pt(6.0)).child(faint(
             k,
             "None yet. Characters you build here join the premades every run of this ruleset offers.",
@@ -424,7 +475,9 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
             .pl(shell::PAGE_INSET)
             .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10))
             .child(col().w_full().gap(2.0).child(display(k, &entry.name, 22.0)).child(lead(k, &entry.concept)))
-            .child(sheet_view(k, &schema, &entry.sheet, 2)),
+            .key(format!("chargen-open-{}", entry.id))
+            .child(sheet_view(k, &schema, &entry.sheet, 2))
+            .child(pool_panel(s, k, &entry.sheet)),
         None => col().padding(18.0).child(faint(k, "No premade characters yet.")),
     };
     page_frame()
@@ -493,7 +546,10 @@ fn action_bar() -> El {
 }
 
 fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> El {
-    let bar = action_bar();
+    let mut bar = action_bar();
+    if let Some(entry) = entry {
+        bar = bar.child(roll_buttons(s, k, &entry.sheet));
+    }
     let id = book.id.clone();
     if !s.book_editable() {
         return bar
@@ -517,7 +573,7 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
         let buildable = s.book_editable()
             && entry.sheet.is_object()
             && book.character_library.pointer("/schema/buildable").and_then(Value::as_bool).unwrap_or(true);
-        if buildable {
+        if buildable && !entry.scene {
             bar = bar.child(
                 Button::new(if own.is_some() { "Edit" } else { "Start from this one" }).variant(ButtonVariant::Outline)
                     .disabled(!ready)
@@ -1455,6 +1511,129 @@ fn table_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
     Some(out)
 }
 
+const ROLL: &str = "@chargen.face";
+
+/// A test roll of the selected character. The authored dice stay as they are.
+fn pool_panel(s: &Studio, k: &Kit, sheet: &Value) -> El {
+    let dice = sheet.get("dice").and_then(Value::as_array).cloned().unwrap_or_default();
+    if dice.is_empty() {
+        return col();
+    }
+    let face = s.drafts.get(ROLL).and_then(|edit| edit.text.parse::<usize>().ok()).unwrap_or(0);
+    let mut panel = col().w_full().gap(6.0).key("chargen-pool");
+    for die in &dice {
+        let id = str_of(die, "id");
+        if !id.is_empty() {
+            panel = panel.child(shell::prose(k, &id).key(format!("chargen-die-{id}")));
+        }
+    }
+    if face < 1 {
+        return panel;
+    }
+    let points = showing(&dice, face);
+    for (attr, count) in &points {
+        panel = panel.child(
+            shell::prose(k, &format!("{attr} {count}"))
+                .key(format!("chargen-points-{attr}-{count}")),
+        );
+    }
+    let mut attrs = Vec::new();
+    for die in &dice {
+        for face in rows(die, "faces") {
+            if let Value::Object(map) = face {
+                for attr in map.keys() {
+                    if !attrs.iter().any(|have: &String| have == attr) {
+                        attrs.push(attr.clone());
+                    }
+                }
+            }
+        }
+    }
+    attrs.sort();
+    for attr in attrs {
+        let count = proficiency(&dice, &attr);
+        panel = panel.child(
+            shell::prose(k, &format!("{attr} proficiency {count}"))
+                .key(format!("chargen-proficiency-{attr}-{count}")),
+        );
+    }
+    panel
+}
+
+fn roll_buttons(s: &Studio, k: &Kit, sheet: &Value) -> El {
+    let Some(dice) = sheet.get("dice").and_then(Value::as_array).filter(|rows| !rows.is_empty()) else {
+        return row();
+    };
+    let span = dice
+        .iter()
+        .map(|die| die.get("faces").and_then(Value::as_array).map(Vec::len).unwrap_or(0))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let face = s.drafts.get(ROLL).and_then(|edit| edit.text.parse::<usize>().ok()).unwrap_or(0);
+    let mut line = row().gap(8.0).child(
+        Button::new("Run the pool")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.draft_mut(ROLL).text = "1".into())
+            .build(k)
+            .key("chargen-run-pool"),
+    );
+    if face >= 1 {
+        line = line.child(
+            Button::new("Next test face")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| {
+                    let now = s.drafts.get(ROLL).and_then(|edit| edit.text.parse::<usize>().ok()).unwrap_or(1);
+                    let next = if now >= span { 1 } else { now + 1 };
+                    s.draft_mut(ROLL).text = next.to_string();
+                })
+                .build(k)
+                .key("chargen-roll-next"),
+        );
+    }
+    line
+}
+
+fn showing(dice: &[Value], index: usize) -> Vec<(String, i64)> {
+    let mut totals: Vec<(String, i64)> = Vec::new();
+    for die in dice {
+        let faces = rows(die, "faces");
+        let Some(face) = faces.get(index - 1) else { continue };
+        let Value::Object(map) = face else { continue };
+        for (attr, value) in map {
+            let Some(points) = value.as_i64() else { continue };
+            if let Some((_, total)) = totals.iter_mut().find(|(name, _)| name == attr) {
+                *total += points;
+            } else {
+                totals.push((attr.clone(), points));
+            }
+        }
+    }
+    totals.sort();
+    totals
+}
+
+fn proficiency(dice: &[Value], attribute: &str) -> i64 {
+    let mut count = 0;
+    for die in dice {
+        let locked: Vec<i64> = die
+            .get("locked")
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().filter_map(|v| v.as_i64()).collect())
+            .unwrap_or_default();
+        for (index, face) in rows(die, "faces").iter().enumerate() {
+            if locked.contains(&((index as i64) + 1)) {
+                continue;
+            }
+            let Value::Object(map) = face else { continue };
+            if map.contains_key(attribute) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
 fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
     let dice = at(sheet, &str_of(section, "key")).and_then(Value::as_array).filter(|d| !d.is_empty())?;
     let mut out = col().w_full().gap(4.0);
@@ -1473,7 +1652,9 @@ fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
                 _ => "blank".into(),
             })
             .collect();
-        out = out.child(pair(k, &format!("Die {}", index + 1), &faces.join(" · ")));
+        let id = str_of(die, "id");
+        let label = if id.is_empty() { format!("Die {}", index + 1) } else { id };
+        out = out.child(pair(k, &label, &faces.join(" · ")));
     }
     Some(out)
 }

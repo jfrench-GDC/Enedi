@@ -434,6 +434,11 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
                 rename_open(studio, value);
             }));
     }
+    if reads_sheet(proc) {
+        page = page.child(press(k, "Character sheet", "engine-sheet", false, |studio| {
+            crate::chargen::open_sheet(studio);
+        }));
+    }
     page = page.child(tabs(k, mode));
     page = match mode {
         "connections" => page.child(connections(k, rows, proc)),
@@ -1415,6 +1420,19 @@ fn push_unique(names: &mut Vec<String>, name: &str) {
     if !name.is_empty() && !names.iter().any(|have| have == name) {
         names.push(name.to_string());
     }
+}
+
+fn reads_sheet(proc: &Value) -> bool {
+    fn step(value: &Value) -> bool {
+        let resource = value.get("resource").and_then(Value::as_str).unwrap_or("");
+        if matches!(resource, "brawn" | "finesse" | "vision" | "insight") {
+            return true;
+        }
+        ["steps", "then", "else"].iter().any(|key| {
+            value.get(*key).and_then(Value::as_array).is_some_and(|rows| rows.iter().any(step))
+        })
+    }
+    proc.get("steps").and_then(Value::as_array).is_some_and(|rows| rows.iter().any(step))
 }
 
 fn reads_setting(row: &Value, key: &str) -> bool {

@@ -774,6 +774,10 @@ fn sheets_of(value: Option<&Value>) -> Vec<Sheet> {
                 name,
                 note: sheet_note(map),
                 fields: sheet_fields(map),
+                dice: map
+                    .get(serde_yaml::Value::String("dice".into()))
+                    .and_then(|value| serde_json::to_value(value).ok())
+                    .unwrap_or_else(|| serde_json::json!([])),
             })
         })
         .collect()
