@@ -1,0 +1,90 @@
+"""Choose the procedure executor: this package's Python runner, or the Rust core.
+
+The Rust core (``core/`` in the repository, Python module ``enedi_core``) is a
+port of ``procedures.Runner`` that must reproduce every golden tape in
+``tests/golden/procedure_tapes.json``. Until it is the default, a campaign opts in
+with ``executor="rust"`` on its host. A missing module is an error for that
+campaign, never a silent fall back to Python, so a table cannot change rules
+mid-campaign without anyone noticing.
+
+Build the module from the repository root with::
+
+    python3 -m pip install maturin
+    maturin develop --release -m core/Cargo.toml
+"""
+
+from __future__ import annotations
+
+import json
+
+from .procedures import ProcedureError, Runner, _checked, resume as python_resume
+
+PYTHON = "python"
+RUST = "rust"
+EXECUTORS = (PYTHON, RUST)
+
+
+def rust_available() -> bool:
+    try:
+        import enedi_core  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _core():
+    try:
+        import enedi_core
+    except ImportError as exc:
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: the Rust core is not installed") from exc
+    return enedi_core
+
+
+def _call(function, *args, **kwargs) -> dict:
+    try:
+        return json.loads(function(*args, **kwargs))
+    except ValueError as exc:
+        # The core raises ValueError with the runner's own message.
+        raise ProcedureError(str(exc)) from exc
+
+
+def check(executor: str) -> str:
+    if executor not in EXECUTORS:
+        raise ProcedureError(f"unknown executor {executor}")
+    return executor
+
+
+def run(executor: str, doc: dict, procedure_id: str, inputs: dict | None = None, *,
+        seed: int = 1, force: dict | None = None, revision: str | None = None,
+        actor: str = "table", listeners: list | None = None) -> dict:
+    """``procedures.run`` on the chosen executor."""
+    runner = Runner(_checked(doc, revision), seed=seed, force=force, listeners=listeners)
+    return start_runner(executor, runner, procedure_id, inputs, actor=actor)
+
+
+def start_runner(executor: str, runner: Runner, procedure_id: str, inputs: dict | None = None, *,
+                 actor: str = "table") -> dict:
+    """``runner.start(...)`` on the chosen executor. The runner is not changed by Rust."""
+    if check(executor) == PYTHON:
+        return runner.start(procedure_id, inputs or {}, actor=actor)
+    core = _core()
+    return _call(
+        core.start,
+        json.dumps(runner.to_dict()),
+        procedure_id,
+        json.dumps(inputs or {}),
+        actor,
+        json.dumps(runner.listeners),
+        bool(runner.break_after_pay),
+    )
+
+
+def resume(executor: str, session: dict, choice: dict | None = None, *,
+           break_after_pay: bool = False) -> dict:
+    """``procedures.resume`` on the chosen executor."""
+    if check(executor) == PYTHON:
+        return python_resume(session, choice, break_after_pay=break_after_pay)
+    data = session["session"] if (
+        isinstance(session, dict) and "document" not in session and "session" in session
+    ) else session
+    return _call(_core().resume, json.dumps(data), json.dumps(choice), bool(break_after_pay))

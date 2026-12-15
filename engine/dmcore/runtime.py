@@ -18,9 +18,10 @@ import json
 import sqlite3
 from typing import Any
 
+from . import core_bridge
 from .contract import digest_of
 from .contract import _require_public
-from .procedures import ProcedureError, Runner, resume, run, view
+from .procedures import ProcedureError, Runner, view
 
 LIMITS = {"frames": 32, "iterations": 256, "events": 1024, "instructions": 10000}
 STAGES = ("propose", "replace", "before", "apply", "after", "close")
@@ -833,8 +834,12 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
 class Host:
     """One campaign. Commands are the only way in."""
 
-    def __init__(self, archive: Archive, published: dict, *, campaign_id: str, listeners: list | None = None):
+    def __init__(self, archive: Archive, published: dict, *, campaign_id: str, listeners: list | None = None,
+                 executor: str = core_bridge.PYTHON):
         self.archive = archive
+        # Which runner executes this campaign's plan. "rust" opts into the Rust core;
+        # it must reproduce the golden tapes before it becomes the default.
+        self.executor = core_bridge.check(executor)
         self.published = published
         self.campaign_id = campaign_id
         self.listeners = list(listeners or [])
@@ -1076,8 +1081,9 @@ class Host:
             runner.listeners = list(self.listeners)
             if isolated and command.get("force"):
                 runner.force = {key: list(value) for key, value in command["force"].items()}
-            return runner.start(procedure, inputs, actor=actor)
-        return run(
+            return core_bridge.start_runner(self.executor, runner, procedure, inputs, actor=actor)
+        return core_bridge.run(
+            self.executor,
             plan["document"],
             procedure,
             inputs,
@@ -1135,7 +1141,8 @@ class Host:
         choice = {"reaction": "pass"} if kind == "pass" else command.get("choice")
         if choice is None:
             raise ProcedureError("an answer needs a choice")
-        return resume(
+        return core_bridge.resume(
+            self.executor,
             {"session": current["session"]},
             choice,
             break_after_pay=bool(command.get("break_after_pay")),
