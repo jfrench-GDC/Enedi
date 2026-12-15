@@ -1276,12 +1276,35 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
         merged["book_plan"] = book_plan.compile(merged.get("book") or {})
         # A complete blank book is a procedure plan. A family engine and a
         # built-in profile keep the runtime they already had.
-        if (
-            merged.get("runtime_status") == "book_only"
-            and not merged.get("engine")
-            and merged["book_plan"].get("complete")
+        if merged["book_plan"].get("complete") and (
+            (merged.get("runtime_status") == "book_only" and not merged.get("engine")
+             and not isinstance(stored_doc, dict))
+            or (merged["procedures_origin"] == "book" and merged["runtime_status"] == "procedures")
         ):
+            merged["procedures"] = _studio_document(merged["book_plan"]["document"])
+            merged["procedures_origin"] = "book"
+            merged["procedures_revision"] = merged["procedures"]["revision"]
+            merged["engine"] = True
             merged["runtime_status"] = "procedures"
+        if merged.get("runtime_status") == "procedures":
+            # Resolve the same typed inputs Studio uses for Try. The resulting
+            # document is pinned at campaign creation, never on campaign load.
+            doc = copy.deepcopy(merged["procedures"])
+            for slot in doc.get("values") or []:
+                value = merged["rules"].get(slot["id"])
+                if slot.get("type", "number") == "number" and type(value) is int:
+                    slot["initial"] = value
+            character = merged.get("character") or {}
+            for resource in doc.get("resources") or []:
+                key = resource["id"]
+                source = resource.get("sheet_source") or {"light": "tracks", "insight": "fields"}.get(key)
+                if source not in ("fields", "tracks"):
+                    continue
+                initial = next((v.get("initial") for v in character.get(source) or []
+                                if isinstance(v, dict) and v.get("id") == key), None)
+                if type(initial) is int:
+                    resource["initial"] = initial
+            merged["procedures"] = _studio_document(doc)
         merged["revision"] = profile_revision(merged)
     return merged
 
@@ -1606,8 +1629,7 @@ def _save_profile(posted: dict) -> dict:
             out["procedures_history"] = history[-8:]
         stored_rules = None
     elif intent == "replace" and isinstance(posted.get("procedures"), dict):
-        from . import procedures as procedure_mod
-        out["procedures"] = procedure_mod.normalize(posted["procedures"])
+        out["procedures"] = _studio_document(posted["procedures"])
         hand_procedures = not _book_plan_document(out["procedures"])
         stored_rules = out["procedures"]
     elif isinstance(posted.get("procedures"), dict):

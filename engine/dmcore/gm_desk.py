@@ -368,6 +368,7 @@ def _tables(app, desk: Desk, genre: str, kit: dict) -> list[dict]:
 def world(app) -> dict:
     """The whole campaign, linked by id, for the GM."""
     from .systems import profile_for
+    from .procedure_play import gm_prompt
 
     c = app.engine.campaign
     desk = app.gm_desk()
@@ -528,6 +529,7 @@ def world(app) -> dict:
     return {
         "ok": True,
         "campaign_id": c.id,
+        "procedure_prompt": gm_prompt(c),
         "scenario": scenario.title,
         "scenario_id": scenario.id,
         "ruleset": c.ruleset,
@@ -940,6 +942,10 @@ def act(app, body: dict) -> dict:
 
     op = str(body.get("op") or "").strip()
     eng = app.engine
+    if op == "procedure_answer":
+        from .procedure_play import answer
+        result = answer(eng, body.get("decision"), body.get("value"))
+        return {"message": result["label"] + " · " + result.get("outcome", {}).get("label", "Resolved"), "result": result}
     c = eng.campaign
     desk = app.gm_desk()
     d = desk.data

@@ -260,7 +260,7 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
                 &format!("ev:{key}"),
                 label,
                 n.as_i64(),
-                int_range(key),
+                if s.compiles_from_rules() { -9999..=9999 } else { int_range(key) },
                 false,
                 move |s, picked| {
                     if let Some(n) = picked {

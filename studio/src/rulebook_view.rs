@@ -630,9 +630,7 @@ fn reading_section(s: &Studio, k: &Kit, section: &crate::model::ReadingSection) 
 }
 
 fn procedure_runs(s: &Studio, id: &str) -> bool {
-    s.mechanic("procedures")
-        .and_then(|doc| doc.get("procedures").and_then(|value| value.as_array()).cloned())
-        .is_some_and(|rows| rows.iter().any(|row| row.get("id").and_then(|value| value.as_str()) == Some(id)))
+    crate::procedure_ui::author::linked(s, id)
 }
 
 fn entry_summary(k: &Kit, entry: &Entry) -> El {
@@ -928,7 +926,6 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::stack_title(k, entry.display_title())),
         )
         .child(tools);
-    let entry_id = entry.id.clone();
     let runs = if locked { "Run by the engine".to_string() } else if procedure_runs(s, &entry.id) {
         "Runs".to_string()
     } else {
@@ -938,13 +935,6 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .key(format!("entry-inspector-{}", entry.id))
         .child(header)
         .child(shell::kicker(k, &runs))
-        .child(
-            Button::new("Open in Engine")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |studio: &mut Studio| studio.open_entry_in_engine(&entry_id))
-                .build(k)
-                .key("open-in-engine"),
-        )
         .child(crate::procedure_ui::author::book_link(s, k, entry));
     if locked {
         if !entry.text.trim().is_empty() {

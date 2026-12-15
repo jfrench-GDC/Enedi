@@ -407,6 +407,15 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 choices.push(name.clone());
             }
         }
+        panel = panel.child(shell::kicker(k, "Related editors")).child(follow(
+            k,
+            "engine-side-values".into(),
+            "Engine values",
+            |studio| {
+                crate::find::remember(studio);
+                studio.show_engine_values();
+            },
+        ));
         for name in choices {
             let on = mode == name || (mode.is_empty() && name == "All");
             let jump = name.clone();
@@ -657,44 +666,6 @@ fn check_study(s: &Studio, k: &Kit, step: &Value) -> El {
         }))
     };
     panel.child(press(k, "Undo", "check-undo", false, undo_check))
-}
-
-fn write_roll_number(s: &mut Studio, field: &str, raw: &str) {
-    let Ok(number) = raw.trim().parse::<i64>() else { return };
-    if number < 1 {
-        return;
-    }
-    let field = field.to_string();
-    let Some(open) = current_id(s) else { return };
-    let Some(at) = s.drafts.get(STEP).and_then(|edit| edit.text.parse::<usize>().ok()) else { return };
-    let mut doc = document_map(s);
-    let Some(step) = doc
-        .get_mut("procedures")
-        .and_then(Value::as_array_mut)
-        .and_then(|rows| rows.iter_mut().find(|row| row.get("id").and_then(Value::as_str) == Some(open.as_str())))
-        .and_then(|proc| proc.get_mut("steps"))
-        .and_then(Value::as_array_mut)
-        .and_then(|steps| steps.get_mut(at))
-    else {
-        return;
-    };
-    if step.get("op").and_then(Value::as_str) != Some("roll") {
-        return;
-    }
-    let Some(object) = step.as_object_mut() else { return };
-    match field.as_str() {
-        "sides" => {
-            object.insert("sides".into(), json!(number));
-        }
-        "count" => {
-            object.insert("count".into(), json!({ "lit": number }));
-        }
-        "against" => {
-            object.insert("against".into(), json!({ "lit": number }));
-        }
-        _ => return,
-    }
-    save_document(s, doc);
 }
 
 fn write_roll_target(s: &mut Studio, target: i64) {
@@ -1016,11 +987,20 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                     .and_then(|p| p["steps"].as_array()).map_or(1, |a| a.len() + 1));
                 add_step(studio, json!({"op": "roll", "as": name, "count": {"lit": 1}, "sides": 20, "against":{"lit":12}}));
             }))
-            .child(press(k, "Choice · Try It only", "procedure-add-choice", false, |studio| {
+            .child(press(k, "Player choice", "procedure-add-choice", false, |studio| {
+                let names = procedures(studio).into_iter().find(|p| pid(p) == open_id(studio))
+                    .and_then(|p| p["steps"].as_array().cloned()).unwrap_or_default();
+                let mut index = 1;
+                while names.iter().any(|step| step["as"] == format!("answer_{index}").as_str()) {
+                    index += 1;
+                }
+                let name = format!("answer_{index}");
                 add_step(studio, json!({
-                    "op": "choice", "as": "answer", "type": "boolean",
+                    "op": "choice", "as": name, "type": "boolean", "prompt":"Accept or refuse?",
                     "options": [{"id": "accept", "value": true}, {"id": "refuse", "value": false}]
                 }));
+                add_step(studio, json!({"op":"branch","when":{"ref":name},
+                    "then":[{"op":"commit"}],"else":[]}));
             }))
             .child(press(k, "Add a call", "procedure-add-call", false, |studio| add_call(studio)))
             .child(press(k, "Add a loop", "procedure-add-loop", false, |studio| {
@@ -1053,23 +1033,10 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
 }
 
 /// Odds for the roll the procedure stores. A blank book has no Insight and no fog.
-fn plain_roll_study(s: &Studio, k: &Kit, step: &Value) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .key("check-study")
+fn plain_roll_study(_s: &Studio, k: &Kit, step: &Value) -> El {
+    col().w_full().gap(8.0).key("check-study")
         .child(shell::kicker(k, "This roll"))
         .child(shell::prose(k, &roll_odds(step)).key("check-odds"))
-        .child(crate::pickers::text_line(k, s, "@engine.roll.count", "Dice", |studio, value| {
-            write_roll_number(studio, "count", &value);
-        }))
-        .child(crate::pickers::text_line(k, s, "@engine.roll.sides", "Sides", |studio, value| {
-            write_roll_number(studio, "sides", &value);
-        }))
-        .child(crate::pickers::text_line(k, s, "@engine.roll.target", "Target", |studio, value| {
-            write_roll_number(studio, "against", &value);
-        }))
 }
 
 /// What a stored roll succeeds on. `against` is the face the die must meet.
@@ -1082,9 +1049,17 @@ pub(crate) fn roll_odds(step: &Value) -> String {
         .max(1);
     let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(0).max(0);
     let against = step.get("against").and_then(|value| value.get("lit")).and_then(Value::as_i64);
+    if let Some(source) = step["against"]["ref"].as_str() {
+        let label = if source.starts_with("gm_target_") { "the GM’s difficulty" }
+            else { source.strip_prefix("value.").unwrap_or(source) };
+        return format!("Roll {count}d{sides} against {label}.");
+    }
     let Some(against) = against else {
         return format!("Roll {count}d{sides}. Nothing is set for it to meet.");
     };
+    if count != 1 || step["modifiers"].as_array().is_some_and(|v| !v.is_empty()) {
+        return format!("Roll {count}d{sides} and compare the adjusted total with {against}.");
+    }
     if sides == 0 {
         return format!("Roll {count} dice against {against}.");
     }
@@ -1597,6 +1572,66 @@ impl Default for PoolProbe {
     }
 }
 
+fn preview_key(s: &Studio, id: &str, field: &str) -> String {
+    format!("@try.{}.{}.{field}", s.book.as_deref().unwrap_or(""), id)
+}
+
+fn preview_number(s: &Studio, key: &str) -> Option<i64> {
+    s.drafts.get(key)?.text.parse().ok()
+}
+
+fn preview_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
+    let id = pid(proc);
+    let mut panel = col().w_full().gap(8.0)
+        .child(crate::paper::label(k, "Test this working copy"))
+        .child(crate::paper::support(k, "Use the starting balances and choose a roll. Each try begins fresh."));
+    for step in proc["steps"].as_array().into_iter().flatten() {
+        if step["op"] == "roll" && step["count"]["lit"] == 1 {
+            let Some(sides) = step["sides"].as_i64().filter(|v| *v >= 2) else { continue };
+            let Some(name) = step["as"].as_str() else { continue };
+            let key = preview_key(s, &id, &format!("face-{name}"));
+            let draft = key.clone();
+            let number = preview_number(s, &key).filter(|v| (1..=sides).contains(v));
+            panel = panel.child(crate::pickers::number_opt(k, s, &format!("{key}-input"),
+                &format!("{} · fixed d{sides} face", pretty(name)), number, 1..=sides, true,
+                move |s, value| remember(s, &draft, &value.map(|v| v.to_string()).unwrap_or_default())));
+        }
+        if step["op"] == "choice" && step["participant"].is_null() {
+            let key = preview_key(s, &id, "choice");
+            for option in step["options"].as_array().into_iter().flatten() {
+                let Some(value) = option["id"].as_str().map(str::to_owned) else { continue };
+                let draft = key.clone();
+                let selected = s.drafts.get(&key).is_some_and(|d| d.text == value);
+                panel = panel.child(press(k, &pretty(&value), format!("option-{value}"), selected,
+                    move |s| remember(s, &draft, if selected { "" } else { &value })));
+            }
+            break;
+        }
+        if step["op"] == "choice" && step["participant"] == "gm" && step["type"] == "number" {
+            let key = preview_key(s, &id, "gm");
+            let draft = key.clone();
+            let domain = &step["external"]["domain"];
+            let low = domain["min"].as_i64().unwrap_or(-9999);
+            let high = domain["max"].as_i64().unwrap_or(9999);
+            if low <= high {
+                panel = panel.child(crate::pickers::number_opt(k, s, &format!("{key}-input"),
+                    "GM answer · leave empty to pause", preview_number(s, &key), low..=high, true,
+                    move |s, value| remember(s, &draft, &value.map(|v| v.to_string()).unwrap_or_default())));
+            }
+        }
+    }
+    let ruleset = s.book.clone().unwrap_or_default();
+    let key = preview_key(s, &id, "result");
+    panel = panel.child(press(k, "Run this case", "try-case", true, move |s| try_it(s, &ruleset, &id)));
+    if let Some(result) = s.drafts.get(&key) {
+        panel = panel.child(crate::paper::hairline()).child(crate::paper::label(k, "Last result"));
+        for line in result.text.lines() {
+            panel = panel.child(crate::paper::support(k, line));
+        }
+    }
+    panel
+}
+
 fn runner(s: &Studio, k: &Kit, proc: &Value) -> El {
     let mut used = Vec::new();
     let mut unknown = Vec::new();
@@ -1622,6 +1657,7 @@ fn runner(s: &Studio, k: &Kit, proc: &Value) -> El {
         .w_full()
         .gap(8.0)
         .key("engine-runner")
+        .child(preview_controls(s, k, proc))
         .child(shell::kicker(k, "Operations"))
         .child(shell::prose(k, &ops_line));
     if unknown.is_empty() {
@@ -1640,11 +1676,6 @@ fn runner(s: &Studio, k: &Kit, proc: &Value) -> El {
     }
     if pid(proc) == "open_pool" {
         page = page.child(pool_fixture(s, k));
-    }
-    let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
-    if !transcript.is_empty() {
-        page = page.child(shell::kicker(k, "Last try"));
-        page = page.child(shell::prose(k, &transcript));
     }
     page
 }
@@ -2157,7 +2188,9 @@ fn step_sentence(step: &Value) -> String {
                 .unwrap_or_default();
             format!("Wait for a {kind}{extra}")
         }
-        "choice" => "Offer a choice".into(),
+        "choice" if step["participant"] == "gm" => format!("GM ruling · {}", step["prompt"].as_str().unwrap_or("Difficulty")),
+        "choice" => step["prompt"].as_str().unwrap_or("Offer a choice").to_owned(),
+        "branch" if step["label"].is_string() => step["label"].as_str().unwrap_or_default().to_owned(),
         "branch" if step["when"]["ref"] == "success" => "Route success and failure".into(),
         "branch" => "Branch on a result already held".into(),
         "compare" => {
@@ -2317,8 +2350,14 @@ fn reads_sheet(proc: &Value) -> bool {
     proc.get("steps").and_then(Value::as_array).is_some_and(|rows| rows.iter().any(step))
 }
 
+fn value_ref_input(row: &Value, key: &str) -> bool {
+    row["inputs"].as_array().is_some_and(|inputs| inputs.iter().any(|slot| {
+        slot["type"] == "number" && slot["name"] == key
+    }))
+}
+
 fn reads_setting(row: &Value, key: &str) -> bool {
-    value_ref(row, key) || (key == "reactions_per_round" && uses_reaction(row))
+    value_ref(row, key) || value_ref_input(row, key) || (key == "reactions_per_round" && uses_reaction(row))
 }
 
 /// Any string in the step that is exactly this id, including a resource or a track.
@@ -2377,7 +2416,12 @@ fn document_map(s: &Studio) -> serde_json::Map<String, Value> {
         })
 }
 
-fn save_document(s: &mut Studio, doc: serde_json::Map<String, Value>) {
+fn save_document(s: &mut Studio, mut doc: serde_json::Map<String, Value>) {
+    // An explicit Engine edit owns this revision. Recompiling the source Book
+    // on save must not discard the edits.
+    if doc.get("revision").and_then(Value::as_str).is_some_and(|v| v.starts_with("book-plan")) {
+        doc.insert("revision".into(), json!("studio-1"));
+    }
     s.set_mechanic("procedures", Value::Object(doc));
     // Editing the document is the explicit submission. Keep and Clear stay
     // until the author chooses them.
@@ -2843,17 +2887,20 @@ fn insert_template(s: &mut Studio, template: &str) {
 }
 
 pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
-    match sample_procedure(s, ruleset, procedure) {
-        Ok(body) => note(&render_sample(&body)),
-        Err(error) => note(&error),
-    }
+    let result = match sample_procedure(s, ruleset, procedure) {
+        Ok(body) => render_sample(&body),
+        Err(error) => error,
+    };
+    let key = preview_key(s, procedure, "result");
+    remember(s, &key, &result);
+    note(&result);
 }
 
 /// Try the open procedure. Engine values and the character sheet are read now,
 /// so a changed target changes this play.
 pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Value, String> {
     let owned = prepared_document(s);
-    let payload = if owned
+    let mut payload = if owned
         .get("procedures")
         .and_then(Value::as_array)
         .is_some_and(|rows| !rows.is_empty())
@@ -2868,6 +2915,22 @@ pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Va
     } else {
         json!({"command": "sample", "ruleset": ruleset, "procedure": procedure, "seed": 1})
     };
+    if let Some(row) = owned["procedures"].as_array().and_then(|rows| rows.iter().find(|p| pid(p) == procedure)) {
+        for step in row["steps"].as_array().into_iter().flatten() {
+            if step["op"] != "roll" || step["count"]["lit"] != 1 { continue; }
+            let Some(name) = step["as"].as_str() else { continue };
+            let key = preview_key(s, procedure, &format!("face-{name}"));
+            if let Some(face) = preview_number(s, &key).filter(|v| (1..=step["sides"].as_i64().unwrap_or(0)).contains(v)) {
+                payload["force"][name] = json!([face]);
+            }
+        }
+        if let Some(option) = s.drafts.get(&preview_key(s, procedure, "choice")) {
+            payload["player_option"] = json!(option.text);
+        }
+        if let Some(number) = preview_number(s, &preview_key(s, procedure, "gm")) {
+            payload["gm_value"] = json!(number);
+        }
+    }
     ask(&payload)
 }
 
@@ -3007,7 +3070,12 @@ pub fn author_room_search(s: &mut Studio) {
     if !s.compiles_from_rules() || !s.book_editable() {
         return;
     }
+    if procedures(s).iter().any(|p| pid(p) == "search") {
+        note_open(s, "search");
+        return;
+    }
     let target = s.mechanic("target").and_then(|value| value.as_i64()).unwrap_or(4);
+    if s.mechanic("target").is_none() { s.set_mechanic("target", json!(target)); }
     let insight = sheet_initial(s, "fields", "insight").unwrap_or(1);
     let light = sheet_initial(s, "tracks", "light").unwrap_or(1);
     let mut doc = document_map(s);
@@ -3029,6 +3097,7 @@ pub fn author_room_search(s: &mut Studio) {
     let search = json!({
         "id": "search",
         "label": "Search a room",
+        "player_action": true,
         "cost": [{"resource": "light", "amount": 1}],
         "outputs": [
             {"name": "total", "type": "number"},
@@ -3065,9 +3134,7 @@ fn ensure_row(doc: &mut serde_json::Map<String, Value>, key: &str, row: Value) {
     let Some(list) = rows.as_array_mut() else {
         return;
     };
-    if let Some(existing) = list.iter_mut().find(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str())) {
-        *existing = row;
-    } else {
+    if !list.iter().any(|item| pid(item) == id) {
         list.push(row);
     }
 }
@@ -3115,7 +3182,8 @@ fn render_sample(body: &Value) -> String {
         if let Some(status) = result.get("status").and_then(Value::as_str) {
             lines.push(match status {
                 "completed" => "Resolved.".into(),
-                "suspended" => "Waiting for a choice.".into(),
+                "suspended" | "waiting_choice" => "Waiting for a choice.".into(),
+                "waiting_participant" => "Waiting for a participant to answer.".into(),
                 other => format!("Stopped: {other}."),
             });
         }

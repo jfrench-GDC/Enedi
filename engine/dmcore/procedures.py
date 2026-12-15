@@ -3181,7 +3181,14 @@ def _try_authored(payload: dict) -> dict:
 
     doc = payload["document"]
     procedure = payload.get("procedure") or doc["procedures"][0]["id"]
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    inputs = dict(payload["inputs"]) if isinstance(payload.get("inputs"), dict) else {}
+    action = next((p for p in doc["procedures"] if p.get("id") == procedure), {})
+    resources = {r["id"]: r.get("initial", 0) for r in doc.get("resources") or []}
+    numbers = {v["id"]: v["initial"] for v in doc.get("values") or [] if type(v.get("initial")) is int}
+    numbers.update(resources)
+    for slot in action.get("inputs") or []:
+        if slot.get("type") == "number" and slot.get("name") in numbers:
+            inputs.setdefault(slot["name"], numbers[slot["name"]])
     fixture = None
     if payload.get("fixture") == "shown-faces" and procedure == "open_pool":
         inputs = shown_faces()
@@ -3214,7 +3221,26 @@ def _try_authored(payload: dict) -> dict:
             "seed": int(payload.get("seed") or 1),
             "force": payload.get("force"),
         }, campaign_id="sample")
+        if not tried.get("ok"):
+            return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
         stored = archive.command("sample", "sample-1")
+        pause = (((stored or {}).get("result") or {}).get("full") or {}).get("session", {}).get("pause") or {}
+        if pause and not pause.get("participant") and payload.get("player_option") in (pause.get("handles") or []):
+            tried["result"] = tried["host"].command({
+                "command_id": "sample-player", "kind": "answer", "seat": payload.get("seat") or "table",
+                "choice": {"option": payload["player_option"]},
+            })
+            stored = archive.command("sample", "sample-player")
+            pause = stored["result"]["full"]["session"].get("pause") or {}
+        if pause.get("participant") == "gm" and pause.get("external") and "gm_value" in payload:
+            number = payload["gm_value"]
+            if type(number) is not int or _external_value(pause, number) is None:
+                return {"diagnostics": [_diag(procedure, "Choose a valid GM value")],
+                        "result": None, "procedure": procedure}
+            tried["result"] = tried["host"].command({
+                "command_id": "sample-gm", "kind": "answer", "seat": "gm", "choice": {"value": number},
+            })
+            stored = archive.command("sample", "sample-gm")
     full = ((stored or {}).get("result") or {}).get("full") or {}
     session = full.get("session") or {}
     changes = []
@@ -3225,6 +3251,10 @@ def _try_authored(payload: dict) -> dict:
             label = next((row.get("label") or row["id"] for row in doc.get(source, [])
                           if row["id"] == key[1]), key[1])
             changes.append(f"{label} · {mutation['before']} → {mutation['after']}")
+    for zone, cards in (session.get("zones") or {}).items():
+        before = next((len(z.get("initial") or []) for z in doc.get("zones") or [] if z["id"] == zone), 0)
+        if before != len(cards):
+            changes.append(f"{zone} · {before} → {len(cards)} cards")
     for event in full.get("events") or []:
         if event.get("id") == "learn" and event.get("for") == "scenario":
             changes.append(f"Teach the actor · {event.get('payload', {}).get('fact', '')}")

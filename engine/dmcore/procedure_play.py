@@ -17,6 +17,8 @@ class TableRunner(procedures.Runner):
     def __init__(self, engine):
         super().__init__(engine.procedure_doc)
         self.restore_campaign(engine.campaign.procedure_state)
+        self.done_procs = list(engine.campaign.procedure_state.get("done_procs", []))
+        self.scenario_facts = {f.id for f in engine.campaign.facts}
         self.roller = engine.roller
         self.draws = []
 
@@ -28,14 +30,22 @@ class TableRunner(procedures.Runner):
         return faces
 
 
-def _check_path(runner, row, path=()):
-    """Only expose public, synchronous actions with consumers on this table."""
+def _check_path(runner, row, path=(), bindings=None):
+    """Only expose actions with consumers on this table."""
     if row["id"] in path or len(path) >= 8:
         raise ValueError("Recursive action")
     if row.get("actor", "self") != "self" or row.get("visibility", "public") != "public":
         raise ValueError("Action needs a different provider")
-    if any(i["name"] != "actor" for i in row.get("inputs", [])):
-        raise ValueError("Action needs an input provider")
+    for slot in row.get("inputs", []):
+        name = slot["name"]
+        if name == "actor":
+            continue
+        if path and name in (bindings or {}):
+            continue
+        if path or slot.get("type") != "number" or (
+            name not in runner.resources and type(runner.profile.get(name)) is not int
+        ):
+            raise ValueError(f"Bind the input {name} in Studio")
 
     def check(steps):
         for step in steps:
@@ -47,10 +57,15 @@ def _check_path(runner, row, path=()):
             if op == "branch":
                 check(step.get("then") or [])
                 check(step.get("else") or [])
+            elif op == "repeat":
+                if not 1 <= step.get("max", 1) <= 32:
+                    raise ValueError("Check the loop limit")
+                check(step.get("steps") or [])
             elif op == "call":
-                if step.get("inputs") or step.get("procedure") not in runner.procedures:
-                    raise ValueError("Call needs input bindings")
-                _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],))
+                inputs = step.get("inputs") or {}
+                if "actor" in inputs or step.get("procedure") not in runner.procedures:
+                    raise ValueError("Call needs safe input bindings")
+                _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],), inputs)
             elif op in ("adjust", "advance"):
                 if step.get("target") not in (None, "self"):
                     raise ValueError("Choose a self action")
@@ -58,12 +73,31 @@ def _check_path(runner, row, path=()):
                     raise ValueError("Missing track")
                 if not step.get("track") and step.get("resource") not in runner.resources:
                     raise ValueError("Missing resource")
+            elif op == "choice":
+                ext = step.get("external") or {}
+                if not ext and not step.get("participant") and step.get("options") and all(
+                    isinstance(o, dict) and isinstance(o.get("id"), str) and o["id"]
+                    for o in step["options"]
+                ):
+                    continue
+                if (step.get("participant") != "gm" or step.get("type") != "number"
+                        or ext.get("timeout") != "hold" or ext.get("continuation") != "resume"):
+                    raise ValueError("Missing decision provider")
+            elif op in ("draw", "move"):
+                if any(step.get(k) not in runner.zones for k in ("from", "to")):
+                    raise ValueError("Missing card zone")
+                if op == "move" and step.get("card") not in [
+                    procedures._card_id(card) for card in runner.zones[step["from"]]
+                ]:
+                    raise ValueError("Unavailable card")
             elif op == "emit":
                 if step.get("for") != "scenario" or step.get("event") != "learn" or not (
                     isinstance(step.get("payload"), dict) and isinstance(step["payload"].get("fact"), str)
                     and step["payload"]["fact"].strip()
                 ):
                     raise ValueError("Missing event consumer")
+                if step["payload"]["fact"] not in runner.scenario_facts:
+                    raise ValueError("Missing scenario fact")
             elif op not in ("roll", "read", "compare", "set", "commit"):
                 raise ValueError("This step needs another table adapter")
     check(row["steps"])
@@ -77,7 +111,18 @@ def _cost(row):
     return result
 
 
+def _inputs(runner, row, actor):
+    values = {"actor": actor}
+    for slot in row.get("inputs", []):
+        key = slot["name"]
+        if key != "actor":
+            values[key] = runner.amount(key, actor) if key in runner.resources else runner.profile[key]
+    return values
+
+
 def _blocked(engine, runner, actor, row):
+    if engine.campaign.procedure_state.get("pending"):
+        return _waiting(engine.campaign.procedure_state["pending"], actor)
     entity = engine.campaign.entities.get(actor)
     if not entity or entity.kind != "pc" or not entity.alive() or runner.ended:
         return "Actor unavailable"
@@ -88,7 +133,7 @@ def _blocked(engine, runner, actor, row):
         runner.ensure_actor(actor)
         runner.facts = {f.id for f in engine.campaign.facts if actor in (f.known_by or [])}
         if row.get("available") is not None and not runner._truth(
-            {"actor": actor, "inputs": {"actor": actor}, "captures": {}, "locals": {}}, row["available"]
+            {"actor": actor, "inputs": _inputs(runner, row, actor), "captures": {}, "locals": {}}, row["available"]
         ):
             return "Requirement not met"
         for rid, need in _cost(row).items():
@@ -99,9 +144,32 @@ def _blocked(engine, runner, actor, row):
     return ""
 
 
+def _waiting(pending, actor):
+    if not pending:
+        return ""
+    pause = pending["session"]["pause"]
+    if pause.get("participant") == "gm":
+        return "Waiting for the GM"
+    if pending["actor"] == actor:
+        return pause.get("prompt") or "Choose how to continue"
+    return "Waiting for the acting player"
+
+
+def _options(pending, actor):
+    if not pending or pending["actor"] != actor:
+        return {}
+    pause = pending["session"]["pause"]
+    if pause.get("participant"):
+        return {}
+    return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause["options"])}
+
+
 def panel(engine, pc):
     runner = TableRunner(engine)
+    pending = engine.campaign.procedure_state.get("pending")
     return {
+        "waiting": _waiting(pending, pc.id),
+        "zones": [{"id": key, "count": len(cards)} for key, cards in runner.zones.items()],
         "resources": [
             {"id": rid, "label": meta.get("label", rid), "maximum": meta.get("max", 0),
              "current": runner.amount(rid, pc.id)} for rid, meta in runner.resources.items()
@@ -113,6 +181,10 @@ def panel(engine, pc):
             for tid, meta in runner.tracks_meta.items()
         ],
         "actions": [
+            {"id": key, "label": item.get("label") or item["id"], "target": "self",
+             "cost": {}, "targets": [], "blocked": ""}
+            for key, item in _options(pending, pc.id).items()
+        ] + [
             {"id": row["id"], "label": row["label"], "cost": _cost(row), "target": "self",
              "targets": [], "blocked": _blocked(engine, runner, pc.id, row)}
             for row in runner.procedures.values() if row.get("player_action") is True
@@ -122,8 +194,13 @@ def panel(engine, pc):
 
 def perform(engine, actor, name):
     from .engine import EngineError
-    from .state import EventRecord, RollRecord, new_id, now
 
+    pending = engine.campaign.procedure_state.get("pending")
+    if pending:
+        item = _options(pending, actor).get(name) if isinstance(name, str) else None
+        if not item:
+            raise EngineError(_waiting(pending, actor))
+        return _resume(engine, pending, {"option": item["id"]})
     runner = TableRunner(engine)
     row = runner.procedures.get(name) if isinstance(name, str) else None
     if not row or row.get("player_action") is not True:
@@ -132,9 +209,73 @@ def perform(engine, actor, name):
     if reason:
         raise EngineError(reason)
     try:
-        result = runner.start(name, {"actor": actor}, actor=actor)
+        result = runner.start(name, _inputs(runner, row, actor), actor=actor)
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         raise EngineError("Check the action bindings in Studio") from exc
+    return _settle(engine, runner, row, actor, result)
+
+
+def gm_prompt(campaign):
+    pending = campaign.procedure_state.get("pending")
+    if not pending:
+        return None
+    pause = pending["session"]["pause"]
+    if pause.get("participant") != "gm":
+        return None
+    domain = pause["external"].get("domain")
+    limits = domain if isinstance(domain, dict) else {}
+    return {"decision": pending["decision"], "prompt": pause["prompt"],
+            "actor": pending["actor"], "min": limits.get("min"), "max": limits.get("max"),
+            "allowed": pause["external"].get("allowed")}
+
+
+def answer(engine, decision, value):
+    """Called only by the GM action handler, under the table mutation lock."""
+    from .engine import EngineError
+    pending = engine.campaign.procedure_state.get("pending")
+    if not pending or pending["decision"] != decision:
+        raise EngineError("That decision is no longer open")
+    pause = pending["session"]["pause"]
+    if pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
+        raise EngineError("Choose an integer within the requested range")
+    return _resume(engine, pending, {"value": value})
+
+
+def _resume(engine, pending, choice):
+    session = deepcopy(pending["session"])
+    session["document"] = engine.procedure_doc
+    runner = TableRunner(engine)
+    runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
+    runner.draws = list(pending["draws"])
+    frame = runner.stack[-1]
+    frame["mem"].setdefault(frame["waiting_key"], {"phase": "ready"})["value"] = choice
+    runner.pause = None
+    return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive())
+
+
+def _settle(engine, runner, row, actor, result):
+    from .engine import EngineError
+    from .state import EventRecord, RollRecord, new_id, now
+
+    name = row["id"]
+    campaign = engine.campaign
+    session = result["session"]
+    state = {key: session[key] for key in ("values", "fired", "unlocked", "ended", "zones",
+                                            "conditions", "effects", "revealed")}
+    state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
+    if result["status"] in ("waiting_choice", "waiting_participant"):
+        state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
+                            "draws": runner.draws,
+                            "session": {k: v for k, v in session.items() if k != "document"}}
+        previous = campaign.procedure_state
+        campaign.procedure_state = state
+        try:
+            engine._save()
+        except Exception:
+            campaign.procedure_state = previous
+            raise
+        return {"kind": "kernel_action", "actor": actor, "action": name, "label": row["label"],
+                "outcome": {"id": "waiting", "label": _waiting(state["pending"], actor)}}
     if result["status"] != "completed":
         raise EngineError("Action did not resolve")
     campaign = engine.campaign
@@ -145,18 +286,17 @@ def perform(engine, actor, name):
     success = result["outputs"].get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
               "roll": sum(runner.draws[0][1]) if runner.draws else None}
-    if runner.draws and not isinstance(success, bool):
-        public["outcome"] = {"id": "resolved", "label": "Resolved"}
     if isinstance(success, bool):
         public.update(hit=success, outcome={"id": "success" if success else "failure",
                                            "label": "Success" if success else "Failure"})
+    if not public.get("outcome"):
+        public["outcome"] = {"id": "resolved", "label": "Resolved"}
     # Apply the rule, knowledge edges, objectives and logs in one store write.
     previous = deepcopy(campaign.__dict__)
     persist = engine.persist
     try:
         engine.persist = False
-        campaign.procedure_state = {key: result["session"][key] for key in
-                                    ("values", "fired", "unlocked", "ended")}
+        campaign.procedure_state = state
         member = campaign.entities[actor]
         learned = [fid for fid in sorted(grants) if engine._impart_fact_id(member, fid)]
         if learned:

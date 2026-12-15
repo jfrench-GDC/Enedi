@@ -176,13 +176,19 @@ def _prepare_rule(record: dict, raw: dict) -> None:
             outputs=procedure.get("outputs") if isinstance(procedure.get("outputs"), list) else None,
             cost=procedure.get("cost") if isinstance(procedure.get("cost"), list) else None,
             reads=procedure.get("reads") if isinstance(procedure.get("reads"), list) else None,
+            available=procedure.get("available"),
             actor=procedure.get("actor") if isinstance(procedure.get("actor"), str) else "self",
         )
         record["procedure"] = proc
         record["procedures"] = [proc]
         record["role"] = "procedure"
         record["execution"] = True
-        record["grants_action"] = True
+        record["grants_action"] = procedure.get("player_action", True) is True
+        if "player_action" in procedure:
+            proc["player_action"] = record["grants_action"]
+        if procedure.get("visibility", "public") != "public":
+            proc["visibility"] = procedure["visibility"]
+            record["grants_action"] = False
         record["requires"].extend(_calls(steps))
         if isinstance(raw.get("zones"), list):
             record["extra"]["zones"] = copy.deepcopy(raw["zones"])
@@ -742,18 +748,21 @@ def _finish_resolution(record: dict, records: list[dict], owners: dict[str, str]
     }
     if modifier is not None:
         step["modifiers"] = [modifier]
-    steps = [step]
+    steps = [step, {"op": "set", "name": "success", "type": "boolean",
+                    "value": {"calc": "lte" if record["extra"]["shape"] == "under" else "gte", "of": [
+                        {"read": roll, "reading": "margin"}, {"lit": 0}]}}]
     for band in record["extra"]["bands"]:
         steps.append({
             "op": "branch",
             "source": record["id"],
             "when": {"all": [
-                {"calc": "gte", "of": [{"read": roll, "reading": "sum"}, {"lit": band["min"]}]},
-                {"calc": "lte", "of": [{"read": roll, "reading": "sum"}, {"lit": band["max"]}]},
+                {"calc": "gte", "of": [{"read": roll, "reading": "successes"}, {"lit": band["min"]}]},
+                {"calc": "lte", "of": [{"read": roll, "reading": "successes"}, {"lit": band["max"]}]},
             ]},
             "then": [{"op": "call", "procedure": band["consumer"], "max_depth": 4, "source": record["id"]}],
         })
-    record["procedure"] = procedures.construct(record["id"], record["title"] or record["id"], steps)
+    record["procedure"] = procedures.construct(record["id"], record["title"] or record["id"], steps,
+                                                outputs=[{"name": "success", "type": "boolean"}])
     record["procedures"] = [record["procedure"]]
 
 
@@ -848,6 +857,13 @@ def _document(records: list[dict], owners: dict[str, str], revision: str) -> dic
                 continue
             seen_zone.add(zone["id"])
             zones.append(zone)
+    # A called outcome must not be offered separately for free.
+    called = {name for proc in procedures_out for name in _calls(proc["steps"])}
+    for proc in procedures_out:
+        if proc["id"] in actions and proc["id"] in called and not proc.get("player_action"):
+            actions.remove(proc["id"])
+        if proc["id"] in actions:
+            proc["player_action"] = True
     # A definition that failed to publish must not leave a dangling resource.
     live = {record["id"] for record in records if record["published"]}
     resources = [resource for resource in resources if owners.get(resource["id"]) in live or resource["id"] in live]
@@ -887,6 +903,7 @@ def _mark_runs(records: list[dict], document: dict) -> None:
             continue
         owns_procedure = any(proc["id"] in published_ids for proc in record["procedures"])
         if owns_procedure and record["execution"]:
+            record["grants_action"] = any(p.get("player_action") is True for p in record["procedures"])
             record["runs"] = True
             continue
         resource_ids = {resource["id"] for resource in record["resources"]}
