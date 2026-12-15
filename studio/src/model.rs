@@ -1502,6 +1502,9 @@ pub struct Book {
     /// The character sheet (`schema`) and the premades the catalog ships (`shipped`).
     #[serde(default, skip_serializing)]
     pub character_library: serde_json::Value,
+    /// Fields, tracks, a creation budget, and a loadout. The compiler reads this.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub character: serde_json::Value,
     /// Where the procedure document came from: authored, book, generated, or none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub procedures_origin: String,
@@ -9429,6 +9432,7 @@ impl Studio {
             characters: Vec::new(),
             forked_from: String::new(),
             character_library: serde_json::Value::Null,
+            character: serde_json::Value::Null,
             procedures_origin: String::new(),
             procedures_revision: String::new(),
             procedures_intent: String::new(),
@@ -12983,6 +12987,7 @@ fn card_struggle() -> Book {
         characters: Vec::new(),
         forked_from: String::new(),
         character_library: serde_json::Value::Null,
+        character: serde_json::Value::Null,
         procedures_origin: String::new(),
         procedures_revision: String::new(),
         procedures_intent: String::new(),

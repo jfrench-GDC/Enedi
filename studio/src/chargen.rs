@@ -408,10 +408,11 @@ fn library_entries(s: &Studio, book: &Book) -> Vec<Entry> {
 pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
     let schema = book.character_library.get("schema").cloned().unwrap_or(Value::Null);
     if !schema.is_object() {
-        return col()
-            .key("chargen-library")
-            .padding(24.0)
-            .child(shell::prose(k, "Save this ruleset to give it a character sheet."));
+        let mut page = page_frame().padding(24.0).gap(16.0);
+        if s.compiles_from_rules() && s.book_editable() {
+            page = page.child(sheet_definition(k, book));
+        }
+        return page.child(shell::prose(k, "Save this ruleset to give it a character sheet."));
     }
     if let Some(author) = s.chargen.author.as_ref().filter(|a| a.book == book.id) {
         let state = json!({ "character_choice": {
@@ -480,9 +481,11 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
             .child(pool_panel(s, k, &entry.sheet)),
         None => col().padding(18.0).child(faint(k, "No premade characters yet.")),
     };
-    page_frame()
-        .child(library_header(k, book, &schema, "CHARACTERS"))
-        .child(
+    let mut page = page_frame().child(library_header(k, book, &schema, "CHARACTERS"));
+    if s.compiles_from_rules() && s.book_editable() {
+        page = page.child(sheet_definition(k, book).padding(14.0).pl(shell::PAGE_INSET));
+    }
+    page.child(
             col()
                 .key("chargen-cast")
                 .w_full()
@@ -493,6 +496,144 @@ pub fn library_screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> 
                 .child(preview),
         )
         .child(library_actions(s, k, book, picked.map(|i| &entries[i])))
+}
+
+/// Fields, tracks, the creation budget, and the loadout. The compiler reads these.
+fn sheet_definition(k: &Kit, book: &Book) -> El {
+    let mut panel = col().key("character-sheet").w_full().gap(8.0).child(kicker(k, "SHEET"));
+    panel = panel.child(
+        row()
+            .w_full()
+            .gap(12.0)
+            .child(limit_field(k, book, "budget", "Creation budget"))
+            .child(limit_field(k, book, "loadout", "Loadout")),
+    );
+    let id = book.id.clone();
+    panel = panel.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .child(
+                Button::new("Add a field")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Studio| add_sheet_field(s, &id))
+                    .build(k)
+                    .h(36.0)
+                    .key("character-add-field"),
+            )
+            .child(
+                Button::new("Add a track")
+                    .variant(ButtonVariant::Outline)
+                    .on_press({
+                        let id = book.id.clone();
+                        move |s: &mut Studio| add_sheet_track(s, &id)
+                    })
+                    .build(k)
+                    .h(36.0)
+                    .key("character-add-track"),
+            ),
+    );
+    if let Some(fields) = book.character.get("fields").and_then(Value::as_array) {
+        for field in fields {
+            let name = field.get("id").and_then(Value::as_str).unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            let low = field.get("min").and_then(Value::as_i64).unwrap_or(0);
+            let high = field.get("max").and_then(Value::as_i64).unwrap_or(low);
+            panel = panel.child(
+                faint(k, &format!("{name}  {low}–{high}"))
+                    .key(format!("character-field-{name}")),
+            );
+        }
+    }
+    if let Some(tracks) = book.character.get("tracks").and_then(Value::as_array) {
+        for track in tracks {
+            let name = track.get("id").and_then(Value::as_str).unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            let high = track.get("max").and_then(Value::as_i64).unwrap_or(0);
+            panel = panel.child(
+                faint(k, &format!("{name} track, max {high}"))
+                    .key(format!("character-track-{name}")),
+            );
+        }
+    }
+    panel
+}
+
+fn limit_field(k: &Kit, book: &Book, key: &str, label: &str) -> El {
+    let current = book.character.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let id = book.id.clone();
+    let write = key.to_string();
+    let state = NumberFieldState::new(Some(current as f64));
+    NumberField::new(&state)
+        .label(label)
+        .integer()
+        .stepper(true)
+        .step(1.0)
+        .range(0.0..=40.0)
+        .allow_empty(false)
+        .width(Some(140.0))
+        .on_change(move |s: &mut Studio, next: Option<f64>| {
+            let Some(next) = next else { return };
+            set_character_number(s, &id, &write, next.round() as i64);
+        })
+        .build(k)
+        .key(format!("character-{key}"))
+}
+
+fn character_object(book: &mut Book) -> &mut Map<String, Value> {
+    if !book.character.is_object() {
+        book.character = json!({});
+    }
+    book.character.as_object_mut().expect("character sheet")
+}
+
+fn set_character_number(s: &mut Studio, id: &str, key: &str, value: i64) {
+    if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
+        character_object(book).insert(key.to_string(), json!(value));
+    }
+    s.dirty = true;
+}
+
+fn add_sheet_field(s: &mut Studio, id: &str) {
+    if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
+        let fields = character_object(book).entry("fields").or_insert_with(|| json!([]));
+        if let Some(list) = fields.as_array_mut() {
+            if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some("nerve")) {
+                list.push(json!({
+                    "id": "nerve",
+                    "type": "number",
+                    "owner": "personal",
+                    "min": 0,
+                    "max": 6,
+                    "initial": 1
+                }));
+            }
+        }
+    }
+    s.dirty = true;
+}
+
+fn add_sheet_track(s: &mut Studio, id: &str) {
+    if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
+        let tracks = character_object(book).entry("tracks").or_insert_with(|| json!([]));
+        if let Some(list) = tracks.as_array_mut() {
+            if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some("harm")) {
+                list.push(json!({
+                    "id": "harm",
+                    "owner": "personal",
+                    "min": 0,
+                    "max": 3,
+                    "initial": 0,
+                    "thresholds": [{"at": 3, "event": "down"}]
+                }));
+            }
+        }
+    }
+    s.dirty = true;
 }
 
 fn page_frame() -> El {

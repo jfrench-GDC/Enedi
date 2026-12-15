@@ -30,4 +30,50 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
         sheet[key] = text_list(sheet, key)
     if not sheet["traits"]:
         result.issue("Give them at least one trait.")
+    _sheet_limits(profile, sheet, result)
     return result
+
+
+def _whole(value, default: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value
+
+
+def _sheet_limits(profile: dict, sheet: dict, result: Result) -> None:
+    """Fields, tracks, the creation budget, and the loadout are the sheet."""
+    spec = profile.get("character") if isinstance(profile, dict) else None
+    if not isinstance(spec, dict):
+        return
+    spent = 0
+    for field in spec.get("fields") or []:
+        if not isinstance(field, dict) or not str(field.get("id") or "").strip():
+            continue
+        name = str(field["id"])
+        low = _whole(field.get("min"), 0)
+        high = _whole(field.get("max"), low)
+        if name in sheet and isinstance(sheet[name], int) and not isinstance(sheet[name], bool):
+            value = sheet[name]
+        else:
+            value = _whole(field.get("initial"), low)
+        if value < low or value > high:
+            result.issue(f"{name} is outside {low}–{high}.")
+        spent += value
+    for track in spec.get("tracks") or []:
+        if not isinstance(track, dict) or not str(track.get("id") or "").strip():
+            continue
+        name = str(track["id"])
+        if name not in sheet or isinstance(sheet.get(name), bool) or not isinstance(sheet.get(name), int):
+            continue
+        low = _whole(track.get("min"), 0)
+        high = _whole(track.get("max"), low)
+        value = sheet[name]
+        if value < low or value > high:
+            result.issue(f"{name} is outside {low}–{high}.")
+    budget = spec.get("budget")
+    if isinstance(budget, int) and not isinstance(budget, bool) and spent > budget:
+        result.issue(f"Creation budget: {spent} spent of {budget}.")
+    loadout = spec.get("loadout")
+    gear = sheet.get("gear") if isinstance(sheet.get("gear"), list) else []
+    if isinstance(loadout, int) and not isinstance(loadout, bool) and len(gear) > loadout:
+        result.issue(f"Loadout: {len(gear)} carried of {loadout}.")

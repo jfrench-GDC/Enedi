@@ -2318,6 +2318,13 @@ class Runner:
     def _event_on(self, when: dict) -> bool:
         if not when:
             return False
+        if "track" in when and "at" in when and not isinstance(when.get("at"), bool):
+            try:
+                mark = int(when["at"])
+            except (TypeError, ValueError):
+                mark = None
+            if mark is not None:
+                return int(self.values.get(("track", when["track"]), 0)) >= mark
         if "track" in when and "below" in when:
             return int(self.values.get(("track", when["track"]), 0)) < int(when["below"])
         if when.get("at_max") and when.get("track"):

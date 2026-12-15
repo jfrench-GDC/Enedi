@@ -1136,6 +1136,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["forked_from"] = overlay["forked_from"][:80]
         if isinstance(overlay.get("characters"), list):
             base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
+        if isinstance(overlay.get("character"), dict):
+            base["character"] = overlay["character"]
         if "credit" in overlay:
             base["credit"] = _normalize_credit(
                 overlay.get("credit"),
@@ -1665,6 +1667,10 @@ def _save_profile(posted: dict) -> dict:
             out["ruling_sections"] = sections
     elif isinstance(saved.get("ruling_sections"), list) and saved["ruling_sections"]:
         out["ruling_sections"] = saved["ruling_sections"]
+    if isinstance(posted.get("character"), dict):
+        out["character"] = posted["character"]
+    elif isinstance(current.get("character"), dict):
+        out["character"] = current["character"]
     characters = posted["characters"] if "characters" in posted else current.get("characters")
     if characters:
         from .creation import own_characters

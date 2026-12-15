@@ -478,6 +478,87 @@ def _step_ops(steps, found: set) -> None:
             _step_ops(step.get(key), found)
 
 
+def _whole(value, default: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value
+
+
+def _character_amount(characters, key: str):
+    found = None
+    source = f"character.fields.{key}"
+    for who in characters or []:
+        if not isinstance(who, dict) or key not in who:
+            continue
+        value = who[key]
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        found = value
+        source = f"characters.{who.get('id') or 'character'}.{key}"
+    return found, source
+
+
+def _apply_sheet(sheet, characters, add, fields: list, tracks: list, events: list) -> dict:
+    """Sheet fields and tracks become definitions the procedure can read."""
+    if not isinstance(sheet, dict):
+        return {}
+    for field in sheet.get("fields") or []:
+        if not isinstance(field, dict):
+            continue
+        field_id = str(field.get("id") or "").strip()
+        if not field_id or field.get("type") not in (None, "number"):
+            continue
+        low = _whole(field.get("min"), 0)
+        high = _whole(field.get("max"), low)
+        if high < low:
+            high = low
+        initial, source = _character_amount(characters, field_id)
+        if initial is None:
+            initial = _whole(field.get("initial"), low)
+        owner = field.get("owner") if field.get("owner") in ("personal", "shared") else "personal"
+        add(field_id, initial, source, low=low, high=high, owner=owner)
+        fields.append({
+            "id": field_id, "type": "number", "owner": owner,
+            "min": low, "max": high, "initial": initial, "source": source,
+        })
+    for row in sheet.get("tracks") or []:
+        if not isinstance(row, dict):
+            continue
+        track_id = str(row.get("id") or "").strip()
+        if not track_id:
+            continue
+        low = _whole(row.get("min"), 0)
+        high = _whole(row.get("max"), low)
+        if high < low:
+            high = low
+        initial, _source = _character_amount(characters, track_id)
+        if initial is None:
+            initial = _whole(row.get("initial"), low)
+        thresholds = []
+        for mark in row.get("thresholds") or []:
+            if not isinstance(mark, dict) or isinstance(mark.get("at"), bool) or not isinstance(mark.get("at"), int):
+                continue
+            event_id = str(mark.get("event") or f"{track_id}-{mark['at']}").strip()
+            if not event_id:
+                continue
+            thresholds.append({"at": mark["at"], "event": event_id})
+            events.append({"id": event_id, "for": "character", "when": {"track": track_id, "at": mark["at"]}})
+        track = {
+            "id": track_id, "min": low, "max": high, "initial": initial,
+            "owner": row.get("owner") if row.get("owner") in ("personal", "shared") else "personal",
+        }
+        if thresholds:
+            track["thresholds"] = thresholds
+        tracks.append(track)
+    extra = {}
+    if events:
+        extra["events"] = list(events)
+    for key in ("budget", "loadout"):
+        if isinstance(sheet.get(key), int) and not isinstance(sheet.get(key), bool):
+            extra[key] = sheet[key]
+    return extra
+
+
 def compile_profile(profile: dict) -> dict:
     """One version-2 plan from the saved ruleset. The book is not an input."""
     from .page_checks import NEEDS_CONSUMER, cost_message, coverage_messages
@@ -496,7 +577,8 @@ def compile_profile(profile: dict) -> dict:
     sources: dict[str, str] = {}
     diagnostics = []
 
-    def add(resource_id: str, initial, source: str) -> None:
+    def add(resource_id: str, initial, source: str, *, low: int | None = None,
+            high: int | None = None, owner: str | None = None) -> None:
         if not resource_id:
             return
         try:
@@ -507,13 +589,23 @@ def compile_profile(profile: dict) -> dict:
         for row in resources:
             if row.get("id") == resource_id:
                 row["initial"] = amount
+                if low is not None:
+                    row["min"] = low
+                if high is not None:
+                    row["max"] = high
+                if owner:
+                    row["owner"] = owner
                 return
         resources.append({
-            "id": resource_id, "label": resource_id, "min": 0, "max": max(99, amount),
-            "initial": amount, "owner": "personal",
+            "id": resource_id, "label": resource_id,
+            "min": 0 if low is None else low,
+            "max": max(99, amount) if high is None else high,
+            "initial": amount, "owner": owner or "personal",
         })
 
     fields = []
+    tracks = []
+    events = []
     for character in profile.get("characters") or []:
         if not isinstance(character, dict):
             continue
@@ -527,6 +619,7 @@ def compile_profile(profile: dict) -> dict:
             field_id = str(field.get("id") or "")
             add(field_id, field.get("default") or 0, f"characters.{who}.fields.{field_id}")
             fields.append({"id": field_id, "type": "number", "source": f"characters.{who}.fields.{field_id}"})
+    limits = _apply_sheet(profile.get("character"), profile.get("characters"), add, fields, tracks, events)
     templates = []
     kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else {}
     for item_id, item in (kit.get("items") or {}).items():
@@ -588,8 +681,9 @@ def compile_profile(profile: dict) -> dict:
             "places": places,
             "tables": tables,
             "zones": [],
-            "tracks": [],
+            "tracks": tracks,
             "instruments": [],
+            **limits,
         },
         "values": values,
         "behaviour": {"procedures": procedures, "abilities": [], "bindings": []},

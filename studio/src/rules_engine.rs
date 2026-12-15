@@ -2106,4 +2106,39 @@ mod tests {
         assert!(added.as_bool().is_some());
         assert!(rt.find("ev-switch-value").is_some());
     }
+
+    fn characters_page(s: &Studio, _: &mut Cx<Studio>) -> El {
+        let mut layer = Vec::new();
+        super::super::panes(s, &shell::theme(), &mut layer).1
+    }
+
+    #[test]
+    fn a_new_ruleset_defines_a_field_a_track_and_a_budget() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_name = TextEdit::new("Field Book");
+        studio.write_ruleset();
+        studio.show_characters();
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(studio, characters_page, (900.0, 1400.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("character-budget").is_some(), "the creation budget is a control");
+        assert!(rt.find("character-loadout").is_some(), "the loadout is a control");
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        click(&mut rt, "character-add-field");
+        click(&mut rt, "character-add-track");
+        let book = rt.state.books.iter().find(|book| book.id == "field-book").expect("field book");
+        assert_eq!(book.character["fields"][0]["id"], "nerve");
+        assert_eq!(book.character["fields"][0]["owner"], "personal");
+        assert_eq!(book.character["fields"][0]["max"], 6);
+        assert_eq!(book.character["tracks"][0]["id"], "harm");
+        assert_eq!(book.character["tracks"][0]["max"], 3);
+        assert_eq!(book.character["tracks"][0]["thresholds"][0]["at"], 3);
+        assert_eq!(book.character["tracks"][0]["thresholds"][0]["event"], "down");
+    }
 }
