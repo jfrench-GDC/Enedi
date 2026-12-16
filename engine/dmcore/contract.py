@@ -484,22 +484,38 @@ def _whole(value, default: int = 0) -> int:
     return value
 
 
-def _character_amount(characters, key: str):
-    found = None
-    source = f"character.fields.{key}"
+def _owned_numbers(characters, key: str) -> list:
+    """Each character's own number. Two owners are not one resource."""
+    found = []
     for who in characters or []:
         if not isinstance(who, dict) or key not in who:
             continue
         value = who[key]
         if isinstance(value, bool) or not isinstance(value, int):
             continue
-        found = value
-        source = f"characters.{who.get('id') or 'character'}.{key}"
-    return found, source
+        found.append((str(who.get("id") or "character"), value))
+    return found
 
 
-def _apply_sheet(sheet, characters, add, fields: list, tracks: list, events: list) -> dict:
-    """Sheet fields and tracks become definitions the procedure can read."""
+def _refuse_collapsed(diagnostics: list, owned: list, initial: int, key: str) -> None:
+    """A shared initial is the sheet's. Distinct owners do not collapse onto it."""
+    distinct = {value for _who, value in owned}
+    if len(distinct) > 1:
+        code, message = "OWNER_COLLISION", "owned values stay with their owner"
+    elif distinct and initial not in distinct:
+        code, message = "NOT_EXECUTABLE", "an owned value is not a global resource"
+    else:
+        return
+    for who, _value in owned:
+        diagnostics.append(_diag(f"characters.{who}.{key}", message, code))
+
+
+def _apply_sheet(sheet, characters, add, tracks: list, events: list, diagnostics: list) -> dict:
+    """Sheet fields and tracks the runner already executes become resources and tracks.
+
+    A character's own number stays with that character. It is not written onto
+    the shared id.
+    """
     if not isinstance(sheet, dict):
         return {}
     for field in sheet.get("fields") or []:
@@ -512,15 +528,10 @@ def _apply_sheet(sheet, characters, add, fields: list, tracks: list, events: lis
         high = _whole(field.get("max"), low)
         if high < low:
             high = low
-        initial, source = _character_amount(characters, field_id)
-        if initial is None:
-            initial = _whole(field.get("initial"), low)
+        initial = _whole(field.get("initial"), low)
+        _refuse_collapsed(diagnostics, _owned_numbers(characters, field_id), initial, field_id)
         owner = field.get("owner") if field.get("owner") in ("personal", "shared") else "personal"
-        add(field_id, initial, source, low=low, high=high, owner=owner)
-        fields.append({
-            "id": field_id, "type": "number", "owner": owner,
-            "min": low, "max": high, "initial": initial, "source": source,
-        })
+        add(field_id, initial, f"character.fields.{field_id}", low=low, high=high, owner=owner)
     for row in sheet.get("tracks") or []:
         if not isinstance(row, dict):
             continue
@@ -531,9 +542,8 @@ def _apply_sheet(sheet, characters, add, fields: list, tracks: list, events: lis
         high = _whole(row.get("max"), low)
         if high < low:
             high = low
-        initial, _source = _character_amount(characters, track_id)
-        if initial is None:
-            initial = _whole(row.get("initial"), low)
+        initial = _whole(row.get("initial"), low)
+        _refuse_collapsed(diagnostics, _owned_numbers(characters, track_id), initial, track_id)
         thresholds = []
         for mark in row.get("thresholds") or []:
             if not isinstance(mark, dict) or isinstance(mark.get("at"), bool) or not isinstance(mark.get("at"), int):
@@ -549,13 +559,10 @@ def _apply_sheet(sheet, characters, add, fields: list, tracks: list, events: lis
         }
         if thresholds:
             track["thresholds"] = thresholds
-        tracks.append(track)
+        _put_track(tracks, track)
     extra = {}
     if events:
         extra["events"] = list(events)
-    for key in ("budget", "loadout"):
-        if isinstance(sheet.get(key), int) and not isinstance(sheet.get(key), bool):
-            extra[key] = sheet[key]
     return extra
 
 
@@ -702,8 +709,8 @@ def _place_rows(world: dict) -> list:
     return places
 
 
-def _compile_world(world, add, places, tables, tracks, conditions, diagnostics, coverage_messages, needs_consumer):
-    """Places, connections, climates, conditions, clocks, and tables become definitions."""
+def _compile_world(world, places, tables, tracks, conditions, diagnostics, coverage_messages, needs_consumer):
+    """Clocks become tracks. Places, tables, and climate numbers the runner cannot execute are refused."""
     climates = world.get("climates") if isinstance(world.get("climates"), dict) else {}
     authored = _place_rows(world)
     climate_ids = []
@@ -711,27 +718,21 @@ def _compile_world(world, add, places, tables, tracks, conditions, diagnostics, 
         if not isinstance(row, dict):
             continue
         climate_ids.append(str(climate_id))
-        if "severity" in row:
-            amount = row.get("severity")
-            if isinstance(amount, bool) or not isinstance(amount, int):
-                amount = 0
-            add(
-                str(climate_id), amount, f"world.climates.{climate_id}.severity",
-                low=min(0, amount), high=max(99, amount),
-            )
-            if not authored:
-                places.append({"id": str(climate_id), "severity": int(row.get("severity") or 0)})
-        for field in ("vision", "sanity"):
+        for field in ("severity", "vision", "sanity"):
             if field not in row:
                 continue
-            amount = _optional_int(row.get(field))
-            if amount is None:
-                continue
-            add(
-                f"{climate_id}-{field}", amount, f"world.climates.{climate_id}.{field}",
-                low=min(0, amount), high=max(99, amount),
-            )
+            diagnostics.append(_diag(
+                f"world.climates.{climate_id}.{field}",
+                "a climate value stays on the climate",
+                "NOT_EXECUTABLE",
+            ))
     places.extend(authored)
+    for place in places:
+        diagnostics.append(_diag(
+            f"definitions.places.{place.get('id') or 'place'}",
+            "places are not executed by this host",
+            "NOT_EXECUTABLE",
+        ))
     raw_conditions = world.get("conditions") if isinstance(world.get("conditions"), dict) else {}
     condition_ids = []
     for key, row in raw_conditions.items():
@@ -742,10 +743,14 @@ def _compile_world(world, add, places, tables, tracks, conditions, diagnostics, 
             continue
         condition_ids.append(ident)
         entry = {"id": ident, "label": str(row.get("label") or ident)}
-        amount = _optional_int(row.get("modifier")) if "modifier" in row else None
-        if amount is not None:
-            add(ident, amount, f"world.conditions.{ident}.modifier", low=min(0, amount), high=max(99, amount))
-            entry["modifier"] = amount
+        if "modifier" in row:
+            diagnostics.append(_diag(
+                f"world.conditions.{ident}.modifier",
+                "a condition modifier is not a global resource",
+                "NOT_EXECUTABLE",
+            ))
+        if any(isinstance(item, dict) and item.get("id") == ident for item in conditions):
+            continue
         conditions.append(entry)
     clocks = world.get("clocks") if isinstance(world.get("clocks"), dict) else {}
     for key, row in clocks.items():
@@ -777,6 +782,11 @@ def _compile_world(world, add, places, tables, tracks, conditions, diagnostics, 
         if not isinstance(table, dict):
             continue
         tables.append(table)
+        diagnostics.append(_diag(
+            f"definitions.tables.{table.get('id') or 'table'}",
+            "tables are not executed by this host",
+            "NOT_EXECUTABLE",
+        ))
         low = table.get("min")
         high = table.get("max")
         rows = [row for row in table.get("rows") or [] if isinstance(row, dict)]
@@ -835,6 +845,57 @@ def _mentions_condition(node, ident: str) -> bool:
     return False
 
 
+def _copy_list(body: dict, key: str) -> list:
+    raw = body.get(key)
+    if not isinstance(raw, list):
+        return []
+    return [copy.deepcopy(row) for row in raw]
+
+
+def _section_id(row, fallback) -> str:
+    if isinstance(row, dict) and str(row.get("id") or "").strip():
+        return str(row["id"])
+    return str(fallback)
+
+
+def _refuse_stored(diagnostics: list, body: dict, key: str, *, root: str = "definitions") -> None:
+    """A stored section the runners do not execute is named and not published."""
+    raw = body.get(key)
+    if _blank_definition(raw):
+        return
+    message = f"{key} is not executed by this host"
+    if isinstance(raw, list):
+        rows = list(enumerate(raw))
+    elif isinstance(raw, dict):
+        rows = [(name, row) for name, row in raw.items()]
+    else:
+        diagnostics.append(_diag(f"{root}.{key}", message, "NOT_EXECUTABLE"))
+        return
+    for index, row in rows:
+        diagnostics.append(_diag(
+            f"{root}.{key}.{_section_id(row, index)}",
+            message,
+            "NOT_EXECUTABLE",
+        ))
+
+
+def _overlay_rows(base: list, incoming: list) -> list:
+    """Keep stored rows. A later row with the same id replaces that row."""
+    rows = [copy.deepcopy(row) for row in base]
+    index = {
+        row.get("id"): at for at, row in enumerate(rows)
+        if isinstance(row, dict) and row.get("id")
+    }
+    for row in incoming:
+        if not isinstance(row, dict) or not row.get("id") or row["id"] not in index:
+            if isinstance(row, dict) and row.get("id"):
+                index[row["id"]] = len(rows)
+            rows.append(copy.deepcopy(row))
+            continue
+        rows[index[row["id"]]] = copy.deepcopy(row)
+    return rows
+
+
 def compile_profile(profile: dict) -> dict:
     """One version-2 plan from the saved ruleset. The book is not an input."""
     from .page_checks import NEEDS_CONSUMER, cost_message, coverage_messages
@@ -880,22 +941,35 @@ def compile_profile(profile: dict) -> dict:
         })
 
     fields = []
-    tracks = []
-    events = []
+    # Executable sections stored on the procedure document stay on the plan.
+    # Sheet tracks and world clocks update a matching id; they do not drop it.
+    tracks = _copy_list(body, "tracks")
+    zones = _copy_list(body, "zones")
+    cards = _copy_list(body, "cards")
+    tokens = _copy_list(body, "tokens")
+    conditions = _copy_list(body, "conditions")
+    events = _copy_list(body, "events")
+    facts = copy.deepcopy(body["facts"]) if isinstance(body.get("facts"), list) and body["facts"] else None
+    time = copy.deepcopy(body["time"]) if not _blank_definition(body.get("time")) else None
+    ends = copy.deepcopy(body["ends"]) if not _blank_definition(body.get("ends")) else None
+    stored_sheet = copy.deepcopy(body["sheet"]) if not _blank_definition(body.get("sheet")) else None
     for character in profile.get("characters") or []:
         if not isinstance(character, dict):
             continue
         who = str(character.get("id") or "character")
-        if isinstance(character.get("traits"), list):
-            add(who, len(character["traits"]), f"characters.{who}.traits")
-            fields.append({"id": who, "type": "number", "source": f"characters.{who}.traits"})
+        # A trait list is the character's. Its count is not a resource named after them.
         for field in character.get("fields") or []:
             if not isinstance(field, dict) or field.get("type") != "number":
                 continue
             field_id = str(field.get("id") or "")
-            add(field_id, field.get("default") or 0, f"characters.{who}.fields.{field_id}")
-            fields.append({"id": field_id, "type": "number", "source": f"characters.{who}.fields.{field_id}"})
-    limits = _apply_sheet(profile.get("character"), profile.get("characters"), add, fields, tracks, events)
+            diagnostics.append(_diag(
+                f"characters.{who}.fields.{field_id}",
+                "an owned field is not a global resource",
+                "NOT_EXECUTABLE",
+            ))
+    limits = _apply_sheet(
+        profile.get("character"), profile.get("characters"), add, tracks, events, diagnostics,
+    )
     templates = []
     kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else {}
     for item_id, item in (kit.get("items") or {}).items():
@@ -903,8 +977,11 @@ def compile_profile(profile: dict) -> dict:
             continue
         item_key = str(item.get("id") or item_id)
         if "light" in item:
-            add(item_key, item.get("light") or 0, f"kit.items.{item_key}.light")
-            templates.append({"id": item_key, "kind": "items", "light": int(item.get("light") or 0)})
+            diagnostics.append(_diag(
+                f"kit.items.{item_key}.light",
+                "an item's light is not a global resource",
+                "NOT_EXECUTABLE",
+            ))
         for play in item.get("plays") or []:
             if not isinstance(play, dict):
                 continue
@@ -913,12 +990,28 @@ def compile_profile(profile: dict) -> dict:
                 diagnostics.append(_diag(f"kit.items.{item_key}.plays", message, "INVALID"))
     places = []
     tables = []
-    conditions = []
     world = profile.get("world") if isinstance(profile.get("world"), dict) else {}
     climate_ids, condition_ids = _compile_world(
-        world, add, places, tables, tracks, conditions, diagnostics, coverage_messages, NEEDS_CONSUMER,
+        world, places, tables, tracks, conditions, diagnostics, coverage_messages, NEEDS_CONSUMER,
     )
     _compile_kit(kit, templates, diagnostics)
+    for row in templates:
+        if isinstance(row, dict):
+            diagnostics.append(_diag(
+                f"definitions.templates.{row.get('id') or 'template'}",
+                "templates are not executed by this host",
+                "NOT_EXECUTABLE",
+            ))
+    for key in ("fields", "templates", "places", "tables", "instruments"):
+        _refuse_stored(diagnostics, body, key)
+    _refuse_stored(diagnostics, body, "abilities", root="behaviour")
+    for row in conditions:
+        if isinstance(row, dict) and "modifier" in row:
+            diagnostics.append(_diag(
+                f"definitions.conditions.{row.get('id') or 'condition'}.modifier",
+                "a condition modifier is not executed by this host",
+                "NOT_EXECUTABLE",
+            ))
     if diagnostics:
         return {
             "ok": False, "builtin": False, "plan": None, "document": None,
@@ -926,10 +1019,25 @@ def compile_profile(profile: dict) -> dict:
         }
     ops: set[str] = set()
     for proc in procedures:
-        proc.setdefault("automation_level", "Manual")
+        proc.setdefault("automation_level", "automated")
         _step_ops(proc.get("steps"), ops)
     rules = profile.get("rules") if isinstance(profile.get("rules"), dict) else {}
-    values = _typed_values(rules)
+    values = _overlay_rows(_copy_list(body, "values"), _typed_values(rules))
+    stored = {}
+    if conditions:
+        stored["conditions"] = conditions
+    if cards:
+        stored["cards"] = cards
+    if tokens:
+        stored["tokens"] = tokens
+    if facts:
+        stored["facts"] = facts
+    if time is not None:
+        stored["time"] = time
+    if ends is not None:
+        stored["ends"] = ends
+    if stored_sheet is not None:
+        stored["sheet"] = stored_sheet
     document = {
         "version": 2,
         "id": str(profile.get("id") or "ruleset"),
@@ -943,10 +1051,10 @@ def compile_profile(profile: dict) -> dict:
             "templates": templates,
             "places": places,
             "tables": tables,
-            "zones": [],
+            "zones": zones,
             "tracks": tracks,
             "instruments": [],
-            **({"conditions": conditions} if conditions else {}),
+            **stored,
             **limits,
         },
         "values": values,
@@ -1314,6 +1422,63 @@ def _require_public(plan: dict, procedure_id: str) -> None:
         raise ProcedureError("not a public entry")
 
 
+# Keys both the version-1 runner and the Rust executor read while playing.
+# Anything else in definitions is refused, so a plan cannot publish without it.
+_EXECUTED_DEFINITIONS = {
+    "resources", "tracks", "zones", "cards", "tokens", "conditions",
+    "time", "ends", "events", "sheet", "facts", "values",
+}
+
+
+def _blank_definition(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str) and not value.strip():
+        return True
+    if isinstance(value, (list, dict)) and not value:
+        return True
+    return False
+
+
+def _unexecutable_definitions(document: dict) -> list:
+    """A section the runners do not execute names its path and is not published."""
+    diags = []
+    definitions = document.get("definitions") if isinstance(document.get("definitions"), dict) else {}
+    for key, value in definitions.items():
+        if key in _EXECUTED_DEFINITIONS or _blank_definition(value):
+            continue
+        if isinstance(value, list):
+            for index, row in enumerate(value):
+                ident = row.get("id") if isinstance(row, dict) and row.get("id") else index
+                diags.append(_diag(
+                    f"definitions.{key}.{ident}",
+                    f"{key} is not executed by this host",
+                    "NOT_EXECUTABLE",
+                ))
+        else:
+            diags.append(_diag(
+                f"definitions.{key}",
+                f"{key} is not executed by this host",
+                "NOT_EXECUTABLE",
+            ))
+    for row in definitions.get("conditions") or []:
+        if isinstance(row, dict) and "modifier" in row:
+            diags.append(_diag(
+                f"definitions.conditions.{row.get('id') or 'condition'}.modifier",
+                "a condition modifier is not executed by this host",
+                "NOT_EXECUTABLE",
+            ))
+    behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
+    for index, row in enumerate(behaviour.get("abilities") or []):
+        ident = row.get("id") if isinstance(row, dict) and row.get("id") else index
+        diags.append(_diag(
+            f"behaviour.abilities.{ident}",
+            "abilities are not executed by this host",
+            "NOT_EXECUTABLE",
+        ))
+    return diags
+
+
 def diagnose_v2(document: dict) -> list:
     diags = []
     if not isinstance(document, dict):
@@ -1368,6 +1533,7 @@ def diagnose_v2(document: dict) -> list:
                     f"{step.get('op')} is not a capability of this document",
                     "UNKNOWN_OPERATION",
                 ))
+    diags.extend(_unexecutable_definitions(document))
     if not diags:
         lowered = lower_v2(document)
         for row in diagnose(lowered):
@@ -1378,15 +1544,12 @@ def diagnose_v2(document: dict) -> list:
 
 
 def lower_v2(document: dict) -> dict:
-    """Version 2 presentation and decision metadata stay out of the version 1 plan."""
+    """The version 1 plan keeps each procedure's automation level."""
     definitions = document.get("definitions") if isinstance(document.get("definitions"), dict) else {}
     behaviour = document.get("behaviour") if isinstance(document.get("behaviour"), dict) else {}
     procedures = []
     for proc in behaviour.get("procedures") or []:
-        if isinstance(proc, dict):
-            procedures.append({key: value for key, value in proc.items() if key != "automation_level"})
-        else:
-            procedures.append(proc)
+        procedures.append(dict(proc) if isinstance(proc, dict) else proc)
     lowered = document_from_parts(
         procedures,
         revision=str(document.get("revision") or "1"),
@@ -1460,6 +1623,7 @@ def _value_readers(procedures: list, ids: list) -> dict:
 
 
 def document_from_parts(procedures: list, *, revision: str, definitions: dict) -> dict:
+    """Copy every definition the runners execute. Callers refuse the rest first."""
     return document(
         procedures,
         revision=revision,
@@ -1473,6 +1637,8 @@ def document_from_parts(procedures: list, *, revision: str, definitions: dict) -
         ends=definitions.get("ends"),
         events=definitions.get("events"),
         sheet=definitions.get("sheet"),
+        facts=definitions.get("facts"),
+        values=definitions.get("values"),
     )
 
 

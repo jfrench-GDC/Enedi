@@ -1155,11 +1155,12 @@ fn matches_entry(link: &Value, chapter: &str, id: &str, procedure: &str) -> bool
 }
 
 pub(crate) fn linked(s: &Studio, id: &str) -> bool {
+    procedures(s).iter().any(|p| entry_linked(s, id, &pid(p)))
+}
+
+pub(crate) fn entry_linked(s: &Studio, entry: &str, procedure: &str) -> bool {
     let doc = Value::Object(document_map(s));
-    procedures(s).iter().any(|p| {
-        let name = pid(p);
-        matches_entry(&doc["presents"]["studio_book"][name.as_str()], &s.chapter, id, &name)
-    })
+    matches_entry(&doc["presents"]["studio_book"][procedure], &s.chapter, entry, procedure)
 }
 
 pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El {

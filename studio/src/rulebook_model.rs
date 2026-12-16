@@ -142,6 +142,14 @@ impl PlayEffect {
         }
     }
 
+    pub fn operation(&self) -> Option<&str> {
+        match self {
+            Self::Versioned(effect) if !effect.operation.is_empty() => Some(&effect.operation),
+            Self::Kind(effect) if !effect.kind.is_empty() => Some(&effect.kind),
+            _ => None,
+        }
+    }
+
     pub fn is_versioned(&self) -> bool {
         matches!(self, PlayEffect::Versioned(_))
     }
@@ -172,7 +180,14 @@ impl Default for Play {
 }
 
 impl Play {
-    /// The recipient changes. The amount and the parameters stay.
+    /// A resource this play spends, when the cost is structured.
+    pub fn spend(&self) -> Option<(&str, i64)> {
+        match &self.cost {
+            PlayCost::Spend(cost) if !cost.resource.is_empty() && cost.amount > 0 => Some((&cost.resource, cost.amount)),
+            _ => None,
+        }
+    }
+
     pub fn set_recipient(&mut self, target: &str) {
         self.target = target.to_string();
         if let PlayEffect::Versioned(effect) = &mut self.effect {
@@ -665,7 +680,49 @@ impl Studio {
         }
     }
 
+    /// Store a play cost as a resource id and a positive amount.
+    pub fn set_play_spend(&mut self, index: usize, resource: &str, amount: i64) {
+        if !self.blank_authoring() || resource.is_empty() || amount <= 0 {
+            return;
+        }
+        self.edit_rule_entry(|entry| {
+            let Some(play) = entry.details.plays.get_mut(index) else {
+                return false;
+            };
+            play.cost = PlayCost::Spend(PlaySpend {
+                resource: resource.to_string(),
+                amount,
+            });
+            true
+        });
+    }
+
+    /// Store a play effect as one operation the procedure editor already lists.
+    pub fn set_play_operation(&mut self, index: usize, operation: &str) {
+        if !self.blank_authoring() || !crate::procedure_ui::catalogued_operations().contains(&operation) {
+            return;
+        }
+        self.edit_rule_entry(|entry| {
+            let Some(play) = entry.details.plays.get_mut(index) else {
+                return false;
+            };
+            let amount = play.amount().unwrap_or(0);
+            let target = play.target.clone();
+            play.effect = PlayEffect::Versioned(VersionedEffect {
+                operation: operation.to_string(),
+                target,
+                amount,
+                parameters: std::collections::BTreeMap::new(),
+            });
+            true
+        });
+    }
+
     pub fn write_rule_field(&mut self, field: RuleField) {
+        if self.blank_authoring() && matches!(field, RuleField::PlayCost(_) | RuleField::PlayEffect(_)) {
+            self.status = "A blank ruleset stores a resource and an operation, not prose.".into();
+            return;
+        }
         let key = field.key();
         let Some(value) = self.drafts.get(&key).map(|draft| draft.text.clone()) else {
             return;

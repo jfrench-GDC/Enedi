@@ -3702,6 +3702,16 @@ impl Studio {
     }
 
     pub fn design_count(&self, tool: DesignTool) -> Option<usize> {
+        if let crate::compiler_status::CompilerView::Ready { procedures, values, .. } = crate::compiler_status::view(self) {
+            let compiled = match tool {
+                DesignTool::Engine | DesignTool::TryIt => Some(procedures),
+                DesignTool::Values => Some(values),
+                _ => None,
+            };
+            if let Some(count) = compiled {
+                return (count > 0).then_some(count);
+            }
+        }
         let index = self.rules_index()?;
         let count = match tool {
             DesignTool::Engine | DesignTool::TryIt => index.procedures,
@@ -4026,15 +4036,25 @@ impl Studio {
     }
 
     pub fn show_try_it(&mut self) {
+        let selected = self.drafts.get("@engine.proc").map(|edit| edit.text.clone()).unwrap_or_default();
         let id = self.open_book_doc().and_then(|book| {
-            book.mechanics
+            let rows = book
+                .mechanics
                 .get("procedures")
                 .and_then(|doc| doc.get("procedures"))
-                .and_then(|value| value.as_array())
-                .and_then(|rows| rows.first())
-                .and_then(|row| row.get("id"))
-                .and_then(|value| value.as_str())
-                .map(str::to_string)
+                .and_then(|value| value.as_array())?;
+            let chosen = if !selected.is_empty()
+                && rows.iter().any(|row| row.get("id").and_then(|value| value.as_str()) == Some(selected.as_str()))
+            {
+                selected
+            } else {
+                rows.first()
+                    .and_then(|row| row.get("id"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            (!chosen.is_empty()).then_some(chosen)
         });
         self.show_engine_procedures();
         self.draft_mut("@rules.focus").text = "try".into();
@@ -8711,7 +8731,7 @@ impl Studio {
         }
     }
 
-    fn kit_plays(&self) -> Vec<serde_json::Value> {
+    pub(crate) fn kit_plays(&self) -> Vec<serde_json::Value> {
         let raw = self.drafts.get("plays").map(|edit| edit.text.as_str()).unwrap_or("[]");
         match serde_json::from_str::<serde_json::Value>(raw) {
             Ok(serde_json::Value::Array(rows)) => rows,
@@ -8749,7 +8769,12 @@ impl Studio {
 
     pub fn add_kit_play(&mut self) {
         let mut rows = self.kit_plays();
-        rows.push(serde_json::json!({"name": format!("Play {}", rows.len() + 1), "cost": "", "effect": ""}));
+        let row = if self.blank_authoring() {
+            serde_json::json!({"name": format!("Play {}", rows.len() + 1)})
+        } else {
+            serde_json::json!({"name": format!("Play {}", rows.len() + 1), "cost": "", "effect": ""})
+        };
+        rows.push(row);
         self.write_kit_plays(rows);
         self.seed_kit_play_drafts();
     }
@@ -8770,8 +8795,41 @@ impl Studio {
             .is_some()
     }
 
+    pub fn set_kit_play_spend(&mut self, index: usize, resource: &str, amount: i64) {
+        if !self.blank_authoring() || resource.is_empty() || amount <= 0 {
+            return;
+        }
+        let mut rows = self.kit_plays();
+        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
+        obj.insert("cost".into(), serde_json::json!({"resource": resource, "amount": amount}));
+        self.write_kit_plays(rows);
+    }
+
+    pub fn set_kit_play_operation(&mut self, index: usize, operation: &str) {
+        if !self.blank_authoring() || !crate::procedure_ui::catalogued_operations().contains(&operation) {
+            return;
+        }
+        let mut rows = self.kit_plays();
+        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
+        let target = obj.get("target").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        let amount = obj
+            .get("effect")
+            .and_then(|effect| effect.get("amount"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0);
+        obj.insert(
+            "effect".into(),
+            serde_json::json!({"operation": operation, "target": target, "amount": amount}),
+        );
+        self.write_kit_plays(rows);
+    }
+
     pub fn set_kit_play_field(&mut self, index: usize, field: &str, value: &str) {
         if !matches!(field, "name" | "cost" | "effect" | "target") {
+            return;
+        }
+        if self.blank_authoring() && matches!(field, "cost" | "effect") {
+            self.status = "A blank ruleset stores a resource and an operation, not prose.".into();
             return;
         }
         let mut rows = self.kit_plays();
@@ -9792,6 +9850,11 @@ impl Studio {
 
     pub fn book_editable(&self) -> bool {
         self.open_book_doc().is_some_and(|book| !book.built_in || self.catalog_owner())
+    }
+
+    /// A blank ruleset the author can change. Built-in books stay on their own compiler.
+    pub fn blank_authoring(&self) -> bool {
+        self.open_book_doc().is_some_and(|book| book.family == "blank" && !book.built_in)
     }
 
     /// Book and Engine share the entry id. Runs is whether that id is a procedure.

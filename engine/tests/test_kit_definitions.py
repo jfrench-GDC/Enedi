@@ -61,24 +61,19 @@ class TestKitDefinitions(unittest.TestCase):
             "procedures": PROCEDURES,
             "kit": _kit(),
         })
-        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-        templates = compiled["document"]["definitions"]["templates"]
-        by_kind = {}
-        for row in templates:
-            by_kind.setdefault(row["kind"], row)
-        for kind in ("items", "cards", "tokens", "dice", "enemies"):
-            self.assertIn(kind, by_kind, kind)
-        gift = by_kind["cards"]
-        ability = gift["abilities"][0]
-        self.assertEqual(ability["cost"], {"resource": "action", "amount": 1})
-        self.assertEqual(ability["timing"], "play")
-        self.assertEqual(ability["target"], "ally")
-        self.assertEqual(ability["zone"], "hand")
-        self.assertEqual(ability["effect"]["operation"], "move")
-        self.assertEqual(ability["effect"]["amount"], 2)
-        self.assertEqual(ability["effect"]["parameters"], {"what": "counters"})
-        self.assertEqual(by_kind["dice"]["sides"], 6)
-        self.assertEqual(by_kind["items"]["light"], 1)
+        self.assertFalse(compiled["ok"])
+        self.assertIsNone(compiled.get("plan"))
+        paths = [row["path"] for row in compiled["diagnostics"]]
+        self.assertIn("kit.items.lamp.light", paths)
+        for ident in ("lamp", "gift", "mark", "d6", "rat"):
+            self.assertIn(f"definitions.templates.{ident}", paths)
+        self.assertTrue(all(
+            row["code"] == "NOT_EXECUTABLE"
+            for row in compiled["diagnostics"]
+            if str(row["path"]).startswith("definitions.templates.")
+            or row["path"] == "kit.items.lamp.light"
+        ))
+        self.assertNotIn("lamp", compiled.get("sources") or {})
 
     def test_reopening_twice_keeps_the_amount_when_the_target_changes(self):
         with TemporaryDirectory() as directory:
@@ -117,10 +112,13 @@ class TestKitDefinitions(unittest.TestCase):
                 self.assertEqual(again["effect"]["parameters"], {"what": "counters"})
                 live = systems.profile_for(saved["id"], book=True)
                 compiled = compile_profile(live)
-                self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-                gift = next(row for row in compiled["document"]["definitions"]["templates"] if row["id"] == "gift")
-                self.assertEqual(gift["abilities"][0]["effect"]["amount"], 2)
-                self.assertEqual(gift["abilities"][0]["target"], "opponent")
+                self.assertFalse(compiled["ok"])
+                self.assertIsNone(compiled.get("plan"))
+                self.assertTrue(any(
+                    row["path"] == "definitions.templates.gift" and row["code"] == "NOT_EXECUTABLE"
+                    for row in compiled["diagnostics"]
+                ))
+                self.assertEqual(again["effect"]["amount"], 2)
 
     def test_an_unsupported_effect_is_refused(self):
         broken = {

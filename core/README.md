@@ -13,9 +13,10 @@ python -m pip install "maturin>=1.7,<2" pytest jsonschema PyYAML
 maturin develop --locked --manifest-path core/Cargo.toml --features python
 PYTHONPATH=engine python -m pytest -q core/tests engine/tests/test_core_bridge.py
 python engine/tools/record_procedure_tapes.py --check
+python engine/tools/record_procedure_tapes.py --check --executor rust
 ```
 
-The dedicated workflow builds a wheel on macOS and Windows and imports it in a fresh Python process. The extension exposes compile_authoring, round_trip, authoring_schema, import_checks and rehearse_authoring. The separate Rust executor comparison is expected to skip until start and resume are implemented. Selecting Rust explicitly with `--check --executor rust` must fail with EXECUTOR_UNAVAILABLE while those functions are absent.
+The dedicated workflow builds a wheel on macOS and Windows and imports it in a fresh Python process. The extension exposes compile_authoring, round_trip, authoring_schema, import_checks, rehearse_authoring, start and resume. `start` and `resume` run the version-1 procedure document. All 461 golden procedure tapes match the Python runner, including family and storyteller rolls. A catalogue call that is not ported is refused. The host default remains Python. A new blank campaign selects Rust when the extension is installed, and reopening that campaign keeps Rust. A save with no recorded executor stays on Python. Asking for the other executor is an error.
 
 ## Source and results
 
@@ -94,7 +95,7 @@ The Rust stack holds the remaining steps and effects within a run. Across proces
 ## Next acceptance work
 
 1. Extend import coverage against saved Studio documents. Preserve owner identities and separate guidance from mechanical obligations. Keep native profiles on their existing path.
-2. Compare more shared fixtures and prove each executable field changes play. Test live starts, resumes and campaign commands separately. The Python reference tapes cover individual runner calls.
+2. Keep `Host` on Python until a save names an executor. New blank campaigns select Rust when the extension is installed, and that save keeps Rust. A missing core raises `EXECUTOR_UNAVAILABLE` for a campaign already pinned to Rust. Older saves stay on Python.
 3. Verify live parity and save compatibility before replacing the existing executor. Require a recorded native authoring run and human review before closing a task. The native inspector now covers numeric checks, custom faces, instrument selection, choices and conditional effects. Live execution is unchanged.
 
 The audit in docs/audit-t05-t1.md identifies outstanding integration checks. No release gate is closed by this branch.

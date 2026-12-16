@@ -23,6 +23,15 @@ from .contract import digest_of
 from .contract import _require_public
 from .procedures import ProcedureError, Runner, view
 
+def _ensure_executor(conn) -> None:
+    """A save records its executor. Older files stay on Python."""
+    names = {row[1] for row in conn.execute("PRAGMA table_info(procedure_sessions)")}
+    if names and "executor" not in names:
+        conn.execute(
+            "ALTER TABLE procedure_sessions ADD COLUMN executor TEXT NOT NULL DEFAULT 'python'"
+        )
+
+
 LIMITS = {"frames": 32, "iterations": 256, "events": 1024, "instructions": 10000}
 STAGES = ("propose", "replace", "before", "apply", "after", "close")
 
@@ -483,7 +492,8 @@ class Archive:
                 phase TEXT NOT NULL,
                 session TEXT NOT NULL,
                 random_state TEXT NOT NULL,
-                budgets TEXT NOT NULL
+                budgets TEXT NOT NULL,
+                executor TEXT NOT NULL DEFAULT 'python'
             );
             CREATE TABLE IF NOT EXISTS procedure_commands (
                 campaign_id TEXT NOT NULL,
@@ -510,6 +520,7 @@ class Archive:
             );
             """
         )
+        _ensure_executor(self.conn)
         self.conn.commit()
 
     def put_plan(self, published: dict) -> None:
@@ -585,7 +596,15 @@ class Archive:
             "session": json.loads(row["session"]),
             "random_state": json.loads(row["random_state"]),
             "budgets": json.loads(row["budgets"]),
+            "executor": row["executor"] if "executor" in row.keys() else "python",
         }
+
+    def stored_executor(self, campaign_id: str) -> str | None:
+        """The executor pinned by the first command. None before that command."""
+        row = self.session(campaign_id)
+        if row is None:
+            return None
+        return str(row.get("executor") or "python")
 
     def commit_turn(self, campaign_id: str, session_row: dict, command_row: dict, events: list, *, pending=None, crash: bool = False) -> None:
         """Session, receipt, events, outbox, and any staged campaign rows commit once."""
@@ -608,14 +627,15 @@ class Archive:
             self.conn.execute(
                 """
                 INSERT INTO procedure_sessions
-                    (campaign_id, digest, sequence, phase, session, random_state, budgets)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(campaign_id) DO UPDATE SET
                     sequence = excluded.sequence,
                     phase = excluded.phase,
                     session = excluded.session,
                     random_state = excluded.random_state,
-                    budgets = excluded.budgets
+                    budgets = excluded.budgets,
+                    executor = excluded.executor
                 """,
                 (
                     campaign_id,
@@ -625,6 +645,7 @@ class Archive:
                     json.dumps(session_row["session"]),
                     json.dumps(session_row["random_state"]),
                     json.dumps(session_row["budgets"]),
+                    session_row.get("executor") or "python",
                 ),
             )
             for ordinal, event in enumerate(events):
@@ -754,8 +775,8 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
             """
             INSERT INTO procedure_sessions (
                 campaign_id, digest, sequence, phase, session, random_state,
-                budgets, claims, effects, epochs
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                budgets, claims, effects, epochs, executor
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(campaign_id) DO UPDATE SET
                 sequence = excluded.sequence,
                 phase = excluded.phase,
@@ -764,7 +785,8 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
                 budgets = excluded.budgets,
                 claims = excluded.claims,
                 effects = excluded.effects,
-                epochs = excluded.epochs
+                epochs = excluded.epochs,
+                executor = excluded.executor
             """,
             (
                 campaign_id,
@@ -777,6 +799,7 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
                 json.dumps(session_row.get("claims") or {}),
                 json.dumps(session_row.get("effects") or []),
                 json.dumps(session_row.get("epochs") or {}),
+                session_row.get("executor") or "python",
             ),
         )
         for ordinal, event in enumerate(events):
@@ -835,11 +858,18 @@ class Host:
     """One campaign. Commands are the only way in."""
 
     def __init__(self, archive: Archive, published: dict, *, campaign_id: str, listeners: list | None = None,
-                 executor: str = core_bridge.PYTHON):
+                 executor: str | None = None):
         self.archive = archive
-        # Which runner executes this campaign's plan. "rust" opts into the Rust core;
-        # it must reproduce the golden tapes before it becomes the default.
-        self.executor = core_bridge.check(executor)
+        # Omitted means Python until a save names an executor. A new blank campaign
+        # passes for_new_campaign(). A saved campaign keeps the executor it started with.
+        stored = archive.stored_executor(campaign_id)
+        if executor is None:
+            chosen = stored or core_bridge.PYTHON
+        else:
+            chosen = core_bridge.check(executor)
+            if stored is not None and stored != chosen:
+                raise ProcedureError(f"This campaign is pinned to the {stored} executor")
+        self.executor = chosen
         self.published = published
         self.campaign_id = campaign_id
         self.listeners = list(listeners or [])
@@ -909,6 +939,7 @@ class Host:
                 "session": full.get("session") or {},
                 "random_state": (full.get("session") or {}).get("seed_state") or {},
                 "budgets": budgets,
+                "executor": self.executor,
             },
             {
                 "command_id": command_id,

@@ -1,10 +1,15 @@
 """The procedure document is the game, and these are the games it has to play."""
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+from dmcore import systems
+from dmcore.engine import Engine
 from dmcore.engines import storyteller
+from dmcore.procedure_play import panel
 from dmcore.procedures import (
     Runner, branch_from, cannot_act, compose, configure, construct, diagnose,
     dicebound_document, diceless_document, document, duplicate, fear_document,
@@ -12,6 +17,9 @@ from dmcore.procedures import (
     run, run_chain, run_round, save_case, sheet_lists, simulate,
     storyteller_document, storyteller_outcome, view, vocabulary,
 )
+from dmcore.scenario import Location, Scenario
+from dmcore.session import execute_action
+from dmcore.state import StateStore
 from dmcore.systems import profile_for
 
 
@@ -22,6 +30,27 @@ def _roll(name, faces, **extra):
 
 
 class TestDocument(unittest.TestCase):
+    def test_only_an_automated_procedure_runs(self):
+        body = construct(
+            "wait", "Wait",
+            [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+            outputs=[{"name": "n", "type": "number"}],
+        )
+        for level in ("manual", "assisted", "adjudicated"):
+            body["automation_level"] = level
+            refused = run(document([body], revision="auto"), "wait")
+            self.assertEqual(refused["status"], "refused", level)
+            self.assertEqual(refused["reason"], "External decision required", level)
+            self.assertEqual(refused["outputs"], {}, level)
+        body["automation_level"] = "automated"
+        done = run(document([body], revision="auto"), "wait")
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["outputs"]["n"], 1)
+        del body["automation_level"]
+        self.assertEqual(run(document([body], revision="auto"), "wait")["status"], "completed")
+        body["automation_level"] = "Manual"
+        self.assertTrue(diagnose(document([body], revision="auto")))
+
     def test_vocabulary_is_bound_operations(self):
         words = vocabulary()
         self.assertIn("roll", words["ops"])
@@ -116,6 +145,7 @@ class TestDocument(unittest.TestCase):
             inputs=[{"name": "actor", "type": "entity"}],
             outputs=[{"name": "success", "type": "boolean"}],
         )])
+        plain["procedures"][0]["player_action"] = True
         first = run(plain, "check-1", {"actor": "ada"}, seed=3)
         styled = json.loads(json.dumps(plain))
         styled["instruments"] = [{"id": "omen", "label": "Omen", "faces": [
@@ -127,6 +157,42 @@ class TestDocument(unittest.TestCase):
         second = run(styled, "check-1", {"actor": "ada"}, seed=3)
         self.assertEqual(first["captures"], second["captures"])
         self.assertEqual(first["outputs"], second["outputs"])
+        # The same documents through the campaign, which validates the action
+        # before the runner sees it. A direct run() cannot hide that refusal.
+        played = [self._campaign_check(body, ruleset) for body, ruleset in (
+            (plain, "plain-die"), (styled, "omen-die"),
+        )]
+        self.assertEqual(played[0], played[1])
+        self.assertEqual(played[0]["roll"], 3)
+        self.assertNotEqual(played[1]["roll"], 99)
+
+    def _campaign_check(self, body, ruleset):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with patch.object(systems, "OVERLAY_DIR", Path(folder.name)):
+            systems.save_profile({
+                "id": ruleset, "name": ruleset, "family": "blank",
+                "procedures": body, "procedures_intent": "replace",
+            })
+            scenario = Scenario(
+                "room", "Room", ruleset, starting_location="hall",
+                locations={"hall": Location("hall", "Hall")},
+                party=[{"id": "pc", "name": "Charles", "hp": 10}],
+            )
+            engine = Engine(
+                scenario.build_campaign("camp-" + ruleset),
+                store=StateStore(enable_mirror=False),
+            )
+        engine.roller = Mock()
+        engine.roller.roll.return_value.total = 3
+        offered = panel(engine, engine.campaign.entities["pc"])
+        action = next(row for row in offered["actions"] if row["id"] == "check-1")
+        self.assertEqual(action["blocked"], "")
+        result = execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "check-1"}, engine,
+        )
+        engine.roller.roll.assert_called_once_with("1d6")
+        return {"roll": result["roll"], "hit": result["hit"]}
 
 
 class TestRunner(unittest.TestCase):

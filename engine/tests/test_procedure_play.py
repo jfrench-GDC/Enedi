@@ -184,8 +184,23 @@ class ProcedurePlay(unittest.TestCase):
 
     def compile_book(self, entries, cid):
         saved = systems.save_profile({"id": "my-test", "name": "My test", "family": "blank"})
+        before = saved.get("procedures")
         saved["book"].update(entries)
+        saved.pop("procedures", None)
         profile = systems.save_profile(saved)
+        if before:
+            self.assertEqual(profile.get("procedures"), before)
+        else:
+            self.assertNotEqual(profile["runtime_status"], "procedures")
+            self.assertFalse(profile.get("procedures"))
+        document = profile["book_plan"]["document"]
+        if profile.get("procedures") != document:
+            profile = systems.save_profile({
+                "id": "my-test",
+                "name": "My test",
+                "procedures_intent": "replace",
+                "procedures": document,
+            })
         self.assertEqual(profile["runtime_status"], "procedures")
         engine = Engine(self.scenario.build_campaign(cid), store=self.store)
         engine.roller = Mock()
@@ -271,6 +286,32 @@ class ProcedurePlay(unittest.TestCase):
                 "procedures": [], "resources": [{"id": "coin", "max": 6, "initial": 2}]}})
         self.assertEqual(saved["procedures"]["resources"][0]["initial"], 2)
         self.assertEqual(saved["runtime_status"], "book_only")
+
+    def test_the_seated_table_records_the_campaign_roller(self):
+        """TableRunner stays on Python and draws with engine.roller."""
+        engine = self.build(4)
+        self.play(engine, "search")
+        draw = engine.campaign.roll_log[0]
+        self.assertEqual(list(draw.dice), [3])
+        engine.roller.roll.assert_called_with("1d6")
+
+    @unittest.expectedFailure
+    def test_a_new_procedure_campaign_rolls_on_the_pinned_executor_with_the_campaign_roller(self):
+        """The seated roll uses the campaign roller, and a new campaign pins an executor.
+
+        TableRunner records engine.roller faces and does not hand those faces to
+        the pinned executor. procedure_state therefore has no executor. This
+        stays open until that executor can take the roller's exact faces.
+        """
+        from dmcore import core_bridge
+        engine = self.build(4)
+        self.play(engine, "search")
+        draw = engine.campaign.roll_log[0]
+        self.assertEqual(list(draw.dice), [3])
+        engine.roller.roll.assert_called_with("1d6")
+        pinned = engine.campaign.procedure_state.get("executor")
+        self.assertEqual(pinned, core_bridge.for_new_campaign())
+
     def test_studio_margin_routes_knowledge_points_and_follow_up(self):
         import importlib.util
         path = Path(__file__).resolve().parents[2] / "studio" / "build_catalog.py"

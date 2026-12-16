@@ -301,8 +301,6 @@ fn availability(s: &Studio, k: &Kit, book: &Book) -> El {
 }
 
 fn plan_availability(s: &Studio, k: &Kit, book: &Book) -> El {
-    let actions = published_actions(book);
-    let followups = followup_actions(book);
     let mut column = col()
         .key("designer-availability")
         .w_full()
@@ -311,7 +309,11 @@ fn plan_availability(s: &Studio, k: &Kit, book: &Book) -> El {
         .child(shell::prose(
             k,
             "The actions a seat can start are the plan's. A hidden prompt still has a standard answer.",
-        ));
+        ))
+        .child(crate::compiler_status::notice(s, k, "designer"));
+    let Some(actions) = crate::compiler_status::offered(s) else {
+        return column;
+    };
     if actions.is_empty() {
         column = column.child(shell::prose(k, "No published action yet.").key("designer-actions-empty"));
     } else {
@@ -320,10 +322,6 @@ fn plan_availability(s: &Studio, k: &Kit, book: &Book) -> El {
         for (id, label) in actions {
             column = column.child(plan_link(k, label, id));
         }
-    }
-    if !followups.is_empty() {
-        let names = followups.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>().join(", ");
-        column = column.child(shell::prose(k, &format!("Reactions: {names}")).key("designer-bind-reactions"));
     }
     if prompt_is_hidden(book, s.designer.face) {
         column = column.child(
@@ -367,31 +365,6 @@ fn procedure_rows(book: &Book) -> Vec<&Value> {
         .and_then(|value| value.as_array())
         .map(|rows| rows.iter().collect())
         .unwrap_or_default()
-}
-
-fn published_actions(book: &Book) -> Vec<(String, String)> {
-    procedure_rows(book).into_iter().filter_map(|row| action_pair(row, true)).collect()
-}
-
-fn followup_actions(book: &Book) -> Vec<(String, String)> {
-    procedure_rows(book).into_iter().filter_map(|row| action_pair(row, false)).collect()
-}
-
-fn action_pair(row: &Value, public: bool) -> Option<(String, String)> {
-    let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
-    if id.is_empty() {
-        return None;
-    }
-    let after = row.get("available").and_then(|value| value.get("after")).is_some();
-    if after == public {
-        return None;
-    }
-    let label = row
-        .get("label")
-        .and_then(|value| value.as_str())
-        .filter(|text| !text.is_empty())
-        .unwrap_or(id);
-    Some((id.to_string(), label.to_string()))
 }
 
 fn prompt_is_hidden(book: &Book, face: DeskFace) -> bool {
@@ -666,7 +639,7 @@ fn preview(
                 )
                 .child(
                     crate::desk::preview_component(s, k, face, &block.id, &sample)
-                        .unwrap_or_else(|| component(k, book, &block.id)),
+                        .unwrap_or_else(|| component(s, k, book, &block.id)),
                 )
                 .on_press(move |s: &mut Studio| s.select_screen_block(face, &id));
             body = body.child(target(
@@ -983,7 +956,7 @@ fn sample_state(book: &Book) -> Value {
 
 /// Approximate the desk's presentation with inert sample data. No preview control submits a
 /// live action, uses a character's identity, opens a microphone, or advances a scene.
-fn component(k: &Kit, book: &Book, id: &str) -> El {
+fn component(s: &Studio, k: &Kit, book: &Book, id: &str) -> El {
     let sample = |value| text(value).font(k.ty.body).color(shell::cream()).wrap();
     let details = |value| shell::prose(k, value);
     let chips = |items: &[&str]| {
@@ -1017,14 +990,11 @@ fn component(k: &Kit, book: &Book, id: &str) -> El {
             .child(shell::stack_title(k, "The lantern room"))
             .child(details("Rain taps against a high stained-glass window.")),
         "seen" => chips(&["Locked chest", "Brass lantern", "North arch"]),
-        "actions" | "authored_actions" if book_compiles(book) => {
-            let actions = published_actions(book);
-            if actions.is_empty() {
-                details("No published action yet.")
-            } else {
-                plan_chips(k, &actions)
-            }
-        }
+        "actions" | "authored_actions" if book_compiles(book) => match crate::compiler_status::offered(s) {
+            Some(actions) if actions.is_empty() => details("No published action yet."),
+            Some(actions) => plan_chips(k, &actions),
+            None => crate::compiler_status::notice(s, k, "designer-preview"),
+        },
         "actions" => chips(&["Look", "Speak", "Move"]),
         "authored_actions" => chips(&["Sample move", "Sample check"]),
         "authored_resources" => chips(&["Sample resource  3 / 5", "Sample reserve  2 / 4"]),
@@ -1282,31 +1252,26 @@ mod tests {
         use rune::TextEdit;
         let mut studio = Studio::sample();
         studio.show_my_rules();
+        studio.draft_family = "blank".into();
         studio.draft_name = TextEdit::new("Table Book");
         studio.write_ruleset();
         studio.set_mechanic(
             "procedures",
             json!({
                 "version": 1,
-                "procedures": [
-                    {
-                        "id": "search",
-                        "label": "Search",
-                        "steps": [{
-                            "op": "choice",
-                            "as": "kept",
-                            "type": "boolean",
-                            "prompt": "Keep it?",
-                            "options": [{"id": "yes", "value": true}, {"id": "no", "value": false}]
-                        }]
-                    },
-                    {
-                        "id": "helper",
-                        "label": "Helper",
-                        "available": {"after": "search"},
-                        "steps": [{"op": "set", "name": "found", "value": {"lit": 1}}]
-                    }
-                ]
+                "procedures": [{
+                    "id": "keep",
+                    "label": "Keep",
+                    "steps": [{
+                        "op": "choice",
+                        "as": "kept",
+                        "prompt": "Keep it?",
+                        "options": [
+                            {"id": "yes", "label": "Yes", "value": true},
+                            {"id": "no", "label": "No", "value": false}
+                        ]
+                    }]
+                }]
             }),
         );
         let book = studio.books.iter_mut().find(|book| book.id == "table-book").expect("table book");
@@ -1330,10 +1295,9 @@ mod tests {
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
-        assert!(rt.find("designer-open-search").is_some(), "the plan's action is listed");
+        assert!(rt.find("designer-open-keep").is_some(), "the compiler's action is listed");
         assert!(rt.find("designer-bind-actions").is_some(), "actions are bound to the plan");
-        assert!(rt.find("designer-bind-reactions").is_some(), "a follow-up is bound as a reaction");
-        assert!(rt.find("designer-open-helper").is_none(), "a follow-up is not offered");
+        assert!(rt.find("designer-bind-reactions").is_none(), "a follow-up is not invented beside the compiler");
         assert!(rt.find("designer-open-gate").is_none(), "a new ruleset does not list the dicebound verbs");
         assert!(rt.find("designer-fallback").is_none(), "the prompt's control is on screen");
         let (x, y) = rt.find("designer-hide-actions").expect("hide the prompt");
@@ -1341,7 +1305,7 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
         assert!(rt.find("designer-fallback").is_some(), "a hidden prompt keeps a standard answer");
-        assert!(rt.find("designer-open-search").is_some(), "hiding the control does not remove the action");
+        assert!(rt.find("designer-open-keep").is_some(), "hiding the control does not remove the action");
         assert_eq!(ids(&rt.state, DeskFace::Gm, "scene"), ["advance"]);
         assert_eq!(ids(&rt.state, DeskFace::Player, "off"), ["actions"]);
     }

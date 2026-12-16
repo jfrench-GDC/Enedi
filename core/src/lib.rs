@@ -1,5 +1,7 @@
 //! In-process authoring compiler. Typed rehearsal stays separate from live execution.
+mod catalogues;
 mod compiler;
+pub mod executor;
 pub mod migration;
 pub mod model;
 pub mod rehearsal;
@@ -78,6 +80,18 @@ mod python {
             .map(|v| v.to_string())
             .map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn start(
+        session: &str, procedure: &str, inputs: &str, actor: &str, listeners: &str,
+        break_after_pay: bool,
+    ) -> PyResult<String> {
+        executor::start(session, procedure, inputs, actor, listeners, break_after_pay)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn resume(session: &str, choice: &str, break_after_pay: bool) -> PyResult<String> {
+        executor::resume(session, choice, break_after_pay).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
@@ -85,6 +99,8 @@ mod python {
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
+        m.add_function(wrap_pyfunction!(start, m)?)?;
+        m.add_function(wrap_pyfunction!(resume, m)?)?;
         Ok(())
     }
 }

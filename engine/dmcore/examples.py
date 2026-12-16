@@ -11,6 +11,7 @@ import copy
 import tempfile
 from pathlib import Path
 
+from . import core_bridge
 from .contract import executable_document, publish, scenario_record
 from .procedures import ProcedureError, construct, document
 from .runtime import Archive, Host
@@ -122,6 +123,7 @@ class ArchiveTable:
         self.host = Host(
             Archive(str(Path(self._dir.name) / "tidal.sqlite")),
             published, campaign_id="listening",
+            executor=core_bridge.for_new_campaign(),
         )
 
     def exclusion(self, who: str) -> list:

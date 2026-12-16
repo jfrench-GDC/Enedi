@@ -361,8 +361,15 @@ fn overview(s: &Studio, _k: &Kit) -> El {
     };
     let rows = crate::procedure_ui::rows(s);
     let index = s.rules_index();
-    let procedures = index.as_ref().map(|row| row.procedures).unwrap_or(0);
-    let runnable = rows.iter().filter(|row| crate::procedure_ui::is_runnable(row)).count();
+    let compiled = crate::compiler_status::view(s);
+    let (procedures, runnable) = if let crate::compiler_status::CompilerView::Ready { procedures, actions, .. } = &compiled {
+        (*procedures, actions.len())
+    } else {
+        (
+            index.as_ref().map(|row| row.procedures).unwrap_or(0),
+            rows.iter().filter(|row| crate::procedure_ui::is_runnable(row)).count(),
+        )
+    };
     let characters = index.as_ref().map(|row| row.characters).unwrap_or(0);
     let places = book
         .world
@@ -372,6 +379,7 @@ fn overview(s: &Studio, _k: &Kit) -> El {
         .filter(|count| *count > 0)
         .unwrap_or(index.as_ref().map(|row| row.world).unwrap_or(0));
     let mut body = col().w_full().min_w(0.0).gap(14.0).key("overview-map");
+    body = body.child(crate::compiler_status::notice(s, k, "overview"));
     let (book_chapter, book_entry, book_title) = current_book_line(s);
     body = body.child(paper::entry(
         k,

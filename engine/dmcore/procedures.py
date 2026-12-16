@@ -51,7 +51,7 @@ _DOC_KEYS = {
     "instruments",
 }
 _PROC_KEYS = {
-    "id", "label", "player_action", "inputs", "outputs", "actor", "available", "cost", "reads",
+    "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
     "steps", "visibility", "group", "when", "sources",
 }
 _STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source", "version"}
@@ -349,6 +349,12 @@ def diagnose(document: dict) -> list:
         by_id[pid] = proc
         if not str(proc.get("label") or "").strip():
             diags.append(_diag(path + ".label", "a procedure needs a label"))
+        level = proc.get("automation_level")
+        if level is not None and level not in ("automated", "assisted", "adjudicated", "manual"):
+            diags.append(_diag(
+                path + ".automation_level",
+                "automation is automated, assisted, adjudicated or manual",
+            ))
         for field in ("group", "when"):
             if field in proc and not isinstance(proc[field], str):
                 diags.append(_diag(path + "." + field, f"a procedure {field} is text"))
@@ -1255,6 +1261,11 @@ class Runner:
             "seq": [{"steps": proc.get("steps") or [], "ip": 0, "kind": "proc"}],
             "mem": {}, "waiting_key": None, "waiting_call": None,
         }
+        if proc.get("automation_level", "automated") != "automated":
+            frame["status"] = "refused"
+            frame["reason"] = "External decision required"
+            self._line(frame, "refused", "External decision required")
+            return frame
         available = proc.get("available")
         if available is not None and not self._truth(frame, available):
             frame["status"] = "refused"

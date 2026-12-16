@@ -41,6 +41,22 @@ class ExecutorChoiceTests(unittest.TestCase):
         with self.assertRaises(ProcedureError):
             _host("lua", "nope")
 
+    def test_an_unpinned_host_stays_on_python(self):
+        directory = tempfile.TemporaryDirectory()
+        archive = Archive(str(Path(directory.name) / "procedures.sqlite"))
+        published = publish_rule(search_document(), mode="adjudicated", ruleset_id="plain")
+        host = Host(archive, published, campaign_id="plain")
+        self.assertEqual(host.executor, core_bridge.PYTHON)
+
+    def test_a_python_save_reopens_on_python(self):
+        host = _host(core_bridge.PYTHON, "old")
+        _play(host, 4)
+        again = Host(host.archive, host.published, campaign_id="old")
+        self.assertEqual(again.executor, core_bridge.PYTHON)
+        self.assertEqual(host.archive.session("old")["executor"], core_bridge.PYTHON)
+        with self.assertRaises(ProcedureError):
+            Host(host.archive, host.published, campaign_id="old", executor=core_bridge.RUST)
+
     @unittest.skipIf(core_bridge.rust_available(), "the Rust core is installed")
     def test_a_missing_core_is_an_error_not_a_fallback(self):
         host = _host("rust", "missing")
@@ -50,6 +66,40 @@ class ExecutorChoiceTests(unittest.TestCase):
 
 @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustMatchesPythonTests(unittest.TestCase):
+    def test_a_new_blank_campaign_uses_rust_and_a_reload_keeps_it(self):
+        from dmcore.blank_play import LookTable
+        table = LookTable(12)
+        self.assertEqual(table.host.executor, core_bridge.RUST)
+        table.look()
+        again = Host(table.host.archive, table.host.published, campaign_id="cp01")
+        self.assertEqual(again.executor, core_bridge.RUST)
+        self.assertEqual(table.host.archive.session("cp01")["executor"], core_bridge.RUST)
+        with self.assertRaises(ProcedureError):
+            Host(table.host.archive, table.host.published, campaign_id="cp01", executor=core_bridge.PYTHON)
+
+    def test_manual_and_automated_match_python(self):
+        from dmcore.procedures import construct, document
+        body = construct(
+            "wait", "Wait",
+            [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+            outputs=[{"name": "n", "type": "number"}],
+        )
+        for level in ("manual", "assisted", "adjudicated", "automated"):
+            body["automation_level"] = level
+            doc = document([body], revision="auto")
+            python = core_bridge.run(core_bridge.PYTHON, doc, "wait")
+            rust = core_bridge.run(core_bridge.RUST, doc, "wait")
+            self.assertEqual(rust["status"], python["status"], level)
+            self.assertEqual(rust["reason"], python["reason"], level)
+            self.assertEqual(rust["outputs"], python["outputs"], level)
+        del body["automation_level"]
+        doc = document([body], revision="auto")
+        python = core_bridge.run(core_bridge.PYTHON, doc, "wait")
+        rust = core_bridge.run(core_bridge.RUST, doc, "wait")
+        self.assertEqual(rust["status"], "completed")
+        self.assertEqual(rust["status"], python["status"])
+        self.assertEqual(rust["outputs"], python["outputs"])
+
     def test_the_paper_search_plays_the_same_on_both_executors(self):
         for difficulty in (4, 5):
             with self.subTest(difficulty=difficulty):

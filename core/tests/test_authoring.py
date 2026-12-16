@@ -75,7 +75,8 @@ def test_presentation_mutations_leave_the_rules_alone():
 
 
 def test_compiler_does_not_enable_execution():
-    assert not rust_available()
+    """A failed compile still yields no plan. Campaign play is start and resume."""
+    assert rust_available()
     broken = document()
     broken["rules"]["templates"][0]["abilities"][0]["costs"][0]["account"] = "oil"
     report = compile_authoring(broken)

@@ -53,6 +53,10 @@
           {"id":"flash","label":"Flash the lantern","effects":[{"op":"call","procedure":"port.procedure.warn"}]},
           {"id":"cover","label":"Cover the lantern","effects":[{"op":"adjust","account":"ada.track.light","delta":{"literal":-1}}]}
         ]}
+      ]},
+      {"owner":"port","id":"follow","access":"helper","automation_level":"automated","steps":[
+        {"op":"check","die":"ada.die.toss","against":{"literal":2},"capture":"coin","output":"lit"},
+        {"op":"when","output":"lit","pass":[{"op":"call","procedure":"port.procedure.warn"}],"fail":[]}
       ]}
     ],
     "actions":[{"owner":"ada","id":"board","procedure":"ada.procedure.board","seat":"ada.seat.player"},{"owner":"ada","id":"signal","procedure":"ada.procedure.signal","seat":"ada.seat.player"}],

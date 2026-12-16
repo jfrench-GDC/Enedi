@@ -2,10 +2,10 @@
 
 The Rust core (``core/`` in the repository, Python module ``enedi_core``) ships a
 compiler first. An executor must reproduce every golden tape in
-``tests/golden/procedure_tapes.json``. Until it is the default, a campaign opts in
-with ``executor="rust"`` on its host. A missing module is an error for that
-campaign, never a silent fall back to Python, so a table cannot change rules
-mid-campaign without anyone noticing.
+``tests/golden/procedure_tapes.json``. ``Host`` stays on Python unless a campaign
+names an executor. A new blank campaign selects Rust when this module is
+installed, and the save keeps that choice. A missing module is an error for a
+campaign that already selected Rust, never a silent fall back to Python.
 
 Build the module from the repository root with::
 
@@ -81,6 +81,11 @@ def check(executor: str) -> str:
     if executor not in EXECUTORS:
         raise ProcedureError(f"unknown executor {executor}")
     return executor
+
+
+def for_new_campaign() -> str:
+    """Rust for a campaign that has no save yet, when the extension is installed."""
+    return RUST if rust_available() else PYTHON
 
 
 def run(executor: str, doc: dict, procedure_id: str, inputs: dict | None = None, *,

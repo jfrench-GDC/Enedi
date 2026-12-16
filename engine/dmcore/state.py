@@ -465,6 +465,7 @@ class StateStore:
                 session TEXT NOT NULL,
                 random_state TEXT NOT NULL,
                 budgets TEXT NOT NULL,
+                executor TEXT NOT NULL DEFAULT 'python',
                 claims TEXT NOT NULL DEFAULT '{}',
                 effects TEXT NOT NULL DEFAULT '[]',
                 epochs TEXT NOT NULL DEFAULT '{}'
@@ -509,6 +510,8 @@ class StateStore:
             );
             """
         )
+        from .runtime import _ensure_executor
+        _ensure_executor(self.conn)
         self.conn.commit()
 
     def _migrate_to_v2(self) -> None:

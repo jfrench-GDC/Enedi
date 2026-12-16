@@ -11,6 +11,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from . import core_bridge
 from .contract import executable_document, publish
 from .examples import ArchiveTable, restore_document
 from .paper_rule import search_document
@@ -28,15 +29,17 @@ NATIVE_STILL = (
 
 
 def procedure_pin(ruleset_id: str) -> dict | None:
-    """The digest a new campaign must remember. None when the book cannot run."""
-    from .systems import profile_for, resolve_runtime
+    """The digest a new campaign must remember.
 
-    runtime = resolve_runtime(ruleset_id)
-    if runtime.get("kind") != "procedures":
-        return None
+    The pin is the stored procedure document. Book prose is not compiled
+    into a replacement. A book with no stored procedure has no pin.
+    """
+    from .systems import profile_for
+
     profile = profile_for(ruleset_id, book=True)
-    compiled = profile.get("book_plan") or {}
-    body = compiled.get("document") if compiled.get("complete") else None
+    if profile.get("runtime_status") != "procedures":
+        return None
+    body = profile.get("procedures")
     if not isinstance(body, dict) or not body.get("procedures"):
         return None
     published = publish(body, ruleset_id=ruleset_id)
@@ -53,7 +56,10 @@ def open_host(body: dict, *, ruleset_id: str, campaign_id: str) -> tuple[Host, d
     """Publish ``body`` and pin a campaign to that digest."""
     published = publish(body, ruleset_id=ruleset_id)
     directory = tempfile.TemporaryDirectory()
-    host = Host(Archive(str(Path(directory.name) / "play.sqlite")), published, campaign_id=campaign_id)
+    host = Host(
+        Archive(str(Path(directory.name) / "play.sqlite")), published, campaign_id=campaign_id,
+        executor=core_bridge.for_new_campaign(),
+    )
     host._directory = directory
     pin = {
         "kind": "procedures",

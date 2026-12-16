@@ -8,14 +8,17 @@ from dmcore.book_plan import reading
 from dmcore.contract import compile_profile
 
 
-def _profile(advice=None):
+def _profile(advice=None, **extra):
     book = {"advice": advice or []}
-    return {
+    profile = {
         "id": "field-book",
         "runtime_status": "procedures",
         "procedures": {
             "version": 1,
             "revision": "read-1",
+            "resources": [{
+                "id": "ada", "label": "Ada", "min": 0, "max": 6, "initial": 0, "owner": "personal",
+            }],
             "procedures": [{
                 "id": "search",
                 "label": "Search",
@@ -27,11 +30,11 @@ def _profile(advice=None):
             }],
         },
         "characters": [{"id": "ada", "name": "Ada", "traits": ["keen"]}],
-        "kit": {"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 2}}},
-        "world": {"climates": {"fog": {"label": "Fog", "severity": 1}}},
         "rules": {"target": 4},
         "book": book,
     }
+    profile.update(extra)
+    return profile
 
 
 def _section(compiled, ident):
@@ -46,9 +49,11 @@ class TestBookReading(unittest.TestCase):
         self.assertIn("Search", search["text"])
         self.assertEqual(search["owner"], "procedures.search")
         self.assertEqual(search["link"], "procedures.search")
-        self.assertEqual(_section(plain, "ada")["owner"], "characters.ada.traits")
-        self.assertEqual(_section(plain, "lamp")["owner"], "kit.items.lamp.light")
-        self.assertEqual(_section(plain, "fog")["owner"], "world.climates.fog.severity")
+        names = [row["id"] for row in plain["reading"]["reading"]]
+        self.assertNotIn("ada", names)
+        self.assertNotIn("lamp", names)
+        self.assertNotIn("fog", names)
+        self.assertNotIn("ada", plain.get("sources") or {})
         self.assertEqual(_section(plain, "target")["owner"], "rules.target")
         self.assertIn("4", _section(plain, "target")["text"])
 
@@ -68,6 +73,19 @@ class TestBookReading(unittest.TestCase):
         )
         prose = reading(plain)
         self.assertIn("Search", prose["reading"][0]["text"])
+
+    def test_light_and_severity_are_not_reading_sources(self):
+        refused = compile_profile(_profile(
+            kit={"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 2}}},
+            world={"climates": {"fog": {"label": "Fog", "severity": 1}}},
+        ))
+        self.assertFalse(refused["ok"])
+        self.assertIsNone(refused.get("plan"))
+        self.assertNotIn("reading", refused)
+        for ident in ("ada", "lamp", "fog"):
+            self.assertNotIn(ident, refused.get("sources") or {})
+        self.assertIn("kit.items.lamp.light", [row["path"] for row in refused["diagnostics"]])
+        self.assertIn("world.climates.fog.severity", [row["path"] for row in refused["diagnostics"]])
 
     def test_a_changed_rule_marks_the_sentence_stale_and_keeps_it(self):
         first = book_plan.compile(deck_book(cost=2))

@@ -14,6 +14,13 @@ def pin(document, revision):
 
 
 class TableRunner(procedures.Runner):
+    """The seated table rolls with the campaign roller.
+
+    The Rust executor can force faces on an isolated host. It cannot take
+    these draws, and the draws are the campaign roll log. This runner stays
+    on Python until the executor accepts those exact faces.
+    """
+
     def __init__(self, engine):
         super().__init__(engine.procedure_doc)
         self.restore_campaign(engine.campaign.procedure_state)
@@ -52,7 +59,10 @@ def _check_path(runner, row, path=(), bindings=None):
             op = step["op"]
             if step.get("visibility", "public") != "public":
                 raise ValueError("Private action")
-            if op == "roll" and (step.get("instrument") or step.get("again") or step.get("explode")):
+            if op == "roll" and (
+                step.get("again") or step.get("explode")
+                or step.get("instrument") in ("family", "storyteller")
+            ):
                 raise ValueError("Unsupported roll instrument")
             if op == "branch":
                 check(step.get("then") or [])

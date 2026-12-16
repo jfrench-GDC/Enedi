@@ -567,8 +567,24 @@ class TestProcedureIntent(unittest.TestCase):
             }]
             saved = systems.save_profile(made)
             projected = project(saved, {})
+            self.assertEqual(projected["procedures_origin"], "none")
+            self.assertEqual(projected["procedures_revision"], "")
+            self.assertTrue(saved["book_plan"]["complete"])
+            self.assertTrue(str(saved["book_plan"]["document"]["revision"]).startswith("book-plan"))
+            pinned = systems.save_profile({
+                "id": saved["id"],
+                "name": saved["name"],
+                "procedures_intent": "replace",
+                "procedures": saved["book_plan"]["document"],
+            })
+            projected = project(pinned, {})
             self.assertEqual(projected["procedures_origin"], "book")
             self.assertTrue(projected["procedures_revision"].startswith("book-plan"))
+            edited = pinned["book"]
+            edited["reading"][-1]["text"] = "A different teaspoon."
+            kept = systems.save_profile({"id": saved["id"], "name": saved["name"], "book": edited})
+            self.assertEqual(kept["procedures"], pinned["procedures"])
+            self.assertEqual(project(kept, {})["procedures_origin"], "book")
 
     def test_replace_rejects_a_stale_revision_and_an_unknown_intent(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):

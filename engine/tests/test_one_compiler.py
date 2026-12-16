@@ -3,7 +3,7 @@
 import unittest
 
 from dmcore.book_plan import reading
-from dmcore.contract import compile_profile
+from dmcore.contract import compile_document, compile_profile
 from dmcore.systems import profile_for
 
 
@@ -40,19 +40,167 @@ class TestOneCompiler(unittest.TestCase):
             "book": {"reading": [{"id": "note", "text": "This sentence is not a rule."}]},
         }
         compiled = compile_profile(profile)
+        self.assertFalse(compiled["ok"])
+        paths = [row["path"] for row in compiled["diagnostics"]]
+        self.assertIn("kit.items.lamp.light", paths)
+        self.assertIn("world.climates.fog.severity", paths)
+        self.assertTrue(all(row["code"] == "NOT_EXECUTABLE" for row in compiled["diagnostics"]
+                            if row["path"] in ("kit.items.lamp.light", "world.climates.fog.severity")))
+        self.assertIsNone(compiled.get("plan"))
+        self.assertNotIn("ada", compiled.get("sources") or {})
+        self.assertNotIn("lamp", compiled.get("sources") or {})
+        self.assertNotIn("fog", compiled.get("sources") or {})
+
+        plain = {key: value for key, value in profile.items() if key not in ("kit", "world")}
+        compiled = compile_profile(plain)
         self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
         document = compiled["document"]
         self.assertEqual(document["version"], 2)
-        self.assertEqual(document["definitions"]["templates"][0]["id"], "lamp")
-        self.assertEqual(document["definitions"]["places"][0]["id"], "fog")
+        self.assertEqual(document["definitions"]["templates"], [])
+        self.assertEqual(document["definitions"]["places"], [])
         self.assertEqual(document["values"], [{"id": "target", "type": "number", "initial": 4}])
-        self.assertEqual(document["behaviour"]["procedures"][0]["automation_level"], "Manual")
+        self.assertEqual(document["behaviour"]["procedures"][0]["automation_level"], "automated")
+        self.assertEqual(compiled["plan"]["document"]["procedures"][0]["automation_level"], "automated")
         self.assertEqual(document["seats"]["player"]["hero"], ["actions"])
-        self.assertEqual(compiled["plan"]["document"]["resources"][0]["initial"], 1)
+        self.assertEqual(compiled["plan"]["document"]["resources"][0]["initial"], 0)
+        self.assertNotIn("ada", compiled["sources"])
         prose = reading(compiled)
         self.assertIn("Search", prose["reading"][0]["text"])
-        again = compile_profile({**profile, "book": {"reading": [{"id": "note", "text": "Different advice."}]}})
+        again = compile_profile({**plain, "book": {"reading": [{"id": "note", "text": "Different advice."}]}})
         self.assertEqual(again["digest"], compiled["digest"])
+
+    def test_an_executed_definition_is_on_the_plan_and_a_dropped_one_is_refused(self):
+        from dmcore.procedures import run
+
+        profile = {
+            "id": "field-book",
+            "procedures": {
+                "version": 1,
+                "revision": "one",
+                "tracks": [{"id": "tide", "label": "Tide", "min": 0, "max": 9, "initial": 0}],
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "outputs": [{"name": "total", "type": "number"}],
+                    "steps": [{
+                        "op": "set", "name": "total", "type": "number",
+                        "value": {"ref": "track.tide"},
+                    }],
+                }],
+            },
+            "world": {"clocks": {"tide": {"label": "Tide", "max": 4, "initial": 1}}},
+        }
+        compiled = compile_profile(profile)
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        track = next(row for row in compiled["plan"]["document"]["tracks"] if row["id"] == "tide")
+        self.assertEqual(track["initial"], 1)
+        self.assertEqual(run(compiled["plan"]["document"], "search")["outputs"]["total"], 1)
+        profile["world"]["clocks"]["tide"]["initial"] = 4
+        moved = compile_profile(profile)
+        self.assertEqual(run(moved["plan"]["document"], "search")["outputs"]["total"], 4)
+
+        document = compiled["document"]
+        document["definitions"]["facts"] = ["map"]
+        document["behaviour"]["procedures"][0]["available"] = {"fact": "map"}
+        held = compile_document(document)
+        self.assertTrue(held["ok"], held.get("diagnostics"))
+        self.assertEqual(held["plan"]["document"]["facts"], ["map"])
+        self.assertEqual(run(held["plan"]["document"], "search")["status"], "completed")
+        document["definitions"]["facts"] = []
+        missing = compile_document(document)
+        self.assertEqual(run(missing["plan"]["document"], "search")["status"], "refused")
+
+        document["definitions"]["templates"] = [{"id": "lamp", "kind": "items", "light": 2}]
+        dropped = compile_document(document)
+        self.assertFalse(dropped["ok"])
+        self.assertIsNone(dropped.get("plan"))
+        self.assertTrue(any(
+            row["path"] == "definitions.templates.lamp" and row["code"] == "NOT_EXECUTABLE"
+            for row in dropped["diagnostics"]
+        ))
+
+    def test_stored_executable_definitions_stay_and_instruments_are_refused(self):
+        from dmcore.procedures import run
+
+        compiled = compile_profile({
+            "id": "kept",
+            "procedures": {
+                "version": 1,
+                "revision": "kept",
+                "zones": [{"id": "draw"}, {"id": "hand"}],
+                "tracks": [{"id": "tide", "min": 0, "max": 4, "initial": 2}],
+                "facts": ["map"],
+                "values": [{"id": "target", "type": "number", "initial": 4}],
+                "cards": [{"id": "spark"}],
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "outputs": [{"name": "total", "type": "number"}],
+                    "steps": [{
+                        "op": "set", "name": "total", "type": "number",
+                        "value": {"ref": "track.tide"},
+                    }],
+                }],
+            },
+        })
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        document = compiled["plan"]["document"]
+        self.assertEqual([row["id"] for row in document["zones"]], ["draw", "hand"])
+        self.assertEqual(next(row["initial"] for row in document["tracks"] if row["id"] == "tide"), 2)
+        self.assertEqual(document["facts"], ["map"])
+        self.assertEqual(document["values"], [{"id": "target", "type": "number", "initial": 4}])
+        self.assertEqual(document["cards"], [{"id": "spark"}])
+        self.assertEqual(run(document, "search")["outputs"]["total"], 2)
+
+        refused = compile_profile({
+            "id": "kept",
+            "procedures": {
+                "version": 1,
+                "revision": "kept",
+                "instruments": [{"id": "omen", "faces": [{"value": {"number": 1}, "weight": 1}]}],
+                "abilities": [{"id": "shine"}],
+                "fields": [{"id": "hope"}],
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "type": "number", "value": {"lit": 1}}],
+                }],
+            },
+        })
+        self.assertFalse(refused["ok"])
+        self.assertIsNone(refused.get("plan"))
+        paths = [row["path"] for row in refused["diagnostics"]]
+        self.assertIn("definitions.instruments.omen", paths)
+        self.assertIn("behaviour.abilities.shine", paths)
+        self.assertIn("definitions.fields.hope", paths)
+        self.assertTrue(all(row["code"] == "NOT_EXECUTABLE" for row in refused["diagnostics"]))
+
+        dropped = compile_profile({
+            "id": "kept",
+            "procedures": {
+                "version": 1,
+                "revision": "kept",
+                "places": [{"id": "room"}],
+                "tables": [{"id": "omen"}],
+                "templates": [{"id": "lamp"}],
+                "conditions": [{"id": "wet", "modifier": 1}],
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "type": "number", "value": {"lit": 1}}],
+                }],
+            },
+        })
+        self.assertFalse(dropped["ok"])
+        self.assertIsNone(dropped.get("plan"))
+        dropped_paths = [row["path"] for row in dropped["diagnostics"]]
+        for path in (
+            "definitions.places.room",
+            "definitions.tables.omen",
+            "definitions.templates.lamp",
+            "definitions.conditions.wet.modifier",
+        ):
+            self.assertIn(path, dropped_paths)
 
     def test_a_table_gap_and_a_prose_cost_are_refused_on_their_pages(self):
         gap = compile_profile({

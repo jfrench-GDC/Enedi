@@ -87,33 +87,82 @@ def _draft(directory, world):
 
 
 class TestWorldDefinitions(unittest.TestCase):
-    def test_places_climates_conditions_clocks_and_tables_compile(self):
-        compiled = compile_profile(_profile())
+    def test_a_clock_is_on_the_plan_and_places_climates_and_tables_are_refused(self):
+        compiled = compile_profile({
+            "id": "world-book",
+            "procedures": {
+                "version": 1,
+                "revision": "world-1",
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "outputs": [{"name": "total", "type": "number"}],
+                    "steps": [{
+                        "op": "set", "name": "total", "type": "number",
+                        "value": {"ref": "track.tide"},
+                    }],
+                }],
+            },
+            "world": {
+                "clocks": {"tide": {"label": "Tide", "max": 4, "initial": 1}},
+                "conditions": {"wet": {"label": "Wet"}},
+            },
+        })
         self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-        definitions = compiled["document"]["definitions"]
-        places = {place["id"]: place for place in definitions["places"]}
-        self.assertEqual(places["room"]["climate"], "fog")
-        self.assertEqual(places["room"]["connections"], [{"to": "hall"}])
-        self.assertEqual(places["hall"]["name"], "The hall")
-        self.assertNotIn("fog", places)
-        tide = next(track for track in definitions["tracks"] if track["id"] == "tide")
+        tide = next(track for track in compiled["plan"]["document"]["tracks"] if track["id"] == "tide")
         self.assertEqual(tide["initial"], 1)
         self.assertEqual(tide["max"], 4)
-        wet = next(row for row in definitions["conditions"] if row["id"] == "wet")
-        self.assertEqual(wet["modifier"], 1)
-        self.assertEqual(definitions["tables"][0]["id"], "omen")
-        self.assertEqual(compiled["sources"]["fog"], "world.climates.fog.severity")
-        self.assertEqual(compiled["sources"]["fog-vision"], "world.climates.fog.vision")
-        self.assertEqual(compiled["sources"]["wet"], "world.conditions.wet.modifier")
-        self.assertEqual(compiled["uses"]["fog"]["places"], ["room"])
-        self.assertIn("search", compiled["uses"]["fog"]["rules"])
-        self.assertIn("search", compiled["uses"]["wet"]["rules"])
-        self.assertEqual(run(compiled["plan"]["document"], "search")["outputs"]["total"], 5)
+        wet = next(row for row in compiled["plan"]["document"]["conditions"] if row["id"] == "wet")
+        self.assertEqual(wet["id"], "wet")
+        self.assertNotIn("modifier", wet)
+        self.assertEqual(run(compiled["plan"]["document"], "search")["outputs"]["total"], 1)
+        higher = compile_profile({
+            "id": "world-book",
+            "procedures": {
+                "version": 1,
+                "revision": "world-1",
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "outputs": [{"name": "total", "type": "number"}],
+                    "steps": [{
+                        "op": "set", "name": "total", "type": "number",
+                        "value": {"ref": "track.tide"},
+                    }],
+                }],
+            },
+            "world": {
+                "clocks": {"tide": {"label": "Tide", "max": 4, "initial": 3}},
+                "conditions": {"wet": {"label": "Wet"}},
+            },
+        })
+        self.assertEqual(run(higher["plan"]["document"], "search")["outputs"]["total"], 3)
 
-        quieter = _profile()
-        quieter["world"]["climates"]["fog"]["vision"] = 0
-        changed = compile_profile(quieter)
-        self.assertEqual(run(changed["plan"]["document"], "search")["outputs"]["total"], 3)
+        refused = compile_profile(_profile())
+        self.assertFalse(refused["ok"])
+        self.assertIsNone(refused.get("plan"))
+        paths = [row["path"] for row in refused["diagnostics"]]
+        for path in (
+            "world.climates.fog.severity",
+            "world.climates.fog.vision",
+            "world.climates.fog.sanity",
+            "world.conditions.wet.modifier",
+            "definitions.places.room",
+            "definitions.places.hall",
+            "definitions.tables.omen",
+        ):
+            self.assertIn(path, paths)
+        self.assertTrue(all(
+            row["code"] == "NOT_EXECUTABLE"
+            for row in refused["diagnostics"]
+            if row["path"] in (
+                "world.climates.fog.severity",
+                "definitions.places.room",
+                "definitions.tables.omen",
+            )
+        ))
+        for ident in ("fog", "fog-vision", "fog-sanity", "wet"):
+            self.assertNotIn(ident, refused.get("sources") or {})
 
     def test_a_saved_world_reopens_with_the_same_connection(self):
         with TemporaryDirectory() as directory:
@@ -126,7 +175,13 @@ class TestWorldDefinitions(unittest.TestCase):
                 self.assertEqual(second["world"]["conditions"]["wet"]["modifier"], 1)
                 self.assertEqual(second["world"]["tables"][0]["id"], "omen")
                 live = compile_profile(systems.profile_for(second["id"], book=True))
-                self.assertEqual(run(live["plan"]["document"], "search")["outputs"]["total"], 5)
+                self.assertFalse(live["ok"])
+                self.assertIsNone(live.get("plan"))
+                self.assertTrue(any(
+                    row["path"] == "definitions.places.room" and row["code"] == "NOT_EXECUTABLE"
+                    for row in live["diagnostics"]
+                ))
+                self.assertNotIn("fog", live.get("sources") or {})
 
     def test_a_gap_or_an_overlap_is_refused_on_save(self):
         gap = {

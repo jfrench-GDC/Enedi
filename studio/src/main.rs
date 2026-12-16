@@ -41,6 +41,7 @@ mod invite_qr;
 mod pictures;
 mod pickers;
 mod checks;
+mod compiler_status;
 mod find;
 mod procedure_ui;
 mod engine_values;
@@ -1967,7 +1968,8 @@ mod tests {
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "designer-view-availability");
-        assert!(rt.find("designer-open-search").is_some(), "the search is an action");
+        assert!(rt.find("designer-compiler-error").is_some(), "a prose cost is a compiler field error");
+        assert!(rt.find("designer-open-search").is_none(), "an uncompiled search is not offered");
 
         let played = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("play");
         let total = played["result"]["outputs"]["total"].as_i64().expect("total");
@@ -2060,6 +2062,30 @@ mod tests {
         assert!(steps.iter().any(|step| step["op"] == "draw"));
         let played = procedure_ui::sample_procedure(&mut rt.state, "any-game", "check-1");
         assert!(played.is_ok(), "{played:?}");
+    }
+
+    #[test]
+    fn native_automation_level_is_saved_on_the_procedure() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Signal House");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        click(&mut rt, "engine-automation-manual");
+        settle(&mut rt);
+        let saved = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(saved["procedures"][0]["automation_level"], "manual");
+        click(&mut rt, "engine-automation-automated");
+        settle(&mut rt);
+        let saved = rt.state.mechanic("procedures").unwrap();
+        assert!(saved["procedures"][0].get("automation_level").is_none());
     }
 
     #[test]
@@ -2248,6 +2274,253 @@ mod tests {
         assert!(!rt.state.drafts[key].text.contains('→'), "{}", rt.state.drafts[key].text);
     }
 
+    #[test]
+    fn native_compiler_counts_actions_and_field_errors() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Counted House");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "glance",
+                    "label": "Glance",
+                    "steps": [{"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6}]
+                }]
+            }),
+        );
+        rt.state.set_mechanic("catalogue", serde_json::json!([{"id": "extra", "label": "Extra"}]));
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.rules_index().map(|row| row.procedures), Some(2));
+        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
+        assert!(rt.find("overview-compiler-ready").is_some(), "overview counts come from the compiler");
+        rt.state.show_table_designer();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "designer-view-availability");
+        assert!(rt.find("designer-open-glance").is_some(), "the compiler offers the roll");
+        assert!(rt.find("designer-open-extra").is_none(), "a catalogue id is not an offered action");
+
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "instruments": [{
+                    "id": "omen",
+                    "faces": [
+                        {"value": {"symbol": "omen"}, "weight": 1},
+                        {"value": {"number": 1}, "weight": 1}
+                    ]
+                }],
+                "procedures": [{
+                    "id": "glance",
+                    "label": "Glance",
+                    "outputs": [{"name": "success", "type": "boolean"}],
+                    "steps": [
+                        {
+                            "op": "roll",
+                            "as": "die",
+                            "count": {"lit": 1},
+                            "sides": 2,
+                            "instrument": "omen",
+                            "against": {"lit": 1}
+                        },
+                        {
+                            "op": "set",
+                            "name": "success",
+                            "type": "boolean",
+                            "value": {"calc": "gte", "of": [{"read": "die", "reading": "margin"}, {"lit": 0}]}
+                        }
+                    ]
+                }]
+            }),
+        );
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("overview-compiler-NON_NUMERIC_DIE").is_some(), "the die error is on the overview");
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("engine-compiler-NON_NUMERIC_DIE").is_some(), "the die error is on the engine page");
+
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("overview-compiler-unavailable").is_some(), "a family ruleset names the missing compiler");
+        let rows = procedure_ui::rows(&rt.state);
+        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(rows.len()));
+    }
+
+    #[test]
+    fn native_try_it_opens_the_selected_procedure() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Two Doors");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [
+                    {"id": "glance", "label": "Glance", "steps": [{"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6}]},
+                    {"id": "listen", "label": "Listen", "steps": [{"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6}]}
+                ]
+            }),
+        );
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-listen");
+        settle(&mut rt);
+        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("listen"));
+        click(&mut rt, "nav-design-try");
+        settle(&mut rt);
+        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("listen"));
+        assert!(rt.find("try-procedure-listen").is_some(), "Try It lists the selected procedure");
+    }
+
+    #[test]
+    fn native_adjust_compare_and_draw_controls_change_the_step() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Shift");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "resources": [
+                    {"id": "oil", "label": "Oil", "min": 0, "max": 6, "initial": 3, "owner": "personal"},
+                    {"id": "hope", "label": "Hope", "min": 0, "max": 6, "initial": 3, "owner": "personal"}
+                ],
+                "values": [
+                    {"id": "target", "label": "Target", "type": "number", "initial": 4},
+                    {"id": "noise", "label": "Noise", "type": "number", "initial": 1}
+                ],
+                "zones": [
+                    {"id": "draw", "initial": []},
+                    {"id": "hand", "initial": []}
+                ],
+                "procedures": [{
+                    "id": "shift",
+                    "label": "Shift",
+                    "steps": [
+                        {"op": "adjust", "resource": "oil", "amount": {"lit": 1}},
+                        {"op": "compare", "as": "margin", "left": {"ref": "value.target"}, "right": {"lit": 10}},
+                        {"op": "draw", "as": "drawn", "from": "draw", "to": "hand", "count": 1}
+                    ]
+                }]
+            }),
+        );
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-shift");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "engine-adjust-resource-hope");
+        click(&mut rt, "engine-adjust-amount/stepper/increment");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-1");
+        settle(&mut rt);
+        click(&mut rt, "engine-compare-left-noise");
+        click(&mut rt, "engine-compare-right-target");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        click(&mut rt, "engine-draw-from-hand");
+        click(&mut rt, "engine-draw-to-draw");
+        settle(&mut rt);
+        let steps = rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"].clone();
+        assert_eq!(steps[0]["resource"], "hope");
+        assert_eq!(steps[0]["amount"]["lit"], 2);
+        assert_eq!(steps[1]["left"]["ref"], "value.noise");
+        assert_eq!(steps[1]["right"]["ref"], "value.target");
+        assert_eq!(steps[2]["from"], "hand");
+        assert_eq!(steps[2]["to"], "draw");
+    }
+
+    #[test]
+    fn a_prose_cost_is_not_saved_as_a_rule() {
+        use model::{DesignTool, EntryKind, RuleField};
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Spent Oil");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "resources": [{"id": "oil", "label": "Oil", "min": 0, "max": 3, "initial": 1, "owner": "personal"}],
+                "procedures": []
+            }),
+        );
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.add_rule_chapter("sheet");
+        rt.state.add_rule_entry(EntryKind::Card);
+        rt.state.update_rule_list("plays", None);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("play-cost-0").is_none(), "a blank play has no prose cost");
+        rt.state.draft_mut("play-cost-0").text = "two candles".into();
+        rt.state.write_rule_field(RuleField::PlayCost(0));
+        let stored = serde_json::to_string(&rt.state.selected_rule_entry().unwrap().details.plays[0]).unwrap();
+        assert!(!stored.contains("two candles"), "prose is not stored as the cost");
+        click(&mut rt, "play-0-cost-oil");
+        click(&mut rt, "play-0-amount-1");
+        click(&mut rt, "play-0-effect-adjust");
+        settle(&mut rt);
+        let play = &rt.state.selected_rule_entry().unwrap().details.plays[0];
+        assert_eq!(play.spend(), Some(("oil", 1)));
+        assert_eq!(play.effect.operation(), Some("adjust"));
+    }
+
+    #[test]
+    fn a_blank_world_edits_places_and_reports_missing_records() {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Fog Rooms");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::World);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("world-model-gap").is_some(), "missing condition, clock and table records are named");
+        click(&mut rt, "world-add-place");
+        rt.state.world_row_add("climates", "Dim");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "world-place-room-climate-dim");
+        click(&mut rt, "world-add-place");
+        settle(&mut rt);
+        click(&mut rt, "world-place-room-to-hall");
+        settle(&mut rt);
+        let places = rt.state.open_book_doc().unwrap().world["places"].clone();
+        assert_eq!(places["room"]["name"], "The room");
+        assert_eq!(places["room"]["climate"], "dim");
+        assert_eq!(places["room"]["connections"][0]["to"], "hall");
+        assert_eq!(places["hall"]["name"], "The hall");
+    }
+
     fn save_twice(book: &model::Book) -> serde_json::Value {
         use std::io::Write;
         use std::process::Stdio;
@@ -2286,9 +2559,14 @@ with tempfile.TemporaryDirectory() as directory:
         second = save_studio_book(first, {})
         live = systems.profile_for(second["id"], book=True)
         compiled = compile_profile(live)
-        if not compiled.get("ok"):
-            raise SystemExit(json.dumps(compiled.get("diagnostics")))
-        document = compiled["plan"]["document"]
+        diagnostics = compiled.get("diagnostics") or []
+        codes = {row.get("code") for row in diagnostics}
+        if compiled.get("ok"):
+            document = compiled["plan"]["document"]
+        elif codes and codes <= {"NOT_EXECUTABLE"}:
+            document = live["procedures"]
+        else:
+            raise SystemExit(json.dumps(diagnostics))
         played = run(document, "search", seed=1)
         total = played["outputs"]["total"]
         for row in document["values"]:

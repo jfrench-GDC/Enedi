@@ -1274,18 +1274,9 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     if book:
         from . import book_plan
         merged["book_plan"] = book_plan.compile(merged.get("book") or {})
-        # A complete blank book is a procedure plan. A family engine and a
-        # built-in profile keep the runtime they already had.
-        if merged["book_plan"].get("complete") and (
-            (merged.get("runtime_status") == "book_only" and not merged.get("engine")
-             and not isinstance(stored_doc, dict))
-            or (merged["procedures_origin"] == "book" and merged["runtime_status"] == "procedures")
-        ):
-            merged["procedures"] = _studio_document(merged["book_plan"]["document"])
-            merged["procedures_origin"] = "book"
-            merged["procedures_revision"] = merged["procedures"]["revision"]
-            merged["engine"] = True
-            merged["runtime_status"] = "procedures"
+        # Book prose is the reading. It does not become the procedure, and a
+        # document already stored — including one pinned from a complete book —
+        # is not regenerated from that prose.
         if merged.get("runtime_status") == "procedures":
             # Resolve the same typed inputs Studio uses for Try. The resulting
             # document is pinned at campaign creation, never on campaign load.
@@ -1611,16 +1602,13 @@ def _save_profile(posted: dict) -> dict:
     if isinstance(order, list):
         out["chapter_order"] = _chapter_order(composed, order)
     stored_rules = saved.get("procedures") if isinstance(saved.get("procedures"), dict) else None
-    hand_procedures = False
     # Omitted intent keeps the stored document. An absent procedures field
     # never clears it. Replace stores the submission even when it matches the
     # generated preview. Clear removes it and keeps a recoverable copy.
+    # Book prose does not create or replace that document.
     intent = str(posted.get("procedures_intent") or "keep")
     if "procedures_intent" in posted and intent not in ("keep", "replace", "clear"):
         raise ValueError("A procedures intent is keep, replace, or clear.")
-
-    def _book_plan_document(document: dict | None) -> bool:
-        return isinstance(document, dict) and str(document.get("revision") or "").startswith("book-plan")
 
     if intent == "clear":
         if stored_rules is not None:
@@ -1630,7 +1618,6 @@ def _save_profile(posted: dict) -> dict:
         stored_rules = None
     elif intent == "replace" and isinstance(posted.get("procedures"), dict):
         out["procedures"] = _studio_document(posted["procedures"])
-        hand_procedures = not _book_plan_document(out["procedures"])
         stored_rules = out["procedures"]
     elif isinstance(posted.get("procedures"), dict):
         from . import procedure_sets
@@ -1644,7 +1631,6 @@ def _save_profile(posted: dict) -> dict:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.
             out["procedures"] = stored_rules
-            hand_procedures = not _book_plan_document(stored_rules)
         elif document in (generated, echoed) or _same_allowance(document, generated):
             # A client posting the profile back is echoing what it was shown.
             # The reaction allowance is baked into that preview, so a new limit
@@ -1652,44 +1638,18 @@ def _save_profile(posted: dict) -> dict:
             # echo; with none stored, the preview stays generated.
             if stored_rules is not None:
                 out["procedures"] = stored_rules
-                hand_procedures = not _book_plan_document(stored_rules)
         elif stored_rules is not None:
             # Keep, including an omitted intent. A different document in the
             # save is not permission to replace the stored one.
             out["procedures"] = stored_rules
-            hand_procedures = not _book_plan_document(stored_rules)
         else:
             out["procedures"] = _studio_document(document)
-            hand_procedures = not _book_plan_document(document)
     elif stored_rules is not None:
         out["procedures"] = stored_rules
-        hand_procedures = not _book_plan_document(stored_rules)
     if "procedures_history" not in out and isinstance(saved.get("procedures_history"), list):
         out["procedures_history"] = list(saved["procedures_history"])[-8:]
-    # A blank book compiles here. The document becomes the runtime only when
-    # a reachable path exists, and only for a book that does not already run
-    # on a family engine or a hand-authored procedure list. Prose never does.
-    from . import book_plan
-    plan = book_plan.compile(composed)
-    can_publish = (
-        not engine
-        and spec is None
-        and not protocol
-        and _AUTHORED_FAMILIES.get(family) != sheet
-        and not hand_procedures
-    )
-    if can_publish and plan.get("complete"):
-        from . import procedures as procedure_mod
-        try:
-            out["procedures"] = procedure_mod.normalize(plan["document"])
-        except procedure_mod.ProcedureError:
-            plan = {**plan, "complete": False}
-    elif (
-        can_publish
-        and not plan.get("complete")
-        and _book_plan_document(out.get("procedures") if isinstance(out.get("procedures"), dict) else None)
-    ):
-        out.pop("procedures", None)
+    # Book prose stays on the book. It does not create a procedure, and it
+    # does not replace one that is already stored.
     if spec is not None:
         out["kernels"] = spec
     posted_layout = posted.get("layout") if isinstance(posted.get("layout"), dict) else current.get("layout")
