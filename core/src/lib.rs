@@ -2,9 +2,11 @@
 mod catalogues;
 mod compiler;
 pub mod executor;
+pub mod offers;
 pub mod migration;
 pub mod model;
 pub mod rehearsal;
+pub mod replay;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 use serde_json::{json, Value};
@@ -111,6 +113,30 @@ mod python {
     fn apply_command(session: &str, command: &str) -> PyResult<String> {
         executor::apply_command(session, command).map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn complete_command(body: &str, command: &str) -> PyResult<String> {
+        executor::complete_command(body, command).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn seat_offers(view: &str) -> PyResult<String> {
+        crate::offers::offers(view).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn compare_state(left: &str, right: &str) -> PyResult<String> {
+        replay::compare_state(left, right).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn fingerprint(snapshot: &str) -> PyResult<String> {
+        replay::fingerprint(snapshot).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn replay_step(step: &str) -> PyResult<String> {
+        replay::replay_step(step).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn replay_close(body: &str) -> PyResult<String> {
+        replay::replay_close(body).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
@@ -122,6 +148,12 @@ mod python {
         m.add_function(wrap_pyfunction!(resume, m)?)?;
         m.add_function(wrap_pyfunction!(tick, m)?)?;
         m.add_function(wrap_pyfunction!(apply_command, m)?)?;
+        m.add_function(wrap_pyfunction!(complete_command, m)?)?;
+        m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
+        m.add_function(wrap_pyfunction!(compare_state, m)?)?;
+        m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
+        m.add_function(wrap_pyfunction!(replay_step, m)?)?;
+        m.add_function(wrap_pyfunction!(replay_close, m)?)?;
         Ok(())
     }
 }

@@ -865,11 +865,10 @@ class Host:
     def __init__(self, archive: Archive, published: dict, *, campaign_id: str, listeners: list | None = None,
                  executor: str | None = None):
         self.archive = archive
-        # Omitted means Python until a save names an executor. A new blank campaign
-        # passes for_new_campaign(). A saved campaign keeps the executor it started with.
+        # A new campaign requires Rust. A saved campaign keeps the executor it started with.
         stored = archive.stored_executor(campaign_id)
         if executor is None:
-            chosen = stored or core_bridge.PYTHON
+            chosen = core_bridge.for_new_campaign() if stored is None else stored
         else:
             chosen = core_bridge.check(executor)
             if stored is not None and stored != chosen:

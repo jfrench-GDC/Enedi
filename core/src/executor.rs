@@ -148,7 +148,30 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         "cancel" => resume_body(session, &command, "cancel")?,
         other => return Err(format!("unknown command {other}")),
     };
+    require_known_facts(&body, &command)?;
     Ok(with_receipt(body, kind).to_string())
+}
+
+/// Stamp the receipt on a finished body, after the host has supplied any faces.
+pub fn complete_command(body: &str, command: &str) -> Result<String, String> {
+    let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
+    let kind = command.get("type").and_then(Value::as_str).unwrap_or("");
+    require_known_facts(&body, &command)?;
+    let mut finished = with_receipt(body, kind);
+    if let Some(rolls) = command.get("rolls") {
+        if let Some(receipt) = finished.get_mut("receipt") {
+            receipt["rolls"] = rolls.clone();
+        }
+    }
+    Ok(finished.to_string())
+}
+
+fn refuse_illegal_dice(count: i64, sides: i64, supply: bool) -> Result<(), String> {
+    if !(1..=100).contains(&count) || (!supply && !(2..=1000).contains(&sides)) {
+        return Err("Invalid action dice".into());
+    }
+    Ok(())
 }
 
 fn end_turn_body(session: &str) -> Result<Value, String> {
@@ -201,6 +224,100 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     serde_json::from_str(&resumed).map_err(|e| e.to_string())
 }
 
+fn learn_facts(body: &Value) -> Vec<String> {
+    let mut grants = std::collections::BTreeSet::new();
+    for event in body
+        .get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if event.get("id").and_then(Value::as_str) != Some("learn") {
+            continue;
+        }
+        if event.get("for").and_then(Value::as_str) != Some("scenario") {
+            continue;
+        }
+        if let Some(fact) = event
+            .get("payload")
+            .and_then(|payload| payload.get("fact"))
+            .and_then(Value::as_str)
+            .filter(|fact| !fact.is_empty())
+        {
+            grants.insert(fact.to_string());
+        }
+    }
+    grants.into_iter().collect()
+}
+
+fn require_known_facts(body: &Value, command: &Value) -> Result<(), String> {
+    let Some(rows) = command.get("facts").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let known: std::collections::BTreeSet<&str> = rows.iter().filter_map(Value::as_str).collect();
+    for fact in learn_facts(body) {
+        if !known.contains(fact.as_str()) {
+            return Err("Missing scenario fact".into());
+        }
+    }
+    Ok(())
+}
+
+fn resolution_of(body: &Value) -> Value {
+    let status = body.get("status").and_then(Value::as_str).unwrap_or("");
+    match status {
+        "waiting_choice" | "waiting_participant" => json!({
+            "id": "waiting",
+            "label": waiting_label(body),
+        }),
+        "cancelled" => json!({"id": "cancelled", "label": "Cancelled"}),
+        "completed" => match body.get("outputs").and_then(|outputs| outputs.get("success")) {
+            Some(Value::Bool(true)) => json!({"id": "success", "label": "Success", "hit": true}),
+            Some(Value::Bool(false)) => json!({"id": "failure", "label": "Failure", "hit": false}),
+            _ => json!({"id": "resolved", "label": "Resolved"}),
+        },
+        _ => json!({"id": "unresolved"}),
+    }
+}
+
+fn waiting_label(body: &Value) -> String {
+    let pause = body.get("waiting").cloned().unwrap_or(Value::Null);
+    if pause.get("participant").and_then(Value::as_str) == Some("gm") {
+        return "Waiting for the GM".into();
+    }
+    pause.get("prompt")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Choose how to continue")
+        .to_string()
+}
+
+fn state_patch(body: &Value) -> Value {
+    let session = body.get("session");
+    let take = |key: &str| session.and_then(|row| row.get(key)).cloned().unwrap_or(Value::Null);
+    let done = session
+        .and_then(|row| row.get("done_procs"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::new();
+    let done_procs: Vec<Value> = done
+        .into_iter()
+        .filter(|value| seen.insert(value.to_string()))
+        .collect();
+    json!({
+        "values": take("values"),
+        "fired": take("fired"),
+        "unlocked": take("unlocked"),
+        "ended": take("ended"),
+        "zones": take("zones"),
+        "conditions": take("conditions"),
+        "effects": take("effects"),
+        "revealed": take("revealed"),
+        "done_procs": done_procs,
+    })
+}
+
 fn with_receipt(mut body: Value, command: &str) -> Value {
     let expired: Vec<Value> = body
         .get("events")
@@ -215,6 +332,9 @@ fn with_receipt(mut body: Value, command: &str) -> Value {
     let mut receipt = json!({
         "command": command,
         "status": body.get("status").cloned().unwrap_or(Value::Null),
+        "grants": learn_facts(&body),
+        "resolution": resolution_of(&body),
+        "state": state_patch(&body),
     });
     if command == "end_turn" {
         receipt["expired"] = json!(expired);
@@ -2425,6 +2545,7 @@ impl Runner {
             return Ok(Some(drawn));
         }
         let procedure = self.top().map.get("id").cloned().unwrap_or(json!(""));
+        refuse_illegal_dice(count, sides, !supply.is_empty())?;
         self.pause = json!({
             "kind": "waiting_roll",
             "name": name,
@@ -2530,6 +2651,7 @@ impl Runner {
             return Ok(Some(nums));
         }
         let procedure = self.top().map.get("id").cloned().unwrap_or(json!(""));
+        refuse_illegal_dice(count, sides, false)?;
         self.pause = json!({
             "kind": "waiting_roll",
             "name": name,

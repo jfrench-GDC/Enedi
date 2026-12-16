@@ -11,7 +11,7 @@ Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/DungeonMa
 | Phase | Focus | Status |
 |---|---|---|
 | P0 | Correctness and stability | Complete at 49a7a88. Rules core CI is green. |
-| P1A | Rust engine migration | R1 recorded. R2 accepts play, answer, cancel, and end_turn. The host still supplies faces and settles the campaign. |
+| P1A | Rust engine migration | R2 through R6 are in. A new campaign requires Rust. An older pin stays where it was saved. |
 | P1B | Architecture and refactoring | Next |
 | P1C | Complete executable rules systems | Partially implemented |
 | P2 | Rules editor and v1.3 parity | Outstanding pass |
@@ -50,12 +50,12 @@ This is the highest priority after P0.
 
 ## Engine authority
 
-- [x] **R1** — Audit every remaining Python-owned gameplay responsibility. Six host decisions remain: offers, seating, faces, settle, the command log, and replay comparison.
-- [ ] **R2** — Establish a single versioned Rust command and result interface. Play, answer, cancel, and end_turn now return one receipt. Faces and campaign settle are still the host.
-- [ ] **R3** — Transfer all gameplay evaluation and resolution into Rust.
-- [ ] **R4** — Transfer legal actions, visibility and seat projections into Rust.
-- [ ] **R5** — Transfer deterministic replay and canonical state comparison into Rust.
-- [ ] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility.
+- [x] **R1** — Audit every remaining Python-owned gameplay responsibility. The audit named offers, seating, faces, settle, the command log, and replay comparison.
+- [x] **R2** — Establish a single versioned Rust command and result interface. Play, answer, cancel, and end_turn return one receipt. The bridge draws the faces that receipt names, and the host persists the campaign.
+- [x] **R3** — Transfer all gameplay evaluation and resolution into Rust. The receipt carries grants, the hit or failure, the waiting label, the state to keep, and the faces drawn. Rust refuses an illegal die before it pauses. The host persists that receipt. Older Python-pinned saves still run on the legacy executor.
+- [x] **R4** — Transfer legal actions, visibility and seat projections into Rust. A pinned seat gets its actions, blocked reasons, waiting text, zone counts, resource totals, and clocks from Rust. Legacy pins and the GM desk prompt stay on the host.
+- [x] **R5** — Transfer deterministic replay and canonical state comparison into Rust. Rust builds the canonical fingerprint, including seat visibility, and returns the replay verdict. The host executes each logged command through that command interface so the saved roller stream stays intact.
+- [x] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign requires the Rust core. A save already pinned to Python, including played progress that never recorded an executor, stays on Python. An unknown pin is refused.
 
 ## Compiler and runtime architecture
 
@@ -89,6 +89,8 @@ This is the highest priority after P0.
 | Authoring interface | Studio |
 
 **Exit requirement:** A supported game can be authored, compiled, rehearsed, played, interrupted, restarted and replayed with Python gameplay evaluation disabled.
+
+A rules-core pull request publishes that run as a **Rules core** artifact: the installed-bridge pytest output and the reference-tape result, tied to the commit. Enable Pull Request Artifacts in GitHub Feature Preview to see the Artifacts tab.
 
 ---
 

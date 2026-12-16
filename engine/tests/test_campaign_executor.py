@@ -342,7 +342,8 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
 
         with hide_rust_core():
             self.assertFalse(core_bridge.rust_available())
-            self.assertEqual(core_bridge.for_new_campaign(), core_bridge.PYTHON)
+            with self.assertRaises(ProcedureError):
+                core_bridge.for_new_campaign()
             with self.assertRaises(ProcedureError) as caught:
                 core_bridge.run(core_bridge.RUST, _document(), "mark")
             self.assertIn("EXECUTOR_UNAVAILABLE", str(caught.exception))

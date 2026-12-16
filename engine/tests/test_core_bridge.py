@@ -41,12 +41,12 @@ class ExecutorChoiceTests(unittest.TestCase):
         with self.assertRaises(ProcedureError):
             _host("lua", "nope")
 
-    def test_an_unpinned_host_stays_on_python(self):
+    def test_a_new_host_uses_rust(self):
         directory = tempfile.TemporaryDirectory()
         archive = Archive(str(Path(directory.name) / "procedures.sqlite"))
         published = publish_rule(search_document(), mode="adjudicated", ruleset_id="plain")
         host = Host(archive, published, campaign_id="plain")
-        self.assertEqual(host.executor, core_bridge.PYTHON)
+        self.assertEqual(host.executor, core_bridge.RUST)
 
     def test_a_python_save_reopens_on_python(self):
         host = _host(core_bridge.PYTHON, "old")

@@ -84,8 +84,10 @@ def check(executor: str) -> str:
 
 
 def for_new_campaign() -> str:
-    """Rust for a campaign that has no save yet, when the extension is installed."""
-    return RUST if rust_available() else PYTHON
+    """A supported campaign starts on Rust. An older save keeps the pin it already has."""
+    if not rust_available():
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: a new campaign needs the Rust core")
+    return RUST
 
 
 def run(executor: str, doc: dict, procedure_id: str, inputs: dict | None = None, *,
@@ -134,8 +136,12 @@ def tick(executor: str, session: dict) -> dict:
     return _call(_core().tick, json.dumps(data))
 
 
-def apply_command(executor: str, session: dict, command: dict) -> dict:
-    """Submit one campaign command: play, answer, cancel, or end_turn."""
+def apply_command(executor: str, session: dict, command: dict, *, roller=None, drawn=None) -> dict:
+    """Submit one campaign command: play, answer, cancel, or end_turn.
+
+    When ``roller`` is set, this draws every face the command asks for and
+    returns the finished receipt. The table does not interpret the pause.
+    """
     kind = str((command or {}).get("type") or "")
     if kind not in ("play", "answer", "cancel", "end_turn"):
         raise ProcedureError(f"unknown command {kind or 'missing'}")
@@ -146,6 +152,8 @@ def apply_command(executor: str, session: dict, command: dict) -> dict:
         result = _python_command(data, command, kind)
     else:
         result = _call(_core().apply_command, json.dumps(data), json.dumps(command))
+        if roller is not None:
+            result = _supply_faces(result, roller, command, list(drawn or []))
     result["command"] = kind
     result["ok"] = True
     result["receipt"] = result.get("receipt") or {
@@ -153,6 +161,58 @@ def apply_command(executor: str, session: dict, command: dict) -> dict:
         "status": result.get("status"),
     }
     return result
+
+
+def fingerprint(snapshot: dict) -> dict:
+    """The canonical seated state. Tickets and timestamps are already gone."""
+    return _call(_core().fingerprint, json.dumps(snapshot, default=str))
+
+
+def replay_step(step: dict) -> dict:
+    """Divergences for one replayed command."""
+    return _call(_core().replay_step, json.dumps(step, default=str))
+
+
+def replay_close(body: dict) -> dict:
+    """The replay verdict, including a changed location or a changed fingerprint."""
+    return _call(_core().replay_close, json.dumps(body, default=str))
+
+
+def compare_state(left: dict, right: dict) -> dict:
+    """Whether two seated fingerprints are the same campaign."""
+    return _call(
+        _core().compare_state,
+        json.dumps(left, sort_keys=True, default=str),
+        json.dumps(right, sort_keys=True, default=str),
+    )
+
+
+def offers(view: dict) -> dict:
+    """The actions one seat may take. The host supplies the campaign snapshot."""
+    return _call(_core().seat_offers, json.dumps(view, allow_nan=False))
+
+
+def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
+    """Draw the faces a paused command requested, then stamp the finished receipt."""
+    from . import procedures
+
+    for _ in range(100):
+        if result.get("status") != "waiting_roll":
+            payload = dict(command)
+            payload["rolls"] = [{"sides": sides, "faces": list(faces)} for sides, faces in draws]
+            return _call(_core().complete_command, json.dumps(result), json.dumps(payload))
+        pause = result.get("waiting") or {}
+        count = int(pause.get("count") or 0)
+        supply = pause.get("supply")
+        if isinstance(supply, list) and supply:
+            faces = procedures.roll_supply(roller, supply, count)
+            draws.append((procedures.supply_total(supply), faces))
+        else:
+            sides = int(pause.get("sides") or 0)
+            faces = [roller.roll(f"1d{sides}").total for _ in range(count)]
+            draws.append((sides, faces))
+        result = resume(RUST, result, {"faces": faces})
+    raise ProcedureError("Invalid action dice")
 
 
 def _python_command(session: dict, command: dict, kind: str) -> dict:

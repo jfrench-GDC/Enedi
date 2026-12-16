@@ -1,4 +1,5 @@
 """Live actions for a procedure-backed book, using the existing seated action channel."""
+import json
 from copy import deepcopy
 
 from . import core_bridge, procedures
@@ -191,9 +192,29 @@ def panel(engine, pc):
     runner = TableRunner(engine)
     pending = engine.campaign.procedure_state.get("pending")
     cancel = _cancel_row(pending, pc.id)
+    return _seat_projection(engine, runner, pc, pending, cancel)
+
+
+END_TURN_ACTION = "end-turn"
+_TURN_BLOCKED = "Resolve the open choice before the turn ends"
+_PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
+
+
+def _seat_projection(engine, runner, pc, pending, cancel) -> dict:
+    """Actions, resources, and clocks. Rust owns them once the campaign is pinned."""
+    if engine.campaign.procedure_state.get("executor") == core_bridge.RUST and core_bridge.rust_available():
+        projected = core_bridge.offers(_offer_view(engine, runner, pc.id, pending))
+        return {
+            "waiting": projected["waiting"],
+            "zones": projected["zones"],
+            "actions": projected["actions"],
+            "resources": projected["resources"],
+            "tracks": projected["tracks"],
+        }
     return {
         "waiting": _waiting(pending, pc.id),
         "zones": [{"id": key, "count": len(cards)} for key, cards in runner.zones.items()],
+        "actions": _panel_actions(engine, runner, pc, pending, cancel),
         "resources": [
             {"id": rid, "label": meta.get("label", rid), "maximum": meta.get("max", 0),
              "current": runner.amount(rid, pc.id)} for rid, meta in runner.resources.items()
@@ -204,13 +225,40 @@ def panel(engine, pc):
              "filled": runner.values["track", tid] == meta.get("max")}
             for tid, meta in runner.tracks_meta.items()
         ],
-        "actions": _panel_actions(engine, runner, pc, pending, cancel),
     }
 
 
-END_TURN_ACTION = "end-turn"
-_TURN_BLOCKED = "Resolve the open choice before the turn ends"
-_PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
+def _offer_view(engine, runner, actor, pending) -> dict:
+    """The campaign facts the offer command needs. It does not read the database."""
+    runner.ensure_actor(actor)
+    entity = engine.campaign.entities.get(actor)
+    pause = (pending or {}).get("session") or {}
+    return {
+        "actor": actor,
+        "kind": getattr(entity, "kind", None),
+        "present": entity is not None,
+        "alive": bool(entity and entity.alive()),
+        "ended": bool(runner.ended),
+        "pending": None if not pending else {
+            "decision": pending.get("decision"),
+            "actor": pending.get("actor"),
+            "pause": pause.get("pause") or {},
+        },
+        "procedures": list(runner.procedures.values()),
+        "resources": runner.resources,
+        "tracks": runner.tracks_meta,
+        "zones": {
+            key: [procedures._card_id(card) for card in cards]
+            for key, cards in runner.zones.items()
+        },
+        "values": {json.dumps(list(key)): value for key, value in runner.values.items()},
+        "known_facts": sorted(
+            fact.id for fact in engine.campaign.facts if actor in (fact.known_by or [])
+        ),
+        "scenario_facts": sorted(runner.scenario_facts),
+        "done_procs": list(runner.done_procs),
+        "profile": runner.profile,
+    }
 
 
 def _panel_actions(engine, runner, pc, pending, cancel):
@@ -258,34 +306,25 @@ def seed_replay_executor(engine, original) -> None:
     engine.campaign.procedure_state = {"executor": _executor_pin(state)}
 
 
-def _feed_rolls(engine, executor, runner, result):
-    """Give the pinned executor the campaign roller's exact faces."""
-    command = result.get("command")
-    for _ in range(100):
-        if result.get("status") != "waiting_roll":
-            if command:
-                result["command"] = command
-                receipt = dict(result.get("receipt") or {})
-                receipt["command"] = command
-                receipt["status"] = result.get("status")
-                result["receipt"] = receipt
-            return result
-        pause = result.get("waiting") or {}
-        count = int(pause.get("count") or 0)
-        sides = int(pause.get("sides") or 0)
-        supply = pause.get("supply")
-        if isinstance(supply, list) and supply:
-            if not 1 <= count <= 100:
-                raise ProcedureError("Invalid action dice")
-            faces = procedures.roll_supply(engine.roller, supply, count)
-            runner.draws.append((procedures.supply_total(supply), faces))
-        else:
-            if not 1 <= count <= 100 or not 2 <= sides <= 1000:
-                raise ProcedureError("Invalid action dice")
-            faces = [engine.roller.roll(f"1d{sides}").total for _ in range(count)]
-            runner.draws.append((sides, faces))
-        result = core_bridge.resume(executor, result, {"faces": faces})
-    raise ProcedureError("Invalid action dice")
+_STATE_KEYS = ("values", "fired", "unlocked", "ended", "zones", "conditions", "effects", "revealed")
+
+
+def _state_patch(session, receipt, executor) -> dict:
+    """The procedure state the command resolved. The host only pins the executor."""
+    patch = receipt.get("state") if isinstance(receipt.get("state"), dict) else None
+    if patch is None:
+        state = {key: session[key] for key in _STATE_KEYS}
+        state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
+    else:
+        state = {key: patch.get(key) for key in _STATE_KEYS}
+        state["done_procs"] = list(patch.get("done_procs") or [])
+    state["executor"] = executor
+    return state
+
+
+def _fact_ids(engine) -> list:
+    """Facts this scenario can grant. The command refuses any other learn event."""
+    return [fact.id for fact in engine.campaign.facts]
 
 
 def advance_turn(engine) -> dict:
@@ -372,8 +411,8 @@ def perform(engine, actor, name):
                 "actor": actor,
                 "listeners": runner.listeners,
                 "break_after_pay": bool(runner.break_after_pay),
-            })
-            result = _feed_rolls(engine, executor, runner, result)
+                "facts": _fact_ids(engine),
+            }, roller=engine.roller)
         else:
             result = runner.start(name, _inputs(runner, row, actor), actor=actor)
     except ProcedureError as exc:
@@ -470,9 +509,13 @@ def _resume(engine, pending, choice):
         runner = TableRunner(engine)
         runner.draws = list(pending.get("draws") or [])
         kind = "cancel" if (choice or {}).get("option") == "cancel" else "answer"
-        result = _feed_rolls(engine, executor, runner, core_bridge.apply_command(
-            executor, session, {"type": kind, "choice": choice},
-        ))
+        result = core_bridge.apply_command(
+            executor, session, {
+                "type": kind, "choice": choice, "facts": _fact_ids(engine),
+            },
+            roller=engine.roller,
+            drawn=runner.draws,
+        )
         return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
@@ -490,13 +533,14 @@ def _settle(engine, runner, row, actor, result, executor):
     name = row["id"]
     campaign = engine.campaign
     session = result["session"]
-    state = {key: session[key] for key in ("values", "fired", "unlocked", "ended", "zones",
-                                            "conditions", "effects", "revealed")}
-    state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
-    state["executor"] = executor
+    receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+    resolution = receipt.get("resolution") if isinstance(receipt.get("resolution"), dict) else {}
+    drawn = ([(row["sides"], list(row["faces"])) for row in receipt["rolls"]]
+             if isinstance(receipt.get("rolls"), list) else list(runner.draws))
+    state = _state_patch(session, receipt, executor)
     if result["status"] in ("waiting_choice", "waiting_participant"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
-                            "draws": runner.draws,
+                            "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}
         previous = campaign.procedure_state
         campaign.procedure_state = state
@@ -505,8 +549,9 @@ def _settle(engine, runner, row, actor, result, executor):
         except Exception:
             campaign.procedure_state = previous
             raise
+        label = resolution.get("label") if resolution.get("id") == "waiting" else None
         return {"kind": "kernel_action", "actor": actor, "action": name, "label": row["label"],
-                "outcome": {"id": "waiting", "label": _waiting(state["pending"], actor)}}
+                "outcome": {"id": "waiting", "label": label or _waiting(state["pending"], actor)}}
     if result["status"] == "cancelled":
         previous = campaign.procedure_state
         campaign.procedure_state = state
@@ -515,19 +560,27 @@ def _settle(engine, runner, row, actor, result, executor):
         except Exception:
             campaign.procedure_state = previous
             raise
+        label = resolution.get("label") if resolution.get("id") == "cancelled" else "Cancelled"
         return {"kind": "kernel_action", "actor": actor, "action": name, "label": row["label"],
-                "outcome": {"id": "cancelled", "label": "Cancelled"}}
+                "outcome": {"id": "cancelled", "label": label}}
     if result["status"] != "completed":
         raise EngineError("Action did not resolve")
     campaign = engine.campaign
-    grants = {e["payload"]["fact"] for e in result["events"]
-              if e.get("for") == "scenario" and e.get("id") == "learn"}
-    if grants - {f.id for f in campaign.facts}:
-        raise EngineError("Missing scenario fact")
+    if "grants" in receipt:
+        grants = {str(fact) for fact in receipt["grants"] if fact}
+    else:
+        grants = {e["payload"]["fact"] for e in result["events"]
+                  if e.get("for") == "scenario" and e.get("id") == "learn"}
+        if grants - {f.id for f in campaign.facts}:
+            raise EngineError("Missing scenario fact")
     success = result["outputs"].get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
-              "roll": _numeric_total(runner.draws[0][1]) if runner.draws else None}
-    if isinstance(success, bool):
+              "roll": _numeric_total(drawn[0][1]) if drawn else None}
+    if resolution.get("id") in ("success", "failure", "resolved"):
+        public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
+        if "hit" in resolution:
+            public["hit"] = resolution["hit"]
+    elif isinstance(success, bool):
         public.update(hit=success, outcome={"id": "success" if success else "failure",
                                            "label": "Success" if success else "Failure"})
     if not public.get("outcome"):
@@ -542,7 +595,7 @@ def _settle(engine, runner, row, actor, result, executor):
         learned = [fid for fid in sorted(grants) if engine._impart_fact_id(member, fid)]
         if learned:
             engine._on_facts_learned(member, learned)
-        for sides, faces in runner.draws:
+        for sides, faces in drawn:
             campaign.roll_log.append(RollRecord(new_id("r"), campaign.id, now(), actor,
                                                 f"{len(faces)}d{sides}", _numeric_total(faces), faces,
                                                 purpose=row["label"], outcome=public.get("outcome", {}).get("id")))
