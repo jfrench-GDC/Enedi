@@ -1,5 +1,5 @@
 /* sections.css: the homepage sections that are not the playable demo.
-   Order on the page: hero, demo, Studio, Build, Play your way, Engine, Rulesets, Publish, Close, footer.
+   Order on the page: hero, demo, Studio, Build, authorship, Play your way, Engine, Rulesets, Publish, Close, footer.
    Loaded after minster.css so these tokens and rules take precedence. */
 
 /* ---- Tokens: one spacing scale, one type scale -------------------------------------- */
@@ -57,7 +57,7 @@ body.press .build-copy .lede, body.press .pub-copy .lede { margin-inline: 0; }
 body.press #create .kicker, body.press #engine .kicker, body.press #publish .kicker { color: #C4AA88; }
 
 /* Section rhythm: one padding for all of them. */
-body.press #studio, body.press #create, body.press #table, body.press #engine,
+body.press #studio, body.press #create, body.press #authorship, body.press #table, body.press #engine,
 body.press #library, body.press #publish { padding-block: var(--sec-y); }
 body.press #begin { padding: var(--sec-y) 0 var(--sp-6); }
 
@@ -143,6 +143,14 @@ body.press .studio-links .link-go { color: var(--red-c); font-size: 1.15rem; }
 @media (max-width: 860px) {
   .playtest { grid-template-columns: minmax(0, 1fr); margin-top: var(--sp-5); padding-top: var(--sp-4); }
 }
+
+/* ---- Authorship: the pause between building and play ---------------------------------- */
+body.press .belief { background: var(--paper); text-align: center; }
+.belief .creed { margin: 0 auto var(--sp-4); }
+.belief .section-head { margin-bottom: var(--sp-5); }
+.belief-copy { max-width: 38rem; margin: 0 auto; text-align: left; }
+.belief-copy p { margin: 0 0 var(--sp-4); color: #3E3A34; font-size: var(--fs-body); }
+.belief-copy p:last-child { margin-bottom: 0; }
 
 /* ---- Build your own game -------------------------------------------------------------- */
 body.press .build { position: relative; overflow: clip; }
@@ -584,6 +592,14 @@ body.press footer { padding: var(--sp-6) 0 var(--sp-4); }
 .foot-brand { display: grid; gap: .2rem; }
 body.press footer .brand { --mark: 28px; }
 .foot-brand p { margin: var(--sp-1) 0 0; color: #3E3A34; }
+.creed {
+  margin: 1.05rem 0 0;
+  max-width: 28rem;
+  font: italic 1.2rem/1.35 var(--serif);
+  letter-spacing: 0;
+  color: var(--ink-c);
+}
+.foot-brand .creed { margin-top: var(--sp-2); max-width: none; font-size: 1.05rem; color: var(--red-c); }
 .foot-nav ul { display: grid; grid-template-columns: repeat(4, minmax(0, auto)); justify-content: end; gap: 0 var(--sp-5); margin: 0; padding: 0; list-style: none; }
 .foot-nav li { margin: 0; }
 .foot-nav a, .foot-nav .soon { display: inline-flex; align-items: center; min-height: 44px; font-size: 1.08rem; }

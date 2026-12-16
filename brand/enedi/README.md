@@ -1,60 +1,26 @@
 # Enedi mark kit
 
-**Retired for product UI.** The live brand is the light marketing page and the standing-stone assets in `site/assets/enedi/`. Tokens, type, and which file to use are in `design/DESIGN.md`. This folder is the older wedge-die spacing proof only.
+The standing stone is the mark. Latin **Enedi** is what people read. The line is **Human-authored. System-driven. Player-shaped.** The founding statement is in the repository `README.md`. Colour, type, and which drawing belongs on bone or ink are in `design/DESIGN.md`.
 
-**Historical** — wedge-die lockup from the approved sheet + spacing proof.
+The site serves the same drawings from `site/assets/enedi/`. `icon.svg` is the favicon source. `python3 site/sync_vendor.py` copies it to `site/assets/enedi/brand/icon.svg`.
 
-Source DNA: Sumerian **e-ne-di** → 𒂊𒉈𒁲 (play / game / dance).
+## Colour
 
-## Spacing proof (`spacing-proof.png`)
-
-Horizontal lockup canvas **409 × 139**:
-
-| Measure | Units |
-|---------|------:|
-| Clear space (all sides) | 20 |
-| Mark → Enedi | 24 |
-| Enedi → ENGINE (vertical) | 8 |
-
-Digital minimum: **180 px** wide including clear space (ENGINE ≈ 8 px caps).
-
-App icon **1024²**: die ≈ 640 wide; pad L197 / R187 / T213 / B260 (upward bias for the broad base).
-
-Toolbar marks: **16 / 24 / 32** with 1–2 px side padding.
+| Token | Hex | Role |
+| --- | --- | --- |
+| Ink | `#181511` | Mark and wordmark on bone. Dark grounds |
+| Bone | `#F5E8D0` | Mark and wordmark on ink. Paper |
+| Oxblood | `#851F1B` | The rule under the wordmark. The only accent |
 
 ## Files
 
-| File | Use |
-|------|-----|
-| `lockup.svg` | Horizontal lockup — mark + Enedi + ENGINE |
-| `lockup-balanced.png` | Die-on-left optical target (die ≈ Enedi height) |
-| `mark.svg` | Symbol only |
-| `monogram.svg` | Mark on light grounds |
-| `icon.svg` | App icon (proof padding) |
-| `sheet.jpg` | Brand board |
-| `spacing-proof.png` | Spacing & size proof |
+| File | Ground | Use |
+| --- | --- | --- |
+| `mark.svg` | Bone | Stone only. Ink `#181511` |
+| `app-icon.svg` | Bone | Stone with the cut openings. Same ink |
+| `icon.svg` | Browser tab | The app icon, vendored as the site favicon |
+| `wordmark.svg` | Bone | The drawn word Enedi, with the oxblood rule. Do not reset the name in a font |
+| `lockup.svg` | Bone | Stone, wordmark, and the oxblood rule |
+| `lockup-dark.svg` | Ink | The same lockup in bone `#F5E8D0`, oxblood rule unchanged |
 
-Studio copies: `studio/assets/brand/`. In-app mark: `icons::ENEDI`. Sidebar uses the proof lockup in the header above Play.
-
-## Color
-
-| Token | Hex | Role |
-|-------|-----|------|
-| Ink | `#1B2838` | Field / chrome ground |
-| Ink deep | `#121A24` | Raised panels, tips |
-| Ink raise | `#243447` | Borders, selected plates |
-| Bone | `#E8DCC8` | Primary type / mark on dark |
-| Bone 2 | `#F4EBDD` | Soft bone |
-| Brass | `#C6A15A` | Accent / kickers |
-| Muted | `#C4B7A4` | Secondary type |
-| Field | `#1B2838` | App icon ground |
-
-Type on this retired sheet: **Fraunces** (display), **Outfit** (UI). The live site does not use Outfit. See `design/DESIGN.md`.
-
-## Rules
-
-1. Latin **Enedi** is what people read. 𒂊𒉈𒁲 is provenance, not chrome.
-2. **ENGINE** is smaller, tracked, **right-aligned** under Enedi.
-   Die **bottom-left** sits on Enedi’s baseline (not the die’s right tip).
-3. Keep wedge gutters open at 16px.
-4. No literal dice art, dragons, glow, or purple.
+The wedge-die sheets are gone. Studio paints the mark from `studio/assets/icons/compact/enedi-mark.svg`.

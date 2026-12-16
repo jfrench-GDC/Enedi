@@ -2,7 +2,7 @@
 
 Index of concept, decisions, experiments, and platform design notes.
 
-Agent instructions start at `AGENTS.md`. The visual source of truth is `design/DESIGN.md` (marketing light press and `site/assets/enedi/`).
+The founding statement and creative principles are the opening of `../README.md`. Agent instructions start at `AGENTS.md`. The visual source of truth is `design/DESIGN.md` (marketing light press and `site/assets/enedi/`). The brand line is **Human-authored. System-driven. Player-shaped.**
 
 ## Quality
 
@@ -15,7 +15,7 @@ Agent instructions start at `AGENTS.md`. The visual source of truth is `design/D
 
 | Doc | What it is |
 | --- | --- |
-| [concept.md](./concept.md) | Product concept and principles |
+| [concept.md](./concept.md) | Earlier concept notes. Where they conflict with the README, the README wins |
 | [experiment-a.md](./experiment-a.md) | Experiment A — listening / adaptation gate |
 | [decision-log.md](./decision-log.md) | Accepted, deferred, and reframed decisions |
 | [open-questions.md](./open-questions.md) | Unresolved questions (O-*) |

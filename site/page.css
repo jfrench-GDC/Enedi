@@ -26,6 +26,7 @@ p, li { margin: 0 0 .9rem; }
 ul { padding-left: 1.2rem; }
 .note { padding: .8rem 1rem; border: 1px dashed var(--red); color: var(--ink); background: rgba(133, 31, 27, .05); }
 .lede { color: #3E3A34; font-size: 1.3rem; }
+.creed { margin: 0 0 1.4rem; font: italic 1.25rem/1.35 "IM Fell English", Palatino, serif; color: var(--ink); }
 details { border-top: 1px solid var(--hair); }
 details:last-of-type { border-bottom: 1px solid var(--hair); }
 summary { display: flex; align-items: center; min-height: 56px; padding: .4rem 0; font: 1.4rem/1.25 "IM Fell English", Palatino, serif; cursor: pointer; }

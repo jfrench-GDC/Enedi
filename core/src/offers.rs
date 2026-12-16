@@ -82,7 +82,18 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
     if let Some(pending) = pending {
         if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
-            if pause
+            if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
+                if let Some(procedure) = pause
+                    .get("procedure")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                {
+                    actions.push(chip(procedure, procedure, json!({}), ""));
+                }
+                if pause.get("optional") == Some(&json!(true)) {
+                    actions.push(chip("pass", "Pass", json!({}), ""));
+                }
+            } else if pause
                 .get("participant")
                 .and_then(Value::as_str)
                 .unwrap_or("")
@@ -432,6 +443,18 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                     return Err("Unavailable card".into());
                 }
             }
+        } else if op == "wait" {
+            if step.get("kind").and_then(Value::as_str) != Some("reaction") {
+                return Err("This step needs another table adapter".into());
+            }
+            let procedure = text(step.get("procedure"));
+            let mut next = path.to_vec();
+            next.push(text(row.get("id")));
+            let called = procedures(view)
+                .into_iter()
+                .find(|item| text(item.get("id")) == procedure)
+                .ok_or_else(|| "Call needs safe input bindings".to_string())?;
+            check_path(view, &called, &next, &json!({}))?;
         } else if op == "condition" {
         } else if op == "emit" {
             let fact = step

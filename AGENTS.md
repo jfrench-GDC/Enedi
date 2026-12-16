@@ -4,13 +4,31 @@ Enedi is a tabletop RPG studio and table. Creators author rules without code. Pl
 
 > Preserve the original product requirement throughout implementation. An agent may improve the implementation, but may never silently reduce the acceptance criteria to match what it has built. Completion requires observable evidence of the intended user outcome.
 
+> **Human-authored. System-driven. Player-shaped.**
+
+## Creative principles
+
+The founding statement is the opening of `README.md`. These commitments govern what a feature may do. The table matches the one there.
+
+In practice: do not have the product write an author's narrative, dialogue, mechanics, or character sheets. AI interprets intent, facilitates interaction, and responds inside the rules, knowledge, constraints, and direction they set. A refused action leaves state unchanged. A game can still be created, run, and played with no model.
+
+| Principle | Commitment |
+| --- | --- |
+| **Human authorship** | Creative expression originates with people. |
+| **Creative sovereignty** | Authors retain control over their worlds, systems, mechanics and creative direction. |
+| **Rules have authority** | Authored mechanics govern outcomes. AI cannot arbitrarily override them. |
+| **Emergence through interaction** | Unexpected experiences arise from the interaction of authored systems, player decisions and persistent world state. |
+| **Meaningful player agency** | Players can attempt actions beyond explicitly scripted choices. |
+| **AI in service of play** | AI supports the experience of playing within a human-created framework. |
+| **AI independence** | The fundamental ability to create, run and play a game should remain available without AI. |
+
 ## Read before you edit
 
 | If you are touching | Read |
 | --- | --- |
 | Any feature | `.cursor/rules/01-definition-of-done.mdc` |
 | Gameplay, compile, save, commands | `core/AGENTS.md`, `engine/AGENTS.md`, `docs/ownership.md` |
-| Studio screens | `studio/AGENTS.md`, `design/DESIGN.md` |
+| Studio screens | `studio/AGENTS.md`, `design/DESIGN.md`, `design/system/system.json` |
 | Marketing site or player web UI | `design/DESIGN.md` first. The light `body.press` page is the brand |
 | A substantial change | `docs/quality/review.md` and the pull request template |
 
@@ -32,7 +50,9 @@ The ledger is `docs/ownership.md`. Do not delete a Python caller until that row�
 
 ## Design
 
-Follow `design/DESIGN.md`. The marketing site’s light press (bone `#F5E8D0`, ink `#181511`, oxblood `#851F1B`, standing-stone assets in `site/assets/enedi/`) is the public identity. Studio chrome is the same palette on ink. The navy, brass, Fraunces, and Outfit kit in `brand/enedi/` and `engine/dmcore/web/DESIGN.md` is retired.
+Follow `design/DESIGN.md`. The marketing site’s light press (bone `#F5E8D0`, ink `#181511`, oxblood `#851F1B`, standing-stone assets in `site/assets/enedi/` and `brand/enedi/`) is the public identity. Studio chrome is the same palette on ink. The navy, brass, Fraunces, and Outfit write-up in `engine/dmcore/web/DESIGN.md` is retired. Do not extend it.
+
+Shared patterns and the token generator live in `design/system/`. Read that catalogue before inventing a control. A check there reviews the interface. It does not change an acceptance requirement. Leave `tokens.rs` and `tokens.css` unimported until a product surface adopts them. Spacing, motion, touch size, and marketplace notes are proposals.
 
 ## Verification you already have
 
@@ -55,7 +75,7 @@ Use what is already in CI before adding a new gate.
 | --- | --- |
 | Now | Definition of done, architecture rules, this design constitution, screenshot inspection, Playwright smoke |
 | Next | `cargo-mutants` and property tests on `core/`, axe on the web surfaces, PR evidence filled in |
-| Later | Component gallery, performance budgets, design-to-implementation diff |
+| Later | Shared native components against `design/system/`, performance budgets, design-to-implementation diff |
 
 Rustfmt and Clippy already gate `core/` (`cargo fmt --check`, `cargo clippy -- -D warnings` in `.github/workflows/core.yml`). Do not turn those off to get a change through.
 

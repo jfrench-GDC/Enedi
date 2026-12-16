@@ -1,0 +1,59 @@
+{
+  "version": "1.0.0-rc.1",
+  "palette": {
+    "ink-deep": "#100E0C",
+    "ink-raise": "#2A2622",
+    "bone-2": "#FBF3E4",
+    "reading": "#2B2119",
+    "reading-soft": "#715F4D",
+    "kicker": "#C4AA88"
+  },
+  "spacingPx": [4, 6, 8, 12, 16, 24, 32, 48, 64],
+  "layoutPx": {
+    "rail": 220,
+    "inspector-min": 315,
+    "inspector-max": 388,
+    "compact-at": 1200,
+    "compact-rail": 183,
+    "compact-inspector": 296,
+    "menu-at": 1020,
+    "menu-inspector": 314,
+    "drawer-at": 780,
+    "drawer-max": 360,
+    "single-at": 550,
+    "page": 23,
+    "narrow-y": 19,
+    "narrow-x": 17,
+    "inspector-y": 29,
+    "inspector-x": 25,
+    "control": 36,
+    "touch": 44,
+    "public": 48,
+    "public-primary": 52,
+    "gap": 7,
+    "focus": 2,
+    "offset": 3,
+    "radius": 0
+  },
+  "layoutFluid": {
+    "inspector": "25vw",
+    "drawer": "93vw",
+    "title": "clamp(30px, 3vw, 44px)"
+  },
+  "type": {
+    "title": "IM Fell English",
+    "label": "IM Fell English SC",
+    "body": "Alegreya",
+    "diagnostic": "ui-monospace",
+    "marketing": "Fraunces"
+  },
+  "typePx": { "body": 17, "wide": 18, "row": 21 },
+  "motionMs": { "feedback": 120, "drawer": 180, "reduced": 0 },
+  "proposal": [
+    "spacingPx",
+    "motionMs",
+    "layoutPx.touch",
+    "component review checks",
+    "marketplace"
+  ]
+}

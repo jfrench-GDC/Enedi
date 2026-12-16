@@ -317,6 +317,16 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .unwrap_or("table");
+    if let Some(target) = command.get("target") {
+        if !target.is_null() {
+            let same = target
+                .as_str()
+                .is_some_and(|name| name.is_empty() || name == actor);
+            if !same {
+                return Err("This action targets yourself".into());
+            }
+        }
+    }
     let listeners = command
         .get("listeners")
         .cloned()
@@ -337,17 +347,126 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
 }
 
 fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
-    let choice = if kind == "cancel" {
+    let mut choice = if kind == "cancel" {
         json!({"option": "cancel"})
     } else {
         command.get("choice").cloned().unwrap_or(Value::Null)
     };
+    if kind == "answer" {
+        let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+        choice = accept_answer(&session_value, choice)?;
+    }
     let break_after_pay = command
         .get("break_after_pay")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let resumed = resume(session, &choice.to_string(), break_after_pay)?;
     serde_json::from_str(&resumed).map_err(|e| e.to_string())
+}
+
+/// A rust-pinned answer is accepted or refused here. A player option is already
+/// a choice id. A GM word or a GM number is still the raw desk value.
+fn accept_answer(session: &Value, choice: Value) -> Result<Value, String> {
+    let pause = session.get("pause").cloned().unwrap_or(Value::Null);
+    if !pause.is_object() || is_option_choice(&choice) {
+        return Ok(choice);
+    }
+    if pause.get("automation").and_then(Value::as_str).is_some() {
+        if pause.get("participant").and_then(Value::as_str) != Some("gm") {
+            return Err("The acting player resolves this".into());
+        }
+        let word = answer_word(&choice);
+        if matches!(word.as_str(), "proceed" | "approve" | "continue") {
+            return Ok(json!({"option": "proceed"}));
+        }
+        return Err("Approve the action to continue".into());
+    }
+    let gm = pause.get("participant").and_then(Value::as_str) == Some("gm");
+    if gm
+        && pause.get("external").and_then(Value::as_object).is_some()
+        && !answer_in_domain(&pause, &choice)
+    {
+        return Err("Choose an integer within the requested range".into());
+    }
+    Ok(choice)
+}
+
+fn is_option_choice(choice: &Value) -> bool {
+    choice.get("option").is_some() && choice.get("value").is_none()
+}
+
+fn answer_word(choice: &Value) -> String {
+    let raw = choice
+        .as_object()
+        .and_then(|object| {
+            object
+                .get("value")
+                .or_else(|| object.get("option"))
+                .or_else(|| object.get("reaction"))
+        })
+        .unwrap_or(choice);
+    json_str(raw).trim().to_lowercase()
+}
+
+fn choice_payload(choice: &Value) -> Value {
+    if let Some(object) = choice.as_object() {
+        if object.contains_key("value") {
+            return object["value"].clone();
+        }
+        if object.contains_key("option") {
+            return object["option"].clone();
+        }
+        if let Some(reaction) = object.get("reaction") {
+            return reaction.clone();
+        }
+    }
+    choice.clone()
+}
+
+fn answer_in_domain(pause: &Value, choice: &Value) -> bool {
+    let raw = choice_payload(choice);
+    let external = pause.get("external").and_then(Value::as_object);
+    if let Some(allowed) = external
+        .and_then(|spec| spec.get("allowed"))
+        .and_then(Value::as_array)
+    {
+        if !allowed.is_empty() && match_allowed(allowed, &raw).is_none() {
+            return false;
+        }
+    }
+    let domain = external.and_then(|spec| spec.get("domain"));
+    let kind = pause
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("number");
+    let integer = kind == "number"
+        || domain.and_then(Value::as_str) == Some("integer")
+        || domain
+            .and_then(|row| row.get("type"))
+            .and_then(Value::as_str)
+            == Some("integer");
+    if integer {
+        let Some(number) = raw.as_i64() else {
+            return false;
+        };
+        if let Some(bounds) = domain.and_then(Value::as_object) {
+            if let Some(min) = bounds.get("min").and_then(i64_of) {
+                if number < min {
+                    return false;
+                }
+            }
+            if let Some(max) = bounds.get("max").and_then(i64_of) {
+                if number > max {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    if kind == "boolean" {
+        return raw.is_boolean();
+    }
+    !raw.is_null()
 }
 
 fn learn_facts(body: &Value) -> Vec<String> {
@@ -392,7 +511,7 @@ fn require_known_facts(body: &Value, command: &Value) -> Result<(), String> {
 fn resolution_of(body: &Value) -> Value {
     let status = body.get("status").and_then(Value::as_str).unwrap_or("");
     match status {
-        "waiting_choice" | "waiting_participant" => json!({
+        "waiting_choice" | "waiting_participant" | "waiting_reaction" => json!({
             "id": "waiting",
             "label": waiting_label(body),
         }),

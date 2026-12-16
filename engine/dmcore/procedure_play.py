@@ -180,13 +180,52 @@ def _waiting(pending, actor):
     return "Waiting for the acting player"
 
 
+def _reaction_choice(pending, actor, name):
+    """The reaction this seat may play or pass, or None when the name is not one."""
+    if not pending or pending.get("actor") != actor or not isinstance(name, str):
+        return None
+    pause = (pending.get("session") or {}).get("pause") or {}
+    if pause.get("kind") != "waiting_reaction":
+        return None
+    allowed = []
+    procedure = pause.get("procedure")
+    if isinstance(procedure, str) and procedure:
+        allowed.append(procedure)
+    if pause.get("optional"):
+        allowed.append("pass")
+    if name not in allowed:
+        return None
+    return name
+
+
+def _reaction_rows(pending, actor):
+    if not pending or pending.get("actor") != actor:
+        return []
+    pause = (pending.get("session") or {}).get("pause") or {}
+    if pause.get("kind") != "waiting_reaction":
+        return []
+    rows = []
+    procedure = pause.get("procedure")
+    if isinstance(procedure, str) and procedure:
+        rows.append({
+            "id": procedure, "label": procedure, "target": "self",
+            "cost": {}, "targets": [], "blocked": "",
+        })
+    if pause.get("optional"):
+        rows.append({
+            "id": "pass", "label": "Pass", "target": "self",
+            "cost": {}, "targets": [], "blocked": "",
+        })
+    return rows
+
+
 def _options(pending, actor):
     if not pending or pending["actor"] != actor:
         return {}
     pause = pending["session"]["pause"]
     if pause.get("participant"):
         return {}
-    return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause["options"])}
+    return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause.get("options") or [])}
 
 
 def panel(engine, pc):
@@ -271,7 +310,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
 def _panel_actions(engine, runner, pc, pending, cancel):
     """Player actions, then End turn. A procedure named end-turn keeps its own row."""
     core_bridge.require_python_gameplay("projection")
-    actions = ([cancel] if cancel else []) + [
+    actions = ([cancel] if cancel else []) + _reaction_rows(pending, pc.id) + [
         {"id": key, "label": item.get("label") or item["id"], "target": "self",
          "cost": {}, "targets": [], "blocked": ""}
         for key, item in _options(pending, pc.id).items()
@@ -474,7 +513,7 @@ def _cancel_row(pending, actor):
     return {"id": "cancel", "label": "Cancel", "target": "self", "cost": {}, "targets": [], "blocked": ""}
 
 
-def perform(engine, actor, name, command_id=None):
+def perform(engine, actor, name, command_id=None, target=None):
     from .engine import EngineError
 
     executor = ensure_executor(engine)
@@ -486,6 +525,8 @@ def perform(engine, actor, name, command_id=None):
         if not row:
             raise EngineError(_waiting(pending, actor))
         return _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
+    if pending and _reaction_choice(pending, actor, name):
+        return _resume(engine, pending, {"reaction": name}, command_id=command_id)
     if pending:
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:
@@ -494,7 +535,7 @@ def perform(engine, actor, name, command_id=None):
     runner = TableRunner(engine)
     row = runner.procedures.get(name) if isinstance(name, str) else None
     if executor == core_bridge.RUST:
-        return _play_rust(engine, runner, actor, name, row, command_id)
+        return _play_rust(engine, runner, actor, name, row, command_id, target)
     if not row or row.get("player_action") is not True:
         raise EngineError("Unknown action")
     reason = _blocked(engine, runner, actor, row)
@@ -509,7 +550,7 @@ def perform(engine, actor, name, command_id=None):
     return _settle(engine, runner, row, actor, result, executor)
 
 
-def _play_rust(engine, runner, actor, name, row, command_id):
+def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     """Submit the action. Rust accepts or refuses it; Python does not decide."""
     from .engine import EngineError
 
@@ -525,12 +566,19 @@ def _play_rust(engine, runner, actor, name, row, command_id):
         "break_after_pay": bool(runner.break_after_pay),
         "facts": _fact_ids(engine),
     }
+    if target not in (None, "", actor):
+        command["target"] = target
     if command_id:
         command["id"] = str(command_id)
     runner.external_roller = True
+    session = _command_session(engine, runner)
+    # The offer list already used this seat's facts. The executor has to see the same set.
+    session["facts"] = sorted(
+        fact.id for fact in engine.campaign.facts if actor in (fact.known_by or [])
+    )
     try:
         result = core_bridge.apply_command(
-            core_bridge.RUST, _command_session(engine, runner), command, roller=engine.roller,
+            core_bridge.RUST, session, command, roller=engine.roller,
         )
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
@@ -638,8 +686,11 @@ def answer(engine, decision, value, command_id=None, *, record=True):
         if not pending or pending["decision"] != decision:
             raise EngineError("That decision is no longer open")
         pause = pending["session"]["pause"]
+        executor = ensure_executor(engine)
         with atomic_play(engine):
-            if pause.get("automation"):
+            if executor == core_bridge.RUST:
+                result = _resume(engine, pending, {"value": value}, command_id=command_id)
+            elif pause.get("automation"):
                 if pause.get("participant") != "gm":
                     raise EngineError("The acting player resolves this")
                 if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
@@ -731,7 +782,7 @@ def _settle(engine, runner, row, actor, result, executor):
              if isinstance(receipt.get("rolls"), list) else list(runner.draws))
     state = _state_patch(session, receipt, executor)
     _keep_command_log(state, session, result)
-    if result["status"] in ("waiting_choice", "waiting_participant"):
+    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
                             "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}

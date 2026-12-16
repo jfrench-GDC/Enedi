@@ -7,6 +7,38 @@
 
 **Make your own tabletop RPG and play it with friends.**
 
+> **Human-authored. System-driven. Player-shaped.**
+
+## Human authorship. Emergent experiences.
+
+Enedi is built on the belief that the imagination, creativity and intent of human authors should remain at the heart of roleplaying games.
+
+Your worlds, stories, characters, rules and mechanics are yours to create. Enedi will not write your narrative, compose your dialogue, design your mechanics or construct your character sheets for you. These are creative decisions that belong to you.
+
+What Enedi provides is the means to bring those decisions to life.
+
+The systems you design, the worlds you build and the stories you write establish the boundaries within which experiences can emerge. Players are free to explore, experiment and make meaningful choices, including those you may never have anticipated.
+
+Where appropriate, AI can support those experiences by interpreting player intent, facilitating interactions and responding to the circumstances of play, within the rules, knowledge, constraints and creative direction you have established.
+
+The author defines what is possible. The players discover what happens.
+
+**Human imagination is the foundation of Enedi. Technology is there to give it expression.**
+
+### Enedi's creative principles
+
+These commitments govern product and engineering decisions. The same table is in `AGENTS.md`.
+
+| Principle | Commitment |
+| --- | --- |
+| **Human authorship** | Creative expression originates with people. |
+| **Creative sovereignty** | Authors retain control over their worlds, systems, mechanics and creative direction. |
+| **Rules have authority** | Authored mechanics govern outcomes. AI cannot arbitrarily override them. |
+| **Emergence through interaction** | Unexpected experiences arise from the interaction of authored systems, player decisions and persistent world state. |
+| **Meaningful player agency** | Players can attempt actions beyond explicitly scripted choices. |
+| **AI in service of play** | AI supports the experience of playing within a human-created framework. |
+| **AI independence** | The fundamental ability to create, run and play a game should remain available without AI. |
+
 Enedi brings game design, adventure writing and play into one place. In **Enedi Studio**, you can build a ruleset without writing code, from the symbols on a die to what a character can learn on a failed roll. You can test those decisions while you write, then play solo or with friends, with a human or AI Game Master.
 
 Write the rules once and use them across adventures. Each group gets its own campaign, so one group might earn the harbourmaster's trust while another has to sneak past him.

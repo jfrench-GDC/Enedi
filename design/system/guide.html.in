@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Enedi · Brand &amp; Design System</title>
+<style>
+@@CSS@@
+@@STYLE@@</style>
+<header><div><img class="logo" src="@@art/lockup-dark.svg@@" alt="Enedi Engine"><nav aria-label="Field guide" id="nav"></nav></div></header>
+<main><div id="page"></div><footer><small>Enedi Engine　 /　 Design system 1.0 RC 1　 /　 Workbench v1.3</small></footer></main>
+<dialog id="modal"><h2 id="question">Discard this edit?</h2><p>Only the example will reset.</p><form method="dialog" class="row"><button autofocus>Cancel</button><button value="yes">Discard edit</button></form></dialog>
+<output id="notice" aria-live="polite"></output>
+<script id="source" type="application/json">@@DATA@@</script>
+<script>
+@@JS@@
+@@GUIDE@@</script></html>
+
+<!-- @@LICENSE@@ -->

@@ -32,6 +32,10 @@ jobs:
         shell: bash
         working-directory: engine
         run: python tools/record_procedure_tapes.py --check | tee "$RUNNER_TEMP/rules-tapes.txt"
+      - name: Replay the reference tapes on Rust
+        shell: bash
+        working-directory: engine
+        run: python tools/record_procedure_tapes.py --check --executor rust | tee "$RUNNER_TEMP/rules-tapes-rust.txt"
       - name: Publish the rules-core review
         if: github.event_name == 'pull_request' && matrix.os == 'macos-latest'
         env:

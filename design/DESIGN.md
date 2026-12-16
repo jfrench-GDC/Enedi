@@ -2,6 +2,12 @@
 
 The product should feel like one illustrated rulebook wherever you are in it: a tabletop game-design studio with the usability of a professional creative application.
 
+## Voice
+
+The brand line is **Human-authored. System-driven. Player-shaped.** Use it when a surface needs to say what Enedi is. The founding statement and the creative principles are in `README.md`.
+
+Copy names the author's work, the rules that decide outcomes, and what players discover. AI supports play inside that frame. It is not the identity of the product. Set the line in IM Fell English, the headline face. Do not reset it in small caps and then uppercase it.
+
 **The marketing site in light mode is the brand reference.** `site/index.html` loads with `body.press`. Tokens, type, and assets below are taken from that page and from `site/assets/enedi/`. Studio already uses the same ink, bone, and oxblood. It does not yet use the light paper page as its working ground.
 
 ## Which source wins
@@ -12,9 +18,11 @@ The product should feel like one illustrated rulebook wherever you are in it: a 
 | `site/assets/enedi/` | Canonical marks, woodcuts, dice, and illustrated controls |
 | `studio/src/shell.rs` and `studio/src/paper.rs` | Canonical native tokens. Dark chrome, paper reading column |
 | `engine/dmcore/web/DESIGN.md` | Retired player theme (navy, brass, Fraunces, Outfit). Do not extend it |
-| `brand/enedi/README.md`, `studio/assets/brand/` | Retired wedge-die kit. Spacing notes for that die only |
+| `brand/enedi/` | Current mark kit: stone, wordmark, lockup. Same drawings as `site/assets/enedi/` |
+| `studio/assets/icons/compact/enedi-mark.svg` | The stone Studio paints beside the name |
+| `design/system/` | Pattern catalogue and generated tokens. Identity stays in this file. Behaviour stays in `docs/acceptance/requirements.yaml`. Entries under `tokens.proposal` are not shipped requirements |
 | `site/sketch-gothic.html` | Exploration. Not the system |
-| `site/assets/enedi/brand/icon.svg` | Still the old die on navy `#1B2838`. Not the light-mode mark |
+| `site/assets/enedi/brand/icon.svg` | Favicon. Copied from `brand/enedi/icon.svg`, the standing-stone app icon |
 
 When a hex in older Studio call sites still says navy or gold, `shell::color` remaps it onto this palette. New code passes the folk hex, or calls `ink`, `bone`, and `brass` (the function is oxblood).
 
@@ -133,7 +141,7 @@ The Book column is a paper page: illustrated header, bone ground, reading ink. T
 ## What to refuse in new UI
 
 - A second palette (navy `#1B2838`, gold CTAs, Outfit labels).
-- The wedge-die lockup from `studio/assets/brand/` on new screens.
+- A wedge-die lockup. Use `brand/enedi/`.
 - Decorative type on dense controls, IDs, or die results.
 - Cards, badges, and nested frames that do not name a real object or action.
 - Large empty heroes inside a working editor.
