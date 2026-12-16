@@ -1,5 +1,8 @@
 <p>
-  <img src="site/assets/enedi/wordmark.svg" alt="Enedi" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/enedi/lockup-dark.svg">
+    <img src="site/assets/enedi/lockup.svg" alt="Enedi Engine" width="540">
+  </picture>
 </p>
 
 Enedi is a no-code engine for tabletop play. An author builds the rules and the scenario in Studio, playtests them automatically, and then runs the same work with an AI dungeon master or a human GM. Creators sell rules, scenarios, and assets on the marketplace. Players add that work to a library and play it.
