@@ -2,7 +2,19 @@
 
 `requirements.yaml` is the requirement. `locks.json` stores the hash of each requirement's acceptance lines and the evidence categories that have to stay with it. `approvals.yaml` is the only way to change those.
 
-An agent may update `status` and `evidence`. An agent may not delete an id, drop an evidence category, or rewrite `acceptance` to match an implementation. A status of `complete` is rejected unless each evidence category points at its own test file, that file names the requirement id, and the behavioural test passes.
+An agent may update `status` and `evidence`. An agent may not delete an id, drop an evidence category, or rewrite `acceptance` to match an implementation. A status of `complete` is allowed. It is rejected unless each evidence category points at its own test, that test names the requirement id, and the runner collects it and passes it. A skip, a file with no tests, or a missing test id does not count.
+
+Evidence identities:
+
+| Identity | Example |
+| --- | --- |
+| Pytest file or node | `engine/tests/test_executable_fields.py::test_the_inventory_is_closed_and_each_edit_changes_play` |
+| Rust test | `cargo:core/tests/file.rs::test_name` |
+| Browser test | `playwright:e2e/tests/desks.spec.ts` |
+
+The checker compares the worktree with the trusted base: `origin/main`, or the pull-request base on GitHub. Rewriting a requirement and updating `locks.json` in the same change is rejected. Deleting a requirement and its lock together is rejected. A new entry in `approvals.yaml` can name the new hash, the approver, and the reason, and the lock has to match that text. An approval that is already on the base does not cover a later rewrite. `ACCEPTANCE_BASE` cannot point the checker at another commit while `origin/main` exists.
+
+That approval file is not an independent review. `.github/CODEOWNERS` asks the product owner to review these paths. Branch protection on `main` is not enabled, so GitHub does not require that review yet. The settings are in `docs/quality/tools.md`.
 
 P1A-12 stays `partial`. A compiler digest, an index, or `README.md` does not close it. The rest of the roadmap is registered from `docs/plan.md`. A ticked checkbox stays `partial` until a test file names that id.
 
@@ -11,4 +23,4 @@ python -m tools.quality.acceptance
 python -m pytest -q tools/quality
 ```
 
-The checker fails if a requirement disappears, if its evidence categories change, if acceptance text drifts without an approval that names a person and a reason, or if a requirement is marked complete without its tests.
+The checker fails if a requirement disappears, if its evidence categories change, if acceptance text or a lock drifts from the trusted base without a new approval, or if a completed requirement's tests are skipped, empty, missing, or failing.

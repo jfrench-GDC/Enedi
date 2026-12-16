@@ -9,6 +9,7 @@ alwaysApply: true
 
 - Update status and evidence. Do not delete an id, drop an evidence category, or rewrite acceptance lines to fit the implementation.
 - A wording change needs an entry in `docs/acceptance/approvals.yaml` with the new hash, the approver, and the reason. Removing an id needs `action: remove` with the same attribution.
-- `complete` requires a distinct test file per evidence category. The file must name the requirement id, and the behavioural test must pass. `python -m tools.quality.acceptance` must pass.
+- `complete` requires a distinct test per evidence category. The file must name the requirement id, and every category is collected and passes. A skip, an empty file, or a missing test id does not count. Pytest paths, `cargo:crate/tests/file.rs::test_name`, and `playwright:e2e/tests/file.spec.ts` are the supported identities. `python -m tools.quality.acceptance` must pass.
+- The checker compares the worktree with `origin/main`, or with the pull-request base on GitHub. Updating `locks.json` to match a rewritten requirement is rejected. A new approval names the hash, the approver, and the reason. Do not retarget `origin/main` to make that comparison pass.
 - P1A-12 is partial. A digest, an index, `README.md`, or `test_field_consumers.py` does not close it.
 - A behavioural gap stays listed. It is not removed by narrowing the sentence.

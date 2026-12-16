@@ -1,6 +1,7 @@
-# Agent checks. `just verify` runs the gates that exist.
+# Agent checks. `just verify` runs acceptance, contrast, the Rust core tests,
+# and the browser tests. Studio, visual, accessibility, architecture, capture,
+# and compare-reference are recorded as unbuilt and still fail on their own.
 # `just review` lists the acceptance register and fails while any item is open.
-# Commands whose tooling is not built yet fail with a reason.
 
 verify:
     python -m tools.quality.commands verify

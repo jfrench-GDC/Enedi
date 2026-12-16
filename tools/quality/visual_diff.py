@@ -6,6 +6,7 @@ what a later baseline check calls. It does not need Pillow.
 
 from __future__ import annotations
 
+import json
 import struct
 import sys
 import zlib
@@ -113,20 +114,48 @@ def different_pixels(left: bytes, right: bytes) -> int:
     )
 
 
-def compare(path_a: Path, path_b: Path, max_diff: int = 0) -> int:
+def difference_report(path_a: Path, path_b: Path) -> dict:
     count = different_pixels(path_a.read_bytes(), path_b.read_bytes())
+    return {"before": str(path_a), "after": str(path_b), "pixels_differ": count}
+
+
+def compare(path_a: Path, path_b: Path, max_diff: int = 0) -> int:
+    count = difference_report(path_a, path_b)["pixels_differ"]
     if count > max_diff:
         raise SystemExit(f"{count} pixels differ, limit is {max_diff}")
     return count
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 3:
-        print("usage: visual_diff.py before.png after.png [max-diff]", file=sys.stderr)
+    args = argv[1:]
+    report_path = None
+    if "--report" in args:
+        index = args.index("--report")
+        if index + 1 >= len(args):
+            print(
+                "usage: visual_diff.py before.png after.png [max-diff] [--report file.json]",
+                file=sys.stderr,
+            )
+            return 2
+        report_path = Path(args[index + 1])
+        del args[index : index + 2]
+    if len(args) < 2:
+        print(
+            "usage: visual_diff.py before.png after.png [max-diff] [--report file.json]",
+            file=sys.stderr,
+        )
         return 2
-    limit = int(argv[3]) if len(argv) > 3 else 0
-    count = compare(Path(argv[1]), Path(argv[2]), limit)
+    limit = int(args[2]) if len(args) > 2 else 0
+    report = difference_report(Path(args[0]), Path(args[1]))
+    report["limit"] = limit
+    if report_path is not None:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2) + "\n")
+    count = report["pixels_differ"]
     print(f"{count} pixels differ")
+    if count > limit:
+        print(f"{count} pixels differ, limit is {limit}", file=sys.stderr)
+        return 1
     return 0
 
 
