@@ -40,7 +40,7 @@ Follow `design/DESIGN.md`. The marketing site’s light press (bone `#F5E8D0`, i
 - Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`
 - Engine and Studio tests: see `core/README.md` and `.github/workflows/`
 - Native screenshots: ignored `shoot_*` tests in `studio/src/main.rs` (see `design/baselines/README.md`)
-- Acceptance register: `python -m tools.quality.acceptance`. P1A-12 stays partial until behaviour, a negative control, and save/reload exist.
+- Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs every evidence test. P1A-12 stays partial until behaviour, a negative control, and save/reload exist.
 - Contrast: `python -m tools.quality.contrast`
 - Screenshot diff: `python -m tools.quality.visual_diff before.png after.png`
 - Browser journeys and axe: `e2e/`. The Quality workflow runs them.

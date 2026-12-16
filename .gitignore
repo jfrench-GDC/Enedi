@@ -46,6 +46,7 @@ target/
 **/data/pack-import/
 
 dist/
+build/
 
 # Browser tests
 node_modules/

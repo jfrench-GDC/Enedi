@@ -1,10 +1,15 @@
 """Acceptance register. The locked text is the requirement. Status is not.
 
+``locks.json`` in the worktree is not the authority. ``check`` compares the
+worktree with the trusted base, ``origin/main`` (the pull-request base on
+GitHub). Rewriting a requirement and its lock together is rejected. A new
+approval can name the replacement hash, the approver, and the reason. That
+file is still the same change; code-owner review is what makes it independent.
+
 A requirement may be marked complete only when every required evidence file
-is a test that names the requirement, the paths are distinct, and the
-behavioural test passes. Changing the acceptance lines requires an approval
-that names a person and a reason. Removing a requirement, or its evidence
-categories, is rejected unless that approval says so.
+is a distinct test that names the requirement, and each of those tests is
+collected and passes. A skip, an empty file, or a missing test id does not
+count.
 """
 
 from __future__ import annotations
@@ -12,14 +17,21 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import yaml
 
+from tools.quality.evidence import EvidenceResult, looks_like_test, run_evidence, split_spec
+
 ROOT = Path(__file__).resolve().parents[2]
-TEST_KINDS = {"behavioural_test", "negative_control", "persistence_test"}
+_REV = re.compile(r"[A-Za-z0-9._/-]+")
+
+
+class BaseUnavailable(RuntimeError):
+    pass
 
 
 def acceptance_sha(lines: list[str]) -> str:
@@ -52,32 +64,138 @@ def _usable_approvals(approvals: dict) -> tuple[list[dict], list[str]]:
     return usable, errors
 
 
-def _evidence_error(ident: str, kind: str, path: str, root: Path) -> str | None:
-    file = root / path
-    if not file.is_file():
-        return f"{ident}: marked complete without {kind}"
-    if kind not in TEST_KINDS:
-        return f"{ident}: unknown evidence category {kind}"
-    name = file.name.lower()
-    if name in {"readme.md", "readme"} or "test" not in name:
+def _normal_approval(item: dict) -> tuple:
+    return (
+        str(item.get("id") or ""),
+        str(item.get("action") or "replace"),
+        str(item.get("acceptance_sha256") or ""),
+        str(item.get("approver") or ""),
+        str(item.get("reason") or ""),
+        bool(item.get("evidence_change")),
+    )
+
+
+def _fresh_approvals(current: list, base: list) -> tuple[list[tuple], list[str]]:
+    """Approvals that are not already on the trusted base.
+
+    A copy of a historical approval does not count as a new review. Editing
+    or deleting a historical approval is rejected.
+    """
+    base_keys = {_normal_approval(item) for item in base}
+    current_keys = {_normal_approval(item) for item in current}
+    errors: list[str] = []
+    seen: set[str] = set()
+    for item in base:
+        if _normal_approval(item) in current_keys:
+            continue
+        message = f"{item.get('id') or '?'}: approval record was changed"
+        if message not in seen:
+            seen.add(message)
+            errors.append(message)
+    fresh = [item for item in current_keys if item not in base_keys]
+    return fresh, errors
+
+
+def _grants_wording(fresh: list[tuple], ident: str, digest: str) -> bool:
+    return any(
+        item[0] == ident and item[1] != "remove" and item[2] == digest and item[3] and item[4]
+        for item in fresh
+    )
+
+
+def _grants_evidence(fresh: list[tuple], ident: str, digest: str) -> bool:
+    return any(
+        item[0] == ident and item[5] and item[2] == digest and item[3] and item[4]
+        for item in fresh
+    )
+
+
+def _grants_removal(fresh: list[tuple], ident: str) -> bool:
+    return any(item[0] == ident and item[1] == "remove" and item[3] and item[4] for item in fresh)
+
+
+def _against_base(
+    requirements: dict,
+    locks: dict,
+    approvals: dict,
+    base: tuple[dict, dict, dict],
+) -> list[str]:
+    base_requirements, base_locks, base_approvals = base
+    fresh, errors = _fresh_approvals(
+        list(approvals.get("approvals") or []),
+        list(base_approvals.get("approvals") or []),
+    )
+    current = {
+        str(item.get("id")): item
+        for item in (requirements.get("requirements") or [])
+        if item.get("id")
+    }
+    base_ids = set(base_locks) | {
+        str(item.get("id"))
+        for item in (base_requirements.get("requirements") or [])
+        if item.get("id")
+    }
+    for ident in sorted(base_ids):
+        if ident not in current:
+            if not _grants_removal(fresh, ident):
+                errors.append(f"{ident}: requirement was removed without approval")
+            continue
+        base_lock = _lock(base_locks, ident)
+        if base_lock is None:
+            errors.append(f"{ident}: trusted base lock is missing")
+            continue
+        lines = current[ident].get("acceptance") or []
+        if not lines:
+            continue
+        digest = acceptance_sha(lines)
+        categories = [str(kind) for kind in (current[ident].get("required_evidence") or [])]
+        base_categories = [str(kind) for kind in base_lock["required_evidence"]]
+        if digest != base_lock["acceptance_sha256"] and not _grants_wording(fresh, ident, digest):
+            errors.append(
+                f"{ident}: acceptance text does not match the trusted base and has no new approval"
+            )
+        if categories != base_categories and not _grants_evidence(fresh, ident, digest):
+            errors.append(f"{ident}: required evidence categories do not match the trusted base")
+        current_lock = _lock(locks, ident)
+        if current_lock is None:
+            errors.append(f"{ident}: acceptance text does not match the lock and has no approval")
+        elif current_lock["acceptance_sha256"] != digest:
+            errors.append(f"{ident}: lock hash does not match the acceptance text")
+    return errors
+
+
+def _evidence_file(root: Path, file: str) -> Path | None:
+    if not file or file.startswith(("/", "\\")) or ".." in Path(file).parts:
+        return None
+    candidate = (root / file).resolve()
+    if not candidate.is_relative_to(root.resolve()) or not candidate.is_file():
+        return None
+    return candidate
+
+
+def _evidence_error(ident: str, kind: str, spec: str, root: Path) -> str | None:
+    runner, file = split_spec(spec)
+    if runner not in {"pytest", "cargo", "playwright"} or not looks_like_test(runner, file):
         return f"{ident}: {kind} must be a test file that names {ident}"
-    text = file.read_text(encoding="utf-8", errors="replace")
+    if runner == "cargo" and (
+        "::" not in spec or not (root / Path(file).parts[0] / "Cargo.toml").is_file()
+    ):
+        return f"{ident}: {kind} needs a crate test name"
+    found = _evidence_file(root, file)
+    if found is None:
+        return f"{ident}: marked complete without {kind}"
+    text = found.read_text(encoding="utf-8", errors="replace")
     if ident not in text:
         return f"{ident}: {kind} does not name {ident}"
     return None
 
 
-def _run_pytest(root: Path, path: str) -> bool:
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join([str(root / "engine"), env.get("PYTHONPATH", "")])
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", path],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    return result.returncode == 0
+def _as_result(value: EvidenceResult | bool) -> EvidenceResult:
+    if isinstance(value, EvidenceResult):
+        return value
+    if value:
+        return EvidenceResult(True, "")
+    return EvidenceResult(False, "failed")
 
 
 def validate(
@@ -85,11 +203,14 @@ def validate(
     locks: dict,
     approvals: dict,
     root: Path,
-    run_test=_run_pytest,
+    run_test=run_evidence,
+    base: tuple[dict, dict, dict] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     usable, approval_errors = _usable_approvals(approvals)
     errors.extend(approval_errors)
+    if base is not None:
+        errors.extend(_against_base(requirements, locks, approvals, base))
     wording = {
         (item["id"], item.get("acceptance_sha256"))
         for item in usable
@@ -127,30 +248,33 @@ def validate(
             continue
         evidence = req.get("evidence") or {}
         seen_paths: set[str] = set()
-        behavioural: str | None = None
         for kind in categories:
-            path = evidence.get(kind)
-            if not path:
+            spec = evidence.get(kind)
+            if not spec:
                 errors.append(f"{ident}: marked complete without {kind}")
                 continue
-            if path in seen_paths:
+            if spec in seen_paths:
                 errors.append(f"{ident}: {kind} reuses evidence already used for another category")
                 continue
-            seen_paths.add(path)
-            problem = _evidence_error(ident, kind, path, root)
+            seen_paths.add(spec)
+            problem = _evidence_error(ident, kind, spec, root)
             if problem:
                 errors.append(problem)
                 continue
-            if kind == "behavioural_test":
-                behavioural = path
-        if behavioural and run_test is not None and not run_test(root, behavioural):
-            errors.append(f"{ident}: behavioural test failed")
-    for ident in locks:
-        if ident in seen:
-            continue
-        allowed = any(item.get("id") == ident and item.get("action") == "remove" for item in usable)
-        if not allowed:
-            errors.append(f"{ident}: requirement was removed without approval")
+            if run_test is None:
+                continue
+            result = _as_result(run_test(root, spec))
+            if not result.ok:
+                errors.append(f"{ident}: {kind} {result.detail}".rstrip())
+    if base is None:
+        for ident in locks:
+            if ident in seen:
+                continue
+            allowed = any(
+                item.get("id") == ident and item.get("action") == "remove" for item in usable
+            )
+            if not allowed:
+                errors.append(f"{ident}: requirement was removed without approval")
     return errors
 
 
@@ -161,9 +285,78 @@ def load(root: Path = ROOT) -> tuple[dict, dict, dict]:
     return requirements, locks, approvals
 
 
+def _safe_rev(rev: str) -> str:
+    if not _REV.fullmatch(rev) or rev.startswith("-") or ".." in rev:
+        raise BaseUnavailable("trusted base revision is unavailable")
+    return rev
+
+
+def _rev_exists(root: Path, rev: str) -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", rev],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
+def resolve_base(root: Path) -> str:
+    """The revision a lock change is judged against.
+
+    ``origin/main`` wins over ``ACCEPTANCE_BASE`` so a local override cannot
+    point the checker at the commit that contains the rewrite. GitHub Actions
+    uses the pull-request base when that ref exists in this checkout.
+    ``ACCEPTANCE_BASE`` is only for a repository that has no ``origin/main``.
+    """
+    github_base = os.environ.get("GITHUB_BASE_REF")
+    if github_base:
+        candidate = _safe_rev(f"origin/{github_base}")
+        if _rev_exists(root, candidate):
+            return candidate
+    if _rev_exists(root, "origin/main"):
+        return "origin/main"
+    override = os.environ.get("ACCEPTANCE_BASE")
+    if override:
+        return _safe_rev(override)
+    if _rev_exists(root, "main"):
+        return "main"
+    raise BaseUnavailable("trusted base revision is unavailable")
+
+
+def _git_show(root: Path, rev: str, path: str) -> str:
+    result = subprocess.run(
+        ["git", "show", f"{rev}:{path}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise BaseUnavailable(f"trusted base revision is unavailable: {detail}")
+    return result.stdout
+
+
+def load_base(root: Path) -> tuple[dict, dict, dict]:
+    rev = resolve_base(root)
+    try:
+        requirements = yaml.safe_load(_git_show(root, rev, "docs/acceptance/requirements.yaml"))
+        locks = json.loads(_git_show(root, rev, "docs/acceptance/locks.json"))
+        approvals = yaml.safe_load(_git_show(root, rev, "docs/acceptance/approvals.yaml")) or {}
+    except (yaml.YAMLError, json.JSONDecodeError) as exc:
+        raise BaseUnavailable(f"trusted base revision is unavailable: {exc}") from exc
+    return requirements, locks, approvals
+
+
 def check(root: Path = ROOT) -> list[str]:
-    requirements, locks, approvals = load(root)
-    return validate(requirements, locks, approvals, root)
+    try:
+        requirements, locks, approvals = load(root)
+        base = load_base(root)
+    except BaseUnavailable as exc:
+        return [str(exc)]
+    except (OSError, yaml.YAMLError, json.JSONDecodeError) as exc:
+        return [f"acceptance register could not be read: {exc}"]
+    return validate(requirements, locks, approvals, root, base=base)
 
 
 def main() -> int:

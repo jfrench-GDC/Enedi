@@ -16,7 +16,7 @@ cargo test shoot_every_rules_page -- --ignored
 
 PNGs land in `/tmp/nav`, `/tmp/shots`, `/tmp/engine`, and `/tmp/rules`. Open the ones for the screen you changed. `shoot_ruleset_nav` is the closest to a desktop workspace (1280×800 view, 2560×1600 image).
 
-Pixel baselines are not stored yet. When you have a before and after PNG, `python -m tools.quality.visual_diff before.png after.png` exits non-zero if any pixel differs. `tools/quality/test_visual_diff.py` proves a one-pixel change is caught. Viewports and states still to automate are listed in `design/baselines/README.md`.
+Pixel baselines of the Studio application are not stored yet. When you have a before and after PNG, `python -m tools.quality.visual_diff before.png after.png --report diff.json` exits non-zero if any pixel differs and writes the count. `tools/quality/test_visual_diff.py` proves a one-pixel change is caught. The v1.3 files under `design/references/workbench-v1.3/` are captures of the approved mockup, not of Studio. `verify-visual` stays unbuilt until application baselines exist. Viewports and states still to automate are listed in `design/baselines/README.md`.
 
 ## Browser
 
