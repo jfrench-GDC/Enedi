@@ -5,79 +5,113 @@
   </picture>
 </p>
 
-Enedi is a no-code engine for tabletop play. An author builds the rules and the scenario in Studio, playtests them automatically, and then runs the same work with an AI dungeon master or a human GM. Creators sell rules, scenarios, and assets on the marketplace. Players add that work to a library and play it.
+**Make your own tabletop RPG and play it with friends.**
 
-Nothing in authoring asks for code, JSON, or a terminal. Rules, characters, the kit, the world, and the scenario are edited with the controls in Studio. The engine keeps the campaign: rolls, costs, damage, inventory, and every other change go through it. An AI may ask for an action and narrate what happened. It does not change the table on its own.
+Enedi brings game design, adventure writing and play into one place. In **Enedi Studio**, you can build a ruleset without writing code, from the symbols on a die to what a character can learn on a failed roll. You can test those decisions while you write, then play solo or with friends, with a human or AI Game Master.
 
-## This repository is not open
+Write the rules once and use them across adventures. Each group gets its own campaign, so one group might earn the harbourmaster's trust while another has to sneak past him.
 
-Copyright (c) 2026 Justin French. All rights reserved.
+[**Watch the Studio walkthrough**](https://raw.githubusercontent.com/jfrench-GDC/Enedi/main/site/assets/enedi/slipway-studio-1080.mp4) · 1 min 31 sec · [Explore the example games](#three-games-three-ways-to-play) · [Project status](#project-status)
 
-The source is public so it can be read. It is not open source. Do not copy it, fork it, or build on it. Do not open a pull request or send a contribution. [CONTRIBUTING.md](CONTRIBUTING.md) says the same thing. The terms are in [LICENSE](LICENSE).
+[![The Slipway in Enedi Studio. A designer connects the dock, causeway and town square on a board and edits the selected location in the inspector.](site/assets/enedi/studio-poster.jpg)](https://raw.githubusercontent.com/jfrench-GDC/Enedi/main/site/assets/enedi/slipway-studio-1080.mp4)
 
-## Brand
+## What can a player do with a sealed barrel?
 
-The mark is two standing stones. The name is cut in the same ink, with a red rule under the word. Studio and the site use this folk palette.
+> “Leave the crowbar alone. I want to see what's scratched into the wax.”
 
-| | | |
-| --- | --- | --- |
-| Ink | `#181511` | The ground, the wordmark, the mark |
-| Bone | `#F5E8D0` | Type on ink |
-| Red | `#851F1B` | The rule under the name, and the accent |
-| Muted | `#5C5348` | Secondary type |
+In [*The Bell's Red Requiem*](engine/scenarios/nightmare_dicebound.yaml), journalist Charles Mayhew arrives on the Slipway. A lantern burns on top of a barrel. The lid is sealed with wax.
 
-Headlines are IM Fell English. Labels are IM Fell English SC. Body type is Alegreya. The wordmark and the stones are in [site/assets/enedi](site/assets/enedi).
-
-## Author
-
-Write a ruleset and a scenario in the same place.
-
-- **Rules.** Dice, checks, resources, conditions, clocks, procedures, and the character sheet, without leaving Studio.
-- **Scenario.** Places, people, items, facts, and the beats of a session, bound to that ruleset.
-- **Playtest.** Run the authored rules and the scenario through the engine before anyone sits down. A check can be forced to a face, a scene can be rehearsed, and a campaign can be replayed from its log.
-- **Play.** The same scenario runs with an AI GM or a human GM, solo or with other people at the table. Phones on the same network can join as seats.
-
-## Marketplace
-
-The marketplace lists rules, scenarios, and assets. A creator submits work for review and sells it from there. A player adds a ruleset, a scenario, or an asset to the library and plays it. Catalog work that ships with Enedi stays read-only. A copy is how that work becomes editable.
-
-## Repository
-
-| Path | What it is |
+| If Charles wants to… | What happens at the table |
 | --- | --- |
-| `studio/` | The app: authoring, playtesting, the player desk, the GM desk, and the marketplace. |
-| `core/` | The Rust rules core. It compiles an `authoring_v2` document and runs a procedure campaign. |
-| `engine/` | The host: saved campaigns, accounts, the table server, voice, and catalog rulesets that still play in Python. |
-| `docs/` | The concept, the decisions, and the ownership ledger. |
+| Study the wax | Spend one **Vision** and check against a base difficulty of 12. Success reveals a crimson sigil. A miss still costs the Vision. |
+| Recall where he saw the sigil | Once he's seen it, spend one **Insight** to connect it to an old case and add an entry to his journal. |
+| Force the lid | Move the lantern, find a crowbar and spend one **Brawn** to try to open the barrel. |
 
-A new procedure campaign requires the Rust core. A save already pinned to Python stays on Python. Dicebound, Ember-Lite, and the other catalog families in [docs/native-dependencies.md](docs/native-dependencies.md) still decide play in Python. Who owns each decision is [docs/ownership.md](docs/ownership.md).
+Charles can walk away with a new lead in his journal and leave the barrel sealed. When the group comes back next week, both facts still matter.
 
-## Run Studio
+The **ruleset** defines how Charles spends dice and resolves checks. The **scenario** puts the mark on the barrel and gives it a history. The **campaign** remembers what this particular Charles has done and learned.
 
-```bash
-cargo run --manifest-path studio/Cargo.toml
+[See the barrel in the scenario](engine/scenarios/nightmare_dicebound.yaml#L221-L257) · [Follow the journal entry through a gameplay test](engine/tests/test_dicebound.py#L1094-L1150)
+
+## How a rule becomes a playable action
+
+Suppose you're designing a game about exploring a flooded city. Searching a room costs one light. You want the search to reveal a clue on a success and advance the flood clock on a miss.
+
+1. **Write the rule.** In the Book, explain *Search* in the words you want players to read. Link that entry to a procedure in the Engine editor. Choose who can use it, how much light they need, what they roll and what each outcome changes. The procedure gives the game the instructions it needs to resolve a search.
+2. **Connect the rules.** Give *Search* and *Spot a trap* the same difficulty through a shared **Engine value**. Change that value once to tune both checks. A lock with its own difficulty stays as hard to pick as before.
+3. **Test the consequences.** Use **Try It** to check a roll just below the target and one exactly on it. Did the right outcome fire? Did the player pay once? What can they do when the light runs out?
+4. **Build the adventure.** Connect locations on the scenario board, place clues and decide who knows what. Lay out the character sheet and choose what belongs on each player's desk.
+5. **Playtest the whole scenario.** Send automated players through it and inspect their routes. If nobody reaches the pump room, replay a run to see where they got stuck.
+
+This is the workflow we're building towards. Studio already supports procedure editing, individual checks and automated playtests. Some built-in games still use mechanics that the editor can't yet express from scratch.
+
+## At the table
+
+The host runs the campaign on a computer. Players on the same network can join in a phone browser, see their own character and inventory, and keep private discoveries to themselves.
+
+A human GM can run the session. An AI GM can also describe a scene, speak for its characters and propose actions. **The engine decides what changes.** If a player asks to take the lantern, the engine checks whether they can, updates the inventory and saves the result. The narrator gets that result to work with.
+
+You can try scripted scenes without a model, run a local model through Ollama or connect an OpenAI-compatible provider. Voice input is optional. Speech is transcribed locally. If you choose a cloud narrator, the host sends text to that provider.
+
+## Three games, three ways to play
+
+| Example | What the players do | What it demonstrates |
+| --- | --- | --- |
+| [Dicebound · The Bell's Red Requiem](engine/scenarios/nightmare_dicebound.yaml) | Bind symbols to four dice, roll a pool each round and decide what to spend investigating the docks. | Character creation changes which actions you can afford in play. |
+| [Lantern Struggle](engine/rulesets/lantern-struggle.json) | Commit a card and spend Effort to interpret a mark. Compare icons with the opposition. | The chosen play defines costs and different effects for a win, tie or loss. |
+| [Quorum · Signal Accord](engine/scenarios/signal_accord.yaml) | Three agents have six pulses to reconstruct a beacon signal and agree on the same transmission before blackout. | A diceless game can turn on evidence and collective decisions. |
+
+## Project status
+
+Enedi is in active development. Studio targets macOS first, with Windows support in progress.
+
+We're building a library and marketplace where creators can publish rulesets, adventures, art and audio for other groups to use. **The marketplace is not open for sales.** The plan is to keep play free and offer subscriptions for creators.
+
+## Inside the repository
+
+| Area | Where to look |
+| --- | --- |
+| Native Studio | [Rust app](studio/) · [Procedure editor](studio/src/procedure_ui.rs) · [Scenario board](studio/src/board.rs) · [Table Designer](studio/src/table_designer.rs) |
+| Rules and campaign host | [Engine guide](engine/README.md) · [Procedures](engine/dmcore/procedures.py) · [Campaign state](engine/dmcore/state.py) · [Table server](engine/dmcore/serve.py) |
+| GM and playtesting | [GM](engine/dmcore/gm.py) · [Automated players](engine/dmcore/synthetic_play.py) · [Playtest reports](engine/dmcore/playtest_stats.py) |
+| Content | [Rulesets](engine/rulesets/) · [Scenarios](engine/scenarios/) · [Slipway starter](site/slipway-starter.yaml) |
+
+<details>
+<summary>Development setup for authorised builds</summary>
+
+From the repository root, use Python 3.13 and the [Studio Rust toolchain](studio/rust-toolchain.toml). Studio fetches Rune from Git during the build. Voice input also needs FFmpeg.
+
+```sh
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r engine/requirements.txt
+(cd studio && cargo run --locked)
 ```
 
-Studio needs a current Rust toolchain. The interface crate is fetched from Git during the build.
+To try the Slipway from the same computer without a model, run the following from the repository root with the virtual environment active.
 
-## Run a table from the terminal
-
-The host targets Python 3.13.
-
-```bash
+```sh
 cd engine
-python3 -m pip install -r requirements.txt
-python3 -m pip install "maturin>=1.7,<2"
-maturin build --manifest-path ../core/Cargo.toml --features python -o ../wheels
-python3 -m pip install --no-index --find-links=../wheels enedi-core
-PYTHONPATH=. python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
+python -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml --provider scripted --host 127.0.0.1
 ```
 
-`serve` prints a tokenised URL on the local network. Open it on a phone on the same Wi-Fi. `--provider scripted` runs that table with no model.
+Open the join URL printed by the host. For phones on a trusted local network, omit the `--host 127.0.0.1` option and use the LAN join link. Only share join links with people you trust at the table.
 
-## Read next
+</details>
 
-- [docs/concept.md](docs/concept.md) — the product concept.
-- [docs/ownership.md](docs/ownership.md) — who decides each part of a campaign.
-- [engine/README.md](engine/README.md) — the host and the phone table.
-- [core/README.md](core/README.md) — the authoring compiler and rehearsal.
+<details>
+<summary>Enedi brand assets</summary>
+
+The two standing stones sit alongside the Enedi wordmark. The [light](site/assets/enedi/lockup.svg) and [dark](site/assets/enedi/lockup-dark.svg) versions share the same proportions. Studio and the site use IM Fell English for headings, IM Fell English SC for labels and Alegreya for body text.
+
+| Ink | Bone | Red | Muted |
+| --- | --- | --- | --- |
+| `#181511` | `#F5E8D0` | `#851F1B` | `#5C5348` |
+
+</details>
+
+## Licence
+
+Copyright © 2026 Justin French. All rights reserved.
+
+This repository is public for inspection. Enedi is proprietary software. Publication grants no licence to reuse the code or game content. The project does not accept contributions or pull requests. See the [licence](LICENSE) and [contribution policy](CONTRIBUTING.md).
