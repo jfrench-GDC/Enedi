@@ -7,8 +7,8 @@ alwaysApply: true
 
 `docs/acceptance/requirements.yaml` holds the requirement. `docs/acceptance/locks.json` hashes the acceptance lines.
 
-- Update status and evidence. Do not rewrite acceptance lines to fit the implementation.
-- A wording change needs an entry in `docs/acceptance/approvals.yaml` for the new hash.
-- `complete` requires every `required_evidence` file to exist. `python -m tools.quality.acceptance` must pass.
-- P1A-12 is partial. A digest, an index, or `test_field_consumers.py` does not close it.
+- Update status and evidence. Do not delete an id, drop an evidence category, or rewrite acceptance lines to fit the implementation.
+- A wording change needs an entry in `docs/acceptance/approvals.yaml` with the new hash, the approver, and the reason. Removing an id needs `action: remove` with the same attribution.
+- `complete` requires a distinct test file per evidence category. The file must name the requirement id, and the behavioural test must pass. `python -m tools.quality.acceptance` must pass.
+- P1A-12 is partial. A digest, an index, `README.md`, or `test_field_consumers.py` does not close it.
 - A behavioural gap stays listed. It is not removed by narrowing the sentence.

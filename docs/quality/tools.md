@@ -28,6 +28,10 @@ Do not add a new required workflow until it passes on a clean checkout. Mutation
 
 Semgrep and markdownlint are optional later. They are not a reason to block a feature that already has lifecycle evidence.
 
+## Commands
+
+`just verify` runs the acceptance register, the contrast pairs, and `tools/quality`. `just review` prints every requirement that is not complete and exits non-zero while any remain. `just verify-studio`, `just verify-visual`, `just verify-accessibility`, and `just capture-studio` fail on purpose: the Studio inspection CLI, application baselines, and axe scans of the real desks are not in place. The same names run as `python -m tools.quality.commands <name>`.
+
 ## Agent tools
 
 `.cursor/mcp.json` starts Playwright MCP and Context7 at pinned versions so an agent can drive a browser and read current library docs. GitHub MCP stays off because this environment already has `gh`. Figma stays off. The marketing site is the public visual identity. `design/references/workbench-v1.3/index.html` is the authoring workflow.

@@ -1,51 +1,699 @@
 # Locked acceptance text. Status and evidence may move. The acceptance lines
-# may change only with an entry in approvals.yaml. See docs/acceptance/README.md.
+# and the required evidence categories may change only with an entry in
+# approvals.yaml. See docs/acceptance/README.md.
 
 requirements:
-  - id: P1A-12
-    title: Executable field coverage
-    phase: p1a
-    acceptance:
-      - Every executable field has a runtime consumer
-      - Mutating the field changes observable behaviour
-      - Unrelated consumers remain unchanged
-      - Behaviour survives save and reload
-    required_evidence:
-      - behavioural_test
-      - negative_control
-      - persistence_test
-    evidence:
-      behavioural_test: engine/tests/test_executable_fields.py
-    status: partial
-    notes: >
-      1b8bf3e marked this complete because the compiler index and digest
-      changed. engine/tests/test_field_consumers.py still checks that compiler
-      record, and that record is not acceptance. The inventory test shows
-      eight edits change a later play. It does not cover every field, an
-      unrelated control, or save and reload.
+- id: P1A-12
+  title: Executable field coverage
+  phase: p1a
+  acceptance:
+  - Every executable field has a runtime consumer
+  - Mutating the field changes observable behaviour
+  - Unrelated consumers remain unchanged
+  - Behaviour survives save and reload
+  required_evidence:
+  - behavioural_test
+  - negative_control
+  - persistence_test
+  evidence:
+    behavioural_test: engine/tests/test_executable_fields.py
+  status: partial
+  notes: '1b8bf3e marked this complete because the compiler index and digest changed. engine/tests/test_field_consumers.py
+    still checks that compiler record, and that record is not acceptance. The inventory test shows eight
+    edits change a later play. It does not cover every field, an unrelated control, or save and reload.
 
-  - id: P1A-09
-    title: One canonical authoring document
-    phase: p1a
-    acceptance:
-      - A Studio document, the Rust ruleset, and the installed host plan round-trip with stable identities
-      - Supported mechanics keep the same executable result
-      - An unknown format is refused
-    required_evidence:
-      - behavioural_test
-      - persistence_test
-    status: partial
+    '
+- id: P1A-09
+  title: One canonical authoring document
+  phase: p1a
+  acceptance:
+  - A Studio document, the Rust ruleset, and the installed host plan round-trip with stable identities
+  - Supported mechanics keep the same executable result
+  - An unknown format is refused
+  required_evidence:
+  - behavioural_test
+  - persistence_test
+  status: partial
+- id: P1A-11
+  title: Rehearsal and live play share execution
+  phase: p1a
+  acceptance:
+  - Rehearsal and live play agree on guards, nested calls, interruptions, timing, and progression
+  - Agreement is not limited to the check margin
+  required_evidence:
+  - behavioural_test
+  - negative_control
+  status: partial
+  notes: 'Margin, a payment, and a modifier addition already share resolution. The rest of this acceptance
+    line is still open.
 
-  - id: P1A-11
-    title: Rehearsal and live play share execution
-    phase: p1a
-    acceptance:
-      - Rehearsal and live play agree on guards, nested calls, interruptions, timing, and progression
-      - Agreement is not limited to the check margin
-    required_evidence:
-      - behavioural_test
-      - negative_control
-    status: partial
-    notes: >
-      Margin, a payment, and a modifier addition already share resolution.
-      The rest of this acceptance line is still open.
+    '
+- id: P0-A
+  title: Make turn advancement transactional, logged and replayable
+  acceptance:
+  - Make turn advancement transactional, logged and replayable. Done in 49a7a88.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: P0-B
+  title: Restore campaigns and replays independently of the original authoring profile
+  acceptance:
+  - Restore campaigns and replays independently of the original authoring profile. Done in 49a7a88.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '01'
+  title: Cross-platform builds, CI and installed Rust verification
+  acceptance:
+  - Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf is green on macOS
+    and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '02'
+  title: Live seated Rust execution and resumption
+  acceptance:
+  - Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and
+    a paused procedure resumes.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '03'
+  title: Executor pinning, save compatibility and content versioning
+  acceptance:
+  - Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin
+    is refused, and replay uses the pinned runtime when the authoring profile is gone.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '04'
+  title: Custom dice, conditions, modifiers and expiry
+  acceptance:
+  - Custom dice, conditions, modifiers and expiry. Custom faces, a condition modifier, and one-turn expiry
+    survive a reload.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '05'
+  title: Automated, Assisted, Manual and Adjudicated interaction modes
+  acceptance:
+  - Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the installed
+    bridge.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '06'
+  title: Compilation of authored rules, costs, guards and helpers
+  acceptance:
+  - Compilation of authored rules, costs, guards and helpers. Valid costs, guards, and helpers compile,
+    and the installed job runs that suite.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '07'
+  title: Nested procedures, scoped results and suspended execution
+  acceptance:
+  - Nested procedures, scoped results and suspended execution. A helper returns its own result, and a
+    manual helper stays suspended until continue.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: 08
+  title: Deterministic multiplayer replay and complete state verification
+  acceptance:
+  - Deterministic multiplayer replay and complete state verification. Seated replay keeps both players,
+    the GM, and a reload, and a changed hit-point total is rejected.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: R1
+  title: The ownership ledger is [docs/ownership
+  acceptance:
+  - The ownership ledger is [docs/ownership.md](ownership.md). Each row names the Python caller, the Rust
+    owner, the regression, and the condition for deleting the Python path.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: R2
+  title: Command schema is 1
+  acceptance:
+  - Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`,
+    `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored
+    result, including a rules refusal. A different payload is a conflict. A later change to the campaign
+    does not reopen a stored refusal. Any other schema is refused.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: R3
+  title: A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution
+  acceptance:
+  - A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`,
+    `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A
+    Python pin still uses that legacy path.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: R4
+  title: The executor is recorded before the first seat projection
+  acceptance:
+  - The executor is recorded before the first seat projection. That projection's actions, blocked reasons,
+    resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE`
+    instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: R5
+  title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
+  acceptance:
+  - Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds
+    the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision
+    ticket is rejected again on replay. The host still walks the action log so the saved roller stream
+    stays intact. The latest native Windows and macOS jobs were red with no logs, so this still needs
+    a green installed-wheel run.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: R6
+  title: Make Rust mandatory for supported new campaigns, with explicit legacy compatibility
+  acceptance:
+  - Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign
+    requires the Rust core. A save already pinned to Python, including played progress that never recorded
+    an executor, stays on Python. An unknown pin is refused.
+  required_evidence:
+  - behavioural_test
+  status: partial
+  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+- id: '10'
+  title: Compile the complete editable Studio document
+  acceptance:
+  - 'Compile the complete editable Studio document. `document::compile_bundle` is the editor path and
+    keeps characters, kit, world, engine values, seats, and book links when the book has no procedures.
+    The host plan publishes owned resources (`ada.nerve`, `lamp.light`, `fog.severity`) and lowers a versioned
+    play to a procedure. Still open: table layouts as played seats, and a recorded comparison of the Studio
+    report and the host plan on the installed wheel. `import_checks` stays the procedure-only importer.'
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '22'
+  title: A seated command that carries an id is stored once, including a rules refusal, and that refusal
+    commits with its replay entry
+  acceptance:
+  - 'A seated command that carries an id is stored once, including a rules refusal, and that refusal commits
+    with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every
+    outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is
+    the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own
+    ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent.
+    Still open: the same suite on the installed Rust extension after CI is green.'
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '24'
+  title: The native dependency ledger is [docs/native-dependencies
+  acceptance:
+  - 'The native dependency ledger is [docs/native-dependencies.md](native-dependencies.md). Supported
+    blank procedure games run on Rust. Dicebound, Ember, BRP / Call of Cthulhu, and the other catalogue
+    families stay on their Python builtins. Still open: replacement tests and before-and-after play for
+    each native decision that moves.'
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '25'
+  title: Separate Rust compiler, evaluator, execution, projection and replay responsibilities
+  acceptance:
+  - Separate Rust compiler, evaluator, execution, projection and replay responsibilities.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '26'
+  title: Reduce Python gameplay integration to a thin host adapter
+  acceptance:
+  - Reduce Python gameplay integration to a thin host adapter.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '27'
+  title: Break up Studio's large application model into focused modules
+  acceptance:
+  - Break up Studio's large application model into focused modules.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '28'
+  title: Consolidate saving, loading, importing, migration and version handling
+  acceptance:
+  - Consolidate saving, loading, importing, migration and version handling.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '29'
+  title: Remove duplicated indexing, compilation, availability and status calculations
+  acceptance:
+  - Remove duplicated indexing, compilation, availability and status calculations.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '30'
+  title: Remove obsolete code, redundant adapters, disconnected controls and unused flags
+  acceptance:
+  - Remove obsolete code, redundant adapters, disconnected controls and unused flags.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '31'
+  title: Standardise diagnostics, instrumentation and performance measurements
+  acceptance:
+  - Standardise diagnostics, instrumentation and performance measurements.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '13'
+  title: Procedures and expressions
+  acceptance:
+  - Typed inputs and outputs.
+  - Arithmetic and derived values.
+  - Comparisons and logical conditions.
+  - Target selection.
+  - Result bands and degrees of success.
+  - Branches and nested effects.
+  - Bounded loops.
+  - Reusable helper procedures.
+  - Explicit return values.
+  - Circular dependency detection.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '14'
+  title: Resources, costs and ownership
+  acceptance:
+  - Personal resources.
+  - Shared resources.
+  - Object-owned resources.
+  - Location-owned resources.
+  - Multiple simultaneous costs.
+  - Conditional payments.
+  - Refunds and refusal handling.
+  - Minimum and maximum bounds.
+  - Independent instance ownership.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '15'
+  title: Timing, reactions and interrupts
+  acceptance:
+  - Before and after execution windows.
+  - Simultaneous decisions.
+  - Reaction allowances.
+  - Priority resolution.
+  - Protected execution steps.
+  - Nested interruptions.
+  - Pass and decline handling.
+  - Suspended execution across restarts.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '16'
+  title: Characters and progression
+  acceptance:
+  - Custom character schemas.
+  - Fields and attributes.
+  - Tracks and face grids.
+  - Proficiencies.
+  - Character creation budgets.
+  - Progression thresholds.
+  - Loadout limitations.
+  - Injuries and permanent losses.
+  - Reversible conditions and cures.
+  - Character validation.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '17'
+  title: Kit and abilities
+  acceptance:
+  - Object templates.
+  - Independent object instances.
+  - Equipment and inventory.
+  - Equip, stow and swap.
+  - Granted actions.
+  - Passive and active abilities.
+  - Costs, targeting and timing.
+  - Tags and conditional interactions.
+  - Ability removal and revocation.
+  - Versioned ability definitions.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '18'
+  title: Dice and pools
+  acceptance:
+  - Standard and custom dice.
+  - Weighted faces.
+  - Symbols and blanks.
+  - Multiple dice and pools.
+  - Rerolls.
+  - Keep and discard.
+  - Symbol cancellation.
+  - Derived readings.
+  - Tie resolution.
+  - Probability verification.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '19'
+  title: Cards, decks, zones and tokens
+  acceptance:
+  - Deck construction.
+  - Hands and private information.
+  - Draw and discard.
+  - Shuffle and reshuffle.
+  - Markets and purchasing.
+  - Zone capacity.
+  - Transfers and ownership.
+  - Reveal and conceal.
+  - Token placement and movement.
+  - Card-triggered procedures.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '20'
+  title: World and time
+  acceptance:
+  - Places and connections.
+  - Travel requirements.
+  - Environmental modifiers.
+  - Climate and weather.
+  - Conditions and durations.
+  - Clocks and thresholds.
+  - Preparatory and counted actions.
+  - Scheduled events.
+  - Random tables.
+  - Table result consumers.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '21'
+  title: Scenario, knowledge and GM integration
+  acceptance:
+  - Scenario state.
+  - Facts and knowledge.
+  - Objectives and progression.
+  - Graph relationships.
+  - Discovery and revelation.
+  - Narrative event triggers.
+  - Human GM decisions.
+  - AI GM permissions.
+  - Player and spectator visibility.
+  - Prevention of unauthorised information grants.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '23'
+  title: Book and Engine integration
+  acceptance:
+  - Migrate existing executable Book mechanics.
+  - Maintain one executable identity per rule.
+  - Generate readable rules from executable definitions.
+  - Preserve editable guidance and advice.
+  - Maintain source references.
+  - Update generated explanations when mechanics change.
+  - Invalidate affected test evidence.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '32'
+  title: Overview
+  acceptance:
+  - Working-copy status.
+  - Compiled system counts.
+  - Runnable and incomplete procedures.
+  - Outstanding issues.
+  - Recent tests.
+  - Cross-system dependencies.
+  - Clickable summaries.
+  - Guided empty states.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '33'
+  title: Engine catalogue
+  acceptance:
+  - Procedure groups and categories.
+  - Search and filtering.
+  - Player actions and internal helpers.
+  - Actor selection.
+  - Requirements.
+  - Authority and visibility.
+  - Inputs and outputs.
+  - Callers and consumers.
+  - Persistent selection.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '34'
+  title: Engine procedure authoring
+  acceptance:
+  - Structured step creation.
+  - Typed operand editors.
+  - Calculations and comparisons.
+  - Result routing.
+  - Nested branches.
+  - Procedure call mapping.
+  - Decision configuration.
+  - Target selection.
+  - Copy, move, extract and delete steps.
+  - Undo and redo.
+  - Complete authoring without JSON.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '35'
+  title: Connections and sources
+  acceptance:
+  - What this procedure reads.
+  - What it changes.
+  - What it calls.
+  - What it unlocks.
+  - What it offers.
+  - Where it is used.
+  - Broken dependency detection.
+  - Impact previews.
+  - Navigation to exact source fields.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '36'
+  title: Engine values
+  acceptance:
+  - Numbers and constants.
+  - Switches.
+  - Lists.
+  - Dice definitions.
+  - Tables.
+  - Resources and tracks.
+  - Scope and ownership.
+  - Bounds and defaults.
+  - Inheritance and overrides.
+  - Reset behaviour.
+  - Direct and indirect consumers.
+  - Live impact previews.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '41'
+  title: Book
+  acceptance:
+  - Generated readable rules.
+  - Editable guidance.
+  - Chapter navigation.
+  - Create linked Engine procedures.
+  - Navigate between prose and mechanics.
+  - Stale content indicators.
+  - Single-source executable ownership.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '43'
+  title: Try It
+  acceptance:
+  - Selected procedure testing.
+  - Reusable test cases.
+  - Actor and seat selection.
+  - Starting-state configuration.
+  - Forced dice and inputs.
+  - Decision responses.
+  - Repeat and reset.
+  - Before-and-after comparison.
+  - Execution traces.
+  - Plain-language explanations.
+  - Newly available actions.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '44'
+  title: Review
+  acceptance:
+  - Compilation diagnostics.
+  - Broken references.
+  - Missing consumers.
+  - Failed test cases.
+  - Coverage reporting.
+  - Native dependencies.
+  - Stale evidence.
+  - Direct navigation to problems.
+  - Publishing readiness.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '37'
+  title: Characters
+  acceptance:
+  - Sheet designer, tracks, face grids, budgets, character creation and loadouts
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '38'
+  title: Kit
+  acceptance:
+  - Items, cards, tokens, dice, abilities, effects and instance editing
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '39'
+  title: World
+  acceptance:
+  - Places, connections, environmental rules, conditions, clocks and tables
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '40'
+  title: Table Designer
+  acceptance:
+  - Components, zones, prompts, seat-specific previews and live bindings
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '42'
+  title: Scenario and board
+  acceptance:
+  - Locations, objectives, facts, participants, triggers and GM rulings
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '48'
+  title: General usability
+  acceptance:
+  - Keyboard navigation, accessibility, focus, recovery, undo and search
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '49'
+  title: Contextual testing
+  acceptance:
+  - Embedded Try It, explanations and error recovery
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '45'
+  title: Visual and interaction design
+  acceptance:
+  - Match the v1.3 mockup's visual hierarchy.
+  - Illustrated paper workspace.
+  - Dark navigation and contextual inspector.
+  - Consistent typography and spacing.
+  - Clear icons, medals and status treatments.
+  - Reusable components.
+  - Context-sensitive editing.
+  - Human-readable rule construction.
+  - Guided first-rule creation.
+  - Editable starting patterns for common mechanics.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: P3-workspaces
+  title: Required v1.3 test workspaces
+  acceptance:
+  - Look harder.
+  - Roll the pool.
+  - Check a play.
+  - Light.
+  - React.
+  - Boss dice.
+  - Omens.
+  - Dock clock.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '50'
+  title: Cross-system regression testing
+  acceptance:
+  - 'CP-01: Changing difficulty changes outcomes, rewards and subsequent actions'
+  - 'CP-02: Editing a character face changes proficiency and spend eligibility'
+  - 'CP-03: Changing reaction allowance changes available responses'
+  - 'CP-04: Equipment changes environmental and character interactions'
+  - 'CP-05: Action timing changes clocks and scheduled events'
+  - 'CP-06: Injury and cure change subsequent checks correctly'
+  - 'CP-07: Knowledge grants propagate through authorised systems'
+  - 'CP-08: Shared procedures work across equipment, symbols and cooperative play'
+  - 'CP-09: Broken dependencies and missing consumers prevent invalid execution'
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '51'
+  title: Independent authoring benchmarks
+  acceptance:
+  - Recreate the page 109 Search mechanic.
+  - Create an original dice game.
+  - Create an original deckbuilder.
+  - Create an original cooperative game.
+  - Author the selected Dicebound scenario.
+  - Author Nightmare Dock.
+  - Complete GM-led scenario testing.
+  - Complete multiplayer restart testing.
+  - Demonstrate non-Dicebound uses of each general-purpose operation.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '53'
+  title: Marketplace and packages
+  acceptance:
+  - Ruleset packaging.
+  - Scenario packaging.
+  - Dependency declarations.
+  - Compatibility checking.
+  - Package validation.
+  - Import and installation.
+  - Listings and ownership.
+  - Version updates.
+  - Campaign version pinning.
+  - Rollback.
+  - Intentional campaign upgrades.
+  required_evidence:
+  - behavioural_test
+  status: open
+- id: '54'
+  title: Final release approval
+  acceptance:
+  - Independent blank-project authoring.
+  - Two real multiplayer seats.
+  - Existing game compatibility.
+  - GM-led scenario.
+  - Complete cross-system propagation.
+  - Independent marketplace package installation.
+  required_evidence:
+  - behavioural_test
+  status: open

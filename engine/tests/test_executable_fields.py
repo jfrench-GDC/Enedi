@@ -1,4 +1,4 @@
-"""Each named executable edit has to change a later play, not only a digest.
+"""P1A-12. Each named executable edit has to change a later play, not only a digest.
 
 Presentation text is classified on its own: it may be stored and must not
 change the plan. A name in the inventory with no demonstration fails.
