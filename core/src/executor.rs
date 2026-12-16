@@ -928,6 +928,9 @@ impl Runner {
             .unwrap_or_else(|| "roll".into());
         let count = int_or_zero(&self.eval(step.get("count").unwrap_or(&json!({"lit": 1})))?);
         let sides = as_i64(step.get("sides")).filter(|n| *n != 0).unwrap_or(10);
+        if let Some(die) = self.instrument_die(step) {
+            return self.instrument_roll(step, &name, count, sides, &die);
+        }
         let Some(mut faces) = self.draw_faces(&name, count, sides)? else {
             return Ok("wait");
         };
@@ -1026,6 +1029,10 @@ impl Runner {
                 value,
                 modifier.get("source").map(json_str).unwrap_or_default(),
             ));
+        }
+        for (label, value, source) in self.condition_bonus() {
+            bonus += value;
+            parts.push((label, value, source));
         }
         let final_total = base + bonus;
         let against = if step.get("against").is_some() {
@@ -2039,6 +2046,329 @@ impl Runner {
         self.top_mut().map["locals"][&name] = local;
     }
 
+    fn instrument_die(&self, step: &Value) -> Option<Value> {
+        let name = step.get("instrument").and_then(Value::as_str)?;
+        if name.is_empty() || name == "family" || name == "storyteller" {
+            return None;
+        }
+        self.doc
+            .get("instruments")
+            .and_then(Value::as_array)?
+            .iter()
+            .find(|row| {
+                row.get("id").and_then(Value::as_str) == Some(name)
+                    && row
+                        .get("faces")
+                        .and_then(Value::as_array)
+                        .is_some_and(|faces| !faces.is_empty())
+            })
+            .cloned()
+    }
+
+    fn condition_bonus(&self) -> Vec<(String, i64, String)> {
+        let Some(frame) = self.stack.last() else {
+            return Vec::new();
+        };
+        let actor = frame.map.get("actor").and_then(Value::as_str).unwrap_or("");
+        let proc_id = frame.map.get("id").and_then(Value::as_str).unwrap_or("");
+        let Some(catalog) = self.doc.get("conditions").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut parts = Vec::new();
+        for active in &self.conditions {
+            if active.get("owner").and_then(Value::as_str) != Some(actor) {
+                continue;
+            }
+            let id = active.get("id").and_then(Value::as_str).unwrap_or("");
+            let Some(spec) = catalog
+                .iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                continue;
+            };
+            let label = spec
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id);
+            for modifier in spec
+                .get("modifiers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if modifier.get("target").and_then(Value::as_str) != Some(proc_id) {
+                    continue;
+                }
+                let delta = delta_of(modifier.get("delta"));
+                if delta != 0 {
+                    parts.push((label.to_string(), delta, id.to_string()));
+                }
+            }
+        }
+        parts
+    }
+
+    fn instrument_roll(
+        &mut self,
+        step: &Value,
+        name: &str,
+        count: i64,
+        sides: i64,
+        die: &Value,
+    ) -> Result<&'static str, String> {
+        let Some(faces) = self.draw_instrument(name, count, sides, die)? else {
+            return Ok("wait");
+        };
+        let numbers = numeric_faces(&faces);
+        let mode = step.get("mode").and_then(Value::as_str).unwrap_or("sum");
+        let (base, successes) = if mode == "successes" {
+            let threshold = if step
+                .get("success_at")
+                .map(|v| v.is_object())
+                .unwrap_or(false)
+            {
+                int_or_zero(&self.eval(step.get("success_at").unwrap())?)
+            } else {
+                as_i64(step.get("success_at")).unwrap_or(0)
+            };
+            let ones = if truthy(step.get("cancel_ones")) {
+                numbers.iter().filter(|face| **face == 1).count() as i64
+            } else {
+                0
+            };
+            let raw = numbers.iter().filter(|face| **face >= threshold).count() as i64;
+            let base = if truthy(step.get("cancel_ones")) {
+                (raw - ones).max(0)
+            } else {
+                raw
+            };
+            (base, Some(base))
+        } else {
+            let base = match mode {
+                "highest" => numbers.iter().copied().max().unwrap_or(0),
+                "lowest" => numbers.iter().copied().min().unwrap_or(0),
+                _ => numbers.iter().sum(),
+            };
+            (base, None)
+        };
+        let mut parts = vec![(
+            "base".into(),
+            base,
+            step.get("source")
+                .map(json_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| name.to_string()),
+        )];
+        let mut bonus = 0;
+        for modifier in step
+            .get("modifiers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let value = int_or_zero(&self.eval(modifier.get("value").unwrap_or(&Value::Null))?);
+            bonus += value;
+            parts.push((
+                modifier
+                    .get("label")
+                    .map(json_str)
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| "modifier".into()),
+                value,
+                modifier.get("source").map(json_str).unwrap_or_default(),
+            ));
+        }
+        for (label, value, source) in self.condition_bonus() {
+            bonus += value;
+            parts.push((label, value, source));
+        }
+        let final_total = base + bonus;
+        let against = if step.get("against").is_some() {
+            let n = int_or_zero(&self.eval(&step["against"])?);
+            parts.push(("required".into(), n, "difficulty".into()));
+            Some(n)
+        } else {
+            None
+        };
+        let margin = against.map(|n| final_total - n);
+        let successes_n = successes.unwrap_or(final_total);
+        self.store_mixed(step, &faces, &numbers, successes_n, margin.unwrap_or(0));
+        let cap_name = name.to_string();
+        let idx = self.stack.len() - 1;
+        if let Some(cap) = self.stack[idx]
+            .map
+            .get_mut("captures")
+            .and_then(Value::as_object_mut)
+            .and_then(|map| map.get_mut(&cap_name))
+        {
+            cap["readings"]["sum"] = json!(numbers.iter().sum::<i64>());
+            cap["bonus"] = json!(bonus);
+            cap["against"] = against.map(|n| json!(n)).unwrap_or(Value::Null);
+            cap["mode"] = json!(mode);
+            if mode == "successes" {
+                cap["readings"]["successes"] = json!(successes.unwrap_or(0));
+                cap["readings"]["margin"] = json!(successes.unwrap_or(0));
+            } else {
+                cap["readings"]["successes"] = json!(final_total);
+                cap["readings"]["margin"] = json!(margin.unwrap_or(0));
+            }
+            cap["value"] = cap["readings"]["successes"].clone();
+        }
+        self.explain(&parts, final_total, against, margin);
+        Ok("next")
+    }
+
+    fn store_mixed(
+        &mut self,
+        step: &Value,
+        faces: &[Value],
+        numbers: &[i64],
+        successes: i64,
+        margin: i64,
+    ) {
+        let name = step
+            .get("as")
+            .map(json_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| "roll".into());
+        let mut readings = readings_of(numbers, Some(successes), Some(margin), None);
+        if let Some(map) = readings.as_object_mut() {
+            map.insert("count".into(), json!(faces.len()));
+        }
+        let local = readings
+            .get("successes")
+            .cloned()
+            .or_else(|| readings.get("sum").cloned())
+            .unwrap_or(json!(0));
+        let summed = readings.get("sum").cloned().unwrap_or(json!(0));
+        let source = format!(
+            "{}:{}",
+            self.top().map["id"].as_str().unwrap_or(""),
+            self.key_of(self.stack.len() - 1)
+        );
+        let owner = self.top().map["actor"].clone();
+        let shown = Value::Array(faces.to_vec());
+        let cap = json!({
+            "type": "roll", "faces": shown, "original": shown, "revisions": [],
+            "readings": readings, "scope": step.get("scope").cloned().unwrap_or(json!("procedure")),
+            "lifetime": step.get("lifetime").cloned().unwrap_or(json!("retained")),
+            "visibility": step.get("visibility").cloned().unwrap_or(json!("public")),
+            "owner": owner, "source": source, "level": Value::Null,
+            "value": summed
+        });
+        self.top_mut().map["captures"][&name] = cap;
+        self.top_mut().map["locals"][&name] = local;
+    }
+
+    fn draw_instrument(
+        &mut self,
+        name: &str,
+        count: i64,
+        sides: i64,
+        die: &Value,
+    ) -> Result<Option<Vec<Value>>, String> {
+        let supply = die
+            .get("faces")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let forced = self
+            .force
+            .get(name)
+            .and_then(Value::as_array)
+            .is_some_and(|faces| !faces.is_empty());
+        if !self.external_roller || forced {
+            return Ok(Some(self.instrument_faces(name, count, &supply)?));
+        }
+        let key = self.key_of(self.stack.len() - 1);
+        let supplied = self
+            .top()
+            .map
+            .get("mem")
+            .and_then(|mem| mem.get(&key))
+            .and_then(|slot| slot.get("value"))
+            .cloned();
+        if let Some(value) = supplied {
+            let drawn = value
+                .get("faces")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if drawn.len() != count.max(0) as usize {
+                return Err("roll face count".into());
+            }
+            if let Some(slot) = self
+                .top_mut()
+                .map
+                .get_mut("mem")
+                .and_then(|mem| mem.get_mut(&key))
+            {
+                slot["phase"] = json!("done");
+                if let Some(map) = slot.as_object_mut() {
+                    map.remove("value");
+                }
+            }
+            self.tape
+                .push(json!({"name": name, "faces": drawn, "forced": false}));
+            return Ok(Some(drawn));
+        }
+        let procedure = self.top().map.get("id").cloned().unwrap_or(json!(""));
+        self.pause = json!({
+            "kind": "waiting_roll",
+            "name": name,
+            "count": count.max(0),
+            "sides": sides,
+            "key": key,
+            "procedure": procedure,
+            "instrument": die.get("id").cloned().unwrap_or(Value::Null),
+            "supply": supply,
+        });
+        self.top_mut().map.insert("waiting_key".into(), json!(key));
+        Ok(None)
+    }
+
+    fn instrument_faces(
+        &mut self,
+        name: &str,
+        count: i64,
+        supply: &[Value],
+    ) -> Result<Vec<Value>, String> {
+        let count = count.max(0) as usize;
+        let forced = self
+            .force
+            .get(name)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let taken = if !forced.is_empty() {
+            let mut nums: Vec<Value> = forced.iter().take(count).cloned().collect();
+            let rest = forced.into_iter().skip(count).collect::<Vec<_>>();
+            self.force.insert(name.into(), Value::Array(rest));
+            while nums.len() < count {
+                nums.push(self.roll_supply_face(supply)?);
+            }
+            self.tape
+                .push(json!({"name": name, "faces": nums.clone(), "forced": true}));
+            nums
+        } else {
+            let mut nums = Vec::with_capacity(count);
+            for _ in 0..count {
+                nums.push(self.roll_supply_face(supply)?);
+            }
+            self.tape
+                .push(json!({"name": name, "faces": nums.clone(), "forced": false}));
+            nums
+        };
+        Ok(taken)
+    }
+
+    fn roll_supply_face(&mut self, supply: &[Value]) -> Result<Value, String> {
+        let total = supply_total(supply)?;
+        let ticket = self.rng.face(total);
+        face_at(supply, ticket)
+    }
+
     fn draw_faces(
         &mut self,
         name: &str,
@@ -2405,20 +2735,13 @@ impl Runner {
             }
         }
         for (key, value) in &pairs {
-            let exists = self
-                .top()
-                .map
-                .get("locals")
-                .and_then(|m| m.get(key))
-                .is_some();
-            if !exists {
-                let kind = if value.is_boolean() {
-                    "boolean"
-                } else {
-                    "number"
-                };
-                self.bind(key, value.clone(), kind, "procedure", "temporary", "public");
-            }
+            // The return replaces a same-named local so the caller can read it.
+            let kind = if value.is_boolean() {
+                "boolean"
+            } else {
+                "number"
+            };
+            self.bind(key, value.clone(), kind, "procedure", "temporary", "public");
         }
     }
 
@@ -2629,12 +2952,16 @@ impl Runner {
                 .cloned()
                 .unwrap_or(Value::Null));
         }
-        if let Some(parent) = frame.parent.and_then(|i| self.stack.get(i)) {
-            if let Some(value) = parent.map.get("captures").and_then(|m| m.get(refer)) {
-                return Ok(value.clone());
-            }
-            if let Some(value) = parent.map.get("locals").and_then(|m| m.get(refer)) {
-                return Ok(value.clone());
+        let parent_index = frame.parent;
+        let declared = declares_parent_read(&frame.map, refer);
+        if declared {
+            if let Some(parent) = parent_index.and_then(|i| self.stack.get(i)) {
+                if let Some(value) = parent.map.get("captures").and_then(|m| m.get(refer)) {
+                    return Ok(value.clone());
+                }
+                if let Some(value) = parent.map.get("locals").and_then(|m| m.get(refer)) {
+                    return Ok(value.clone());
+                }
             }
         }
         Err(format!("missing reference {refer}"))
@@ -2659,10 +2986,15 @@ impl Runner {
 
     fn capture(&self, name: String) -> Result<Value, String> {
         let mut index = Some(self.stack.len() - 1);
+        let mut hopped = false;
         while let Some(i) = index {
             if let Some(cap) = self.stack[i].map.get("captures").and_then(|m| m.get(&name)) {
                 return Ok(cap.clone());
             }
+            if !hopped && !declares_parent_read(&self.stack[i].map, &name) {
+                break;
+            }
+            hopped = true;
             index = self.stack[i].parent;
         }
         Err(format!("missing reference {name}"))
@@ -3240,12 +3572,27 @@ impl Runner {
 
     fn close_top(&mut self) -> Frame {
         let frame = self.stack.pop().unwrap();
-        self.projection.push(json!({
+        let mut entry = json!({
             "locals_meta": frame.map.get("locals_meta").cloned().unwrap_or(json!({})),
             "outputs": frame.map.get("outputs").cloned().unwrap_or(json!({}))
-        }));
-        if let Some(parent) = frame.parent.and_then(|i| self.stack.get_mut(i)) {
+        });
+        if frame.parent.is_some() {
             if let Some(captures) = frame.map.get("captures").and_then(Value::as_object) {
+                if !captures.is_empty() {
+                    entry["captures"] = Value::Object(captures.clone());
+                }
+            }
+        }
+        self.projection.push(entry);
+        let mark = self.projection.len();
+        let id = frame.map.get("id").map(json_str).unwrap_or_default();
+        let kept = frame
+            .map
+            .get("captures")
+            .and_then(Value::as_object)
+            .cloned();
+        if let Some(parent) = frame.parent.and_then(|i| self.stack.get_mut(i)) {
+            if let Some(captures) = kept {
                 let dest = parent
                     .map
                     .entry("captures")
@@ -3254,6 +3601,7 @@ impl Runner {
                     .unwrap();
                 for (name, cap) in captures {
                     dest.entry(name.clone()).or_insert_with(|| cap.clone());
+                    dest.insert(format!("{id}.{name}.{mark}"), cap);
                 }
             }
             if let Some(key) = parent
@@ -3471,6 +3819,99 @@ fn optional_bool(value: &Value) -> Option<bool> {
         Value::String(text) => Some(!text.is_empty()),
         _ => None,
     }
+}
+
+fn declares_parent_read(frame: &Map<String, Value>, name: &str) -> bool {
+    frame
+        .get("procedure")
+        .and_then(|proc| proc.get("reads"))
+        .and_then(Value::as_array)
+        .is_some_and(|reads| {
+            reads.iter().any(|read| {
+                read.get("name").and_then(Value::as_str) == Some(name)
+                    && read
+                        .get("scope")
+                        .and_then(Value::as_str)
+                        .unwrap_or("parent")
+                        == "parent"
+            })
+        })
+}
+
+fn delta_of(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
+        Some(Value::Object(map)) => map
+            .get("literal")
+            .or_else(|| map.get("lit"))
+            .and_then(i64_of)
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn numeric_faces(faces: &[Value]) -> Vec<i64> {
+    faces.iter().filter_map(i64_of).collect()
+}
+
+fn supply_total(faces: &[Value]) -> Result<i64, String> {
+    let mut total = 0i64;
+    if faces.is_empty() {
+        return Err("Invalid action dice".into());
+    }
+    for face in faces {
+        let weight = face.get("weight").and_then(i64_of).unwrap_or(1);
+        if weight < 1 {
+            return Err("Invalid action dice".into());
+        }
+        total += weight;
+    }
+    if total < 1 {
+        return Err("Invalid action dice".into());
+    }
+    Ok(total)
+}
+
+fn face_at(faces: &[Value], mut ticket: i64) -> Result<Value, String> {
+    for face in faces {
+        let weight = face.get("weight").and_then(i64_of).unwrap_or(1);
+        if ticket <= weight {
+            return die_face_value(face);
+        }
+        ticket -= weight;
+    }
+    faces
+        .last()
+        .map(die_face_value)
+        .unwrap_or_else(|| Err("Invalid action dice".into()))
+}
+
+fn die_face_value(face: &Value) -> Result<Value, String> {
+    let Some(value) = face.get("value") else {
+        return Err("Invalid action dice".into());
+    };
+    if value.as_str() == Some("blank") {
+        return Ok(Value::Null);
+    }
+    let Some(map) = value.as_object() else {
+        return Err("Invalid action dice".into());
+    };
+    if map.len() == 1 && map.contains_key("number") {
+        let number = map
+            .get("number")
+            .and_then(i64_of)
+            .ok_or("Invalid action dice")?;
+        return Ok(json!(number));
+    }
+    if map.len() == 1 && map.contains_key("symbol") {
+        let text = map
+            .get("symbol")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .ok_or("Invalid action dice")?;
+        return Ok(json!(text));
+    }
+    Err("Invalid action dice".into())
 }
 
 fn readings_of(

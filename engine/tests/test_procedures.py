@@ -146,7 +146,7 @@ class TestDocument(unittest.TestCase):
         self.assertEqual(result["values"]['["table", "sanity"]'], 10)
         self.assertFalse(diagnose(doc))
 
-    def test_an_instrument_does_not_change_the_live_roll(self):
+    def test_an_instrument_rolls_its_authored_faces(self):
         steps = [
             {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 6,
              "against": {"lit": 4}, "source": "Character"},
@@ -168,18 +168,15 @@ class TestDocument(unittest.TestCase):
         styled["procedures"][0]["steps"][0]["instrument"] = "omen"
         self.assertFalse(diagnose(styled))
         second = run(styled, "check-1", {"actor": "ada"}, seed=3)
-        self.assertEqual(first["captures"], second["captures"])
-        self.assertEqual(first["outputs"], second["outputs"])
-        # The same documents through the campaign, which validates the action
-        # before the runner sees it. A direct run() cannot hide that refusal.
-        played = [self._campaign_check(body, ruleset) for body, ruleset in (
-            (plain, "plain-die"), (styled, "omen-die"),
-        )]
-        self.assertEqual(played[0], played[1])
-        self.assertEqual(played[0]["roll"], 3)
-        self.assertNotEqual(played[1]["roll"], 99)
+        self.assertNotEqual(first["captures"], second["captures"])
+        self.assertIn(second["captures"]["roll"]["faces"][0], (99, "omen"))
+        # The campaign roller draws a ticket across the authored weights.
+        plain_play = self._campaign_check(plain, "plain-die", formula="1d6", total=3)
+        omen_play = self._campaign_check(styled, "omen-die", formula="1d2", total=1)
+        self.assertEqual(plain_play["roll"], 3)
+        self.assertEqual(omen_play["roll"], 99)
 
-    def _campaign_check(self, body, ruleset):
+    def _campaign_check(self, body, ruleset, formula="1d6", total=3):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         with patch.object(systems, "OVERLAY_DIR", Path(folder.name)):
@@ -197,14 +194,14 @@ class TestDocument(unittest.TestCase):
                 store=StateStore(enable_mirror=False),
             )
         engine.roller = Mock()
-        engine.roller.roll.return_value.total = 3
+        engine.roller.roll.return_value.total = total
         offered = panel(engine, engine.campaign.entities["pc"])
         action = next(row for row in offered["actions"] if row["id"] == "check-1")
         self.assertEqual(action["blocked"], "")
         result = execute_action(
             {"type": "kernel_action", "actor": "pc", "action": "check-1"}, engine,
         )
-        engine.roller.roll.assert_called_once_with("1d6")
+        engine.roller.roll.assert_called_once_with(formula)
         return {"roll": result["roll"], "hit": result["hit"]}
 
 

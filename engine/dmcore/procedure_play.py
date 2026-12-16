@@ -6,6 +6,10 @@ from .contract import digest_of
 from .procedures import ProcedureError
 
 
+def _numeric_total(faces) -> int:
+    return sum(face for face in faces if isinstance(face, int) and not isinstance(face, bool))
+
+
 def pin(document, revision):
     doc = procedures.normalize(document)
     if not revision:
@@ -30,7 +34,13 @@ class TableRunner(procedures.Runner):
         self.roller = engine.roller
         self.draws = []
 
-    def _faces_for(self, name, count, sides):
+    def _faces_for(self, name, count, sides, die=None):
+        if die is not None:
+            if not 1 <= count <= 100:
+                raise procedures.ProcedureError("Invalid action dice")
+            faces = procedures.roll_supply(self.roller, list(die.get("faces") or []), count)
+            self.draws.append((procedures.supply_total(list(die.get("faces") or [])), faces))
+            return faces
         if not 1 <= count <= 100 or not 2 <= sides <= 1000:
             raise procedures.ProcedureError("Invalid action dice")
         faces = [self.roller.roll(f"1d{sides}").total for _ in range(count)]
@@ -101,6 +111,8 @@ def _check_path(runner, row, path=(), bindings=None):
                     procedures._card_id(card) for card in runner.zones[step["from"]]
                 ]:
                     raise ValueError("Unavailable card")
+            elif op == "condition":
+                continue
             elif op == "emit":
                 if step.get("for") != "scenario" or step.get("event") != "learn" or not (
                     isinstance(step.get("payload"), dict) and isinstance(step["payload"].get("fact"), str)
@@ -225,10 +237,17 @@ def _feed_rolls(engine, executor, runner, result):
         pause = result.get("waiting") or {}
         count = int(pause.get("count") or 0)
         sides = int(pause.get("sides") or 0)
-        if not 1 <= count <= 100 or not 2 <= sides <= 1000:
-            raise ProcedureError("Invalid action dice")
-        faces = [engine.roller.roll(f"1d{sides}").total for _ in range(count)]
-        runner.draws.append((sides, faces))
+        supply = pause.get("supply")
+        if isinstance(supply, list) and supply:
+            if not 1 <= count <= 100:
+                raise ProcedureError("Invalid action dice")
+            faces = procedures.roll_supply(engine.roller, supply, count)
+            runner.draws.append((procedures.supply_total(supply), faces))
+        else:
+            if not 1 <= count <= 100 or not 2 <= sides <= 1000:
+                raise ProcedureError("Invalid action dice")
+            faces = [engine.roller.roll(f"1d{sides}").total for _ in range(count)]
+            runner.draws.append((sides, faces))
         result = core_bridge.resume(executor, result, {"faces": faces})
     raise ProcedureError("Invalid action dice")
 
@@ -353,7 +372,7 @@ def _settle(engine, runner, row, actor, result, executor):
         raise EngineError("Missing scenario fact")
     success = result["outputs"].get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
-              "roll": sum(runner.draws[0][1]) if runner.draws else None}
+              "roll": _numeric_total(runner.draws[0][1]) if runner.draws else None}
     if isinstance(success, bool):
         public.update(hit=success, outcome={"id": "success" if success else "failure",
                                            "label": "Success" if success else "Failure"})
@@ -371,7 +390,7 @@ def _settle(engine, runner, row, actor, result, executor):
             engine._on_facts_learned(member, learned)
         for sides, faces in runner.draws:
             campaign.roll_log.append(RollRecord(new_id("r"), campaign.id, now(), actor,
-                                                f"{len(faces)}d{sides}", sum(faces), faces,
+                                                f"{len(faces)}d{sides}", _numeric_total(faces), faces,
                                                 purpose=row["label"], outcome=public.get("outcome", {}).get("id")))
         campaign.event_log.append(EventRecord(new_id("ev"), campaign.id, now(), "kernel_action", dict(public)))
         engine.persist = persist
