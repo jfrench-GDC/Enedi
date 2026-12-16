@@ -101,6 +101,59 @@ def _card_book():
     ])
 
 
+def _blank_book():
+    """One blank book: a cost, a guard, a nested call, a clock, and a reaction."""
+    spend = procedures.construct("spend", "Spend", [
+        {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+    ], cost=[{"resource": "light", "amount": 1}])
+    spend["player_action"] = True
+    learn = procedures.construct("learn", "Learn", [
+        {"op": "emit", "for": "scenario", "event": "learn", "payload": {"fact": "map"}},
+    ])
+    learn["player_action"] = True
+    helper = procedures.construct("helper", "Helper", [
+        {"op": "advance", "track": "clues", "amount": 2},
+    ])
+    riposte = procedures.construct("riposte", "Riposte", [
+        {"op": "advance", "track": "clues", "amount": 1},
+    ])
+    follow = procedures.construct("follow", "Follow", [
+        {"op": "call", "procedure": "helper", "as": "part"},
+        {"op": "wait", "kind": "reaction", "procedure": "riposte", "optional": True,
+         "prompt": "Interrupt?"},
+    ], available={"fact": "map"})
+    follow["player_action"] = True
+    mark = procedures.construct("mark", "Mark", [
+        {"op": "condition", "id": "frightened", "target": "self", "duration": {"turns": 2}},
+    ])
+    mark["player_action"] = True
+    mark["automation_level"] = "adjudicated"
+    return procedures.document(
+        [spend, learn, helper, riposte, follow, mark],
+        revision="blank-proof",
+        resources=[{"id": "light", "label": "Light", "initial": 0, "max": 2, "owner": "personal"}],
+        tracks=[{"id": "clues", "label": "Clues", "initial": 0, "max": 5}],
+        conditions=[{"id": "frightened", "label": "Frightened", "modifiers": []}],
+    )
+
+
+def _number_book():
+    ask = procedures.construct("ask", "Ask", [
+        {"op": "choice", "as": "n", "type": "number", "participant": "gm",
+         "prompt": "How many?",
+         "external": {
+             "domain": {"type": "integer", "min": 1, "max": 6},
+             "audience": "gm", "timeout": "hold", "continuation": "resume",
+         }},
+        {"op": "advance", "track": "clues", "amount": {"ref": "n"}},
+    ])
+    ask["player_action"] = True
+    return procedures.document(
+        [ask], revision="domain",
+        tracks=[{"id": "clues", "label": "Clues", "initial": 0, "max": 6}],
+    )
+
+
 def _held(level):
     book = _book()
     book["procedures"][0]["automation_level"] = level
@@ -696,6 +749,123 @@ class RustAuthority(unittest.TestCase):
             replayed = replay_playthrough(self.store, engine.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
+    def test_a_procedure_aimed_at_someone_else_is_refused_by_rust(self):
+        engine = self.engine
+        with core_bridge.python_gameplay_disabled():
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as sent:
+                with self.assertRaises(EngineError) as refused:
+                    execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "mark", "target": "other",
+                    }, engine)
+            self.assertIn("targets yourself", str(refused.exception))
+            self.assertGreaterEqual(sent.call_count, 1)
+            self.assertIsNone(_turns(engine))
+            saved = self.store.load_campaign(engine.campaign.id)
+            self.assertIsNone(_turns(Engine(saved, store=self.store)))
+
+    def test_a_gm_word_and_a_gm_number_are_refused_by_rust(self):
+        engine = self._open(_held("adjudicated"), "gm-word")
+        with core_bridge.python_gameplay_disabled():
+            execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+            ask = gm_prompt(engine.campaign)
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as sent:
+                with self.assertRaises(EngineError) as refused:
+                    gm_desk.act(Mock(engine=engine), {
+                        "op": "procedure_answer", "decision": ask["decision"],
+                        "value": "nope", "command_id": "gm-word",
+                    })
+            self.assertIn("Approve the action", str(refused.exception))
+            self.assertGreaterEqual(sent.call_count, 1)
+            self.assertEqual(gm_prompt(engine.campaign)["decision"], ask["decision"])
+            self.assertIsNone(_turns(engine))
+
+        numbered = self._open(_number_book(), "gm-number")
+        with core_bridge.python_gameplay_disabled():
+            execute_action({"type": "kernel_action", "actor": "pc", "action": "ask"}, numbered)
+            ask = gm_prompt(numbered.campaign)
+            before = _track(numbered, "clues")
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as sent:
+                with self.assertRaises(EngineError) as high:
+                    gm_desk.act(Mock(engine=numbered), {
+                        "op": "procedure_answer", "decision": ask["decision"],
+                        "value": 9, "command_id": "gm-high",
+                    })
+                with self.assertRaises(EngineError) as word:
+                    gm_desk.act(Mock(engine=numbered), {
+                        "op": "procedure_answer", "decision": ask["decision"],
+                        "value": True, "command_id": "gm-bool",
+                    })
+            self.assertIn("requested range", str(high.exception))
+            self.assertIn("requested range", str(word.exception))
+            self.assertGreaterEqual(sent.call_count, 2)
+            self.assertEqual(_track(numbered, "clues"), before)
+            self.assertEqual(gm_prompt(numbered.campaign)["decision"], ask["decision"])
+            gm_desk.act(Mock(engine=numbered), {
+                "op": "procedure_answer", "decision": ask["decision"],
+                "value": 4, "command_id": "gm-ok",
+            })
+            self.assertEqual(_track(numbered, "clues"), 4)
+            numbered = self._reload(numbered)
+            self.assertEqual(_track(numbered, "clues"), 4)
+            replayed = replay_playthrough(self.store, numbered.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+    def test_a_blank_book_reaches_play_through_guard_call_clock_and_interrupt(self):
+        engine = self._open(
+            _blank_book(), "blank-proof",
+            facts=[{"id": "map", "text": "A map", "known_by": []}],
+        )
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_action(engine, "pc", "follow"), "Requirement not met")
+            with self.assertRaises(EngineError) as refused:
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "spend",
+                    "command_id": "spend-1",
+                }, engine)
+            self.assertIn("Insufficient Light", str(refused.exception))
+            self.assertEqual(_resource(engine, "light"), 0)
+            self.assertEqual(_track(engine, "clues"), 0)
+            execute_action({"type": "kernel_action", "actor": "pc", "action": "learn"}, engine)
+            self.assertFalse(_action(engine, "pc", "follow"))
+            started = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "follow",
+            }, engine)
+            self.assertEqual(started["outcome"]["id"], "waiting")
+            self.assertEqual(_track(engine, "clues"), 2)
+            offered = [row["id"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]]
+            self.assertIn("riposte", offered)
+            self.assertIn("pass", offered)
+            engine = self._reload(engine)
+            self.assertEqual(_track(engine, "clues"), 2)
+            finished = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "riposte",
+            }, engine)
+            self.assertEqual(finished["outcome"]["id"], "resolved")
+            self.assertEqual(_track(engine, "clues"), 3)
+            self.assertIsNone(engine.campaign.procedure_state.get("pending"))
+            started = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+            }, engine)
+            self.assertEqual(started["outcome"]["id"], "waiting")
+            current = gm_prompt(engine.campaign)
+            with self.assertRaises(EngineError) as stale:
+                gm_desk.act(Mock(engine=engine), {
+                    "op": "procedure_answer", "decision": "stale-ticket",
+                    "value": "Approve", "command_id": "stale-answer",
+                })
+            self.assertIn("no longer open", str(stale.exception))
+            self.assertIsNone(_turns(engine))
+            gm_desk.act(Mock(engine=engine), {
+                "op": "procedure_answer", "decision": current["decision"],
+                "value": "Approve", "command_id": "fresh-answer",
+            })
+            self.assertEqual(_turns(engine), 2)
+            engine = self._reload(engine)
+            self.assertEqual(_track(engine, "clues"), 3)
+            self.assertEqual(_turns(engine), 2)
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
 
 def _resource(engine, rid):
     return _seat_resource(engine, "pc", rid)
@@ -704,6 +874,11 @@ def _resource(engine, rid):
 def _seat_resource(engine, actor, rid):
     rows = panel(engine, engine.campaign.entities[actor])["resources"]
     return next(row["current"] for row in rows if row["id"] == rid)
+
+
+def _track(engine, tid):
+    rows = panel(engine, engine.campaign.entities["pc"])["tracks"]
+    return next(row["current"] for row in rows if row["id"] == tid)
 
 
 def _action(engine, actor, name):

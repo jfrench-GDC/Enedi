@@ -465,6 +465,12 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Links:** D-015, D-033; `engine/tests/test_reaction_limit.py`, `test_dicebound.py` (`test_failed_counter_spends_and_leaves_the_blow`), `test_server.py` (`test_one_counter_per_round_over_http`); Studio tests `the_reaction_limit_is_a_bound_number_not_text`, `a_spent_or_failed_counter_offers_no_second_try`, `test_build_catalog.py`.
 - **Not done:** the value is per ruleset, not per scenario or per enemy; a scenario cannot grant an extra counter for one fight; the failed line has no per-reaction override (`fail_line`).
 
+### D-039 — Human authorship is the founding commitment
+- **Status:** accepted (2026-12-16)
+- **Decision:** Creative work stays with people. Enedi does not write an author's narrative, dialogue, mechanics, or character sheets. Authored mechanics govern outcomes, and AI does not override them. Players may attempt actions beyond a script. What happens emerges from authored systems, those choices, and persistent world state. AI may interpret intent, facilitate play, and respond inside the author's rules, knowledge, constraints, and direction. Creating, running, and playing a game stays available without AI. The line is **Human-authored. System-driven. Player-shaped.**
+- **Why:** The platform's identity is the relationship between a human author, the systems they design, and the players who discover what happens. AI is support inside that frame.
+- **Links:** `README.md` (founding statement and creative principles), `AGENTS.md`, `design/DESIGN.md`. Where `concept.md` treats a model as the author of narrative, mechanics, or sheets, this decision wins.
+
 ---
 
 ## Open / unresolved (tracked in `open-questions.md`)

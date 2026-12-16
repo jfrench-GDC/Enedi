@@ -9,6 +9,7 @@ Read `reference-precedence.md` before copying a screen.
 | `site/index.html` with `body.press` | Light page, type, illustrated controls |
 | `site/assets/enedi/` | Marks, woodcuts, dice, frames |
 | `design/DESIGN.md`, `design/tokens.yaml` | Palette, type, semantic colours |
+| `design/system/` | Pattern catalogue. Proposals are labelled in `system.json` |
 | `studio/src/shell.rs`, `studio/src/paper.rs` | Current native chrome and Book column |
 
-`brand/enedi/` and `engine/dmcore/web/DESIGN.md` are the previous kit. Current Studio layout is the regression reference, not the workflow to reproduce.
+`brand/enedi/` is the current mark kit. `engine/dmcore/web/DESIGN.md` is the previous written theme. Current Studio layout is the regression reference, not the workflow to reproduce.

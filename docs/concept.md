@@ -1,5 +1,7 @@
 # DungeonMaster — Concept
 
+> **Founding commitment (2026-12-16):** The statement in `README.md` governs what Enedi builds. Creative work stays with the author. AI may support play inside rules and direction the author has already set, and a game can be created, run, and played without AI. Passages below that treat a model as the author of narrative, mechanics, or sheets are earlier exploration, not the current commitment.
+>
 > **Status:** Personal / side / new-company project (outside GameDataCore’s product roadmap).
 > Studio and engine; architecture and commercial bets are still being proven in the build.
 >
