@@ -454,14 +454,30 @@ class BookPlanSaveTest(unittest.TestCase):
             "runs": True,
         }]
         saved = systems.save_profile(made)
-        self.assertEqual(saved["runtime_status"], "procedures")
-        self.assertEqual(saved["procedures"]["version"], 1)
+        self.assertEqual(saved["runtime_status"], "book_only")
+        self.assertFalse(saved.get("procedures"))
+        self.assertTrue(saved["book_plan"]["complete"])
+        stored = json.loads((Path(self._tmp.name) / f"{saved['id']}.json").read_text(encoding="utf-8"))
+        self.assertNotIn("procedures", stored)
+        document = saved["book_plan"]["document"]
+        self.assertIn("check", [proc["id"] for proc in document["procedures"]])
+        self.assertNotIn("teaspoon", json.dumps(document))
+        self.assertNotIn("advice", [proc["id"] for proc in document["procedures"]])
+        self.assertEqual(diagnose(document), [])
+        pinned = systems.save_profile({
+            "id": saved["id"],
+            "name": saved["name"],
+            "procedures_intent": "replace",
+            "procedures": document,
+        })
+        self.assertEqual(pinned["runtime_status"], "procedures")
         self.assertEqual(systems.resolve_runtime(saved["id"])["kind"], "procedures")
-        self.assertNotIn("teaspoon", json.dumps(saved["procedures"]))
-        self.assertIn("check", [proc["id"] for proc in saved["procedures"]["procedures"]])
-        self.assertNotIn("advice", [proc["id"] for proc in saved["procedures"]["procedures"]])
-        self.assertEqual(diagnose(saved["procedures"]), [])
-        again = systems.save_profile(saved)
+        book = pinned["book"]
+        book["reading"][-1]["text"] = "A different teaspoon."
+        kept = systems.save_profile({"id": saved["id"], "name": saved["name"], "book": book})
+        self.assertEqual(kept["procedures"], pinned["procedures"])
+        self.assertNotIn("different teaspoon", json.dumps(kept["procedures"]))
+        again = systems.save_profile(kept)
         self.assertEqual(again["runtime_status"], "procedures")
         self.assertEqual(again["procedures"]["version"], 1)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -208,10 +209,25 @@ class IntentTests(unittest.TestCase):
             "sheet": "written",
             "book": book,
         })
-        self.assertEqual(saved["runtime_status"], "procedures")
+        self.assertEqual(saved["runtime_status"], "book_only")
+        self.assertIsNone(procedure_pin("paper"))
+        self.assertTrue(saved["book_plan"]["complete"])
+        pinned = systems.save_profile({
+            "id": "paper",
+            "name": "Paper",
+            "procedures_intent": "replace",
+            "procedures": saved["book_plan"]["document"],
+        })
+        self.assertEqual(pinned["runtime_status"], "procedures")
         pin = procedure_pin("paper")
         self.assertEqual(pin["kind"], "procedures")
-        stored = saved["procedures"]
+        edited = copy.deepcopy(pinned["book"])
+        edited["play"][0]["text"] = "Bring a teaspoon."
+        kept_prose = systems.save_profile({"id": "paper", "name": "Paper", "book": edited})
+        self.assertEqual(kept_prose["procedures"], pinned["procedures"])
+        self.assertNotIn("teaspoon", json.dumps(kept_prose["procedures"]))
+        self.assertEqual(procedure_pin("paper")["digest"], pin["digest"])
+        stored = pinned["procedures"]
         kept = systems.save_profile({"id": "paper", "name": "Paper"})
         self.assertEqual(kept["procedures"], stored)
         replaced = systems.save_profile({

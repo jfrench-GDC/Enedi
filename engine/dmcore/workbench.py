@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 
+from . import core_bridge
 from .contract import code_for, compile_document, publish
 from .procedures import OPS, ProcedureError, _STEP_COMMON, _STEP_KEYS, construct, diagnose, document
 from .runtime import Archive, Host
@@ -206,7 +207,10 @@ class Workbench:
         if not compiled.get("ok"):
             return {"ok": False, "diagnostics": compiled["diagnostics"]}
         published = publish(closed, ruleset_id=self.ruleset_id)
-        host = Host(archive, published, campaign_id=campaign_id or self.ruleset_id)
+        host = Host(
+            archive, published, campaign_id=campaign_id or self.ruleset_id,
+            executor=core_bridge.for_new_campaign(),
+        )
         command = dict(command)
         command.setdefault("kind", "start")
         command.setdefault("procedure", procedure_id)

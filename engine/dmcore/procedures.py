@@ -30,7 +30,7 @@ OWNERS = ("personal", "shared", "party", "opponent", "location", "global")
 TARGETS = ("self", "ally", "opponent", "object", "everyone", "random")
 STATUSES = (
     "running", "waiting_choice", "waiting_participant", "waiting_reaction",
-    "waiting_step", "completed", "cancelled", "refused",
+    "waiting_step", "waiting_roll", "completed", "cancelled", "refused",
 )
 OPS = (
     "roll", "read", "compare", "set", "adjust", "condition", "choice", "wait",
@@ -47,9 +47,11 @@ READINGS = ("highest", "lowest", "sum", "difference", "count", "successes", "mar
 _DOC_KEYS = {
     "version", "revision", "resources", "tracks", "conditions", "zones", "cards",
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
+    # Named dice. A seated roll draws these faces instead of a plain dN.
+    "instruments",
 }
 _PROC_KEYS = {
-    "id", "label", "player_action", "inputs", "outputs", "actor", "available", "cost", "reads",
+    "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
     "steps", "visibility", "group", "when", "sources",
 }
 _STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source", "version"}
@@ -347,6 +349,12 @@ def diagnose(document: dict) -> list:
         by_id[pid] = proc
         if not str(proc.get("label") or "").strip():
             diags.append(_diag(path + ".label", "a procedure needs a label"))
+        level = proc.get("automation_level")
+        if level is not None and level not in ("automated", "assisted", "adjudicated", "manual"):
+            diags.append(_diag(
+                path + ".automation_level",
+                "automation is automated, assisted, adjudicated or manual",
+            ))
         for field in ("group", "when"):
             if field in proc and not isinstance(proc[field], str):
                 diags.append(_diag(path + "." + field, f"a procedure {field} is text"))
@@ -1082,20 +1090,27 @@ def _fit(value: int) -> int:
     return value
 
 
+def _number_faces(faces: list) -> list:
+    return [int(face) for face in faces if isinstance(face, int) and not isinstance(face, bool)]
+
+
 def _readings_of(faces: list, *, successes: int | None = None, margin: int | None = None,
                  level: str | None = None) -> dict:
     if not faces:
         base = {"highest": 0, "lowest": 0, "sum": 0, "difference": 0, "count": 0, "faces": []}
     else:
-        ordered = [int(face) for face in faces]
-        base = {
-            "highest": max(ordered),
-            "lowest": min(ordered),
-            "sum": sum(ordered),
-            "difference": max(ordered) - min(ordered),
-            "count": len(ordered),
-            "faces": list(ordered),
-        }
+        ordered = _number_faces(faces)
+        if not ordered:
+            base = {"highest": 0, "lowest": 0, "sum": 0, "difference": 0, "count": len(faces), "faces": []}
+        else:
+            base = {
+                "highest": max(ordered),
+                "lowest": min(ordered),
+                "sum": sum(ordered),
+                "difference": max(ordered) - min(ordered),
+                "count": len(faces),
+                "faces": list(ordered),
+            }
     if successes is not None:
         base["successes"] = int(successes)
     if margin is not None:
@@ -1106,7 +1121,90 @@ def _readings_of(faces: list, *, successes: int | None = None, margin: int | Non
 
 
 def count_at(faces: list, at: int) -> int:
-    return sum(1 for face in faces if int(face) >= int(at))
+    return sum(
+        1 for face in faces
+        if isinstance(face, int) and not isinstance(face, bool) and int(face) >= int(at)
+    )
+
+
+def _die_face_value(face: dict):
+    """One authored face: a number, a symbol, or blank."""
+    value = face.get("value") if isinstance(face, dict) else None
+    if value == "blank":
+        return None
+    if isinstance(value, dict) and set(value) == {"number"}:
+        number = value["number"]
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise ProcedureError("Invalid action dice")
+        return number
+    if isinstance(value, dict) and set(value) == {"symbol"}:
+        text = value["symbol"]
+        if not isinstance(text, str) or not text:
+            raise ProcedureError("Invalid action dice")
+        return text
+    raise ProcedureError("Invalid action dice")
+
+
+def _supply_weights(faces: list) -> list:
+    weights = []
+    for face in faces:
+        if not isinstance(face, dict):
+            raise ProcedureError("Invalid action dice")
+        weight = face.get("weight", 1)
+        if isinstance(weight, bool) or not isinstance(weight, int) or weight < 1:
+            raise ProcedureError("Invalid action dice")
+        weights.append(weight)
+    if not weights:
+        raise ProcedureError("Invalid action dice")
+    return weights
+
+
+def face_at(faces: list, ticket: int):
+    """Pick the face whose weight covers a 1-based ticket."""
+    weights = _supply_weights(faces)
+    cursor = int(ticket)
+    for face, weight in zip(faces, weights):
+        if cursor <= weight:
+            return _die_face_value(face)
+        cursor -= weight
+    return _die_face_value(faces[-1])
+
+
+def supply_total(faces: list) -> int:
+    return sum(_supply_weights(faces))
+
+
+def roll_supply(roller, faces: list, count: int) -> list:
+    """Draw `count` authored faces with the campaign roller."""
+    total = supply_total(faces)
+    drawn = []
+    for _ in range(max(0, int(count))):
+        drawn.append(face_at(faces, roller.roll(f"1d{total}").total))
+    return drawn
+
+
+def _duration_span(duration) -> str | None:
+    """The countdown a tick spends. A condition held until removal has none."""
+    if not isinstance(duration, dict):
+        return None
+    for key in ("turns", "rounds"):
+        value = duration.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return key
+    return None
+
+
+def _delta(value) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, dict):
+        if "literal" in value and isinstance(value["literal"], int) and not isinstance(value["literal"], bool):
+            return value["literal"]
+        if "lit" in value and isinstance(value["lit"], int) and not isinstance(value["lit"], bool):
+            return value["lit"]
+    return 0
 
 
 def _bind_difficulty(params: dict, bound: int) -> bool:
@@ -1179,6 +1277,7 @@ class Runner:
         self.tape = []
         self.prompt_epoch = 0
         self.pause = None
+        self.external_roller = False
         self.revealed = False
         self.resources = {row["id"]: row for row in doc.get("resources") or []}
         self.profile = {
@@ -1229,6 +1328,8 @@ class Runner:
                 setattr(self, name, set(state[name]))
 
     def start(self, procedure_id: str, inputs: dict | None = None, *, actor: str = "table") -> dict:
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("procedure")
         self.snapshots.append(self._snapshot_state())
         frame = self._open(procedure_id, inputs or {}, actor=actor, parent=None)
         if frame["status"] == "refused":
@@ -1253,12 +1354,22 @@ class Runner:
             "seq": [{"steps": proc.get("steps") or [], "ip": 0, "kind": "proc"}],
             "mem": {}, "waiting_key": None, "waiting_call": None,
         }
+        if proc.get("automation_level", "automated") != "automated":
+            frame["hold_for"] = proc["automation_level"]
+            return frame
+        self._admit(frame)
+        return frame
+
+    def _admit(self, frame: dict) -> None:
+        """Check availability and pay costs once a person has released the procedure."""
+        proc = frame["procedure"]
+        who = frame["actor"]
         available = proc.get("available")
         if available is not None and not self._truth(frame, available):
             frame["status"] = "refused"
             frame["reason"] = "unavailable"
             self._line(frame, "refused", "unavailable")
-            return frame
+            return
         totals = {}
         for cost in proc.get("cost") or []:
             rid = cost["resource"]
@@ -1269,7 +1380,7 @@ class Runner:
                 frame["status"] = "refused"
                 frame["reason"] = "illegal"
                 self._line(frame, "refused", f"cannot pay {need} {rid}")
-                return frame
+                return
         paid = 0
         for cost in proc.get("cost") or []:
             need = int(cost.get("amount", 1))
@@ -1277,7 +1388,55 @@ class Runner:
             self.spent += need
             paid += need
         frame["paid"] = paid
-        return frame
+
+    def _release(self, frame: dict) -> str | None:
+        """Assisted, manual and adjudicated procedures wait for a person, then run."""
+        if not frame.get("hold_for") or frame.get("released"):
+            return None
+        key = "automation"
+        state = frame["mem"].setdefault(key, {"phase": "ready"})
+        if "value" not in state:
+            queued = self.queue[0] if self.queue else None
+            if isinstance(queued, dict) and queued.get("automation") == "proceed":
+                state["value"] = self.queue.pop(0)
+            else:
+                self._pause_automation(frame)
+                return "wait"
+        choice = state["value"]
+        option = choice.get("option") if isinstance(choice, dict) else choice
+        if option not in ("proceed", "continue"):
+            frame["status"] = "cancelled"
+            frame["reason"] = "declined"
+            self._line(frame, "cancelled", "declined")
+            return "stop"
+        frame["released"] = True
+        state["phase"] = "done"
+        self._admit(frame)
+        if frame["status"] == "refused":
+            return "stop"
+        return None
+
+    def _pause_automation(self, frame: dict) -> None:
+        level = str(frame.get("hold_for") or "")
+        participant = "gm" if level == "adjudicated" else None
+        prompts = {
+            "assisted": "Confirm this action before it runs.",
+            "manual": "This action waits for you before it runs.",
+            "adjudicated": "Approve this action before it runs.",
+        }
+        key = "automation"
+        options = [{"id": "proceed", "label": "Continue"}]
+        pause = {
+            "kind": "waiting_participant" if participant else "waiting_choice",
+            "options": options,
+            "prompt": prompts.get(level, "Wait for a person."),
+            "procedure": frame["id"],
+            "participant": participant,
+            "key": key,
+            "automation": level,
+        }
+        self.pause = self._offer(frame, {"participant": participant, "options": options}, pause)
+        frame["waiting_key"] = key
 
     def _drive(self) -> dict:
         guard = 0
@@ -1315,6 +1474,9 @@ class Runner:
         return self._result(last or {"status": "completed", "outputs": {}, "id": ""})
 
     def _advance(self, frame: dict) -> str:
+        held = self._release(frame)
+        if held:
+            return held
         while frame["seq"]:
             seq = frame["seq"][-1]
             steps = seq["steps"]
@@ -1416,6 +1578,8 @@ class Runner:
         return node
 
     def _truth(self, frame, node) -> bool:
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("expression")
         if isinstance(node, dict) and "below" in node:
             track = node["below"]["track"]
             than = self._eval(frame, node["below"].get("than") or {"lit": node["below"].get("than", 0)})
@@ -1463,7 +1627,7 @@ class Runner:
             cap = frame["captures"][ref]
             return cap.get("readings", {}).get("sum", cap.get("value"))
         parent = frame.get("parent")
-        if parent is not None:
+        if parent is not None and self._declares_parent(frame, ref):
             if ref in parent["captures"]:
                 return parent["captures"][ref]
             if ref in parent["locals"]:
@@ -1474,7 +1638,7 @@ class Runner:
         if name in frame["captures"]:
             return frame["captures"][name]
         parent = frame.get("parent")
-        if parent is not None and name in parent["captures"]:
+        if parent is not None and self._declares_parent(frame, name) and name in parent["captures"]:
             return parent["captures"][name]
         raise ProcedureError(f"missing reference {name}")
 
@@ -1521,17 +1685,67 @@ class Runner:
         frame["locals"][name] = readings.get("successes", readings.get("sum", 0))
         return cap
 
-    def _faces_for(self, name: str, count: int, sides: int) -> list:
+    def _declares_parent(self, frame, name: str) -> bool:
+        for read in (frame.get("procedure") or {}).get("reads") or []:
+            if isinstance(read, dict) and read.get("name") == name and read.get("scope", "parent") == "parent":
+                return True
+        return False
+
+    def _instrument(self, step):
+        name = step.get("instrument")
+        if not isinstance(name, str) or name in ("", "family", "storyteller"):
+            return None
+        for row in self.doc.get("instruments") or []:
+            if isinstance(row, dict) and row.get("id") == name and row.get("faces"):
+                return row
+        return None
+
+    def _roll_die(self, die) -> object:
+        faces = list(die.get("faces") or [])
+        return face_at(faces, self.rng.face(supply_total(faces)))
+
+    def _condition_bonus(self, frame) -> list:
+        """Modifiers from conditions that name this procedure. Other actions are left alone."""
+        actor = str(frame.get("actor") or "")
+        proc = str(frame.get("id") or "")
+        catalog = {
+            str(row.get("id")): row
+            for row in self.doc.get("conditions") or []
+            if isinstance(row, dict) and row.get("id")
+        }
+        parts = []
+        for active in self.conditions:
+            if str(active.get("owner") or "") != actor:
+                continue
+            spec = catalog.get(str(active.get("id") or ""))
+            if not isinstance(spec, dict):
+                continue
+            label = str(spec.get("label") or spec.get("id") or "condition")
+            for mod in spec.get("modifiers") or []:
+                if not isinstance(mod, dict) or str(mod.get("target") or "") != proc:
+                    continue
+                delta = _delta(mod.get("delta"))
+                if delta:
+                    parts.append((label, delta, str(spec.get("id") or label)))
+        return parts
+
+    def _faces_for(self, name: str, count: int, sides: int, die=None) -> list:
         count = max(0, int(count))
         forced = list(self.force.get(name) or [])
         if forced:
-            taken = [int(face) for face in forced[:count]]
+            if die is None:
+                taken = [int(face) for face in forced[:count]]
+            else:
+                taken = list(forced[:count])
             self.force[name] = forced[count:]
             while len(taken) < count:
-                taken.append(self.rng.face(sides))
+                taken.append(self.rng.face(sides) if die is None else self._roll_die(die))
             self.tape.append({"name": name, "faces": list(taken), "forced": True})
             return taken
-        drawn = [self.rng.face(sides) for _ in range(count)]
+        if die is not None:
+            drawn = [self._roll_die(die) for _ in range(count)]
+        else:
+            drawn = [self.rng.face(sides) for _ in range(count)]
         self.tape.append({"name": name, "faces": list(drawn), "forced": False})
         return drawn
 
@@ -1539,6 +1753,9 @@ class Runner:
         name = str(step.get("as") or "roll")
         count = int(self._eval(frame, step.get("count") or {"lit": 1}) or 0)
         sides = int(step.get("sides") or 10)
+        die = self._instrument(step)
+        if die is not None:
+            return self._custom_roll(frame, step, name, self._faces_for(name, count, sides, die))
         faces = self._faces_for(name, count, sides)
         again = step.get("again")
         if step.get("explode") or (again not in (None, 0, False) and step.get("instrument") != "storyteller"):
@@ -1581,6 +1798,9 @@ class Runner:
             value = int(self._eval(frame, mod.get("value")) or 0)
             bonus += value
             parts.append((mod.get("label") or "modifier", value, mod.get("source") or ""))
+        for label, value, source in self._condition_bonus(frame):
+            bonus += value
+            parts.append((label, value, source))
         final = base + bonus
         against = None
         if "against" in step:
@@ -1597,6 +1817,58 @@ class Runner:
         cap["against"] = against
         cap["mode"] = step.get("mode") or "sum"
         if cap["mode"] == "successes":
+            cap["readings"]["successes"] = int(successes or 0)
+            cap["readings"]["margin"] = int(successes or 0)
+        else:
+            cap["readings"]["successes"] = final
+            cap["readings"]["margin"] = 0 if margin is None else int(margin)
+        cap["value"] = cap["readings"].get("successes", final)
+        self._explain(frame, step, parts, final, against, margin)
+        return "next"
+
+    def _custom_roll(self, frame, step, name, faces) -> str:
+        """A named instrument. Arithmetic uses numeric faces; symbols and blanks stay on the capture."""
+        numbers = _number_faces(faces)
+        mode = step.get("mode") or "sum"
+        bonus = 0
+        if mode == "successes":
+            threshold = int(self._eval(frame, step["success_at"]) if isinstance(step.get("success_at"), dict) else step.get("success_at") or 0)
+            ones = sum(1 for face in numbers if face == 1) if step.get("cancel_ones") else 0
+            raw = sum(1 for face in numbers if face >= threshold)
+            base = max(0, raw - ones) if step.get("cancel_ones") else raw
+            successes = base
+        else:
+            if mode == "highest":
+                base = max(numbers) if numbers else 0
+            elif mode == "lowest":
+                base = min(numbers) if numbers else 0
+            else:
+                base = sum(numbers) if numbers else 0
+            successes = None
+        parts = [("base", base, step.get("source") or name)]
+        for mod in step.get("modifiers") or []:
+            value = int(self._eval(frame, mod.get("value")) or 0)
+            bonus += value
+            parts.append((mod.get("label") or "modifier", value, mod.get("source") or ""))
+        for label, value, source in self._condition_bonus(frame):
+            bonus += value
+            parts.append((label, value, source))
+        final = base + bonus
+        against = None
+        if "against" in step:
+            against = int(self._eval(frame, step["against"]) or 0)
+            parts.append(("required", against, "difficulty"))
+        margin = None if against is None else final - against
+        cap = self._store_roll(
+            frame, step, list(faces),
+            successes=int(successes if successes is not None else final),
+            margin=0 if margin is None else int(margin),
+        )
+        cap["readings"]["sum"] = sum(numbers)
+        cap["bonus"] = bonus
+        cap["against"] = against
+        cap["mode"] = mode
+        if mode == "successes":
             cap["readings"]["successes"] = int(successes or 0)
             cap["readings"]["margin"] = int(successes or 0)
         else:
@@ -1856,7 +2128,7 @@ class Runner:
         if step.get("remove"):
             self.conditions = [row for row in self.conditions if not (row["id"] == cid and row["owner"] == actor)]
             return "next"
-        duration = step.get("duration") or {"until": "removed"}
+        duration = copy.deepcopy(step.get("duration") or {"until": "removed"})
         self.conditions.append({
             "id": cid, "owner": actor, "duration": duration,
             "source": frame["id"], "type": "condition",
@@ -1995,6 +2267,7 @@ class Runner:
         return "call"
 
     def _take_outputs(self, frame, step, outputs) -> None:
+        """The caller reads the helper's outputs. A same-named local does not hide the return."""
         prefix = step.get("as")
         if prefix:
             for key, value in outputs.items():
@@ -2003,9 +2276,8 @@ class Runner:
                 only = next(iter(outputs.values()))
                 self._bind(frame, prefix, only, "number")
         for key, value in outputs.items():
-            if key not in frame["locals"]:
-                kind = "boolean" if isinstance(value, bool) else "number"
-                self._bind(frame, key, value, kind)
+            kind = "boolean" if isinstance(value, bool) else "number"
+            self._bind(frame, key, value, kind)
 
     def _op_repeat(self, frame, step) -> str:
         key = self._key(frame)
@@ -2348,11 +2620,15 @@ class Runner:
 
     def _close(self, frame) -> None:
         # The frame leaves the stack when it finishes. Its visibility stays,
-        # so a later seat still sees only what it was granted.
-        self.projection.append({
+        # so a later seat still sees only what it was granted. A helper keeps
+        # its own captures; the caller can still read a copy that it does not overwrite.
+        entry = {
             "locals_meta": copy.deepcopy(frame.get("locals_meta") or {}),
             "outputs": dict(frame.get("outputs") or {}),
-        })
+        }
+        if frame.get("parent") is not None and frame.get("captures"):
+            entry["captures"] = copy.deepcopy(frame["captures"])
+        self.projection.append(entry)
         if frame in self.stack:
             self.stack.remove(frame)
         if not self.stack:
@@ -2360,6 +2636,7 @@ class Runner:
         parent = self.stack[-1]
         for name, cap in frame.get("captures", {}).items():
             parent["captures"].setdefault(name, cap)
+            parent["captures"][f"{frame['id']}.{name}.{len(self.projection)}"] = copy.deepcopy(cap)
         key = parent.get("waiting_call")
         if key and key in parent["mem"]:
             parent["mem"][key]["outputs"] = dict(frame["outputs"])
@@ -2411,6 +2688,9 @@ class Runner:
         return False
 
     def tick(self) -> None:
+        """End one turn. Timed effects and conditions count down together."""
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("turn")
         surviving = []
         for effect in self.effects:
             if effect.get("rounds") is None:
@@ -2429,6 +2709,29 @@ class Runner:
             else:
                 surviving.append(effect)
         self.effects = surviving
+        kept = []
+        for row in self.conditions:
+            if not isinstance(row, dict):
+                continue
+            span = _duration_span(row.get("duration"))
+            if span is None:
+                kept.append(row)
+                continue
+            duration = dict(row["duration"])
+            left = int(duration[span]) - 1
+            duration[span] = left
+            if left <= 0:
+                cid = row.get("id")
+                self.events.append({
+                    "id": "condition_expired",
+                    "for": "world",
+                    "payload": {"id": cid, "owner": row.get("owner")},
+                    "source": cid,
+                    "expired": cid,
+                })
+                continue
+            kept.append({**row, "duration": duration})
+        self.conditions = kept
 
     def _line(self, frame, kind, text) -> None:
         self.trace.append({
@@ -2508,6 +2811,7 @@ class Runner:
             "tape": self.tape,
             "prompt_epoch": self.prompt_epoch,
             "snapshots": self.snapshots,
+            **({"external_roller": True} if self.external_roller else {}),
         }
 
     @classmethod
@@ -2518,6 +2822,7 @@ class Runner:
         runner.force = data.get("force") or {}
         runner.queue = list(data.get("queue") or [])
         runner.stepping = bool(data.get("stepping"))
+        runner.external_roller = bool(data.get("external_roller"))
         runner.values = {tuple(json.loads(key)): value for key, value in (data.get("values") or {}).items()}
         runner.facts = set(data.get("facts") or [])
         runner.zones = data.get("zones") or {}
@@ -3173,6 +3478,7 @@ def _sample_profile(payload: dict, doc: dict) -> dict:
 
 def _try_authored(payload: dict) -> dict:
     """Try the selected procedure. An unfinished sibling stays out of the plan."""
+    import sqlite3
     import tempfile
     from pathlib import Path
 
@@ -3212,35 +3518,41 @@ def _try_authored(payload: dict) -> dict:
         }
     with tempfile.TemporaryDirectory() as directory:
         archive = Archive(str(Path(directory) / "try.sqlite"))
-        tried = bench.try_it(archive, {
-            "command_id": "sample-1",
-            "kind": "start",
-            "procedure": procedure,
-            "seat": payload.get("seat") or "table",
-            "inputs": inputs,
-            "seed": int(payload.get("seed") or 1),
-            "force": payload.get("force"),
-        }, campaign_id="sample")
-        if not tried.get("ok"):
-            return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
-        stored = archive.command("sample", "sample-1")
-        pause = (((stored or {}).get("result") or {}).get("full") or {}).get("session", {}).get("pause") or {}
-        if pause and not pause.get("participant") and payload.get("player_option") in (pause.get("handles") or []):
-            tried["result"] = tried["host"].command({
-                "command_id": "sample-player", "kind": "answer", "seat": payload.get("seat") or "table",
-                "choice": {"option": payload["player_option"]},
-            })
-            stored = archive.command("sample", "sample-player")
-            pause = stored["result"]["full"]["session"].get("pause") or {}
-        if pause.get("participant") == "gm" and pause.get("external") and "gm_value" in payload:
-            number = payload["gm_value"]
-            if type(number) is not int or _external_value(pause, number) is None:
-                return {"diagnostics": [_diag(procedure, "Choose a valid GM value")],
-                        "result": None, "procedure": procedure}
-            tried["result"] = tried["host"].command({
-                "command_id": "sample-gm", "kind": "answer", "seat": "gm", "choice": {"value": number},
-            })
-            stored = archive.command("sample", "sample-gm")
+        try:
+            tried = bench.try_it(archive, {
+                "command_id": "sample-1",
+                "kind": "start",
+                "procedure": procedure,
+                "seat": payload.get("seat") or "table",
+                "inputs": inputs,
+                "seed": int(payload.get("seed") or 1),
+                "force": payload.get("force"),
+            }, campaign_id="sample")
+            if not tried.get("ok"):
+                return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
+            stored = archive.command("sample", "sample-1")
+            pause = (((stored or {}).get("result") or {}).get("full") or {}).get("session", {}).get("pause") or {}
+            if pause and not pause.get("participant") and payload.get("player_option") in (pause.get("handles") or []):
+                tried["result"] = tried["host"].command({
+                    "command_id": "sample-player", "kind": "answer", "seat": payload.get("seat") or "table",
+                    "choice": {"option": payload["player_option"]},
+                })
+                stored = archive.command("sample", "sample-player")
+                pause = stored["result"]["full"]["session"].get("pause") or {}
+            if pause.get("participant") == "gm" and pause.get("external") and "gm_value" in payload:
+                number = payload["gm_value"]
+                if type(number) is not int or _external_value(pause, number) is None:
+                    return {"diagnostics": [_diag(procedure, "Choose a valid GM value")],
+                            "result": None, "procedure": procedure}
+                tried["result"] = tried["host"].command({
+                    "command_id": "sample-gm", "kind": "answer", "seat": "gm", "choice": {"value": number},
+                })
+                stored = archive.command("sample", "sample-gm")
+        finally:
+            try:
+                archive.conn.close()
+            except sqlite3.Error:
+                pass
     full = ((stored or {}).get("result") or {}).get("full") or {}
     session = full.get("session") or {}
     changes = []

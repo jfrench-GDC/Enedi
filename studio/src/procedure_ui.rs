@@ -18,6 +18,8 @@ use crate::shell;
 
 #[path = "procedure_author.rs"]
 pub(crate) mod author;
+#[path = "procedure_core.rs"]
+mod native_check;
 
 const PANE: &str = "@engine.pane";
 const OPEN: &str = "@engine.proc";
@@ -306,9 +308,14 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     let rows = procedures(s);
     let open = open_id(s);
     if let Some(proc) = rows.iter().find(|row| pid(row) == open) {
-        return reading(s, k, &rows, proc);
+        return col()
+            .w_full()
+            .gap(8.0)
+            .child(crate::compiler_status::faults(s, k, "engine"))
+            .child(reading(s, k, &rows, proc));
     }
     let mut page = col().w_full().gap(12.0).key("engine-procedures");
+    page = page.child(crate::compiler_status::faults(s, k, "engine"));
     page = page.child(from_the_book(s, k));
     let mut procedures_bar = row().w_full().gap(8.0).center_y();
     procedures_bar = procedures_bar.child(crate::paper::section_title(k, "All procedures").grow(1.0));
@@ -531,6 +538,9 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             }
         }
     }
+    if let Some(check) = native_check::controls(s, k, proc) {
+        panel = panel.child(check);
+    }
     let transcript = TRANSCRIPT.lock().ok().map(|text| text.clone()).unwrap_or_default();
     if !transcript.is_empty() {
         panel = panel.child(shell::kicker(k, "Last try"));
@@ -625,6 +635,10 @@ pub fn try_inspector(s: &Studio, k: &Kit) -> El {
     } else {
         pid(runnable[0])
     };
+    if let Some(check) = runnable.iter().find(|p| pid(p) == procedure)
+        .and_then(|p| native_check::controls(s, k, p)) {
+        panel = panel.child(check);
+    }
     panel = panel
         .child(inspector_pair(k, "Decision mode", "Declared"))
         .child(crate::paper::command(k, "Run", "procedure-try", true, true, move |studio| {
@@ -731,7 +745,7 @@ pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
         let key_id = id.clone();
         let label = label_of(&row);
         let step_index = row["steps"].as_array().and_then(|items| items.iter().position(|step| {
-            mentions(step, key) || (key == "reactions_per_round" && mentions(step, "reaction"))
+            value_ref(step, key) || mentions(step, key) || (key == "reactions_per_round" && mentions(step, "reaction"))
         }));
         line = line.child(
             Button::new(label)
@@ -788,6 +802,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
             .child(sources(s, k, proc)),
         "authority" => page
             .child(who_editor(s, k, proc))
+            .child(automation_editor(k, proc))
             .child(when_editor(s, k, proc))
             .child(cost_editor(s, k, proc))
             .child(author::details(s, k, proc)),
@@ -997,7 +1012,10 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                 let name = format!("answer_{index}");
                 add_step(studio, json!({
                     "op": "choice", "as": name, "type": "boolean", "prompt":"Accept or refuse?",
-                    "options": [{"id": "accept", "value": true}, {"id": "refuse", "value": false}]
+                    "options": [
+                        {"id": "accept", "label": "Accept", "value": true},
+                        {"id": "refuse", "label": "Refuse", "value": false}
+                    ]
                 }));
                 add_step(studio, json!({"op":"branch","when":{"ref":name},
                     "then":[{"op":"commit"}],"else":[]}));
@@ -1066,6 +1084,41 @@ pub(crate) fn roll_odds(step: &Value) -> String {
     let faces = if against <= 1 { sides } else if against > sides { 0 } else { sides - against + 1 };
     let percent = faces * 100 / sides;
     format!("Roll {count}d{sides} against {against}. {faces} of {sides} faces succeed. {percent}%.")
+}
+
+fn automation_editor(k: &Kit, proc: &Value) -> El {
+    let level = proc.get("automation_level").and_then(Value::as_str).unwrap_or("automated");
+    let mut choices = row().w_full().gap(8.0).flex_wrap();
+    for (id, label) in [
+        ("automated", "Automated"),
+        ("assisted", "Assisted"),
+        ("adjudicated", "Adjudicated"),
+        ("manual", "Manual"),
+    ] {
+        let pick = id.to_string();
+        let on = level == id;
+        choices = choices.child(press(k, label, format!("engine-automation-{id}"), on, move |studio| {
+            set_automation(studio, &pick);
+        }));
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .key("engine-automation")
+        .child(shell::kicker(k, "Automation"))
+        .child(shell::prose(k, "Automated runs at the table. Assisted and Manual wait for the acting player. Adjudicated waits for the GM. The procedure runs after they continue."))
+        .child(choices)
+}
+
+fn set_automation(s: &mut Studio, level: &str) {
+    let level = level.to_string();
+    map_open(s, move |proc| {
+        if level == "automated" {
+            proc.remove("automation_level");
+        } else {
+            proc.insert("automation_level".into(), json!(level));
+        }
+    });
 }
 
 fn who_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
@@ -1264,6 +1317,52 @@ fn ensure_resource(s: &mut Studio, id: &str, label: &str, amount: i64) {
         }));
     }
     save_document(s, doc);
+}
+
+pub(crate) fn resource_choices(s: &Studio) -> Vec<(String, String)> {
+    resource_rows(s)
+}
+
+pub(crate) fn catalogued_operations() -> &'static [&'static str] {
+    OPS
+}
+
+pub(crate) fn number_value_choices(s: &Studio) -> Vec<(String, String)> {
+    s.mechanic("procedures")
+        .and_then(|value| value.get("values").cloned())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            let kind = row.get("type").and_then(Value::as_str).unwrap_or("number");
+            if kind != "number" {
+                return None;
+            }
+            let id = row.get("id").and_then(Value::as_str)?.to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(&id).to_string();
+            Some((id, label))
+        })
+        .collect()
+}
+
+pub(crate) fn zone_choices(s: &Studio) -> Vec<(String, String)> {
+    s.mechanic("procedures")
+        .and_then(|value| value.get("zones").cloned())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?.to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(&id).to_string();
+            Some((id, label))
+        })
+        .collect()
 }
 
 fn resource_rows(s: &Studio) -> Vec<(String, String)> {
@@ -2049,6 +2148,12 @@ fn label_of(row: &Value) -> String {
         .to_string()
 }
 
+// Each destination owns its scroll offset. A deep link from Connections
+// must leave the selected procedure's name and first steps reachable.
+pub(crate) fn scroll_key(s: &Studio) -> String {
+    format!("engine-scroll-{}-{}-{}", s.book.as_deref().unwrap_or(""), open_id(s), tab(s))
+}
+
 fn open_id(s: &Studio) -> String {
     s.drafts.get(OPEN).map(|edit| edit.text.clone()).unwrap_or_default()
 }
@@ -2750,6 +2855,27 @@ fn primary_field(op: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn choice_row(
+    k: &Kit,
+    choices: &[(String, String)],
+    prefix: &str,
+    current: &str,
+    write: impl Fn(&mut serde_json::Map<String, Value>, &str) + Clone + 'static,
+) -> El {
+    let mut line = row().w_full().gap(6.0).flex_wrap();
+    for (id, label) in choices {
+        let on = current == id;
+        let pick = id.clone();
+        let write = write.clone();
+        line = line.child(press(k, label, format!("{prefix}-{id}"), on, move |studio| {
+            let pick = pick.clone();
+            let write = write.clone();
+            edit_selected(studio, move |object| write(object, &pick));
+        }));
+    }
+    line
+}
+
 fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
     let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
     let mut panel = col().w_full().gap(6.0).key(format!("engine-bound-{op}"));
@@ -2789,6 +2915,64 @@ fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
         }
         "commit" => {
             panel = panel.child(shell::prose(k, "Commit stores the changes made so far."));
+        }
+        "adjust" => {
+            let resources = resource_choices(s);
+            if resources.is_empty() {
+                panel = panel.child(shell::prose(k, "Add a resource before this step can name one.").key("engine-adjust-needs-resource"));
+            }
+            let current = step.get("resource").and_then(Value::as_str).unwrap_or("");
+            panel = panel.child(choice_row(k, &resources, "engine-adjust-resource", current, |object, id| {
+                object.insert("resource".into(), json!(id));
+            }));
+            let amount = step.pointer("/amount/lit").and_then(Value::as_i64).unwrap_or(0);
+            panel = panel.child(crate::pickers::number(
+                k,
+                s,
+                "engine-adjust-amount",
+                "Amount",
+                amount,
+                -12..=12,
+                |studio, next| {
+                    edit_selected(studio, move |object| {
+                        object.insert("amount".into(), json!({"lit": next}));
+                    });
+                },
+            ));
+        }
+        "compare" => {
+            let values = number_value_choices(s);
+            if values.is_empty() {
+                panel = panel.child(shell::prose(k, "Add a number value before a compare can name one.").key("engine-compare-needs-value"));
+            }
+            let left = step.pointer("/left/ref").and_then(Value::as_str).unwrap_or("");
+            let right = step.pointer("/right/ref").and_then(Value::as_str).unwrap_or("");
+            panel = panel
+                .child(shell::kicker(k, "Left"))
+                .child(choice_row(k, &values, "engine-compare-left", left.strip_prefix("value.").unwrap_or(""), |object, id| {
+                    object.insert("left".into(), json!({"ref": format!("value.{id}")}));
+                }))
+                .child(shell::kicker(k, "Right"))
+                .child(choice_row(k, &values, "engine-compare-right", right.strip_prefix("value.").unwrap_or(""), |object, id| {
+                    object.insert("right".into(), json!({"ref": format!("value.{id}")}));
+                }));
+        }
+        "draw" => {
+            let zones = zone_choices(s);
+            if zones.is_empty() {
+                panel = panel.child(shell::prose(k, "Add a zone before a draw can name one.").key("engine-draw-needs-zone"));
+            }
+            let from = step.get("from").and_then(Value::as_str).unwrap_or("");
+            let to = step.get("to").and_then(Value::as_str).unwrap_or("");
+            panel = panel
+                .child(shell::kicker(k, "From"))
+                .child(choice_row(k, &zones, "engine-draw-from", from, |object, id| {
+                    object.insert("from".into(), json!(id));
+                }))
+                .child(shell::kicker(k, "To"))
+                .child(choice_row(k, &zones, "engine-draw-to", to, |object, id| {
+                    object.insert("to".into(), json!(id));
+                }));
         }
         "cancel" => {
             let refund = step.get("refund").and_then(Value::as_bool).unwrap_or(false);

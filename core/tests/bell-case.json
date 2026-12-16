@@ -1,0 +1,7 @@
+{
+  "seed": 1,
+  "commands": [
+    {"kind":"play","seat":"actor.seat.player","action":"actor.action.check-1","positions":[14]},
+    {"kind":"play","seat":"actor.seat.player","action":"actor.action.check-1","positions":[15]}
+  ]
+}

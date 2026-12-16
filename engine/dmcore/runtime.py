@@ -18,9 +18,24 @@ import json
 import sqlite3
 from typing import Any
 
+from . import core_bridge
 from .contract import digest_of
 from .contract import _require_public
-from .procedures import ProcedureError, Runner, resume, run, view
+from .procedures import ProcedureError, Runner, view
+
+def _ensure_executor(conn) -> None:
+    """A save records its executor. Older files, and blank cells, stay on Python."""
+    names = {row[1] for row in conn.execute("PRAGMA table_info(procedure_sessions)")}
+    if not names:
+        return
+    if "executor" not in names:
+        conn.execute(
+            "ALTER TABLE procedure_sessions ADD COLUMN executor TEXT NOT NULL DEFAULT 'python'"
+        )
+    conn.execute(
+        "UPDATE procedure_sessions SET executor = 'python' WHERE executor IS NULL OR executor = ''"
+    )
+
 
 LIMITS = {"frames": 32, "iterations": 256, "events": 1024, "instructions": 10000}
 STAGES = ("propose", "replace", "before", "apply", "after", "close")
@@ -482,7 +497,8 @@ class Archive:
                 phase TEXT NOT NULL,
                 session TEXT NOT NULL,
                 random_state TEXT NOT NULL,
-                budgets TEXT NOT NULL
+                budgets TEXT NOT NULL,
+                executor TEXT NOT NULL DEFAULT 'python'
             );
             CREATE TABLE IF NOT EXISTS procedure_commands (
                 campaign_id TEXT NOT NULL,
@@ -509,6 +525,7 @@ class Archive:
             );
             """
         )
+        _ensure_executor(self.conn)
         self.conn.commit()
 
     def put_plan(self, published: dict) -> None:
@@ -584,7 +601,15 @@ class Archive:
             "session": json.loads(row["session"]),
             "random_state": json.loads(row["random_state"]),
             "budgets": json.loads(row["budgets"]),
+            "executor": row["executor"] if "executor" in row.keys() else "python",
         }
+
+    def stored_executor(self, campaign_id: str) -> str | None:
+        """The executor pinned by the first command. None before that command."""
+        row = self.session(campaign_id)
+        if row is None:
+            return None
+        return str(row.get("executor") or "python")
 
     def commit_turn(self, campaign_id: str, session_row: dict, command_row: dict, events: list, *, pending=None, crash: bool = False) -> None:
         """Session, receipt, events, outbox, and any staged campaign rows commit once."""
@@ -607,14 +632,15 @@ class Archive:
             self.conn.execute(
                 """
                 INSERT INTO procedure_sessions
-                    (campaign_id, digest, sequence, phase, session, random_state, budgets)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(campaign_id) DO UPDATE SET
                     sequence = excluded.sequence,
                     phase = excluded.phase,
                     session = excluded.session,
                     random_state = excluded.random_state,
-                    budgets = excluded.budgets
+                    budgets = excluded.budgets,
+                    executor = excluded.executor
                 """,
                 (
                     campaign_id,
@@ -624,6 +650,7 @@ class Archive:
                     json.dumps(session_row["session"]),
                     json.dumps(session_row["random_state"]),
                     json.dumps(session_row["budgets"]),
+                    session_row.get("executor") or "python",
                 ),
             )
             for ordinal, event in enumerate(events):
@@ -753,8 +780,8 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
             """
             INSERT INTO procedure_sessions (
                 campaign_id, digest, sequence, phase, session, random_state,
-                budgets, claims, effects, epochs
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                budgets, claims, effects, epochs, executor
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(campaign_id) DO UPDATE SET
                 sequence = excluded.sequence,
                 phase = excluded.phase,
@@ -763,7 +790,8 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
                 budgets = excluded.budgets,
                 claims = excluded.claims,
                 effects = excluded.effects,
-                epochs = excluded.epochs
+                epochs = excluded.epochs,
+                executor = excluded.executor
             """,
             (
                 campaign_id,
@@ -776,6 +804,7 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
                 json.dumps(session_row.get("claims") or {}),
                 json.dumps(session_row.get("effects") or []),
                 json.dumps(session_row.get("epochs") or {}),
+                session_row.get("executor") or "python",
             ),
         )
         for ordinal, event in enumerate(events):
@@ -833,8 +862,18 @@ def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_
 class Host:
     """One campaign. Commands are the only way in."""
 
-    def __init__(self, archive: Archive, published: dict, *, campaign_id: str, listeners: list | None = None):
+    def __init__(self, archive: Archive, published: dict, *, campaign_id: str, listeners: list | None = None,
+                 executor: str | None = None):
         self.archive = archive
+        # A new campaign requires Rust. A saved campaign keeps the executor it started with.
+        stored = archive.stored_executor(campaign_id)
+        if executor is None:
+            chosen = core_bridge.for_new_campaign() if stored is None else stored
+        else:
+            chosen = core_bridge.check(executor)
+            if stored is not None and stored != chosen:
+                raise ProcedureError(f"This campaign is pinned to the {stored} executor")
+        self.executor = chosen
         self.published = published
         self.campaign_id = campaign_id
         self.listeners = list(listeners or [])
@@ -861,6 +900,10 @@ class Host:
                 raise ProcedureError("reused command")
             return existing["result"]["response"]
         current = self.archive.session(self.campaign_id)
+        if kind in ("answer", "pass") and "prompt_epoch" in command:
+            # Check against the snapshot used for resolution, after receipt lookup.
+            selections = [] if kind == "pass" else [command["choice"]["option"]]
+            self._checked_answer({**command, "selections": selections}, command["seat"], current)
         if kind == "recover":
             if current is None or current["phase"] != "faulted":
                 raise ProcedureError("nothing to recover")
@@ -900,6 +943,7 @@ class Host:
                 "session": full.get("session") or {},
                 "random_state": (full.get("session") or {}).get("seed_state") or {},
                 "budgets": budgets,
+                "executor": self.executor,
             },
             {
                 "command_id": command_id,
@@ -944,15 +988,21 @@ class Host:
             "seat": seat,
             "procedure": offer.get("procedure"),
         }
-        if kind == "answer":
-            command_id = str(offer.get("command_id") or "")
-            existing = self.archive.command(self.campaign_id, command_id) if command_id else None
-            if existing is None:
-                chosen = self._checked_answer(offer, seat, current)
+        if kind in ("answer", "pass"):
+            # Bind retries to the exact prompt even when a subsequent prompt
+            # offers an identically named option.
+            internal["prompt_epoch"] = offer.get("prompt_epoch")
+            internal["decision_id"] = offer.get("decision_id")
+            selections = offer.get("selections", [])
+            if not isinstance(selections, list):
+                raise ProcedureError("denied")
+            if kind == "pass":
+                if selections not in ([], ["pass"]):
+                    raise ProcedureError("denied")
+            elif len(selections) != 1:
+                raise ProcedureError("denied")
             else:
-                selections = list(offer.get("selections") or [])
-                chosen = str(selections[0]) if selections else ""
-            internal["choice"] = {"option": chosen}
+                internal["choice"] = {"option": str(selections[0])}
         return self.command(internal)
 
     def _checked_answer(self, offer: dict, seat: str, current: dict | None) -> str:
@@ -963,16 +1013,17 @@ class Host:
         decision = str(offer.get("decision_id") or "")
         if not decision or decision != str(pause.get("decision_id") or ""):
             raise ProcedureError("CHOICE_STALE")
-        try:
-            epoch = int(offer["prompt_epoch"])
-        except (KeyError, TypeError, ValueError):
-            raise ProcedureError("CHOICE_STALE")
-        if epoch != int(pause.get("prompt_epoch") or 0):
+        epoch = offer.get("prompt_epoch")
+        if type(epoch) is not int or epoch != pause.get("prompt_epoch"):
             raise ProcedureError("CHOICE_STALE")
         if str(seat) != str(pause.get("recipient") or ""):
             raise ProcedureError("denied")
         selections = [str(item) for item in (offer.get("selections") or [])]
         handles = [str(item) for item in (pause.get("handles") or [])]
+        if offer["kind"] == "pass":
+            if not pause.get("optional") or "pass" not in handles:
+                raise ProcedureError("denied")
+            return "pass"
         if len(selections) == 1 and selections[0] in handles:
             return selections[0]
         if len(selections) == 1 and _in_domain(pause.get("external"), selections[0]):
@@ -1076,8 +1127,9 @@ class Host:
             runner.listeners = list(self.listeners)
             if isolated and command.get("force"):
                 runner.force = {key: list(value) for key, value in command["force"].items()}
-            return runner.start(procedure, inputs, actor=actor)
-        return run(
+            return core_bridge.start_runner(self.executor, runner, procedure, inputs, actor=actor)
+        return core_bridge.run(
+            self.executor,
             plan["document"],
             procedure,
             inputs,
@@ -1135,7 +1187,8 @@ class Host:
         choice = {"reaction": "pass"} if kind == "pass" else command.get("choice")
         if choice is None:
             raise ProcedureError("an answer needs a choice")
-        return resume(
+        return core_bridge.resume(
+            self.executor,
             {"session": current["session"]},
             choice,
             break_after_pay=bool(command.get("break_after_pay")),

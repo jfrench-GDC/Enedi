@@ -185,7 +185,8 @@ fn chapters_page(s: &Studio, k: &Kit) -> El {
         .w_full()
         .min_w(0.0)
         .gap(12.0)
-        .child(super::status(s, k));
+        .child(super::status(s, k))
+        .child(crate::compiler_status::notice(s, k, "book"));
     if s.compiles_from_rules() {
         page = page.child(reading_panel(s, k));
     }
@@ -291,15 +292,7 @@ fn kind_page(s: &Studio, k: &Kit, page: &'static str) -> El {
     let mut body = col().w_full().min_w(0.0).gap(8.0).key(format!("book-page-{page}"));
     let count = listed.len();
     for (at, (chapter_id, chapter_title, id, title, locked, resolved, tag)) in listed.into_iter().enumerate() {
-        let status = if locked {
-            "Run by the engine"
-        } else if procedure_runs(s, &id) {
-            "Runs"
-        } else if resolved {
-            "Resolved"
-        } else {
-            "Written"
-        };
+        let status = run_label(s, &id, locked, resolved);
         let on = selected.as_deref() == Some(id.as_str());
         let open_chapter = chapter_id.clone();
         let open_id = id.clone();
@@ -458,13 +451,7 @@ fn add_for_page(k: &Kit, page: &str, full: bool) -> El {
 fn entry_article(s: &Studio, k: &Kit, entry: &Entry) -> El {
     let id = entry.id.clone();
     let on = s.selected_rule_entry().is_some_and(|row| row.id == id);
-    let status = if entry.locked {
-        "Run by the engine"
-    } else if procedure_runs(s, &entry.id) {
-        "Runs"
-    } else {
-        "Written"
-    };
+    let status = run_label(s, &entry.id, entry.locked, false);
     let kind = match entry.kind.as_str() {
         "rule" => "Rule",
         "resolution" => "Resolution",
@@ -630,7 +617,34 @@ fn reading_section(s: &Studio, k: &Kit, section: &crate::model::ReadingSection) 
 }
 
 fn procedure_runs(s: &Studio, id: &str) -> bool {
-    crate::procedure_ui::author::linked(s, id)
+    let Some(actions) = crate::compiler_status::offered(s) else {
+        return false;
+    };
+    if actions.iter().any(|(action, _)| action == id) {
+        return true;
+    }
+    crate::procedure_ui::procedures(s).iter().any(|row| {
+        let procedure = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
+        !procedure.is_empty()
+            && actions.iter().any(|(action, _)| action == procedure)
+            && crate::procedure_ui::author::entry_linked(s, id, procedure)
+    })
+}
+
+fn run_label(s: &Studio, id: &str, locked: bool, resolved: bool) -> &'static str {
+    if locked {
+        return "Run by the engine";
+    }
+    if procedure_runs(s, id) {
+        return "Runs";
+    }
+    let linked = crate::procedure_ui::author::linked(s, id);
+    match crate::compiler_status::view(s) {
+        crate::compiler_status::CompilerView::Unavailable if linked => "Compiler unavailable",
+        crate::compiler_status::CompilerView::Faults(_) if linked => "Not compiled",
+        _ if resolved => "Resolved",
+        _ => "Written",
+    }
 }
 
 fn entry_summary(k: &Kit, entry: &Entry) -> El {
@@ -926,11 +940,7 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::stack_title(k, entry.display_title())),
         )
         .child(tools);
-    let runs = if locked { "Run by the engine".to_string() } else if procedure_runs(s, &entry.id) {
-        "Runs".to_string()
-    } else {
-        "Written".to_string()
-    };
+    let runs = run_label(s, &entry.id, locked, false).to_string();
     page = page
         .key(format!("entry-inspector-{}", entry.id))
         .child(header)
@@ -1089,14 +1099,19 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             for i in 0..d.plays.len() {
                 content = content
                     .child(shell::kicker(k, &format!("Play {}", i + 1)))
-                    .child(field(PlayName(i), "Name", false))
-                    .child(field(PlayCost(i), "Cost", false))
-                    .child(if d.plays[i].effect.is_versioned() {
-                        field(PlayTarget(i), "Target", false)
-                    } else {
-                        field(PlayEffect(i), "Effect", true)
-                    })
-                    .child(remove_list(k, "plays", i, locked));
+                    .child(field(PlayName(i), "Name", false));
+                if s.blank_authoring() && !locked {
+                    content = content.child(blank_play_cost(s, k, i)).child(blank_play_effect(s, k, i));
+                } else {
+                    content = content
+                        .child(field(PlayCost(i), "Cost", false))
+                        .child(if d.plays[i].effect.is_versioned() {
+                            field(PlayTarget(i), "Target", false)
+                        } else {
+                            field(PlayEffect(i), "Effect", true)
+                        });
+                }
+                content = content.child(remove_list(k, "plays", i, locked));
             }
             if !locked {
                 content = content.child(add_list(k, "Add play", "plays", d.plays.len() >= 12));
@@ -1188,6 +1203,81 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
 
 const CARD_TYPES: &[&str] = &["Item", "Ailment", "Spell", "Boon", "Curse"];
 const DICE: &[&str] = &["d4", "d6", "d8", "d10", "d12", "d20", "d100"];
+
+/// A blank ruleset spends a resource it already has. Prose is not a cost.
+fn blank_play_cost(s: &Studio, k: &Kit, index: usize) -> El {
+    let resources = crate::procedure_ui::resource_choices(s);
+    let mut column = col().w_full().gap(6.0).key(format!("play-{index}-cost"));
+    column = column.child(shell::kicker(k, "Cost"));
+    if resources.is_empty() {
+        return column.child(shell::prose(k, "Add a resource in Engine values before this play can spend one.").key(format!("play-{index}-cost-needs-resource")));
+    }
+    let play = s.selected_rule_entry().and_then(|entry| entry.details.plays.get(index));
+    let (chosen, amount) = play
+        .and_then(|play| play.spend())
+        .map(|(resource, amount)| (resource.to_string(), amount))
+        .unwrap_or_else(|| (String::new(), 0));
+    let mut choices = row().w_full().gap(6.0).flex_wrap();
+    for (id, label) in resources {
+        let on = chosen == id;
+        let pick = id.clone();
+        let keep = amount.max(1);
+        choices = choices.child(
+            Button::new(label)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| studio.set_play_spend(index, &pick, keep))
+                .build(k)
+                .key(format!("play-{index}-cost-{id}")),
+        );
+    }
+    column = column.child(choices);
+    let mut amounts = row().w_full().gap(6.0).flex_wrap();
+    for n in 1i64..=6 {
+        let on = amount == n;
+        let resource = chosen.clone();
+        amounts = amounts.child(
+            Button::new(n.to_string())
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| {
+                    if resource.is_empty() {
+                        studio.status = "Choose the resource this costs.".into();
+                        return;
+                    }
+                    studio.set_play_spend(index, &resource, n);
+                })
+                .build(k)
+                .key(format!("play-{index}-amount-{n}")),
+        );
+    }
+    column.child(amounts)
+}
+
+/// An effect is one operation the procedure editor already lists.
+fn blank_play_effect(s: &Studio, k: &Kit, index: usize) -> El {
+    let current = s
+        .selected_rule_entry()
+        .and_then(|entry| entry.details.plays.get(index))
+        .and_then(|play| play.effect.operation().map(str::to_string))
+        .unwrap_or_default();
+    let mut choices = row().w_full().gap(6.0).flex_wrap();
+    for op in crate::procedure_ui::catalogued_operations() {
+        let on = current == *op;
+        let pick = (*op).to_string();
+        choices = choices.child(
+            Button::new(*op)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| studio.set_play_operation(index, &pick))
+                .build(k)
+                .key(format!("play-{index}-effect-{op}")),
+        );
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .key(format!("play-{index}-effect"))
+        .child(shell::kicker(k, "Effect"))
+        .child(choices)
+}
 
 /// Set a field from a picked value, the same way typing it would.
 fn write_text(s: &mut Studio, field: RuleField, value: &str) {

@@ -578,17 +578,102 @@ fn places_author(s: &Studio, k: &Kit) -> El {
         "Rooms this ruleset can put a scene in. A connection is how you leave one for another.",
         "world-places",
     );
-    if let Some(map) = s.world_view().get("places").and_then(Value::as_object) {
-        for (id, row) in map {
-            let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
-            let climate = row.get("climate").and_then(Value::as_str).unwrap_or("");
-            let to = row.pointer("/connections/0/to").and_then(Value::as_str).unwrap_or("");
+    if s.blank_authoring() {
+        card = card.child(
+            shell::prose(
+                k,
+                "Places are stored on this book. Condition records, clock instances, and lookup tables are not fields on the book. Status names, clock types, and clock ops are vocabularies and are not those records.",
+            )
+            .key("world-model-gap"),
+        );
+    }
+    let world = s.world_view();
+    let climates: Vec<(String, String)> = world
+        .get("climates")
+        .and_then(Value::as_object)
+        .map(|map| {
+            let mut rows: Vec<(String, String)> = map
+                .iter()
+                .map(|(id, row)| {
+                    let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(id);
+                    (id.clone(), label.to_string())
+                })
+                .collect();
+            rows.sort();
+            rows
+        })
+        .unwrap_or_default();
+    let place_ids: Vec<String> = world
+        .get("places")
+        .and_then(Value::as_object)
+        .map(|map| {
+            let mut ids: Vec<String> = map.keys().cloned().collect();
+            ids.sort();
+            ids
+        })
+        .unwrap_or_default();
+    if let Some(map) = world.get("places").and_then(Value::as_object) {
+        let mut ids: Vec<&String> = map.keys().collect();
+        ids.sort();
+        for id in ids {
+            let place = &map[id];
+            let name = place.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+            let climate = place.get("climate").and_then(Value::as_str).unwrap_or("");
+            let to = place.pointer("/connections/0/to").and_then(Value::as_str).unwrap_or("");
             let note = if to.is_empty() {
                 format!("Climate {climate}")
             } else {
                 format!("Climate {climate} · to {to}")
             };
             card = card.child(shell::prose(k, &format!("{name} · {note}")).key(format!("world-authored-{id}")));
+            if s.blank_authoring() {
+                let place = id.clone();
+                card = card.child(pickers::text_line(k, s, &format!("world.places.{id}.name"), "Name", move |studio, value| {
+                    let next = value.trim();
+                    if !next.is_empty() {
+                        studio.world_row_set("places", &place, "name", json!(next));
+                    }
+                }));
+                if climates.is_empty() {
+                    card = card.child(
+                        shell::prose(k, "Add a climate before this place can use one.").key(format!("world-place-{id}-needs-climate")),
+                    );
+                } else {
+                    let mut choices = row().w_full().gap(6.0).flex_wrap();
+                    for (climate_id, label) in &climates {
+                        let on = climate == climate_id;
+                        let place = id.clone();
+                        let picked = climate_id.clone();
+                        choices = choices.child(
+                            Button::new(label.clone())
+                                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                                .on_press(move |studio: &mut Studio| {
+                                    studio.world_row_set("places", &place, "climate", json!(picked));
+                                })
+                                .build(k)
+                                .key(format!("world-place-{id}-climate-{climate_id}")),
+                        );
+                    }
+                    card = card.child(choices);
+                }
+                let others: Vec<&String> = place_ids.iter().filter(|other| other.as_str() != id).collect();
+                if !others.is_empty() {
+                    let mut links = row().w_full().gap(6.0).flex_wrap();
+                    for other in others {
+                        let on = to == other.as_str();
+                        let place = id.clone();
+                        let dest = other.clone();
+                        links = links.child(
+                            Button::new(format!("To {other}"))
+                                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                                .on_press(move |studio: &mut Studio| studio.set_world_place_link(&place, &dest))
+                                .build(k)
+                                .key(format!("world-place-{id}-to-{other}")),
+                        );
+                    }
+                    card = card.child(links);
+                }
+            }
         }
     }
     card.child(

@@ -1,0 +1,9 @@
+{
+  "seed": 1,
+  "locations": {"ada":"port.place.pier"},
+  "climates": ["port.climate.fog"],
+  "commands": [
+    {"kind":"play","seat":"ada.seat.player","action":"ada.action.board","positions":[1,2]},
+    {"kind":"end_turn"}
+  ]
+}

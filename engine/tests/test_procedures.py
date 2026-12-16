@@ -1,10 +1,15 @@
 """The procedure document is the game, and these are the games it has to play."""
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+from dmcore import systems
+from dmcore.engine import Engine
 from dmcore.engines import storyteller
+from dmcore.procedure_play import panel
 from dmcore.procedures import (
     Runner, branch_from, cannot_act, compose, configure, construct, diagnose,
     dicebound_document, diceless_document, document, duplicate, fear_document,
@@ -12,6 +17,9 @@ from dmcore.procedures import (
     run, run_chain, run_round, save_case, sheet_lists, simulate,
     storyteller_document, storyteller_outcome, view, vocabulary,
 )
+from dmcore.scenario import Location, Scenario
+from dmcore.session import execute_action
+from dmcore.state import StateStore
 from dmcore.systems import profile_for
 
 
@@ -22,6 +30,40 @@ def _roll(name, faces, **extra):
 
 
 class TestDocument(unittest.TestCase):
+    def test_only_an_automated_procedure_runs(self):
+        body = construct(
+            "wait", "Wait",
+            [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+            outputs=[{"name": "n", "type": "number"}],
+        )
+        prompts = {
+            "assisted": "Confirm this action before it runs.",
+            "manual": "This action waits for you before it runs.",
+            "adjudicated": "Approve this action before it runs.",
+        }
+        for level in ("manual", "assisted", "adjudicated"):
+            body["automation_level"] = level
+            waiting = run(document([body], revision="auto"), "wait")
+            self.assertTrue(str(waiting["status"]).startswith("waiting"), level)
+            self.assertEqual(waiting["outputs"], {}, level)
+            self.assertEqual(waiting["spent"], 0, level)
+            self.assertEqual(waiting["waiting"]["automation"], level)
+            self.assertEqual(waiting["waiting"]["prompt"], prompts[level])
+            self.assertEqual(waiting["waiting"]["options"], [{"id": "proceed", "label": "Continue"}])
+            done = resume(waiting, {"option": "proceed"})
+            self.assertEqual(done["status"], "completed", level)
+            self.assertEqual(done["outputs"]["n"], 1, level)
+        declined = run(document([body], revision="auto"), "wait")
+        self.assertEqual(resume(declined, {"option": "no"})["status"], "cancelled")
+        body["automation_level"] = "automated"
+        done = run(document([body], revision="auto"), "wait")
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["outputs"]["n"], 1)
+        del body["automation_level"]
+        self.assertEqual(run(document([body], revision="auto"), "wait")["status"], "completed")
+        body["automation_level"] = "Manual"
+        self.assertTrue(diagnose(document([body], revision="auto")))
+
     def test_vocabulary_is_bound_operations(self):
         words = vocabulary()
         self.assertIn("roll", words["ops"])
@@ -103,6 +145,64 @@ class TestDocument(unittest.TestCase):
         self.assertIn("resolve_fear", [row["procedure"] for row in result["trace"]])
         self.assertEqual(result["values"]['["table", "sanity"]'], 10)
         self.assertFalse(diagnose(doc))
+
+    def test_an_instrument_rolls_its_authored_faces(self):
+        steps = [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 6,
+             "against": {"lit": 4}, "source": "Character"},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"calc": "gte", "of": [{"read": "roll", "reading": "margin"}, {"lit": 0}]}},
+        ]
+        plain = document([construct(
+            "check-1", "Check", steps,
+            inputs=[{"name": "actor", "type": "entity"}],
+            outputs=[{"name": "success", "type": "boolean"}],
+        )])
+        plain["procedures"][0]["player_action"] = True
+        first = run(plain, "check-1", {"actor": "ada"}, seed=3)
+        styled = json.loads(json.dumps(plain))
+        styled["instruments"] = [{"id": "omen", "label": "Omen", "faces": [
+            {"value": {"number": 99}, "weight": 1},
+            {"value": {"symbol": "omen"}, "weight": 1},
+        ]}]
+        styled["procedures"][0]["steps"][0]["instrument"] = "omen"
+        self.assertFalse(diagnose(styled))
+        second = run(styled, "check-1", {"actor": "ada"}, seed=3)
+        self.assertNotEqual(first["captures"], second["captures"])
+        self.assertIn(second["captures"]["roll"]["faces"][0], (99, "omen"))
+        # The campaign roller draws a ticket across the authored weights.
+        plain_play = self._campaign_check(plain, "plain-die", formula="1d6", total=3)
+        omen_play = self._campaign_check(styled, "omen-die", formula="1d2", total=1)
+        self.assertEqual(plain_play["roll"], 3)
+        self.assertEqual(omen_play["roll"], 99)
+
+    def _campaign_check(self, body, ruleset, formula="1d6", total=3):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with patch.object(systems, "OVERLAY_DIR", Path(folder.name)):
+            systems.save_profile({
+                "id": ruleset, "name": ruleset, "family": "blank",
+                "procedures": body, "procedures_intent": "replace",
+            })
+            scenario = Scenario(
+                "room", "Room", ruleset, starting_location="hall",
+                locations={"hall": Location("hall", "Hall")},
+                party=[{"id": "pc", "name": "Charles", "hp": 10}],
+            )
+            engine = Engine(
+                scenario.build_campaign("camp-" + ruleset),
+                store=StateStore(enable_mirror=False),
+            )
+        engine.roller = Mock()
+        engine.roller.roll.return_value.total = total
+        offered = panel(engine, engine.campaign.entities["pc"])
+        action = next(row for row in offered["actions"] if row["id"] == "check-1")
+        self.assertEqual(action["blocked"], "")
+        result = execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "check-1"}, engine,
+        )
+        engine.roller.roll.assert_called_once_with(formula)
+        return {"roll": result["roll"], "hit": result["hit"]}
 
 
 class TestRunner(unittest.TestCase):

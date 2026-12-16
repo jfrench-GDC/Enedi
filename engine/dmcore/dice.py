@@ -108,9 +108,34 @@ class Roller:
         self._history.append(r)
         return r
 
+    def capture(self) -> dict:
+        """The seed and generator state, so a reloaded campaign continues this stream."""
+        version, state, gauss = self._rng.getstate()
+        return {"seed": self.seed, "version": version, "state": list(state), "gauss": gauss}
+
+    def restore(self, saved: dict) -> None:
+        state = saved.get("state")
+        if not isinstance(state, list):
+            return
+        self._rng.setstate((int(saved.get("version") or 3), tuple(state), saved.get("gauss")))
+
     @property
     def history(self) -> list[Roll]:
         return list(self._history)
+
+
+def roller_from_campaign(campaign) -> Roller:
+    """Continue a saved stream. A campaign with only a seed starts that stream over."""
+    saved = getattr(campaign, "roller_state", None)
+    seed = None
+    if isinstance(saved, dict) and isinstance(saved.get("seed"), int) and not isinstance(saved.get("seed"), bool):
+        seed = saved["seed"]
+    elif isinstance(getattr(campaign, "seed", None), int) and not isinstance(campaign.seed, bool):
+        seed = campaign.seed
+    roller = Roller(seed=seed)
+    if isinstance(saved, dict):
+        roller.restore(saved)
+    return roller
 
 
 # --------------------------------------------------------------------------- #

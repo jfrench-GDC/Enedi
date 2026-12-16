@@ -75,25 +75,54 @@ def profile(nerve=2, gear=None):
 
 class TestCharacterDefinitions(unittest.TestCase):
     def test_a_sheet_compiles_and_a_procedure_changes_the_owner(self):
-        compiled = compile_profile(profile())
+        compiled = compile_profile(profile(nerve=1))
         self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-        definitions = compiled["document"]["definitions"]
-        nerve = next(row for row in definitions["fields"] if row["id"] == "nerve")
+        document = compiled["plan"]["document"]
+        nerve = next(row for row in document["resources"] if row["id"] == "nerve")
+        self.assertEqual(len([row for row in document["resources"] if row["id"] == "nerve"]), 1)
         self.assertEqual(nerve["owner"], "personal")
+        self.assertEqual(nerve["initial"], 1)
         self.assertEqual(nerve["min"], 0)
         self.assertEqual(nerve["max"], 6)
-        harm = next(row for row in definitions["tracks"] if row["id"] == "harm")
+        harm = next(row for row in document["tracks"] if row["id"] == "harm")
         self.assertEqual(harm["max"], 3)
         self.assertEqual(harm["thresholds"], [{"at": 3, "event": "down"}])
-        self.assertEqual(definitions["budget"], 4)
-        self.assertEqual(definitions["loadout"], 2)
-        played = run(compiled["plan"]["document"], "search")
-        self.assertEqual(played["outputs"]["total"], 3)
+        self.assertNotIn("budget", compiled["document"]["definitions"])
+        self.assertNotIn("loadout", compiled["document"]["definitions"])
+        self.assertEqual(profile()["character"]["budget"], 4)
+        self.assertEqual(profile()["character"]["loadout"], 2)
+        played = run(document, "search")
+        self.assertEqual(played["outputs"]["total"], 2)
         self.assertIn("down", [event["id"] for event in played["events"]])
 
         changed = profile(nerve=4)
+        changed["character"] = {
+            **SHEET,
+            "fields": [{**SHEET["fields"][0], "initial": 4}],
+        }
         again = compile_profile(changed)
+        self.assertTrue(again["ok"], again.get("diagnostics"))
         self.assertEqual(run(again["plan"]["document"], "search")["outputs"]["total"], 5)
+
+    def test_two_owners_do_not_collapse_onto_one_resource(self):
+        body = profile(nerve=2)
+        body["characters"].append({"id": "bea", "name": "Bea", "nerve": 5, "harm": 0})
+        compiled = compile_profile(body)
+        self.assertFalse(compiled["ok"])
+        self.assertIsNone(compiled.get("plan"))
+        paths = [row["path"] for row in compiled["diagnostics"] if row["code"] == "OWNER_COLLISION"]
+        self.assertIn("characters.ada.nerve", paths)
+        self.assertIn("characters.bea.nerve", paths)
+        resources = ((compiled.get("plan") or {}).get("document") or {}).get("resources") or []
+        self.assertFalse(any(row.get("id") == "nerve" for row in resources))
+
+        solo = compile_profile(profile(nerve=2))
+        self.assertFalse(solo["ok"])
+        self.assertIsNone(solo.get("plan"))
+        self.assertTrue(any(
+            row["path"] == "characters.ada.nerve" and row["code"] == "NOT_EXECUTABLE"
+            for row in solo["diagnostics"]
+        ))
 
     def test_a_character_outside_the_sheet_is_refused(self):
         legal = check("field-book", profile()["characters"][0], profile=profile())
@@ -124,10 +153,18 @@ class TestCharacterDefinitions(unittest.TestCase):
                     save_studio_book(draft, {})
                 self.assertIn("nerve is outside 0–6.", str(caught.exception))
 
-                draft["characters"] = [profile()["characters"][0]]
+                draft["characters"] = [profile(nerve=1)["characters"][0]]
                 saved = save_studio_book(draft, {})
                 self.assertEqual(saved["character"]["budget"], 4)
                 live = systems.profile_for(saved["id"], book=True)
-                compiled = compile_profile(live)
+                refused = compile_profile(live)
+                self.assertFalse(refused["ok"])
+                self.assertTrue(any(
+                    row["path"] == "world.climates.fog.severity" and row["code"] == "NOT_EXECUTABLE"
+                    for row in refused["diagnostics"]
+                ))
+                bare = dict(live)
+                bare["world"] = {}
+                compiled = compile_profile(bare)
                 self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-                self.assertEqual(run(compiled["plan"]["document"], "search")["outputs"]["total"], 3)
+                self.assertEqual(run(compiled["plan"]["document"], "search")["outputs"]["total"], 2)

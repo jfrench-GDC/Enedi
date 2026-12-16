@@ -667,11 +667,35 @@ fn options(s: &Studio, k: &Kit, at: usize, side: &'static str) -> El {
             };
             list = list.child(follow(k, format!("insert-{at}-{side}-{kind}-{id}"),
                 &format!("+ Change {}", label_of(&item)), move |s| {
+                    ensure_sheet_row(s, &id);
                     if side.is_empty() { add_step(s, op.clone()); }
                     else { append_effect(s, at, side, op.clone()); }
                 }));
         }
     }
+    for condition in document_conditions(s) {
+        let id = pid(&condition);
+        let turns = condition["turns"].as_i64().unwrap_or(1).max(1);
+        list = list.child(follow(k, format!("insert-{at}-{side}-condition-{id}"),
+            &format!("+ Apply {}", label_of(&condition)), move |s| {
+                let effect = json!({"op":"condition","id":id,"target":"self","duration":{"turns":turns}});
+                if side.is_empty() { add_step(s, effect); }
+                else { append_effect(s, at, side, effect); }
+            }));
+    }
+    list = list.child(follow(k, format!("insert-{at}-{side}-condition-new"), "+ New condition", move |s| {
+        let id = next_condition(s);
+        let stored = id.clone();
+        patch_doc(s, move |doc| {
+            if let Some(rows) = doc.entry("conditions").or_insert_with(|| json!([])).as_array_mut() {
+                let label = stored.clone();
+                rows.push(json!({"id":stored,"label":label,"turns":1}));
+            }
+        });
+        let effect = json!({"op":"condition","id":id,"target":"self","duration":{"turns":1}});
+        if side.is_empty() { add_step(s, effect); }
+        else { append_effect(s, at, side, effect); }
+    }));
     for p in procedures(s) {
         let id = pid(&p);
         if id == open_id(s) { continue; }
@@ -771,6 +795,182 @@ fn difficulty_sources(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     }))
 }
 
+fn patch_doc(s: &mut Studio, f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    if !s.book_editable() { return; }
+    let mut doc = document_map(s);
+    f(&mut doc);
+    save_document(s, doc);
+}
+
+fn document_conditions(s: &Studio) -> Vec<Value> {
+    document_map(s).get("conditions").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn next_condition(s: &Studio) -> String {
+    let rows = document_conditions(s);
+    if rows.iter().all(|row| pid(row) != "marked") { return "marked".into(); }
+    next_id(&rows, "marked")
+}
+
+fn instrument_rows(s: &Studio) -> Vec<Value> {
+    document_map(s).get("instruments").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn face_caption(face: &Value, index: usize) -> String {
+    let value = &face["value"];
+    let shown = if let Some(number) = value["number"].as_i64() {
+        number.to_string()
+    } else if let Some(symbol) = value["symbol"].as_str() {
+        symbol.to_string()
+    } else if value == "blank" {
+        "blank".into()
+    } else {
+        "face".into()
+    };
+    let weight = face["weight"].as_i64().unwrap_or(1);
+    format!("{} · {shown} ×{weight}", index + 1)
+}
+
+fn write_faces(s: &mut Studio, at: usize, id: &str, faces: Value) {
+    let sides = faces.as_array().map(|rows| rows.len() as i64).unwrap_or(2).max(2);
+    let key = id.to_string();
+    patch_doc(s, |doc| {
+        if let Some(row) = doc.get_mut("instruments").and_then(Value::as_array_mut)
+            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == key)) {
+            row["faces"] = faces;
+        }
+    });
+    patch_step(s, at, |step| {
+        step["instrument"] = json!(id);
+        step["sides"] = json!(sides);
+    });
+}
+
+fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
+    let mut body = col().w_full().gap(6.0).child(shell::kicker(k, "Instrument"));
+    let current = step["instrument"].as_str().unwrap_or("");
+    body = body.child(press(k, "Numbered faces", format!("instrument-clear-{at}"), current.is_empty(), move |s| {
+        patch_step(s, at, |step| { step.as_object_mut().map(|map| map.remove("instrument")); });
+    }));
+    for row in instrument_rows(s) {
+        let id = pid(&row);
+        let on = current == id;
+        body = body.child(press(k, &label_of(&row), format!("instrument-pick-{id}"), on, move |s| {
+            let faces = instrument_rows(s).into_iter().find(|row| pid(row) == id)
+                .and_then(|row| row.get("faces").cloned())
+                .unwrap_or_else(|| json!([]));
+            let count = faces.as_array().map(|rows| rows.len() as i64).unwrap_or(2).max(2);
+            patch_step(s, at, |step| {
+                step["instrument"] = json!(id);
+                step["sides"] = json!(count);
+            });
+        }));
+    }
+    body = body.child(press(k, "Use a custom die", "instrument-use", false, move |s| {
+        let sides = {
+            let doc = Value::Object(document_map(s));
+            doc["procedures"].as_array().and_then(|rows| rows.iter().find(|row| pid(row) == open_id(s)))
+                .and_then(|proc| proc["steps"].get(at))
+                .and_then(|step| step["sides"].as_i64())
+                .filter(|n| (2..=1000).contains(n))
+                .unwrap_or(20)
+        };
+        let id = next_id(&instrument_rows(s), "die");
+        let faces = json!((1..=sides).map(|n| json!({"value":{"number":n},"weight":1})).collect::<Vec<_>>());
+        let stored = id.clone();
+        patch_doc(s, move |doc| {
+            if let Some(rows) = doc.entry("instruments").or_insert_with(|| json!([])).as_array_mut() {
+                rows.push(json!({"id":stored,"label":stored,"faces":faces}));
+            }
+        });
+        patch_step(s, at, |step| {
+            step["instrument"] = json!(id);
+            step["sides"] = json!(sides);
+        });
+    }));
+    let Some(id) = step["instrument"].as_str().map(str::to_owned) else { return body };
+    let Some(row) = instrument_rows(s).into_iter().find(|row| pid(row) == id) else { return body };
+    let faces = row["faces"].as_array().cloned().unwrap_or_default();
+    let selected = focus(s, "@engine.instrument.face").parse::<usize>().unwrap_or(0).min(faces.len().saturating_sub(1));
+    body = body.child(shell::kicker(k, "Faces"));
+    for (index, face) in faces.iter().enumerate() {
+        body = body.child(press(k, &face_caption(face, index), format!("instrument-face-{index}"),
+            index == selected, move |s| remember(s, "@engine.instrument.face", &index.to_string())));
+    }
+    if let Some(face) = faces.get(selected) {
+        let kind = if face["value"]["number"].is_i64() { "number" } else if face["value"]["symbol"].is_string() { "symbol" } else { "blank" };
+        for (name, label) in [("number", "Number"), ("symbol", "Symbol"), ("blank", "Blank")] {
+            let pick = id.clone();
+            body = body.child(press(k, label, format!("instrument-kind-{name}"), kind == name, move |s| {
+                let mut faces = instrument_rows(s).into_iter().find(|row| pid(row) == pick)
+                    .and_then(|row| row["faces"].as_array().cloned()).unwrap_or_default();
+                let Some(face) = faces.get_mut(selected) else { return };
+                let weight = face["weight"].as_i64().unwrap_or(1).max(1);
+                face["value"] = match name {
+                    "number" => json!({"number": selected as i64 + 1}),
+                    "symbol" => json!({"symbol": "omen"}),
+                    _ => json!("blank"),
+                };
+                face["weight"] = json!(weight);
+                write_faces(s, at, &pick, json!(faces));
+            }));
+        }
+        if let Some(number) = face["value"]["number"].as_i64() {
+            let pick = id.clone();
+            body = body.child(pickers::number(k, s, &format!("instrument-{id}-value"), "Face value", number, -9999..=9999,
+                move |s, n| {
+                    let mut faces = instrument_rows(s).into_iter().find(|row| pid(row) == pick)
+                        .and_then(|row| row["faces"].as_array().cloned()).unwrap_or_default();
+                    if let Some(face) = faces.get_mut(selected) {
+                        face["value"] = json!({"number": n});
+                        write_faces(s, at, &pick, json!(faces));
+                    }
+                }));
+        }
+        if face["value"]["symbol"].is_string() {
+            let pick = id.clone();
+            let draft = format!("instrument-{id}-symbol");
+            body = body.child(pickers::text_line(k, s, &draft, "Symbol", move |s, text| {
+                let text = text.trim().to_string();
+                if text.is_empty() { return; }
+                let mut faces = instrument_rows(s).into_iter().find(|row| pid(row) == pick)
+                    .and_then(|row| row["faces"].as_array().cloned()).unwrap_or_default();
+                if let Some(face) = faces.get_mut(selected) {
+                    face["value"] = json!({"symbol": text});
+                    write_faces(s, at, &pick, json!(faces));
+                }
+            }));
+        }
+        if let Some(weight) = face["weight"].as_i64() {
+            let pick = id.clone();
+            body = body.child(pickers::number(k, s, &format!("instrument-{id}-weight"), "Weight", weight, 1..=9999,
+                move |s, n| {
+                    let mut faces = instrument_rows(s).into_iter().find(|row| pid(row) == pick)
+                        .and_then(|row| row["faces"].as_array().cloned()).unwrap_or_default();
+                    if let Some(face) = faces.get_mut(selected) {
+                        face["weight"] = json!(n);
+                        write_faces(s, at, &pick, json!(faces));
+                    }
+                }));
+        }
+    }
+    let add = id.clone();
+    let remove = id.clone();
+    body = body.child(press(k, "Add a symbol face", "instrument-add-symbol", false, move |s| {
+        let mut faces = instrument_rows(s).into_iter().find(|row| pid(row) == add)
+            .and_then(|row| row["faces"].as_array().cloned()).unwrap_or_default();
+        faces.push(json!({"value":{"symbol":"omen"},"weight":1}));
+        write_faces(s, at, &add, json!(faces));
+    })).child(press(k, "Remove last face", "instrument-remove-face", false, move |s| {
+        let mut faces = instrument_rows(s).into_iter().find(|row| pid(row) == remove)
+            .and_then(|row| row["faces"].as_array().cloned()).unwrap_or_default();
+        if faces.len() <= 2 { return; }
+        faces.pop();
+        write_faces(s, at, &remove, json!(faces));
+    }));
+    body
+}
+
 pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col().w_full().min_w(0.0).gap(8.0);
     if !s.book_editable() { return body; }
@@ -793,8 +993,14 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
         "roll" => {
             if let Some(sides) = step["sides"].as_i64() {
                 body = body.child(pickers::number(k, s, &format!("{prefix}-sides"), "Die sides", sides, 2..=1000,
-                    move |s,n| patch_step(s, at, |step| step["sides"] = json!(n))));
+                    move |s,n| patch_step(s, at, |step| {
+                        step["sides"] = json!(n);
+                        if step.get("instrument").is_some() {
+                            step.as_object_mut().map(|map| map.remove("instrument"));
+                        }
+                    })));
             }
+            body = body.child(instrument_controls(s, k, at, step));
             for (field,title) in [("count","Dice"),("against","Difficulty")] {
                 if let Some(v) = step[field]["lit"].as_i64() {
                     body = body.child(pickers::number(k, s, &format!("{prefix}-{field}"), title, v,
@@ -881,6 +1087,19 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         body = body.child(pickers::number(k,s,&format!("{prefix}-{side}-{i}"),"Change by",n,-9999..=9999,
                             move |s,n| patch_step(s, at, |step| step[side][i]["amount"]["lit"] = json!(n))));
                     }
+                    if let Some(n) = child["duration"]["turns"].as_i64() {
+                        let condition = child["id"].as_str().unwrap_or("").to_string();
+                        body = body.child(pickers::number(k,s,&format!("{prefix}-{side}-{i}-turns"),"Turns",n,1..=9999,
+                            move |s,n| {
+                                patch_step(s, at, |step| step[side][i]["duration"]["turns"] = json!(n));
+                                patch_doc(s, |doc| {
+                                    if let Some(row) = doc.get_mut("conditions").and_then(Value::as_array_mut)
+                                        .and_then(|rows| rows.iter_mut().find(|row| pid(row) == condition)) {
+                                        row["turns"] = json!(n);
+                                    }
+                                });
+                            }));
+                    }
                     body = body.child(follow(k,format!("{prefix}-{side}-delete-{i}"),"Remove effect",move |s| {
                         patch_step(s, at, |step| {
                             if let Some(a) = step[side].as_array_mut() { if i < a.len() { a.remove(i); } }
@@ -936,11 +1155,12 @@ fn matches_entry(link: &Value, chapter: &str, id: &str, procedure: &str) -> bool
 }
 
 pub(crate) fn linked(s: &Studio, id: &str) -> bool {
+    procedures(s).iter().any(|p| entry_linked(s, id, &pid(p)))
+}
+
+pub(crate) fn entry_linked(s: &Studio, entry: &str, procedure: &str) -> bool {
     let doc = Value::Object(document_map(s));
-    procedures(s).iter().any(|p| {
-        let name = pid(p);
-        matches_entry(&doc["presents"]["studio_book"][name.as_str()], &s.chapter, id, &name)
-    })
+    matches_entry(&doc["presents"]["studio_book"][procedure], &s.chapter, entry, procedure)
 }
 
 pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El {
@@ -1022,7 +1242,7 @@ pub(crate) fn new_plain(s: &mut Studio) {
 }
 
 
-fn open_definitions(s: &mut Studio, kind: &str, id: &str) {
+pub(super) fn open_definitions(s: &mut Studio, kind: &str, id: &str) {
     let from = open_id(s);
     let index = focus(s, STEP);
     let tab = tab(s);

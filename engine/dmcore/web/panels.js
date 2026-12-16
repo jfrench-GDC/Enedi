@@ -63,17 +63,19 @@
   function act(spec) {
     const payload = spec && typeof spec === "object" ? spec : null;
     if (!payload || !payload.type) return Promise.reject(new Error("act needs a type"));
+    const stamped = global.DMCommands ? global.DMCommands.stamp("/api/act", payload) : payload;
     const runner = global.DMUI && typeof global.DMUI.fastAct === "function"
       ? global.DMUI.fastAct
       : null;
-    if (runner) return runner(payload);
+    if (runner) return runner(stamped);
     return fetch("/api/act", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(stamped),
     }).then(async (res) => {
       let data = null;
       try { data = await res.json(); } catch (_) { /* ignore */ }
+      if (global.DMCommands && res.status < 500) global.DMCommands.settle("/api/act", stamped);
       if (!res.ok) {
         const err = new Error((data && data.error) || res.statusText || "act failed");
         err.data = data;

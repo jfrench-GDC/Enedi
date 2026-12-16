@@ -1,0 +1,6 @@
+# DungeonMaster engine — test dependencies
+#
+# Five suites (test_studio_author and four others) are written for pytest and
+# fail to import under plain unittest without it. Install with:
+#   python3 -m pip install -r requirements.txt -r requirements-dev.txt
+pytest>=8.0

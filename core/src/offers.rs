@@ -1,0 +1,746 @@
+//! Seat offers for a procedure table. The host supplies the campaign snapshot.
+use serde_json::{json, Value};
+
+const END_TURN: &str = "end-turn";
+const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
+
+pub fn offers(view: &str) -> Result<String, String> {
+    let view: Value = serde_json::from_str(view).map_err(|err| err.to_string())?;
+    let body = json!({
+        "waiting": seat_waiting(&view),
+        "zones": zone_rows(&view),
+        "actions": action_list(&view)?,
+        "resources": resource_rows(&view),
+        "tracks": track_rows(&view),
+    });
+    serde_json::to_string(&body).map_err(|err| err.to_string())
+}
+
+/// The player-facing reason a play command must be refused. An empty string means it may run.
+pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
+    if action_id.is_empty() {
+        return Ok("Unknown action".into());
+    }
+    let Some(row) = procedures(view)
+        .into_iter()
+        .find(|row| text(row.get("id")) == action_id)
+    else {
+        return Ok("Unknown action".into());
+    };
+    if row.get("player_action") != Some(&Value::Bool(true)) {
+        return Ok("Unknown action".into());
+    }
+    blocked(view, text(view.get("actor")).as_str(), &row)
+}
+
+fn resource_rows(view: &Value) -> Vec<Value> {
+    let actor = text(view.get("actor"));
+    view.get("resources")
+        .and_then(Value::as_object)
+        .map(|rows| {
+            rows.iter()
+                .map(|(rid, meta)| {
+                    json!({
+                        "id": rid,
+                        "label": meta.get("label").and_then(Value::as_str).unwrap_or(rid),
+                        "maximum": meta.get("max").and_then(i64_of).unwrap_or(0),
+                        "current": amount(view, rid, &actor),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn track_rows(view: &Value) -> Vec<Value> {
+    let Some(rows) = view.get("tracks").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .map(|(tid, meta)| {
+            let current = track_value(view, tid);
+            let maximum = meta.get("max").and_then(i64_of).unwrap_or(0);
+            json!({
+                "id": tid,
+                "label": meta.get("label").and_then(Value::as_str).unwrap_or(tid),
+                "kind": "clock",
+                "current": current,
+                "maximum": maximum,
+                "filled": current == maximum,
+            })
+        })
+        .collect()
+}
+
+fn action_list(view: &Value) -> Result<Vec<Value>, String> {
+    let actor = text(view.get("actor"));
+    let pending = view.get("pending").filter(|row| row.is_object());
+    let mut actions = Vec::new();
+    if let Some(cancel) = cancel_row(pending, &actor) {
+        actions.push(cancel);
+    }
+    if let Some(pending) = pending {
+        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
+            let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+            if pause
+                .get("participant")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
+                let decision = text(pending.get("decision"));
+                for (index, item) in pause
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+                    let label = item
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id);
+                    actions.push(chip(
+                        &format!("answer-{decision}-{index}"),
+                        label,
+                        json!({}),
+                        "",
+                    ));
+                }
+            }
+        }
+    }
+    let procedures = view
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for row in procedures
+        .iter()
+        .filter(|row| row.get("player_action") == Some(&json!(true)))
+    {
+        let id = text(row.get("id"));
+        actions.push(chip(
+            &id,
+            text(row.get("label")).as_str(),
+            cost_of(row),
+            &blocked(view, &actor, row)?,
+        ));
+    }
+    if !actions
+        .iter()
+        .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
+    {
+        let blocked = if pending.is_some() { TURN_BLOCKED } else { "" };
+        actions.push(chip(END_TURN, "End turn", json!({}), blocked));
+    }
+    Ok(actions)
+}
+
+fn chip(id: &str, label: &str, cost: Value, blocked: &str) -> Value {
+    json!({
+        "id": id,
+        "label": label,
+        "target": "self",
+        "cost": cost,
+        "targets": [],
+        "blocked": blocked,
+    })
+}
+
+fn cancel_row(pending: Option<&Value>, actor: &str) -> Option<Value> {
+    let pending = pending?;
+    if pending.get("actor").and_then(Value::as_str) != Some(actor) {
+        return None;
+    }
+    let pause = pending.get("pause")?;
+    if pause.get("participant").and_then(Value::as_str) == Some("gm")
+        || !truthy(pause.get("automation"))
+    {
+        return None;
+    }
+    Some(chip("cancel", "Cancel", json!({}), ""))
+}
+
+fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
+    if let Some(pending) = view.get("pending").filter(|row| row.is_object()) {
+        return Ok(waiting(pending, actor));
+    }
+    let present = view.get("present") == Some(&json!(true));
+    let alive = view.get("alive") == Some(&json!(true));
+    let kind = view.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
+        return Ok("Actor unavailable".into());
+    }
+    if check_path(view, row, &[], &json!({})).is_err() {
+        return Ok("Check the action bindings in Studio".into());
+    }
+    let steps = row
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let has_work = steps
+        .iter()
+        .any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
+    if !has_work && cost_of(row).as_object().is_none_or(|map| map.is_empty()) {
+        return Ok("Add a step in Studio".into());
+    }
+    if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
+        match truth(view, actor, row, available) {
+            Ok(false) => return Ok("Requirement not met".into()),
+            Ok(true) => {}
+            Err(_) => return Ok("Check the action bindings in Studio".into()),
+        }
+    }
+    for (rid, need) in cost_pairs(row) {
+        let have = amount(view, &rid, actor);
+        let min = view
+            .get("resources")
+            .and_then(|rows| rows.get(&rid))
+            .and_then(|meta| meta.get("min"))
+            .and_then(i64_of)
+            .unwrap_or(0);
+        if have - need < min {
+            let label = view
+                .get("resources")
+                .and_then(|rows| rows.get(&rid))
+                .and_then(|meta| meta.get("label"))
+                .and_then(Value::as_str)
+                .unwrap_or(rid.as_str());
+            return Ok(format!("Insufficient {label}"));
+        }
+    }
+    Ok(String::new())
+}
+
+fn seat_waiting(view: &Value) -> String {
+    let Some(pending) = view.get("pending").filter(|row| row.is_object()) else {
+        return String::new();
+    };
+    waiting(pending, text(view.get("actor")).as_str())
+}
+
+fn zone_rows(view: &Value) -> Vec<Value> {
+    view.get("zones")
+        .and_then(Value::as_object)
+        .map(|zones| {
+            zones
+                .iter()
+                .map(|(id, cards)| {
+                    json!({
+                        "id": id,
+                        "count": cards.as_array().map(|rows| rows.len()).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn waiting(pending: &Value, actor: &str) -> String {
+    let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+    if pause.get("participant").and_then(Value::as_str) == Some("gm") {
+        return "Waiting for the GM".into();
+    }
+    if pending.get("actor").and_then(Value::as_str) == Some(actor) {
+        return pause
+            .get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Choose how to continue")
+            .to_string();
+    }
+    "Waiting for the acting player".into()
+}
+
+fn check_path(view: &Value, row: &Value, path: &[String], bindings: &Value) -> Result<(), String> {
+    let id = text(row.get("id"));
+    if path.iter().any(|seen| seen == &id) || path.len() >= 8 {
+        return Err("Recursive action".into());
+    }
+    if row.get("actor").and_then(Value::as_str).unwrap_or("self") != "self"
+        || row
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("public")
+            != "public"
+    {
+        return Err("Action needs a different provider".into());
+    }
+    for slot in row
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = text(slot.get("name"));
+        if name == "actor" {
+            continue;
+        }
+        if !path.is_empty() && bindings.get(&name).is_some() {
+            continue;
+        }
+        let number = slot.get("type").and_then(Value::as_str) == Some("number");
+        let known_resource = view
+            .get("resources")
+            .and_then(|rows| rows.get(&name))
+            .is_some();
+        let profile_int = view
+            .get("profile")
+            .and_then(|profile| profile.get(&name))
+            .is_some_and(|value| i64_of(value).is_some() && !value.is_boolean());
+        if !path.is_empty() || !number || (!known_resource && !profile_int) {
+            return Err(format!("Bind the input {name} in Studio"));
+        }
+    }
+    check_steps(view, row, path, bindings)?;
+    Ok(())
+}
+
+fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> Result<(), String> {
+    let steps = row
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for step in &steps {
+        let op = step.get("op").and_then(Value::as_str).unwrap_or("");
+        if step
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("public")
+            != "public"
+        {
+            return Err("Private action".into());
+        }
+        if op == "roll"
+            && (truthy(step.get("again"))
+                || truthy(step.get("explode"))
+                || matches!(
+                    step.get("instrument").and_then(Value::as_str),
+                    Some("family" | "storyteller")
+                ))
+        {
+            return Err("Unsupported roll instrument".into());
+        }
+        if op == "branch" {
+            check_nested(view, row, path, bindings, step.get("then"))?;
+            check_nested(view, row, path, bindings, step.get("else"))?;
+        } else if op == "repeat" {
+            let max = step.get("max").and_then(i64_of).unwrap_or(1);
+            if !(1..=32).contains(&max) {
+                return Err("Check the loop limit".into());
+            }
+            check_nested(view, row, path, bindings, step.get("steps"))?;
+        } else if op == "call" {
+            let inputs = step.get("inputs").cloned().unwrap_or(json!({}));
+            let procedure = text(step.get("procedure"));
+            let known = procedures(view)
+                .iter()
+                .any(|item| text(item.get("id")) == procedure);
+            if inputs.get("actor").is_some() || !known {
+                return Err("Call needs safe input bindings".into());
+            }
+            let mut next = path.to_vec();
+            next.push(text(row.get("id")));
+            let called = procedures(view)
+                .into_iter()
+                .find(|item| text(item.get("id")) == procedure)
+                .ok_or_else(|| "Call needs safe input bindings".to_string())?;
+            check_path(view, &called, &next, &inputs)?;
+        } else if op == "adjust" || op == "advance" {
+            if !matches!(
+                step.get("target").and_then(Value::as_str),
+                None | Some("self")
+            ) && !step.get("target").is_some_and(Value::is_null)
+            {
+                return Err("Choose a self action".into());
+            }
+            if let Some(track) = step
+                .get("track")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                let known = match view.get("tracks") {
+                    Some(Value::Object(map)) => map.contains_key(track),
+                    Some(Value::Array(rows)) => {
+                        rows.iter().any(|item| item.as_str() == Some(track))
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return Err("Missing track".into());
+                }
+            } else if view
+                .get("resources")
+                .and_then(|rows| rows.get(text(step.get("resource")).as_str()))
+                .is_none()
+            {
+                return Err("Missing resource".into());
+            }
+        } else if op == "choice" {
+            let external = step.get("external").cloned().unwrap_or(json!({}));
+            let options = step.get("options").and_then(Value::as_array);
+            let local = !truthy(step.get("external"))
+                && step
+                    .get("participant")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .is_empty()
+                && options.is_some_and(|rows| {
+                    !rows.is_empty()
+                        && rows.iter().all(|option| {
+                            option
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .is_some_and(|id| !id.is_empty())
+                        })
+                });
+            if local {
+                continue;
+            }
+            let hold = step.get("participant").and_then(Value::as_str) == Some("gm")
+                && step.get("type").and_then(Value::as_str) == Some("number")
+                && external.get("timeout").and_then(Value::as_str) == Some("hold")
+                && external.get("continuation").and_then(Value::as_str) == Some("resume");
+            if !hold {
+                return Err("Missing decision provider".into());
+            }
+        } else if op == "draw" || op == "move" {
+            for key in ["from", "to"] {
+                let zone = text(step.get(key));
+                if view
+                    .get("zones")
+                    .and_then(|zones| zones.get(&zone))
+                    .is_none()
+                {
+                    return Err("Missing card zone".into());
+                }
+            }
+            if op == "move" {
+                let zone = text(step.get("from"));
+                let card = text(step.get("card"));
+                let present = view
+                    .get("zones")
+                    .and_then(|zones| zones.get(&zone))
+                    .and_then(Value::as_array)
+                    .is_some_and(|cards| cards.iter().any(|item| text(Some(item)) == card));
+                if !present {
+                    return Err("Unavailable card".into());
+                }
+            }
+        } else if op == "condition" {
+        } else if op == "emit" {
+            let fact = step
+                .get("payload")
+                .and_then(|payload| payload.get("fact"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if step.get("for").and_then(Value::as_str) != Some("scenario")
+                || step.get("event").and_then(Value::as_str) != Some("learn")
+                || fact.trim().is_empty()
+            {
+                return Err("Missing event consumer".into());
+            }
+            let known = view
+                .get("scenario_facts")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(fact)));
+            if !known {
+                return Err("Missing scenario fact".into());
+            }
+        } else if !matches!(op, "roll" | "read" | "compare" | "set" | "commit") {
+            return Err("This step needs another table adapter".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_nested(
+    view: &Value,
+    row: &Value,
+    path: &[String],
+    bindings: &Value,
+    steps: Option<&Value>,
+) -> Result<(), String> {
+    let mut nested = row.clone();
+    nested["steps"] = steps.cloned().unwrap_or(json!([]));
+    check_steps(view, &nested, path, bindings)
+}
+
+fn truth(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<bool, String> {
+    if let Some(map) = node.as_object() {
+        if let Some(below) = map.get("below") {
+            let track = text(below.get("track"));
+            let than = eval(
+                view,
+                actor,
+                row,
+                below.get("than").unwrap_or(&json!({"lit": 0})),
+            )?;
+            return Ok(track_value(view, &track) < i64_of(&than).unwrap_or(0));
+        }
+        if map.contains_key("fact") && !map.contains_key("lit") && !map.contains_key("ref") {
+            return Ok(known_fact(view, text(map.get("fact")).as_str()));
+        }
+        if map.contains_key("not") && !map.contains_key("lit") {
+            return Ok(!truth(view, actor, row, &map["not"])?);
+        }
+        if let Some(rows) = map.get("all").and_then(Value::as_array) {
+            for part in rows {
+                if !truth(view, actor, row, part)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        if let Some(rows) = map.get("any").and_then(Value::as_array) {
+            for part in rows {
+                if truth(view, actor, row, part)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        if let Some(after) = map.get("after").and_then(Value::as_str) {
+            return Ok(view
+                .get("done_procs")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(after))));
+        }
+    }
+    let value = eval(view, actor, row, node)?;
+    Ok(match value {
+        Value::Bool(flag) => flag,
+        Value::Number(number) => {
+            number.as_i64().unwrap_or(0) != 0 || number.as_f64().unwrap_or(0.0) != 0.0
+        }
+        Value::String(text) => !text.is_empty(),
+        Value::Null => false,
+        Value::Array(rows) => !rows.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    })
+}
+
+fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, String> {
+    let Some(map) = node.as_object() else {
+        return Ok(node.clone());
+    };
+    if map.contains_key("lit")
+        && !map.contains_key("calc")
+        && !map.contains_key("ref")
+        && !map.contains_key("read")
+    {
+        return Ok(map["lit"].clone());
+    }
+    if let Some(reference) = map.get("ref").and_then(Value::as_str) {
+        return resolve(view, actor, row, reference);
+    }
+    if map.contains_key("calc") {
+        let mut args = Vec::new();
+        for arg in map
+            .get("of")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            args.push(eval(view, actor, row, arg)?);
+        }
+        return calc(text(map.get("calc")).as_str(), &args);
+    }
+    if map.contains_key("fact") {
+        return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
+    }
+    Err("unsupported offer expression".into())
+}
+
+fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Value, String> {
+    if let Some(name) = reference.strip_prefix("input.") {
+        return Ok(inputs(view, actor, row)
+            .get(name)
+            .cloned()
+            .unwrap_or(Value::Null));
+    }
+    if let Some(name) = reference.strip_prefix("resource.") {
+        return Ok(json!(amount(view, name, actor)));
+    }
+    if let Some(name) = reference.strip_prefix("value.") {
+        return view
+            .get("profile")
+            .and_then(|profile| profile.get(name))
+            .cloned()
+            .ok_or_else(|| format!("missing reference {reference}"));
+    }
+    if let Some(name) = reference.strip_prefix("track.") {
+        return Ok(json!(track_value(view, name)));
+    }
+    Err(format!("missing reference {reference}"))
+}
+
+fn calc(op: &str, args: &[Value]) -> Result<Value, String> {
+    let left = args.first().cloned().unwrap_or(Value::Null);
+    let right = args.get(1).cloned().unwrap_or(Value::Null);
+    let compared = match op {
+        "eq" => Some(left == right),
+        "gt" => cmp(&left, &right).map(|order| order.is_gt()),
+        "lt" => cmp(&left, &right).map(|order| order.is_lt()),
+        "gte" => cmp(&left, &right).map(|order| order.is_ge()),
+        "lte" => cmp(&left, &right).map(|order| order.is_le()),
+        _ => None,
+    };
+    if let Some(flag) = compared {
+        return Ok(json!(flag));
+    }
+    let numbers: Result<Vec<i64>, String> = args.iter().map(number_arg).collect();
+    let numbers = numbers?;
+    let value = match op {
+        "add" => numbers.iter().sum(),
+        "sub" => numbers.first().copied().unwrap_or(0) - numbers.iter().skip(1).sum::<i64>(),
+        _ => return Err("unsupported offer expression".into()),
+    };
+    Ok(json!(value))
+}
+
+fn cmp(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
+    Some(i64_of(left)?.cmp(&i64_of(right)?))
+}
+
+fn number_arg(value: &Value) -> Result<i64, String> {
+    if value.is_boolean() {
+        return Err("a boolean is not a number".into());
+    }
+    i64_of(value).ok_or_else(|| "a boolean is not a number".into())
+}
+
+fn inputs(view: &Value, actor: &str, row: &Value) -> serde_json::Map<String, Value> {
+    let mut values = serde_json::Map::new();
+    values.insert("actor".into(), json!(actor));
+    for slot in row
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = text(slot.get("name"));
+        if name == "actor" {
+            continue;
+        }
+        if view
+            .get("resources")
+            .and_then(|rows| rows.get(&name))
+            .is_some()
+        {
+            values.insert(name.clone(), json!(amount(view, &name, actor)));
+        } else if let Some(value) = view.get("profile").and_then(|profile| profile.get(&name)) {
+            values.insert(name, value.clone());
+        }
+    }
+    values
+}
+
+fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
+    let owner = view
+        .get("resources")
+        .and_then(|rows| rows.get(resource))
+        .and_then(|meta| meta.get("owner"))
+        .and_then(Value::as_str)
+        .unwrap_or("personal");
+    let key = if owner == "personal" {
+        py_key(&[json!(actor), json!(resource)])
+    } else {
+        py_key(&[json!(owner), json!(resource)])
+    };
+    view.get("values")
+        .and_then(|values| values.get(&key))
+        .and_then(i64_of)
+        .unwrap_or(0)
+}
+
+fn track_value(view: &Value, track: &str) -> i64 {
+    let key = py_key(&[json!("track"), json!(track)]);
+    view.get("values")
+        .and_then(|values| values.get(&key))
+        .and_then(i64_of)
+        .unwrap_or(0)
+}
+
+fn known_fact(view: &Value, fact: &str) -> bool {
+    view.get("known_facts")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(fact)))
+}
+
+fn procedures(view: &Value) -> Vec<Value> {
+    view.get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn cost_of(row: &Value) -> Value {
+    let mut cost = serde_json::Map::new();
+    for (rid, need) in cost_pairs(row) {
+        cost.insert(rid, json!(need));
+    }
+    Value::Object(cost)
+}
+
+fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
+    let mut totals: Vec<(String, i64)> = Vec::new();
+    for entry in row
+        .get("cost")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let rid = text(entry.get("resource"));
+        let amount = entry.get("amount").and_then(i64_of).unwrap_or(1);
+        if let Some(found) = totals.iter_mut().find(|(id, _)| id == &rid) {
+            found.1 += amount;
+        } else {
+            totals.push((rid, amount));
+        }
+    }
+    totals
+}
+
+fn py_key(parts: &[Value]) -> String {
+    let mut out = String::from("[");
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        if let Some(text) = part.as_str() {
+            out.push_str(&serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()));
+        }
+    }
+    out.push(']');
+    out
+}
+
+fn text(value: Option<&Value>) -> String {
+    value.and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(rows)) => !rows.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
+fn i64_of(value: &Value) -> Option<i64> {
+    if value.is_boolean() {
+        return None;
+    }
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|number| number as i64))
+}

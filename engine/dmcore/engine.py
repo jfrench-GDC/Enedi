@@ -22,7 +22,7 @@ from .dice import (
     ATTRIBUTES, FACE_CAP, FACE_POINT_BOSS, FACE_POINT_CHECK, FACE_POINT_COMBAT,
     MAX_DICE, QUILP_SEED_POINTS, STARTING_DICE, Die, DiceError, Roller, normalise_face,
     parse_formula, proficiency_from_dice, validate_character_dice, conform_dice,
-    dice_shape, allowed_attributes, canonical_attribute,
+    dice_shape, allowed_attributes, canonical_attribute, roller_from_campaign,
 )
 from .gate import EXCESS_CAP, Gate, modifier_for
 from . import attacks as attacks_mod
@@ -472,7 +472,7 @@ class Engine:
         self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
         self._kernel_spec = self._runtime_spec if self.runtime_host == kernels.HOST else None
         self.store = store
-        self.roller = roller or Roller()
+        self.roller = roller if roller is not None else roller_from_campaign(campaign)
         self.persist = persist and store is not None
         self._results: list[dict] = []  # most recent action results, for the GM
         # One-off migration: older saves kept a single flat scene on the character.
@@ -518,8 +518,15 @@ class Engine:
         for ent in self.campaign.entities.values():
             if ent.kind in ("pc", "npc"):
                 sync_perception(self.campaign, ent.id)
+        self._capture_roller()
         if self.persist and self.store is not None:
             self.store.save(self.campaign)
+
+    def _capture_roller(self) -> None:
+        roller = self.roller
+        if not isinstance(roller, Roller):
+            return
+        self.campaign.roller_state = roller.capture()
 
     def _resolve(self, ref: str) -> Entity:
         ent = self.campaign.entity(ref)
@@ -838,13 +845,14 @@ class Engine:
         return [{"id": target.id, "name": target.name, "kind": target.kind}
                 for target in self._kernel_targets(ent).values()]
 
-    def kernel_action(self, actor: str, action_id: str | None, target: str | None = None) -> dict:
+    def kernel_action(self, actor: str, action_id: str | None, target: str | None = None, *,
+                      command_id: str | None = None) -> dict:
         """Resolve a player action against pinned rules and the authoritative scene."""
         if self.procedure_doc is not None:
             from .procedure_play import perform
             if target not in (None, "", actor):
                 raise EngineError("This action targets yourself")
-            return perform(self, actor, action_id)
+            return perform(self, actor, action_id, command_id=command_id)
         spec = self._kernel_spec
         if spec is None:
             raise EngineError("This campaign has no authored actions")

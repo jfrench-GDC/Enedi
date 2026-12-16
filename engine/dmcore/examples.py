@@ -11,6 +11,7 @@ import copy
 import tempfile
 from pathlib import Path
 
+from . import core_bridge
 from .contract import executable_document, publish, scenario_record
 from .procedures import ProcedureError, construct, document
 from .runtime import Archive, Host
@@ -60,6 +61,9 @@ def restore_document() -> dict:
         ],
         cost=[{"resource": "actions", "amount": 1}],
     )
+    # TA-01: the active archivist starts Restore. Saying so on the procedure keeps
+    # its bytes the same whether a book, a room or this fixture publishes it.
+    restore["player_action"] = True
     return document(
         [restore],
         revision="ta-01",
@@ -119,6 +123,7 @@ class ArchiveTable:
         self.host = Host(
             Archive(str(Path(self._dir.name) / "tidal.sqlite")),
             published, campaign_id="listening",
+            executor=core_bridge.for_new_campaign(),
         )
 
     def exclusion(self, who: str) -> list:

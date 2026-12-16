@@ -13,8 +13,12 @@ commit-button on a phone (decision D-010): "say your action, commit it."
 from __future__ import annotations
 
 import re
+import sqlite3
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 
+from .contract import digest_of
 from .dice import DiceError
 from .engine import Engine, EngineError
 from .engines.quorum import MOVES as QUORUM_MOVES
@@ -722,23 +726,164 @@ def procedure_view(host, *, seat: str, role: str = "player") -> dict:
     return shown
 
 
+def _restore_campaign(live, snapshot) -> None:
+    """Put the snapshot back without replacing the campaign or its entities.
+
+    Callers often keep the entity they just read. A new campaign object would
+    leave those references pointing at the attempt.
+    """
+    for key, value in snapshot.__dict__.items():
+        if key == "entities":
+            continue
+        setattr(live, key, deepcopy(value))
+    for key in list(live.entities):
+        if key not in snapshot.entities:
+            del live.entities[key]
+    for key, saved in snapshot.entities.items():
+        current = live.entities.get(key)
+        if current is None:
+            live.entities[key] = deepcopy(saved)
+            continue
+        current.id = saved.id
+        current.kind = saved.kind
+        current.name = saved.name
+        current.data = deepcopy(saved.data)
+
+
+@contextmanager
+def atomic_play(engine: Engine):
+    """Commit the resulting campaign and its action log together, or neither.
+
+    A nested call joins the transaction already opened for this action.
+    """
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or getattr(store, "_tx_depth", 0):
+        yield
+        return
+    snapshot = deepcopy(campaign)
+    roller = getattr(engine, "roller", None)
+    roller_state = roller.capture() if hasattr(roller, "capture") else None
+    try:
+        with store.transaction():
+            yield
+    except Exception:
+        _restore_campaign(campaign, snapshot)
+        if roller_state is not None and hasattr(roller, "restore"):
+            roller.restore(roller_state)
+        raise
+
+
 def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
     """Run one action spec through the engine. Returns a result dict.
 
     A spec that breaks the rules raises an :class:`EngineError` (caught by the
     caller), which is how a rejected action is surfaced *without* changing state.
-    When ``engine.store`` is set, every attempt is appended to ``action_log``.
+    When ``engine.store`` is set, the resulting state and the action log commit
+    in one transaction. A log failure rolls the state back and is not a success.
+
+    A repeated ``command_id`` returns the stored outcome. That includes a rules
+    refusal: the same payload raises the same error and does not run again, even
+    if the campaign has changed since. A different payload is a conflict. A crash
+    before that outcome is stored leaves the id free so the retry can run, and
+    it leaves no replay entry. A rules refusal and its replay entry commit
+    together.
     """
+    command_id, digest = _command_identity(spec)
+    prior = replay_seated(engine, spec)
+    if prior is not None:
+        return prior
     try:
-        result = _execute_action_body(spec, engine)
+        with atomic_play(engine):
+            result = _execute_action_body(spec, engine)
+            _log_action(engine, spec, ok=True, chooser=chooser)
+            if command_id:
+                _remember_command(engine, command_id, spec.get("type") or "", digest, result)
+        return result
     except EngineError as exc:
-        _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
+        if str(exc) != "command payload conflict":
+            _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
         raise
-    except Exception as exc:
-        _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
-        raise
-    _log_action(engine, spec, ok=True, chooser=chooser)
-    return result
+
+
+def replay_seated(engine: Engine, spec: dict) -> dict | None:
+    """The stored outcome of this command id, or None if it has not been settled.
+
+    A stored rules refusal is raised again. The same id with a different payload
+    conflicts. The returned success is a copy marked ``duplicate`` so a desk can
+    avoid writing the turn a second time.
+    """
+    command_id, digest = _command_identity(spec)
+    if not command_id:
+        return None
+    prior = _stored_command(engine, command_id)
+    if prior is None:
+        return None
+    if prior["digest"] != digest:
+        raise EngineError("command payload conflict")
+    result = prior["result"]
+    if isinstance(result, dict) and result.get("ok") is False:
+        raise EngineError(str(result.get("error") or "refused"))
+    if not isinstance(result, dict):
+        return result
+    delivered = dict(result)
+    delivered["duplicate"] = True
+    return delivered
+
+
+def _command_identity(spec: dict) -> tuple[str | None, str | None]:
+    command_id = spec.get("command_id") if isinstance(spec, dict) else None
+    if not isinstance(command_id, str) or not command_id:
+        return None, None
+    payload = {key: value for key, value in spec.items() if key != "command_id"}
+    return command_id, digest_of(payload)
+
+
+def _stored_command(engine: Engine, command_id: str):
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "seated_command"):
+        return None
+    return store.seated_command(campaign.id, command_id)
+
+
+def _remember_command(engine: Engine, command_id: str, kind: str, digest: str, result: dict) -> None:
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "remember_seated_command"):
+        return
+    try:
+        store.remember_seated_command(campaign.id, command_id, kind, digest, result)
+    except sqlite3.IntegrityError as exc:
+        raise EngineError("command payload conflict") from exc
+
+
+def _commit_refusal(
+    engine: Engine, spec: dict, command_id: str | None, digest: str | None,
+    message: str, chooser: str | None,
+) -> None:
+    """Store a rules refusal and its replay entry together.
+
+    An infrastructure failure is not recorded here. If this write fails, the
+    transaction rolls both back and the command id stays free.
+    """
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "transaction"):
+        return
+    with store.transaction():
+        if command_id and digest:
+            _remember_command(
+                engine, command_id, spec.get("type") or "", digest,
+                {"ok": False, "error": message},
+            )
+        _log_action(engine, spec, ok=False, error=message, chooser=chooser)
+
+
+def _fingerprint(campaign) -> dict | None:
+    from .playtest_stats import seated_fingerprint
+
+    return seated_fingerprint(campaign)
 
 
 def _log_action(
@@ -749,18 +894,53 @@ def _log_action(
     campaign = getattr(engine, "campaign", None)
     if store is None or campaign is None:
         return
-    try:
-        store.append_action(campaign.id, spec, ok=ok, error=error, chooser=chooser)
-    except Exception:
-        pass
+    store.append_action(
+        campaign.id, spec, ok=ok, error=error, chooser=chooser,
+        state=_fingerprint(campaign),
+    )
+
+
+def _open_decision(engine: Engine, spec: dict) -> dict:
+    """The pending decision this answer names.
+
+    A ticket from an earlier decision is rejected. Replay keeps that rejection
+    instead of applying the answer to whichever decision is open now.
+    """
+    pending = engine.campaign.procedure_state.get("pending") if isinstance(
+        engine.campaign.procedure_state, dict) else None
+    if not isinstance(pending, dict):
+        raise EngineError("That decision is no longer open")
+    named = spec.get("decision") if isinstance(spec, dict) else None
+    if named is not None and named != pending.get("decision"):
+        raise EngineError("That decision is no longer open")
+    return pending
 
 
 def _execute_action_body(spec: dict, engine: Engine) -> dict:
     """Dispatch one action spec. Raises EngineError on rejection."""
     t = spec.get("type")
     if t == "kernel_action":
-        return {"ok": True, **engine.kernel_action(spec.get("actor", "pc"), spec.get("action"),
-                                                   target=spec.get("target"))}
+        return {"ok": True, **engine.kernel_action(
+            spec.get("actor", "pc"), spec.get("action"), target=spec.get("target"),
+            command_id=spec.get("command_id"),
+        )}
+    if t == "procedure_answer":
+        from .procedure_play import answer
+        pending = _open_decision(engine, spec)
+        return {"ok": True, **answer(
+            engine, pending.get("decision"), spec.get("value"),
+            command_id=spec.get("command_id"), record=False,
+        )}
+    if t == "procedure_cancel":
+        from .procedure_play import cancel
+        pending = _open_decision(engine, spec)
+        return {"ok": True, **cancel(
+            engine, pending.get("decision"),
+            command_id=spec.get("command_id"), record=False,
+        )}
+    if t == "advance_turn":
+        from .procedure_play import _apply_turn
+        return {"ok": True, **_apply_turn(engine, command_id=spec.get("command_id"))}
     if t == "roll":
         r = engine.roll(spec.get("formula", "1d20"), actor=spec.get("actor", "gm"),
                         purpose=spec.get("purpose"))

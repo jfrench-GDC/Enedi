@@ -1,0 +1,261 @@
+//! Saved authoring format. No implicit Dicebound fields or synthetic resource IDs.
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+macro_rules! record {
+    ($(#[$attr:meta])* $name:ident { $($key:ident : $ty:ty),* $(,)? }) => {
+        $(#[$attr])*
+        #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name { $(pub $key: $ty),* }
+    };
+}
+macro_rules! choices {
+    ($name:ident { $($key:ident),* }) => {
+        #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+        #[serde(rename_all="snake_case")]
+        pub enum $name { $($key),* }
+    };
+}
+/// The only saved authoring document format.
+pub const AUTHORING_FORMAT: &str = "authoring_v2";
+choices!(Version { AuthoringV2 });
+choices!(Scope {
+    Character,
+    Party,
+    Object,
+    Location,
+    Global
+});
+choices!(Access { Player, Gm, Helper });
+choices!(Visibility { Owner, Gm, Public });
+choices!(Window {
+    Before,
+    After,
+    Action,
+    Reaction
+});
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Automation {
+    Manual,
+    Assisted,
+    Adjudicated,
+    #[default]
+    Automated,
+}
+
+record!(Ruleset {
+    format: Version,
+    rules: Rules,
+    presentation: Presentation,
+});
+record!(#[derive(Default)] Rules {
+    owners: Vec<Owner>, fields: Vec<Field>, facts: Vec<Fact>, tracks: Vec<Balance>, resources: Vec<Balance>,
+    dice: Vec<Die>, zones: Vec<Zone>, decks: Vec<Deck>, object_types: Vec<ObjectType>,
+    templates: Vec<Template>, places: Vec<Place>, connections: Vec<Connection>,
+    climates: Vec<Climate>, conditions: Vec<Condition>, clocks: Vec<Clock>,
+    tables: Vec<Table>, values: Vec<Field>, procedures: Vec<Procedure>,
+    actions: Vec<Action>, seats: Vec<Seat>, book_entries: Vec<BookEntry>, book_links: Vec<BookLink>,
+});
+record!(Owner {
+    id: String,
+    scope: Scope
+});
+record!(Field {
+    id: String,
+    owner: String,
+    initial: TypedValue
+});
+record!(Fact {
+    id: String,
+    owner: String
+});
+record!(BookEntry {
+    chapter: String,
+    id: String
+});
+record!(BookLink {
+    procedure: String,
+    chapter: String,
+    entry: String
+});
+record!(Balance {
+    id: String,
+    owner: String,
+    min: i64,
+    max: i64,
+    initial: i64
+});
+record!(Die {id:String,owner:String,faces:Vec<Face>});
+record!(Face {
+    value: FaceValue,
+    weight: u32
+});
+record!(Zone {
+    id: String,
+    owner: String,
+    visibility: Visibility,
+    capacity: u32
+});
+record!(Deck {id:String,owner:String,zone:String,cards:Vec<String>});
+record!(ObjectType {id:String,owner:String,fields:Vec<String>});
+record!(Template {id:String,owner:String,object_type:String,abilities:Vec<Ability>});
+record!(Ability {id:String,window:Window,costs:Vec<Cost>,effects:Vec<Effect>});
+record!(Cost {
+    account: String,
+    amount: Amount
+});
+record!(Place {id:String,owner:String,on_enter:Vec<Effect>});
+record!(Connection {id:String,owner:String,from:String,to:String,costs:Vec<Cost>});
+record!(Climate {id:String,owner:String,modifiers:Vec<Modifier>});
+record!(Condition {id:String,owner:String,modifiers:Vec<Modifier>,turns:u32});
+record!(Modifier {
+    target: String,
+    delta: Amount
+});
+record!(Clock {id:String,owner:String,segments:u32,complete:Vec<Effect>});
+record!(Table {id:String,owner:String,min:i64,max:i64,rows:Vec<Band>});
+record!(Band {
+    low: i64,
+    high: i64,
+    result: TypedValue
+});
+record!(Action {
+    id: String,
+    owner: String,
+    procedure: String,
+    seat: String
+});
+record!(Seat {
+    id: String,
+    owner: String,
+    role: Access
+});
+record!(Presentation {title:String,labels:BTreeMap<String,String>,advice:Vec<String>,panels:Vec<Panel>});
+record!(Panel {seat:String,bindings:Vec<String>});
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Procedure {
+    pub id: String,
+    pub owner: String,
+    pub access: Access,
+    #[serde(default)]
+    pub automation_level: Automation,
+    pub steps: Vec<Step>,
+    /// Paid when the procedure opens. Empty when the author set no cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub costs: Vec<Cost>,
+    /// When the procedure may be offered. Absent when it is always available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<Guard>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FaceValue {
+    Number(i64),
+    Symbol(String),
+    Blank,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum TypedValue {
+    Number(i64),
+    Switch(bool),
+    Text(String),
+    List(Vec<String>),
+    Instrument(String),
+    Lookup(String),
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Amount {
+    Literal(i64),
+    Read(String),
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Rel {
+    Eq,
+    Gt,
+    Lt,
+    Gte,
+    Lte,
+}
+/// A procedure is offered only while this holds.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Guard {
+    Compare {
+        op: Rel,
+        left: Amount,
+        right: Amount,
+    },
+    Fact {
+        fact: String,
+    },
+    After {
+        procedure: String,
+    },
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Effect {
+    Adjust { account: String, delta: Amount },
+    Call { procedure: String },
+    Apply { condition: String },
+}
+record!(ChoiceOption { id:String, label:String, effects:Vec<Effect> });
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    Choice {
+        seat: String,
+        prompt: String,
+        options: Vec<ChoiceOption>,
+    },
+    Check {
+        die: String,
+        against: Amount,
+        capture: String,
+        output: String,
+    },
+    Pay {
+        cost: Cost,
+    },
+    Effect {
+        effect: Effect,
+    },
+    Roll {
+        die: String,
+    },
+    Travel {
+        connection: String,
+    },
+    Tick {
+        clock: String,
+        amount: Amount,
+    },
+    Lookup {
+        table: String,
+        input: Amount,
+    },
+    Invoke {
+        ability: String,
+        window: Window,
+    },
+    Compare {
+        left: Amount,
+        right: Amount,
+        pass: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
+    /// Run one effect list when a check output is true, and the other when it is false.
+    When {
+        output: String,
+        pass: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
+}

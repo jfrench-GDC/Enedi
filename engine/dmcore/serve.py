@@ -73,7 +73,7 @@ from .engine import (Engine, EngineError, affordability_gaps, player_rejection,
 from .provider import Provider, build_provider
 from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
-from .session import Session, execute_action
+from .session import Session, execute_action, replay_seated
 from .state import StateStore
 from .portraits import (
     content_type as portrait_content_type,
@@ -382,6 +382,8 @@ def describe_result(r: dict) -> str:
         return "A third die unlocks — blank faces waiting for face-points."
     if kind == "quilp_bargain":
         return r.get("text") or "Quilp keeps his bargain."
+    if kind == "advance_turn":
+        return "Turn ended."
     if kind == "kernel_action":
         label = r.get("label") or "Action"
         face = r.get("roll")
@@ -2283,6 +2285,16 @@ class App:
             ]
         return panel
 
+    def _answered(self, spec: dict) -> tuple[bool, str | None] | None:
+        """A command id this table already settled, or None if it still has to run."""
+        try:
+            prior = replay_seated(self.engine, spec)
+        except EngineError as exc:
+            return False, str(exc)
+        if prior is None:
+            return None
+        return True, None
+
     def run_act(self, body: dict, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
         """Engine-backed panel act: chip → execute_action → theater → transcript.
 
@@ -2294,12 +2306,38 @@ class App:
         act_type = str(spec.get("type") or "").strip()
         if not act_type:
             return False, "an act type is required", self.state_payload()
+        if act_type == "advance_turn" or (
+            act_type == "kernel_action" and spec.get("action") == "end-turn"
+        ):
+            if getattr(self.engine, "procedure_doc", None) is None:
+                return False, "Use an action from this ruleset", self.state_payload()
+            command = {"type": "advance_turn"}
+            command_id = spec.get("command_id")
+            if isinstance(command_id, str) and command_id:
+                command["command_id"] = command_id
+            answered = self._answered(command)
+            if answered is not None:
+                return answered[0], answered[1], self.state_payload()
+            try:
+                result = execute_action(command, self.engine)
+            except EngineError as exc:
+                return False, str(exc), self.state_payload()
+            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
+            return True, None, self.state_payload()
         if act_type == "kernel_action":
             # Never accept an actor or result supplied by the client.
+            command = {"type": act_type, "actor": self._actor(), "action": spec.get("action")}
+            if "target" in spec:
+                command["target"] = spec.get("target")
+            command_id = spec.get("command_id")
+            if isinstance(command_id, str) and command_id:
+                command["command_id"] = command_id
+            answered = self._answered(command)
+            if answered is not None:
+                return answered[0], answered[1], self.state_payload()
             try:
-                result = execute_action({"type": act_type, "actor": self._actor(),
-                                         "action": spec.get("action"), "target": spec.get("target")},
-                                        self.engine)
+                result = execute_action(command, self.engine)
             except EngineError as exc:
                 return False, str(exc), self.state_payload()
             public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
@@ -2358,16 +2396,9 @@ class App:
         purpose = str(spec.get("purpose") or "").lower()
         spend_fate = act_type == "check" and family in ("fate",) and (
             invokes > 0 or purpose.startswith("invoke"))
-        if spend_fate:
-            if invokes <= 0:
-                spec["invokes"] = 1
-                invokes = 1
-            pc = self._pc()
-            fp = int(pc.data.get("fate_points") or 0)
-            if fp < invokes:
-                return False, f"need {invokes} fate point(s) (have {fp})", self.state_payload()
-            pc.data["fate_points"] = fp - invokes
-            self.engine._save()
+        if spend_fate and invokes <= 0:
+            spec["invokes"] = 1
+            invokes = 1
 
         # Ember/d20 checks need a DC when the chip only names an ability.
         if act_type == "check" and family in ("ember", "d20", "fifth", "osr", "tiny"):
@@ -2375,6 +2406,19 @@ class App:
                 tuned = profile_for(self.engine.campaign.ruleset).get("rules") or {}
                 spec["difficulty"] = "medium"
                 spec["dc"] = int(tuned.get("dc_medium") or 15)
+
+        # A retry of a settled command must not spend fate or append the turn again.
+        answered = self._answered(spec)
+        if answered is not None:
+            return answered[0], answered[1], self.state_payload()
+
+        if spend_fate:
+            pc = self._pc()
+            fp = int(pc.data.get("fate_points") or 0)
+            if fp < invokes:
+                return False, f"need {invokes} fate point(s) (have {fp})", self.state_payload()
+            pc.data["fate_points"] = fp - invokes
+            self.engine._save()
 
         try:
             r = execute_action(spec, self.engine)
@@ -3760,6 +3804,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/rules": app._load_page("rules.html"),
                 "/ui.js": app._load_page("ui.js"),
                 "/dice.js": app._load_page("dice.js"),
+                "/commands.js": app._load_page("commands.js"),
                 "/tokens.css": app._load_page("tokens.css"),
                 "/ui.css": app._load_page("ui.css"),
                 "/qr.js": app._load_page("qr.js"),

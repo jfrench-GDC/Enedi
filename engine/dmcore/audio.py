@@ -59,7 +59,7 @@ def store_loop(scenario_path: str, name: str, data: bytes) -> dict:
 
 def resolve_loop(scenario_path: str, name: str) -> Path | None:
     safe = safe_name(name)
-    if not safe:
+    if not safe or not scenario_path or not Path(scenario_path).name:
         return None
     folder = audio_dir(scenario_path).resolve()
     path = (folder / safe).resolve()
@@ -73,6 +73,8 @@ def resolve_loop(scenario_path: str, name: str) -> Path | None:
 
 
 def list_loops(scenario_path: str) -> list[dict]:
+    if not scenario_path or not Path(scenario_path).name:
+        return []
     folder = audio_dir(scenario_path)
     if not folder.is_dir():
         return []

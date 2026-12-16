@@ -1,5 +1,6 @@
 """Every saved field is presentation, or the plan reads it and play changes."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -56,17 +57,117 @@ def _draft(directory: str) -> dict:
         return save_studio_book(draft, {})
 
 
+def _search(resource="nerve"):
+    return {
+        "version": 1,
+        "revision": "fields-1",
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "outputs": [{"name": "total", "type": "number"}],
+            "steps": [{
+                "op": "set", "name": "total", "type": "number",
+                "value": {"ref": f"resource.{resource}"},
+            }],
+        }],
+    }
+
+
 class TestNoFakeFields(unittest.TestCase):
-    def test_a_saved_field_is_presentation_or_it_changes_play(self):
+    def test_owned_values_stay_owned_and_a_shared_field_changes_play(self):
+        refused = compile_profile({
+            "id": "field-book",
+            "procedures": PROCEDURES,
+            "characters": [
+                {"id": "ada", "name": "Ada", "traits": ["keen"]},
+                {"id": "bea", "name": "Bea", "traits": ["keen", "steady"]},
+            ],
+            "kit": {"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 2}}},
+            "world": {"climates": {"fog": {"label": "Fog", "severity": 1, "vision": 0, "sanity": 0}}},
+        })
+        self.assertFalse(refused["ok"])
+        self.assertIsNone(refused.get("plan"))
+        paths = [row["path"] for row in refused["diagnostics"]]
+        self.assertIn("kit.items.lamp.light", paths)
+        self.assertIn("world.climates.fog.severity", paths)
+        self.assertIn("world.climates.fog.vision", paths)
+        self.assertIn("world.climates.fog.sanity", paths)
+        for ident in ("ada", "bea", "lamp", "fog"):
+            self.assertNotIn(ident, refused.get("sources") or {})
+
+        collided = compile_profile({
+            "id": "field-book",
+            "character": {
+                "fields": [{
+                    "id": "nerve", "type": "number", "owner": "personal",
+                    "min": 0, "max": 6, "initial": 1,
+                }],
+            },
+            "characters": [
+                {"id": "ada", "nerve": 2},
+                {"id": "bea", "nerve": 5},
+            ],
+            "procedures": _search(),
+        })
+        self.assertFalse(collided["ok"])
+        self.assertIsNone(collided.get("plan"))
+        collision = [row["path"] for row in collided["diagnostics"] if row["code"] == "OWNER_COLLISION"]
+        self.assertIn("characters.ada.nerve", collision)
+        self.assertIn("characters.bea.nerve", collision)
+        resources = ((collided.get("plan") or {}).get("document") or {}).get("resources") or []
+        self.assertFalse(any(row.get("id") == "nerve" for row in resources))
+
+        owned = compile_profile({
+            "id": "field-book",
+            "character": {
+                "fields": [{
+                    "id": "nerve", "type": "number", "owner": "personal",
+                    "min": 0, "max": 6, "initial": 1,
+                }],
+            },
+            "characters": [{"id": "ada", "nerve": 1}, {"id": "bea", "nerve": 1}],
+            "procedures": _search(),
+        })
+        self.assertTrue(owned["ok"], owned.get("diagnostics"))
+        nerve = [row for row in owned["plan"]["document"]["resources"] if row["id"] == "nerve"]
+        self.assertEqual(len(nerve), 1)
+        self.assertEqual(nerve[0]["initial"], 1)
+        self.assertEqual(run(owned["plan"]["document"], "search")["outputs"]["total"], 1)
+        moved = compile_profile({
+            "id": "field-book",
+            "character": {
+                "fields": [{
+                    "id": "nerve", "type": "number", "owner": "personal",
+                    "min": 0, "max": 6, "initial": 4,
+                }],
+            },
+            "characters": [{"id": "ada", "nerve": 4}, {"id": "bea", "nerve": 4}],
+            "procedures": _search(),
+        })
+        self.assertEqual(len([row for row in moved["plan"]["document"]["resources"] if row["id"] == "nerve"]), 1)
+        self.assertEqual(run(moved["plan"]["document"], "search")["outputs"]["total"], 4)
+
+        plain = compile_profile({"id": "field-book", "procedures": PROCEDURES, "book": {"advice": []}})
+        again = compile_profile({
+            "id": "field-book",
+            "procedures": PROCEDURES,
+            "book": {"advice": [{"id": "search", "text": "Bring a lamp."}]},
+        })
+        self.assertTrue(plain["ok"], plain.get("diagnostics"))
+        self.assertEqual(again["digest"], plain["digest"])
+        self.assertEqual(run(plain["plan"]["document"], "search")["outputs"]["total"], 0)
+
+    def test_a_saved_presentation_does_not_publish_owned_values(self):
         with TemporaryDirectory() as directory:
             with patch.object(systems, "OVERLAY_DIR", Path(directory)):
                 saved = _draft(directory)
-                live = systems.profile_for(saved["id"], book=True)
-                compiled = compile_profile(live)
-                self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-                self.assertEqual(run(compiled["plan"]["document"], "search")["outputs"]["total"], 4)
                 for key in ("name", "art", "credit", "says", "layout", "rail", "wait"):
                     self.assertIn(key, saved["presentation"])
+                live = compile_profile(systems.profile_for(saved["id"], book=True))
+                self.assertFalse(live["ok"])
+                self.assertIsNone(live.get("plan"))
+                for ident in ("ada", "lamp", "fog"):
+                    self.assertNotIn(ident, live.get("sources") or {})
 
                 prose = dict(saved)
                 prose["art"] = "other-cover"
@@ -75,8 +176,9 @@ class TestNoFakeFields(unittest.TestCase):
                 })
                 prose["procedures_intent"] = "keep"
                 again = save_studio_book(prose, {})
-                prose_plan = compile_profile(systems.profile_for(again["id"], book=True))
-                self.assertEqual(prose_plan["digest"], compiled["digest"])
+                kept = systems.profile_for(again["id"], book=True)
+                self.assertEqual(kept["procedures"]["revision"], "fields-1")
+                self.assertNotIn("Bring a lamp", json.dumps(kept["procedures"]))
 
                 played = dict(again)
                 played["characters"][0]["traits"] = ["keen", "steady", "quick", "bold"]
@@ -85,8 +187,9 @@ class TestNoFakeFields(unittest.TestCase):
                 played["procedures_intent"] = "keep"
                 changed = save_studio_book(played, {})
                 moved = compile_profile(systems.profile_for(changed["id"], book=True))
-                self.assertNotEqual(moved["digest"], compiled["digest"])
-                self.assertEqual(run(moved["plan"]["document"], "search")["outputs"]["total"], 7)
-                self.assertEqual(moved["sources"]["ada"], "characters.ada.traits")
-                self.assertEqual(moved["sources"]["lamp"], "kit.items.lamp.light")
-                self.assertEqual(moved["sources"]["fog"], "world.climates.fog.severity")
+                self.assertFalse(moved["ok"])
+                self.assertIsNone(moved.get("plan"))
+                self.assertEqual(
+                    systems.profile_for(changed["id"], book=True)["procedures"]["resources"],
+                    kept["procedures"]["resources"],
+                )

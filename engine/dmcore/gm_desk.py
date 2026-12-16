@@ -944,8 +944,22 @@ def act(app, body: dict) -> dict:
     eng = app.engine
     if op == "procedure_answer":
         from .procedure_play import answer
-        result = answer(eng, body.get("decision"), body.get("value"))
+        result = answer(
+            eng, body.get("decision"), body.get("value"), command_id=body.get("command_id"),
+        )
         return {"message": result["label"] + " · " + result.get("outcome", {}).get("label", "Resolved"), "result": result}
+    if op == "procedure_cancel":
+        from .procedure_play import cancel
+        result = cancel(eng, body.get("decision"), command_id=body.get("command_id"))
+        return {"message": result["label"] + " · Cancelled", "result": result}
+    if op == "end_turn":
+        from .session import execute_action
+        command = {"type": "advance_turn"}
+        command_id = body.get("command_id")
+        if isinstance(command_id, str) and command_id:
+            command["command_id"] = command_id
+        result = execute_action(command, eng, chooser="gm")
+        return {"message": "Turn ended", "result": result}
     c = eng.campaign
     desk = app.gm_desk()
     d = desk.data

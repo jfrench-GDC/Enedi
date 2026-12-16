@@ -316,6 +316,21 @@ impl Studio {
             }
         }
         self.dirty = true;
+        self.world_seed_label_drafts();
+    }
+
+    /// A door from one stored place to another.
+    pub fn set_world_place_link(&mut self, from: &str, to: &str) {
+        if from.is_empty() || to.is_empty() || from == to {
+            return;
+        }
+        let known = self.world_view().get("places").and_then(Value::as_object).is_some_and(|places| {
+            places.contains_key(from) && places.contains_key(to)
+        });
+        if !known {
+            return;
+        }
+        self.world_row_set("places", from, "connections", json!([{ "to": to }]));
     }
 
     /// Ruleset places that sit in this climate.
@@ -464,6 +479,12 @@ impl Studio {
                 let label = row.get("label").and_then(Value::as_str).unwrap_or(id);
                 self.drafts
                     .insert(format!("world.{section}.{id}.label"), rune::TextEdit::new(label));
+            }
+        }
+        if let Some(map) = world.get("places").and_then(Value::as_object) {
+            for (id, row) in map {
+                let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+                self.drafts.insert(format!("world.places.{id}.name"), rune::TextEdit::new(name));
             }
         }
     }

@@ -1397,6 +1397,78 @@ fn puzzle_detail(s: &Studio, k: &Kit, layer: &mut Vec<El>, index: usize, kind: &
     }
 }
 
+fn blank_kit_play(s: &Studio, k: &Kit, index: usize) -> El {
+    let resources = crate::procedure_ui::resource_choices(s);
+    let row = s.kit_plays().get(index).cloned().unwrap_or(serde_json::json!({}));
+    let chosen = row.pointer("/cost/resource").and_then(|value| value.as_str()).unwrap_or("").to_string();
+    let amount = row.pointer("/cost/amount").and_then(|value| value.as_i64()).unwrap_or(0);
+    let operation = row.pointer("/effect/operation").and_then(|value| value.as_str()).unwrap_or("").to_string();
+    let mut cost = col().w_full().gap(6.0).key(format!("kit-play-{index}-cost"));
+    cost = cost.child(shell::kicker(k, "Cost"));
+    if resources.is_empty() {
+        cost = cost.child(
+            shell::prose(k, "Add a resource in Engine values before this play can spend one.")
+                .key(format!("kit-play-{index}-cost-needs-resource")),
+        );
+    } else {
+        let mut choices = row_wrap();
+        for (id, label) in &resources {
+            let on = chosen == *id;
+            let pick = id.clone();
+            let keep = amount.max(1);
+            choices = choices.child(
+                Button::new(label.clone())
+                    .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                    .on_press(move |studio: &mut Studio| studio.set_kit_play_spend(index, &pick, keep))
+                    .build(k)
+                    .key(format!("kit-play-{index}-cost-{id}")),
+            );
+        }
+        cost = cost.child(choices);
+        let mut amounts = row_wrap();
+        for n in 1i64..=6 {
+            let on = amount == n;
+            let resource = chosen.clone();
+            amounts = amounts.child(
+                Button::new(n.to_string())
+                    .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                    .on_press(move |studio: &mut Studio| {
+                        if resource.is_empty() {
+                            studio.status = "Choose the resource this costs.".into();
+                            return;
+                        }
+                        studio.set_kit_play_spend(index, &resource, n);
+                    })
+                    .build(k)
+                    .key(format!("kit-play-{index}-amount-{n}")),
+            );
+        }
+        cost = cost.child(amounts);
+    }
+    let mut effects = row_wrap();
+    for op in crate::procedure_ui::catalogued_operations() {
+        let on = operation == *op;
+        let pick = (*op).to_string();
+        effects = effects.child(
+            Button::new(*op)
+                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .on_press(move |studio: &mut Studio| studio.set_kit_play_operation(index, &pick))
+                .build(k)
+                .key(format!("kit-play-{index}-effect-{op}")),
+        );
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(cost)
+        .child(shell::kicker(k, "Effect"))
+        .child(effects)
+}
+
+fn row_wrap() -> El {
+    row().w_full().gap(6.0).flex_wrap()
+}
+
 fn token_plays(s: &Studio, k: &Kit) -> El {
     let mut count = 0;
     while s.drafts.contains_key(&format!("pl.{count}.name")) {
@@ -1423,7 +1495,9 @@ fn token_plays(s: &Studio, k: &Kit) -> El {
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Play {}", index + 1)))
                 .child(line_with(k, s, "Name", &format!("pl.{index}.name"), play("name")))
-                .child(if s.kit_play_is_versioned(index) {
+                .child(if s.blank_authoring() {
+                    blank_kit_play(s, k, index)
+                } else if s.kit_play_is_versioned(index) {
                     line_with(k, s, "Target", &format!("pl.{index}.target"), play("target"))
                 } else {
                     col()

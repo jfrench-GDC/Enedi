@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import time
 from collections import Counter, defaultdict
+from copy import deepcopy
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, replace
@@ -685,6 +686,282 @@ def _cohort_routes(store: StateStore, scope: _RunFilter, doc: dict) -> list[dict
 # --------------------------------------------------------------------------- #
 # Replay
 # --------------------------------------------------------------------------- #
+def seated_spec(engine: Engine, spec: dict, *, expect_ok: bool = True) -> dict:
+    """Replay a seated answer against the decision this reconstruction just opened.
+
+    The live ticket is random. The option index in the logged action is the choice.
+    A rejected answer keeps the ticket it named, so a stale ticket is not applied
+    to the decision that is open now.
+    """
+    spec = dict(spec or {})
+    action = spec.get("action")
+    if spec.get("type") != "kernel_action" or not isinstance(action, str) or not action.startswith("answer-"):
+        return spec
+    if not expect_ok:
+        return spec
+    pending = {}
+    state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
+    if isinstance(state.get("pending"), dict):
+        pending = state["pending"]
+    decision = pending.get("decision")
+    index = action.rsplit("-", 1)[-1]
+    if not decision or not index.isdigit():
+        return spec
+    spec["action"] = f"answer-{decision}-{int(index)}"
+    return spec
+
+
+def _pending_view(pending) -> dict | None:
+    """The open interaction, without the random decision ticket."""
+    if not isinstance(pending, dict):
+        return None
+    session = pending.get("session") if isinstance(pending.get("session"), dict) else {}
+    pause = session.get("pause") if isinstance(session.get("pause"), dict) else {}
+    return {
+        "actor": pending.get("actor"),
+        "name": pending.get("name"),
+        "draws": pending.get("draws") or [],
+        "kind": pause.get("kind"),
+        "prompt": pause.get("prompt"),
+        "participant": pause.get("participant"),
+        "automation": pause.get("automation"),
+        "options": pause.get("options"),
+        "projection": session.get("projection") or [],
+    }
+
+
+def _offer_id(action_id) -> str:
+    """Drop the random decision ticket. The option index is the choice."""
+    text = str(action_id or "")
+    index = text.rsplit("-", 1)[-1]
+    if text.startswith("answer-") and index.isdigit():
+        return f"answer-{index}"
+    return text
+
+
+def _entity_view(campaign) -> dict:
+    """Mutable character state. Hit points and the rest of the sheet live here."""
+    return {
+        entity.id: {
+            "kind": entity.kind,
+            "name": entity.name,
+            "data": entity.data,
+        }
+        for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id)
+    }
+
+
+def _offers(campaign) -> dict:
+    """What each player can do, including actions the table is currently withholding."""
+    runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
+    document = runtime.get("document") if runtime.get("kind") == "procedures" else None
+    if not isinstance(document, dict):
+        return {}
+    from .procedure_play import panel
+
+    host = type("Host", (), {})()
+    host.procedure_doc = document
+    host.campaign = campaign
+    host.roller = None
+    offers = {}
+    for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id):
+        if entity.kind != "pc":
+            continue
+        view = panel(host, entity)
+        offers[entity.id] = {
+            "waiting": view.get("waiting") or "",
+            "actions": [
+                {"id": _offer_id(row.get("id")), "blocked": row.get("blocked") or ""}
+                for row in view.get("actions") or []
+            ],
+            "resources": view.get("resources") or [],
+            "tracks": view.get("tracks") or [],
+        }
+    return offers
+
+
+def _seat_views(campaign) -> dict:
+    """Each seat's procedure projection. A hidden value is absent, not blanked."""
+    state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+    pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
+    session = pending.get("session") if isinstance(pending.get("session"), dict) else {}
+    if not session:
+        return {}
+    frames = session.get("frames") or []
+    top = frames[-1] if frames else {}
+    result = {
+        "session": session,
+        "events": session.get("events") or [],
+        "outputs": top.get("outputs") or {},
+    }
+    from .procedures import view
+
+    people = [
+        entity.id
+        for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id)
+        if entity.kind == "pc"
+    ]
+    return {who: view(result, who) for who in [*people, "gm"]}
+
+
+def seated_fingerprint(campaign) -> dict:
+    """The seated result a replay must reproduce. Tickets and timestamps stay out."""
+    from . import core_bridge
+
+    if core_bridge.rust_available():
+        return core_bridge.fingerprint(_fingerprint_snapshot(campaign))
+    return _legacy_fingerprint(campaign)
+
+
+def _fingerprint_snapshot(campaign) -> dict:
+    """Raw campaign rows. Rust decides the canonical fingerprint."""
+    state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+    pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
+    session = pending.get("session") if isinstance(pending.get("session"), dict) else {}
+    frames = session.get("frames") or []
+    top = frames[-1] if frames else {}
+    people = [
+        entity.id
+        for entity in campaign.entities.values()
+        if entity.kind == "pc"
+    ]
+    return {
+        "state": state,
+        "rolls": [
+            {
+                "actor": record.actor,
+                "formula": record.formula,
+                "total": record.total,
+                "dice": list(record.dice),
+                "purpose": record.purpose,
+                "outcome": record.outcome,
+            }
+            for record in campaign.roll_log
+        ],
+        "facts": [
+            {"id": fact.id, "known_by": list(fact.known_by or [])}
+            for fact in campaign.facts
+        ],
+        "inventories": [
+            {"id": entity.id, "items": list(entity.inventory or [])}
+            for entity in campaign.entities.values()
+        ],
+        "entities": [
+            {"id": entity.id, "kind": entity.kind, "name": entity.name, "data": entity.data}
+            for entity in campaign.entities.values()
+        ],
+        "offers": _raw_offers(campaign),
+        "seat_source": {
+            "session": session,
+            "events": list(session.get("events") or []),
+            "outputs": dict(top.get("outputs") or {}),
+            "people": people,
+        },
+    }
+
+
+def _raw_offers(campaign) -> dict:
+    runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
+    document = runtime.get("document") if runtime.get("kind") == "procedures" else None
+    if not isinstance(document, dict):
+        return {}
+    from .procedure_play import panel
+
+    host = type("Host", (), {})()
+    host.procedure_doc = document
+    host.campaign = campaign
+    host.roller = None
+    offers = {}
+    for entity in campaign.entities.values():
+        if entity.kind != "pc":
+            continue
+        view = panel(host, entity)
+        offers[entity.id] = {
+            "waiting": view.get("waiting") or "",
+            "actions": [
+                {"id": row.get("id"), "blocked": row.get("blocked") or ""}
+                for row in view.get("actions") or []
+            ],
+            "resources": view.get("resources") or [],
+            "tracks": view.get("tracks") or [],
+        }
+    return offers
+
+
+def _legacy_fingerprint(campaign) -> dict:
+    """Used only when the Rust core is not installed."""
+    state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+    rolls = [
+        {
+            "actor": record.actor,
+            "formula": record.formula,
+            "total": record.total,
+            "dice": list(record.dice),
+            "purpose": record.purpose,
+            "outcome": record.outcome,
+        }
+        for record in campaign.roll_log
+    ]
+    facts = [
+        [fact.id, sorted(fact.known_by or [])]
+        for fact in sorted(campaign.facts, key=lambda fact: fact.id)
+    ]
+    inventories = {
+        entity.id: list(entity.inventory or [])
+        for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id)
+    }
+    return {
+        "values": state.get("values") or {},
+        "done_procs": list(state.get("done_procs") or []),
+        "conditions": state.get("conditions") or [],
+        "effects": state.get("effects") or [],
+        "zones": state.get("zones") or {},
+        "fired": state.get("fired") or [],
+        "unlocked": state.get("unlocked") or [],
+        "ended": state.get("ended") or [],
+        "revealed": state.get("revealed") or {},
+        "executor": state.get("executor"),
+        "pending": _pending_view(state.get("pending")),
+        "inventories": inventories,
+        "entities": _entity_view(campaign),
+        "offers": _offers(campaign),
+        "seats": _seat_views(campaign),
+        "rolls": rolls,
+        "facts": facts,
+    }
+
+
+def _same_fingerprint(left, right) -> bool:
+    """Rust decides the comparison when the core is installed."""
+    from . import core_bridge
+
+    if core_bridge.rust_available():
+        return bool(core_bridge.compare_state(left, right).get("same"))
+    return json.dumps(left, sort_keys=True, default=str) == json.dumps(
+        right, sort_keys=True, default=str,
+    )
+
+
+def open_replay(store: StateStore, campaign, *, persist: bool = False) -> Engine:
+    """A fresh table on the pinned scenario, pinned runtime, and seed."""
+    pin = store.load_scenario_version(campaign.scenario_revision) if campaign.scenario_revision else None
+    if not pin:
+        raise ValueError("Pinned scenario version is missing")
+    scenario = Scenario.from_dict(pin["document"])
+    pinned_runtime = deepcopy(campaign.runtime) if isinstance(campaign.runtime, dict) else None
+    rebuilt = scenario.build_campaign(
+        new_id("replay"), seed=campaign.seed, pinned_runtime=pinned_runtime,
+    )
+    rebuilt.seed = campaign.seed
+    rebuilt.deterministic = True
+    rebuilt.scenario_revision = campaign.scenario_revision
+    roller = Roller(seed=campaign.seed)
+    if persist:
+        store.create_campaign(rebuilt)
+        return Engine(rebuilt, store=store, roller=roller, persist=True)
+    return Engine(rebuilt, store=None, roller=roller, persist=False)
+
+
 def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     c = store.load_campaign(campaign_id)
     if not c.deterministic or c.seed is None:
@@ -698,41 +975,105 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     if not actions:
         return {"ok": False, "reason": "empty_action_log",
                 "message": "No action log to replay"}
-    scenario = Scenario.from_dict(pin["document"])
-    rid = new_id("replay")
-    campaign = scenario.build_campaign(rid, seed=c.seed)
     # Do not pollute playthrough list: persist=False during replay.
-    engine = Engine(campaign, store=None, roller=Roller(seed=c.seed), persist=False)
+    engine = open_replay(store, c, persist=False)
+    seated = (c.runtime or {}).get("kind") == "procedures" or bool(c.procedure_state)
+    if seated:
+        from . import procedure_play
+
+        try:
+            procedure_play.seed_replay_executor(engine, c)
+        except EngineError as exc:
+            return {
+                "ok": False,
+                "reason": "executor_incompatible",
+                "message": str(exc),
+                "final_location": engine.campaign.current_location,
+                "expected_location": c.current_location,
+                "status": engine.campaign.status,
+                "divergences": [{"note": str(exc)}],
+            }
+    from . import core_bridge
+
     divergences = []
     for entry in actions:
-        spec = entry.get("spec") or {}
+        spec = seated_spec(engine, entry.get("spec") or {}, expect_ok=bool(entry.get("ok", True)))
         expect_ok = bool(entry.get("ok", True))
+        error = None
+        unexpected = False
         try:
             execute_action(spec, engine)
-            if not expect_ok:
-                divergences.append({
-                    "seq": entry.get("seq"),
-                    "note": "expected failure but action succeeded",
-                    "spec": spec,
-                })
+            unexpected = not expect_ok
         except EngineError as exc:
             if expect_ok:
-                divergences.append({
-                    "seq": entry.get("seq"),
-                    "note": f"expected success but failed: {exc}",
-                    "spec": spec,
-                })
-    final_loc = engine.campaign.current_location
-    ok = final_loc == c.current_location and not divergences
-    if final_loc != c.current_location:
-        divergences.append({
-            "note": f"location {final_loc!r} != recorded {c.current_location!r}",
+                error = str(exc)
+        if core_bridge.rust_available():
+            step = core_bridge.replay_step({
+                "seq": entry.get("seq"),
+                "spec": spec,
+                "expect_ok": expect_ok,
+                "error": error,
+                "succeeded_unexpectedly": unexpected,
+                "seated": seated,
+                "actual": seated_fingerprint(engine.campaign) if seated else None,
+                "recorded": entry.get("state"),
+            })
+            divergences.extend(step["divergences"])
+        else:
+            divergences.extend(_legacy_step(entry, spec, expect_ok, error, unexpected, seated, engine))
+    if core_bridge.rust_available():
+        return core_bridge.replay_close({
+            "divergences": divergences,
+            "final_location": engine.campaign.current_location,
+            "expected_location": c.current_location,
+            "status": engine.campaign.status,
+            "seated": seated,
+            "actual": seated_fingerprint(engine.campaign) if seated else None,
+            "recorded": seated_fingerprint(c) if seated else None,
         })
+    return _legacy_close(engine, c, divergences, seated)
+
+
+def _legacy_step(entry, spec, expect_ok, error, unexpected, seated, engine) -> list:
+    divergences = []
+    if error and expect_ok:
+        divergences.append({
+            "seq": entry.get("seq"),
+            "note": f"expected success but failed: {error}",
+            "spec": spec,
+        })
+    elif unexpected:
+        divergences.append({
+            "seq": entry.get("seq"),
+            "note": "expected failure but action succeeded",
+            "spec": spec,
+        })
+    recorded = entry.get("state")
+    if seated and recorded is not None and not _same_fingerprint(
+        seated_fingerprint(engine.campaign), recorded,
+    ):
+        divergences.append({
+            "seq": entry.get("seq"),
+            "note": "seated state diverged after this command",
+        })
+    return divergences
+
+
+def _legacy_close(engine, campaign, divergences, seated) -> dict:
+    final_loc = engine.campaign.current_location
+    ok = final_loc == campaign.current_location and not divergences
+    if final_loc != campaign.current_location:
+        divergences.append({
+            "note": f"location {final_loc!r} != recorded {campaign.current_location!r}",
+        })
+    if seated and not _same_fingerprint(seated_fingerprint(engine.campaign), seated_fingerprint(campaign)):
+        ok = False
+        divergences.append({"note": "seated state diverged"})
     return {
         "ok": ok,
         "reason": None if ok else "diverged",
         "final_location": final_loc,
-        "expected_location": c.current_location,
+        "expected_location": campaign.current_location,
         "status": engine.campaign.status,
         "divergences": divergences,
     }

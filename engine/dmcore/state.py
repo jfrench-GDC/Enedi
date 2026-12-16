@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from typing import Optional
@@ -182,6 +183,8 @@ class Campaign:
     scenario_revision: "str | None" = None
     seed: "int | None" = None
     deterministic: bool = True
+    # The campaign roller's generator, so a reload continues the same faces.
+    roller_state: "dict | None" = None
 
     procedure_state: dict = field(default_factory=dict)
 
@@ -398,6 +401,8 @@ class StateStore:
         # thread without tripping sqlite3's creator-thread check.
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self._tx_depth = 0
+        self._pending_mirrors = []
         try:
             if path != ":memory:":
                 self.conn.execute("PRAGMA journal_mode=WAL")
@@ -443,6 +448,7 @@ class StateStore:
             self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self.conn.commit()
         self._migrate_procedure_tables()
+        self._ensure_action_state()
 
     def _migrate_procedure_tables(self) -> None:
         """Procedure runtime records on the campaign connection. Schema stays 3."""
@@ -465,6 +471,7 @@ class StateStore:
                 session TEXT NOT NULL,
                 random_state TEXT NOT NULL,
                 budgets TEXT NOT NULL,
+                executor TEXT NOT NULL DEFAULT 'python',
                 claims TEXT NOT NULL DEFAULT '{}',
                 effects TEXT NOT NULL DEFAULT '[]',
                 epochs TEXT NOT NULL DEFAULT '{}'
@@ -509,7 +516,45 @@ class StateStore:
             );
             """
         )
+        from .runtime import _ensure_executor
+        _ensure_executor(self.conn)
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(campaigns)")}
+        if "roller_state" not in cols:
+            self.conn.execute("ALTER TABLE campaigns ADD COLUMN roller_state TEXT")
         self.conn.commit()
+
+    def _ensure_action_state(self) -> None:
+        """Each logged action can carry the gameplay state that followed it."""
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(action_log)")}
+        if cols and "state" not in cols:
+            self.conn.execute("ALTER TABLE action_log ADD COLUMN state TEXT")
+            self.conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """Several writes commit together. A nested call joins the open transaction."""
+        outer = self._tx_depth == 0
+        if outer:
+            self.conn.execute("BEGIN")
+        self._tx_depth += 1
+        try:
+            yield
+            if outer:
+                self.conn.commit()
+                mirrors = self._pending_mirrors
+                self._pending_mirrors = []
+                for campaign in mirrors:
+                    self._mirror(campaign)
+        except Exception:
+            if outer:
+                try:
+                    self.conn.rollback()
+                except sqlite3.Error:
+                    pass
+                self._pending_mirrors = []
+            raise
+        finally:
+            self._tx_depth -= 1
 
     def _migrate_to_v2(self) -> None:
         """Playtest Stats: campaign provenance, scenario_versions, action_log."""
@@ -543,6 +588,7 @@ class StateStore:
                 ok          INTEGER NOT NULL DEFAULT 1,
                 error       TEXT,
                 chooser     TEXT,
+                state       TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -664,6 +710,7 @@ class StateStore:
                 ok          INTEGER NOT NULL DEFAULT 1,
                 error       TEXT,
                 chooser     TEXT,
+                state       TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -685,6 +732,8 @@ class StateStore:
             c.execute(
                 "ALTER TABLE campaigns ADD COLUMN deterministic INTEGER NOT NULL DEFAULT 1"
             )
+        if "roller_state" not in cols:
+            c.execute("ALTER TABLE campaigns ADD COLUMN roller_state TEXT")
         c.commit()
 
     # -- campaign metadata --
@@ -726,9 +775,10 @@ class StateStore:
     def create_campaign(
         self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
     ) -> str:
-        with self.conn:
+        updated_at = now()
+
+        def write() -> None:
             runtime = json.dumps(c.runtime, sort_keys=True) if c.runtime is not None else None
-            updated_at = now()
             play_source = str(getattr(c, "play_source", None) or "unknown")
             scenario_revision = getattr(c, "scenario_revision", None)
             seed = getattr(c, "seed", None)
@@ -756,13 +806,23 @@ class StateStore:
             if c.procedure_state or (c.runtime or {}).get("kind") == "procedures":
                 self.conn.execute("UPDATE campaigns SET procedure_state = ? WHERE id = ?",
                                   (json.dumps(c.procedure_state), c.id))
+            if c.roller_state is not None:
+                self.conn.execute("UPDATE campaigns SET roller_state = ? WHERE id = ?",
+                                  (json.dumps(c.roller_state), c.id))
             self._upsert_entities(c)
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
             if head_slot is not None:
                 self._write_campaign_head(head_slot, c.scenario_id, c.id)
+
+        if self._tx_depth:
+            write()
+            self._pending_mirrors.append(c)
+        else:
+            with self.conn:
+                write()
+            self._mirror(c)
         c.updated_at = updated_at
-        self._mirror(c)
         return c.id
 
     def _mirror(self, c: Campaign) -> None:
@@ -903,6 +963,7 @@ class StateStore:
             scenario_revision=row["scenario_revision"] if "scenario_revision" in keys else None,
             seed=row["seed"] if "seed" in keys else None,
             deterministic=bool(row["deterministic"]) if "deterministic" in keys and row["deterministic"] is not None else True,
+            roller_state=json.loads(row["roller_state"]) if "roller_state" in keys and row["roller_state"] else None,
         )
 
     def load_campaign(self, campaign_id: str) -> Campaign:
@@ -1003,32 +1064,75 @@ class StateStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
+        """The stored result of a seated command, if this id was already applied."""
+        row = self.conn.execute(
+            """SELECT request_digest, result FROM procedure_commands
+               WHERE campaign_id = ? AND command_id = ?""",
+            (campaign_id, command_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return {"digest": row["request_digest"], "result": json.loads(row["result"])}
+
+    def remember_seated_command(
+        self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
+    ) -> None:
+        """Persist a seated command. A second insert of the same id conflicts."""
+        payload = (
+            campaign_id, command_id, str(kind or ""), digest,
+            json.dumps(result, sort_keys=True, default=str), command_id,
+        )
+
+        def write() -> None:
+            self.conn.execute(
+                """INSERT INTO procedure_commands
+                   (campaign_id, command_id, kind, request_digest, result, receipt)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                payload,
+            )
+
+        if self._tx_depth:
+            write()
+            return
+        with self.conn:
+            write()
+
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
+        state: dict | None = None,
     ) -> int:
-        with self.conn:
+        payload = None if state is None else json.dumps(state, sort_keys=True, default=str)
+
+        def write() -> int:
             row = self.conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) AS m FROM action_log WHERE campaign_id=?",
                 (campaign_id,),
             ).fetchone()
             seq = int(row["m"] or 0) + 1
             self.conn.execute(
-                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser)
-                   VALUES (?,?,?,?,?,?,?)""",
+                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser, state)
+                   VALUES (?,?,?,?,?,?,?,?)""",
                 (campaign_id, seq, now(), json.dumps(spec, sort_keys=True, default=str),
-                 1 if ok else 0, error, chooser),
+                 1 if ok else 0, error, chooser, payload),
             )
-        return seq
+            return seq
+
+        if self._tx_depth:
+            return write()
+        with self.conn:
+            return write()
 
     def load_action_log(self, campaign_id: str) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT seq, ts, spec, ok, error, chooser FROM action_log
+            """SELECT seq, ts, spec, ok, error, chooser, state FROM action_log
                WHERE campaign_id=? ORDER BY seq""",
             (campaign_id,),
         ).fetchall()
         out = []
         for r in rows:
+            raw = r["state"]
             out.append({
                 "seq": r["seq"],
                 "ts": r["ts"],
@@ -1036,6 +1140,7 @@ class StateStore:
                 "ok": bool(r["ok"]),
                 "error": r["error"],
                 "chooser": r["chooser"],
+                "state": json.loads(raw) if raw else None,
             })
         return out
 

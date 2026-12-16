@@ -1,0 +1,1635 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ruleset",
+  "type": "object",
+  "properties": {
+    "format": {
+      "$ref": "#/$defs/Version",
+      "x-enedi-role": "executable"
+    },
+    "rules": {
+      "$ref": "#/$defs/Rules",
+      "x-enedi-role": "executable"
+    },
+    "presentation": {
+      "$ref": "#/$defs/Presentation",
+      "x-enedi-role": "presentation"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "rules",
+    "presentation"
+  ],
+  "$defs": {
+    "Version": {
+      "type": "string",
+      "enum": [
+        "authoring_v2"
+      ]
+    },
+    "Rules": {
+      "type": "object",
+      "properties": {
+        "owners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Owner"
+          },
+          "x-enedi-role": "executable"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          },
+          "x-enedi-role": "executable"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Fact"
+          },
+          "x-enedi-role": "executable"
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Balance"
+          },
+          "x-enedi-role": "executable"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Balance"
+          },
+          "x-enedi-role": "executable"
+        },
+        "dice": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Die"
+          },
+          "x-enedi-role": "executable"
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Zone"
+          },
+          "x-enedi-role": "executable"
+        },
+        "decks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Deck"
+          },
+          "x-enedi-role": "executable"
+        },
+        "object_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObjectType"
+          },
+          "x-enedi-role": "executable"
+        },
+        "templates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Template"
+          },
+          "x-enedi-role": "executable"
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "x-enedi-role": "executable"
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Connection"
+          },
+          "x-enedi-role": "executable"
+        },
+        "climates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Climate"
+          },
+          "x-enedi-role": "executable"
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "x-enedi-role": "executable"
+        },
+        "clocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Clock"
+          },
+          "x-enedi-role": "executable"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Table"
+          },
+          "x-enedi-role": "executable"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          },
+          "x-enedi-role": "executable"
+        },
+        "procedures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Procedure"
+          },
+          "x-enedi-role": "executable"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "x-enedi-role": "executable"
+        },
+        "seats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Seat"
+          },
+          "x-enedi-role": "executable"
+        },
+        "book_entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BookEntry"
+          },
+          "x-enedi-role": "executable"
+        },
+        "book_links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BookLink"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "owners",
+        "fields",
+        "facts",
+        "tracks",
+        "resources",
+        "dice",
+        "zones",
+        "decks",
+        "object_types",
+        "templates",
+        "places",
+        "connections",
+        "climates",
+        "conditions",
+        "clocks",
+        "tables",
+        "values",
+        "procedures",
+        "actions",
+        "seats",
+        "book_entries",
+        "book_links"
+      ]
+    },
+    "Owner": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope"
+      ]
+    },
+    "Scope": {
+      "type": "string",
+      "enum": [
+        "character",
+        "party",
+        "object",
+        "location",
+        "global"
+      ]
+    },
+    "Field": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "initial": {
+          "$ref": "#/$defs/TypedValue",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "initial"
+      ]
+    },
+    "TypedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "format": "int64",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "number"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "switch": {
+              "type": "boolean",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "switch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "list"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "instrument": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "instrument"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "lookup": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "lookup"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Fact": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner"
+      ]
+    },
+    "Balance": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "min": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        },
+        "max": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        },
+        "initial": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "min",
+        "max",
+        "initial"
+      ]
+    },
+    "Die": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Face"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "faces"
+      ]
+    },
+    "Face": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/FaceValue",
+          "x-enedi-role": "executable"
+        },
+        "weight": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "weight"
+      ]
+    },
+    "FaceValue": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "blank"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "format": "int64",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "number"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Zone": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "visibility": {
+          "$ref": "#/$defs/Visibility",
+          "x-enedi-role": "executable"
+        },
+        "capacity": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "visibility",
+        "capacity"
+      ]
+    },
+    "Visibility": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "gm",
+        "public"
+      ]
+    },
+    "Deck": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "zone": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "zone",
+        "cards"
+      ]
+    },
+    "ObjectType": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "fields"
+      ]
+    },
+    "Template": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "object_type": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "abilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ability"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "object_type",
+        "abilities"
+      ]
+    },
+    "Ability": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "window": {
+          "$ref": "#/$defs/Window",
+          "x-enedi-role": "executable"
+        },
+        "costs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cost"
+          },
+          "x-enedi-role": "executable"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "window",
+        "costs",
+        "effects"
+      ]
+    },
+    "Window": {
+      "type": "string",
+      "enum": [
+        "before",
+        "after",
+        "action",
+        "reaction"
+      ]
+    },
+    "Cost": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "account",
+        "amount"
+      ]
+    },
+    "Amount": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "literal": {
+              "type": "integer",
+              "format": "int64",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "literal"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "read": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "read"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Effect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "adjust",
+              "x-enedi-role": "executable"
+            },
+            "account": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "delta": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "account",
+            "delta"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "call",
+              "x-enedi-role": "executable"
+            },
+            "procedure": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "procedure"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "apply",
+              "x-enedi-role": "executable"
+            },
+            "condition": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "condition"
+          ]
+        }
+      ]
+    },
+    "Place": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "on_enter": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "on_enter"
+      ]
+    },
+    "Connection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "from": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "to": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "costs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cost"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "from",
+        "to",
+        "costs"
+      ]
+    },
+    "Climate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Modifier"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "modifiers"
+      ]
+    },
+    "Modifier": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "delta": {
+          "$ref": "#/$defs/Amount",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "delta"
+      ]
+    },
+    "Condition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Modifier"
+          },
+          "x-enedi-role": "executable"
+        },
+        "turns": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "modifiers",
+        "turns"
+      ]
+    },
+    "Clock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "segments": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        },
+        "complete": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "segments",
+        "complete"
+      ]
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "min": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        },
+        "max": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Band"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "min",
+        "max",
+        "rows"
+      ]
+    },
+    "Band": {
+      "type": "object",
+      "properties": {
+        "low": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        },
+        "high": {
+          "type": "integer",
+          "format": "int64",
+          "x-enedi-role": "executable"
+        },
+        "result": {
+          "$ref": "#/$defs/TypedValue",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "low",
+        "high",
+        "result"
+      ]
+    },
+    "Procedure": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "access": {
+          "$ref": "#/$defs/Access",
+          "x-enedi-role": "executable"
+        },
+        "automation_level": {
+          "$ref": "#/$defs/Automation",
+          "default": "automated",
+          "x-enedi-role": "executable"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "x-enedi-role": "executable"
+        },
+        "costs": {
+          "description": "Paid when the procedure opens. Empty when the author set no cost.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cost"
+          },
+          "x-enedi-role": "executable"
+        },
+        "available": {
+          "description": "When the procedure may be offered. Absent when it is always available.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Guard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "access",
+        "steps"
+      ]
+    },
+    "Access": {
+      "type": "string",
+      "enum": [
+        "player",
+        "gm",
+        "helper"
+      ]
+    },
+    "Automation": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "assisted",
+        "adjudicated",
+        "automated"
+      ]
+    },
+    "Step": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "choice",
+              "x-enedi-role": "executable"
+            },
+            "seat": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "prompt": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ChoiceOption"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "seat",
+            "prompt",
+            "options"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "check",
+              "x-enedi-role": "executable"
+            },
+            "die": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "against": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "capture": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "die",
+            "against",
+            "capture",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "pay",
+              "x-enedi-role": "executable"
+            },
+            "cost": {
+              "$ref": "#/$defs/Cost",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "cost"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "effect",
+              "x-enedi-role": "executable"
+            },
+            "effect": {
+              "$ref": "#/$defs/Effect",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "effect"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "roll",
+              "x-enedi-role": "executable"
+            },
+            "die": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "die"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "travel",
+              "x-enedi-role": "executable"
+            },
+            "connection": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "connection"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "tick",
+              "x-enedi-role": "executable"
+            },
+            "clock": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "amount": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "clock",
+            "amount"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "lookup",
+              "x-enedi-role": "executable"
+            },
+            "table": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "input": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "table",
+            "input"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "invoke",
+              "x-enedi-role": "executable"
+            },
+            "ability": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "window": {
+              "$ref": "#/$defs/Window",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "ability",
+            "window"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "compare",
+              "x-enedi-role": "executable"
+            },
+            "left": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "right": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "pass": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            },
+            "fail": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "left",
+            "right",
+            "pass",
+            "fail"
+          ]
+        },
+        {
+          "description": "Run one effect list when a check output is true, and the other when it is false.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "when",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "pass": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            },
+            "fail": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "output",
+            "pass",
+            "fail"
+          ]
+        }
+      ]
+    },
+    "ChoiceOption": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "label": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "effects"
+      ]
+    },
+    "Guard": {
+      "description": "A procedure is offered only while this holds.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "compare",
+              "x-enedi-role": "executable"
+            },
+            "op": {
+              "$ref": "#/$defs/Rel",
+              "x-enedi-role": "executable"
+            },
+            "left": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "right": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "op",
+            "left",
+            "right"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "fact",
+              "x-enedi-role": "executable"
+            },
+            "fact": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "fact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "after",
+              "x-enedi-role": "executable"
+            },
+            "procedure": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "procedure"
+          ]
+        }
+      ]
+    },
+    "Rel": {
+      "type": "string",
+      "enum": [
+        "eq",
+        "gt",
+        "lt",
+        "gte",
+        "lte"
+      ]
+    },
+    "Action": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "procedure": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "seat": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "procedure",
+        "seat"
+      ]
+    },
+    "Seat": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "role": {
+          "$ref": "#/$defs/Access",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "role"
+      ]
+    },
+    "BookEntry": {
+      "type": "object",
+      "properties": {
+        "chapter": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chapter",
+        "id"
+      ]
+    },
+    "BookLink": {
+      "type": "object",
+      "properties": {
+        "procedure": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "chapter": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "entry": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "procedure",
+        "chapter",
+        "entry"
+      ]
+    },
+    "Presentation": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "x-enedi-role": "presentation"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-enedi-role": "presentation"
+        },
+        "advice": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-enedi-role": "presentation"
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Panel"
+          },
+          "x-enedi-role": "presentation"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "labels",
+        "advice",
+        "panels"
+      ]
+    },
+    "Panel": {
+      "type": "object",
+      "properties": {
+        "seat": {
+          "type": "string",
+          "x-enedi-role": "presentation"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-enedi-role": "presentation"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "seat",
+        "bindings"
+      ]
+    }
+  }
+}
