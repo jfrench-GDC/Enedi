@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import time
 from collections import Counter, defaultdict
+from copy import deepcopy
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, replace
@@ -685,6 +686,76 @@ def _cohort_routes(store: StateStore, scope: _RunFilter, doc: dict) -> list[dict
 # --------------------------------------------------------------------------- #
 # Replay
 # --------------------------------------------------------------------------- #
+def seated_spec(engine: Engine, spec: dict) -> dict:
+    """Replay a seated answer against the decision this reconstruction just opened.
+
+    The live ticket is random. The option index in the logged action is the choice.
+    """
+    spec = dict(spec or {})
+    action = spec.get("action")
+    if spec.get("type") != "kernel_action" or not isinstance(action, str) or not action.startswith("answer-"):
+        return spec
+    pending = {}
+    state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
+    if isinstance(state.get("pending"), dict):
+        pending = state["pending"]
+    decision = pending.get("decision")
+    index = action.rsplit("-", 1)[-1]
+    if not decision or not index.isdigit():
+        return spec
+    spec["action"] = f"answer-{decision}-{int(index)}"
+    return spec
+
+
+def seated_fingerprint(campaign) -> dict:
+    """The seated result a replay must reproduce. Tickets and timestamps stay out."""
+    state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+    rolls = [
+        {
+            "actor": record.actor,
+            "formula": record.formula,
+            "total": record.total,
+            "dice": list(record.dice),
+            "purpose": record.purpose,
+            "outcome": record.outcome,
+        }
+        for record in campaign.roll_log
+    ]
+    facts = sorted(
+        (fact.id, tuple(sorted(fact.known_by or [])))
+        for fact in campaign.facts
+    )
+    return {
+        "values": state.get("values") or {},
+        "done_procs": list(state.get("done_procs") or []),
+        "conditions": state.get("conditions") or [],
+        "effects": state.get("effects") or [],
+        "executor": state.get("executor"),
+        "pending": bool(state.get("pending")),
+        "rolls": rolls,
+        "facts": facts,
+    }
+
+
+def open_replay(store: StateStore, campaign, *, persist: bool = False) -> Engine:
+    """A fresh table on the pinned book and seed, ready to re-apply the action log."""
+    pin = store.load_scenario_version(campaign.scenario_revision) if campaign.scenario_revision else None
+    if not pin:
+        raise ValueError("Pinned scenario version is missing")
+    scenario = Scenario.from_dict(pin["document"])
+    rebuilt = scenario.build_campaign(new_id("replay"), seed=campaign.seed)
+    if (campaign.runtime or {}).get("kind") == "procedures":
+        rebuilt.runtime = deepcopy(campaign.runtime)
+    rebuilt.seed = campaign.seed
+    rebuilt.deterministic = True
+    rebuilt.scenario_revision = campaign.scenario_revision
+    roller = Roller(seed=campaign.seed)
+    if persist:
+        store.create_campaign(rebuilt)
+        return Engine(rebuilt, store=store, roller=roller, persist=True)
+    return Engine(rebuilt, store=None, roller=roller, persist=False)
+
+
 def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     c = store.load_campaign(campaign_id)
     if not c.deterministic or c.seed is None:
@@ -698,14 +769,11 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     if not actions:
         return {"ok": False, "reason": "empty_action_log",
                 "message": "No action log to replay"}
-    scenario = Scenario.from_dict(pin["document"])
-    rid = new_id("replay")
-    campaign = scenario.build_campaign(rid, seed=c.seed)
     # Do not pollute playthrough list: persist=False during replay.
-    engine = Engine(campaign, store=None, roller=Roller(seed=c.seed), persist=False)
+    engine = open_replay(store, c, persist=False)
     divergences = []
     for entry in actions:
-        spec = entry.get("spec") or {}
+        spec = seated_spec(engine, entry.get("spec") or {})
         expect_ok = bool(entry.get("ok", True))
         try:
             execute_action(spec, engine)
@@ -728,6 +796,10 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
         divergences.append({
             "note": f"location {final_loc!r} != recorded {c.current_location!r}",
         })
+    seated = (c.runtime or {}).get("kind") == "procedures" or bool(c.procedure_state)
+    if seated and seated_fingerprint(engine.campaign) != seated_fingerprint(c):
+        ok = False
+        divergences.append({"note": "seated state diverged"})
     return {
         "ok": ok,
         "reason": None if ok else "diverged",

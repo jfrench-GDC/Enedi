@@ -182,6 +182,8 @@ class Campaign:
     scenario_revision: "str | None" = None
     seed: "int | None" = None
     deterministic: bool = True
+    # The campaign roller's generator, so a reload continues the same faces.
+    roller_state: "dict | None" = None
 
     procedure_state: dict = field(default_factory=dict)
 
@@ -512,6 +514,9 @@ class StateStore:
         )
         from .runtime import _ensure_executor
         _ensure_executor(self.conn)
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(campaigns)")}
+        if "roller_state" not in cols:
+            self.conn.execute("ALTER TABLE campaigns ADD COLUMN roller_state TEXT")
         self.conn.commit()
 
     def _migrate_to_v2(self) -> None:
@@ -688,6 +693,8 @@ class StateStore:
             c.execute(
                 "ALTER TABLE campaigns ADD COLUMN deterministic INTEGER NOT NULL DEFAULT 1"
             )
+        if "roller_state" not in cols:
+            c.execute("ALTER TABLE campaigns ADD COLUMN roller_state TEXT")
         c.commit()
 
     # -- campaign metadata --
@@ -759,6 +766,9 @@ class StateStore:
             if c.procedure_state or (c.runtime or {}).get("kind") == "procedures":
                 self.conn.execute("UPDATE campaigns SET procedure_state = ? WHERE id = ?",
                                   (json.dumps(c.procedure_state), c.id))
+            if c.roller_state is not None:
+                self.conn.execute("UPDATE campaigns SET roller_state = ? WHERE id = ?",
+                                  (json.dumps(c.roller_state), c.id))
             self._upsert_entities(c)
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
@@ -906,6 +916,7 @@ class StateStore:
             scenario_revision=row["scenario_revision"] if "scenario_revision" in keys else None,
             seed=row["seed"] if "seed" in keys else None,
             deterministic=bool(row["deterministic"]) if "deterministic" in keys and row["deterministic"] is not None else True,
+            roller_state=json.loads(row["roller_state"]) if "roller_state" in keys and row["roller_state"] else None,
         )
 
     def load_campaign(self, campaign_id: str) -> Campaign:

@@ -406,3 +406,84 @@ class ProcedurePlay(unittest.TestCase):
             self.assertEqual(engine._knows_fact(pc, "map"), dc <= 15)
             self.assertEqual(engine._knows_fact(pc, "door"), dc == 12)
             self.assertEqual(bool(view["actions"][1]["blocked"]), dc != 12)
+
+    def test_seated_replay_keeps_both_players_the_gm_and_a_reload(self):
+        from dmcore import gm_desk, procedure_play
+        from dmcore.dice import Roller
+        from dmcore.playtest_stats import (
+            open_replay, replay_playthrough, seated_fingerprint, seated_spec,
+        )
+
+        doc = search_book(1)
+        doc["procedures"][0]["automation_level"] = "assisted"
+        follow = doc["procedures"][2]
+        follow["automation_level"] = "adjudicated"
+        follow["steps"] = [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 6, "against": {"lit": 1}},
+            {"op": "adjust", "resource": "light", "amount": {"lit": 1}},
+        ]
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": doc, "procedures_intent": "replace"})
+        document = {
+            "id": "room", "title": "Room", "ruleset": "my-test", "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}],
+            "facts": [{"id": "map", "text": "A map", "known_by": []}],
+        }
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign("seated-replay", seed=42)
+        campaign.seed = 42
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = self.store.upsert_scenario_version("room", document, source="play")
+        self.store.create_campaign(campaign)
+        engine = Engine(campaign, store=self.store, roller=Roller(seed=42))
+
+        def reopen(current):
+            return Engine(self.store.load_campaign(current.campaign.id), store=self.store)
+
+        def play(current, actor, action):
+            return execute_action(
+                {"type": "kernel_action", "actor": actor, "action": action},
+                current, chooser=actor,
+            )
+
+        started = play(engine, "ada", "search")
+        self.assertEqual(started["outcome"]["id"], "waiting")
+        engine = reopen(engine)
+        resume = next(row["id"] for row in panel(engine, engine.campaign.entities["ada"])["actions"]
+                      if str(row["id"]).startswith("answer-"))
+        done = play(engine, "ada", resume)
+        self.assertTrue(done["hit"])
+        engine = reopen(engine)
+        self.assertEqual(len(engine.campaign.roll_log), 1)
+        waiting = play(engine, "bo", "follow")
+        self.assertEqual(waiting["outcome"]["label"], "Waiting for the GM")
+        engine = reopen(engine)
+        ask = procedure_play.gm_prompt(engine.campaign)
+        self.assertEqual(ask["actor"], "bo")
+        gm_desk.act(Mock(engine=engine), {
+            "op": "procedure_answer", "decision": ask["decision"], "value": "Approve",
+        })
+        engine = reopen(engine)
+        self.assertEqual(len(engine.campaign.roll_log), 2)
+        self.assertEqual(
+            [row["chooser"] for row in self.store.load_action_log(campaign.id)],
+            ["ada", "ada", "bo", "gm"],
+        )
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": search_book(99), "procedures_intent": "replace"})
+        played = seated_fingerprint(engine.campaign)
+        result = replay_playthrough(self.store, campaign.id)
+        self.assertTrue(result["ok"], result["divergences"])
+        self.assertEqual(played["rolls"], seated_fingerprint(
+            self.store.load_campaign(campaign.id))["rolls"])
+
+        log = self.store.load_action_log(campaign.id)
+        replay = open_replay(self.store, self.store.load_campaign(campaign.id), persist=True)
+        for entry in log[:2]:
+            execute_action(seated_spec(replay, entry["spec"]), replay)
+        replay = Engine(self.store.load_campaign(replay.campaign.id), store=self.store)
+        for entry in log[2:]:
+            execute_action(seated_spec(replay, entry["spec"]), replay)
+        self.assertEqual(seated_fingerprint(replay.campaign), played)

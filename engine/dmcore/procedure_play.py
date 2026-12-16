@@ -315,10 +315,26 @@ def answer(engine, decision, value):
             raise EngineError("The acting player resolves this")
         if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
             raise EngineError("Approve the action to continue")
-        return _resume(engine, pending, {"option": "proceed"})
+        result = _resume(engine, pending, {"option": "proceed"})
+        _note_gm_answer(engine, pending, value)
+        return result
     if pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
         raise EngineError("Choose an integer within the requested range")
-    return _resume(engine, pending, {"value": value})
+    result = _resume(engine, pending, {"value": value})
+    _note_gm_answer(engine, pending, value)
+    return result
+
+
+def _note_gm_answer(engine, pending, value) -> None:
+    """The GM's decision is part of the action log, without the ephemeral ticket."""
+    from .session import _log_action
+
+    _log_action(
+        engine,
+        {"type": "procedure_answer", "value": value, "actor": pending.get("actor")},
+        ok=True,
+        chooser="gm",
+    )
 
 
 def _resume(engine, pending, choice):
