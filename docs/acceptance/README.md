@@ -2,7 +2,7 @@
 
 `requirements.yaml` is the requirement. `locks.json` stores the hash of each requirement's acceptance lines and the evidence categories that have to stay with it. `approvals.yaml` is the only way to change those.
 
-An agent may update `status` and `evidence`. An agent may not delete an id, drop an evidence category, or rewrite `acceptance` to match an implementation. A status of `complete` is allowed. It is rejected unless each evidence category points at its own test, that test names the requirement id, and the runner collects it and passes it. A skip, a file with no tests, or a missing test id does not count.
+An agent may update `status` and `evidence`. An agent may not delete an id, drop an evidence category, or rewrite `acceptance` to match an implementation. A status of `complete` is allowed. It is rejected unless each evidence category collects its own test, that test names the requirement id, and the runner passes it. A file and a test inside that file are the same evidence. A skip, a file with no tests, or a missing test id does not count. Rust evidence names one integration-test target and one exact test. A Playwright title has to match exactly.
 
 Evidence identities:
 

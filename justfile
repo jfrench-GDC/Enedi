@@ -1,10 +1,14 @@
 # Agent checks. `just verify` runs acceptance, contrast, the Rust core tests,
 # and the browser tests. Studio, visual, accessibility, architecture, capture,
-# and compare-reference are recorded as unbuilt and still fail on their own.
+# and compare-reference are recorded as unbuilt and do not fail this command.
+# `just verify-release` requires every one of those stages.
 # `just review` lists the acceptance register and fails while any item is open.
 
 verify:
     python -m tools.quality.commands verify
+
+verify-release:
+    python -m tools.quality.commands verify-release
 
 verify-acceptance:
     python -m tools.quality.commands verify-acceptance

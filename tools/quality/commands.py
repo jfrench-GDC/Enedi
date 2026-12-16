@@ -1,6 +1,7 @@
 """Project checks an agent can run by name.
 
 `verify` runs the gates that exist and records the ones that do not.
+`verify-release` requires every stage, so an unbuilt gate fails it.
 `review` lists the register and exits non-zero while any requirement is
 still open. A command whose tooling is not built fails instead of reporting
 success. Results are written as JSON under ``build/quality/``.
@@ -35,9 +36,12 @@ STEPS = {
     "browser": ["npx", "playwright", "test"],
 }
 
+_RUNNABLE = ["quality-tests", "acceptance", "contrast", "engine", "browser"]
+
 PLANS = {
     "verify-acceptance": ["quality-tests", "acceptance", "contrast"],
-    "verify": ["quality-tests", "acceptance", "contrast", "engine", "browser"],
+    "verify": list(_RUNNABLE),
+    "verify-release": list(_RUNNABLE),
     "verify-engine": ["engine"],
     "verify-browser": ["browser"],
 }
@@ -140,8 +144,9 @@ def execute(
         results = [{"name": name, "status": "unbuilt", "detail": UNBUILT[name]}]
     elif name in PLANS:
         results = _run_steps(PLANS[name], root, spawn)
-        if name == "verify":
-            allow_unbuilt = True
+        if name in {"verify", "verify-release"}:
+            if name == "verify":
+                allow_unbuilt = True
             for unbuilt, detail in UNBUILT.items():
                 results.append({"name": unbuilt, "status": "unbuilt", "detail": detail})
         exit_code = 0

@@ -32,6 +32,25 @@ class VerificationCommands(unittest.TestCase):
         self.assertTrue(any("cargo" in part for command, _cwd in calls for part in command))
         self.assertTrue(any(cwd.name == "e2e" for _command, cwd in calls))
 
+    def test_verify_release_fails_while_a_stage_is_unbuilt(self):
+        calls = []
+
+        def spawn(command, cwd):
+            calls.append((command, cwd))
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code = execute("verify-release", spawn=spawn, report_dir=Path(tmp))
+            payload = json.loads((Path(tmp) / "verify-release.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertFalse(payload["ok"])
+        statuses = {item["name"]: item["status"] for item in payload["results"]}
+        self.assertEqual(statuses["engine"], "passed")
+        self.assertEqual(statuses["browser"], "passed")
+        for name in UNBUILT:
+            self.assertEqual(statuses[name], "unbuilt")
+        self.assertTrue(any("cargo" in part for command, _cwd in calls for part in command))
+
     def test_a_failing_engine_check_fails_verify(self):
         def spawn(command, _cwd):
             return 1 if "cargo" in command else 0

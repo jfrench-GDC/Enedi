@@ -4,6 +4,10 @@ A file that exists is not evidence. The runner has to collect the named test
 and pass it. A skip, an empty file, a missing id, or a failure rejects the
 category. Pytest paths, ``cargo:crate/tests/file.rs::test_name``, and
 ``playwright:e2e/tests/file.spec.ts`` are the supported identities.
+
+Two categories that collect the same test are not independent. A Rust identity
+is one integration-test target and one exact test name. A Playwright title is
+an exact match, not a substring.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ _CARGO = re.compile(
     r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; "
     r"(\d+) measured; (\d+) filtered out"
 )
+_CARGO_CASE = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)\b", re.M)
+_PLAYWRIGHT_MARK = {"✓": "passed", "✔": "passed", "✘": "failed", "×": "failed", "-": "skipped"}
 
 
 @dataclass(frozen=True)
@@ -51,6 +57,36 @@ def looks_like_test(kind: str, file: str) -> bool:
     return False
 
 
+def _parts(file: str) -> tuple[str, ...]:
+    return tuple(part for part in Path(file).parts if part not in {".", ""})
+
+
+def _integration_target(file: str) -> str | None:
+    parts = _parts(file)
+    if len(parts) == 3 and parts[1] == "tests" and parts[2].endswith(".rs"):
+        return Path(parts[2]).stem
+    if len(parts) == 4 and parts[1] == "tests" and parts[3] == "main.rs":
+        return parts[2]
+    return None
+
+
+def _playwright_file(file: str) -> str:
+    parts = list(_parts(file))
+    if parts and parts[0] != "e2e":
+        parts = ["e2e", *parts]
+    return Path(*parts).as_posix() if parts else ""
+
+
+def _selector(spec: str) -> str | None:
+    if spec.startswith("cargo:"):
+        _file, separator, name = spec[len("cargo:") :].partition("::")
+        return name if separator and name else None
+    if spec.startswith("playwright:"):
+        _file, separator, name = spec[len("playwright:") :].partition("::")
+        return name if separator and name else None
+    return None
+
+
 def command_for(root: Path, spec: str) -> tuple[list[str], Path] | None:
     kind, _file = split_spec(spec)
     if kind == "pytest":
@@ -71,14 +107,24 @@ def command_for(root: Path, spec: str) -> tuple[list[str], Path] | None:
     if kind == "cargo":
         body = spec[len("cargo:") :]
         file, separator, selector = body.partition("::")
-        if not separator or not selector:
-            return None
-        parts = Path(file).parts
-        if not parts:
+        target = _integration_target(file)
+        parts = _parts(file)
+        if not separator or not selector or target is None or not parts:
             return None
         manifest = root / parts[0] / "Cargo.toml"
         return (
-            ["cargo", "test", "--locked", "--manifest-path", str(manifest), selector],
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                str(manifest),
+                "--test",
+                target,
+                selector,
+                "--",
+                "--exact",
+            ],
             root,
         )
     if kind == "playwright":
@@ -89,9 +135,95 @@ def command_for(root: Path, spec: str) -> tuple[list[str], Path] | None:
             relative = Path(*relative.parts[1:])
         command = ["npx", "playwright", "test", str(relative), "--reporter=line"]
         if separator and selector:
-            command.extend(["-g", selector])
+            command.extend(["-g", f"^{re.escape(selector)}$"])
         return command, root / "e2e"
     return None
+
+
+def collect_identities(root: Path, spec: str) -> set[str]:
+    """Tests this spec would run, as stable ids.
+
+    Pytest ids come from collection. Rust ids are the integration target and
+    the exact test name. A Playwright file covers every title in that file.
+    """
+    kind, file = split_spec(spec)
+    if kind == "pytest":
+        return _collect_pytest(root, spec)
+    if kind == "cargo":
+        target = _integration_target(file)
+        selector = _selector(spec)
+        parts = _parts(file)
+        if target is None or not selector or not parts:
+            return set()
+        return {f"{parts[0]}::{target}::{selector}"}
+    if kind == "playwright":
+        canonical = _playwright_file(file)
+        if not canonical:
+            return set()
+        selector = _selector(spec)
+        if selector:
+            return {f"{canonical}::{selector}"}
+        return {f"{canonical}::*"}
+    return set()
+
+
+def identities_overlap(left: set[str], right: set[str]) -> bool:
+    if left & right:
+        return True
+    return _covers(left, right) or _covers(right, left)
+
+
+def _covers(group: set[str], specific: set[str]) -> bool:
+    for item in group:
+        if not item.endswith("::*"):
+            continue
+        prefix = item[:-1]
+        if any(test.startswith(prefix) for test in specific):
+            return True
+    return False
+
+
+def _collect_pytest(root: Path, spec: str) -> set[str]:
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "--collect-only",
+        "-q",
+        "--tb=no",
+        "-p",
+        "no:cacheprovider",
+        f"--rootdir={root}",
+        spec,
+    ]
+    env = os.environ.copy()
+    env["PYTEST_ADDOPTS"] = ""
+    env["PYTHONPATH"] = os.pathsep.join([str(root / "engine"), env.get("PYTHONPATH", "")])
+    try:
+        result = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return set()
+    file = Path(spec.split("::", 1)[0]).as_posix()
+    root_prefix = root.resolve().as_posix().rstrip("/") + "/"
+    found: set[str] = set()
+    for raw in result.stdout.splitlines():
+        node = raw.strip().replace("\\", "/")
+        if not node or " collected" in node:
+            continue
+        if node.startswith(root_prefix):
+            node = node[len(root_prefix) :]
+        if node.startswith("::"):
+            node = f"{file}{node}"
+        elif ".py::" not in node:
+            continue
+        found.add(node)
+    return found
 
 
 def _counts(output: str) -> dict[str, int]:
@@ -112,9 +244,21 @@ def _counts(output: str) -> dict[str, int]:
     return counts
 
 
-def judge_output(kind: str, code: int, output: str) -> EvidenceResult:
+def judge_output(
+    kind: str,
+    code: int,
+    output: str,
+    expected: str | None = None,
+) -> EvidenceResult:
     if kind == "cargo":
-        return _judge_cargo(code, output)
+        return _judge_cargo(code, output, expected)
+    result = _judge_counted(code, output)
+    if kind == "playwright" and expected:
+        return _judge_named_playwright(result, output, expected)
+    return result
+
+
+def _judge_counted(code: int, output: str) -> EvidenceResult:
     if code == 4:
         return EvidenceResult(False, "was not collected")
     if code == 5 or "no tests ran" in output or "No tests found" in output:
@@ -131,7 +275,7 @@ def judge_output(kind: str, code: int, output: str) -> EvidenceResult:
     return EvidenceResult(True, "")
 
 
-def _judge_cargo(code: int, output: str) -> EvidenceResult:
+def _cargo_summary(code: int, output: str) -> EvidenceResult:
     matches = _CARGO.findall(output)
     if not matches:
         return EvidenceResult(False, "failed" if code else "collected no tests")
@@ -154,6 +298,64 @@ def _judge_cargo(code: int, output: str) -> EvidenceResult:
     return EvidenceResult(True, "")
 
 
+def _judge_cargo(code: int, output: str, expected: str | None) -> EvidenceResult:
+    if expected is None:
+        return _cargo_summary(code, output)
+    cases = _CARGO_CASE.findall(output)
+    named = [status for name, status in cases if name == expected]
+    others = [name for name, _status in cases if name != expected]
+    if "FAILED" in named:
+        return EvidenceResult(False, "failed")
+    if others:
+        if "ok" in named:
+            return EvidenceResult(False, "matched a different test")
+        if "ignored" in named:
+            return EvidenceResult(False, "skipped")
+        return EvidenceResult(False, "was not collected")
+    if "ok" in named:
+        return _cargo_summary(code, output)
+    if "ignored" in named:
+        return EvidenceResult(False, "skipped")
+    return _cargo_summary(code, output)
+
+
+def _playwright_cases(output: str) -> list[tuple[str, str]]:
+    cases: list[tuple[str, str]] = []
+    for raw in output.splitlines():
+        stripped = raw.strip()
+        if not stripped or "›" not in stripped:
+            continue
+        status = _PLAYWRIGHT_MARK.get(stripped[0])
+        if status is None:
+            continue
+        title = stripped.split("›")[-1].strip()
+        title = re.sub(r"\s*\([\d.]+(?:ms|s)\)\s*$", "", title)
+        if title:
+            cases.append((title, status))
+    return cases
+
+
+def _judge_named_playwright(
+    counted: EvidenceResult,
+    output: str,
+    expected: str,
+) -> EvidenceResult:
+    cases = _playwright_cases(output)
+    named = [status for title, status in cases if title == expected]
+    others = [title for title, status in cases if title != expected]
+    if "failed" in named:
+        return EvidenceResult(False, "failed")
+    if "passed" in named and others:
+        return EvidenceResult(False, "matched a different test")
+    if "passed" in named:
+        return counted if counted.ok else EvidenceResult(False, "failed")
+    if "skipped" in named:
+        return EvidenceResult(False, "skipped")
+    if others or counted.ok:
+        return EvidenceResult(False, "was not collected")
+    return counted
+
+
 def run_evidence(root: Path, spec: str) -> EvidenceResult:
     kind, _file = split_spec(spec)
     prepared = command_for(root, spec)
@@ -174,4 +376,5 @@ def run_evidence(root: Path, spec: str) -> EvidenceResult:
         )
     except OSError:
         return EvidenceResult(False, "failed")
-    return judge_output(kind, result.returncode, result.stdout + "\n" + result.stderr)
+    output = result.stdout + "\n" + result.stderr
+    return judge_output(kind, result.returncode, output, _selector(spec))
