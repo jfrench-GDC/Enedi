@@ -20,7 +20,9 @@ pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
         let id = listing.id.clone();
         let on = store.pick.as_deref() == Some(listing.id.as_str());
         let foot = match store.installed_for(listing) {
-            Some(mine) if mine.version < listing.version => format!("{} · Update", listing.owner_name),
+            Some(mine) if mine.version < listing.version => {
+                format!("{} · Update", listing.owner_name)
+            }
             Some(_) => format!("{} · In library", listing.owner_name),
             None => listing.owner_name.clone(),
         };
@@ -47,7 +49,9 @@ pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
 /// Inspector for the picked community listing, if one is picked.
 pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
     let store = &s.platform.store;
-    let listing = store.listing(store.pick.as_deref()?).filter(|row| row.kind == kind)?;
+    let listing = store
+        .listing(store.pick.as_deref()?)
+        .filter(|row| row.kind == kind)?;
     let installed = store.installed_for(listing);
     let mut column = col()
         .key("community-inspector")
@@ -57,7 +61,14 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
         .padding(16.0)
         .gap(12.0)
         .child(shell::stack_title(k, &listing.title))
-        .child(shell::kicker(k, if kind == "scenario" { "Community scenario" } else { "Community rule set" }));
+        .child(shell::kicker(
+            k,
+            if kind == "scenario" {
+                "Community scenario"
+            } else {
+                "Community rule set"
+            },
+        ));
     if let Some(art) = crate::store::cover(&listing.id, 248.0) {
         column = column.child(shell::picture(k, &listing.title, "", Some(&art)));
     }
@@ -65,7 +76,11 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
         .child(
             shell::scrolling(col().w_full().gap(12.0).child(shell::prose(
                 k,
-                if listing.summary.trim().is_empty() { "No description." } else { listing.summary.trim() },
+                if listing.summary.trim().is_empty() {
+                    "No description."
+                } else {
+                    listing.summary.trim()
+                },
             )))
             .grow(1.0)
             .min_h(0.0),
@@ -91,11 +106,15 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                             .key("community-owned"),
                     )
                     .child(
-                        Button::new(if kind == "scenario" { "Open in Play" } else { "Open in Your Stuff" })
-                            .variant(ButtonVariant::Submit)
-                            .on_press(move |s: &mut Studio| s.open_installed(&key))
-                            .build(k)
-                            .key("community-open"),
+                        Button::new(if kind == "scenario" {
+                            "Open in Play"
+                        } else {
+                            "Open in Your Stuff"
+                        })
+                        .variant(ButtonVariant::Submit)
+                        .on_press(move |s: &mut Studio| s.open_installed(&key))
+                        .build(k)
+                        .key("community-open"),
                     ),
             );
         }
@@ -160,10 +179,14 @@ fn value_chip(k: &Kit, value: &str) -> El {
 }
 
 fn meta_line(k: &Kit, listing: &Listing) -> El {
-    text(format!("Version {} · {}", listing.version, size(listing.package_bytes)))
-        .font(k.ty.small)
-        .color(shell::muted())
-        .key("community-meta")
+    text(format!(
+        "Version {} · {}",
+        listing.version,
+        size(listing.package_bytes)
+    ))
+    .font(k.ty.small)
+    .color(shell::muted())
+    .key("community-meta")
 }
 
 pub fn size(bytes: i64) -> String {
@@ -200,7 +223,14 @@ fn sheet(window: (f32, f32), key: &str, on_close: impl Fn(&mut Studio) + 'static
         .child(panel.w(560.0).shrink().min_w(340.0).h_full())
 }
 
-fn sheet_body(k: &Kit, title: &str, key: &str, on_close: impl Fn(&mut Studio) + 'static, body: El, footer: El) -> El {
+fn sheet_body(
+    k: &Kit,
+    title: &str,
+    key: &str,
+    on_close: impl Fn(&mut Studio) + 'static,
+    body: El,
+    footer: El,
+) -> El {
     col()
         .w_full()
         .h_full()
@@ -227,12 +257,18 @@ fn sheet_body(k: &Kit, title: &str, key: &str, on_close: impl Fn(&mut Studio) + 
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
                 .px(16.0)
                 .pb(16.0)
                 .child(body),
         )
-        .child(footer.padding(16.0).border_sides([1.0, 0.0, 0.0, 0.0], shell::cream().alpha(0.10)))
+        .child(
+            footer
+                .padding(16.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], shell::cream().alpha(0.10)),
+        )
 }
 
 fn note(k: &Kit, value: &str, key: &str) -> El {
@@ -294,7 +330,11 @@ fn draft_area(
 }
 
 fn submit_edit(s: &mut Studio, pick: fn(&mut SubmitDraft) -> &mut TextEdit) -> &mut TextEdit {
-    let draft = s.platform.store.submit.get_or_insert_with(|| unreachable_draft());
+    let draft = s
+        .platform
+        .store
+        .submit
+        .get_or_insert_with(|| unreachable_draft());
     pick(draft)
 }
 
@@ -336,7 +376,11 @@ sellers and reviewed by a person before it appears in the Shop.";
 pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
     let store = &s.platform.store;
     let draft = store.submit.as_ref()?;
-    let kind_label = if draft.kind == "scenario" { "scenario" } else { "rule set" };
+    let kind_label = if draft.kind == "scenario" {
+        "scenario"
+    } else {
+        "rule set"
+    };
     let mut body = col().w_full().min_w(0.0).gap(14.0).key("submit-body");
     body = body.child(shell::prose(k, RULES));
 
@@ -370,27 +414,61 @@ pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
     }
 
     body = body
-        .child(draft_input(k, "Title", "What players see in the Shop", &draft.title, "submit-title", |s| {
-            submit_edit(s, |d| &mut d.title)
-        }))
-        .child(draft_area(k, "Description", &draft.summary, 4, "submit-summary", |s| submit_edit(s, |d| &mut d.summary)))
+        .child(draft_input(
+            k,
+            "Title",
+            "What players see in the Shop",
+            &draft.title,
+            "submit-title",
+            |s| submit_edit(s, |d| &mut d.title),
+        ))
+        .child(draft_area(
+            k,
+            "Description",
+            &draft.summary,
+            4,
+            "submit-summary",
+            |s| submit_edit(s, |d| &mut d.summary),
+        ))
         .child(shell::kicker(k, "Credits"))
-        .child(draft_input(k, "Designer", "Who designed it", &draft.designer, "submit-credit-designer", |s| {
-            submit_edit(s, |d| &mut d.designer)
-        }))
-        .child(draft_input(k, "Author", "Who wrote it", &draft.author, "submit-credit-author", |s| {
-            submit_edit(s, |d| &mut d.author)
-        }))
-        .child(draft_input(k, "Publisher", "Optional", &draft.publisher, "submit-credit-publisher", |s| {
-            submit_edit(s, |d| &mut d.publisher)
-        }))
-        .child(draft_input(k, "Developer", "Optional", &draft.developer, "submit-credit-developer", |s| {
-            submit_edit(s, |d| &mut d.developer)
-        }))
+        .child(draft_input(
+            k,
+            "Designer",
+            "Who designed it",
+            &draft.designer,
+            "submit-credit-designer",
+            |s| submit_edit(s, |d| &mut d.designer),
+        ))
+        .child(draft_input(
+            k,
+            "Author",
+            "Who wrote it",
+            &draft.author,
+            "submit-credit-author",
+            |s| submit_edit(s, |d| &mut d.author),
+        ))
+        .child(draft_input(
+            k,
+            "Publisher",
+            "Optional",
+            &draft.publisher,
+            "submit-credit-publisher",
+            |s| submit_edit(s, |d| &mut d.publisher),
+        ))
+        .child(draft_input(
+            k,
+            "Developer",
+            "Optional",
+            &draft.developer,
+            "submit-credit-developer",
+            |s| submit_edit(s, |d| &mut d.developer),
+        ))
         .child(shell::kicker(k, "Declarations"))
         .child(
             Switch::new(draft.owns_rights)
-                .label(format!("I made this {kind_label} or hold the rights to sell it"))
+                .label(format!(
+                    "I made this {kind_label} or hold the rights to sell it"
+                ))
                 .on_toggle(|s: &mut Studio| toggle(s, |d| d.owns_rights = !d.owns_rights))
                 .build(k)
                 .key("submit-owns-rights"),
@@ -454,13 +532,17 @@ pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         footer = footer.child(note(k, &draft.error, "submit-error"));
     }
     footer = footer.child(
-        Button::new(if draft.sending { "Sending…" } else { "Submit for review" })
-            .variant(ButtonVariant::Submit)
-            .disabled(draft.sending)
-            .on_press(|s: &mut Studio| s.send_submission())
-            .build(k)
-            .w_full()
-            .key("submit-send"),
+        Button::new(if draft.sending {
+            "Sending…"
+        } else {
+            "Submit for review"
+        })
+        .variant(ButtonVariant::Submit)
+        .disabled(draft.sending)
+        .on_press(|s: &mut Studio| s.send_submission())
+        .build(k)
+        .w_full()
+        .key("submit-send"),
     );
     let title = format!("Submit {kind_label} to the Shop");
     Some(sheet(
@@ -479,7 +561,11 @@ pub fn report_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         let on = draft.reason == Some(index);
         reasons = reasons.child(
             Button::new(*label)
-                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if on {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .on_press(move |s: &mut Studio| {
                     if let Some(draft) = s.platform.store.report.as_mut() {
                         draft.reason = Some(index);
@@ -496,36 +582,64 @@ pub fn report_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         .min_w(0.0)
         .gap(14.0)
         .key("report-body")
-        .child(shell::prose(k, &format!("What's wrong with {}? An admin reviews every report.", draft.title)))
+        .child(shell::prose(
+            k,
+            &format!(
+                "What's wrong with {}? An admin reviews every report.",
+                draft.title
+            ),
+        ))
         .child(reasons)
-        .child(draft_area(k, "Details (links to the original help)", &draft.details, 4, "report-details", |s| {
-            &mut s.platform.store.report.get_or_insert_with(|| crate::store::ReportDraft {
-                submission_id: String::new(),
-                title: String::new(),
-                reason: None,
-                details: TextEdit::new(""),
-                error: String::new(),
-                sending: false,
-            })
-            .details
-        }));
+        .child(draft_area(
+            k,
+            "Details (links to the original help)",
+            &draft.details,
+            4,
+            "report-details",
+            |s| {
+                &mut s
+                    .platform
+                    .store
+                    .report
+                    .get_or_insert_with(|| crate::store::ReportDraft {
+                        submission_id: String::new(),
+                        title: String::new(),
+                        reason: None,
+                        details: TextEdit::new(""),
+                        error: String::new(),
+                        sending: false,
+                    })
+                    .details
+            },
+        ));
     let mut footer = col().w_full().gap(8.0).key("report-footer");
     if !draft.error.is_empty() {
         footer = footer.child(note(k, &draft.error, "report-error"));
     }
     footer = footer.child(
-        Button::new(if draft.sending { "Sending…" } else { "Send report" })
-            .variant(ButtonVariant::Danger)
-            .disabled(draft.sending)
-            .on_press(|s: &mut Studio| s.send_report())
-            .build(k)
-            .w_full()
-            .key("report-send"),
+        Button::new(if draft.sending {
+            "Sending…"
+        } else {
+            "Send report"
+        })
+        .variant(ButtonVariant::Danger)
+        .disabled(draft.sending)
+        .on_press(|s: &mut Studio| s.send_report())
+        .build(k)
+        .w_full()
+        .key("report-send"),
     );
     Some(sheet(
         window,
         "report-sheet",
         |s| s.close_report(),
-        sheet_body(k, "Report a problem", "report", |s| s.close_report(), body, footer),
+        sheet_body(
+            k,
+            "Report a problem",
+            "report",
+            |s| s.close_report(),
+            body,
+            footer,
+        ),
     ))
 }

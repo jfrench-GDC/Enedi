@@ -1,0 +1,15 @@
+---
+description: Add a dependency only when the tree does not already do the job
+globs:
+  - "**/Cargo.toml"
+  - "**/pyproject.toml"
+  - "**/package.json"
+  - "engine/requirements*.txt"
+alwaysApply: false
+---
+
+# Dependencies
+
+Prefer the standard library and crates already in the lockfile. A new dependency needs a reason in the pull request: what it does, why the current tree cannot, and the licence.
+
+Pin the version you tested. Do not add `@latest` to `.cursor/mcp.json`. Do not take a dependency for a single helper that is a few lines.

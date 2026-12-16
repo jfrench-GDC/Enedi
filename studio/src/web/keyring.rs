@@ -27,7 +27,9 @@ impl fmt::Display for Error {
 
 impl Entry {
     pub fn new(service: &str, account: &str) -> Result<Self, Error> {
-        Ok(Self { key: (account == SESSION).then(|| format!("{service}.{account}")) })
+        Ok(Self {
+            key: (account == SESSION).then(|| format!("{service}.{account}")),
+        })
     }
 
     pub fn get_password(&self) -> Result<String, Error> {

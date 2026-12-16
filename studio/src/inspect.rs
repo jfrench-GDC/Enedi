@@ -9,10 +9,10 @@ use crate::icons;
 use crate::model::{Selection, Studio};
 use crate::shell;
 
-#[path = "inspect_fields.rs"]
-mod fields;
 #[path = "inspect_clocks.rs"]
 mod clocks;
+#[path = "inspect_fields.rs"]
+mod fields;
 
 const TAB: &str = "@inspector.tab";
 
@@ -119,7 +119,11 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             &["Basics", "Check", "Outcomes", "Audio"],
         ),
         Selection::Person(id) => ("Person", id.clone(), &["Basics", "Story", "Lines", "Audio"]),
-        Selection::Item(id) => ("Item", id.clone(), &["Basics", "Text", "Effects", "Clocks", "Audio"]),
+        Selection::Item(id) => (
+            "Item",
+            id.clone(),
+            &["Basics", "Text", "Effects", "Clocks", "Audio"],
+        ),
         Selection::Threat(id) => ("Threat", id.clone(), &["Basics", "Enemies", "Reward"]),
         Selection::Fact(id) => ("Fact", id.clone(), &["Basics", "Visibility"]),
         Selection::Aim(_) => ("Aim", String::new(), &["Basics", "Visibility"]),
@@ -156,7 +160,10 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if !id.is_empty() {
         page = page.child(shell::kicker(k, &id));
     }
-    if let Some(scene) = s.open_scenario().filter(|scene| scene.built_in && !s.catalog_owner()) {
+    if let Some(scene) = s
+        .open_scenario()
+        .filter(|scene| scene.built_in && !s.catalog_owner())
+    {
         let copy_id = scene.id.clone();
         page = page.child(shell::ownership_lock_banner(
             k,
@@ -223,10 +230,26 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(line(k, s, "Words", "words"))
             .child(flag(k, s, "Hidden until they look", "hidden"))
             .child({
-                let current = s.drafts.get("blocked_by").map(|edit| edit.text.clone()).unwrap_or_default();
-                draft_select(k, s, layer, "Blocked by item", "blocked_by", s.item_id_choices(&current))
+                let current = s
+                    .drafts
+                    .get("blocked_by")
+                    .map(|edit| edit.text.clone())
+                    .unwrap_or_default();
+                draft_select(
+                    k,
+                    s,
+                    layer,
+                    "Blocked by item",
+                    "blocked_by",
+                    s.item_id_choices(&current),
+                )
             })
-            .child(area(k, s, "What a look shows once it is taken", "text_unblocked"))
+            .child(area(
+                k,
+                s,
+                "What a look shows once it is taken",
+                "text_unblocked",
+            ))
             .child(line(k, s, "Wake encounter", "wake_encounter")),
         (Selection::Feature { .. }, "Check") => {
             let mut abilities = vec![pair("", "None")];
@@ -331,9 +354,10 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     facts,
                 ))
                 .child(area(k, s, "Then it reads", "update.text"))
-                .children(aim_update_warning(s).map(|text| {
-                    shell::prose(k, &text).key("inspect-aim-update-warning")
-                }))
+                .children(
+                    aim_update_warning(s)
+                        .map(|text| shell::prose(k, &text).key("inspect-aim-update-warning")),
+                )
         }
         (Selection::Aim(_), _) => body
             .child(draft_select(
@@ -533,47 +557,46 @@ fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(shell::prose(k, &shown))
             .child(shell::prose(k, "No runnable rulesets on the shelf."));
     }
-    column
-        .child(
-            Select::new(MENU, &options)
-                .appearance(SelectAppearance::Field)
-                .fill()
-                .label("Ruleset")
-                .current(Some(&shown))
-                .open(s.audio_menu == MENU)
-                .on_toggle(|s: &mut Studio| {
-                    if s.audio_menu == MENU {
-                        s.audio_menu.clear();
-                    } else {
-                        s.audio_menu = MENU.into();
-                    }
-                })
-                .on_close(|s: &mut Studio| {
-                    if s.audio_menu == MENU {
-                        s.audio_menu.clear();
-                    }
-                })
-                .on_choose(move |s: &mut Studio, value: &str, _| {
+    column.child(
+        Select::new(MENU, &options)
+            .appearance(SelectAppearance::Field)
+            .fill()
+            .label("Ruleset")
+            .current(Some(&shown))
+            .open(s.audio_menu == MENU)
+            .on_toggle(|s: &mut Studio| {
+                if s.audio_menu == MENU {
                     s.audio_menu.clear();
-                    let Some((_, id)) = choices.iter().find(|(label, _)| label == value) else {
-                        return;
-                    };
-                    if s.scenario.as_deref() != Some(&scene_id)
-                        || !s.books.iter().any(|book| book.id == *id && book.runs)
-                        || s.book_archived(id)
-                    {
-                        return;
+                } else {
+                    s.audio_menu = MENU.into();
+                }
+            })
+            .on_close(|s: &mut Studio| {
+                if s.audio_menu == MENU {
+                    s.audio_menu.clear();
+                }
+            })
+            .on_choose(move |s: &mut Studio, value: &str, _| {
+                s.audio_menu.clear();
+                let Some((_, id)) = choices.iter().find(|(label, _)| label == value) else {
+                    return;
+                };
+                if s.scenario.as_deref() != Some(&scene_id)
+                    || !s.books.iter().any(|book| book.id == *id && book.runs)
+                    || s.book_archived(id)
+                {
+                    return;
+                }
+                if let Some(scene) = s.scenarios.iter_mut().find(|scene| scene.id == scene_id) {
+                    if scene.ruleset != *id {
+                        scene.ruleset.clone_from(id);
+                        s.dirty = true;
+                        s.status = "Ruleset changed. Save for new campaigns.".into();
                     }
-                    if let Some(scene) = s.scenarios.iter_mut().find(|scene| scene.id == scene_id) {
-                        if scene.ruleset != *id {
-                            scene.ruleset.clone_from(id);
-                            s.dirty = true;
-                            s.status = "Ruleset changed. Save for new campaigns.".into();
-                        }
-                    }
-                })
-                .build(k, layer),
-        )
+                }
+            })
+            .build(k, layer),
+    )
 }
 
 fn scenario_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -751,17 +774,13 @@ fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
                         ("instant", "Instant"),
                     ],
                 ))
-                .child(
-                    row().w_full().justify_end().child(shell::icon_action_ghost(
-                        k,
-                        &icons::TRASH,
-                        "Remove trigger",
-                        format!("remove-trigger-{bed}-{index}"),
-                        move |s: &mut Studio| {
-                            keep_tab(s, |s| s.remove_bed_trigger(&remove_bed, index))
-                        },
-                    )),
-                ),
+                .child(row().w_full().justify_end().child(shell::icon_action_ghost(
+                    k,
+                    &icons::TRASH,
+                    "Remove trigger",
+                    format!("remove-trigger-{bed}-{index}"),
+                    move |s: &mut Studio| keep_tab(s, |s| s.remove_bed_trigger(&remove_bed, index)),
+                ))),
         );
     }
     column
@@ -865,23 +884,24 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .map(|place| place.layers.len())
         .unwrap_or(0);
-    let mut column = col()
-        .w_full()
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .items_center()
-                .child(shell::kicker_inline(k, "Ambience layers").grow(1.0).min_w(0.0))
-                .child(shell::icon_action(
-                    k,
-                    shell::plus_mark(),
-                    "Add layer",
-                    "add-layer",
-                    |s: &mut Studio| keep_tab(s, |s| s.add_layer()),
-                )),
-        );
+    let mut column = col().w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(
+                shell::kicker_inline(k, "Ambience layers")
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(shell::icon_action(
+                k,
+                shell::plus_mark(),
+                "Add layer",
+                "add-layer",
+                |s: &mut Studio| keep_tab(s, |s| s.add_layer()),
+            )),
+    );
     for index in 0..count {
         column = column.child(
             col()
@@ -897,15 +917,13 @@ fn layers(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     0.32,
                 ))
                 .child(bed_triggers(s, k, layer, &format!("layer.{index}")))
-                .child(
-                    row().w_full().justify_end().child(shell::icon_action_ghost(
-                        k,
-                        &icons::TRASH,
-                        "Remove layer",
-                        format!("remove-layer-{index}"),
-                        move |s: &mut Studio| keep_tab(s, |s| s.remove_layer(index)),
-                    )),
-                ),
+                .child(row().w_full().justify_end().child(shell::icon_action_ghost(
+                    k,
+                    &icons::TRASH,
+                    "Remove layer",
+                    format!("remove-layer-{index}"),
+                    move |s: &mut Studio| keep_tab(s, |s| s.remove_layer(index)),
+                ))),
         );
     }
     column
@@ -939,15 +957,35 @@ fn knife_routes(k: &Kit, s: &Studio, layer: &mut Vec<El>) -> El {
                 pair("ask", "You question him"),
             ],
         ))
-        .children(knife_mention_warning(s).map(|text| {
-            shell::prose(k, &text).key("inspect-knife-mention-warning")
-        }))
-        .child(draft_select(k, s, layer, "Ask with", "knife.ask.ability", abilities))
+        .children(
+            knife_mention_warning(s)
+                .map(|text| shell::prose(k, &text).key("inspect-knife-mention-warning")),
+        )
+        .child(draft_select(
+            k,
+            s,
+            layer,
+            "Ask with",
+            "knife.ask.ability",
+            abilities,
+        ))
         .child(line(k, s, "Ask costs (points)", "knife.ask.cost"))
-        .child(draft_select(k, s, layer, "Force with", "knife.force.ability", force_pick))
+        .child(draft_select(
+            k,
+            s,
+            layer,
+            "Force with",
+            "knife.force.ability",
+            force_pick,
+        ))
         .child(line(k, s, "Force DC", "knife.force.dc"))
         .child(line(k, s, "Force costs (points)", "knife.force.cost"))
-        .child(flag(k, s, "Force only after he refuses", "knife.force.needs_refusal"))
+        .child(flag(
+            k,
+            s,
+            "Force only after he refuses",
+            "knife.force.needs_refusal",
+        ))
 }
 
 /// A knife route needs a reachable mention: the question has to be authored and
@@ -1012,12 +1050,12 @@ fn aim_update_warning(s: &Studio) -> Option<String> {
     };
     let (fact, text) = (draft("update.fact"), draft("update.text"));
     match (fact.is_empty(), text.is_empty()) {
-        (true, false) => Some(
-            "Warning: pick the fact that rewords this aim, or clear the new wording.".into(),
-        ),
-        (false, true) => Some(
-            "Warning: the new wording is empty, so the aim never changes.".into(),
-        ),
+        (true, false) => {
+            Some("Warning: pick the fact that rewords this aim, or clear the new wording.".into())
+        }
+        (false, true) => {
+            Some("Warning: the new wording is empty, so the aim never changes.".into())
+        }
         _ => None,
     }
 }
@@ -1154,9 +1192,7 @@ fn audio_field(
     } else {
         picks
             .iter()
-            .find(|(token, _)| {
-                token == &current || token.ends_with(&format!("|{current}"))
-            })
+            .find(|(token, _)| token == &current || token.ends_with(&format!("|{current}")))
             .map(|(_, label)| label.clone())
             .unwrap_or_else(|| current.clone())
     };
@@ -1403,12 +1439,7 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
                         "Partial",
                         format!("door.{exit}.force.partial_line"),
                     ))
-                    .child(area_owned(
-                        k,
-                        s,
-                        "Fail",
-                        format!("door.{exit}.force.fail"),
-                    ));
+                    .child(area_owned(k, s, "Fail", format!("door.{exit}.force.fail")));
             }
         }
         card = card.child(
@@ -1432,8 +1463,7 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
         .filter(|other| other.id != from && other.exits.iter().any(|exit| exit == from))
         .collect::<Vec<_>>();
     if !inbound.is_empty() {
-        column = column
-            .child(shell::kicker(k, "Ways in"));
+        column = column.child(shell::kicker(k, "Ways in"));
         for other in inbound {
             let name = reference(&other.id, &other.name).1;
             let already = place.exits.iter().any(|exit| exit == &other.id);
@@ -1813,22 +1843,41 @@ fn flag_owned(k: &Kit, s: &Studio, label: &str, key: String) -> El {
 
 /// Matches or tinder: carrying the item lets the player relight a flame.
 pub(crate) fn kindles_toggle(k: &Kit, s: &Studio) -> El {
-    let on = s.drafts.get("kindles").is_some_and(|edit| edit.text == "true");
-    Button::new(if on { "Lights a flame: on" } else { "Lights a flame: off" })
-        .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
-        .help("Matches, tinder: carrying it lets the player relight a put-out light")
-        .on_press(move |s: &mut Studio| s.set_draft("kindles", if on { "false" } else { "true" }))
-        .build(k)
+    let on = s
+        .drafts
+        .get("kindles")
+        .is_some_and(|edit| edit.text == "true");
+    Button::new(if on {
+        "Lights a flame: on"
+    } else {
+        "Lights a flame: off"
+    })
+    .variant(if on {
+        ButtonVariant::Submit
+    } else {
+        ButtonVariant::Outline
+    })
+    .help("Matches, tinder: carrying it lets the player relight a put-out light")
+    .on_press(move |s: &mut Studio| s.set_draft("kindles", if on { "false" } else { "true" }))
+    .build(k)
 }
 
 /// A light source's "Starts lit" toggle; the draft reads `false` only when it starts put out.
 pub(crate) fn starts_lit(k: &Kit, s: &Studio) -> El {
     let on = s.drafts.get("lit").is_none_or(|edit| edit.text != "false");
-    Button::new(if on { "Starts lit: on" } else { "Starts lit: off" })
-        .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
-        .help("Off means the scenario starts with this light put out; the player can light it")
-        .on_press(move |s: &mut Studio| s.set_draft("lit", if on { "false" } else { "true" }))
-        .build(k)
+    Button::new(if on {
+        "Starts lit: on"
+    } else {
+        "Starts lit: off"
+    })
+    .variant(if on {
+        ButtonVariant::Submit
+    } else {
+        ButtonVariant::Outline
+    })
+    .help("Off means the scenario starts with this light put out; the player can light it")
+    .on_press(move |s: &mut Studio| s.set_draft("lit", if on { "false" } else { "true" }))
+    .build(k)
 }
 
 fn line(k: &Kit, s: &Studio, label: &str, key: &'static str) -> El {
@@ -2143,14 +2192,18 @@ mod tests {
         assert!(rt.state.dirty);
         // Half a reword warns, in the inspector and in the helper.
         rt.state.set_draft("update.fact", "");
-        assert!(super::aim_update_warning(&rt.state)
-            .unwrap()
-            .contains("pick the fact"));
+        assert!(
+            super::aim_update_warning(&rt.state)
+                .unwrap()
+                .contains("pick the fact")
+        );
         rt.state.set_draft("update.fact", "lodging-found");
         rt.state.set_draft("update.text", "");
-        assert!(super::aim_update_warning(&rt.state)
-            .unwrap()
-            .contains("never changes"));
+        assert!(
+            super::aim_update_warning(&rt.state)
+                .unwrap()
+                .contains("never changes")
+        );
         rt.state.set_draft("update.text", "Search the room.");
         assert!(super::aim_update_warning(&rt.state).is_none());
         // Clearing both removes the reword.
@@ -2182,18 +2235,36 @@ mod tests {
         assert_eq!(captain.knife.force_dc, "12");
         assert_eq!(captain.knife.force_cost, "1");
         assert!(captain.knife.force_needs_refusal);
-        for key in ["knife_resolve", "knife_force", "knife_force_fail", "knife_hold", "knife_fail"] {
+        for key in [
+            "knife_resolve",
+            "knife_force",
+            "knife_force_fail",
+            "knife_hold",
+            "knife_fail",
+        ] {
             assert!(
-                captain.lines.iter().any(|(row, text)| row == key && !text.is_empty()),
+                captain
+                    .lines
+                    .iter()
+                    .any(|(row, text)| row == key && !text.is_empty()),
                 "{key} is authored"
             );
         }
         press(&mut rt, "inspector-tab-Lines");
         assert!(rt.find("inspector-page-Person-Lines").is_some());
         // Bound ability pickers, not free text.
-        assert!(rt.find("inspect-select-knife.revealed_by-trigger").is_some());
-        assert!(rt.find("inspect-select-knife.ask.ability-trigger").is_some());
-        assert!(rt.find("inspect-select-knife.force.ability-trigger").is_some());
+        assert!(
+            rt.find("inspect-select-knife.revealed_by-trigger")
+                .is_some()
+        );
+        assert!(
+            rt.find("inspect-select-knife.ask.ability-trigger")
+                .is_some()
+        );
+        assert!(
+            rt.find("inspect-select-knife.force.ability-trigger")
+                .is_some()
+        );
         // The authored question mentions the knife: no warning.
         assert!(rt.find("inspect-knife-mention-warning").is_none());
         let drafts = &rt.state.drafts;
@@ -2222,15 +2293,21 @@ mod tests {
         assert_eq!(rt.state.drafts["knife.revealed_by"].text, "ask");
         assert!(rt.find("inspect-knife-mention-warning").is_none());
         // A question that never names the knife warns too.
-        rt.state.set_draft("line.ask", "He tells you to get back in the skiff.");
-        assert!(super::knife_mention_warning(&rt.state)
-            .unwrap()
-            .contains("never mentions the knife"));
+        rt.state
+            .set_draft("line.ask", "He tells you to get back in the skiff.");
+        assert!(
+            super::knife_mention_warning(&rt.state)
+                .unwrap()
+                .contains("never mentions the knife")
+        );
         rt.state.set_draft("line.ask", "");
-        assert!(super::knife_mention_warning(&rt.state)
-            .unwrap()
-            .contains("is empty"));
-        rt.state.set_draft("line.ask", "His hand rests on the fisher's knife.");
+        assert!(
+            super::knife_mention_warning(&rt.state)
+                .unwrap()
+                .contains("is empty")
+        );
+        rt.state
+            .set_draft("line.ask", "His hand rests on the fisher's knife.");
         assert!(super::knife_mention_warning(&rt.state).is_none());
         rt.state.set_draft("knife.revealed_by", "");
         rt.state.commit_selection();
@@ -2274,10 +2351,12 @@ mod tests {
         assert!(!captain.knife.force_needs_refusal);
         assert_eq!(captain.knife.ask_cost, "2");
         assert_eq!(captain.knife.ask_ability, "Insight");
-        assert!(captain
-            .lines
-            .iter()
-            .any(|(key, text)| key == "knife_force" && text == "He lets go."));
+        assert!(
+            captain
+                .lines
+                .iter()
+                .any(|(key, text)| key == "knife_force" && text == "He lets go.")
+        );
         assert!(rt.state.dirty);
         // Blank everything and the person keeps no knife block (the old pair).
         for key in [

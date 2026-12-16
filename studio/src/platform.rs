@@ -20,16 +20,20 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[cfg(not(feature = "native"))]
+use crate::keyring;
 use crate::model::Studio;
 #[cfg(not(feature = "native"))]
 use crate::ureq;
-#[cfg(not(feature = "native"))]
-use crate::keyring;
 
-const AUTH_URL: &str = "https://ep-orange-violet-bgpbc8fe.neonauth.c-9.eu-central-1.aws.neon.tech/enedi/auth";
-const REST_URL: &str = "https://ep-orange-violet-bgpbc8fe.apirest.c-9.eu-central-1.aws.neon.tech/enedi/rest/v1";
-const SYNC_URL: &str = "https://br-falling-salad-bge6drs1-socialsync.compute.c-9.eu-central-1.aws.neon.tech/";
-const SHOP_URL: &str = "https://br-falling-salad-bge6drs1-shop.compute.c-9.eu-central-1.aws.neon.tech";
+const AUTH_URL: &str =
+    "https://ep-orange-violet-bgpbc8fe.neonauth.c-9.eu-central-1.aws.neon.tech/enedi/auth";
+const REST_URL: &str =
+    "https://ep-orange-violet-bgpbc8fe.apirest.c-9.eu-central-1.aws.neon.tech/enedi/rest/v1";
+const SYNC_URL: &str =
+    "https://br-falling-salad-bge6drs1-socialsync.compute.c-9.eu-central-1.aws.neon.tech/";
+const SHOP_URL: &str =
+    "https://br-falling-salad-bge6drs1-shop.compute.c-9.eu-central-1.aws.neon.tech";
 /// Neon Auth checks the Origin header, and trusts localhost origins.
 const ORIGIN: &str = "http://localhost";
 const SESSION_COOKIE: &str = "__Secure-neon-auth.session_token";
@@ -75,21 +79,42 @@ pub const PLATFORMS: [(&str, &str); 6] = [
 ];
 
 pub fn kind_name(id: &str) -> &str {
-    KINDS.iter().find(|(key, _)| *key == id).map_or(id, |(_, name)| name)
+    KINDS
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map_or(id, |(_, name)| name)
 }
 
 pub fn platform_name(id: &str) -> &str {
-    PLATFORMS.iter().find(|(key, _)| *key == id).map_or(id, |(_, name)| name)
+    PLATFORMS
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map_or(id, |(_, name)| name)
 }
 
 /// What the sync function needs in `source_id`, per platform.
 pub fn source_hint(platform: &str) -> (&'static str, &'static str) {
     match platform {
-        "x" => ("Handle", "Optional user id. Found from the handle on first sync."),
-        "bluesky" => ("Handle", "Optional. The handle is enough (name.bsky.social)."),
-        "discord" => ("Handle", "Channel id to mirror (Developer Mode → Copy Channel ID)."),
-        "youtube" => ("Handle", "Optional channel id (UC…). Found from the @handle on first sync."),
-        "instagram" => ("Handle", "Optional Instagram user id. Defaults to the token's account."),
+        "x" => (
+            "Handle",
+            "Optional user id. Found from the handle on first sync.",
+        ),
+        "bluesky" => (
+            "Handle",
+            "Optional. The handle is enough (name.bsky.social).",
+        ),
+        "discord" => (
+            "Handle",
+            "Channel id to mirror (Developer Mode → Copy Channel ID).",
+        ),
+        "youtube" => (
+            "Handle",
+            "Optional channel id (UC…). Found from the @handle on first sync.",
+        ),
+        "instagram" => (
+            "Handle",
+            "Optional Instagram user id. Defaults to the token's account.",
+        ),
         "tiktok" => ("Handle", "Not needed. The TikTok token picks the account."),
         _ => ("Handle", ""),
     }
@@ -102,7 +127,11 @@ pub fn follow_url(account: &SocialAccount) -> Option<String> {
         return Some(account.profile_url.clone());
     }
     let handle = account.handle.trim().trim_start_matches('@');
-    if handle.is_empty() || !handle.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+    if handle.is_empty()
+        || !handle
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    {
         return None;
     }
     match account.platform.as_str() {
@@ -199,7 +228,10 @@ pub struct Feed {
 
 impl Feed {
     pub fn is_empty(&self) -> bool {
-        self.posts.is_empty() && self.releases.is_empty() && self.featured.is_empty() && self.social.is_empty()
+        self.posts.is_empty()
+            && self.releases.is_empty()
+            && self.featured.is_empty()
+            && self.social.is_empty()
     }
 
     fn image_urls(&self) -> Vec<String> {
@@ -285,7 +317,11 @@ impl Table {
     }
 
     fn key(self) -> &'static str {
-        if self == Table::Accounts { "platform" } else { "id" }
+        if self == Table::Accounts {
+            "platform"
+        } else {
+            "id"
+        }
     }
 
     pub fn noun(self) -> &'static str {
@@ -635,14 +671,22 @@ impl Reply {
         let message = serde_json::from_str::<Value>(&self.body)
             .ok()
             .and_then(|value| {
-                let code = value.get("code").and_then(Value::as_str).unwrap_or_default().to_string();
+                let code = value
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 let text = value
                     .get("message")
                     .or_else(|| value.get("error"))
                     .or_else(|| value.get("reason"))
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                if code == "42501" || text.as_deref().is_some_and(|t| t.contains("row-level security")) {
+                if code == "42501"
+                    || text
+                        .as_deref()
+                        .is_some_and(|t| t.contains("row-level security"))
+                {
                     Some("Only Enedi platform admins can do that.".to_string())
                 } else {
                     text.map(|text| auth_message(&code, &text))
@@ -662,7 +706,9 @@ fn auth_message(code: &str, fallback: &str) -> String {
         "PASSWORD_TOO_SHORT" => "Passwords are at least 8 characters.".into(),
         "PASSWORD_TOO_LONG" => "That password is too long.".into(),
         "INVALID_EMAIL" => "Enter a valid email address.".into(),
-        "BANNED_USER" => "This account is suspended. Contact Enedi support if you think that's a mistake.".into(),
+        "BANNED_USER" => {
+            "This account is suspended. Contact Enedi support if you think that's a mistake.".into()
+        }
         "YOU_CANNOT_BAN_YOURSELF" => "You can't ban your own account.".into(),
         _ => fallback.to_string(),
     }
@@ -670,7 +716,9 @@ fn auth_message(code: &str, fallback: &str) -> String {
 
 pub(crate) fn send(request: ureq::Request, body: Option<&Value>) -> Result<Reply, Fail> {
     let result = match body {
-        Some(body) => request.set("Content-Type", "application/json").send_string(&body.to_string()),
+        Some(body) => request
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string()),
         None => request.call(),
     };
     let response = match result {
@@ -678,11 +726,26 @@ pub(crate) fn send(request: ureq::Request, body: Option<&Value>) -> Result<Reply
         Err(ureq::Error::Transport(_)) => return Err(Fail::Offline),
     };
     let status = response.status();
-    let cookies = response.all("set-cookie").into_iter().map(str::to_string).collect();
-    let jwt = response.header("set-auth-jwt").map(str::to_string).filter(|jwt| !jwt.is_empty());
+    let cookies = response
+        .all("set-cookie")
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let jwt = response
+        .header("set-auth-jwt")
+        .map(str::to_string)
+        .filter(|jwt| !jwt.is_empty());
     let mut body = String::new();
-    let _ = response.into_reader().take(4 * 1024 * 1024).read_to_string(&mut body);
-    Ok(Reply { status, body, cookies, jwt })
+    let _ = response
+        .into_reader()
+        .take(4 * 1024 * 1024)
+        .read_to_string(&mut body);
+    Ok(Reply {
+        status,
+        body,
+        cookies,
+        jwt,
+    })
 }
 
 /// The `name=value` pair of the Neon Auth session cookie among `Set-Cookie` headers.
@@ -712,22 +775,27 @@ pub(crate) fn forget_token() {
 /// JWT from `set-auth-jwt`, or from the get-session /token JSON body Neon Auth may return instead.
 fn jwt_from_reply(reply: &Reply) -> Option<String> {
     reply.jwt.clone().or_else(|| {
-        serde_json::from_str::<Value>(&reply.body).ok().and_then(|value| {
-            value
-                .pointer("/session/token")
-                .or_else(|| value.get("token"))
-                .and_then(Value::as_str)
-                .filter(|token| !token.is_empty())
-                .map(str::to_string)
-        })
+        serde_json::from_str::<Value>(&reply.body)
+            .ok()
+            .and_then(|value| {
+                value
+                    .pointer("/session/token")
+                    .or_else(|| value.get("token"))
+                    .and_then(Value::as_str)
+                    .filter(|token| !token.is_empty())
+                    .map(str::to_string)
+            })
     })
 }
 
 fn session_reply_alive(reply: &Reply) -> bool {
     reply.ok()
-        && serde_json::from_str::<Value>(&reply.body).ok().is_some_and(|value| {
-            value.get("user").is_some_and(Value::is_object) || value.get("session").is_some_and(Value::is_object)
-        })
+        && serde_json::from_str::<Value>(&reply.body)
+            .ok()
+            .is_some_and(|value| {
+                value.get("user").is_some_and(Value::is_object)
+                    || value.get("session").is_some_and(Value::is_object)
+            })
 }
 
 /// A Data API bearer token: the account's JWT when signed in, else anonymous.
@@ -736,7 +804,11 @@ pub(crate) fn bearer(session: Option<&Session>) -> Result<String, Fail> {
     {
         let cache = token_cache().lock().unwrap_or_else(|err| err.into_inner());
         if let Some(cached) = cache.as_ref() {
-            let ttl = if cached.user.is_some() { USER_TOKEN_TTL } else { ANON_TOKEN_TTL };
+            let ttl = if cached.user.is_some() {
+                USER_TOKEN_TTL
+            } else {
+                ANON_TOKEN_TTL
+            };
             if cached.user == user && cached.at.elapsed() < ttl {
                 return Ok(cached.token.clone());
             }
@@ -753,18 +825,23 @@ pub(crate) fn bearer(session: Option<&Session>) -> Result<String, Fail> {
             )?;
             // A missing JWT header alone is not a dead session (cookie-cache replies can omit it).
             // Only clear the keychain-backed session on 401 / empty session body.
-            if reply.status == 401 || (!session_reply_alive(&reply) && jwt_from_reply(&reply).is_none()) {
+            if reply.status == 401
+                || (!session_reply_alive(&reply) && jwt_from_reply(&reply).is_none())
+            {
                 return Err(Fail::Expired);
             }
             jwt_from_reply(&reply).ok_or_else(|| {
                 Fail::Refused(
-                    "Enedi is signed in but did not return a feed token. Try again in a moment.".into(),
+                    "Enedi is signed in but did not return a feed token. Try again in a moment."
+                        .into(),
                 )
             })?
         }
         None => {
             let reply = send(
-                agent().get(&format!("{}/token/anonymous", auth_url())).set("Origin", ORIGIN),
+                agent()
+                    .get(&format!("{}/token/anonymous", auth_url()))
+                    .set("Origin", ORIGIN),
                 None,
             )?;
             if !reply.ok() {
@@ -774,12 +851,20 @@ pub(crate) fn bearer(session: Option<&Session>) -> Result<String, Fail> {
                 .ok_or_else(|| Fail::Refused("Enedi returned no feed token.".into()))?
         }
     };
-    *token_cache().lock().unwrap_or_else(|err| err.into_inner()) =
-        Some(Cached { token: token.clone(), at: Instant::now(), user });
+    *token_cache().lock().unwrap_or_else(|err| err.into_inner()) = Some(Cached {
+        token: token.clone(),
+        at: Instant::now(),
+        user,
+    });
     Ok(token)
 }
 
-pub(crate) fn rest(method: &str, path: &str, token: &str, body: Option<&Value>) -> Result<Reply, Fail> {
+pub(crate) fn rest(
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<Reply, Fail> {
     send(
         agent()
             .request(method, &format!("{}/{path}", rest_url()))
@@ -809,7 +894,8 @@ pub(crate) fn rows<T: DeserializeOwned>(token: &str, path: &str) -> Result<Vec<T
     if !reply.ok() {
         return Err(reply.refusal("Enedi could not read the feed"));
     }
-    serde_json::from_str(&reply.body).map_err(|_| Fail::Refused("The News feed was not readable.".into()))
+    serde_json::from_str(&reply.body)
+        .map_err(|_| Fail::Refused("The News feed was not readable.".into()))
 }
 
 fn fetch(session: Option<Session>) -> Result<Fetched, String> {
@@ -836,17 +922,30 @@ fn fetch(session: Option<Session>) -> Result<Fetched, String> {
         social: rows(&token, "social_posts?select=*&order=posted_at.desc&limit=40").map_err(Fail::text)?,
         fetched_at: now_secs(),
     };
-    Ok(Fetched { feed, admin, expired })
+    Ok(Fetched {
+        feed,
+        admin,
+        expired,
+    })
 }
 
 fn public_post(path: &str, body: &Value) -> Result<Reply, String> {
-    send(agent().post(&format!("{}/{path}", auth_url())).set("Origin", ORIGIN), Some(body)).map_err(Fail::text)
+    send(
+        agent()
+            .post(&format!("{}/{path}", auth_url()))
+            .set("Origin", ORIGIN),
+        Some(body),
+    )
+    .map_err(Fail::text)
 }
 
 /// The account behind a session cookie, read back from Neon Auth.
 fn session_for(cookie: String) -> Result<Session, String> {
     let reply = send(
-        agent().get(&format!("{}/get-session", auth_url())).set("Origin", ORIGIN).set("Cookie", &cookie),
+        agent()
+            .get(&format!("{}/get-session", auth_url()))
+            .set("Origin", ORIGIN)
+            .set("Cookie", &cookie),
         None,
     )
     .map_err(Fail::text)?;
@@ -855,9 +954,20 @@ fn session_for(cookie: String) -> Result<Session, String> {
         .and_then(|value| value.get("user").cloned())
         .filter(|user| user.is_object())
         .ok_or("Enedi did not return a session.")?;
-    let field = |name: &str| user.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+    let field = |name: &str| {
+        user.get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
     forget_token();
-    Ok(Session { cookie, user_id: field("id"), email: field("email"), name: field("name"), role: field("role") })
+    Ok(Session {
+        cookie,
+        user_id: field("id"),
+        email: field("email"),
+        name: field("name"),
+        role: field("role"),
+    })
 }
 
 /// Turn a sign-in reply into a session, or say why not.
@@ -875,7 +985,10 @@ fn signed(reply: Reply, fallback: &str) -> AuthReply {
 }
 
 fn sign_in(email: String, password: String) -> AuthReply {
-    match public_post("sign-in/email", &json!({ "email": email, "password": password })) {
+    match public_post(
+        "sign-in/email",
+        &json!({ "email": email, "password": password }),
+    ) {
         Ok(reply) => signed(reply, "Enedi did not sign you in"),
         Err(err) => AuthReply::Failed(err),
     }
@@ -894,15 +1007,23 @@ pub(crate) fn live_sign_in(email: &str, password: &str) -> Result<Session, Strin
 /// Neon Auth answers the same whether or not the email is taken, so a new
 /// account always lands on the code step.
 fn sign_up(name: String, email: String, password: String) -> AuthReply {
-    match public_post("sign-up/email", &json!({ "name": name, "email": email, "password": password })) {
+    match public_post(
+        "sign-up/email",
+        &json!({ "name": name, "email": email, "password": password }),
+    ) {
         Ok(reply) => signed(reply, "Enedi could not create the account"),
         Err(err) => AuthReply::Failed(err),
     }
 }
 
 fn verify_email(email: String, code: String, password: String) -> AuthReply {
-    match public_post("email-otp/verify-email", &json!({ "email": email, "otp": code })) {
-        Ok(reply) if reply.ok() && session_cookie(&reply.cookies).is_none() && !password.is_empty() => {
+    match public_post(
+        "email-otp/verify-email",
+        &json!({ "email": email, "otp": code }),
+    ) {
+        Ok(reply)
+            if reply.ok() && session_cookie(&reply.cookies).is_none() && !password.is_empty() =>
+        {
             sign_in(email, password)
         }
         Ok(reply) if reply.ok() && session_cookie(&reply.cookies).is_none() => {
@@ -914,9 +1035,16 @@ fn verify_email(email: String, code: String, password: String) -> AuthReply {
 }
 
 fn send_code(email: String, kind: &'static str) -> AuthReply {
-    match public_post("email-otp/send-verification-otp", &json!({ "email": email, "type": kind })) {
+    match public_post(
+        "email-otp/send-verification-otp",
+        &json!({ "email": email, "type": kind }),
+    ) {
         Ok(reply) if reply.ok() => {
-            if kind == "sign-in" { AuthReply::CodeSent } else { AuthReply::Verify }
+            if kind == "sign-in" {
+                AuthReply::CodeSent
+            } else {
+                AuthReply::Verify
+            }
         }
         Ok(reply) => AuthReply::Failed(reply.refusal("Enedi could not send a code").text()),
         Err(err) => AuthReply::Failed(err),
@@ -939,7 +1067,10 @@ fn forgot_password(email: String) -> AuthReply {
 }
 
 fn reset_password(email: String, code: String, password: String) -> AuthReply {
-    match public_post("email-otp/reset-password", &json!({ "email": email, "otp": code, "password": password })) {
+    match public_post(
+        "email-otp/reset-password",
+        &json!({ "email": email, "otp": code, "password": password }),
+    ) {
         Ok(reply) if reply.ok() => sign_in(email, password),
         Ok(reply) => AuthReply::Failed(reply.refusal("Enedi could not reset the password").text()),
         Err(err) => AuthReply::Failed(err),
@@ -959,9 +1090,16 @@ fn sign_in_google() -> AuthReply {
     }
 }
 
-fn write(session: Session, table: Table, key: Option<String>, row: Option<Value>) -> Result<String, String> {
+fn write(
+    session: Session,
+    table: Table,
+    key: Option<String>,
+    row: Option<Value>,
+) -> Result<String, String> {
     let token = bearer(Some(&session)).map_err(Fail::text)?;
-    let filter = key.as_ref().map(|key| format!("{}?{}=eq.{}", table.path(), table.key(), encode(key)));
+    let filter = key
+        .as_ref()
+        .map(|key| format!("{}?{}=eq.{}", table.path(), table.key(), encode(key)));
     let reply = match (&filter, &row) {
         (Some(path), Some(row)) => rest("PATCH", path, &token, Some(row)),
         (None, Some(row)) => rest("POST", table.path(), &token, Some(row)),
@@ -982,7 +1120,9 @@ fn write(session: Session, table: Table, key: Option<String>, row: Option<Value>
 fn sync(session: Session) -> Result<String, String> {
     let token = bearer(Some(&session)).map_err(Fail::text)?;
     let reply = send(
-        agent().post(&sync_url()).set("Authorization", &format!("Bearer {token}")),
+        agent()
+            .post(&sync_url())
+            .set("Authorization", &format!("Bearer {token}")),
         Some(&json!({})),
     )
     .map_err(Fail::text)?;
@@ -1043,7 +1183,9 @@ pub(crate) fn encode(value: &str) -> String {
     value
         .bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -1067,9 +1209,13 @@ fn load_session() -> Option<Session> {
     if cfg!(test) {
         return None;
     }
-    let mut cache = session_secret().lock().unwrap_or_else(|err| err.into_inner());
+    let mut cache = session_secret()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
     if let Some(cached) = cache.as_ref() {
-        return cached.as_ref().and_then(|text| serde_json::from_str(text).ok());
+        return cached
+            .as_ref()
+            .and_then(|text| serde_json::from_str(text).ok());
     }
     let text = keyring::Entry::new(KEY_SERVICE, KEY_SESSION)
         .ok()
@@ -1083,7 +1229,9 @@ fn save_session(session: Option<&Session>) -> Result<(), String> {
         return Ok(());
     }
     let desired = session.map(|session| serde_json::to_string(session).unwrap_or_default());
-    let mut cache = session_secret().lock().unwrap_or_else(|err| err.into_inner());
+    let mut cache = session_secret()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
     if session_cache_matches(&cache, &desired) {
         return Ok(());
     }
@@ -1141,13 +1289,21 @@ pub fn image_path(url: &str) -> Option<PathBuf> {
 
 fn download_images(urls: Vec<String>) {
     for url in urls {
-        let Some(path) = image_path(&url) else { continue };
+        let Some(path) = image_path(&url) else {
+            continue;
+        };
         if path.is_file() {
             continue;
         }
-        let Ok(response) = agent().get(&url).call() else { continue };
+        let Ok(response) = agent().get(&url).call() else {
+            continue;
+        };
         let mut bytes = Vec::new();
-        if response.into_reader().take(IMAGE_LIMIT + 1).read_to_end(&mut bytes).is_err()
+        if response
+            .into_reader()
+            .take(IMAGE_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
             || bytes.len() as u64 > IMAGE_LIMIT
             || !is_picture(&bytes)
         {
@@ -1204,18 +1360,29 @@ pub fn open_link(url: &str) -> Result<(), String> {
 // ---- Time ---------------------------------------------------------------------
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn now_millis() -> u128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
 }
 
 pub(crate) fn iso_now() -> String {
     let secs = now_secs() as i64;
     let (y, m, d) = civil(secs.div_euclid(86_400));
     let rem = secs.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -1237,7 +1404,15 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
+    (
+        if m <= 2 {
+            yoe + era * 400 + 1
+        } else {
+            yoe + era * 400
+        },
+        m,
+        d,
+    )
 }
 
 /// Unix seconds for an ISO-8601 stamp such as `2026-12-10T04:01:23.78+00:00`.
@@ -1245,13 +1420,21 @@ pub fn parse_stamp(stamp: &str) -> Option<i64> {
     let stamp = stamp.trim();
     let num = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
     let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (h, mi, s) = (num(11..13).unwrap_or(0), num(14..16).unwrap_or(0), num(17..19).unwrap_or(0));
+    let (h, mi, s) = (
+        num(11..13).unwrap_or(0),
+        num(14..16).unwrap_or(0),
+        num(17..19).unwrap_or(0),
+    );
     let tail = stamp.get(19..).unwrap_or("");
     let tail = tail.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
     let offset = match tail.chars().next() {
         Some(sign @ ('+' | '-')) => {
             let hh = tail.get(1..3)?.parse::<i64>().ok()?;
-            let mm = tail.get(4..6).or_else(|| tail.get(3..5)).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+            let mm = tail
+                .get(4..6)
+                .or_else(|| tail.get(3..5))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0);
             let total = hh * 3600 + mm * 60;
             if sign == '+' { total } else { -total }
         }
@@ -1262,7 +1445,9 @@ pub fn parse_stamp(stamp: &str) -> Option<i64> {
 
 /// "5m ago", "3h ago", "2d ago", then "4 Dec" or "4 Dec 2025".
 pub fn ago(stamp: &str, now: u64) -> String {
-    parse_stamp(stamp).map(|at| ago_secs(at, now)).unwrap_or_default()
+    parse_stamp(stamp)
+        .map(|at| ago_secs(at, now))
+        .unwrap_or_default()
 }
 
 pub fn ago_secs(at: i64, now: u64) -> String {
@@ -1279,11 +1464,17 @@ pub fn ago_secs(at: i64, now: u64) -> String {
     if delta < 7 * 86_400 {
         return format!("{}d ago", delta / 86_400);
     }
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let (y, m, d) = civil(at.div_euclid(86_400));
     let (this_year, _, _) = civil(now as i64 / 86_400);
     let month = MONTHS[(m - 1).clamp(0, 11) as usize];
-    if y == this_year { format!("{d} {month}") } else { format!("{d} {month} {y}") }
+    if y == this_year {
+        format!("{d} {month}")
+    } else {
+        format!("{d} {month} {y}")
+    }
 }
 
 pub fn now() -> u64 {
@@ -1314,7 +1505,11 @@ impl Studio {
 
     pub fn toggle_news_post(&mut self, id: &str) {
         let open = &mut self.platform.open_post;
-        *open = if open.as_deref() == Some(id) { None } else { Some(id.to_string()) };
+        *open = if open.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_string())
+        };
     }
 
     /// The primary button of whichever sign-in form is showing.
@@ -1331,7 +1526,10 @@ impl Studio {
             p.account_note = "Enter your email.".into();
             return;
         }
-        let needs_password = matches!(p.step, AuthStep::SignIn | AuthStep::Create | AuthStep::Reset);
+        let needs_password = matches!(
+            p.step,
+            AuthStep::SignIn | AuthStep::Create | AuthStep::Reset
+        );
         if needs_password && password.chars().count() < 8 {
             p.account_note = if p.step == AuthStep::Reset {
                 "Choose a new password of at least 8 characters.".into()
@@ -1340,7 +1538,10 @@ impl Studio {
             };
             return;
         }
-        let needs_code = matches!(p.step, AuthStep::Verify | AuthStep::CodeSent | AuthStep::Reset);
+        let needs_code = matches!(
+            p.step,
+            AuthStep::Verify | AuthStep::CodeSent | AuthStep::Reset
+        );
         if needs_code && code.len() != 6 {
             p.account_note = "Enter the 6-digit code from the email.".into();
             return;
@@ -1379,7 +1580,10 @@ impl Studio {
         p.step = step;
         p.account_note.clear();
         p.code = TextEdit::new("");
-        if step == AuthStep::Create && p.name.text.trim().is_empty() && !self.account.name.trim().is_empty() {
+        if step == AuthStep::Create
+            && p.name.text.trim().is_empty()
+            && !self.account.name.trim().is_empty()
+        {
             p.name = TextEdit::new(self.account.name.trim());
         }
     }
@@ -1440,7 +1644,10 @@ impl Studio {
         p.step = AuthStep::SignIn;
         p.users = crate::users::Users::default();
         p.store.signed_out();
-        if matches!(self.surface, crate::model::Surface::Users | crate::model::Surface::Review) {
+        if matches!(
+            self.surface,
+            crate::model::Surface::Users | crate::model::Surface::Review
+        ) {
             self.show_news();
         }
         self.refresh_news(true);
@@ -1448,7 +1655,10 @@ impl Studio {
 
     /// Open a blank record in the admin editor.
     pub fn news_new(&mut self, table: Table) {
-        let mut draft = Draft { table: Some(table), ..Draft::default() };
+        let mut draft = Draft {
+            table: Some(table),
+            ..Draft::default()
+        };
         if table == Table::Featured {
             draft.rank = self
                 .platform
@@ -1462,12 +1672,20 @@ impl Studio {
 
     /// Open an existing row in the admin editor.
     pub fn news_edit(&mut self, table: Table, key: &str) {
-        let Some(feed) = self.platform.feed.as_ref() else { return };
-        let mut draft = Draft { table: Some(table), id: Some(key.to_string()), ..Draft::default() };
+        let Some(feed) = self.platform.feed.as_ref() else {
+            return;
+        };
+        let mut draft = Draft {
+            table: Some(table),
+            id: Some(key.to_string()),
+            ..Draft::default()
+        };
         let set = |edit: &mut TextEdit, value: &str| *edit = TextEdit::new(value);
         match table {
             Table::Posts => {
-                let Some(row) = feed.posts.iter().find(|row| row.id == key) else { return };
+                let Some(row) = feed.posts.iter().find(|row| row.id == key) else {
+                    return;
+                };
                 draft.kind = row.kind.clone();
                 draft.pinned = row.pinned;
                 draft.published = row.published;
@@ -1478,7 +1696,9 @@ impl Studio {
                 set(&mut draft.link, &row.link_url);
             }
             Table::Releases => {
-                let Some(row) = feed.releases.iter().find(|row| row.id == key) else { return };
+                let Some(row) = feed.releases.iter().find(|row| row.id == key) else {
+                    return;
+                };
                 draft.item = Some((row.item_kind.clone(), row.item_id.clone()));
                 draft.published = row.published;
                 set(&mut draft.title, &row.title);
@@ -1487,7 +1707,9 @@ impl Studio {
                 set(&mut draft.image, &row.image_url);
             }
             Table::Featured => {
-                let Some(row) = feed.featured.iter().find(|row| row.id == key) else { return };
+                let Some(row) = feed.featured.iter().find(|row| row.id == key) else {
+                    return;
+                };
                 draft.scenario_id = row.scenario_id.clone();
                 draft.ruleset = row.ruleset.clone();
                 draft.rank = row.rank;
@@ -1497,7 +1719,9 @@ impl Studio {
                 set(&mut draft.image, &row.image_url);
             }
             Table::Accounts => {
-                let Some(row) = feed.accounts.iter().find(|row| row.platform == key) else { return };
+                let Some(row) = feed.accounts.iter().find(|row| row.platform == key) else {
+                    return;
+                };
                 draft.platform = row.platform.clone();
                 draft.enabled = row.enabled;
                 set(&mut draft.handle, &row.handle);
@@ -1505,7 +1729,9 @@ impl Studio {
                 set(&mut draft.source, &row.source_id);
             }
             Table::Social => {
-                let Some(row) = feed.social.iter().find(|row| row.id == key) else { return };
+                let Some(row) = feed.social.iter().find(|row| row.id == key) else {
+                    return;
+                };
                 draft.platform = row.platform.clone();
                 draft.published = row.published;
                 draft.manual = row.manual;
@@ -1577,12 +1803,16 @@ impl Studio {
 
     pub fn news_delete(&mut self) {
         let p = &mut self.platform;
-        let (Some(table), Some(key)) = (p.draft.table, p.draft.id.clone()) else { return };
+        let (Some(table), Some(key)) = (p.draft.table, p.draft.id.clone()) else {
+            return;
+        };
         if !p.draft.confirm_delete {
             p.draft.confirm_delete = true;
             return;
         }
-        let Some(session) = p.session.clone() else { return };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
         p.saving = true;
         p.spawn(move || Outcome::Saved(write(session, table, Some(key), None)));
     }
@@ -1590,39 +1820,74 @@ impl Studio {
     /// Publish or hide one row without opening the editor.
     pub fn news_set_published(&mut self, table: Table, key: &str, published: bool) {
         let p = &mut self.platform;
-        let Some(session) = p.session.clone() else { return };
-        let field = if table == Table::Accounts { "enabled" } else { "published" };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
+        let field = if table == Table::Accounts {
+            "enabled"
+        } else {
+            "published"
+        };
         let key = key.to_string();
         p.saving = true;
-        p.spawn(move || Outcome::Saved(write(session, table, Some(key), Some(json!({ field: published })))));
+        p.spawn(move || {
+            Outcome::Saved(write(
+                session,
+                table,
+                Some(key),
+                Some(json!({ field: published })),
+            ))
+        });
     }
 
     /// Swap a featured scenario with its neighbour (`-1` up, `1` down).
     pub fn news_move_featured(&mut self, id: &str, step: i64) {
         let p = &mut self.platform;
         let Some(feed) = p.feed.as_ref() else { return };
-        let Some(session) = p.session.clone() else { return };
-        let Some(at) = feed.featured.iter().position(|row| row.id == id) else { return };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
+        let Some(at) = feed.featured.iter().position(|row| row.id == id) else {
+            return;
+        };
         let to = at as i64 + step;
         if to < 0 || to as usize >= feed.featured.len() {
             return;
         }
         let a = feed.featured[at].clone();
         let b = feed.featured[to as usize].clone();
-        let (rank_a, rank_b) = if a.rank == b.rank { (b.rank + step, a.rank) } else { (b.rank, a.rank) };
+        let (rank_a, rank_b) = if a.rank == b.rank {
+            (b.rank + step, a.rank)
+        } else {
+            (b.rank, a.rank)
+        };
         p.saving = true;
         p.spawn(move || {
             Outcome::Saved(
-                write(session.clone(), Table::Featured, Some(a.id), Some(json!({ "rank": rank_a })))
-                    .and_then(|_| write(session, Table::Featured, Some(b.id), Some(json!({ "rank": rank_b }))))
-                    .map(|_| "Order saved.".into()),
+                write(
+                    session.clone(),
+                    Table::Featured,
+                    Some(a.id),
+                    Some(json!({ "rank": rank_a })),
+                )
+                .and_then(|_| {
+                    write(
+                        session,
+                        Table::Featured,
+                        Some(b.id),
+                        Some(json!({ "rank": rank_b })),
+                    )
+                })
+                .map(|_| "Order saved.".into()),
             )
         });
     }
 
     pub fn sync_socials(&mut self) {
         let p = &mut self.platform;
-        let Some(session) = p.session.clone() else { return };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
         if p.syncing {
             return;
         }
@@ -1754,10 +2019,16 @@ impl Studio {
         p.signing = false;
         match reply {
             AuthReply::Session(session) => {
-                let who = if session.name.is_empty() { session.email.clone() } else { session.name.clone() };
+                let who = if session.name.is_empty() {
+                    session.email.clone()
+                } else {
+                    session.name.clone()
+                };
                 p.account_note = match save_session(Some(&session)) {
                     Ok(()) => format!("Signed in as {who}."),
-                    Err(err) => format!("Signed in as {who}, but you'll need to sign in again next time. {err}"),
+                    Err(err) => format!(
+                        "Signed in as {who}, but you'll need to sign in again next time. {err}"
+                    ),
                 };
                 let was_gated = p.gated();
                 p.admin = session.is_admin_role();
@@ -1772,7 +2043,9 @@ impl Studio {
                     self.keep_account();
                 }
                 // A table link stays at its table once the browser signs in.
-                if was_gated && !(crate::net::IN_BROWSER && self.surface == crate::model::Surface::Desk) {
+                if was_gated
+                    && !(crate::net::IN_BROWSER && self.surface == crate::model::Surface::Desk)
+                {
                     self.show_news();
                 }
                 self.refresh_news(true);
@@ -1789,14 +2062,19 @@ impl Studio {
             AuthReply::CodeSent => {
                 p.step = AuthStep::CodeSent;
                 p.code = TextEdit::new("");
-                p.account_note = format!("If {} has an Enedi account, a sign-in code is on its way.", p.email.text.trim());
+                p.account_note = format!(
+                    "If {} has an Enedi account, a sign-in code is on its way.",
+                    p.email.text.trim()
+                );
             }
             AuthReply::ResetSent => {
                 p.step = AuthStep::Reset;
                 p.code = TextEdit::new("");
                 p.password = TextEdit::new("");
-                p.account_note =
-                    format!("If {} has an Enedi account, a reset code is on its way. Enter it with a new password.", p.email.text.trim());
+                p.account_note = format!(
+                    "If {} has an Enedi account, a reset code is on its way. Enter it with a new password.",
+                    p.email.text.trim()
+                );
             }
             AuthReply::Failed(err) => {
                 if err.starts_with("Email verified") {
@@ -1822,7 +2100,11 @@ impl Studio {
     #[cfg(test)]
     pub fn take_feed_for_test(&mut self, feed: Feed, admin: bool, session: Option<Session>) {
         self.platform.session = session;
-        self.apply_platform(Outcome::Feed(Ok(Fetched { feed, admin, expired: false })));
+        self.apply_platform(Outcome::Feed(Ok(Fetched {
+            feed,
+            admin,
+            expired: false,
+        })));
     }
 }
 
@@ -1833,12 +2115,18 @@ mod tests {
     #[test]
     fn blurbs_end_on_a_sentence_or_a_word() {
         assert_eq!(first_paragraph("Short one.\n\nSecond."), "Short one.");
-        let long = format!("{} Then the fires died and nobody knew why at all.", "The village waits. ".repeat(13));
+        let long = format!(
+            "{} Then the fires died and nobody knew why at all.",
+            "The village waits. ".repeat(13)
+        );
         let blurb = first_paragraph(&long);
         assert!(blurb.ends_with("waits."), "{blurb}");
         let words = "word ".repeat(80);
         let blurb = first_paragraph(&words);
-        assert!(blurb.ends_with("word…") && blurb.chars().count() <= 281, "{blurb}");
+        assert!(
+            blurb.ends_with("word…") && blurb.chars().count() <= 281,
+            "{blurb}"
+        );
     }
 
     #[test]
@@ -1849,30 +2137,58 @@ mod tests {
             profile_url: profile.into(),
             ..SocialAccount::default()
         };
-        assert_eq!(follow_url(&account("youtube", "@Enedi", "")).as_deref(), Some("https://www.youtube.com/@Enedi"));
-        assert_eq!(follow_url(&account("bluesky", "enedi.bsky.social", "")).as_deref(), Some("https://bsky.app/profile/enedi.bsky.social"));
-        assert_eq!(follow_url(&account("discord", "123", "https://discord.gg/enedi")).as_deref(), Some("https://discord.gg/enedi"));
+        assert_eq!(
+            follow_url(&account("youtube", "@Enedi", "")).as_deref(),
+            Some("https://www.youtube.com/@Enedi")
+        );
+        assert_eq!(
+            follow_url(&account("bluesky", "enedi.bsky.social", "")).as_deref(),
+            Some("https://bsky.app/profile/enedi.bsky.social")
+        );
+        assert_eq!(
+            follow_url(&account("discord", "123", "https://discord.gg/enedi")).as_deref(),
+            Some("https://discord.gg/enedi")
+        );
         assert_eq!(follow_url(&account("discord", "123", "")), None);
         assert_eq!(follow_url(&account("x", "a/b?c", "")), None);
-        assert_eq!(follow_url(&account("x", "enedi", "http://x.com/enedi")).as_deref(), Some("https://x.com/enedi"));
+        assert_eq!(
+            follow_url(&account("x", "enedi", "http://x.com/enedi")).as_deref(),
+            Some("https://x.com/enedi")
+        );
     }
 
     #[test]
     fn the_session_cookie_is_found_among_set_cookie_headers() {
         let headers = vec![
             "__Secure-neon-auth.state=abc; Path=/".to_string(),
-            "__Secure-neon-auth.session_token=tok.sig%3D; Max-Age=604800; Path=/; HttpOnly; Secure".to_string(),
+            "__Secure-neon-auth.session_token=tok.sig%3D; Max-Age=604800; Path=/; HttpOnly; Secure"
+                .to_string(),
         ];
-        assert_eq!(session_cookie(&headers).as_deref(), Some("__Secure-neon-auth.session_token=tok.sig%3D"));
-        assert_eq!(session_cookie(&["__Secure-neon-auth.session_token=; Max-Age=0".to_string()]), None);
+        assert_eq!(
+            session_cookie(&headers).as_deref(),
+            Some("__Secure-neon-auth.session_token=tok.sig%3D")
+        );
+        assert_eq!(
+            session_cookie(&["__Secure-neon-auth.session_token=; Max-Age=0".to_string()]),
+            None
+        );
     }
 
     #[test]
     fn session_keychain_writes_are_skipped_when_memory_already_matches() {
         assert!(session_cache_matches(&Some(None), &None));
-        assert!(session_cache_matches(&Some(Some("{\"a\":1}".into())), &Some("{\"a\":1}".into())));
-        assert!(!session_cache_matches(&None, &None), "unloaded cache must still read the OS once");
-        assert!(!session_cache_matches(&Some(Some("old".into())), &Some("new".into())));
+        assert!(session_cache_matches(
+            &Some(Some("{\"a\":1}".into())),
+            &Some("{\"a\":1}".into())
+        ));
+        assert!(
+            !session_cache_matches(&None, &None),
+            "unloaded cache must still read the OS once"
+        );
+        assert!(!session_cache_matches(
+            &Some(Some("old".into())),
+            &Some("new".into())
+        ));
         assert!(!session_cache_matches(&Some(Some("x".into())), &None));
     }
 
@@ -1913,8 +2229,10 @@ mod tests {
         .unwrap();
         assert_eq!(posts[0].title, "Hi");
         assert!(posts[0].pinned && posts[0].published_at.is_none());
-        let accounts: Vec<SocialAccount> =
-            serde_json::from_str(r#"[{"platform":"x","last_synced_at":null,"last_error":"Add X_BEARER_TOKEN"}]"#).unwrap();
+        let accounts: Vec<SocialAccount> = serde_json::from_str(
+            r#"[{"platform":"x","last_synced_at":null,"last_error":"Add X_BEARER_TOKEN"}]"#,
+        )
+        .unwrap();
         assert_eq!(accounts[0].last_error, "Add X_BEARER_TOKEN");
     }
 
@@ -1930,12 +2248,18 @@ mod tests {
         assert_eq!(ago("2026-11-02T10:00:00Z", now), "2 Nov");
         assert_eq!(ago("2025-11-02T10:00:00Z", now), "2 Nov 2025");
         assert_eq!(ago("not a date", now), "");
-        assert_eq!(parse_stamp(&iso_now()).map(|at| (at - now_secs() as i64).abs() < 2), Some(true));
+        assert_eq!(
+            parse_stamp(&iso_now()).map(|at| (at - now_secs() as i64).abs() < 2),
+            Some(true)
+        );
     }
 
     #[test]
     fn drafts_validate_before_anything_is_sent() {
-        let mut draft = Draft { table: Some(Table::Posts), ..Draft::default() };
+        let mut draft = Draft {
+            table: Some(Table::Posts),
+            ..Draft::default()
+        };
         assert_eq!(draft.row().unwrap_err(), "Give it a title.");
         draft.title = TextEdit::new("Dicebound 1.1");
         draft.link = TextEdit::new("http://insecure.example");
@@ -1947,22 +2271,47 @@ mod tests {
         assert_eq!(row["published"], true);
         assert_eq!(row["kind"], "news");
 
-        let release = Draft { table: Some(Table::Releases), title: TextEdit::new("Bell"), ..Draft::default() };
+        let release = Draft {
+            table: Some(Table::Releases),
+            title: TextEdit::new("Bell"),
+            ..Draft::default()
+        };
         assert_eq!(release.row().unwrap_err(), "Pick the Shop item.");
-        let featured = Draft { table: Some(Table::Featured), title: TextEdit::new("Bell"), ..Draft::default() };
+        let featured = Draft {
+            table: Some(Table::Featured),
+            title: TextEdit::new("Bell"),
+            ..Draft::default()
+        };
         assert_eq!(featured.row().unwrap_err(), "Pick the scenario.");
 
-        let manual = Draft { table: Some(Table::Social), ..Draft::default() };
+        let manual = Draft {
+            table: Some(Table::Social),
+            ..Draft::default()
+        };
         assert_eq!(manual.row().unwrap_err(), "Write the post.");
-        let manual = Draft { table: Some(Table::Social), body: TextEdit::new("Live now"), ..Draft::default() };
+        let manual = Draft {
+            table: Some(Table::Social),
+            body: TextEdit::new("Live now"),
+            ..Draft::default()
+        };
         let row = manual.row().unwrap();
         assert!(row["external_id"].as_str().unwrap().starts_with("manual-"));
         assert_eq!(row["manual"], true);
 
-        let synced = Draft { table: Some(Table::Social), manual: false, published: false, ..Draft::default() };
+        let synced = Draft {
+            table: Some(Table::Social),
+            manual: false,
+            published: false,
+            ..Draft::default()
+        };
         assert_eq!(synced.row().unwrap(), json!({ "published": false }));
 
-        let channel = Draft { table: Some(Table::Accounts), handle: TextEdit::new("@enedi"), enabled: true, ..Draft::default() };
+        let channel = Draft {
+            table: Some(Table::Accounts),
+            handle: TextEdit::new("@enedi"),
+            enabled: true,
+            ..Draft::default()
+        };
         assert_eq!(channel.row().unwrap()["handle"], "enedi");
     }
 
@@ -1970,7 +2319,10 @@ mod tests {
     fn sync_reports_read_as_one_line() {
         let body = r#"{"ok":true,"report":{"bluesky":{"ok":true,"posts":6},"x":{"ok":false,"error":"Add X_BEARER_TOKEN"}}}"#;
         assert_eq!(sync_summary(body), "Synced: Bluesky 6, X needs attention.");
-        assert_eq!(sync_summary(r#"{"ok":true,"report":{}}"#), "Nothing to sync. Turn on a channel first.");
+        assert_eq!(
+            sync_summary(r#"{"ok":true,"report":{}}"#),
+            "Nothing to sync. Turn on a channel first."
+        );
     }
 
     #[test]

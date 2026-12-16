@@ -1,0 +1,14 @@
+---
+description: Interactive controls define the states a person can actually reach
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.html"
+  - "engine/dmcore/web/**/*.html"
+alwaysApply: false
+---
+
+# Interaction states
+
+A control that a person can reach defines the states that apply to it: default, hover, focus, pressed, selected, disabled, loading, empty, invalid, unsaved, saving, saved, failed, and read-only.
+
+Disabled says why. Invalid says how to repair it. Saving does not accept a second submit. Read-only names the copy path when the catalogue item is locked. Empty names the next action. Do not leave a state as the default appearance with no text.

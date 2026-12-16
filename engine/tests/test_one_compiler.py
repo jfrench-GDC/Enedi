@@ -40,16 +40,14 @@ class TestOneCompiler(unittest.TestCase):
             "book": {"reading": [{"id": "note", "text": "This sentence is not a rule."}]},
         }
         compiled = compile_profile(profile)
-        self.assertFalse(compiled["ok"])
-        paths = [row["path"] for row in compiled["diagnostics"]]
-        self.assertIn("kit.items.lamp.light", paths)
-        self.assertIn("world.climates.fog.severity", paths)
-        self.assertTrue(all(row["code"] == "NOT_EXECUTABLE" for row in compiled["diagnostics"]
-                            if row["path"] in ("kit.items.lamp.light", "world.climates.fog.severity")))
-        self.assertIsNone(compiled.get("plan"))
-        self.assertNotIn("ada", compiled.get("sources") or {})
-        self.assertNotIn("lamp", compiled.get("sources") or {})
-        self.assertNotIn("fog", compiled.get("sources") or {})
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        resources = compiled["plan"]["document"]["resources"]
+        self.assertTrue(any(row["id"] == "lamp.light" and row["initial"] == 2 for row in resources))
+        self.assertTrue(any(row["id"] == "fog.severity" and row["initial"] == 1 for row in resources))
+        self.assertNotIn("lamp", compiled["sources"])
+        self.assertNotIn("fog", compiled["sources"])
+        self.assertEqual(compiled["sources"]["lamp.light"], "kit.items.lamp.light")
+        self.assertEqual(compiled["sources"]["fog.severity"], "world.climates.fog.severity")
 
         plain = {key: value for key, value in profile.items() if key not in ("kit", "world")}
         compiled = compile_profile(plain)

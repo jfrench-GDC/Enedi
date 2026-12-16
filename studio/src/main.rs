@@ -8,68 +8,68 @@ mod assets;
 mod audio;
 mod board;
 mod cards;
+mod catalog;
 mod chargen;
-mod net;
-#[cfg(not(feature = "native"))]
-#[path = "web/ureq.rs"]
-mod ureq;
+mod checks;
+mod community;
+mod compiler_status;
+mod demo;
+mod design;
+mod desk;
+mod dice;
+mod enemy_attacks;
+mod engine_values;
+mod exchange;
+mod find;
+mod gm;
+mod google;
+mod hold;
+mod home;
+mod icons;
+mod inspect;
+mod invite_qr;
 #[cfg(not(feature = "native"))]
 #[path = "web/keyring.rs"]
 mod keyring;
-mod gm;
-mod catalog;
-mod community;
-mod demo;
-mod design;
-mod dice;
-mod google;
-mod login;
-mod desk;
-mod exchange;
-mod hold;
-mod home;
-mod inspect;
-mod icons;
+mod kit_controls;
 mod library;
+mod login;
 mod model;
+mod net;
 mod news;
+mod odds;
+mod pack_import;
 mod pages;
 mod paper;
-mod platform;
-mod pack_import;
-mod invite_qr;
-mod pictures;
 mod pickers;
-mod checks;
-mod compiler_status;
-mod find;
-mod procedure_ui;
-mod engine_values;
-mod odds;
-mod kit_controls;
-mod enemy_attacks;
-mod world_edit;
+mod pictures;
+mod platform;
 mod play;
-mod rules;
-mod shell;
-mod stats;
-mod stats_jobs;
-mod table;
-#[cfg(feature = "native")]
-mod voice;
-#[cfg(not(feature = "native"))]
-#[path = "web/voice.rs"]
-mod voice;
+mod procedure_ui;
 #[cfg(feature = "native")]
 mod recording;
 #[cfg(not(feature = "native"))]
 #[path = "web/recording.rs"]
 mod recording;
 mod review;
+mod rules;
+mod shell;
+mod stats;
+mod stats_jobs;
 mod store;
+mod table;
+#[cfg(not(feature = "native"))]
+#[path = "web/ureq.rs"]
+mod ureq;
 mod users;
+#[cfg(feature = "native")]
+mod voice;
+#[cfg(not(feature = "native"))]
+#[path = "web/voice.rs"]
+mod voice;
 mod wave;
 mod welcome;
+mod world_edit;
 
 use model::Studio;
 use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Keybind, Tx};
@@ -79,7 +79,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     // The workbench is measured in the same pixels as the HTML: a 1250-wide column and
     // 17–44px type. The 4K desk zoom doubles those, so the column fills the paper and the
     // type looks twice the size of the workbench.
-    let workbench = s.book.is_some() && matches!(s.surface, model::Surface::Rules | model::Surface::Desk);
+    let workbench =
+        s.book.is_some() && matches!(s.surface, model::Surface::Rules | model::Surface::Desk);
     let zoom = shell::applied_ui_zoom(if workbench { 1.0 } else { auto }, s.ui_zoom_user);
     s.ui_zoom.set(zoom);
     // Prefer the measured shelf; otherwise seed from the window so the first
@@ -203,9 +204,7 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         use rune::Key;
         match &ev.key {
             Key::Escape => return s.board_escape(),
-            Key::Delete | Key::Backspace
-                if s.graph_edge.is_some() && s.board_draft.is_none() =>
-            {
+            Key::Delete | Key::Backspace if s.graph_edge.is_some() && s.board_draft.is_none() => {
                 s.disconnect_graph_edge();
                 return true;
             }
@@ -237,18 +236,29 @@ fn hold_unsaved(s: &mut Studio) -> bool {
 }
 
 fn on_close_request(s: &mut Studio, _tx: &mut Tx) -> rune::CloseResponse {
-    if hold_unsaved(s) { rune::CloseResponse::Defer } else { rune::CloseResponse::Close }
+    if hold_unsaved(s) {
+        rune::CloseResponse::Defer
+    } else {
+        rune::CloseResponse::Close
+    }
 }
 
 fn on_quit_request(s: &mut Studio, _tx: &mut Tx) -> rune::QuitResponse {
-    if hold_unsaved(s) { rune::QuitResponse::Defer } else { rune::QuitResponse::Quit }
+    if hold_unsaved(s) {
+        rune::QuitResponse::Defer
+    } else {
+        rune::QuitResponse::Quit
+    }
 }
 
 fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     let flashed = s.promote_flash_status();
     let started = s.take_started_table() | s.check_host();
     let welcomed = s.take_welcome_check();
-    if s.welcome.as_ref().is_some_and(|w| matches!(w.local, welcome::Local::Checking(_))) {
+    if s.welcome
+        .as_ref()
+        .is_some_and(|w| matches!(w.local, welcome::Local::Checking(_)))
+    {
         tx.wake_after(std::time::Duration::from_millis(200));
     }
     if s.starting_table.is_some() {
@@ -361,8 +371,12 @@ fn start_state() -> Studio {
     s.welcome = None;
     let mut desk = crate::table::page();
     let gm = desk.is_gm_page();
-    let running = crate::table::running_file()
-        .and_then(|file| s.scenarios.iter().find(|scene| scene.file == file).map(|scene| scene.id.clone()));
+    let running = crate::table::running_file().and_then(|file| {
+        s.scenarios
+            .iter()
+            .find(|scene| scene.file == file)
+            .map(|scene| scene.id.clone())
+    });
     if let Some(id) = running {
         desk.scenario_id = id.clone();
         s.table.scenario = Some(id);
@@ -387,7 +401,11 @@ fn start_state() -> Studio {
     }
     s.table.company = Some(model::Company::Group);
     s.desk = Some(desk);
-    s.show_desk(if gm { model::DeskFace::Gm } else { model::DeskFace::Player });
+    s.show_desk(if gm {
+        model::DeskFace::Gm
+    } else {
+        model::DeskFace::Player
+    });
     s
 }
 
@@ -457,7 +475,6 @@ fn main() {
     .on_quit_request(on_quit_request)
     .run();
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -529,7 +546,12 @@ mod tests {
                     published_at: Some("2026-12-09T10:00:00+00:00".into()),
                     ..NewsPost::default()
                 },
-                NewsPost { id: "p2".into(), kind: "news".into(), title: "Unannounced".into(), ..NewsPost::default() },
+                NewsPost {
+                    id: "p2".into(),
+                    kind: "news".into(),
+                    title: "Unannounced".into(),
+                    ..NewsPost::default()
+                },
             ],
             releases: vec![ShopRelease {
                 id: "r1".into(),
@@ -573,7 +595,12 @@ mod tests {
                     published: true,
                     ..SocialPost::default()
                 },
-                SocialPost { id: "s2".into(), platform: "youtube".into(), text: "Hidden clip".into(), ..SocialPost::default() },
+                SocialPost {
+                    id: "s2".into(),
+                    platform: "youtube".into(),
+                    text: "Hidden clip".into(),
+                    ..SocialPost::default()
+                },
             ],
             fetched_at: platform::now(),
         }
@@ -599,17 +626,32 @@ mod tests {
         rt.state.take_feed_for_test(sample_feed(), false, None);
         rt.invalidate();
         rt.frame(0.0);
-        for key in ["news-post-p1", "news-featured-f1", "news-release-r1", "news-social-s1", "news-follow-bluesky"] {
+        for key in [
+            "news-post-p1",
+            "news-featured-f1",
+            "news-release-r1",
+            "news-social-s1",
+            "news-follow-bluesky",
+        ] {
             assert!(rt.find(key).is_some(), "{key} shows");
         }
-        for key in ["news-post-p2", "news-social-s2", "news-edit", "news-channels", "news-new-post"] {
+        for key in [
+            "news-post-p2",
+            "news-social-s2",
+            "news-edit",
+            "news-channels",
+            "news-new-post",
+        ] {
             assert!(rt.find(key).is_none(), "{key} is for admins");
         }
         assert!(rt.find("news-post-body-p1").is_none());
         click(&mut rt, "news-post-more-p1");
         assert!(rt.find("news-post-body-p1").is_some());
         click(&mut rt, "news-post-link-p1");
-        assert_eq!(rt.state.platform.opened.as_deref(), Some("https://enedi.app/notes"));
+        assert_eq!(
+            rt.state.platform.opened.as_deref(),
+            Some("https://enedi.app/notes")
+        );
         click(&mut rt, "news-featured-f1");
         assert_eq!(rt.state.surface, model::Surface::Play);
         assert_eq!(rt.state.table.scenario.as_deref(), Some("ember-hollow"));
@@ -623,13 +665,20 @@ mod tests {
     fn platform_admins_edit_news_in_place() {
         let mut rt = studio();
         click(&mut rt, "nav-news");
-        rt.state.take_feed_for_test(sample_feed(), true, Some(admin_session()));
+        rt.state
+            .take_feed_for_test(sample_feed(), true, Some(admin_session()));
         rt.invalidate();
         rt.frame(0.0);
         click(&mut rt, "news-edit");
         settle(&mut rt);
         assert!(rt.state.platform.editing);
-        for key in ["news-post-p2", "news-social-s2", "news-channels", "news-channel-x", "news-sync"] {
+        for key in [
+            "news-post-p2",
+            "news-social-s2",
+            "news-channels",
+            "news-channel-x",
+            "news-sync",
+        ] {
             assert!(rt.find(key).is_some(), "{key} shows while editing");
         }
 
@@ -647,7 +696,10 @@ mod tests {
         settle(&mut rt);
         assert_eq!(rt.state.platform.draft.title.text, "Dicebound 1.1");
         assert!(rt.state.platform.draft.pinned && rt.state.platform.draft.published);
-        assert!(rt.find("news-post-p1").is_none(), "the editor stands in for the card");
+        assert!(
+            rt.find("news-post-p1").is_none(),
+            "the editor stands in for the card"
+        );
         click(&mut rt, "news-delete");
         settle(&mut rt);
         assert!(rt.state.platform.draft.confirm_delete);
@@ -657,19 +709,33 @@ mod tests {
         click(&mut rt, "news-new-release");
         settle(&mut rt);
         click(&mut rt, "news-draft-item-trigger");
-        assert!(rt.find("news-draft-item-content").is_some(), "releases pick a Shop item from a menu");
+        assert!(
+            rt.find("news-draft-item-content").is_some(),
+            "releases pick a Shop item from a menu"
+        );
         click(&mut rt, "news-draft-item-trigger");
-        assert!(news::release_items(&rt.state).iter().any(|(kind, id, _)| kind == "ruleset" && id == "dicebound"));
-        rt.state.news_pick_item("scenario", "ember-hollow", "Ember Hollow");
+        assert!(
+            news::release_items(&rt.state)
+                .iter()
+                .any(|(kind, id, _)| kind == "ruleset" && id == "dicebound")
+        );
+        rt.state
+            .news_pick_item("scenario", "ember-hollow", "Ember Hollow");
         assert_eq!(rt.state.platform.draft.title.text, "Ember Hollow");
-        assert_eq!(rt.state.platform.draft.row().unwrap()["item_id"], "ember-hollow");
+        assert_eq!(
+            rt.state.platform.draft.row().unwrap()["item_id"],
+            "ember-hollow"
+        );
         click(&mut rt, "news-cancel");
         settle(&mut rt);
 
         click(&mut rt, "news-new-featured");
         settle(&mut rt);
         click(&mut rt, "news-draft-scenario-trigger");
-        assert!(rt.find("news-draft-scenario-content").is_some(), "the scenario menu opens beside its field");
+        assert!(
+            rt.find("news-draft-scenario-content").is_some(),
+            "the scenario menu opens beside its field"
+        );
         click(&mut rt, "news-draft-scenario-trigger");
         assert!(rt.find("news-draft-scenario-content").is_none());
         rt.state.news_pick_scenario("ember-hollow");
@@ -704,14 +770,23 @@ mod tests {
         rt.state.platform.email = rune::TextEdit::new("justin@example.com");
         rt.state.platform.password = rune::TextEdit::new("short");
         click(&mut rt, "enedi-sign-in");
-        assert_eq!(rt.state.platform.account_note, "Passwords are at least 8 characters.");
+        assert_eq!(
+            rt.state.platform.account_note,
+            "Passwords are at least 8 characters."
+        );
         rt.state.account.name = "Mira".into();
         rt.state.set_auth_step(platform::AuthStep::Create);
-        assert_eq!(rt.state.platform.name.text, "Mira", "the table name seeds the account name");
+        assert_eq!(
+            rt.state.platform.name.text, "Mira",
+            "the table name seeds the account name"
+        );
         rt.state.platform.name = rune::TextEdit::new("");
         rt.state.platform.password = rune::TextEdit::new("long enough");
         click(&mut rt, "enedi-sign-in");
-        assert_eq!(rt.state.platform.account_note, "Enter the name to show on your account.");
+        assert_eq!(
+            rt.state.platform.account_note,
+            "Enter the name to show on your account."
+        );
 
         rt.state.platform.session = Some(admin_session());
         rt.state.platform.admin = true;
@@ -731,7 +806,10 @@ mod tests {
         rt.state.show_play();
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("login-screen").is_some(), "nothing is usable until someone signs in");
+        assert!(
+            rt.find("login-screen").is_some(),
+            "nothing is usable until someone signs in"
+        );
         assert!(rt.find("login-google").is_some());
         click(&mut rt, "enedi-sign-in");
         assert_eq!(rt.state.platform.account_note, "Enter your email.");
@@ -750,11 +828,19 @@ mod tests {
         rt.state.take_auth_for_test(None, true);
         rt.invalidate();
         rt.frame(0.0);
-        assert_eq!(rt.state.platform.step, platform::AuthStep::Verify, "unverified accounts confirm by code");
+        assert_eq!(
+            rt.state.platform.step,
+            platform::AuthStep::Verify,
+            "unverified accounts confirm by code"
+        );
         assert!(rt.find("login-code").is_none() && rt.find("login-resend").is_some());
         rt.state.platform.code = rune::TextEdit::new("12");
         click(&mut rt, "enedi-sign-in");
-        assert!(rt.state.platform.account_note.contains("6-digit"), "{}", rt.state.platform.account_note);
+        assert!(
+            rt.state.platform.account_note.contains("6-digit"),
+            "{}",
+            rt.state.platform.account_note
+        );
 
         let mut player = admin_session();
         player.role = "user".into();
@@ -764,12 +850,18 @@ mod tests {
         assert!(rt.find("login-screen").is_none());
         assert_eq!(rt.state.surface, model::Surface::News);
         assert!(!rt.state.platform.admin);
-        assert!(rt.find("nav-users").is_none(), "the admin section is for admins only");
+        assert!(
+            rt.find("nav-users").is_none(),
+            "the admin section is for admins only"
+        );
 
         rt.state.platform_sign_out();
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("login-screen").is_some(), "signing out returns to the sign-in screen");
+        assert!(
+            rt.find("login-screen").is_some(),
+            "signing out returns to the sign-in screen"
+        );
     }
 
     fn submission(id: &str, status: &str, risk: &str) -> store::Submission {
@@ -781,7 +873,10 @@ mod tests {
             item_id: "fog-chapel".into(),
             title: format!("Fog Chapel {id}"),
             summary: "A chapel in the fog.".into(),
-            credits: model::Credits { designer: "Mira".into(), ..model::Credits::default() },
+            credits: model::Credits {
+                designer: "Mira".into(),
+                ..model::Credits::default()
+            },
             declarations: serde_json::json!({ "owns_rights": true, "ai_use": "assisted", "ai_details": "Cover sketch", "sources": "" }),
             version: 1,
             status: status.into(),
@@ -800,7 +895,10 @@ mod tests {
         rt.state.take_auth_for_test(Some(admin_session()), false);
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.state.platform.admin, "the admin role comes from the account");
+        assert!(
+            rt.state.platform.admin,
+            "the admin role comes from the account"
+        );
         click(&mut rt, "nav-users");
         assert_eq!(rt.state.surface, model::Surface::Users);
         assert_eq!(rt.state.toolbar_title(), "Users");
@@ -808,7 +906,11 @@ mod tests {
         rt.state.seed_store(
             Vec::new(),
             Vec::new(),
-            vec![submission("a", "pending", "high"), submission("b", "pending", "low"), submission("c", "approved", "low")],
+            vec![
+                submission("a", "pending", "high"),
+                submission("b", "pending", "low"),
+                submission("c", "approved", "low"),
+            ],
             vec![store::Report {
                 id: "r1".into(),
                 submission_id: "c".into(),
@@ -825,18 +927,29 @@ mod tests {
         let high = rt.find("review-a").expect("high-risk submission listed");
         let low = rt.find("review-b").expect("low-risk submission listed");
         assert!(high.1 < low.1, "riskiest first");
-        assert!(rt.find("review-c").is_none(), "approved work sits under its own tab");
+        assert!(
+            rt.find("review-c").is_none(),
+            "approved work sits under its own tab"
+        );
 
         click(&mut rt, "review-a");
         settle(&mut rt);
         assert!(rt.find("review-detail").is_some());
         assert!(rt.find("review-approve").is_some() && rt.find("review-reject").is_some());
         click(&mut rt, "review-reject");
-        assert!(rt.state.platform.store.review_message.contains("note"), "rejecting needs a note for the seller");
-        rt.state.platform.store.review_note = rune::TextEdit::new("This copies a published module.");
+        assert!(
+            rt.state.platform.store.review_message.contains("note"),
+            "rejecting needs a note for the seller"
+        );
+        rt.state.platform.store.review_note =
+            rune::TextEdit::new("This copies a published module.");
         click(&mut rt, "review-reject");
         settle(&mut rt);
-        assert_eq!(rt.state.platform.store.confirm.as_deref(), Some("reject"), "rejecting asks first");
+        assert_eq!(
+            rt.state.platform.store.confirm.as_deref(),
+            Some("reject"),
+            "rejecting asks first"
+        );
         click(&mut rt, "review-cancel");
         settle(&mut rt);
         assert!(rt.state.platform.store.confirm.is_none());
@@ -847,8 +960,14 @@ mod tests {
         click(&mut rt, "report-open-r1");
         settle(&mut rt);
         assert_eq!(rt.state.platform.store.review_pick.as_deref(), Some("c"));
-        assert_eq!(rt.state.platform.store.review_tab, store::ReviewTab::Approved);
-        assert!(rt.find("review-remove").is_some(), "approved work can be taken down");
+        assert_eq!(
+            rt.state.platform.store.review_tab,
+            store::ReviewTab::Approved
+        );
+        assert!(
+            rt.find("review-remove").is_some(),
+            "approved work can be taken down"
+        );
         assert!(rt.find("report-resolve-r1").is_some());
     }
 
@@ -865,7 +984,10 @@ mod tests {
                 item_id: "fog-chapel".into(),
                 title: "Fog Chapel".into(),
                 summary: "A chapel in the fog.".into(),
-                credits: model::Credits { designer: "Mira".into(), ..model::Credits::default() },
+                credits: model::Credits {
+                    designer: "Mira".into(),
+                    ..model::Credits::default()
+                },
                 version: 2,
                 owner_name: "Mira".into(),
                 package_bytes: 4096,
@@ -881,16 +1003,25 @@ mod tests {
         rt.frame(0.0);
         click(&mut rt, "community-card-l1");
         assert!(rt.find("community-inspector").is_some());
-        assert!(rt.find("shop-credit-value-0-Designer").is_some(), "credits keep role and name apart");
+        assert!(
+            rt.find("shop-credit-value-0-Designer").is_some(),
+            "credits keep role and name apart"
+        );
         assert!(rt.find("community-seller").is_some());
         assert!(rt.find("community-add").is_some());
         click(&mut rt, "community-report");
         assert!(rt.find("report-sheet").is_some());
         click(&mut rt, "report-send");
-        assert_eq!(rt.state.platform.store.report.as_ref().unwrap().error, "Choose what's wrong.");
+        assert_eq!(
+            rt.state.platform.store.report.as_ref().unwrap().error,
+            "Choose what's wrong."
+        );
         click(&mut rt, "report-reason-5");
         click(&mut rt, "report-send");
-        assert_eq!(rt.state.platform.store.report.as_ref().unwrap().error, "Tell us what's wrong.");
+        assert_eq!(
+            rt.state.platform.store.report.as_ref().unwrap().error,
+            "Tell us what's wrong."
+        );
         click(&mut rt, "report-close");
         assert!(rt.find("report-sheet").is_none());
 
@@ -902,7 +1033,10 @@ mod tests {
         });
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("community-update").is_some(), "a newer approved version offers an update");
+        assert!(
+            rt.find("community-update").is_some(),
+            "a newer approved version offers an update"
+        );
     }
 
     #[test]
@@ -955,8 +1089,12 @@ mod tests {
     fn first_run_falls_back_to_offline_and_opens_dicebound() {
         let mut rt = studio();
         let (send, result) = std::sync::mpsc::channel();
-        rt.state.welcome = Some(welcome::Welcome { local: welcome::Local::Checking(result), chosen: false });
-        send.send(Err("Could not connect to Ollama.".into())).unwrap();
+        rt.state.welcome = Some(welcome::Welcome {
+            local: welcome::Local::Checking(result),
+            chosen: false,
+        });
+        send.send(Err("Could not connect to Ollama.".into()))
+            .unwrap();
         assert!(rt.state.take_welcome_check());
         assert_eq!(rt.state.account.home, account::ModelHome::Offline);
         rt.invalidate();
@@ -966,7 +1104,12 @@ mod tests {
         assert!(rt.state.welcome.is_none());
         assert_eq!(rt.state.surface, model::Surface::Play);
         let picked = rt.state.table.scenario.clone().unwrap();
-        let scene = rt.state.scenarios.iter().find(|scene| scene.id == picked).unwrap();
+        let scene = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == picked)
+            .unwrap();
         assert_eq!(scene.ruleset, "dicebound");
     }
 
@@ -976,7 +1119,10 @@ mod tests {
         let narrator = s.narrator.text.trim().to_string();
         s.decider = rune::TextEdit::new("not-installed:1b");
         let (send, result) = std::sync::mpsc::channel();
-        s.welcome = Some(welcome::Welcome { local: welcome::Local::Checking(result), chosen: false });
+        s.welcome = Some(welcome::Welcome {
+            local: welcome::Local::Checking(result),
+            chosen: false,
+        });
         send.send(Ok(vec![narrator])).unwrap();
         assert!(s.take_welcome_check());
         assert_eq!(s.account.home, account::ModelHome::Local);
@@ -1002,7 +1148,12 @@ mod tests {
     #[test]
     fn switching_scenarios_with_unsaved_edits_asks_first() {
         let mut s = Studio::sample();
-        let ids: Vec<String> = s.scenarios.iter().take(2).map(|scene| scene.id.clone()).collect();
+        let ids: Vec<String> = s
+            .scenarios
+            .iter()
+            .take(2)
+            .map(|scene| scene.id.clone())
+            .collect();
         s.open_scenario_board(&ids[0]);
         s.dirty = true;
         s.open_scenario_board(&ids[1]);
@@ -1101,10 +1252,7 @@ mod tests {
             "amber",
             "deathtodice",
         ] {
-            assert!(
-                rt.find(&format!("book-{id}")).is_some(),
-                "missing {id}"
-            );
+            assert!(rt.find(&format!("book-{id}")).is_some(), "missing {id}");
         }
     }
 
@@ -1127,7 +1275,11 @@ mod tests {
         use model::DesignTool;
         let mut rt = studio();
         for tool in DesignTool::ALL {
-            assert!(rt.find(tool.key()).is_some(), "sidebar lacks {}", tool.label());
+            assert!(
+                rt.find(tool.key()).is_some(),
+                "sidebar lacks {}",
+                tool.label()
+            );
         }
         // With no ruleset open the tool asks which one to work on.
         click(&mut rt, "nav-design-kit");
@@ -1142,7 +1294,10 @@ mod tests {
         // The toolbar names the ruleset and changes it; the sidebar is the only list of tools.
         assert!(rt.find("design-change").is_some());
         for key in ["screens", "engine", "world", "kit"] {
-            assert!(rt.find(key).is_none(), "{key} is a sidebar tool now, not a book row");
+            assert!(
+                rt.find(key).is_none(),
+                "{key} is a sidebar tool now, not a book row"
+            );
         }
         // Another tool keeps the same ruleset.
         click(&mut rt, "nav-design-table");
@@ -1185,7 +1340,11 @@ mod tests {
             DesignTool::TryIt,
             DesignTool::Review,
         ] {
-            assert!(rt.find(tool.key()).is_some(), "sidebar lacks {}", tool.label());
+            assert!(
+                rt.find(tool.key()).is_some(),
+                "sidebar lacks {}",
+                tool.label()
+            );
         }
         click(&mut rt, "nav-design-overview");
         click(&mut rt, "book-dicebound");
@@ -1238,7 +1397,10 @@ mod tests {
             ("climates", "world-climate-weather-fog"),
             ("climates", "world-climate-remove-fog"),
             ("statuses", "world-statuses-chip-0"),
-            ("trigger_kinds", "world-trigger_kinds-status_tick-param-status"),
+            (
+                "trigger_kinds",
+                "world-trigger_kinds-status_tick-param-status",
+            ),
             ("clock_types", "world-clock_types-place-attach-place"),
         ] {
             click(&mut rt, &format!("world-family-{family}"));
@@ -1257,10 +1419,19 @@ mod tests {
         click(&mut rt, "world-family-climates");
         settle(&mut rt);
         click(&mut rt, "world-climate-weather-fog");
-        let weather = rt.state.open_book_doc().unwrap().world["climates"]["fog"].get("weather").cloned();
-        assert!(weather.is_none(), "fog started as weather; the switch turned it off");
+        let weather = rt.state.open_book_doc().unwrap().world["climates"]["fog"]
+            .get("weather")
+            .cloned();
+        assert!(
+            weather.is_none(),
+            "fog started as weather; the switch turned it off"
+        );
         click(&mut rt, "world-climate-remove-fog");
-        assert!(rt.state.open_book_doc().unwrap().world["climates"].get("fog").is_none());
+        assert!(
+            rt.state.open_book_doc().unwrap().world["climates"]
+                .get("fog")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1275,7 +1446,11 @@ mod tests {
         click(&mut rt, "world-climate-row-darkness");
         click(&mut rt, "world-test-weather-fog");
         rt.state.world_test_settle();
-        let reading = rt.state.world_test_reading().expect("a reading").expect("the engine answered");
+        let reading = rt
+            .state
+            .world_test_reading()
+            .expect("a reading")
+            .expect("the engine answered");
         // Fog over darkness is pitch black: the engine says so, Studio does not compute it.
         assert_eq!(reading["level"], "pitch");
         assert_eq!(reading["raw"]["vision"], 2);
@@ -1286,7 +1461,10 @@ mod tests {
         let lit = rt.state.world_test_reading().unwrap().unwrap();
         assert_eq!(lit["level"], "fog");
         settle(&mut rt);
-        assert!(rt.find("world-test-part-2").is_some(), "the held light is a line of the sum");
+        assert!(
+            rt.find("world-test-part-2").is_some(),
+            "the held light is a line of the sum"
+        );
         // Leave for another page and come back: the family and the test survive.
         // The tablist is on screen; the harness does not always deliver a press to it.
         rt.state
@@ -1297,7 +1475,10 @@ mod tests {
         click(&mut rt, "nav-design-world");
         settle(&mut rt);
         assert_eq!(rt.state.world_family(), "surfaces");
-        assert_eq!(rt.state.world_test(), ("darkness".to_string(), "fog".to_string(), 2));
+        assert_eq!(
+            rt.state.world_test(),
+            ("darkness".to_string(), "fog".to_string(), 2)
+        );
         // Testing never touches the ruleset.
         assert!(rt.state.open_book_doc().unwrap().built_in);
     }
@@ -1325,26 +1506,67 @@ mod tests {
         settle(&mut rt);
         assert_eq!(rt.state.world_test(), ("fog".into(), String::new(), 2));
         assert_eq!(rt.state.world_test_item(), "lantern");
-        assert!(rt.find("world-climate-row-fog").is_some(), "Fog stays the selected row");
-        assert!(rt.find("world-climate-row-fog-name").is_some(), "the Fog label stays on that row");
+        assert!(
+            rt.find("world-climate-row-fog").is_some(),
+            "Fog stays the selected row"
+        );
+        assert!(
+            rt.find("world-climate-row-fog-name").is_some(),
+            "the Fog label stays on that row"
+        );
         assert!(rt.find("world-test-item-lantern").is_some());
-        let before = rt.state.world_test_reading().expect("a reading").expect("the engine answered");
-        let raw = before.pointer("/raw/vision").and_then(|value| value.as_i64()).unwrap_or(-1);
-        let effective = before.pointer("/effective/vision").and_then(|value| value.as_i64()).unwrap_or(-1);
-        let level = before.get("level").and_then(|value| value.as_str()).unwrap_or("").to_string();
-        assert!(rt.find(&format!("world-test-raw-vision-{raw}")).is_some(), "raw vision is labeled apart from the played value");
-        assert!(rt.find(&format!("world-test-effective-vision-{effective}")).is_some());
+        let before = rt
+            .state
+            .world_test_reading()
+            .expect("a reading")
+            .expect("the engine answered");
+        let raw = before
+            .pointer("/raw/vision")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(-1);
+        let effective = before
+            .pointer("/effective/vision")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(-1);
+        let level = before
+            .get("level")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
+        assert!(
+            rt.find(&format!("world-test-raw-vision-{raw}")).is_some(),
+            "raw vision is labeled apart from the played value"
+        );
+        assert!(
+            rt.find(&format!("world-test-effective-vision-{effective}"))
+                .is_some()
+        );
         click(&mut rt, "world-beat-minster-requiem-the-dock-3");
         settle(&mut rt);
-        assert!(rt.find("world-beat-schedule-lit").is_some(), "the original schedule stays lit");
-        assert!(rt.find("world-beat-override-fog").is_some(), "the fourth beat is the fog override");
-        assert!(rt.find("world-beat-trigger-4").is_some(), "it fires after round 4");
+        assert!(
+            rt.find("world-beat-schedule-lit").is_some(),
+            "the original schedule stays lit"
+        );
+        assert!(
+            rt.find("world-beat-override-fog").is_some(),
+            "the fourth beat is the fog override"
+        );
+        assert!(
+            rt.find("world-beat-trigger-4").is_some(),
+            "it fires after round 4"
+        );
         assert!(rt.find("world-beat-step-3").is_some());
         assert!(rt.find("world-beat-held-lantern").is_some());
         assert!(rt.find(&format!("world-beat-raw-vision-{raw}")).is_some());
-        assert!(rt.find(&format!("world-beat-effective-vision-{effective}")).is_some());
+        assert!(
+            rt.find(&format!("world-beat-effective-vision-{effective}"))
+                .is_some()
+        );
         assert!(rt.find(&format!("world-beat-level-{level}")).is_some());
-        assert!(rt.find("world-climate-row-fog").is_none(), "the beat replaces the climate list");
+        assert!(
+            rt.find("world-climate-row-fog").is_none(),
+            "the beat replaces the climate list"
+        );
         click(&mut rt, "find-back");
         rt.state.world_test_settle();
         settle(&mut rt);
@@ -1354,9 +1576,19 @@ mod tests {
         assert!(rt.find("world-climate-row-fog-name").is_some());
         assert!(rt.find("world-test-item-lantern").is_some());
         assert!(rt.find("world-beat").is_none(), "Back leaves the beat");
-        assert!(rt.find(&format!("world-test-raw-vision-{raw}")).is_some(), "the raw value survives the trip");
-        assert!(rt.find(&format!("world-test-effective-vision-{effective}")).is_some());
-        let after = rt.state.world_test_reading().expect("a reading").expect("the engine answered");
+        assert!(
+            rt.find(&format!("world-test-raw-vision-{raw}")).is_some(),
+            "the raw value survives the trip"
+        );
+        assert!(
+            rt.find(&format!("world-test-effective-vision-{effective}"))
+                .is_some()
+        );
+        let after = rt
+            .state
+            .world_test_reading()
+            .expect("a reading")
+            .expect("the engine answered");
         assert_eq!(after.get("raw"), before.get("raw"));
         assert_eq!(after.get("effective"), before.get("effective"));
         assert_eq!(after.get("level"), before.get("level"));
@@ -1368,11 +1600,22 @@ mod tests {
             .and_then(|scene| scene.places.iter().find(|place| place.id == "the-dock"))
             .map(|place| place.climate.clone())
             .unwrap_or_default();
-        assert_eq!(slipway_after, "lit", "opening the beat does not write fog onto the Slipway");
-        assert_eq!(rt.state.world_view()["climates"]["fog"]["vision"], authored_vision, "the test does not rewrite Fog");
+        assert_eq!(
+            slipway_after, "lit",
+            "opening the beat does not write fog onto the Slipway"
+        );
+        assert_eq!(
+            rt.state.world_view()["climates"]["fog"]["vision"],
+            authored_vision,
+            "the test does not rewrite Fog"
+        );
         assert!(rt.state.open_book_doc().unwrap().built_in);
         click(&mut rt, "world-test-held-0");
-        assert_eq!(rt.state.world_test_item(), "", "a numbered light is not the Dock Lantern");
+        assert_eq!(
+            rt.state.world_test_item(),
+            "",
+            "a numbered light is not the Dock Lantern"
+        );
         assert_eq!(rt.state.world_test().2, 0);
         let still_lit = rt
             .state
@@ -1396,7 +1639,10 @@ mod tests {
     }
 
     fn press(rt: &mut Runtime<Studio>, key: rune::Key) {
-        rt.key(KeyEvent { key, mods: rune::Mods::default() });
+        rt.key(KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        });
         rt.frame(1.0 / 60.0);
     }
 
@@ -1413,11 +1659,21 @@ mod tests {
         click(&mut rt, "find");
         settle(&mut rt);
         assert!(rt.find("find-panel").is_some());
-        assert!(rt.find("find-hit-0").is_none(), "an empty query lists nothing");
+        assert!(
+            rt.find("find-hit-0").is_none(),
+            "an empty query lists nothing"
+        );
         // Typing goes straight into the focused field: no click needed first.
         type_into(&mut rt, "bottle");
-        let titles: Vec<String> = find::results(&rt.state).into_iter().map(|doc| doc.title).collect();
-        assert_eq!(titles.first().map(String::as_str), Some("Rinsed Bottle"), "{titles:?}");
+        let titles: Vec<String> = find::results(&rt.state)
+            .into_iter()
+            .map(|doc| doc.title)
+            .collect();
+        assert_eq!(
+            titles.first().map(String::as_str),
+            Some("Rinsed Bottle"),
+            "{titles:?}"
+        );
         assert!(rt.find("find-hit-0").is_some());
         click(&mut rt, "find-hit-0");
         settle(&mut rt);
@@ -1426,7 +1682,10 @@ mod tests {
         assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Kit));
         assert_eq!(
             rt.state.selection,
-            model::Selection::KitEntry { kind: "items".into(), id: "bottle".into() }
+            model::Selection::KitEntry {
+                kind: "items".into(),
+                id: "bottle".into()
+            }
         );
         assert!(rt.find("find-back").is_some());
         // A second jump keeps the first place, not the page in between.
@@ -1439,7 +1698,10 @@ mod tests {
         click(&mut rt, "find-back");
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Overview));
-        assert!(rt.find("find-back").is_none(), "Back is spent once it has returned");
+        assert!(
+            rt.find("find-back").is_none(),
+            "Back is spent once it has returned"
+        );
     }
 
     #[test]
@@ -1474,7 +1736,11 @@ mod tests {
         let all = find::results(&rt.state);
         assert!(all.iter().any(|doc| doc.kind == "Procedure"));
         click(&mut rt, "find-area-world");
-        assert!(find::results(&rt.state).iter().all(|doc| doc.area == "World"));
+        assert!(
+            find::results(&rt.state)
+                .iter()
+                .all(|doc| doc.area == "World")
+        );
         click(&mut rt, "find-area-all");
         // Down moves the highlight; Enter opens it.
         // Exact matches in the engine and book precede a partial title match.
@@ -1507,32 +1773,72 @@ mod tests {
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
         // A forked family runs its own engine: no starter to pick, no "No engine yet".
-        for key in ["engine-start-authored-pool", "engine-start", "engine-start-cards", "engine-start-quorum"] {
-            assert!(rt.find(key).is_none(), "{key} offered on an engine that already runs");
+        for key in [
+            "engine-start-authored-pool",
+            "engine-start",
+            "engine-start-cards",
+            "engine-start-quorum",
+        ] {
+            assert!(
+                rt.find(key).is_none(),
+                "{key} offered on an engine that already runs"
+            );
         }
         // Every value is a number box, a switch, a list or a table, never a JSON box.
-        for key in ["ev:die_count", "ev:prof_cap", "ev-switch-improvised", "ev-list-attributes-0"] {
+        for key in [
+            "ev:die_count",
+            "ev:prof_cap",
+            "ev-switch-improvised",
+            "ev-list-attributes-0",
+        ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        assert!(rt.find("profile-false-attributes").is_none(), "attributes is still a JSON box");
+        assert!(
+            rt.find("profile-false-attributes").is_none(),
+            "attributes is still a JSON box"
+        );
         assert!(rt.find("profile-false-labels").is_none());
         // The odds sit beside the values and can roll once.
         assert!(rt.find("engine-roll-sample").is_some());
         click(&mut rt, "engine-roll-sample");
-        assert!(rt.state.engine_sample.as_deref().is_some_and(|line| line.starts_with("Rolled")));
+        assert!(
+            rt.state
+                .engine_sample
+                .as_deref()
+                .is_some_and(|line| line.starts_with("Rolled"))
+        );
         // Editing goes straight to the book, keeping its type and mirrored flags.
         click(&mut rt, "ev-switch-improvised");
         let book = rt.state.open_book_doc().unwrap();
         assert_eq!(book.mechanics["improvised"], serde_json::json!(false));
         assert_eq!(book.flags.get("improvised"), Some(&false));
         rt.state.mechanic_list_add("attributes", "Nerve");
-        assert!(rt.state.mechanic_list("attributes").contains(&"Nerve".to_string()));
+        assert!(
+            rt.state
+                .mechanic_list("attributes")
+                .contains(&"Nerve".to_string())
+        );
         rt.state.set_mechanic("prof_cap", serde_json::json!(2));
-        rt.state.set_mechanic("prof_cap", serde_json::json!("three"));
-        assert_eq!(rt.state.mechanic("prof_cap"), Some(serde_json::json!(2)), "a number stays a number");
+        rt.state
+            .set_mechanic("prof_cap", serde_json::json!("three"));
+        assert_eq!(
+            rt.state.mechanic("prof_cap"),
+            Some(serde_json::json!(2)),
+            "a number stays a number"
+        );
         let odds = odds::blocks(rt.state.open_book_doc().unwrap());
-        assert!(odds.iter().any(|block| block.lines.iter().any(|line| line.starts_with("Proficiency 2"))));
-        assert!(!odds.iter().any(|block| block.lines.iter().any(|line| line.starts_with("Proficiency 3"))));
+        assert!(odds.iter().any(|block| {
+            block
+                .lines
+                .iter()
+                .any(|line| line.starts_with("Proficiency 2"))
+        }));
+        assert!(!odds.iter().any(|block| {
+            block
+                .lines
+                .iter()
+                .any(|line| line.starts_with("Proficiency 3"))
+        }));
     }
 
     #[test]
@@ -1542,19 +1848,33 @@ mod tests {
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
         // Every verb the lock knows is three chips (combat, not in combat, either).
-        for key in ["ev-phase-read-noncombat", "ev-phase-strike-combat", "ev-phase-look-either"] {
+        for key in [
+            "ev-phase-read-noncombat",
+            "ev-phase-strike-combat",
+            "ev-phase-look-either",
+        ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        assert!(rt.find("profile-false-verb_phase").is_none(), "verb_phase is a JSON box");
+        assert!(
+            rt.find("profile-false-verb_phase").is_none(),
+            "verb_phase is a JSON box"
+        );
         let before = rt.state.mechanic("verb_phase").unwrap();
         assert_eq!(before["read"], serde_json::json!("noncombat"));
         click(&mut rt, "ev-phase-read-either");
         let after = rt.state.mechanic("verb_phase").unwrap();
         assert_eq!(after["read"], serde_json::json!("either"));
-        assert_eq!(after["talk"], before["talk"], "only the picked verb changes");
+        assert_eq!(
+            after["talk"], before["talk"],
+            "only the picked verb changes"
+        );
         // An unknown phase never lands.
-        rt.state.set_mechanic_entry("verb_phase", "read", Some(serde_json::json!("noncombat")));
-        assert_eq!(rt.state.mechanic("verb_phase").unwrap()["read"], serde_json::json!("noncombat"));
+        rt.state
+            .set_mechanic_entry("verb_phase", "read", Some(serde_json::json!("noncombat")));
+        assert_eq!(
+            rt.state.mechanic("verb_phase").unwrap()["read"],
+            serde_json::json!("noncombat")
+        );
     }
 
     #[test]
@@ -1564,43 +1884,87 @@ mod tests {
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
         // One counter action a round is a number box, never a JSON box.
-        assert!(rt.find("ev:reactions_per_round").is_some(), "missing the counter-action number");
-        assert!(rt.find("profile-false-reactions_per_round").is_none(), "it is a JSON box");
-        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(1)));
+        assert!(
+            rt.find("ev:reactions_per_round").is_some(),
+            "missing the counter-action number"
+        );
+        assert!(
+            rt.find("profile-false-reactions_per_round").is_none(),
+            "it is a JSON box"
+        );
+        assert_eq!(
+            rt.state.mechanic("reactions_per_round"),
+            Some(serde_json::json!(1))
+        );
         // A failed counter landing its blow at once is a bound switch, on by default.
-        assert!(rt.find("ev-switch-failed_counter_resolves").is_some(), "missing the auto-resolve switch");
+        assert!(
+            rt.find("ev-switch-failed_counter_resolves").is_some(),
+            "missing the auto-resolve switch"
+        );
         assert!(rt.find("profile-false-failed_counter_resolves").is_none());
-        assert_eq!(rt.state.mechanic("failed_counter_resolves"), Some(serde_json::json!(true)));
+        assert_eq!(
+            rt.state.mechanic("failed_counter_resolves"),
+            Some(serde_json::json!(true))
+        );
         click(&mut rt, "ev-switch-failed_counter_resolves");
-        assert_eq!(rt.state.mechanic("failed_counter_resolves"), Some(serde_json::json!(false)));
+        assert_eq!(
+            rt.state.mechanic("failed_counter_resolves"),
+            Some(serde_json::json!(false))
+        );
         click(&mut rt, "ev-switch-failed_counter_resolves");
-        assert_eq!(rt.state.mechanic("failed_counter_resolves"), Some(serde_json::json!(true)));
+        assert_eq!(
+            rt.state.mechanic("failed_counter_resolves"),
+            Some(serde_json::json!(true))
+        );
         // The two lines the table says are word boxes, in the labels table.
         assert!(rt.find("ev-word-reaction_failed").is_some());
         assert!(rt.find("ev-word-reaction_spent").is_some());
         // Typed edit: it stays a number, and the book the engine reads follows.
-        rt.state.set_mechanic("reactions_per_round", serde_json::json!(2));
-        rt.state.set_mechanic("reactions_per_round", serde_json::json!("two"));
-        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(2)));
+        rt.state
+            .set_mechanic("reactions_per_round", serde_json::json!(2));
+        rt.state
+            .set_mechanic("reactions_per_round", serde_json::json!("two"));
+        assert_eq!(
+            rt.state.mechanic("reactions_per_round"),
+            Some(serde_json::json!(2))
+        );
         let book = rt.state.open_book_doc().unwrap();
         assert_eq!(book.mechanics["reactions_per_round"], serde_json::json!(2));
         assert!(rt.state.dirty, "the edit is a draft to save");
         // Wording edits round-trip through the labels table.
         rt.state.set_mechanic_entry(
-            "labels", "reaction_failed", Some(serde_json::json!("Too slow to {action}.")));
+            "labels",
+            "reaction_failed",
+            Some(serde_json::json!("Too slow to {action}.")),
+        );
         assert_eq!(
             rt.state.mechanic("labels").unwrap()["reaction_failed"],
-            serde_json::json!("Too slow to {action}."));
+            serde_json::json!("Too slow to {action}.")
+        );
         // The ruleset's own guide lists it as a number and states the failure rule.
-        let section = rt.state.open_book_doc().unwrap().ruling_sections.iter()
+        let section = rt
+            .state
+            .open_book_doc()
+            .unwrap()
+            .ruling_sections
+            .iter()
             .find(|section| section.id == "reaction_limit")
             .expect("the Engine guide has a counter-actions section")
             .clone();
-        assert!(section.sentence.contains("the hit lands"), "{}", section.sentence);
+        assert!(
+            section.sentence.contains("the hit lands"),
+            "{}",
+            section.sentence
+        );
         assert_eq!(section.fields[0].key, "reactions_per_round");
         assert_eq!(section.fields[0].kind, "int");
-        assert_eq!((section.fields[1].key.as_str(), section.fields[1].kind.as_str()),
-                   ("failed_counter_resolves", "bool"));
+        assert_eq!(
+            (
+                section.fields[1].key.as_str(),
+                section.fields[1].kind.as_str()
+            ),
+            ("failed_counter_resolves", "bool")
+        );
     }
 
     #[test]
@@ -1617,10 +1981,19 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "engine-sheet");
         settle(&mut rt);
-        assert!(rt.find("chargen-library-play-minster-requiem-pc").is_some(), "Charles is the scenario character");
-        assert!(rt.find("chargen-library-ship-ada-thorne").is_some(), "Ada is a catalogue character");
+        assert!(
+            rt.find("chargen-library-play-minster-requiem-pc").is_some(),
+            "Charles is the scenario character"
+        );
+        assert!(
+            rt.find("chargen-library-ship-ada-thorne").is_some(),
+            "Ada is a catalogue character"
+        );
         assert!(rt.find("chargen-open-pc").is_some());
-        assert!(rt.find("chargen-die-iron").is_some(), "Charles's authored die");
+        assert!(
+            rt.find("chargen-die-iron").is_some(),
+            "Charles's authored die"
+        );
         let ada_dice = |rt: &Runtime<model::Studio>| {
             rt.state
                 .books
@@ -1628,7 +2001,10 @@ mod tests {
                 .find(|book| book.id == "dicebound")
                 .and_then(|book| book.character_library.get("shipped"))
                 .and_then(|rows| rows.as_array())
-                .and_then(|rows| rows.iter().find(|row| row.get("id").and_then(|id| id.as_str()) == Some("ada-thorne")))
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|row| row.get("id").and_then(|id| id.as_str()) == Some("ada-thorne"))
+                })
                 .and_then(|row| row.pointer("/sheet/dice").cloned())
         };
         let authored = ada_dice(&rt).expect("Ada's dice");
@@ -1636,26 +2012,48 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("chargen-open-ada-thorne").is_some());
         assert!(rt.find("chargen-die-lens").is_some());
-        assert!(rt.find("chargen-die-iron").is_none(), "Charles's die is not Ada's");
+        assert!(
+            rt.find("chargen-die-iron").is_none(),
+            "Charles's die is not Ada's"
+        );
         click(&mut rt, "chargen-run-pool");
         settle(&mut rt);
-        assert!(rt.find("chargen-points-Insight-2").is_some(), "the first faces show two Insight");
+        assert!(
+            rt.find("chargen-points-Insight-2").is_some(),
+            "the first faces show two Insight"
+        );
         assert!(rt.find("chargen-proficiency-Vision-4").is_some());
         click(&mut rt, "chargen-roll-next");
         settle(&mut rt);
-        assert!(rt.find("chargen-points-Insight-2").is_none(), "the next face spends a different pool");
+        assert!(
+            rt.find("chargen-points-Insight-2").is_none(),
+            "the next face spends a different pool"
+        );
         assert!(rt.find("chargen-points-Vision-2").is_some());
-        assert!(rt.find("chargen-proficiency-Vision-4").is_some(), "proficiency stays on the die");
+        assert!(
+            rt.find("chargen-proficiency-Vision-4").is_some(),
+            "proficiency stays on the die"
+        );
         assert!(rt.find("chargen-die-lens").is_some());
-        assert_eq!(ada_dice(&rt).as_ref(), Some(&authored), "the authored die is untouched");
+        assert_eq!(
+            ada_dice(&rt).as_ref(),
+            Some(&authored),
+            "the authored die is untouched"
+        );
         click(&mut rt, "find-back");
         settle(&mut rt);
-        assert!(rt.find("engine-procedure-open_pool").is_some(), "Back returns to the pool");
+        assert!(
+            rt.find("engine-procedure-open_pool").is_some(),
+            "Back returns to the pool"
+        );
         click(&mut rt, "engine-proc-back");
         settle(&mut rt);
         click(&mut rt, "procedure-check");
         settle(&mut rt);
-        assert!(rt.find("engine-sheet").is_none(), "a check does not read the sheet");
+        assert!(
+            rt.find("engine-sheet").is_none(),
+            "a check does not read the sheet"
+        );
     }
 
     #[test]
@@ -1664,18 +2062,35 @@ mod tests {
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
-        assert!(rt.find("value-reactions-current-1").is_some(), "the copy opens at the default");
+        assert!(
+            rt.find("value-reactions-current-1").is_some(),
+            "the copy opens at the default"
+        );
         assert!(rt.find("value-reactions-inherited").is_some());
         assert!(rt.find("value-reactions-case-1").is_some());
-        assert!(rt.find("engine-read-reactions_per_round-open_pool").is_some(), "the pool reads the allowance");
-        rt.state.set_mechanic("reactions_per_round", serde_json::json!(2));
+        assert!(
+            rt.find("engine-read-reactions_per_round-open_pool")
+                .is_some(),
+            "the pool reads the allowance"
+        );
+        rt.state
+            .set_mechanic("reactions_per_round", serde_json::json!(2));
         rt.invalidate();
         settle(&mut rt);
         assert!(rt.find("value-reactions-type-number").is_some());
-        assert!(rt.find("value-reactions-default-1").is_some(), "the default stays one");
+        assert!(
+            rt.find("value-reactions-default-1").is_some(),
+            "the default stays one"
+        );
         assert!(rt.find("value-reactions-current-2").is_some());
-        assert!(rt.find("value-reactions-step-2").is_some(), "the pool step explains two");
-        assert!(rt.find("value-reactions-case-2").is_some(), "two responses, then a refusal");
+        assert!(
+            rt.find("value-reactions-step-2").is_some(),
+            "the pool step explains two"
+        );
+        assert!(
+            rt.find("value-reactions-case-2").is_some(),
+            "two responses, then a refusal"
+        );
         assert!(rt.find("value-reactions-override").is_some());
         assert!(rt.find("value-reactions-inherited").is_none());
         assert!(rt.find("value-reactions-current-1").is_none());
@@ -1684,8 +2099,14 @@ mod tests {
         click(&mut rt, "book-dicebound");
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
-        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(1)));
-        assert!(rt.find("value-reactions-current-1").is_some(), "the built-in stays at one");
+        assert_eq!(
+            rt.state.mechanic("reactions_per_round"),
+            Some(serde_json::json!(1))
+        );
+        assert!(
+            rt.find("value-reactions-current-1").is_some(),
+            "the built-in stays at one"
+        );
         assert!(rt.find("value-reactions-case-1").is_some());
         assert!(rt.find("value-reactions-inherited").is_some());
         assert!(rt.find("value-reactions-override").is_none());
@@ -1693,8 +2114,14 @@ mod tests {
         click(&mut rt, &format!("book-{copy}"));
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
-        assert_eq!(rt.state.mechanic("reactions_per_round"), Some(serde_json::json!(2)));
-        assert!(rt.find("value-reactions-step-2").is_some(), "reopening the copy keeps two");
+        assert_eq!(
+            rt.state.mechanic("reactions_per_round"),
+            Some(serde_json::json!(2))
+        );
+        assert!(
+            rt.find("value-reactions-step-2").is_some(),
+            "reopening the copy keeps two"
+        );
         assert!(rt.find("value-reactions-case-2").is_some());
     }
 
@@ -1721,9 +2148,17 @@ mod tests {
         assert!(rt.state.book_editable());
         assert!(rt.find("save").is_some());
         assert!(rt.find("ownership-copy-toolbar").is_none());
-        let before = rt.state.mechanic("die_count").and_then(|value| value.as_i64()).unwrap_or(0);
-        rt.state.set_mechanic("die_count", serde_json::json!(before + 1));
-        assert_eq!(rt.state.mechanic("die_count"), Some(serde_json::json!(before + 1)));
+        let before = rt
+            .state
+            .mechanic("die_count")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0);
+        rt.state
+            .set_mechanic("die_count", serde_json::json!(before + 1));
+        assert_eq!(
+            rt.state.mechanic("die_count"),
+            Some(serde_json::json!(before + 1))
+        );
     }
 
     #[test]
@@ -1733,15 +2168,22 @@ mod tests {
         click(&mut rt, "nav-design-values");
         click(&mut rt, "book-dicebound");
         settle(&mut rt);
-        let id = rt.state.open_book_doc().unwrap().ruling_sections[0].id.clone();
-        let before = rt.state.open_book_doc().unwrap().ruling_sections[0].title.clone();
+        let id = rt.state.open_book_doc().unwrap().ruling_sections[0]
+            .id
+            .clone();
+        let before = rt.state.open_book_doc().unwrap().ruling_sections[0]
+            .title
+            .clone();
         rt.state.rename_ruling_section(&id, "The dice".into());
         let book = rt.state.open_book_doc().unwrap();
         assert!(book.ruling_custom);
         assert_eq!(book.ruling_sections[0].title, "The dice");
         assert_ne!(book.ruling_sections[0].title, before);
         rt.state.rename_ruling_section(&id, String::new());
-        assert_eq!(rt.state.open_book_doc().unwrap().ruling_sections[0].title, "The dice");
+        assert_eq!(
+            rt.state.open_book_doc().unwrap().ruling_sections[0].title,
+            "The dice"
+        );
     }
 
     #[test]
@@ -1766,19 +2208,34 @@ mod tests {
         rt.invalidate();
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
-        assert!(rt.find("procedure-attack").is_some(), "Combat lists its rules");
-        assert!(rt.find("procedure-check").is_none(), "other groups stay out of the list");
+        assert!(
+            rt.find("procedure-attack").is_some(),
+            "Combat lists its rules"
+        );
+        assert!(
+            rt.find("procedure-check").is_none(),
+            "other groups stay out of the list"
+        );
         // Into a procedure, select a step, change tab and come back: the step is kept.
         click(&mut rt, "procedure-counter");
         settle(&mut rt);
         assert!(rt.find("engine-steps").is_some());
         click(&mut rt, "engine-step-1");
         settle(&mut rt);
-        assert_eq!(rt.state.drafts.get("@engine.step").map(|e| e.text.as_str()), Some("1"));
-        assert!(rt.find("engine-inspector-step").is_some(), "the inspector shows the selected step");
+        assert_eq!(
+            rt.state.drafts.get("@engine.step").map(|e| e.text.as_str()),
+            Some("1")
+        );
+        assert!(
+            rt.find("engine-inspector-step").is_some(),
+            "the inspector shows the selected step"
+        );
         click(&mut rt, "engine-tab-connections");
         click(&mut rt, "engine-tab-steps");
-        assert_eq!(rt.state.drafts.get("@engine.step").map(|e| e.text.as_str()), Some("1"));
+        assert_eq!(
+            rt.state.drafts.get("@engine.step").map(|e| e.text.as_str()),
+            Some("1")
+        );
         // Back returns to the same group, not the first one.
         click(&mut rt, "engine-proc-back");
         settle(&mut rt);
@@ -1790,7 +2247,13 @@ mod tests {
         click(&mut rt, "overview-start-steps");
         settle(&mut rt);
         assert!(rt.find("engine-steps").is_some());
-        assert_eq!(rt.state.drafts.get("@engine.group").map(|e| e.text.as_str()), Some("Characters"));
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.group")
+                .map(|e| e.text.as_str()),
+            Some("Characters")
+        );
         assert_eq!(rt.state.drafts["@engine.proc"].text, "bind");
         // Back returns to the Overview the journey left.
         crate::find::back(&mut rt.state);
@@ -1812,12 +2275,24 @@ mod tests {
         rt.invalidate();
         settle(&mut rt);
         assert!(rt.find("overview-start-action").is_some(), "create action");
-        assert!(rt.find("overview-start-object").is_some(), "define an object");
+        assert!(
+            rt.find("overview-start-object").is_some(),
+            "define an object"
+        );
         assert!(rt.find("overview-start-test").is_some(), "add a test");
-        assert!(rt.find("summary-procedures").is_none(), "no empty procedure count");
-        assert!(rt.find("summary-values").is_none(), "no empty settings count");
+        assert!(
+            rt.find("summary-procedures").is_none(),
+            "no empty procedure count"
+        );
+        assert!(
+            rt.find("summary-values").is_none(),
+            "no empty settings count"
+        );
         assert!(rt.find("overview-group-0").is_none());
-        assert!(rt.find("overview-review").is_none(), "no dicebound migration summary");
+        assert!(
+            rt.find("overview-review").is_none(),
+            "no dicebound migration summary"
+        );
         assert_eq!(rt.state.design_count(DesignTool::Engine), None);
         assert_eq!(rt.state.design_count(DesignTool::Values), None);
         click(&mut rt, "overview-start-action");
@@ -1837,7 +2312,8 @@ mod tests {
         assert_eq!(rt.state.design_tool(), Some(DesignTool::TryIt));
 
         rt.state.set_mechanic("target", serde_json::json!(4));
-        rt.state.set_mechanic("note", serde_json::json!({"label": "Fog"}));
+        rt.state
+            .set_mechanic("note", serde_json::json!({"label": "Fog"}));
         rt.state.set_mechanic(
             "procedures",
             serde_json::json!({
@@ -1850,8 +2326,14 @@ mod tests {
         settle(&mut rt);
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
         assert_eq!(rt.state.design_count(DesignTool::Values), Some(1));
-        assert!(rt.find("summary-procedures").is_some(), "the procedure count comes from the index");
-        assert!(rt.find("summary-values").is_none(), "engine values stay off this summary");
+        assert!(
+            rt.find("summary-procedures").is_some(),
+            "the procedure count comes from the index"
+        );
+        assert!(
+            rt.find("summary-values").is_none(),
+            "engine values stay off this summary"
+        );
         assert!(rt.find("overview-start-action").is_none());
         assert!(rt.find("overview-start-steps").is_some());
     }
@@ -1879,15 +2361,30 @@ mod tests {
         rt.state.show_design(DesignTool::Book);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("book-open-search").is_some(), "the search section links to its procedure");
+        assert!(
+            rt.find("book-open-search").is_some(),
+            "the search section links to its procedure"
+        );
         assert!(rt.find("book-owner-search").is_some());
-        assert!(rt.find("book-open-target").is_some(), "the setting section links to its value");
-        assert!(rt.find("book-note-search").is_some(), "advice can be edited");
+        assert!(
+            rt.find("book-open-target").is_some(),
+            "the setting section links to its value"
+        );
+        assert!(
+            rt.find("book-note-search").is_some(),
+            "advice can be edited"
+        );
         assert!(rt.find("book-stale-search").is_none());
         click(&mut rt, "book-open-search");
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
-        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("search"));
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str()),
+            Some("search")
+        );
         rt.state.show_design(DesignTool::Book);
         rt.invalidate();
         settle(&mut rt);
@@ -1906,11 +2403,20 @@ mod tests {
         );
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("book-stale-search").is_some(), "a changed rule marks the sentence stale");
-        assert!(rt.find("book-generated-search").is_some(), "the generated explanation stays beside it");
+        assert!(
+            rt.find("book-stale-search").is_some(),
+            "a changed rule marks the sentence stale"
+        );
+        assert!(
+            rt.find("book-generated-search").is_some(),
+            "the generated explanation stays beside it"
+        );
         assert_eq!(rt.state.advice_text("search"), "Bring a lamp.");
         let stored = rt.state.mechanic("procedures").unwrap().to_string();
-        assert!(!stored.contains("Bring a lamp"), "advice is not compiled into the procedure");
+        assert!(
+            !stored.contains("Bring a lamp"),
+            "advice is not compiled into the procedure"
+        );
     }
 
     #[test]
@@ -1934,30 +2440,54 @@ mod tests {
         click(&mut rt, "character-add-field");
         click(&mut rt, "character-add-track");
         let sheet = rt.state.open_book_doc().unwrap().character.clone();
-        assert!(sheet["fields"].as_array().unwrap().iter().any(|row| row["id"] == "insight"));
-        assert!(sheet["tracks"].as_array().unwrap().iter().any(|row| row["id"] == "light"));
+        assert!(
+            sheet["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "insight")
+        );
+        assert!(
+            sheet["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "light")
+        );
 
         rt.state.show_design(DesignTool::Values);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("@engine.value.name").is_some(), "an engine value has a name");
+        assert!(
+            rt.find("@engine.value.name").is_some(),
+            "an engine value has a name"
+        );
         rt.state.set_draft("@engine.value.name", "target");
         rt.state.set_draft("@engine.value.amount", "4");
         click(&mut rt, "value-add-number");
-        assert_eq!(rt.state.mechanic("target").and_then(|value| value.as_i64()), Some(4));
+        assert_eq!(
+            rt.state.mechanic("target").and_then(|value| value.as_i64()),
+            Some(4)
+        );
 
         rt.state.show_design(DesignTool::World);
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "world-add-place");
-        let room = rt.state.open_book_doc().unwrap().world["places"]["room"]["name"].as_str().unwrap().to_string();
+        let room = rt.state.open_book_doc().unwrap().world["places"]["room"]["name"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert_eq!(room, "The room");
 
         rt.state.show_design(DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "procedure-search");
-        let document = rt.state.mechanic("procedures").unwrap_or(serde_json::json!({}));
+        let document = rt
+            .state
+            .mechanic("procedures")
+            .unwrap_or(serde_json::json!({}));
         let search = document["procedures"]
             .as_array()
             .and_then(|rows| rows.iter().find(|row| row["id"] == "search"))
@@ -1965,27 +2495,48 @@ mod tests {
             .unwrap_or(serde_json::json!({}));
         assert_eq!(search["cost"][0]["resource"], "light");
         assert_eq!(search["cost"][0]["amount"], 1);
-        assert!(search.to_string().contains("value.target"), "the roll is against the engine value");
-        assert!(search.to_string().contains("\"sides\":6"), "the die has six faces");
+        assert!(
+            search.to_string().contains("value.target"),
+            "the roll is against the engine value"
+        );
+        assert!(
+            search.to_string().contains("\"sides\":6"),
+            "the die has six faces"
+        );
 
         rt.state.show_table_designer();
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "designer-view-availability");
-        assert!(rt.find("designer-compiler-error").is_some(), "a prose cost is a compiler field error");
-        assert!(rt.find("designer-open-search").is_none(), "an uncompiled search is not offered");
+        assert!(
+            rt.find("designer-compiler-error").is_some(),
+            "a prose cost is a compiler field error"
+        );
+        assert!(
+            rt.find("designer-open-search").is_none(),
+            "an uncompiled search is not offered"
+        );
 
-        let played = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("play");
-        let total = played["result"]["outputs"]["total"].as_i64().expect("total");
+        let played =
+            procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("play");
+        let total = played["result"]["outputs"]["total"]
+            .as_i64()
+            .expect("total");
         rt.state.set_mechanic("target", serde_json::json!(total));
-        let tied = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("tie");
+        let tied =
+            procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("tie");
         assert_eq!(tied["result"]["outputs"]["success"], true, "a tie succeeds");
         assert_eq!(tied["result"]["outputs"]["clues"], 1);
-        rt.state.set_mechanic("target", serde_json::json!(total + 1));
-        let missed = procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("miss");
+        rt.state
+            .set_mechanic("target", serde_json::json!(total + 1));
+        let missed =
+            procedure_ui::sample_procedure(&mut rt.state, "paper-search", "search").expect("miss");
         assert_eq!(missed["result"]["outputs"]["success"], false);
         assert_eq!(missed["result"]["outputs"]["clues"], 0);
-        assert_ne!(tied["result"]["outputs"]["success"], missed["result"]["outputs"]["success"]);
+        assert_ne!(
+            tied["result"]["outputs"]["success"],
+            missed["result"]["outputs"]["success"]
+        );
 
         rt.state.show_design(DesignTool::Book);
         rt.invalidate();
@@ -1998,15 +2549,39 @@ mod tests {
             .expect("the book names the target");
         assert_eq!(line.generated, format!("target starts at {}.", total + 1));
         assert_eq!(line.owner, "rules.target");
-        assert!(rt.find("book-line-target").is_some(), "the generated line is on the book page");
-        assert!(rt.find("book-owner-room").is_some(), "the room is read, not authored, on the book");
+        assert!(
+            rt.find("book-line-target").is_some(),
+            "the generated line is on the book page"
+        );
+        assert!(
+            rt.find("book-owner-room").is_some(),
+            "the room is read, not authored, on the book"
+        );
 
         let reopened = save_twice(&rt.state.open_book_doc().unwrap().clone());
         assert_eq!(reopened["mechanics"]["target"], total + 1);
-        assert!(reopened["character"]["fields"].as_array().unwrap().iter().any(|row| row["id"] == "insight"));
-        assert!(reopened["character"]["tracks"].as_array().unwrap().iter().any(|row| row["id"] == "light"));
+        assert!(
+            reopened["character"]["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "insight")
+        );
+        assert!(
+            reopened["character"]["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "light")
+        );
         assert_eq!(reopened["world"]["places"]["room"]["name"], "The room");
-        assert!(reopened["mechanics"]["procedures"]["procedures"].as_array().unwrap().iter().any(|row| row["id"] == "search"));
+        assert!(
+            reopened["mechanics"]["procedures"]["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "search")
+        );
         assert_eq!(reopened["play"]["tied"], true);
         assert_eq!(reopened["play"]["missed"], false);
     }
@@ -2028,8 +2603,14 @@ mod tests {
         rt.state.set_draft("@character.person", "Mara");
         click(&mut rt, "character-add-field");
         click(&mut rt, "character-add-person");
-        assert!(rt.find("character-person-mara").is_some(), "the character is on the sheet");
-        assert!(rt.find("character-mara-brawn").is_some(), "her Brawn can be changed");
+        assert!(
+            rt.find("character-person-mara").is_some(),
+            "the character is on the sheet"
+        );
+        assert!(
+            rt.find("character-mara-brawn").is_some(),
+            "her Brawn can be changed"
+        );
 
         rt.state.show_design(model::DesignTool::Values);
         rt.invalidate();
@@ -2055,14 +2636,36 @@ mod tests {
         click(&mut rt, "procedure-add-compare");
         click(&mut rt, "procedure-add-draw");
 
-        let doc = rt.state.mechanic("procedures").unwrap_or(serde_json::json!({}));
+        let doc = rt
+            .state
+            .mechanic("procedures")
+            .unwrap_or(serde_json::json!({}));
         let resources = doc["resources"].as_array().cloned().unwrap_or_default();
-        assert!(resources.iter().any(|row| row["id"] == "brawn" && row["initial"] == 1));
-        assert!(doc["values"].as_array().unwrap().iter().any(|row| row["id"] == "target" && row["initial"] == 12));
-        let draw = doc["zones"].as_array().unwrap().iter().find(|zone| zone["id"] == "draw").unwrap();
+        assert!(
+            resources
+                .iter()
+                .any(|row| row["id"] == "brawn" && row["initial"] == 1)
+        );
+        assert!(
+            doc["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "target" && row["initial"] == 12)
+        );
+        let draw = doc["zones"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|zone| zone["id"] == "draw")
+            .unwrap();
         assert_eq!(draw["initial"][0]["id"], "new-card");
         let steps = doc["procedures"][0]["steps"].as_array().unwrap();
-        assert!(steps.iter().any(|step| step["op"] == "compare" && step["right"]["ref"] == "value.target"));
+        assert!(
+            steps
+                .iter()
+                .any(|step| step["op"] == "compare" && step["right"]["ref"] == "value.target")
+        );
         assert!(steps.iter().any(|step| step["op"] == "draw"));
         let played = procedure_ui::sample_procedure(&mut rt.state, "any-game", "check-1");
         assert!(played.is_ok(), "{played:?}");
@@ -2114,14 +2717,24 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "dc-0-target");
         let original = rt.state.mechanic("procedures").unwrap();
-        assert_eq!(original["procedures"][0]["steps"][0]["against"]["ref"], "value.target");
+        assert_eq!(
+            original["procedures"][0]["steps"][0]["against"]["ref"],
+            "value.target"
+        );
         rt.state.show_try_it();
-        rt.state.set_draft("@try.signal-house.check-1.face-roll", "14");
+        rt.state
+            .set_draft("@try.signal-house.check-1.face-roll", "14");
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "native-run");
         let key = "@try.signal-house.check-1.native";
-        assert!(rt.state.drafts[key].text.contains("Failed · rolled 14 against 15"), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Failed · rolled 14 against 15"),
+            "{}",
+            rt.state.drafts[key].text
+        );
         click(&mut rt, "native-values");
         settle(&mut rt);
         assert!(rt.find("engine-read-target-check-1").is_some());
@@ -2130,19 +2743,29 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("native-stale").is_some());
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("Passed · rolled 14 against 14"));
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Passed · rolled 14 against 14")
+        );
         assert_eq!(original, rt.state.mechanic("procedures").unwrap());
 
         // Never silently drop an unsupported effect or reuse the previous pass.
         let mut changed = original;
-        changed["procedures"][0]["steps"].as_array_mut().unwrap()
+        changed["procedures"][0]["steps"]
+            .as_array_mut()
+            .unwrap()
             .push(serde_json::json!({"op":"adjust","resource":"oil","amount":{"lit":-1}}));
         rt.state.set_mechanic("procedures", changed);
         rt.invalidate();
         settle(&mut rt);
         assert!(rt.find("native-stale").is_some());
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("Cannot rehearse this draft"));
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Cannot rehearse this draft")
+        );
         assert!(!rt.state.drafts[key].text.contains("Passed ·"));
     }
 
@@ -2188,21 +2811,42 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "insert-2-then-resources-hope");
         rt.state.show_try_it();
-        rt.state.set_draft("@try.lantern-row.check-1.face-roll", "14");
+        rt.state
+            .set_draft("@try.lantern-row.check-1.face-roll", "14");
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "native-run");
         let key = "@try.lantern-row.check-1.native";
-        assert!(rt.state.drafts[key].text.contains("Failed · rolled 14 against 15"), "{}", rt.state.drafts[key].text);
-        assert!(!rt.state.drafts[key].text.contains('→'), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Failed · rolled 14 against 15"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            !rt.state.drafts[key].text.contains('→'),
+            "{}",
+            rt.state.drafts[key].text
+        );
 
         rt.state.set_mechanic("target", serde_json::json!(14));
         rt.invalidate();
         settle(&mut rt);
         assert!(rt.find("native-stale").is_some());
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("Passed · rolled 14 against 14"), "{}", rt.state.drafts[key].text);
-        assert!(rt.state.drafts[key].text.contains("Hope 1 → 2"), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Passed · rolled 14 against 14"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            rt.state.drafts[key].text.contains("Hope 1 → 2"),
+            "{}",
+            rt.state.drafts[key].text
+        );
 
         rt.state.open_named_procedure("check-1");
         rt.invalidate();
@@ -2214,8 +2858,16 @@ mod tests {
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("NON_NUMERIC_DIE"), "{}", rt.state.drafts[key].text);
-        assert!(!rt.state.drafts[key].text.contains("Passed ·"), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key].text.contains("NON_NUMERIC_DIE"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            !rt.state.drafts[key].text.contains("Passed ·"),
+            "{}",
+            rt.state.drafts[key].text
+        );
 
         rt.state.open_named_procedure("check-1");
         rt.invalidate();
@@ -2227,7 +2879,13 @@ mod tests {
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("Passed · rolled 14 against 14"), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Passed · rolled 14 against 14"),
+            "{}",
+            rt.state.drafts[key].text
+        );
     }
 
     #[test]
@@ -2257,25 +2915,52 @@ mod tests {
         click(&mut rt, "insert-3-then-resources-hope");
 
         rt.state.show_try_it();
-        rt.state.set_draft("@try.answer-bell.check-1.face-roll", "10");
+        rt.state
+            .set_draft("@try.answer-bell.check-1.face-roll", "10");
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "native-run");
         let key = "@try.answer-bell.check-1.native";
-        assert!(rt.state.drafts[key].text.contains("Waiting · Accept or refuse?"), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Waiting · Accept or refuse?"),
+            "{}",
+            rt.state.drafts[key].text
+        );
 
         click(&mut rt, "native-option-accept");
         settle(&mut rt);
         assert!(rt.find("native-stale").is_some());
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("Failed · rolled 10 against 14"), "{}", rt.state.drafts[key].text);
-        assert!(rt.state.drafts[key].text.contains("Hope 1 → 2"), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Failed · rolled 10 against 14"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            rt.state.drafts[key].text.contains("Hope 1 → 2"),
+            "{}",
+            rt.state.drafts[key].text
+        );
 
         click(&mut rt, "native-option-refuse");
         settle(&mut rt);
         click(&mut rt, "native-run");
-        assert!(rt.state.drafts[key].text.contains("Failed · rolled 10 against 14"), "{}", rt.state.drafts[key].text);
-        assert!(!rt.state.drafts[key].text.contains('→'), "{}", rt.state.drafts[key].text);
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Failed · rolled 10 against 14"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            !rt.state.drafts[key].text.contains('→'),
+            "{}",
+            rt.state.drafts[key].text
+        );
     }
 
     #[test]
@@ -2297,19 +2982,31 @@ mod tests {
                 }]
             }),
         );
-        rt.state.set_mechanic("catalogue", serde_json::json!([{"id": "extra", "label": "Extra"}]));
+        rt.state.set_mechanic(
+            "catalogue",
+            serde_json::json!([{"id": "extra", "label": "Extra"}]),
+        );
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
         assert_eq!(rt.state.rules_index().map(|row| row.procedures), Some(2));
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
-        assert!(rt.find("overview-compiler-ready").is_some(), "overview counts come from the compiler");
+        assert!(
+            rt.find("overview-compiler-ready").is_some(),
+            "overview counts come from the compiler"
+        );
         rt.state.show_table_designer();
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "designer-view-availability");
-        assert!(rt.find("designer-open-glance").is_some(), "the compiler offers the roll");
-        assert!(rt.find("designer-open-extra").is_none(), "a catalogue id is not an offered action");
+        assert!(
+            rt.find("designer-open-glance").is_some(),
+            "the compiler offers the roll"
+        );
+        assert!(
+            rt.find("designer-open-extra").is_none(),
+            "a catalogue id is not an offered action"
+        );
 
         rt.state.set_mechanic(
             "procedures",
@@ -2348,17 +3045,26 @@ mod tests {
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("overview-compiler-NON_NUMERIC_DIE").is_some(), "the die error is on the overview");
+        assert!(
+            rt.find("overview-compiler-NON_NUMERIC_DIE").is_some(),
+            "the die error is on the overview"
+        );
         rt.state.show_design(DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("engine-compiler-NON_NUMERIC_DIE").is_some(), "the die error is on the engine page");
+        assert!(
+            rt.find("engine-compiler-NON_NUMERIC_DIE").is_some(),
+            "the die error is on the engine page"
+        );
 
         rt.state.duplicate_ruleset("dicebound");
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("overview-compiler-unavailable").is_some(), "a family ruleset names the missing compiler");
+        assert!(
+            rt.find("overview-compiler-unavailable").is_some(),
+            "a family ruleset names the missing compiler"
+        );
         let rows = procedure_ui::rows(&rt.state);
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(rows.len()));
     }
@@ -2386,11 +3092,26 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "procedure-listen");
         settle(&mut rt);
-        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("listen"));
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str()),
+            Some("listen")
+        );
         click(&mut rt, "nav-design-try");
         settle(&mut rt);
-        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("listen"));
-        assert!(rt.find("try-procedure-listen").is_some(), "Try It lists the selected procedure");
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str()),
+            Some("listen")
+        );
+        assert!(
+            rt.find("try-procedure-listen").is_some(),
+            "Try It lists the selected procedure"
+        );
     }
 
     #[test]
@@ -2482,11 +3203,19 @@ mod tests {
         rt.state.update_rule_list("plays", None);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("play-cost-0").is_none(), "a blank play has no prose cost");
+        assert!(
+            rt.find("play-cost-0").is_none(),
+            "a blank play has no prose cost"
+        );
         rt.state.draft_mut("play-cost-0").text = "two candles".into();
         rt.state.write_rule_field(RuleField::PlayCost(0));
-        let stored = serde_json::to_string(&rt.state.selected_rule_entry().unwrap().details.plays[0]).unwrap();
-        assert!(!stored.contains("two candles"), "prose is not stored as the cost");
+        let stored =
+            serde_json::to_string(&rt.state.selected_rule_entry().unwrap().details.plays[0])
+                .unwrap();
+        assert!(
+            !stored.contains("two candles"),
+            "prose is not stored as the cost"
+        );
         click(&mut rt, "play-0-cost-oil");
         click(&mut rt, "play-0-amount-1");
         click(&mut rt, "play-0-effect-adjust");
@@ -2508,7 +3237,10 @@ mod tests {
         rt.state.show_design(DesignTool::World);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("world-model-gap").is_some(), "missing condition, clock and table records are named");
+        assert!(
+            rt.find("world-model-gap").is_some(),
+            "missing condition, clock and table records are named"
+        );
         click(&mut rt, "world-add-place");
         rt.state.world_row_add("climates", "Dim");
         rt.invalidate();
@@ -2535,7 +3267,10 @@ mod tests {
             .arg("-c")
             .arg(SAVE_TWICE)
             .current_dir(&engine)
-            .env("PYTHONPATH", format!("{}:{}", engine.display(), studio.display()))
+            .env(
+                "PYTHONPATH",
+                format!("{}:{}", engine.display(), studio.display()),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -2543,7 +3278,11 @@ mod tests {
         let body = serde_json::to_vec(book).expect("book");
         child.stdin.take().unwrap().write_all(&body).unwrap();
         let output = child.wait_with_output().expect("save");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         serde_json::from_slice(&output.stdout).expect("reopened")
     }
 
@@ -2637,13 +3376,28 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "engine-cost-reaction");
         settle(&mut rt);
-        assert!(rt.find("ev:reactions_per_round").is_some(), "the allowance is the reaction limit");
+        assert!(
+            rt.find("ev:reactions_per_round").is_some(),
+            "the allowance is the reaction limit"
+        );
         assert!(rt.find("engine-steps").is_none());
         click(&mut rt, "find-back");
         settle(&mut rt);
         assert!(rt.find("engine-procedure-counter").is_some());
-        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("counter"));
-        assert_eq!(rt.state.drafts.get("@engine.step").map(|edit| edit.text.as_str()), Some("0"));
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str()),
+            Some("counter")
+        );
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.step")
+                .map(|edit| edit.text.as_str()),
+            Some("0")
+        );
     }
 
     #[test]
@@ -2660,7 +3414,10 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "engine-step-2");
         settle(&mut rt);
-        assert!(rt.find("engine-branch-2-then-0").is_some(), "the nested step is visible");
+        assert!(
+            rt.find("engine-branch-2-then-0").is_some(),
+            "the nested step is visible"
+        );
         click(&mut rt, "engine-step-0");
         settle(&mut rt);
         click(&mut rt, "check-target");
@@ -2669,7 +3426,10 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "check-undo");
         settle(&mut rt);
         assert_eq!(rt.state.check_study.reading().percent, 40);
-        assert!(rt.find("engine-branch-2-then-0").is_some(), "undo does not close the branch");
+        assert!(
+            rt.find("engine-branch-2-then-0").is_some(),
+            "undo does not close the branch"
+        );
     }
 
     #[test]
@@ -2685,17 +3445,43 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "engine-tab-connections");
         settle(&mut rt);
-        assert!(rt.find("engine-settle-gate-4").is_some(), "the roll settles through the gate");
+        assert!(
+            rt.find("engine-settle-gate-4").is_some(),
+            "the roll settles through the gate"
+        );
         click(&mut rt, "engine-settle-gate-4");
         settle(&mut rt);
-        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("gate"));
-        assert!(rt.find("engine-settled-by-counter-4").is_some(), "the gate names the counter's roll");
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str()),
+            Some("gate")
+        );
+        assert!(
+            rt.find("engine-settled-by-counter-4").is_some(),
+            "the gate names the counter's roll"
+        );
         click(&mut rt, "engine-settled-by-counter-4");
         settle(&mut rt);
-        assert_eq!(rt.state.drafts.get("@engine.proc").map(|edit| edit.text.as_str()), Some("counter"));
-        assert_eq!(rt.state.drafts.get("@engine.step").map(|edit| edit.text.as_str()), Some("4"));
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str()),
+            Some("counter")
+        );
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("@engine.step")
+                .map(|edit| edit.text.as_str()),
+            Some("4")
+        );
         assert!(rt.find("engine-step-4").is_some());
-        rt.state.drafts.insert("@engine.label".into(), rune::TextEdit::new("Reply"));
+        rt.state
+            .drafts
+            .insert("@engine.label".into(), rune::TextEdit::new("Reply"));
         click(&mut rt, "procedure-rename");
         settle(&mut rt);
         let doc = rt.state.mechanic("procedures").expect("procedures");
@@ -2705,7 +3491,9 @@ with tempfile.TemporaryDirectory() as directory:
             .expect("counter");
         assert_eq!(counter["id"], "counter");
         assert_eq!(counter["label"], "Reply");
-        rt.state.drafts.insert("@engine.label".into(), rune::TextEdit::new("   "));
+        rt.state
+            .drafts
+            .insert("@engine.label".into(), rune::TextEdit::new("   "));
         click(&mut rt, "procedure-rename");
         settle(&mut rt);
         let doc = rt.state.mechanic("procedures").expect("procedures");
@@ -2713,12 +3501,18 @@ with tempfile.TemporaryDirectory() as directory:
             .as_array()
             .and_then(|rows| rows.iter().find(|row| row["id"] == "counter"))
             .expect("counter");
-        assert_eq!(counter["label"], "Reply", "a blank name does not replace the rule");
+        assert_eq!(
+            counter["label"], "Reply",
+            "a blank name does not replace the rule"
+        );
         click(&mut rt, "engine-tab-connections");
         settle(&mut rt);
         click(&mut rt, "engine-settle-gate-4");
         settle(&mut rt);
-        assert!(rt.find("engine-settled-by-counter-4").is_some(), "the link follows the id, not the name");
+        assert!(
+            rt.find("engine-settled-by-counter-4").is_some(),
+            "the link follows the id, not the name"
+        );
     }
 
     #[test]
@@ -2740,8 +3534,14 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "pool-fixture-open");
         settle(&mut rt);
         assert!(rt.find("pool-recorded-label").is_some());
-        assert!(rt.find("pool-recorded-in-brawn-3").is_some(), "the sample inputs");
-        assert!(rt.find("pool-recorded-out-brawn-3").is_some(), "the sample outputs");
+        assert!(
+            rt.find("pool-recorded-in-brawn-3").is_some(),
+            "the sample inputs"
+        );
+        assert!(
+            rt.find("pool-recorded-out-brawn-3").is_some(),
+            "the sample outputs"
+        );
         assert!(rt.find("pool-recorded-out-vision-2").is_some());
         assert!(rt.find("pool-draft-label").is_none());
         click(&mut rt, "pool-edit-face");
@@ -2749,9 +3549,15 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("pool-face-2").is_some());
         click(&mut rt, "pool-run");
         settle(&mut rt);
-        assert!(rt.find("pool-recorded-out-brawn-3").is_some(), "the recorded result stays");
+        assert!(
+            rt.find("pool-recorded-out-brawn-3").is_some(),
+            "the recorded result stays"
+        );
         assert!(rt.find("pool-recorded-in-brawn-3").is_some());
-        assert!(rt.find("pool-draft-label").is_some(), "the new run is labelled Draft");
+        assert!(
+            rt.find("pool-draft-label").is_some(),
+            "the new run is labelled Draft"
+        );
         assert!(rt.find("pool-draft-in-brawn-2").is_some());
         assert!(rt.find("pool-draft-out-brawn-2").is_some());
         assert!(rt.find("pool-draft-out-brawn-3").is_none());
@@ -2783,7 +3589,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(!hit.path.starts_with('/'));
         assert!(!hit.path.contains("Users"));
         let index = hit.index;
-        rt.state.drafts.insert("@engine.label".into(), rune::TextEdit::new("The pool"));
+        rt.state
+            .drafts
+            .insert("@engine.label".into(), rune::TextEdit::new("The pool"));
         click(&mut rt, "procedure-rename");
         settle(&mut rt);
         click(&mut rt, "engine-tab-steps");
@@ -2792,11 +3600,15 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "procedure-move-up");
         settle(&mut rt);
-        rt.state.set_mechanic("reactions_per_round", serde_json::json!(2));
+        rt.state
+            .set_mechanic("reactions_per_round", serde_json::json!(2));
         rt.state.draft_mut("@engine.tab").text = "sources".into();
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("engine-procedure-open_pool").is_some(), "the rule stays open");
+        assert!(
+            rt.find("engine-procedure-open_pool").is_some(),
+            "the rule stays open"
+        );
         click(&mut rt, "engine-source-read");
         settle(&mut rt);
         let again = rt.state.source_hit.clone().expect("the same source");
@@ -2823,10 +3635,28 @@ with tempfile.TemporaryDirectory() as directory:
         scroll_sidebar(&mut rt, "nav-design-review");
         click(&mut rt, "nav-design-review");
         settle(&mut rt);
-        let steps: Vec<_> = rt.state.build_steps().iter().map(|step| step.title).collect();
-        assert_eq!(steps, ["How it rolls", "The table", "Characters", "The world", "The kit", "The book"]);
+        let steps: Vec<_> = rt
+            .state
+            .build_steps()
+            .iter()
+            .map(|step| step.title)
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "How it rolls",
+                "The table",
+                "Characters",
+                "The world",
+                "The kit",
+                "The book"
+            ]
+        );
         for index in 0..6 {
-            assert!(rt.find(&format!("build-step-{index}")).is_some(), "step {index} is not in the rail");
+            assert!(
+                rt.find(&format!("build-step-{index}")).is_some(),
+                "step {index} is not in the rail"
+            );
         }
         click(&mut rt, "build-step-3");
         settle(&mut rt);
@@ -2850,7 +3680,11 @@ with tempfile.TemporaryDirectory() as directory:
         use model::DesignTool;
         let mut rt = studio();
         for tool in DesignTool::ORDER {
-            assert!(rt.find(tool.key()).is_some(), "sidebar lacks {}", tool.label());
+            assert!(
+                rt.find(tool.key()).is_some(),
+                "sidebar lacks {}",
+                tool.label()
+            );
         }
         click(&mut rt, "nav-design-gm");
         click(&mut rt, "book-dicebound");
@@ -2879,7 +3713,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert_eq!(rt.state.selected_rule_entry().unwrap().details.job, "gm");
         click(&mut rt, "book-decision-role-player");
         settle(&mut rt);
-        assert_eq!(rt.state.selected_rule_entry().unwrap().details.job, "player");
+        assert_eq!(
+            rt.state.selected_rule_entry().unwrap().details.job,
+            "player"
+        );
         click(&mut rt, "toolbar-undo");
         settle(&mut rt);
         assert_eq!(rt.state.selected_rule_entry().unwrap().details.job, "gm");
@@ -2899,10 +3736,16 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "chapter-sheet");
         settle(&mut rt);
-        assert!(rt.find("chapter-open-engine").is_some(), "the chapter does not explain its engine entries");
+        assert!(
+            rt.find("chapter-open-engine").is_some(),
+            "the chapter does not explain its engine entries"
+        );
         click(&mut rt, "chapter-play");
         settle(&mut rt);
-        assert!(rt.find("chapter-open-engine").is_none(), "a written chapter shouldn't carry the engine note");
+        assert!(
+            rt.find("chapter-open-engine").is_none(),
+            "a written chapter shouldn't carry the engine note"
+        );
     }
 
     #[test]
@@ -2911,10 +3754,23 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-table");
         settle(&mut rt);
-        for tab in ["Cover", "Tabs", "Dice", "Mechanics", "Waiting", "Characters"] {
+        for tab in [
+            "Cover",
+            "Tabs",
+            "Dice",
+            "Mechanics",
+            "Waiting",
+            "Characters",
+        ] {
             click(&mut rt, &format!("settings-tab-{tab}"));
             settle(&mut rt);
-            assert_eq!(rt.state.drafts.get("@screens.settings_tab").map(|e| e.text.as_str()), Some(tab));
+            assert_eq!(
+                rt.state
+                    .drafts
+                    .get("@screens.settings_tab")
+                    .map(|e| e.text.as_str()),
+                Some(tab)
+            );
         }
     }
 
@@ -2939,7 +3795,10 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.open_kit_kind("puzzles");
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("kit-add-first").is_some(), "an empty library says how to start it");
+        assert!(
+            rt.find("kit-add-first").is_some(),
+            "an empty library says how to start it"
+        );
     }
 
     #[test]
@@ -2994,12 +3853,18 @@ with tempfile.TemporaryDirectory() as directory:
         rt.frame(0.0);
         assert!(rt.find("kit-face-label-read-the-mark").is_some());
         assert!(rt.find("kit-face-label-decipher").is_none());
-        assert!(rt.find("kit-exec-decipher").is_some(), "the label renamed the ability");
+        assert!(
+            rt.find("kit-exec-decipher").is_some(),
+            "the label renamed the ability"
+        );
         assert!(rt.find("kit-face-dc-14").is_some());
         assert!(rt.find("kit-rule-dc-14").is_some());
         assert!(rt.find("kit-test-dc-14").is_some());
         assert!(rt.find("kit-test-dc-12").is_none());
-        assert!(rt.find("kit-override-dc-12").is_some(), "the scenario copy followed the template");
+        assert!(
+            rt.find("kit-override-dc-12").is_some(),
+            "the scenario copy followed the template"
+        );
         let ability = rt
             .state
             .open_book_doc()
@@ -3071,7 +3936,10 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "nav-design-kit");
         let pick = |rt: &mut Runtime<Studio>, kind: &str, id: &str| {
             rt.state.open_kit_kind(kind);
-            rt.state.selection = Selection::KitEntry { kind: kind.into(), id: id.into() };
+            rt.state.selection = Selection::KitEntry {
+                kind: kind.into(),
+                id: id.into(),
+            };
             rt.state.load_fields();
             rt.invalidate();
             rt.frame(0.0);
@@ -3086,11 +3954,22 @@ with tempfile.TemporaryDirectory() as directory:
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        for key in ["kit-area-effect", "kit-field-effect", "kit-area-ab.0.extra_effect", "kit-field-ab.0.cost"] {
+        for key in [
+            "kit-area-effect",
+            "kit-field-effect",
+            "kit-area-ab.0.extra_effect",
+            "kit-field-ab.0.cost",
+        ] {
             assert!(rt.find(key).is_none(), "{key} is still a free-text box");
         }
         pick(&mut rt, "enemies", "writhing-mass");
-        for key in ["kit:hp", "kit:ac", "kit:to_hit", "kit-sides-damage", "kit-pairadd-er.vuln"] {
+        for key in [
+            "kit:hp",
+            "kit:ac",
+            "kit:to_hit",
+            "kit-sides-damage",
+            "kit-pairadd-er.vuln",
+        ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
         assert!(rt.find("kit-area-er.resist").is_none());
@@ -3100,11 +3979,14 @@ with tempfile.TemporaryDirectory() as directory:
     #[test]
     #[ignore]
     fn shoot_builder_screens() {
-        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
         use model::Selection;
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
         let gpu = Gpu::headless();
         let (w, h) = (2800u32, 4400u32);
-        let env = Env { system_dark: true, scale: 2.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
         let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 2200.0), env);
         rt.frame(0.0);
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -3115,20 +3997,31 @@ with tempfile.TemporaryDirectory() as directory:
             }
             renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
             let rgba = target.read(&gpu.device);
-            rune::render::write_png(std::path::Path::new(&format!("/tmp/shots/{name}.png")), w, h, &rgba)
-                .expect("png");
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/shots/{name}.png")),
+                w,
+                h,
+                &rgba,
+            )
+            .expect("png");
         };
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-world");
         shoot(&mut rt, "world");
         click(&mut rt, "nav-design-kit");
         rt.state.open_kit_kind("items");
-        rt.state.selection = Selection::KitEntry { kind: "items".into(), id: "knife".into() };
+        rt.state.selection = Selection::KitEntry {
+            kind: "items".into(),
+            id: "knife".into(),
+        };
         rt.state.load_fields();
         rt.invalidate();
         shoot(&mut rt, "kit-item");
         rt.state.open_kit_kind("enemies");
-        rt.state.selection = Selection::KitEntry { kind: "enemies".into(), id: "writhing-mass".into() };
+        rt.state.selection = Selection::KitEntry {
+            kind: "enemies".into(),
+            id: "writhing-mass".into(),
+        };
         rt.state.load_fields();
         rt.invalidate();
         shoot(&mut rt, "kit-enemy");
@@ -3144,7 +4037,10 @@ with tempfile.TemporaryDirectory() as directory:
         use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
         let gpu = Gpu::headless();
         let (w, h) = (2560u32, 1600u32);
-        let env = Env { system_dark: true, scale: 2.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
         let mut rt = Runtime::new(Studio::sample(), view, (1280.0, 800.0), env);
         rt.frame(0.0);
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -3158,8 +4054,13 @@ with tempfile.TemporaryDirectory() as directory:
             renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
             let rgba = target.read(&gpu.device);
             n += 1;
-            rune::render::write_png(std::path::Path::new(&format!("/tmp/nav/{n:02}-{name}.png")), w, h, &rgba)
-                .expect("png");
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/nav/{n:02}-{name}.png")),
+                w,
+                h,
+                &rgba,
+            )
+            .expect("png");
         };
         rt.state.show_design(model::DesignTool::Overview);
         rt.state.open_rules_book("dicebound");
@@ -3192,14 +4093,31 @@ with tempfile.TemporaryDirectory() as directory:
         use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
         let gpu = Gpu::headless();
         let (w, h) = (2800u32, 4400u32);
-        let env = Env { system_dark: true, scale: 2.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
         let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 2200.0), env);
         rt.frame(0.0);
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
         let target = Offscreen::new(&gpu.device, w, h);
         std::fs::create_dir_all("/tmp/engine").ok();
-        for name in ["Dicebound", "Call of Cthulhu", "Ember-Lite", "Forged in the Dark", "GURPS"] {
-            let Some(id) = rt.state.books.iter().find(|b| b.name == name).map(|b| b.id.clone()) else { continue };
+        for name in [
+            "Dicebound",
+            "Call of Cthulhu",
+            "Ember-Lite",
+            "Forged in the Dark",
+            "GURPS",
+        ] {
+            let Some(id) = rt
+                .state
+                .books
+                .iter()
+                .find(|b| b.name == name)
+                .map(|b| b.id.clone())
+            else {
+                continue;
+            };
             rt.state.duplicate_ruleset(&id);
             rt.invalidate();
             click(&mut rt, "nav-design-engine");
@@ -3208,7 +4126,13 @@ with tempfile.TemporaryDirectory() as directory:
             }
             renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
             let rgba = target.read(&gpu.device);
-            rune::render::write_png(std::path::Path::new(&format!("/tmp/engine/{}.png", id)), w, h, &rgba).expect("png");
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/engine/{}.png", id)),
+                w,
+                h,
+                &rgba,
+            )
+            .expect("png");
         }
     }
 
@@ -3216,11 +4140,14 @@ with tempfile.TemporaryDirectory() as directory:
     #[test]
     #[ignore]
     fn shoot_every_rules_page() {
-        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
         use model::Selection;
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
         let gpu = Gpu::headless();
         let (w, h) = (2800u32, 2000u32);
-        let env = Env { system_dark: true, scale: 2.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
         let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 1000.0), env);
         rt.frame(0.0);
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -3233,8 +4160,13 @@ with tempfile.TemporaryDirectory() as directory:
             renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
             let rgba = target.read(&gpu.device);
             n += 1;
-            rune::render::write_png(std::path::Path::new(&format!("/tmp/rules/{n:02}-{name}.png")), w, h, &rgba)
-                .expect("png");
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/rules/{n:02}-{name}.png")),
+                w,
+                h,
+                &rgba,
+            )
+            .expect("png");
         };
         click(&mut rt, "Your Stuff/section-header");
         settle(&mut rt);
@@ -3243,14 +4175,28 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.duplicate_ruleset("dicebound");
         rt.invalidate();
         shoot(&mut rt, "book-cover");
-        let chapters: Vec<String> = rt.state.open_book_doc().unwrap().chapters.iter().map(|c| c.id.clone()).collect();
+        let chapters: Vec<String> = rt
+            .state
+            .open_book_doc()
+            .unwrap()
+            .chapters
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
         for id in chapters {
             rt.state.open_chapter(&id);
             let first = rt.state.open_book_doc().and_then(|b| {
-                b.chapters.iter().find(|c| c.id == id).and_then(|c| c.entries.first().map(|e| e.id.clone()))
+                b.chapters
+                    .iter()
+                    .find(|c| c.id == id)
+                    .and_then(|c| c.entries.first().map(|e| e.id.clone()))
             });
             if let (Some(book), Some(entry)) = (rt.state.book.clone(), first) {
-                rt.state.selection = Selection::Entry { book, chapter: id.clone(), id: entry };
+                rt.state.selection = Selection::Entry {
+                    book,
+                    chapter: id.clone(),
+                    id: entry,
+                };
                 rt.state.load_fields();
             }
             rt.invalidate();
@@ -3258,8 +4204,17 @@ with tempfile.TemporaryDirectory() as directory:
         }
         click(&mut rt, "nav-design-table");
         shoot(&mut rt, "table-designer");
-        for tab in ["Cover", "Tabs", "Dice", "Mechanics", "Waiting", "Characters"] {
-            rt.state.drafts.insert("@screens.settings_tab".into(), rune::TextEdit::new(tab));
+        for tab in [
+            "Cover",
+            "Tabs",
+            "Dice",
+            "Mechanics",
+            "Waiting",
+            "Characters",
+        ] {
+            rt.state
+                .drafts
+                .insert("@screens.settings_tab".into(), rune::TextEdit::new(tab));
             rt.invalidate();
             shoot(&mut rt, &format!("table-{tab}"));
         }
@@ -3297,14 +4252,22 @@ with tempfile.TemporaryDirectory() as directory:
     #[test]
     fn the_shop_sends_a_scenario_to_play_to_start() {
         let mut rt = studio();
-        if let Some(scene) = rt.state.scenarios.iter_mut().find(|scene| scene.id == "minster-requiem") {
+        if let Some(scene) = rt
+            .state
+            .scenarios
+            .iter_mut()
+            .find(|scene| scene.id == "minster-requiem")
+        {
             scene.built_in = true;
         }
         rt.state.show_library();
         rt.invalidate();
         rt.frame(0.0);
         click(&mut rt, "scenario-minster-requiem");
-        assert!(rt.find("play-solo").is_none(), "the shop does not start tables");
+        assert!(
+            rt.find("play-solo").is_none(),
+            "the shop does not start tables"
+        );
         click(&mut rt, "shop-open-play");
         assert_eq!(rt.state.surface, model::Surface::Play);
         assert_eq!(rt.state.table.scenario.as_deref(), Some("minster-requiem"));
@@ -3316,7 +4279,12 @@ with tempfile.TemporaryDirectory() as directory:
     #[test]
     fn the_shop_holds_store_work_and_play_holds_what_you_can_start() {
         let mut rt = studio();
-        if let Some(scene) = rt.state.scenarios.iter_mut().find(|scene| scene.id == "ember-hollow") {
+        if let Some(scene) = rt
+            .state
+            .scenarios
+            .iter_mut()
+            .find(|scene| scene.id == "ember-hollow")
+        {
             scene.built_in = true;
         }
         let custom = rt
@@ -3338,7 +4306,10 @@ with tempfile.TemporaryDirectory() as directory:
         rt.frame(1.0 / 60.0);
         click(&mut rt, "shop-section/segment0");
         assert!(rt.find(&format!("shop-scenario-{catalog}")).is_some());
-        assert!(rt.find(&format!("shop-scenario-{custom}")).is_none(), "your own work reaches the Shop only through review");
+        assert!(
+            rt.find(&format!("shop-scenario-{custom}")).is_none(),
+            "your own work reaches the Shop only through review"
+        );
 
         click(&mut rt, "shelf-vestry-lamp");
         click(&mut rt, "shop-buy-vestry-lamp");
@@ -3347,24 +4318,39 @@ with tempfile.TemporaryDirectory() as directory:
             "a purchase stays on the shelf"
         );
         assert!(rt.find("shop-owned-vestry-lamp").is_some());
-        assert!(rt.find("play-join").is_none(), "joining a table is not a shop item");
+        assert!(
+            rt.find("play-join").is_none(),
+            "joining a table is not a shop item"
+        );
 
         click(&mut rt, &format!("shop-scenario-{catalog}"));
         click(&mut rt, &format!("shop-play-{catalog}"));
         assert_eq!(rt.state.surface, model::Surface::Play);
         assert_eq!(rt.state.table.scenario.as_deref(), Some(catalog.as_str()));
         assert!(rt.find(&format!("play-card-{custom}")).is_some());
-        assert!(rt.find("play-card-vestry-lamp").is_none(), "previews cannot be started");
+        assert!(
+            rt.find("play-card-vestry-lamp").is_none(),
+            "previews cannot be started"
+        );
         let join = rt.find("play-join").expect("join sits on Play");
-        assert!(join.1 > 760.0 * 0.8, "join is pinned to the bottom of the shelf: {join:?}");
+        assert!(
+            join.1 > 760.0 * 0.8,
+            "join is pinned to the bottom of the shelf: {join:?}"
+        );
         let setup = rt.find("play-setup").expect("setup panel");
-        assert!(join.0 < setup.0, "join belongs to the shelf, not the scenario panel");
+        assert!(
+            join.0 < setup.0,
+            "join belongs to the shelf, not the scenario panel"
+        );
 
         rt.state.show_library();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.surface, model::Surface::Library);
-        assert!(rt.find("play-join").is_none(), "Shop scenarios have no join");
+        assert!(
+            rt.find("play-join").is_none(),
+            "Shop scenarios have no join"
+        );
     }
 
     #[test]
@@ -3374,9 +4360,16 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         click(&mut rt, "submit-scenario-ember-hollow");
-        assert!(rt.find("submit-sheet").is_some(), "selling opens the review submission sheet");
+        assert!(
+            rt.find("submit-sheet").is_some(),
+            "selling opens the review submission sheet"
+        );
         let draft = rt.state.platform.store.submit.as_ref().unwrap();
-        assert!(!draft.credits().is_empty(), "credits carry over from the scenario: {:?}", draft.credits());
+        assert!(
+            !draft.credits().is_empty(),
+            "credits carry over from the scenario: {:?}",
+            draft.credits()
+        );
         click(&mut rt, "submit-close");
         assert!(rt.find("submit-sheet").is_none());
         click(&mut rt, "open-exchange");
@@ -3475,7 +4468,12 @@ with tempfile.TemporaryDirectory() as directory:
         rt.invalidate();
         settle(&mut rt);
         assert_eq!(rt.state.chargen.pick, "eleanor-vance");
-        for key in ["chargen-card-eleanor-vance", "chargen-card-tom-brennan", "chargen-card-written", "chargen-play"] {
+        for key in [
+            "chargen-card-eleanor-vance",
+            "chargen-card-tom-brennan",
+            "chargen-card-written",
+            "chargen-play",
+        ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
         click(&mut rt, "chargen-card-tom-brennan");
@@ -3486,7 +4484,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.state.chargen.building);
         assert_eq!(rt.state.chargen.draft["name"], "Thomas Brennan");
         assert!(rt.state.chargen.draft.get("id").is_none());
-        for key in ["chargen-field-name", "chargen-field-occupation", "chargen-roll-characteristics", "chargen-build-play"] {
+        for key in [
+            "chargen-field-name",
+            "chargen-field-occupation",
+            "chargen-roll-characteristics",
+            "chargen-build-play",
+        ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
         let rev = rt.state.chargen.rev;
@@ -3561,11 +4564,17 @@ with tempfile.TemporaryDirectory() as directory:
         rt.frame(0.0);
         assert!(!rt.state.sidebar.is_open(), "the table gets the window");
         rt.state.show_library();
-        assert!(rt.state.sidebar.is_open(), "the navigation comes back after the scenario");
+        assert!(
+            rt.state.sidebar.is_open(),
+            "the navigation comes back after the scenario"
+        );
         rt.state.sidebar.set_open(false);
         rt.state.enter_surface(model::Surface::Desk);
         rt.state.show_library();
-        assert!(!rt.state.sidebar.is_open(), "a navigation the user closed stays closed");
+        assert!(
+            !rt.state.sidebar.is_open(),
+            "a navigation the user closed stays closed"
+        );
     }
 
     #[test]
@@ -3574,10 +4583,26 @@ with tempfile.TemporaryDirectory() as directory:
         demo::gm(&mut rt.state);
         rt.invalidate();
         rt.frame(0.0);
-        assert!(!rt.state.sidebar.is_open(), "the GM workspace takes the whole window");
+        assert!(
+            !rt.state.sidebar.is_open(),
+            "the GM workspace takes the whole window"
+        );
         let world = demo::gm_fixture()["world"].clone();
-        for section in ["party", "locations", "npcs", "enemies", "encounters", "items", "facts", "objectives", "clocks"] {
-            assert!(rt.find(&format!("gm-section-{section}")).is_some(), "missing {section}");
+        for section in [
+            "party",
+            "locations",
+            "npcs",
+            "enemies",
+            "encounters",
+            "items",
+            "facts",
+            "objectives",
+            "clocks",
+        ] {
+            assert!(
+                rt.find(&format!("gm-section-{section}")).is_some(),
+                "missing {section}"
+            );
         }
         let here = world["here"].as_str().unwrap().to_string();
         click(&mut rt, &format!("gm-row-locations-{here}"));
@@ -3593,8 +4618,13 @@ with tempfile.TemporaryDirectory() as directory:
             .unwrap()
             .to_string();
         click(&mut rt, &format!("gm-link-enemies-{foe}"));
-        assert!(rt.find(&format!("gm-inspect-enemies-{foe}")).is_some(), "the place links to its foes");
-        for stage in ["table", "combat", "map", "battle", "notes", "tables", "sound", "show", "story"] {
+        assert!(
+            rt.find(&format!("gm-inspect-enemies-{foe}")).is_some(),
+            "the place links to its foes"
+        );
+        for stage in [
+            "table", "combat", "map", "battle", "notes", "tables", "sound", "show", "story",
+        ] {
             click(&mut rt, &format!("gm-stage-{stage}"));
             assert_eq!(rt.state.gm.stage, stage);
         }
@@ -3611,17 +4641,30 @@ with tempfile.TemporaryDirectory() as directory:
         let board = &world["battles"][here];
         for token in board["tokens"].as_array().unwrap() {
             let (x, y) = (token["x"].as_i64().unwrap(), token["y"].as_i64().unwrap());
-            assert!(rt.find(&format!("gm-cell-{x}-{y}")).is_some(), "{} sits on the grid", token["name"]);
+            assert!(
+                rt.find(&format!("gm-cell-{x}-{y}")).is_some(),
+                "{} sits on the grid",
+                token["name"]
+            );
         }
         demo::gm_notes(&mut rt.state);
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("gm-link-locations-the-dock").is_some(), "[[The Slipway]] links the place");
-        assert!(rt.find("gm-link-enemies-enemy-Red Townsman").is_some(), "[[Red Townsman]] links the foe");
+        assert!(
+            rt.find("gm-link-locations-the-dock").is_some(),
+            "[[The Slipway]] links the place"
+        );
+        assert!(
+            rt.find("gm-link-enemies-enemy-Red Townsman").is_some(),
+            "[[Red Townsman]] links the foe"
+        );
         demo::gm_show(&mut rt.state);
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("gm-preview").is_some(), "the GM sees what the players see");
+        assert!(
+            rt.find("gm-preview").is_some(),
+            "the GM sees what the players see"
+        );
     }
 
     #[test]
@@ -3631,9 +4674,15 @@ with tempfile.TemporaryDirectory() as directory:
         rt.invalidate();
         rt.frame(0.0);
         assert_eq!(rt.state.desk_face, model::DeskFace::Player);
-        assert!(rt.find("player-screen").is_some(), "the handout sits on the player's story");
+        assert!(
+            rt.find("player-screen").is_some(),
+            "the handout sits on the player's story"
+        );
         assert!(rt.find("player-screen-clock").is_some());
-        assert!(rt.find("gm-stages").is_none(), "players never get the GM workspace");
+        assert!(
+            rt.find("gm-stages").is_none(),
+            "players never get the GM workspace"
+        );
     }
 
     #[test]
@@ -3642,10 +4691,15 @@ with tempfile.TemporaryDirectory() as directory:
         demo::fight(&mut rt.state);
         rt.invalidate();
         rt.frame(0.0);
-        let (_, card_y) = rt.find("foe-card-enemy-abomata").expect("enemy card on the desk");
+        let (_, card_y) = rt
+            .find("foe-card-enemy-abomata")
+            .expect("enemy card on the desk");
         assert!(rt.find("foe-card-enemy-red-townsman").is_some());
         let (_, say_y) = rt.find("desk-say").expect("composer");
-        assert!(card_y < say_y, "cards sit above the line the player types on");
+        assert!(
+            card_y < say_y,
+            "cards sit above the line the player types on"
+        );
         click(&mut rt, "foe-card-enemy-abomata");
         assert_eq!(rt.state.desk_tab, "journal");
         assert_eq!(rt.state.desk_journal, "enemies");
@@ -3772,7 +4826,10 @@ with tempfile.TemporaryDirectory() as directory:
             rt.invalidate();
             rt.frame(0.0);
             click(&mut rt, "rail-you");
-            assert!(rt.find("block-sheet").is_some(), "{sheet} sheet did not mount");
+            assert!(
+                rt.find("block-sheet").is_some(),
+                "{sheet} sheet did not mount"
+            );
         }
     }
 
@@ -3782,8 +4839,18 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.surface = model::Surface::Desk;
         for (family, pc, index, phrase) in [
             ("tiny", serde_json::json!({}), 4, "I focus"),
-            ("fitd", serde_json::json!({"actions":{"Skirmish":2}}), 1, "I resist with"),
-            ("gumshoe", serde_json::json!({"investigative":{"Research":2}}), 0, "Spend 1 Research"),
+            (
+                "fitd",
+                serde_json::json!({"actions":{"Skirmish":2}}),
+                1,
+                "I resist with",
+            ),
+            (
+                "gumshoe",
+                serde_json::json!({"investigative":{"Research":2}}),
+                0,
+                "Spend 1 Research",
+            ),
             ("osr", serde_json::json!({}), 1, "Search the room"),
         ] {
             rt.state.table_state = Some(serde_json::json!({
@@ -4032,7 +5099,10 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "ability-knife-cut");
         click(&mut rt, "ability-pour-3");
         assert_eq!(rt.state.desk_ability.as_ref().unwrap().extra, 3);
-        assert_eq!(rt.state.desk_ability.as_ref().unwrap().target.as_deref(), Some("foe"));
+        assert_eq!(
+            rt.state.desk_ability.as_ref().unwrap().target.as_deref(),
+            Some("foe")
+        );
         assert!(rt.find("ability-commit").is_some());
         // The confirm row sits under the bottom bar until the desk is scrolled to it.
         rt.wheel(986.0, 420.0, 300.0);
@@ -4049,8 +5119,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("upgrade-1-0-brawn").is_none());
         click(&mut rt, "rail-play");
         let state = rt.state.table_state.as_mut().unwrap();
-        state["last_gate"] = serde_json::json!({"action": "Strike", "natural": 17, "outcome": "hit"});
-        state["last_incoming"] = serde_json::json!({"action": "Foe strikes", "natural": 14, "outcome": "success"});
+        state["last_gate"] =
+            serde_json::json!({"action": "Strike", "natural": 17, "outcome": "hit"});
+        state["last_incoming"] =
+            serde_json::json!({"action": "Foe strikes", "natural": 14, "outcome": "success"});
         state["pc"]["pending_attack"] = serde_json::json!({
             "attacker_name":"Foe", "d20":14, "effective_ac":14, "would_hit":true,
             "used":["cover"],
@@ -4105,19 +5177,24 @@ with tempfile.TemporaryDirectory() as directory:
             }
             pending
         };
-        let state = |pending: serde_json::Value, reaction: serde_json::Value| serde_json::json!({
-            "system": {"id": "dicebound-test", "sheet": "dice", "pool": true, "hands": true,
-                "improvised": true, "layout": {"player": {
-                    "play": ["actions", "improvised", "reactions"], "hands": ["hands"], "hero": ["sheet"]}},
-                "rail": {"play": "Play", "hands": "Hands", "you": "You"}},
-            "pc": {"in_combat": true, "pool": {"Finesse": 1, "Brawn": 1}, "hp": 10, "max_hp": 10,
-                "pending_attack": pending, "phase": {"reaction": reaction}},
-            "hand": [], "enemies": [{"id": "foe", "name": "Foe", "hp": 2}],
-            "scene": {"needs_glance": false}
-        });
+        let state = |pending: serde_json::Value, reaction: serde_json::Value| {
+            serde_json::json!({
+                "system": {"id": "dicebound-test", "sheet": "dice", "pool": true, "hands": true,
+                    "improvised": true, "layout": {"player": {
+                        "play": ["actions", "improvised", "reactions"], "hands": ["hands"], "hero": ["sheet"]}},
+                    "rail": {"play": "Play", "hands": "Hands", "you": "You"}},
+                "pc": {"in_combat": true, "pool": {"Finesse": 1, "Brawn": 1}, "hp": 10, "max_hp": 10,
+                    "pending_attack": pending, "phase": {"reaction": reaction}},
+                "hand": [], "enemies": [{"id": "foe", "name": "Foe", "hp": 2}],
+                "scene": {"needs_glance": false}
+            })
+        };
         // Open round: every affordable counter is offered, and the blow can be taken.
-        rt.state.table_state = Some(state(blow(serde_json::json!({})), serde_json::json!({
-            "allowed": true, "reason": null, "code": null, "used": 0, "limit": 1, "remaining": 1})));
+        rt.state.table_state = Some(state(
+            blow(serde_json::json!({})),
+            serde_json::json!({
+            "allowed": true, "reason": null, "code": null, "used": 0, "limit": 1, "remaining": 1}),
+        ));
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("react-dodge").is_some() && rt.find("react-block").is_some());
@@ -4126,7 +5203,8 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.table_state = Some(state(
             blow(serde_json::json!({"defence": 2, "effective_ac": 12, "used": ["block"]})),
             serde_json::json!({"allowed": false, "reason": "You have already reacted this round.",
-                "code": "spent", "used": 1, "limit": 1, "remaining": 0, "spent": true})));
+                "code": "spent", "used": 1, "limit": 1, "remaining": 0, "spent": true}),
+        ));
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("react-dodge").is_none() && rt.find("react-block").is_none());
@@ -4134,31 +5212,44 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("resolve-blow").is_some());
         // Failed: the engine's line, no counter buttons, and nothing that hints at another try.
         rt.state.table_state = Some(state(
-            blow(serde_json::json!({"hit_lands": true, "hit_text": "You failed to dodge — the blow lands.",
-                "used": ["dodge"]})),
+            blow(
+                serde_json::json!({"hit_lands": true, "hit_text": "You failed to dodge — the blow lands.",
+                "used": ["dodge"]}),
+            ),
             serde_json::json!({"allowed": false, "reason": "You failed to dodge — the blow lands.",
-                "code": "failed", "used": 1, "limit": 1, "remaining": 0, "spent": true})));
+                "code": "failed", "used": 1, "limit": 1, "remaining": 0, "spent": true}),
+        ));
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("react-dodge").is_none() && rt.find("react-block").is_none());
-        assert!(rt.find("reaction-spent").is_none(), "the failed line is the verdict, not a second note");
+        assert!(
+            rt.find("reaction-spent").is_none(),
+            "the failed line is the verdict, not a second note"
+        );
         assert!(rt.find("resolve-blow").is_some());
         assert!(rt.state.desk_reaction.is_none());
         // Switched on (the default) a failed counter lands its blow in the same call, so the
         // table comes back with no pending blow: no counter buttons and no "Take the blow".
         let landed = {
-            let mut table = state(serde_json::Value::Null, serde_json::json!({
+            let mut table = state(
+                serde_json::Value::Null,
+                serde_json::json!({
                 "allowed": false, "reason": "You have no incoming attack.", "code": "none_incoming",
                 "used": 1, "limit": 1, "remaining": 0, "spent": true,
                 "last": {"reaction": "dodge", "success": false,
-                         "text": "You failed to dodge — the blow lands."}}));
-            table["last_attack"] = serde_json::json!({"hit": true, "damage": 3, "attacker_name": "Foe"});
+                         "text": "You failed to dodge — the blow lands."}}),
+            );
+            table["last_attack"] =
+                serde_json::json!({"hit": true, "damage": 3, "attacker_name": "Foe"});
             table
         };
         rt.state.table_state = Some(landed);
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("resolve-blow").is_none(), "nothing is left to take after a failed counter");
+        assert!(
+            rt.find("resolve-blow").is_none(),
+            "nothing is left to take after a failed counter"
+        );
         assert!(rt.find("react-dodge").is_none() && rt.find("react-block").is_none());
     }
 
@@ -4169,9 +5260,11 @@ with tempfile.TemporaryDirectory() as directory:
             rt.state
                 .open_book_doc()
                 .and_then(|book| {
-                    book.screens.zones(face).iter().find(|zone| zone.id == id).map(|zone| {
-                        zone.blocks.iter().map(|block| block.id.clone()).collect()
-                    })
+                    book.screens
+                        .zones(face)
+                        .iter()
+                        .find(|zone| zone.id == id)
+                        .map(|zone| zone.blocks.iter().map(|block| block.id.clone()).collect())
                 })
                 .unwrap_or_default()
         };
@@ -4179,9 +5272,16 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "book-dicebound");
         settle(&mut rt);
         let catalog_play = zone(&rt, model::DeskFace::Player, "play");
-        assert!(catalog_play.iter().any(|id| id == "reactions"), "Dicebound plays with Reactions");
+        assert!(
+            catalog_play.iter().any(|id| id == "reactions"),
+            "Dicebound plays with Reactions"
+        );
         click(&mut rt, "designer-hide-reactions");
-        assert_eq!(zone(&rt, model::DeskFace::Player, "play"), catalog_play, "a catalog layout is not edited in place");
+        assert_eq!(
+            zone(&rt, model::DeskFace::Player, "play"),
+            catalog_play,
+            "a catalog layout is not edited in place"
+        );
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-table");
         settle(&mut rt);
@@ -4189,17 +5289,34 @@ with tempfile.TemporaryDirectory() as directory:
         assert_ne!(copy, "dicebound");
         let gm_scene = zone(&rt, model::DeskFace::Gm, "scene");
         let gm_table = zone(&rt, model::DeskFace::Gm, "table");
-        assert!(gm_scene.iter().any(|id| id == "advance"), "the GM scene still carries Advance: {gm_scene:?}");
+        assert!(
+            gm_scene.iter().any(|id| id == "advance"),
+            "the GM scene still carries Advance: {gm_scene:?}"
+        );
         click(&mut rt, "designer-hide-reactions");
-        assert!(!zone(&rt, model::DeskFace::Player, "play").iter().any(|id| id == "reactions"));
-        assert!(zone(&rt, model::DeskFace::Player, "off").iter().any(|id| id == "reactions"));
+        assert!(
+            !zone(&rt, model::DeskFace::Player, "play")
+                .iter()
+                .any(|id| id == "reactions")
+        );
+        assert!(
+            zone(&rt, model::DeskFace::Player, "off")
+                .iter()
+                .any(|id| id == "reactions")
+        );
         assert_eq!(zone(&rt, model::DeskFace::Gm, "scene"), gm_scene);
         assert_eq!(zone(&rt, model::DeskFace::Gm, "table"), gm_table);
         click(&mut rt, "designer-gm");
-        assert!(rt.find("designer-preview-gm").is_some(), "the GM view is its own layout");
+        assert!(
+            rt.find("designer-preview-gm").is_some(),
+            "the GM view is its own layout"
+        );
         assert_eq!(zone(&rt, model::DeskFace::Gm, "scene"), gm_scene);
         click(&mut rt, "designer-view-availability");
-        assert!(rt.find("designer-open-counter").is_some(), "a reaction is the engine's procedure");
+        assert!(
+            rt.find("designer-open-counter").is_some(),
+            "a reaction is the engine's procedure"
+        );
         click(&mut rt, "designer-view-player");
         rt.state.surface = model::Surface::Desk;
         rt.state.desk_face = model::DeskFace::Player;
@@ -4217,29 +5334,52 @@ with tempfile.TemporaryDirectory() as directory:
         }));
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("standard-answer").is_none(), "Ada is not the person the blow belongs to");
+        assert!(
+            rt.find("standard-answer").is_none(),
+            "Ada is not the person the blow belongs to"
+        );
         assert!(rt.find("react-dodge").is_none());
         rt.state.table_state.as_mut().unwrap()["seat"] = serde_json::json!("pc");
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("block-reactions").is_none(), "a hidden reaction control stays hidden");
-        assert!(rt.find("standard-answer").is_some(), "the layout still owes Charles an answer");
+        assert!(
+            rt.find("block-reactions").is_none(),
+            "a hidden reaction control stays hidden"
+        );
+        assert!(
+            rt.find("standard-answer").is_some(),
+            "the layout still owes Charles an answer"
+        );
         click(&mut rt, "react-dodge");
         assert_eq!(rt.state.desk_reaction.as_deref(), Some("dodge"));
         rt.state.desk_face = model::DeskFace::Gm;
         rt.state.desk_tab = "scene".into();
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("gm-stages").is_some(), "the GM desk is its own view");
-        assert!(rt.find("react-dodge").is_none(), "the GM does not take Charles's reaction");
+        assert!(
+            rt.find("gm-stages").is_some(),
+            "the GM desk is its own view"
+        );
+        assert!(
+            rt.find("react-dodge").is_none(),
+            "the GM does not take Charles's reaction"
+        );
         assert!(rt.find("standard-answer").is_none());
         click(&mut rt, "gm-stage-table");
-        assert!(rt.find("block-advance").is_some(), "the GM table still has Advance");
+        assert!(
+            rt.find("block-advance").is_some(),
+            "the GM table still has Advance"
+        );
         assert!(rt.find("react-dodge").is_none());
         rt.state.desk_face = model::DeskFace::Player;
         rt.state.desk_tab = "play".into();
         {
-            let book = rt.state.books.iter_mut().find(|book| book.id == copy).expect("copy");
+            let book = rt
+                .state
+                .books
+                .iter_mut()
+                .find(|book| book.id == copy)
+                .expect("copy");
             let kept = book
                 .screens
                 .player
@@ -4248,19 +5388,42 @@ with tempfile.TemporaryDirectory() as directory:
                 .and_then(|zone| zone.blocks.iter().find(|block| block.id == "reactions"))
                 .cloned()
                 .expect("reactions stayed off");
-            book.screens.player.iter_mut().find(|zone| zone.id == "play").unwrap().blocks.push(kept);
+            book.screens
+                .player
+                .iter_mut()
+                .find(|zone| zone.id == "play")
+                .unwrap()
+                .blocks
+                .push(kept);
         }
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("block-reactions").is_none(), "off the desk wins over a second placement");
+        assert!(
+            rt.find("block-reactions").is_none(),
+            "off the desk wins over a second placement"
+        );
         assert!(rt.find("standard-answer").is_some());
         {
-            let book = rt.state.books.iter_mut().find(|book| book.id == copy).unwrap();
-            book.screens.player.iter_mut().find(|zone| zone.id == "off").unwrap().blocks.retain(|block| block.id != "reactions");
+            let book = rt
+                .state
+                .books
+                .iter_mut()
+                .find(|book| book.id == copy)
+                .unwrap();
+            book.screens
+                .player
+                .iter_mut()
+                .find(|zone| zone.id == "off")
+                .unwrap()
+                .blocks
+                .retain(|block| block.id != "reactions");
         }
         rt.invalidate();
         rt.frame(0.0);
-        assert!(rt.find("block-reactions").is_some(), "the reaction control shows once it is back on the layout");
+        assert!(
+            rt.find("block-reactions").is_some(),
+            "the reaction control shows once it is back on the layout"
+        );
         assert!(rt.find("standard-answer").is_none());
     }
 
@@ -4345,8 +5508,13 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.seed_editor_fields();
         rt.invalidate();
         rt.frame(0.0);
-        for tab in ["place", "beds", "features", "items", "people", "aims", "journal", "scenario"] {
-            assert!(rt.find(&format!("design-tab-{tab}")).is_some(), "missing {tab}");
+        for tab in [
+            "place", "beds", "features", "items", "people", "aims", "journal", "scenario",
+        ] {
+            assert!(
+                rt.find(&format!("design-tab-{tab}")).is_some(),
+                "missing {tab}"
+            );
         }
         assert!(rt.find("design-save").is_some());
         assert!(rt.find("design-close").is_some());
@@ -4402,8 +5570,7 @@ with tempfile.TemporaryDirectory() as directory:
     }
 
     fn scenario_disk() -> Vec<(String, Vec<u8>)> {
-        let root =
-            crate::hold::source_tree().join("../engine/scenarios");
+        let root = crate::hold::source_tree().join("../engine/scenarios");
         let mut found = Vec::new();
         fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, Vec<u8>)>) {
             let mut entries: Vec<_> = std::fs::read_dir(dir)
@@ -4424,7 +5591,9 @@ with tempfile.TemporaryDirectory() as directory:
                 let yaml = path
                     .extension()
                     .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"));
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
+                    });
                 let bytes = if yaml {
                     std::fs::read(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"))
                 } else {

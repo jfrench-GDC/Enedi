@@ -57,7 +57,9 @@ pub fn asset_key(scenario_file: &str, name: &str) -> String {
 
 /// `DM_ENGINE_DIR`, or `DM_PROTOTYPE`, the name it had before the folder was renamed.
 fn engine_dir_override() -> Option<String> {
-    std::env::var("DM_ENGINE_DIR").or_else(|_| std::env::var("DM_PROTOTYPE")).ok()
+    std::env::var("DM_ENGINE_DIR")
+        .or_else(|_| std::env::var("DM_PROTOTYPE"))
+        .ok()
 }
 
 /// Source tree or packaged Resources folder that holds scenarios, rules, and audio.
@@ -71,8 +73,12 @@ pub fn engine_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         for path in [
             exe.parent().map(|dir| dir.join("engine")),
-            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("Resources/engine")),
-            exe.parent().and_then(|dir| dir.parent()).map(|dir| dir.join("engine")),
+            exe.parent()
+                .and_then(|dir| dir.parent())
+                .map(|dir| dir.join("Resources/engine")),
+            exe.parent()
+                .and_then(|dir| dir.parent())
+                .map(|dir| dir.join("engine")),
         ]
         .into_iter()
         .flatten()
@@ -179,7 +185,9 @@ fn fingerprint(bytes: &[u8]) -> String {
 }
 
 fn bundled_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -201,10 +209,11 @@ pub fn seed_content_into(bundle: &Path, content: &Path) -> usize {
         return 0;
     }
     let manifest_path = content.join(".bundled.json");
-    let mut manifest: std::collections::BTreeMap<String, String> = fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let mut manifest: std::collections::BTreeMap<String, String> =
+        fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
     let mut files = Vec::new();
     for dir in SEEDED {
         bundled_files(bundle, &bundle.join(dir), &mut files);
@@ -212,7 +221,9 @@ pub fn seed_content_into(bundle: &Path, content: &Path) -> usize {
     let mut copied = 0;
     for rel in files {
         let key = rel.to_string_lossy().replace('\\', "/");
-        let Ok(source) = fs::read(bundle.join(&rel)) else { continue };
+        let Ok(source) = fs::read(bundle.join(&rel)) else {
+            continue;
+        };
         let source_print = fingerprint(&source);
         let dest = content.join(&rel);
         let replace = match fs::read(&dest) {
@@ -230,7 +241,9 @@ pub fn seed_content_into(bundle: &Path, content: &Path) -> usize {
                 copied += 1;
                 manifest.insert(key, source_print);
             }
-        } else if !manifest.contains_key(&key) && fs::read(&dest).is_ok_and(|current| fingerprint(&current) == source_print) {
+        } else if !manifest.contains_key(&key)
+            && fs::read(&dest).is_ok_and(|current| fingerprint(&current) == source_print)
+        {
             manifest.insert(key, source_print);
         }
     }
@@ -261,15 +274,16 @@ fn user_data_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home).join("Library/Application Support/DungeonMaster")
-        })
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Library/Application Support/DungeonMaster"))
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
             .map(|dir| dir.join("DungeonMaster"))
     }
 }
@@ -336,7 +350,10 @@ fn python_runs(program: &str, check: &str) -> bool {
 fn find_python() -> String {
     let candidates = python_candidates();
     let ready = "import sys, yaml; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)";
-    if let Some(found) = candidates.iter().find(|program| python_runs(program, ready)) {
+    if let Some(found) = candidates
+        .iter()
+        .find(|program| python_runs(program, ready))
+    {
         return found.clone();
     }
     let any = "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)";
@@ -344,7 +361,12 @@ fn find_python() -> String {
         .iter()
         .find(|program| python_runs(program, any))
         .cloned()
-        .unwrap_or_else(|| candidates.last().cloned().unwrap_or_else(|| "python3".into()))
+        .unwrap_or_else(|| {
+            candidates
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "python3".into())
+        })
 }
 
 fn archive_path() -> PathBuf {
@@ -407,9 +429,7 @@ impl Studio {
     }
 
     pub fn asset_archived(&self, scenario_file: &str, name: &str) -> bool {
-        self.hold
-            .assets
-            .contains(&asset_key(scenario_file, name))
+        self.hold.assets.contains(&asset_key(scenario_file, name))
     }
 
     pub fn book_archived(&self, id: &str) -> bool {
@@ -605,8 +625,14 @@ mod tests {
         fs::write(bundle.join("scenarios/one.yaml"), "v2").unwrap();
         fs::write(bundle.join("scenarios/two.yaml"), "v2").unwrap();
         assert_eq!(seed_content_into(&bundle, &content), 1);
-        assert_eq!(fs::read_to_string(content.join("scenarios/one.yaml")).unwrap(), "v2");
-        assert_eq!(fs::read_to_string(content.join("scenarios/two.yaml")).unwrap(), "mine");
+        assert_eq!(
+            fs::read_to_string(content.join("scenarios/one.yaml")).unwrap(),
+            "v2"
+        );
+        assert_eq!(
+            fs::read_to_string(content.join("scenarios/two.yaml")).unwrap(),
+            "mine"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -618,13 +644,16 @@ mod tests {
         let index = dir.join("archive.json");
         let mut hold = Hold::default();
         hold.scenarios.insert("ember_hollow.yaml".into());
-        hold.assets.insert("nightmare_dicebound.yaml|dock-waves.mp3".into());
+        hold.assets
+            .insert("nightmare_dicebound.yaml|dock-waves.mp3".into());
         hold.save_to(&index);
         let loaded = Hold::load_from(&index);
         assert!(loaded.scenarios.contains("ember_hollow.yaml"));
-        assert!(loaded
-            .assets
-            .contains("nightmare_dicebound.yaml|dock-waves.mp3"));
+        assert!(
+            loaded
+                .assets
+                .contains("nightmare_dicebound.yaml|dock-waves.mp3")
+        );
 
         fs::write(dir.join("note.yaml"), "id: note\n").unwrap();
         fs::write(dir.join("keep.yaml"), "id: keep\n").unwrap();

@@ -1,13 +1,14 @@
 # Design references
 
-Look at the shipped surfaces before inventing a treatment.
+Read `reference-precedence.md` before copying a screen.
 
-| Reference | What to copy |
+| Reference | Role |
 | --- | --- |
-| `site/index.html` with `body.press` | Light page, type cascade, illustrated controls |
+| `docs/acceptance/requirements.yaml` | What the feature has to do |
+| `workbench-v1.3/index.html` | Authoring workflow and editor chrome |
+| `site/index.html` with `body.press` | Light page, type, illustrated controls |
 | `site/assets/enedi/` | Marks, woodcuts, dice, frames |
-| `studio/src/shell.rs` | Dark chrome tokens and the navy-to-folk remap |
-| `studio/src/paper.rs` | Book column: bone page, reading ink, shared header |
-| `site/page.css` | Quiet information pages and focus ring |
+| `design/DESIGN.md`, `design/tokens.yaml` | Palette, type, semantic colours |
+| `studio/src/shell.rs`, `studio/src/paper.rs` | Current native chrome and Book column |
 
-`brand/enedi/` and `engine/dmcore/web/DESIGN.md` are the previous kit. [DESIGN.md](../DESIGN.md) records which source wins.
+`brand/enedi/` and `engine/dmcore/web/DESIGN.md` are the previous kit. Current Studio layout is the regression reference, not the workflow to reproduce.

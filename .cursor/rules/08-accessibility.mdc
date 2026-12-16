@@ -15,11 +15,12 @@ alwaysApply: false
 Web surfaces target WCAG 2.2 AA. Native Studio uses the same interaction principles.
 
 - Full keyboard path. Visible focus. The marketing information pages use a 2px oxblood outline.
-- Text and controls meet contrast on both bone and ink. Minimum target about 44×44px on the public site, 48px for marketing buttons.
+- Text uses the surface pair in `design/tokens.yaml`. Oxblood text on ink is below 4.5:1. `python -m tools.quality.contrast` checks the pairs.
+- Minimum target about 44×44px on the public site, 48px for marketing buttons.
 - Every control has an accessible name. Illustrated icons that convey state ship with a text label.
 - Do not communicate state by colour alone. Pair success, warning, and danger with text.
 - Focus order follows the layout. Support reduced motion (`prefers-reduced-motion` is already handled on the marketing page).
 - Text can grow without clipping. Drag has another path where the action matters.
 - Validation errors are programmatically associated with the field and tell the user how to fix them.
 
-Automated axe checks are not in CI yet. Keyboard the flow you changed, on the web and in Studio separately.
+`e2e/tests/axe.spec.ts` shows axe failing a nameless control. Keyboard the flow you changed, on the web and in Studio separately. The player and GM pages still wear the retired theme, so axe on those full pages is not a gate yet.

@@ -32,7 +32,9 @@ impl Desk {
     }
 
     pub fn uses(&self, launch: &Launch) -> bool {
-        self.host.as_ref().is_some_and(|(_, current)| current == launch)
+        self.host
+            .as_ref()
+            .is_some_and(|(_, current)| current == launch)
     }
 
     pub fn is_guest(&self) -> bool {
@@ -48,7 +50,12 @@ impl Desk {
         let (child, _) = self.host.as_mut()?;
         let status = child.try_wait().ok()??;
         let detail = self.log.as_ref().and_then(|log| {
-            log.lock().ok()?.lines().rev().find(|line| !line.trim().is_empty()).map(str::to_string)
+            log.lock()
+                .ok()?
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .map(str::to_string)
         });
         Some(detail.unwrap_or_else(|| format!("the server stopped ({status})")))
     }
@@ -56,8 +63,15 @@ impl Desk {
     pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
         let body = serde_json::json!({ "file": file, "fresh": fresh });
         #[cfg(not(target_arch = "wasm32"))]
-        request(self.port, &self.token, true, "POST", "/api/launch", Some(&body.to_string()))
-            .map_err(|refusal| refusal.message)?;
+        request(
+            self.port,
+            &self.token,
+            true,
+            "POST",
+            "/api/launch",
+            Some(&body.to_string()),
+        )
+        .map_err(|refusal| refusal.message)?;
         #[cfg(target_arch = "wasm32")]
         crate::net::table_json::<Value>("POST", "/api/launch", Some(&body))?;
         self.scenario_id = scenario_id.to_string();
@@ -87,18 +101,13 @@ fn private_host(host: &str) -> bool {
     };
     matches!(
         parts.as_slice(),
-        [10, ..]
-            | [172, 16..=31, ..]
-            | [192, 168, ..]
-            | [169, 254, ..]
-            | [127, ..]
+        [10, ..] | [172, 16..=31, ..] | [192, 168, ..] | [169, 254, ..] | [127, ..]
     )
 }
 
 fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
-    let error = || {
-        "Paste a Studio guest invite from this LAN (http://ip:port/join?k=…).".to_string()
-    };
+    let error =
+        || "Paste a Studio guest invite from this LAN (http://ip:port/join?k=…).".to_string();
     let rest = invite.trim().strip_prefix("http://").ok_or_else(error)?;
     let (host_port, token) = rest.split_once("/join?k=").ok_or_else(error)?;
     let (host, port) = host_port.rsplit_once(':').ok_or_else(error)?;
@@ -127,7 +136,10 @@ pub fn page() -> Desk {
         token: crate::net::page_param("k").unwrap_or_default(),
         host: None,
         log: None,
-        gm_page: matches!(crate::net::page_path().as_str(), "/gm" | "/edit" | "/app" | "/studio" | "/rules"),
+        gm_page: matches!(
+            crate::net::page_path().as_str(),
+            "/gm" | "/edit" | "/app" | "/studio" | "/rules"
+        ),
     }
 }
 
@@ -135,17 +147,36 @@ pub fn page() -> Desk {
 #[cfg(target_arch = "wasm32")]
 pub fn running_file() -> Option<String> {
     let library: Value = crate::net::table_json("GET", "/api/library", None).ok()?;
-    library["running_file"].as_str().filter(|file| !file.is_empty()).map(str::to_string)
+    library["running_file"]
+        .as_str()
+        .filter(|file| !file.is_empty())
+        .map(str::to_string)
 }
 
 pub fn join_local(invite: &str) -> Result<Desk, String> {
     let (port, token) = parse_local_invite(invite)?;
-    let roster = request_with_timeout(port, token, false, "GET", "/api/seats", None, Duration::from_secs(2), false)
-        .map_err(|error| error.message)?;
+    let roster = request_with_timeout(
+        port,
+        token,
+        false,
+        "GET",
+        "/api/seats",
+        None,
+        Duration::from_secs(2),
+        false,
+    )
+    .map_err(|error| error.message)?;
     if roster["access"] != "guest" {
         return Err("That link is not a Studio guest invite.".into());
     }
-    Ok(Desk { scenario_id: String::new(), port, token: token.to_string(), host: None, log: None, gm_page: false })
+    Ok(Desk {
+        scenario_id: String::new(),
+        port,
+        token: token.to_string(),
+        host: None,
+        log: None,
+        gm_page: false,
+    })
 }
 
 /// The model the next table asks. Empty model fields leave the server's usual choice.
@@ -168,7 +199,10 @@ pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
         "-m".to_string(),
         "dmcore.serve".to_string(),
         "--scenario".to_string(),
-        crate::hold::scenarios_dir().join(file).to_string_lossy().into_owned(),
+        crate::hold::scenarios_dir()
+            .join(file)
+            .to_string_lossy()
+            .into_owned(),
         "--host".to_string(),
         if launch.lan { "0.0.0.0" } else { "127.0.0.1" }.to_string(),
         "--port".to_string(),
@@ -176,7 +210,10 @@ pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
         "--force".to_string(),
         "--role-scoped".to_string(),
         "--db".to_string(),
-        crate::hold::data_root().join("studio.sqlite").to_string_lossy().into_owned(),
+        crate::hold::data_root()
+            .join("studio.sqlite")
+            .to_string_lossy()
+            .into_owned(),
         "--provider".to_string(),
         launch.provider.clone(),
     ];
@@ -195,7 +232,17 @@ pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
 }
 
 pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
-    start_in(file, scenario_id, launch, fresh, crate::hold::data_root().join("studio.sqlite").to_string_lossy().as_ref(), None)
+    start_in(
+        file,
+        scenario_id,
+        launch,
+        fresh,
+        crate::hold::data_root()
+            .join("studio.sqlite")
+            .to_string_lossy()
+            .as_ref(),
+        None,
+    )
 }
 
 fn started_slot() -> &'static Mutex<Option<Result<Desk, String>>> {
@@ -224,7 +271,10 @@ pub fn launching() -> bool {
 }
 
 pub fn take_started() -> Option<Result<Desk, String>> {
-    started_slot().lock().unwrap_or_else(|err| err.into_inner()).take()
+    started_slot()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .take()
 }
 
 fn private_token() -> Result<String, String> {
@@ -234,7 +284,14 @@ fn private_token() -> Result<String, String> {
     Ok(secret.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, database: &str, seed: Option<u32>) -> Result<Desk, String> {
+fn start_in(
+    file: &str,
+    scenario_id: &str,
+    launch: &Launch,
+    fresh: bool,
+    database: &str,
+    seed: Option<u32>,
+) -> Result<Desk, String> {
     let engine_dir = crate::hold::engine_root();
     let scenario = crate::hold::scenarios_dir().join(file);
     if !scenario.is_file() {
@@ -247,9 +304,7 @@ fn start_in(file: &str, scenario_id: &str, launch: &Launch, fresh: bool, databas
     if let Some(index) = args.iter().position(|arg| arg == "--db") {
         args[index + 1] = database.to_string();
     }
-    child
-        .args(args)
-        .current_dir(&engine_dir);
+    child.args(args).current_dir(&engine_dir);
     if fresh {
         child.arg("--reset");
     }
@@ -458,8 +513,12 @@ pub fn take_editor() -> Option<EditorNote> {
 pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -> bool {
     let box_ = inbox();
     let mut queue = box_.queue.lock().unwrap_or_else(|err| err.into_inner());
-        if action.is_none() {
-        if let Some(waiting) = queue.iter_mut().rev().find(|job| job.editor == 0 && job.action.is_none()) {
+    if action.is_none() {
+        if let Some(waiting) = queue
+            .iter_mut()
+            .rev()
+            .find(|job| job.editor == 0 && job.action.is_none())
+        {
             waiting.port = port;
             waiting.token = token.to_string();
             waiting.gm = gm;
@@ -467,16 +526,26 @@ pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -
             return true;
         }
     }
-    if let Some((path, body)) = action.as_ref().filter(|(path, _)| path == "/api/character/check") {
+    if let Some((path, body)) = action
+        .as_ref()
+        .filter(|(path, _)| path == "/api/character/check")
+    {
         let rolls = |text: &str| {
             serde_json::from_str::<Value>(text)
                 .ok()
-                .and_then(|body| body.get("roll").and_then(Value::as_str).map(|roll| !roll.is_empty()))
+                .and_then(|body| {
+                    body.get("roll")
+                        .and_then(Value::as_str)
+                        .map(|roll| !roll.is_empty())
+                })
                 .unwrap_or(false)
         };
         let waiting = queue.iter_mut().rev().find(|job| {
             job.editor == 0
-                && job.action.as_ref().is_some_and(|(queued, sent)| queued == path && !rolls(sent))
+                && job
+                    .action
+                    .as_ref()
+                    .is_some_and(|(queued, sent)| queued == path && !rolls(sent))
         });
         if let Some(job) = waiting {
             job.action = Some((path.clone(), body.to_string()));
@@ -539,13 +608,22 @@ async fn drain() {
         };
         if job.editor == 0 {
             if let Some(action) = job.action.clone() {
-                *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = Some(action);
+                *inbox()
+                    .inflight
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner()) = Some(action);
             }
         }
         let note = run_job(&job).await;
-        *inbox().inflight.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        *inbox()
+            .inflight
+            .lock()
+            .unwrap_or_else(|err| err.into_inner()) = None;
         if job.editor != 1 && job.generation == inbox().generation.load(Ordering::SeqCst) {
-            *inbox().pending.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
+            *inbox()
+                .pending
+                .lock()
+                .unwrap_or_else(|err| err.into_inner()) = Some(note);
         }
     }
 }
@@ -563,7 +641,10 @@ async fn run_job(job: &Job) -> DeskNote {
         };
         match document {
             Ok(value) => {
-                note.revision = value.get("revision").and_then(Value::as_str).map(str::to_owned);
+                note.revision = value
+                    .get("revision")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 note.document = value.get("document").cloned().or(Some(value));
             }
             Err(err) => note.error = Some(err),
@@ -580,41 +661,72 @@ async fn run_job(job: &Job) -> DeskNote {
     if let Some((path, body)) = &job.action {
         match ask(job.port, &job.token, job.gm, "POST", path, Some(body)).await {
             Ok(value) => {
-                if job.editor == 0 && value.get("system").is_some() && value.get("transcript").is_some() {
-                    return with_world(job, DeskNote { state: Some(value), ..DeskNote::default() }).await;
+                if job.editor == 0
+                    && value.get("system").is_some()
+                    && value.get("transcript").is_some()
+                {
+                    return with_world(
+                        job,
+                        DeskNote {
+                            state: Some(value),
+                            ..DeskNote::default()
+                        },
+                    )
+                    .await;
                 }
-                message = value.get("message").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_owned);
+                message = value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_owned);
                 if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
-                    *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(EditorNote {
-                        revision: value.get("revision").and_then(Value::as_str).map(str::to_owned),
-                        document: value.get("document").cloned().or(Some(value)),
-                        files: Vec::new(),
-                        error: None,
-                        saved: true,
-                    });
+                    *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) =
+                        Some(EditorNote {
+                            revision: value
+                                .get("revision")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            document: value.get("document").cloned().or(Some(value)),
+                            files: Vec::new(),
+                            error: None,
+                            saved: true,
+                        });
                 }
             }
             Err(err) => {
                 if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
-                    *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(EditorNote {
-                        document: None,
-                        revision: None,
-                        files: Vec::new(),
-                        error: Some(err.message.clone()),
-                        saved: false,
-                    });
+                    *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) =
+                        Some(EditorNote {
+                            document: None,
+                            revision: None,
+                            files: Vec::new(),
+                            error: Some(err.message.clone()),
+                            saved: false,
+                        });
                 }
-                return with_world(job, DeskNote {
-                    state: err.state,
-                    error: Some(err.message),
-                    ..DeskNote::default()
-                }).await;
+                return with_world(
+                    job,
+                    DeskNote {
+                        state: err.state,
+                        error: Some(err.message),
+                        ..DeskNote::default()
+                    },
+                )
+                .await;
             }
         }
     }
     let note = match call(job.port, &job.token, job.gm, "GET", "/api/state", None).await {
-        Ok(state) => DeskNote { state: Some(state), message, ..DeskNote::default() },
-        Err(err) => DeskNote { error: Some(err), message, ..DeskNote::default() },
+        Ok(state) => DeskNote {
+            state: Some(state),
+            message,
+            ..DeskNote::default()
+        },
+        Err(err) => DeskNote {
+            error: Some(err),
+            message,
+            ..DeskNote::default()
+        },
     };
     with_world(job, note).await
 }
@@ -622,17 +734,35 @@ async fn run_job(job: &Job) -> DeskNote {
 /// The GM face reads the whole world beside the table state.
 async fn with_world(job: &Job, mut note: DeskNote) -> DeskNote {
     if job.gm && job.editor == 0 {
-        note.gm = call(job.port, &job.token, job.gm, "GET", "/api/gm/world", None).await.ok();
+        note.gm = call(job.port, &job.token, job.gm, "GET", "/api/gm/world", None)
+            .await
+            .ok();
     }
     note
 }
 
-async fn call(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, String> {
-    ask(port, token, gm, method, path, body).await.map_err(|err| err.message)
+async fn call(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<Value, String> {
+    ask(port, token, gm, method, path, body)
+        .await
+        .map_err(|err| err.message)
 }
 
 /// One request from the desk queue: a socket on the desktop, `fetch` in the browser.
-async fn ask(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, TableRefusal> {
+async fn ask(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<Value, TableRefusal> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         request(port, token, gm, method, path, body)
@@ -640,8 +770,12 @@ async fn ask(port: u16, token: &str, gm: bool, method: &str, path: &str, body: O
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (port, token, gm);
-        let (status, text) =
-            crate::net::fetch(method, path, body.map(|text| ("application/json", text.as_bytes()))).await?;
+        let (status, text) = crate::net::fetch(
+            method,
+            path,
+            body.map(|text| ("application/json", text.as_bytes())),
+        )
+        .await?;
         parse_reply(status, &text)
     }
 }
@@ -653,19 +787,65 @@ struct TableRefusal {
 
 impl From<String> for TableRefusal {
     fn from(message: String) -> Self {
-        Self { message, state: None }
+        Self {
+            message,
+            state: None,
+        }
     }
 }
 
-fn request(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>) -> Result<Value, TableRefusal> {
-    request_with_timeout(port, token, gm, method, path, body, Duration::from_secs(180), true)
+fn request(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<Value, TableRefusal> {
+    request_with_timeout(
+        port,
+        token,
+        gm,
+        method,
+        path,
+        body,
+        Duration::from_secs(180),
+        true,
+    )
 }
 
-fn request_with_timeout(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<&str>, timeout: Duration, send_seat: bool) -> Result<Value, TableRefusal> {
-    request_bytes(port, token, gm, method, path, body.map(|text| ("application/json", text.as_bytes())), timeout, send_seat)
+fn request_with_timeout(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout: Duration,
+    send_seat: bool,
+) -> Result<Value, TableRefusal> {
+    request_bytes(
+        port,
+        token,
+        gm,
+        method,
+        path,
+        body.map(|text| ("application/json", text.as_bytes())),
+        timeout,
+        send_seat,
+    )
 }
 
-fn request_bytes(port: u16, token: &str, gm: bool, method: &str, path: &str, body: Option<(&str, &[u8])>, timeout: Duration, send_seat: bool) -> Result<Value, TableRefusal> {
+fn request_bytes(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<(&str, &[u8])>,
+    timeout: Duration,
+    send_seat: bool,
+) -> Result<Value, TableRefusal> {
     let addr: SocketAddr = format!("127.0.0.1:{port}")
         .parse()
         .map_err(|_| format!("Bad port {port}"))?;
@@ -694,14 +874,19 @@ fn request_bytes(port: u16, token: &str, gm: bool, method: &str, path: &str, bod
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nConnection: close\r\nAccept: application/json\r\n"
     );
     if let Some((mime, data)) = body {
-        head.push_str(&format!("Content-Type: {mime}\r\nContent-Length: {}\r\n", data.len()));
+        head.push_str(&format!(
+            "Content-Type: {mime}\r\nContent-Length: {}\r\n",
+            data.len()
+        ));
     }
     head.push_str("\r\n");
     stream
         .write_all(head.as_bytes())
         .map_err(|err| format!("The table did not take the request: {err}"))?;
     if let Some((_, data)) = body {
-        stream.write_all(data).map_err(|err| format!("The table did not take the upload: {err}"))?;
+        stream
+            .write_all(data)
+            .map_err(|err| format!("The table did not take the upload: {err}"))?;
     }
     let mut raw = Vec::new();
     stream
@@ -711,7 +896,13 @@ fn request_bytes(port: u16, token: &str, gm: bool, method: &str, path: &str, bod
 }
 
 pub fn transcribe(port: u16, token: &str, file: &std::path::Path) -> Result<String, String> {
-    let mime = match file.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+    let mime = match file
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "wav" => "audio/wav",
         "m4a" | "mp4" => "audio/mp4",
         "ogg" | "opus" => "audio/ogg",
@@ -722,7 +913,8 @@ pub fn transcribe(port: u16, token: &str, file: &std::path::Path) -> Result<Stri
     };
     const LIMIT: usize = 25 * 1024 * 1024;
     let mut data = Vec::new();
-    std::fs::File::open(file).and_then(|f| f.take((LIMIT + 1) as u64).read_to_end(&mut data))
+    std::fs::File::open(file)
+        .and_then(|f| f.take((LIMIT + 1) as u64).read_to_end(&mut data))
         .map_err(|err| format!("Could not read the recording: {err}"))?;
     if data.is_empty() || data.len() > LIMIT {
         return Err("Choose a non-empty recording under 25 MiB.".into());
@@ -731,10 +923,24 @@ pub fn transcribe(port: u16, token: &str, file: &std::path::Path) -> Result<Stri
 }
 
 pub fn transcribe_audio(port: u16, token: &str, mime: &str, data: &[u8]) -> Result<String, String> {
-    let reply = request_bytes(port, token, false, "POST", "/api/transcribe", Some((mime, data)),
-        Duration::from_secs(180), false).map_err(|err| err.message)?;
-    reply.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
-        .map(str::to_owned).ok_or_else(|| "No speech was transcribed.".into())
+    let reply = request_bytes(
+        port,
+        token,
+        false,
+        "POST",
+        "/api/transcribe",
+        Some((mime, data)),
+        Duration::from_secs(180),
+        false,
+    )
+    .map_err(|err| err.message)?;
+    reply
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "No speech was transcribed.".into())
 }
 
 fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
@@ -767,7 +973,10 @@ fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
         }
     }
     if !seat.is_empty() {
-        let mut cookies = inbox().cookies.lock().unwrap_or_else(|err| err.into_inner());
+        let mut cookies = inbox()
+            .cookies
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         *cookies = seat.join("; ");
     }
     parse_reply(status, body)
@@ -784,7 +993,10 @@ fn parse_reply(status: u16, body: &str) -> Result<Value, TableRefusal> {
     if status >= 400 {
         return Err(TableRefusal {
             message: refusal(&value),
-            state: value.get("state").filter(|state| state.is_object()).cloned(),
+            state: value
+                .get("state")
+                .filter(|state| state.is_object())
+                .cloned(),
         });
     }
     Ok(value)
@@ -835,8 +1047,8 @@ fn audio_names(value: &Value) -> Vec<String> {
 }
 
 fn free_port() -> Result<u16, String> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")
-        .map_err(|err| format!("No free port: {err}"))?;
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").map_err(|err| format!("No free port: {err}"))?;
     listener
         .local_addr()
         .map(|addr| addr.port())
@@ -858,7 +1070,9 @@ mod live_tests {
             let mut head = String::new();
             loop {
                 let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
                 head.push_str(&line);
             }
             assert!(head.starts_with("POST /api/transcribe HTTP/1.1\r\n"));
@@ -866,9 +1080,12 @@ mod live_tests {
             let mut audio = [0; 5];
             reader.read_exact(&mut audio).unwrap();
             assert_eq!(audio, [b'R', b'I', b'F', b'F', 0xff]);
-            client.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"text\":\"open the door\"}").unwrap();
+            client
+                .write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"text\":\"open the door\"}")
+                .unwrap();
         });
-        let file = std::env::temp_dir().join(format!("studio-voice-{}-{port}.wav", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("studio-voice-{}-{port}.wav", std::process::id()));
         std::fs::write(&file, [b'R', b'I', b'F', b'F', 0xff]).unwrap();
         let result = transcribe(port, "test", &file);
         std::fs::remove_file(file).unwrap();
@@ -878,12 +1095,18 @@ mod live_tests {
 
     #[test]
     fn local_invites_accept_only_the_supported_origin_and_token() {
-        assert_eq!(parse_local_invite(" http://127.0.0.1:8080/join?k=guest_A-2 ").unwrap(),
-            (8080, "guest_A-2"));
-        assert_eq!(parse_local_invite("http://192.168.1.20:9000/join?k=phoneToken").unwrap(),
-            (9000, "phoneToken"));
-        assert_eq!(parse_local_invite("http://10.0.0.8:8000/join?k=a-b_1").unwrap(),
-            (8000, "a-b_1"));
+        assert_eq!(
+            parse_local_invite(" http://127.0.0.1:8080/join?k=guest_A-2 ").unwrap(),
+            (8080, "guest_A-2")
+        );
+        assert_eq!(
+            parse_local_invite("http://192.168.1.20:9000/join?k=phoneToken").unwrap(),
+            (9000, "phoneToken")
+        );
+        assert_eq!(
+            parse_local_invite("http://10.0.0.8:8000/join?k=a-b_1").unwrap(),
+            (8000, "a-b_1")
+        );
         for invite in [
             "http://example.test:8080/join?k=token",
             "http://8.8.8.8:8080/join?k=token",
@@ -893,17 +1116,42 @@ mod live_tests {
         ] {
             assert!(parse_local_invite(invite).is_err(), "{invite}");
         }
-        let args = serve_args("scene.yaml", 9, &Launch {
-            provider: "scripted".into(), model: String::new(), decider: String::new(),
-            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: false,
-        });
-        let host = |args: &[String]| args.iter().position(|arg| arg == "--host").and_then(|i| args.get(i + 1)).cloned();
+        let args = serve_args(
+            "scene.yaml",
+            9,
+            &Launch {
+                provider: "scripted".into(),
+                model: String::new(),
+                decider: String::new(),
+                ollama_url: String::new(),
+                api_url: String::new(),
+                api_key: String::new(),
+                manual: false,
+                lan: false,
+            },
+        );
+        let host = |args: &[String]| {
+            args.iter()
+                .position(|arg| arg == "--host")
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
         assert_eq!(host(&args).as_deref(), Some("127.0.0.1"));
         assert!(!args.iter().any(|arg| arg == "--token" || arg == "token"));
-        let lan = serve_args("scene.yaml", 9, &Launch {
-            provider: "scripted".into(), model: String::new(), decider: String::new(),
-            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: true,
-        });
+        let lan = serve_args(
+            "scene.yaml",
+            9,
+            &Launch {
+                provider: "scripted".into(),
+                model: String::new(),
+                decider: String::new(),
+                ollama_url: String::new(),
+                api_url: String::new(),
+                api_key: String::new(),
+                manual: false,
+                lan: true,
+            },
+        );
         assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
     }
 
@@ -924,14 +1172,24 @@ mod live_tests {
         std::fs::create_dir(&root.0).unwrap();
         let db = root.0.join("campaign.sqlite");
         let launch = Launch {
-            provider: "scripted".into(), model: String::new(), decider: String::new(),
-            ollama_url: String::new(), api_url: String::new(), api_key: String::new(), manual: false, lan: false,
+            provider: "scripted".into(),
+            model: String::new(),
+            decider: String::new(),
+            ollama_url: String::new(),
+            api_url: String::new(),
+            api_key: String::new(),
+            manual: false,
+            lan: false,
         };
         let file = "nightmare_dicebound.yaml";
         let scenarios = crate::hold::source_tree().join("../engine/scenarios");
         let fixture = root.0.join(file);
         std::fs::copy(scenarios.join(file), &fixture).unwrap();
-        std::fs::copy(scenarios.join("minster_journal.yaml"), root.0.join("minster_journal.yaml")).unwrap();
+        std::fs::copy(
+            scenarios.join("minster_journal.yaml"),
+            root.0.join("minster_journal.yaml"),
+        )
+        .unwrap();
         let mut scene = crate::catalog::read_scenario(&fixture).unwrap();
         let before = std::fs::read(&fixture).unwrap();
         scene.title = "Dicebound Studio parity playtest".into();
@@ -940,26 +1198,71 @@ mod live_tests {
         assert_eq!(std::fs::read(&fixture).unwrap(), before);
         let saved = crate::catalog::apply_board_in(&scene, false, false, &root.0).unwrap();
         assert_eq!(saved["ok"], true, "{saved}");
-        let mut desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap(), Some(23)).unwrap();
-        let get = |desk: &Desk| request(desk.port, desk.token(), true, "GET", "/api/state", None)
-            .map_err(|err| err.message).unwrap();
+        let mut desk = start_in(
+            fixture.to_str().unwrap(),
+            &scene.id,
+            &launch,
+            false,
+            db.to_str().unwrap(),
+            Some(23),
+        )
+        .unwrap();
+        let get = |desk: &Desk| {
+            request(desk.port, desk.token(), true, "GET", "/api/state", None)
+                .map_err(|err| err.message)
+                .unwrap()
+        };
         let initial = get(&desk);
         let campaign_id = initial["campaign_id"].clone();
         assert_eq!(initial["scenario"], scene.title);
         assert_eq!(initial["scenario_revision"], saved["revision"]);
-        let post = |path: &str, body: &str| request(desk.port, desk.token(), false, "POST", path, Some(body))
-            .map_err(|err| err.message).unwrap();
+        let post = |path: &str, body: &str| {
+            request(desk.port, desk.token(), false, "POST", path, Some(body))
+                .map_err(|err| err.message)
+                .unwrap()
+        };
         post("/api/character", r#"{"skip":true,"hp":15,"sanity":10}"#);
         let glanced = post("/api/glance", "{}");
-        assert!(glanced["ground"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        assert!(
+            glanced["ground"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+        );
         let taken = post("/api/take", r#"{"item":"lantern"}"#);
-        assert!(taken["pc"]["hands"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        assert!(
+            taken["pc"]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+        );
         let stowed = post("/api/unequip", r#"{"item":"lantern"}"#);
-        assert!(!stowed["pc"]["hands"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
+        assert!(
+            !stowed["pc"]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+        );
         let equipped = post("/api/equip", r#"{"item":"lantern"}"#);
-        assert!(equipped["pc"]["hands"].as_array().unwrap().iter().any(|entry| entry["id"] == "lantern"));
-        let journal_row = |state: &Value| state["journal_codex"]["scenario"].as_array().unwrap()
-            .iter().find(|entry| entry["id"] == "scenario:dock-arrival").cloned().unwrap();
+        assert!(
+            equipped["pc"]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+        );
+        let journal_row = |state: &Value| {
+            state["journal_codex"]["scenario"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "scenario:dock-arrival")
+                .cloned()
+                .unwrap()
+        };
         assert_eq!(journal_row(&equipped)["status"], "new");
         let reviewed = post("/api/journal/review", r#"{"id":"scenario:dock-arrival"}"#);
         assert_eq!(journal_row(&reviewed)["status"], "reviewed");
@@ -968,8 +1271,12 @@ mod live_tests {
         post("/api/talk", r#"{"topic":"stay"}"#);
         let round = post("/api/round", "{}");
         assert_eq!(round["pc"]["round"], 1);
-        let foe = round["enemies"].as_array().unwrap().iter()
-            .find(|row| row["name"] == "Red Townsman").unwrap();
+        let foe = round["enemies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "Red Townsman")
+            .unwrap();
         let strike = serde_json::json!({"target": foe["id"], "attribute": "Brawn"});
         let attacked = post("/api/strike", &strike.to_string());
         assert_eq!(attacked["pc"]["pool"]["Brawn"], 2);
@@ -980,17 +1287,29 @@ mod live_tests {
         let resolved = post("/api/resolve", "{}");
         assert!(resolved["pc"]["pending_attack"].is_null());
         assert_eq!(resolved["last_attack"]["damage"], 0);
-        let upgraded = post("/api/upgrade", r#"{"die":"iron","face":4,"attribute":"Brawn"}"#);
+        let upgraded = post(
+            "/api/upgrade",
+            r#"{"die":"iron","face":4,"attribute":"Brawn"}"#,
+        );
         assert_eq!(upgraded["pc"]["dice"][0]["faces"][4]["Brawn"], 1);
         assert_eq!(upgraded["pc"]["face_points"], 0);
         let port = desk.port;
-        desk.switch("the_haunting.yaml", "the-haunting", true).unwrap();
+        desk.switch("the_haunting.yaml", "the-haunting", true)
+            .unwrap();
         assert_ne!(get(&desk)["campaign_id"], campaign_id);
         desk.switch(file, &scene.id, false).unwrap();
         assert_eq!(desk.port, port);
         assert_eq!(get(&desk)["transcript"], upgraded["transcript"]);
         drop(desk);
-        let desk = start_in(fixture.to_str().unwrap(), &scene.id, &launch, false, db.to_str().unwrap(), None).unwrap();
+        let desk = start_in(
+            fixture.to_str().unwrap(),
+            &scene.id,
+            &launch,
+            false,
+            db.to_str().unwrap(),
+            None,
+        )
+        .unwrap();
         let restarted = get(&desk);
         assert_eq!(restarted["campaign_id"], campaign_id);
         assert_eq!(restarted["scenario_revision"], saved["revision"]);
@@ -1003,20 +1322,46 @@ mod live_tests {
         // A separate guest connection uses the join credential and must claim a seat
         // before receiving any view of Signal Accord's table.
         let mut desk = desk;
-        desk.switch("signal_accord.yaml", "signal-accord", true).unwrap();
+        desk.switch("signal_accord.yaml", "signal-accord", true)
+            .unwrap();
         clear_seat();
         let host_state = get(&desk);
         let invite = host_state["join_url"].as_str().unwrap();
         let host_link = format!("http://127.0.0.1:{}/join?k={}", desk.port, desk.token());
         assert!(join_local(&host_link).is_err());
         let guest = join_local(invite).unwrap();
-        let guest_state = || crate::net::block_on(call(guest.port, guest.token(), false, "GET", "/api/state", None)).unwrap();
+        let guest_state = || {
+            crate::net::block_on(call(
+                guest.port,
+                guest.token(),
+                false,
+                "GET",
+                "/api/state",
+                None,
+            ))
+            .unwrap()
+        };
         let unseated = guest_state();
         assert_eq!(unseated["seated"], false);
-        let seat = unseated["seats"].as_array().unwrap().iter()
-            .find(|row| row["open"] == true).unwrap()["id"].clone();
+        let seat = unseated["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["open"] == true)
+            .unwrap()["id"]
+            .clone();
         let claim = serde_json::json!({"seat": seat}).to_string();
-        let guest_post = |path| crate::net::block_on(call(guest.port, guest.token(), false, "POST", path, Some(&claim))).unwrap();
+        let guest_post = |path| {
+            crate::net::block_on(call(
+                guest.port,
+                guest.token(),
+                false,
+                "POST",
+                path,
+                Some(&claim),
+            ))
+            .unwrap()
+        };
         guest_post("/api/seats/claim");
         assert_eq!(guest_state()["pc"]["id"], seat);
         guest_post("/api/seats/claim");

@@ -234,7 +234,8 @@ class FieldConsumerTests(unittest.TestCase):
             self.assertEqual(result["digest"], baseline["digest"], key)
             self.assertEqual(result["index"], baseline["index"], key)
 
-    def test_executable_edits_change_the_digest_or_index(self):
+    def test_executable_edits_change_the_compiler_record(self):
+        """A digest or index change is compiler evidence. It does not close P1A-12."""
         baseline = compile_authoring(ruleset())
         self.assertTrue(baseline["digest"])
 
@@ -267,3 +268,17 @@ class FieldConsumerTests(unittest.TestCase):
         result = compile_authoring(changed)
         self.assertEqual(result["diagnostics"], [])
         self.assertNotEqual(result["index"], baseline["index"])
+
+    def test_a_digest_change_does_not_close_p1a_12(self):
+        import sys
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(root))
+        from tools.quality.acceptance import check, load
+
+        self.assertEqual(check(root), [])
+        requirements, _, _ = load(root)
+        item = next(row for row in requirements["requirements"] if row["id"] == "P1A-12")
+        self.assertNotEqual(item["status"], "complete")
+        self.assertIn("behavioural_test", item["required_evidence"])

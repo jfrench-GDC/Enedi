@@ -1,0 +1,51 @@
+# Locked acceptance text. Status and evidence may move. The acceptance lines
+# may change only with an entry in approvals.yaml. See docs/acceptance/README.md.
+
+requirements:
+  - id: P1A-12
+    title: Executable field coverage
+    phase: p1a
+    acceptance:
+      - Every executable field has a runtime consumer
+      - Mutating the field changes observable behaviour
+      - Unrelated consumers remain unchanged
+      - Behaviour survives save and reload
+    required_evidence:
+      - behavioural_test
+      - negative_control
+      - persistence_test
+    evidence:
+      behavioural_test: engine/tests/test_executable_fields.py
+    status: partial
+    notes: >
+      1b8bf3e marked this complete because the compiler index and digest
+      changed. engine/tests/test_field_consumers.py still checks that compiler
+      record, and that record is not acceptance. The inventory test shows
+      eight edits change a later play. It does not cover every field, an
+      unrelated control, or save and reload.
+
+  - id: P1A-09
+    title: One canonical authoring document
+    phase: p1a
+    acceptance:
+      - A Studio document, the Rust ruleset, and the installed host plan round-trip with stable identities
+      - Supported mechanics keep the same executable result
+      - An unknown format is refused
+    required_evidence:
+      - behavioural_test
+      - persistence_test
+    status: partial
+
+  - id: P1A-11
+    title: Rehearsal and live play share execution
+    phase: p1a
+    acceptance:
+      - Rehearsal and live play agree on guards, nested calls, interruptions, timing, and progression
+      - Agreement is not limited to the check margin
+    required_evidence:
+      - behavioural_test
+      - negative_control
+    status: partial
+    notes: >
+      Margin, a payment, and a modifier addition already share resolution.
+      The rest of this acceptance line is still open.

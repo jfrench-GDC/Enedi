@@ -18,11 +18,11 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, TextInput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(not(feature = "native"))]
+use crate::keyring;
 use crate::model::Studio;
 use crate::shell;
 use crate::table::Launch;
-#[cfg(not(feature = "native"))]
-use crate::keyring;
 
 pub struct ModelDiscovery {
     url: String,
@@ -172,8 +172,7 @@ fn write_settings(account: &Account) -> std::io::Result<()> {
 }
 
 pub fn store(account: &Account) -> Result<(), String> {
-    write_settings(account)
-        .map_err(|error| format!("Could not save settings: {error}"))?;
+    write_settings(account).map_err(|error| format!("Could not save settings: {error}"))?;
     save_key(&account.api_key)
 }
 
@@ -230,7 +229,9 @@ fn save_key(key: &str) -> Result<(), String> {
             *stored = Some(key.to_string());
             Ok(())
         }
-        Err(error) => Err(format!("Could not save the API key to the system keychain: {error}")),
+        Err(error) => Err(format!(
+            "Could not save the API key to the system keychain: {error}"
+        )),
     }
 }
 
@@ -239,8 +240,10 @@ fn store_to(path: &Path, account: &Account) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let stamp = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH)
-        .unwrap_or_default().as_nanos();
+    let stamp = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
     let mut options = fs::OpenOptions::new();
     options.create_new(true).write(true);
@@ -298,7 +301,8 @@ fn http_get(url: &str) -> Result<String, String> {
     if hostport.is_empty() || hostport.starts_with(':') {
         return Err("That address needs a host.".into());
     }
-    if url.chars().any(|c| c.is_whitespace() || c.is_control()) || hostport.contains('@')
+    if url.chars().any(|c| c.is_whitespace() || c.is_control())
+        || hostport.contains('@')
         || url.contains(['?', '#'])
     {
         return Err("Use an Ollama base URL without credentials, query, or fragment.".into());
@@ -308,8 +312,11 @@ fn http_get(url: &str) -> Result<String, String> {
     } else {
         hostport.to_owned()
     };
-    let sockets = addr.to_socket_addrs().map_err(|_| "Could not resolve the Ollama address.")?;
-    let mut stream = sockets.take(6)
+    let sockets = addr
+        .to_socket_addrs()
+        .map_err(|_| "Could not resolve the Ollama address.")?;
+    let mut stream = sockets
+        .take(6)
         .find_map(|socket| TcpStream::connect_timeout(&socket, Duration::from_secs(2)).ok())
         .ok_or("Could not connect to Ollama at the configured address.")?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
@@ -463,7 +470,11 @@ fn voice_status() -> String {
 }
 
 pub fn voice_checking() -> bool {
-    !cfg!(test) && voice_slot().lock().unwrap_or_else(|err| err.into_inner()).is_none()
+    !cfg!(test)
+        && voice_slot()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .is_none()
 }
 
 fn voice_detail() -> String {
@@ -490,7 +501,10 @@ fn voice_detail() -> String {
             if err.is_empty() {
                 "Could not check dictation.".into()
             } else {
-                err.lines().last().unwrap_or("Could not check dictation.").to_string()
+                err.lines()
+                    .last()
+                    .unwrap_or("Could not check dictation.")
+                    .to_string()
             }
         }
         Err(_) => "Could not check dictation.".into(),
@@ -507,10 +521,18 @@ fn next_table(s: &Studio) -> String {
             } else {
                 launch.model.as_str()
             };
-            if launch.api_key.is_empty() && std::env::var("DM_OPENAI_KEY").ok().is_none_or(|key| key.trim().is_empty()) {
-                format!("API model: {model}. No key is configured; only unauthenticated endpoints can work.")
+            if launch.api_key.is_empty()
+                && std::env::var("DM_OPENAI_KEY")
+                    .ok()
+                    .is_none_or(|key| key.trim().is_empty())
+            {
+                format!(
+                    "API model: {model}. No key is configured; only unauthenticated endpoints can work."
+                )
             } else {
-                format!("API model: {model}. A key is configured; the provider has not been verified.")
+                format!(
+                    "API model: {model}. A key is configured; the provider has not been verified."
+                )
             }
         }
         "routed" => {
@@ -610,9 +632,10 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
 }
 
 pub(crate) fn api_fields(s: &Studio, k: &Kit) -> Vec<El> {
-    let mut fields = vec![
-        shell::prose(k, "The key is saved in this computer's keychain, not in the settings file."),
-    ];
+    let mut fields = vec![shell::prose(
+        k,
+        "The key is saved in this computer's keychain, not in the settings file.",
+    )];
     if !crate::hold::is_packaged() {
         fields.push(shell::prose(
             k,
@@ -719,11 +742,15 @@ impl Studio {
     }
 
     pub fn take_model_discovery(&mut self) -> bool {
-        let Some(discovery) = self.model_discovery.as_ref() else { return false; };
+        let Some(discovery) = self.model_discovery.as_ref() else {
+            return false;
+        };
         let result = match discovery.result.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("The Ollama check stopped before returning a result.".into()),
+            Err(TryRecvError::Disconnected) => {
+                Err("The Ollama check stopped before returning a result.".into())
+            }
         };
         let url_matches = discovery.url == self.ollama_url.text.trim();
         self.model_discovery = None;
@@ -797,8 +824,14 @@ mod tests {
         assert_eq!(launch.decider, "decider:1b");
         let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
         assert!(args.windows(2).any(|pair| pair == ["--provider", "routed"]));
-        assert!(args.windows(2).any(|pair| pair == ["--model", "narrator:8b"]));
-        assert!(args.windows(2).any(|pair| pair == ["--decider", "decider:1b"]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--model", "narrator:8b"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--decider", "decider:1b"])
+        );
 
         account.home = ModelHome::Api;
         account.api_model = "table-gm".into();
@@ -840,7 +873,10 @@ mod tests {
             r#"{"models":[{"name":"decider:1b"},{"name":"narrator:8b"},{"name":"narrator:8b"}]}"#,
         )
         .expect("tags");
-        assert_eq!(names, vec!["decider:1b".to_string(), "narrator:8b".to_string()]);
+        assert_eq!(
+            names,
+            vec!["decider:1b".to_string(), "narrator:8b".to_string()]
+        );
     }
 
     #[test]
@@ -856,17 +892,25 @@ mod tests {
             assert_eq!(line, "GET /api/tags HTTP/1.0\r\n");
             loop {
                 line.clear();
-                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
             }
-            client.write_all(b"HTTP/1.0 200 OK\r\n\r\n{\"models\":[{\"name\":\"local:1b\"}]}").unwrap();
+            client
+                .write_all(b"HTTP/1.0 200 OK\r\n\r\n{\"models\":[{\"name\":\"local:1b\"}]}")
+                .unwrap();
         });
-        assert_eq!(ollama_models(&format!("http://localhost:{port}")).unwrap(), ["local:1b"]);
+        assert_eq!(
+            ollama_models(&format!("http://localhost:{port}")).unwrap(),
+            ["local:1b"]
+        );
         server.join().unwrap();
     }
 
     #[test]
     fn settings_keep_preferences_but_do_not_serialize_api_keys() {
-        let legacy = serde_json::from_str::<Account>(r#"{"name":"Keeper","api_key":"old-secret"}"#).unwrap();
+        let legacy =
+            serde_json::from_str::<Account>(r#"{"name":"Keeper","api_key":"old-secret"}"#).unwrap();
         assert_eq!(legacy.launch().api_key, "old-secret");
         let saved = serde_json::to_string(&legacy).unwrap();
         assert!(saved.contains("Keeper"));

@@ -79,7 +79,11 @@ pub struct Return {
 const AREAS: &[&str] = &["Engine", "Characters", "Kit", "World", "Book", "Scenario"];
 
 fn text_of(row: &Value, key: &str) -> String {
-    row.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    row.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn words(value: &Value) -> String {
@@ -99,12 +103,17 @@ fn words(value: &Value) -> String {
 fn pretty(key: &str) -> String {
     let spaced = key.replace(['_', '-', '.'], " ");
     let mut chars = spaced.chars();
-    chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+    chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
 }
 
 /// Everything the open ruleset can be searched for. Only data an author may see is read.
 pub fn index(s: &Studio) -> Vec<Doc> {
-    let Some(book) = s.open_book_doc() else { return Vec::new() };
+    let Some(book) = s.open_book_doc() else {
+        return Vec::new();
+    };
     let mut docs = Vec::new();
 
     // Engine: procedures, the groups they sit in, and the values they read.
@@ -116,7 +125,9 @@ pub fn index(s: &Studio) -> Vec<Doc> {
         if !groups.contains(&group) {
             groups.push(group.clone());
         }
-        let label = Some(text_of(proc, "label")).filter(|label| !label.is_empty()).unwrap_or_else(|| id.clone());
+        let label = Some(text_of(proc, "label"))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| id.clone());
         let terms = [
             text_of(proc, "when"),
             proc.get("inputs").map(words).unwrap_or_default(),
@@ -145,10 +156,14 @@ pub fn index(s: &Studio) -> Vec<Doc> {
         });
     }
     // The Values page names each setting under a section; search uses the same words.
-    let mut named: std::collections::BTreeMap<&str, (&str, &str)> = std::collections::BTreeMap::new();
+    let mut named: std::collections::BTreeMap<&str, (&str, &str)> =
+        std::collections::BTreeMap::new();
     for section in &book.ruling_sections {
         for field in &section.fields {
-            named.insert(field.key.as_str(), (field.label.as_str(), section.title.as_str()));
+            named.insert(
+                field.key.as_str(),
+                (field.label.as_str(), section.title.as_str()),
+            );
         }
     }
     for (key, value) in &book.mechanics {
@@ -177,10 +192,22 @@ pub fn index(s: &Studio) -> Vec<Doc> {
 
     // Characters: the premades the ruleset ships and the ones it adds.
     let mut people: Vec<(String, &Value)> = Vec::new();
-    if let Some(shipped) = book.character_library.get("shipped").and_then(Value::as_array) {
-        people.extend(shipped.iter().map(|row| (format!("ship:{}", text_of(row, "id")), row)));
+    if let Some(shipped) = book
+        .character_library
+        .get("shipped")
+        .and_then(Value::as_array)
+    {
+        people.extend(
+            shipped
+                .iter()
+                .map(|row| (format!("ship:{}", text_of(row, "id")), row)),
+        );
     }
-    people.extend(book.characters.iter().map(|row| (format!("own:{}", text_of(row, "id")), row)));
+    people.extend(
+        book.characters
+            .iter()
+            .map(|row| (format!("own:{}", text_of(row, "id")), row)),
+    );
     for (pick, row) in people {
         let name = text_of(row, "name");
         if name.is_empty() {
@@ -198,11 +225,17 @@ pub fn index(s: &Studio) -> Vec<Doc> {
     }
 
     // Kit: templates in every library.
-    let libraries: Vec<(String, String)> =
-        book.kit.kind_specs().into_iter().map(|spec| (spec.id, spec.label)).collect();
+    let libraries: Vec<(String, String)> = book
+        .kit
+        .kind_specs()
+        .into_iter()
+        .map(|spec| (spec.id, spec.label))
+        .collect();
     for (kind, label) in libraries {
         for (id, row) in book.kit.table(&kind) {
-            let name = Some(text_of(row, "name")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone());
+            let name = Some(text_of(row, "name"))
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| id.clone());
             docs.push(Doc {
                 area: "Kit",
                 kind: "Template",
@@ -210,7 +243,10 @@ pub fn index(s: &Studio) -> Vec<Doc> {
                 id: id.clone(),
                 parent: format!("Kit / {label}"),
                 terms: text_of(row, "notes"),
-                route: Route::Kit { kind: kind.clone(), id: id.clone() },
+                route: Route::Kit {
+                    kind: kind.clone(),
+                    id: id.clone(),
+                },
             });
         }
     }
@@ -221,7 +257,9 @@ pub fn index(s: &Studio) -> Vec<Doc> {
         match world.get(family) {
             Some(Value::Object(map)) => {
                 for (id, row) in map {
-                    let name = Some(text_of(row, "label")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone());
+                    let name = Some(text_of(row, "label"))
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| id.clone());
                     docs.push(Doc {
                         area: "World",
                         kind: "World row",
@@ -229,7 +267,10 @@ pub fn index(s: &Studio) -> Vec<Doc> {
                         id: id.clone(),
                         parent: format!("World / {label}"),
                         terms: String::new(),
-                        route: Route::World { family, id: id.clone() },
+                        route: Route::World {
+                            family,
+                            id: id.clone(),
+                        },
                     });
                 }
             }
@@ -242,7 +283,10 @@ pub fn index(s: &Studio) -> Vec<Doc> {
                         id: value.to_string(),
                         parent: format!("World / {label}"),
                         terms: String::new(),
-                        route: Route::World { family, id: value.to_string() },
+                        route: Route::World {
+                            family,
+                            id: value.to_string(),
+                        },
                     });
                 }
             }
@@ -262,7 +306,9 @@ pub fn index(s: &Studio) -> Vec<Doc> {
             route: Route::Chapter(chapter.id.clone()),
         });
         for entry in &chapter.entries {
-            let title = Some(entry.title.clone()).filter(|title| !title.trim().is_empty()).unwrap_or_else(|| entry.id.clone());
+            let title = Some(entry.title.clone())
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or_else(|| entry.id.clone());
             docs.push(Doc {
                 area: "Book",
                 kind: "Entry",
@@ -270,7 +316,10 @@ pub fn index(s: &Studio) -> Vec<Doc> {
                 id: entry.id.clone(),
                 parent: format!("Book / {}", chapter.title),
                 terms: entry.text.chars().take(400).collect(),
-                route: Route::Entry { chapter: chapter.id.clone(), id: entry.id.clone() },
+                route: Route::Entry {
+                    chapter: chapter.id.clone(),
+                    id: entry.id.clone(),
+                },
             });
         }
     }
@@ -291,33 +340,48 @@ pub fn index(s: &Studio) -> Vec<Doc> {
             docs.push(Doc {
                 area: "Scenario",
                 kind: "Place",
-                title: Some(place.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| place.id.clone()),
+                title: Some(place.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| place.id.clone()),
                 id: place.id.clone(),
                 parent: parent.clone(),
                 terms: format!("{} {}", place.description, place.climate),
-                route: Route::Place { scenario: scene.id.clone(), id: place.id.clone() },
+                route: Route::Place {
+                    scenario: scene.id.clone(),
+                    id: place.id.clone(),
+                },
             });
         }
         for person in &scene.people {
             docs.push(Doc {
                 area: "Scenario",
                 kind: "Person",
-                title: Some(person.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| person.id.clone()),
+                title: Some(person.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| person.id.clone()),
                 id: person.id.clone(),
                 parent: parent.clone(),
                 terms: person.personality.clone(),
-                route: Route::Person { scenario: scene.id.clone(), id: person.id.clone() },
+                route: Route::Person {
+                    scenario: scene.id.clone(),
+                    id: person.id.clone(),
+                },
             });
         }
         for item in &scene.items {
             docs.push(Doc {
                 area: "Scenario",
                 kind: "Item",
-                title: Some(item.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| item.id.clone()),
+                title: Some(item.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| item.id.clone()),
                 id: item.id.clone(),
                 parent: parent.clone(),
                 terms: String::new(),
-                route: Route::Item { scenario: scene.id.clone(), id: item.id.clone() },
+                route: Route::Item {
+                    scenario: scene.id.clone(),
+                    id: item.id.clone(),
+                },
             });
         }
     }
@@ -359,7 +423,16 @@ pub fn rank(docs: &[Doc], query: &str, area: &str) -> Vec<Doc> {
         .filter(|doc| area.is_empty() || doc.area == area)
         .filter_map(|doc| {
             let points = score(doc, query);
-            (points > 0).then(|| (points, AREAS.iter().position(|a| *a == doc.area).unwrap_or(AREAS.len()), doc))
+            (points > 0).then(|| {
+                (
+                    points,
+                    AREAS
+                        .iter()
+                        .position(|a| *a == doc.area)
+                        .unwrap_or(AREAS.len()),
+                    doc,
+                )
+            })
         })
         .collect();
     hits.sort_by(|a, b| {
@@ -371,7 +444,10 @@ pub fn rank(docs: &[Doc], query: &str, area: &str) -> Vec<Doc> {
 }
 
 fn draft(s: &Studio, key: &str) -> String {
-    s.drafts.get(key).map(|edit| edit.text.clone()).unwrap_or_default()
+    s.drafts
+        .get(key)
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default()
 }
 
 pub fn is_open(s: &Studio) -> bool {
@@ -384,7 +460,11 @@ pub fn query(s: &Studio) -> String {
 
 pub fn area(s: &Studio) -> String {
     let wanted = draft(s, AREA);
-    AREAS.iter().find(|a| **a == wanted).map(|a| a.to_string()).unwrap_or_default()
+    AREAS
+        .iter()
+        .find(|a| **a == wanted)
+        .map(|a| a.to_string())
+        .unwrap_or_default()
 }
 
 pub fn at(s: &Studio) -> usize {
@@ -452,7 +532,8 @@ pub fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         NavAction::Move { step, .. } => {
-            if let Some(target) = step.target(Some(at(s).min(shown.saturating_sub(1))), shown, true) {
+            if let Some(target) = step.target(Some(at(s).min(shown.saturating_sub(1))), shown, true)
+            {
                 move_to(s, target);
             }
             true
@@ -470,7 +551,10 @@ pub fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// The slash key opens the panel from a ruleset page, outside any text field.
 pub fn on_slash(s: &mut Studio, ev: &KeyEvent, tx: &Tx) -> bool {
     let plain = !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
-    if !plain || !matches!(&ev.key, Key::Text(text) if text == "/") || tx.focused().is_some_and(|key| key == "find-input") {
+    if !plain
+        || !matches!(&ev.key, Key::Text(text) if text == "/")
+        || tx.focused().is_some_and(|key| key == "find-input")
+    {
         return false;
     }
     if is_open(s) || !available(s) {
@@ -481,7 +565,10 @@ pub fn on_slash(s: &mut Studio, ev: &KeyEvent, tx: &Tx) -> bool {
 }
 
 fn same_place(left: &Return, right: &Return) -> bool {
-    left.tool == right.tool && left.book == right.book && left.selection == right.selection && position(left) == position(right)
+    left.tool == right.tool
+        && left.book == right.book
+        && left.selection == right.selection
+        && position(left) == position(right)
 }
 
 fn position(place: &Return) -> Vec<(String, String)> {
@@ -548,7 +635,9 @@ fn restore(s: &mut Studio, from: Return) {
     }
     // A field reload keeps every @ draft. Back returns to the place that was saved,
     // so a beat or other page opened after that snapshot does not stay open.
-    s.drafts.retain(|key, _| !key.starts_with('@') || saved.iter().any(|(saved_key, _)| saved_key == key));
+    s.drafts.retain(|key, _| {
+        !key.starts_with('@') || saved.iter().any(|(saved_key, _)| saved_key == key)
+    });
     s.world_test_refresh();
 }
 
@@ -566,7 +655,10 @@ pub fn back(s: &mut Studio) {
 
 /// The place Back would open, when there is one.
 pub fn back_label(s: &Studio) -> Option<String> {
-    s.find_return.as_ref().or(s.trail.last()).map(|place| place.label.clone())
+    s.find_return
+        .as_ref()
+        .or(s.trail.last())
+        .map(|place| place.label.clone())
 }
 
 /// Open one result: the page, the record and the field, with its ancestors showing.
@@ -589,7 +681,7 @@ pub fn go(s: &mut Studio, doc: &Doc, tx: &mut Tx) {
         }
         Route::Setting(key) => {
             s.show_engine_values();
-            
+
             format!("value-{key}")
         }
         Route::Character(pick) => {
@@ -661,17 +753,37 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
 
     let mut areas = row().w_full().gap(6.0).flex_wrap().role("tablist");
     let mut options = vec![String::new()];
-    options.extend(AREAS.iter().filter(|a| docs.iter().any(|doc| doc.area == **a)).map(|a| a.to_string()));
+    options.extend(
+        AREAS
+            .iter()
+            .filter(|a| docs.iter().any(|doc| doc.area == **a))
+            .map(|a| a.to_string()),
+    );
     for option in options {
         let on = option == area;
-        let label = if option.is_empty() { "All".to_string() } else { option.clone() };
+        let label = if option.is_empty() {
+            "All".to_string()
+        } else {
+            option.clone()
+        };
         let pick = option.clone();
         areas = areas.child(
             Button::new(label.clone())
-                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if on {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .on_press(move |studio: &mut Studio| set_area(studio, &pick))
                 .build(k)
-                .key(format!("find-area-{}", if option.is_empty() { "all".into() } else { option.to_lowercase() }))
+                .key(format!(
+                    "find-area-{}",
+                    if option.is_empty() {
+                        "all".into()
+                    } else {
+                        option.to_lowercase()
+                    }
+                ))
                 .role("tab")
                 .label(label)
                 .checked(on),
@@ -693,7 +805,15 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         list = list.child(
             shell::kicker(
                 k,
-                &format!("{} {}", found.len(), if found.len() == 1 { "result" } else { "results" }),
+                &format!(
+                    "{} {}",
+                    found.len(),
+                    if found.len() == 1 {
+                        "result"
+                    } else {
+                        "results"
+                    }
+                ),
             )
             .key("find-count"),
         );
@@ -714,7 +834,11 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
                 .py(7.0)
                 .center_y()
                 .radius(3.0)
-                .fill(if on { shell::bone().alpha(0.12) } else { rune::Color::TRANSPARENT })
+                .fill(if on {
+                    shell::bone().alpha(0.12)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
                 .hover_fill(shell::bone().alpha(0.08))
                 .on_press_tx(move |studio: &mut Studio, tx: &mut Tx| go(studio, &target, tx))
                 .child(
@@ -729,8 +853,20 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(0.0)
-                        .child(text(doc.title.clone()).font(k.ty.body_medium).color(shell::bone()).truncate_fade().min_w(0.0))
-                        .child(text(doc.parent.clone()).font(k.ty.small).color(shell::muted()).truncate_fade().min_w(0.0)),
+                        .child(
+                            text(doc.title.clone())
+                                .font(k.ty.body_medium)
+                                .color(shell::bone())
+                                .truncate_fade()
+                                .min_w(0.0),
+                        )
+                        .child(
+                            text(doc.parent.clone())
+                                .font(k.ty.small)
+                                .color(shell::muted())
+                                .truncate_fade()
+                                .min_w(0.0),
+                        ),
                 ),
         );
     }
@@ -760,7 +896,16 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         .border(1.0, shell::bone().alpha(0.14))
         .child(field)
         .child(areas)
-        .child(col().w_full().min_h(0.0).grow(1.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list))
+        .child(
+            col()
+                .w_full()
+                .min_h(0.0)
+                .grow(1.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        )
         .child(
             text("Up and Down to move, Enter to open, Esc to close".to_string())
                 .font(k.ty.small)
@@ -810,7 +955,10 @@ mod tests {
             doc("Engine", "Open the pool", "open_pool", ""),
             doc("Engine", "Poolside", "poolside", ""),
         ];
-        let order: Vec<String> = rank(&docs, "pool", "").into_iter().map(|doc| doc.title).collect();
+        let order: Vec<String> = rank(&docs, "pool", "")
+            .into_iter()
+            .map(|doc| doc.title)
+            .collect();
         assert_eq!(order, ["Pool", "Poolside", "Open the pool", "Resting well"]);
         // Case and accents do not matter; several words must all be present.
         assert_eq!(rank(&docs, "OPEN POOL", "").len(), 1);

@@ -9,7 +9,10 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("rules.json");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=Info.plist");
-        println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", manifest.join("Info.plist").display());
+        println!(
+            "cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+            manifest.join("Info.plist").display()
+        );
     }
     println!("cargo:rerun-if-changed=build_catalog.py");
     println!("cargo:rerun-if-changed=../engine/dmcore/book.py");
@@ -46,7 +49,10 @@ fn python_program() -> String {
     };
     for candidate in candidates {
         let ok = Command::new(candidate)
-            .args(["-c", "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)"])
+            .args([
+                "-c",
+                "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

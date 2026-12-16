@@ -59,7 +59,8 @@ pub fn list_ext(dir: &Path, extensions: &[&str]) -> Vec<String> {
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_string();
-            if entry.path().is_file() && safe_name(&name, extensions).as_deref() == Some(name.as_str())
+            if entry.path().is_file()
+                && safe_name(&name, extensions).as_deref() == Some(name.as_str())
             {
                 Some(name)
             } else {
@@ -87,7 +88,9 @@ pub fn list(dir: &Path) -> Vec<String> {
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_string();
-            if entry.path().is_file() && safe_name(&name, EXTENSIONS).as_deref() == Some(name.as_str()) {
+            if entry.path().is_file()
+                && safe_name(&name, EXTENSIONS).as_deref() == Some(name.as_str())
+            {
                 Some(name)
             } else {
                 None
@@ -103,9 +106,8 @@ pub fn store(dir: &Path, source: &Path) -> Result<String, String> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "That file has no name.".to_string())?;
-    let safe = safe_name(raw, EXTENSIONS).ok_or_else(|| {
-        "Use an audio file: ogg, mp3, wav, m4a, aac, flac, or webm.".to_string()
-    })?;
+    let safe = safe_name(raw, EXTENSIONS)
+        .ok_or_else(|| "Use an audio file: ogg, mp3, wav, m4a, aac, flac, or webm.".to_string())?;
     let len = fs::metadata(source)
         .map_err(|_| "That file could not be read.".to_string())?
         .len();
@@ -163,7 +165,12 @@ fn read_pcm(path: &Path) -> Result<Brought, String> {
         hint.with_extension(&ext.to_ascii_lowercase());
     }
     let probed = symphonia::default::get_probe()
-        .format(&hint, source, &FormatOptions::default(), &MetadataOptions::default())
+        .format(
+            &hint,
+            source,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
         .map_err(|_| "That file could not be converted to FLAC.".to_string())?;
     let mut format = probed.format;
     let track = format
@@ -213,7 +220,11 @@ fn read_pcm(path: &Path) -> Result<Brought, String> {
     if samples.is_empty() || channels == 0 {
         return Err("That file could not be converted to FLAC.".into());
     }
-    Ok(Brought { samples, channels, rate })
+    Ok(Brought {
+        samples,
+        channels,
+        rate,
+    })
 }
 
 fn pcm16(sample: f32) -> i32 {
@@ -226,12 +237,7 @@ fn to_flac(pcm: &Brought) -> Result<Vec<u8>, String> {
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
 
-    let source = flacenc::source::MemSource::from_samples(
-        &pcm.samples,
-        pcm.channels,
-        16,
-        pcm.rate,
-    );
+    let source = flacenc::source::MemSource::from_samples(&pcm.samples, pcm.channels, 16, pcm.rate);
     let config = flacenc::config::Encoder::default()
         .into_verified()
         .map_err(|_| "That file could not be converted to FLAC.".to_string())?;
@@ -249,9 +255,8 @@ pub fn store_file(dir: &Path, source: &Path, extensions: &[&str]) -> Result<Stri
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "That file has no name.".to_string())?;
-    let safe = safe_name(raw, extensions).ok_or_else(|| {
-        format!("Use a {} file.", extensions.join(", "))
-    })?;
+    let safe = safe_name(raw, extensions)
+        .ok_or_else(|| format!("Use a {} file.", extensions.join(", ")))?;
     let len = fs::metadata(source)
         .map_err(|_| "That file could not be read.".to_string())?
         .len();
@@ -288,7 +293,11 @@ fn safe_name(name: &str, extensions: &[&str]) -> Option<String> {
             cleaned.push('-');
         }
     }
-    let cleaned = cleaned.trim_matches(['.', '-']).chars().take(60).collect::<String>();
+    let cleaned = cleaned
+        .trim_matches(['.', '-'])
+        .chars()
+        .take(60)
+        .collect::<String>();
     let cleaned = cleaned.trim_matches(['.', '-']).to_string();
     if cleaned.is_empty() {
         None
@@ -451,22 +460,14 @@ impl LoopSpan {
     pub fn with_start(self, start: f32) -> Self {
         let end = self.end.clamp(LOOP_GAP, 1.0);
         let start = finite(start).clamp(0.0, end - LOOP_GAP);
-        Self {
-            start,
-            end,
-            ..self
-        }
+        Self { start, end, ..self }
     }
 
     /// Move the end mark. It stays right of the start by [`LOOP_GAP`].
     pub fn with_end(self, end: f32) -> Self {
         let start = self.start.clamp(0.0, 1.0 - LOOP_GAP);
         let end = finite(end).clamp(start + LOOP_GAP, 1.0);
-        Self {
-            start,
-            end,
-            ..self
-        }
+        Self { start, end, ..self }
     }
 
     pub fn with_crossfade(self, crossfade: f32) -> Self {
@@ -534,7 +535,11 @@ impl LoopSpan {
 /// Equal-power loop crossfade. `t` is 0 at the start of the overlap and 1 at the end.
 /// The squares of the two gains sum to 1, so the seam stays at the same loudness.
 pub fn cross_gains(t: f64) -> (f32, f32) {
-    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let angle = t * std::f64::consts::FRAC_PI_2;
     (angle.cos() as f32, angle.sin() as f32)
 }
@@ -622,7 +627,11 @@ pub fn cutoff_unit(hz: f32) -> f32 {
 }
 
 pub fn cutoff_hz(unit: f32) -> f32 {
-    let unit = if unit.is_finite() { unit.clamp(0.0, 1.0) } else { 0.0 };
+    let unit = if unit.is_finite() {
+        unit.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     80.0 * (12_000.0_f32 / 80.0).powf(unit)
 }
 
@@ -640,7 +649,15 @@ pub struct Biquad {
 
 impl Biquad {
     pub fn new() -> Self {
-        Self { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, z1: 0.0, z2: 0.0 }
+        Self {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
 
     pub fn set(&mut self, filter: ToneFilter, cutoff: f32, resonance: f32, rate: f32) {
@@ -893,7 +910,11 @@ pub fn roll() -> (f32, f32) {
 }
 
 fn lerp(from: f32, to: f32, unit: f32) -> f32 {
-    let unit = if unit.is_finite() { unit.clamp(0.0, 1.0) } else { 0.0 };
+    let unit = if unit.is_finite() {
+        unit.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     from + (to - from) * unit
 }
 
@@ -1002,7 +1023,8 @@ pub fn create_playlist(
 
 pub fn append_takes(dir: &Path, playlist_file: &str, more: &[String]) -> Result<String, String> {
     let path = dir.join(playlist_file);
-    let existing = read_playlist(&path).ok_or_else(|| "That playlist is not in the library.".to_string())?;
+    let existing =
+        read_playlist(&path).ok_or_else(|| "That playlist is not in the library.".to_string())?;
     let mut takes = existing.takes;
     takes.extend(more.iter().cloned());
     write_playlist(&path, &takes, existing.span)?;
@@ -1015,13 +1037,20 @@ pub fn pick_take(takes: &[String], previous: &str, unit: f32) -> Option<String> 
     if takes.is_empty() {
         return None;
     }
-    let pool: Vec<&String> = takes.iter().filter(|take| take.as_str() != previous).collect();
+    let pool: Vec<&String> = takes
+        .iter()
+        .filter(|take| take.as_str() != previous)
+        .collect();
     let pool = if pool.is_empty() {
         takes.iter().collect::<Vec<_>>()
     } else {
         pool
     };
-    let unit = if unit.is_finite() { unit.clamp(0.0, 0.999) } else { 0.0 };
+    let unit = if unit.is_finite() {
+        unit.clamp(0.0, 0.999)
+    } else {
+        0.0
+    };
     let index = (unit * pool.len() as f32) as usize;
     pool.get(index).map(|take| (*take).clone())
 }
@@ -1094,7 +1123,11 @@ mod tests {
         let wide_pcm = read_pcm(&library.join(&wide_name)).unwrap();
         assert_eq!(wide_pcm.channels, 2);
         assert!(wide_pcm.samples[0] > 4_000, "left {}", wide_pcm.samples[0]);
-        assert!(wide_pcm.samples[1] < -4_000, "right {}", wide_pcm.samples[1]);
+        assert!(
+            wide_pcm.samples[1] < -4_000,
+            "right {}",
+            wide_pcm.samples[1]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1125,7 +1158,8 @@ mod tests {
     fn tone_wav() -> Vec<u8> {
         let mut frames = Vec::new();
         for i in 0..800 {
-            let sample = (2800.0 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 8000.0).sin()) as i16;
+            let sample =
+                (2800.0 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 8000.0).sin()) as i16;
             frames.extend(sample.to_le_bytes());
         }
         let mut header = Vec::new();
@@ -1187,7 +1221,11 @@ mod tests {
         assert!((loaded.cutoff - 400.0).abs() < 1e-3);
         assert!((loaded.resonance - 1.4).abs() < 1e-3);
         assert!(loaded.start < loaded.end);
-        fs::write(dir.join("night-bed.loop.json"), "{\"start\":0.1,\"end\":0.9}\n").unwrap();
+        fs::write(
+            dir.join("night-bed.loop.json"),
+            "{\"start\":0.1,\"end\":0.9}\n",
+        )
+        .unwrap();
         let legacy = read_span(&audio);
         assert!((legacy.gain - 1.0).abs() < 1e-4);
         assert!(legacy.looping);
@@ -1254,14 +1292,23 @@ mod tests {
         assert!((low_level - 0.2).abs() < 1e-4);
         assert!((high_level - 0.8).abs() < 1e-4);
 
-        let file = create_playlist(&dir, "foot-l.mp3", &["foot-r.mp3".into(), "foot-l.mp3".into()], span).unwrap();
+        let file = create_playlist(
+            &dir,
+            "foot-l.mp3",
+            &["foot-r.mp3".into(), "foot-l.mp3".into()],
+            span,
+        )
+        .unwrap();
         append_takes(&dir, &file, &["scuff.mp3".into()]).unwrap();
         let list = read_playlist(&dir.join(&file)).unwrap();
         assert_eq!(list.takes, vec!["foot-l.mp3", "foot-r.mp3", "scuff.mp3"]);
         assert_eq!(list.span.role, SoundRole::Sfx);
         let again = pick_take(&list.takes, "foot-l.mp3", 0.0).unwrap();
         assert_ne!(again, "foot-l.mp3");
-        assert_eq!(pick_take(&list.takes, "foot-l.mp3", 0.0).as_deref(), Some("foot-r.mp3"));
+        assert_eq!(
+            pick_take(&list.takes, "foot-l.mp3", 0.0).as_deref(),
+            Some("foot-r.mp3")
+        );
         assert_eq!(playlists(&dir).len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }

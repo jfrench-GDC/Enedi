@@ -44,11 +44,27 @@ On bone, the nav is bone with a 1px ink rule. It is not a frosted navy bar.
 | Dark kicker | `#C4AA88` | Kickers inside a marketing `.ink` band |
 | Reading ink | `#2B2119` | Body type on the Book column (`paper::ink`) |
 | Reading soft | `#715F4D` | Secondary type on the Book column |
-| Success | `#3d7a52` | Status text for a verified or saved state |
-| Warning | `#C6A15A` | Status text only. `folk_hex` turns this gold into oxblood when it is used as a fill |
-| Danger | `#c44a3a` | Status text for a refusal or broken state |
+| Success, warning, danger, focus | `design/tokens.yaml` | Text and focus, one pair per surface |
 
-Oxblood is the accent. Do not add a second brass call-to-action. `#C6A15A` is a warning tint, not a brand colour.
+Oxblood is the accent and the primary action fill. Bone `#F5E8D0` on oxblood is 7.85:1. Oxblood as text on ink is 1.91:1, so it is not a text colour on the dark chrome. Focus on ink is bone. Success, warning, and danger each have an on-paper colour and an on-ink colour in `design/tokens.yaml`. `#3d7a52`, `#C6A15A`, and `#c44a3a` fail AA on at least one of the two surfaces. `tools/quality/contrast.py` rejects a pair under 4.5:1. `#C6A15A` remains a fill that `folk_hex` remaps to oxblood, not a warning text colour.
+
+## Layout targets
+
+Authoring chrome follows `design/references/workbench-v1.3/index.html`.
+
+| Element | Workbench |
+| --- | --- |
+| Desktop frame | 220px rail, fluid centre, inspector `clamp(315px, 25vw, 388px)` |
+| At 1200px and below | 183px rail, 296px inspector |
+| At 1020px and below | The rail becomes the menu. The inspector column is 314px |
+| Narrow window | The inspector is a drawer, `min(93vw, 360px)` |
+| Buttons | `min-height: 36px`, 7px gap |
+| Body | 17px, 18px on the wide editor |
+| Titles | IM Fell. Page title `clamp(30px, 3vw, 44px)`. List titles 21px |
+| Paper column | 23px padding, 19px by 17px when the window is narrow |
+| Inspector | 29px by 25px padding |
+
+One primary action per task. One inspector. Advanced settings stay closed until asked. A status is written once. Human-readable names come before identifiers.
 
 ## Typography
 

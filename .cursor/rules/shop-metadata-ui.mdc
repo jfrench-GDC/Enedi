@@ -1,6 +1,12 @@
 ---
 description: Shop inspector attribution and status UI — keep roles and values separate
-alwaysApply: true
+globs:
+  - "studio/src/shell.rs"
+  - "studio/src/catalog.rs"
+  - "studio/src/library.rs"
+  - "studio/src/exchange.rs"
+  - "studio/src/model.rs"
+alwaysApply: false
 ---
 
 # Shop metadata UI

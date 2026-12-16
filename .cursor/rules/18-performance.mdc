@@ -1,0 +1,14 @@
+---
+description: Keep authoring and play responsive
+globs:
+  - "studio/src/**/*.rs"
+  - "core/src/**/*.rs"
+  - "engine/dmcore/**/*.py"
+alwaysApply: false
+---
+
+# Performance
+
+A keystroke in an editor does not recompile the whole campaign. A screenshot or playtest harness does not run on the path a player uses. Lists that can grow search instead of rendering every row into one layout. Do not add a per-frame allocation on the Studio shell or a second full-document walk beside one that already exists.
+
+There is no numeric budget in CI yet. If a change makes Try It, save, or a desk action wait on work the user did not ask for, say so in the pull request.

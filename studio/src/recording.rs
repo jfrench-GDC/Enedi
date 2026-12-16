@@ -14,9 +14,12 @@ pub struct Recording {
 
 impl Recording {
     pub fn start() -> Result<Self, String> {
-        let device = cpal::default_host().default_input_device()
+        let device = cpal::default_host()
+            .default_input_device()
             .ok_or("No microphone was found. Check the system input settings.")?;
-        let supported = device.default_input_config().map_err(|error| error.to_string())?;
+        let supported = device
+            .default_input_config()
+            .map_err(|error| error.to_string())?;
         let config = supported.config();
         let channels = usize::from(config.channels);
         let rate = config.sample_rate.0;
@@ -36,7 +39,9 @@ impl Recording {
                         if let Ok(mut pcm) = samples.try_lock() {
                             let remaining = limit.saturating_sub(pcm.len());
                             pcm.extend(data.chunks_exact(channels).take(remaining).map(|frame| {
-                                let mono = frame.iter().map(|sample| ($scale)(*sample)).sum::<f32>() / channels as f32;
+                                let mono =
+                                    frame.iter().map(|sample| ($scale)(*sample)).sum::<f32>()
+                                        / channels as f32;
                                 (mono.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16
                             }));
                         }
@@ -55,15 +60,28 @@ impl Recording {
             cpal::SampleFormat::I16 => capture!(i16, |v| f32::from(v) / 32768.0),
             cpal::SampleFormat::U16 => capture!(u16, |v| (f32::from(v) - 32768.0) / 32768.0),
             other => return Err(format!("Unsupported microphone format: {other}.")),
-        }.map_err(|error| format!("Could not open the microphone: {error}"))?;
-        stream.play().map_err(|error| format!("Could not start recording: {error}"))?;
-        Ok(Self { stream, samples, error, rate, limit, started: web_time::Instant::now() })
+        }
+        .map_err(|error| format!("Could not open the microphone: {error}"))?;
+        stream
+            .play()
+            .map_err(|error| format!("Could not start recording: {error}"))?;
+        Ok(Self {
+            stream,
+            samples,
+            error,
+            rate,
+            limit,
+            started: web_time::Instant::now(),
+        })
     }
 
     pub fn finished(&self) -> bool {
-        self.started.elapsed() >= std::time::Duration::from_secs(60) ||
-            self.samples.lock().is_ok_and(|samples| samples.len() >= self.limit) ||
-            self.error.lock().is_ok_and(|error| error.is_some())
+        self.started.elapsed() >= std::time::Duration::from_secs(60)
+            || self
+                .samples
+                .lock()
+                .is_ok_and(|samples| samples.len() >= self.limit)
+            || self.error.lock().is_ok_and(|error| error.is_some())
     }
 
     pub fn stop(self) -> Result<Vec<u8>, String> {
@@ -71,7 +89,10 @@ impl Recording {
         if let Some(error) = self.error.lock().map_err(|_| "Recording failed.")?.take() {
             return Err(format!("Recording interrupted: {error}"));
         }
-        let samples = self.samples.lock().map_err(|_| "Could not read the recording.")?;
+        let samples = self
+            .samples
+            .lock()
+            .map_err(|_| "Could not read the recording.")?;
         if samples.is_empty() {
             return Err("No audio was captured. Check microphone permission and try again.".into());
         }

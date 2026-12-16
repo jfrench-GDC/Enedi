@@ -86,15 +86,17 @@ fn face_text(value: &Value) -> String {
 
 fn describe(receipt: &Value) -> Result<String, String> {
     if receipt["pending"].is_object() {
-        let prompt = receipt["pending"]["prompt"].as_str().unwrap_or("Choose an answer");
+        let prompt = receipt["pending"]["prompt"]
+            .as_str()
+            .unwrap_or("Choose an answer");
         return Ok(format!("Waiting · {prompt}"));
     }
     if receipt["accepted"] != true {
         return Err(receipt["reason"].as_str().unwrap_or("Check refused").into());
     }
     let trace = receipt["trace"].as_array();
-    let mut message = if let Some(reading) = trace
-        .and_then(|rows| rows.iter().find(|row| row.get("margin").is_some()))
+    let mut message = if let Some(reading) =
+        trace.and_then(|rows| rows.iter().find(|row| row.get("margin").is_some()))
     {
         let success = receipt["outputs"]
             .as_object()
@@ -108,7 +110,9 @@ fn describe(receipt: &Value) -> Result<String, String> {
             reading["threshold"],
             reading["margin"].as_i64().ok_or("Missing margin")?
         )
-    } else if let Some(face) = trace.and_then(|rows| rows.iter().find(|row| row.get("face").is_some())) {
+    } else if let Some(face) =
+        trace.and_then(|rows| rows.iter().find(|row| row.get("face").is_some()))
+    {
         format!("Rolled {}", face_text(&face["face"]))
     } else {
         "Ran".into()
@@ -144,11 +148,16 @@ fn resolve(input: &Value) -> Result<String, String> {
         serde_json::from_value(imported["draft"].clone()).map_err(|e| e.to_string())?;
     let id = input["procedure"].as_str().ok_or("Missing procedure")?;
     let positions: Vec<i64> = input["face"].as_i64().into_iter().collect();
-    let seed = if positions.is_empty() { getrandom::u64().map_err(|_| "Could not seed the test roll")? } else { 1 };
+    let seed = if positions.is_empty() {
+        getrandom::u64().map_err(|_| "Could not seed the test roll")?
+    } else {
+        1
+    };
     let mut commands = vec![json!({"kind":"play","seat":"actor.seat.player",
         "action":format!("actor.action.{id}"),"positions":positions})];
     if let Some(option) = input["option"].as_str().filter(|text| !text.is_empty()) {
-        commands.push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
+        commands
+            .push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
     }
     let case = json!({"seed":seed,"commands":commands});
     let result = rehearsal::rehearse(
@@ -183,9 +192,11 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
     if !eligible(s) {
         return None;
     }
-    let roll = proc["steps"]
-        .as_array()
-        .and_then(|steps| steps.iter().find(|step| step["op"] == "roll" && step["count"]["lit"] == 1));
+    let roll = proc["steps"].as_array().and_then(|steps| {
+        steps
+            .iter()
+            .find(|step| step["op"] == "roll" && step["count"]["lit"] == 1)
+    });
     let choice = choice_step(proc);
     let faces = roll.and_then(|step| face_count(s, step));
     if faces.is_none() && choice.is_none() {

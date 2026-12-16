@@ -7,7 +7,13 @@ use crate::audio::LoopSpan;
 pub struct Voice;
 
 impl Voice {
-    pub fn open(_path: &Path, _span: LoopSpan, _level: f32, _speed: f32, _at: f64) -> Result<Self, String> {
+    pub fn open(
+        _path: &Path,
+        _span: LoopSpan,
+        _level: f32,
+        _speed: f32,
+        _at: f64,
+    ) -> Result<Self, String> {
         Err("Sound plays in the desktop app.".into())
     }
 

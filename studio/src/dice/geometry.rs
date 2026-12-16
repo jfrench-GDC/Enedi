@@ -84,7 +84,10 @@ pub struct Model {
 
 impl Model {
     pub fn reading_face(&self) -> &Facet {
-        self.facets.iter().find(|f| f.reading).expect("every die has a reading face")
+        self.facets
+            .iter()
+            .find(|f| f.reading)
+            .expect("every die has a reading face")
     }
 }
 
@@ -134,7 +137,11 @@ fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: V, b: V) -> V {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn norm(a: V) -> f64 {
     dot(a, a).sqrt()
@@ -143,7 +150,10 @@ fn unit(a: V) -> V {
     mul(a, 1.0 / norm(a).max(1e-12))
 }
 fn mean(vs: &[V]) -> V {
-    mul(vs.iter().fold([0.0; 3], |acc, v| add(acc, *v)), 1.0 / vs.len() as f64)
+    mul(
+        vs.iter().fold([0.0; 3], |acc, v| add(acc, *v)),
+        1.0 / vs.len() as f64,
+    )
 }
 
 fn qmul(a: Q, b: Q) -> Q {
@@ -159,14 +169,21 @@ fn qaxis(axis: V, angle: f64) -> Q {
     [(angle / 2.0).cos(), a[0], a[1], a[2]]
 }
 fn rot(q: Q, v: V) -> V {
-    let r = qmul(qmul(q, [0.0, v[0], v[1], v[2]]), [q[0], -q[1], -q[2], -q[3]]);
+    let r = qmul(
+        qmul(q, [0.0, v[0], v[1], v[2]]),
+        [q[0], -q[1], -q[2], -q[3]],
+    );
     [r[1], r[2], r[3]]
 }
 /// The turn that carries direction `a` onto direction `b`.
 fn align(a: V, b: V) -> Q {
     let d = dot(a, b);
     if d < -0.99999 {
-        let side = if a[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let side = if a[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
         return qaxis(cross(a, side), std::f64::consts::PI);
     }
     let c = cross(a, b);
@@ -194,7 +211,10 @@ fn slerp(a: Q, b: Q, t: f64) -> Q {
         return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
     }
     let theta = d.min(1.0).acos();
-    blend(((1.0 - t) * theta).sin() / theta.sin(), (t * theta).sin() / theta.sin())
+    blend(
+        ((1.0 - t) * theta).sin() / theta.sin(),
+        (t * theta).sin() / theta.sin(),
+    )
 }
 
 /// One flat face of a solid: its corners in order, outward normal and centre.
@@ -230,8 +250,12 @@ fn hull(v: &[V]) -> Vec<Face> {
                 if above {
                     n = mul(n, -1.0);
                 }
-                let mut ids: Vec<usize> =
-                    ds.iter().enumerate().filter(|(_, d)| d.abs() < 1e-5).map(|(l, _)| l).collect();
+                let mut ids: Vec<usize> = ds
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| d.abs() < 1e-5)
+                    .map(|(l, _)| l)
+                    .collect();
                 if seen.contains(&ids) {
                     continue;
                 }
@@ -245,7 +269,9 @@ fn hull(v: &[V]) -> Vec<Face> {
                         let d = sub(v[q], c);
                         dot(d, w).atan2(dot(d, u))
                     };
-                    angle(*a).partial_cmp(&angle(*b)).unwrap_or(std::cmp::Ordering::Equal)
+                    angle(*a)
+                        .partial_cmp(&angle(*b))
+                        .unwrap_or(std::cmp::Ordering::Equal)
                 });
                 out.push(Face { ids, n, c });
             }
@@ -266,7 +292,12 @@ fn mesh(v: Vec<V>) -> Mesh {
 
 /// The solid whose corners are the face-planes of `m`.
 fn dual(m: &Mesh) -> Mesh {
-    mesh(m.faces.iter().map(|f| mul(f.n, 1.0 / dot(f.n, f.c))).collect())
+    mesh(
+        m.faces
+            .iter()
+            .map(|f| mul(f.n, 1.0 / dot(f.n, f.c)))
+            .collect(),
+    )
 }
 
 fn family_index(family: Family) -> usize {
@@ -306,13 +337,22 @@ fn meshes() -> &'static [Mesh; 6] {
         for j in 0..5 {
             for z in [-1.0, 1.0] {
                 let t = 2.0 * std::f64::consts::PI * j as f64 / 5.0
-                    + if z > 0.0 { std::f64::consts::PI / 5.0 } else { 0.0 };
+                    + if z > 0.0 {
+                        std::f64::consts::PI / 5.0
+                    } else {
+                        0.0
+                    };
                 anti.push([t.cos(), t.sin(), z * 0.46]);
             }
         }
         let ico = mesh(ico);
         [
-            mesh(vec![[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, -1.0, -1.0]]),
+            mesh(vec![
+                [1.0, 1.0, 1.0],
+                [-1.0, -1.0, 1.0],
+                [-1.0, 1.0, -1.0],
+                [1.0, -1.0, -1.0],
+            ]),
             mesh(cube),
             mesh(vec![
                 [1.0, 0.0, 0.0],
@@ -362,7 +402,10 @@ fn resting(family: Family, mesh: &Mesh, face: &Face) -> Q {
         let roll = std::f64::consts::FRAC_PI_2 - best.1[1].atan2(best.1[0]);
         flat = qmul(qaxis([0.0, 0.0, 1.0], roll), flat);
     }
-    qmul(qaxis([0.0, 1.0, 0.0], yaw), qmul(qaxis([1.0, 0.0, 0.0], pitch), flat))
+    qmul(
+        qaxis([0.0, 1.0, 0.0], yaw),
+        qmul(qaxis([1.0, 0.0, 0.0], pitch), flat),
+    )
 }
 
 /// Hull of 2D points (monotone chain), counter-clockwise.
@@ -402,7 +445,11 @@ fn coin() -> Model {
     }
     Model {
         outline: rim.clone(),
-        facets: vec![Facet { pts: rim, reading: true, bevel: false }],
+        facets: vec![Facet {
+            pts: rim,
+            reading: true,
+            bevel: false,
+        }],
         reading: [50.0, 50.0],
         ring: Some(([50.0, 50.0], 35.0)),
     }
@@ -431,11 +478,26 @@ pub fn model_at(family: Family, plant: f32) -> Model {
         if index != 0 && area(&pts) < 0.3 {
             continue;
         }
-        facets.push(Facet { pts, reading: index == 0, bevel: index != 0 });
+        facets.push(Facet {
+            pts,
+            reading: index == 0,
+            bevel: index != 0,
+        });
     }
     let all: Vec<P> = facets.iter().flat_map(|f| f.pts.iter().copied()).collect();
-    let reading_at = centroid(&facets.iter().find(|f| f.reading).expect("reading face faces the camera").pts);
-    Model { outline: hull2d(&all), facets, reading: reading_at, ring: None }
+    let reading_at = centroid(
+        &facets
+            .iter()
+            .find(|f| f.reading)
+            .expect("reading face faces the camera")
+            .pts,
+    );
+    Model {
+        outline: hull2d(&all),
+        facets,
+        reading: reading_at,
+        ring: None,
+    }
 }
 
 /// How far from the tile centre the result sits, in points, for a tile `tile` wide.
@@ -525,10 +587,21 @@ mod tests {
         ] {
             assert_eq!(face_count(family), faces, "{}", family.label());
             let shown = model(family).facets.len();
-            assert!(shown >= 1 && shown <= faces / 2 + 3, "{} shows {shown} faces", family.label());
+            assert!(
+                shown >= 1 && shown <= faces / 2 + 3,
+                "{} shows {shown} faces",
+                family.label()
+            );
         }
-        assert_eq!(model(Family::D20).facets.len() > 4, true, "a d20 shows several faces");
-        assert!(model(Family::D6).facets.len() >= 2, "a cube turned a little shows its sides");
+        assert_eq!(
+            model(Family::D20).facets.len() > 4,
+            true,
+            "a d20 shows several faces"
+        );
+        assert!(
+            model(Family::D6).facets.len() >= 2,
+            "a cube turned a little shows its sides"
+        );
     }
 
     #[test]
@@ -556,10 +629,19 @@ mod tests {
             for step in 0..=10 {
                 let body = model_at(family, step as f32 / 10.0);
                 let reading = body.reading_face();
-                assert!(area(&reading.pts) > 20.0, "{} reading face visible at {step}", family.label());
+                assert!(
+                    area(&reading.pts) > 20.0,
+                    "{} reading face visible at {step}",
+                    family.label()
+                );
                 if let Some(prev) = last {
-                    let jump: f32 = (body.reading[0] - prev[0]).abs() + (body.reading[1] - prev[1]).abs();
-                    assert!(jump < 14.0, "{} result jumps {jump} between frames", family.label());
+                    let jump: f32 =
+                        (body.reading[0] - prev[0]).abs() + (body.reading[1] - prev[1]).abs();
+                    assert!(
+                        jump < 14.0,
+                        "{} result jumps {jump} between frames",
+                        family.label()
+                    );
                 }
                 last = Some(body.reading);
             }
@@ -570,7 +652,10 @@ mod tests {
     fn the_d4_changes_pose_as_it_lands() {
         assert_ne!(reading_offset(4, 0.0, 100.0), reading_offset(4, 1.0, 100.0));
         let rest = model_at(Family::D4, 1.0).facets.len();
-        assert!(rest >= 2, "a d4 at rest is turned enough to show a neighbouring face");
+        assert!(
+            rest >= 2,
+            "a d4 at rest is turned enough to show a neighbouring face"
+        );
     }
 
     #[test]
@@ -589,7 +674,11 @@ mod tests {
                 1.0,
                 100.0,
             );
-            assert!(dx.abs() < 25.0 && dy.abs() < 25.0, "{}: ({dx}, {dy})", family.label());
+            assert!(
+                dx.abs() < 25.0 && dy.abs() < 25.0,
+                "{}: ({dx}, {dy})",
+                family.label()
+            );
         }
     }
 }

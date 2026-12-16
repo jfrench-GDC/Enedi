@@ -24,7 +24,11 @@ pub struct Check {
 }
 
 fn check(level: Level, text: impl Into<String>, fix: Option<DesignTool>) -> Check {
-    Check { level, text: text.into(), fix }
+    Check {
+        level,
+        text: text.into(),
+        fix,
+    }
 }
 
 fn int(row: &Value, key: &str) -> i64 {
@@ -53,7 +57,11 @@ impl Studio {
                     .collect()
             })
             .unwrap_or_default();
-        if from_book.is_empty() { self.forge_attrs() } else { from_book }
+        if from_book.is_empty() {
+            self.forge_attrs()
+        } else {
+            from_book
+        }
     }
 
     /// Ability names the engine page authored.
@@ -71,14 +79,20 @@ impl Studio {
     }
 
     pub fn ruleset_checks(&self) -> Vec<Check> {
-        let Some(book) = self.open_book_doc() else { return Vec::new() };
+        let Some(book) = self.open_book_doc() else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         out.extend(engine_check(book));
         if book.name.trim().is_empty() {
             out.push(check(Level::Fail, "The ruleset has no name.", None));
         }
         if book.credit.designer.trim().is_empty() && book.credit.author.trim().is_empty() {
-            out.push(check(Level::Warn, "No designer or author is credited.", None));
+            out.push(check(
+                Level::Warn,
+                "No designer or author is credited.",
+                None,
+            ));
         }
         out.extend(self.kit_checks(book));
         let has_cast = !book.characters.is_empty()
@@ -88,7 +102,11 @@ impl Studio {
                 .and_then(Value::as_array)
                 .is_some_and(|rows| !rows.is_empty());
         if !has_cast {
-            out.push(check(Level::Warn, "No premade characters to start from.", None));
+            out.push(check(
+                Level::Warn,
+                "No premade characters to start from.",
+                None,
+            ));
         }
         if out.iter().all(|c| c.level == Level::Ok) {
             out.push(check(Level::Ok, "Nothing is missing.", None));
@@ -99,20 +117,34 @@ impl Studio {
     fn kit_checks(&self, book: &Book) -> Vec<Check> {
         let mut out = Vec::new();
         let attrs = self.design_attrs();
-        let statuses: Vec<String> = self.status_choices().into_iter().map(|(id, _)| id).collect();
-        let tags: Vec<String> = self.damage_tag_choices().into_iter().map(|(id, _)| id).collect();
+        let statuses: Vec<String> = self
+            .status_choices()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let tags: Vec<String> = self
+            .damage_tag_choices()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         let items = book.kit.table("items");
 
         let foes_bad = book
             .kit
             .table("enemies")
             .values()
-            .filter(|row| int(row, "hp") <= 0 || text_of(row, "damage").trim().is_empty() && row.get("attack_table").is_none())
+            .filter(|row| {
+                int(row, "hp") <= 0
+                    || text_of(row, "damage").trim().is_empty() && row.get("attack_table").is_none()
+            })
             .count();
         if foes_bad > 0 {
             out.push(check(
                 Level::Fail,
-                format!("{} no hit points or no damage.", plural(foes_bad, "enemy has", "enemies have")),
+                format!(
+                    "{} no hit points or no damage.",
+                    plural(foes_bad, "enemy has", "enemies have")
+                ),
                 Some(DesignTool::Kit),
             ));
         }
@@ -138,7 +170,12 @@ impl Studio {
             if let Some(effect) = row.get("effect").filter(|v| v.is_object()) {
                 effect_status(effect, &mut unknown_status, &mut missing_grant);
             }
-            for ability in row.get("abilities").and_then(Value::as_array).into_iter().flatten() {
+            for ability in row
+                .get("abilities")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 let check_row = ability.get("check");
                 let who = check_row.map(|c| text_of(c, "ability")).unwrap_or("");
                 if !who.is_empty() && !attrs.iter().any(|a| a == who) {
@@ -158,28 +195,40 @@ impl Studio {
         if unknown_attr > 0 {
             out.push(check(
                 Level::Warn,
-                format!("{} on an ability this ruleset does not have.", plural(unknown_attr, "check rolls", "checks roll")),
+                format!(
+                    "{} on an ability this ruleset does not have.",
+                    plural(unknown_attr, "check rolls", "checks roll")
+                ),
                 Some(DesignTool::Kit),
             ));
         }
         if unknown_status > 0 {
             out.push(check(
                 Level::Warn,
-                format!("{} a condition missing from the World list.", plural(unknown_status, "effect names", "effects name")),
+                format!(
+                    "{} a condition missing from the World list.",
+                    plural(unknown_status, "effect names", "effects name")
+                ),
                 Some(DesignTool::World),
             ));
         }
         if unknown_tag > 0 {
             out.push(check(
                 Level::Warn,
-                format!("{} a tag missing from the World list.", plural(unknown_tag, "check uses", "checks use")),
+                format!(
+                    "{} a tag missing from the World list.",
+                    plural(unknown_tag, "check uses", "checks use")
+                ),
                 Some(DesignTool::World),
             ));
         }
         if missing_grant > 0 {
             out.push(check(
                 Level::Fail,
-                format!("{} an item the Kit does not have.", plural(missing_grant, "effect grants", "effects grant")),
+                format!(
+                    "{} an item the Kit does not have.",
+                    plural(missing_grant, "effect grants", "effects grant")
+                ),
                 Some(DesignTool::Kit),
             ));
         }
@@ -195,7 +244,10 @@ impl Studio {
         if lockless > 0 {
             out.push(check(
                 Level::Fail,
-                format!("{} opened by an item the Kit does not have.", plural(lockless, "puzzle is", "puzzles are")),
+                format!(
+                    "{} opened by an item the Kit does not have.",
+                    plural(lockless, "puzzle is", "puzzles are")
+                ),
                 Some(DesignTool::Kit),
             ));
         }
@@ -213,10 +265,12 @@ fn has_procedures(book: &Book) -> bool {
 
 fn engine_check(book: &Book) -> Option<Check> {
     Some(match book.runtime_status.as_str() {
-        "builtin" | "declarative" | "authored" => {
-            check(Level::Ok, "Runs on its own engine.", None)
-        }
-        "invalid" => check(Level::Fail, "The engine has errors and cannot start a game.", Some(DesignTool::Engine)),
+        "builtin" | "declarative" | "authored" => check(Level::Ok, "Runs on its own engine.", None),
+        "invalid" => check(
+            Level::Fail,
+            "The engine has errors and cannot start a game.",
+            Some(DesignTool::Engine),
+        ),
         "" => {
             if has_procedures(book) {
                 check(Level::Ok, "Runs from the procedures on this ruleset.", None)
@@ -261,7 +315,9 @@ pub struct Step {
 impl Studio {
     /// The order a ruleset is built in, and how far along each part is.
     pub fn build_steps(&self) -> Vec<Step> {
-        let Some(book) = self.open_book_doc() else { return Vec::new() };
+        let Some(book) = self.open_book_doc() else {
+            return Vec::new();
+        };
         let has_cast = !book.characters.is_empty()
             || book
                 .character_library
@@ -271,16 +327,19 @@ impl Studio {
         let kit_filled = ["items", "cards", "enemies", "npcs", "puzzles", "tokens"]
             .iter()
             .any(|kind| !book.kit.table(kind).is_empty());
-        let written = book.chapters.iter().flat_map(|c| &c.entries).any(|entry| {
-            !entry.locked && entry.kind != "bound" && !entry.text.trim().is_empty()
-        });
+        let written =
+            book.chapters.iter().flat_map(|c| &c.entries).any(|entry| {
+                !entry.locked && entry.kind != "bound" && !entry.text.trim().is_empty()
+            });
         vec![
             Step {
                 go: Where::Tool(DesignTool::Engine),
                 title: "How it rolls",
                 hint: "Pick the dice and the numbers. The right side shows the odds they give.",
-                done: matches!(book.runtime_status.as_str(), "builtin" | "declarative" | "authored")
-                    || has_procedures(book),
+                done: matches!(
+                    book.runtime_status.as_str(),
+                    "builtin" | "declarative" | "authored"
+                ) || has_procedures(book),
             },
             Step {
                 go: Where::Tool(DesignTool::Table),
@@ -317,12 +376,15 @@ impl Studio {
 
     fn at_step(&self, go: Where) -> bool {
         match go {
-            Where::Tool(tool) => self.design_tool() == Some(tool)
-                && !(tool == DesignTool::Table && self.settings_tab_is("Characters")),
+            Where::Tool(tool) => {
+                self.design_tool() == Some(tool)
+                    && !(tool == DesignTool::Table && self.settings_tab_is("Characters"))
+            }
             Where::Tab(tab) => {
                 self.settings_tab_is(tab)
                     && (self.design_tool() == Some(DesignTool::Table)
-                        || (tab == "Characters" && self.design_tool() == Some(DesignTool::Characters)))
+                        || (tab == "Characters"
+                            && self.design_tool() == Some(DesignTool::Characters)))
             }
             Where::Book => self.design_tool() == Some(DesignTool::Book),
         }
@@ -397,7 +459,11 @@ pub fn rail(s: &Studio, k: &Kit) -> El {
         .pt(12.0)
         .child(shell::kicker(
             k,
-            if problems == 0 { "Ready to play" } else { "Before it can be played" },
+            if problems == 0 {
+                "Ready to play"
+            } else {
+                "Before it can be played"
+            },
         ));
     for (index, item) in checks.iter().enumerate() {
         let mark = match item.level {
@@ -406,9 +472,19 @@ pub fn rail(s: &Studio, k: &Kit) -> El {
             Level::Fail => "✕",
         };
         let line = format!("{mark}  {}", item.text);
-        let mut entry = col().w_full().gap(4.0).padding(8.0).key(format!("check-{index}")).child(
-            text(line).font(k.ty.small).color(shell::cream().alpha(0.85)).wrap().w_full().min_w(0.0),
-        );
+        let mut entry = col()
+            .w_full()
+            .gap(4.0)
+            .padding(8.0)
+            .key(format!("check-{index}"))
+            .child(
+                text(line)
+                    .font(k.ty.small)
+                    .color(shell::cream().alpha(0.85))
+                    .wrap()
+                    .w_full()
+                    .min_w(0.0),
+            );
         if let Some(tool) = item.fix {
             entry = entry.child(
                 Button::new(format!("Open {}", tool.label()))
@@ -448,7 +524,10 @@ mod tests {
     fn broken_references_are_named_and_point_at_the_tool() {
         let mut s = fork();
         s.show_kit();
-        s.selection = Selection::KitEntry { kind: "items".into(), id: "crowbar".into() };
+        s.selection = Selection::KitEntry {
+            kind: "items".into(),
+            id: "crowbar".into(),
+        };
         s.load_fields();
         s.set_kit_effect_field("grant", "no-such-thing");
         s.set_kit_effect_field("status", "Petrified");
@@ -460,7 +539,11 @@ mod tests {
             && c.text.contains("World list")
             && c.fix == Some(DesignTool::World)));
         s.world_list_add("statuses", "Petrified");
-        assert!(!s.ruleset_checks().iter().any(|c| c.text.contains("condition missing")));
+        assert!(
+            !s.ruleset_checks()
+                .iter()
+                .any(|c| c.text.contains("condition missing"))
+        );
     }
 
     #[test]
@@ -470,6 +553,10 @@ mod tests {
         for book in s.books.iter_mut().filter(|b| b.id == id) {
             book.runtime_status = "book_only".into();
         }
-        assert!(s.ruleset_checks().iter().any(|c| c.fix == Some(DesignTool::Engine)));
+        assert!(
+            s.ruleset_checks()
+                .iter()
+                .any(|c| c.fix == Some(DesignTool::Engine))
+        );
     }
 }

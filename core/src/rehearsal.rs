@@ -193,8 +193,7 @@ impl<'a> Trial<'a> {
                 mods.extend(&find!(self.r.conditions, "condition", key).modifiers)
             }
             for m in mods.into_iter().filter(|m| m.target == *k) {
-                n = n
-                    .checked_add(self.base(&m.delta)?)
+                n = crate::resolution::checked_add(n, self.base(&m.delta)?)
                     .ok_or("Modifier overflow")?;
             }
         }
@@ -202,7 +201,7 @@ impl<'a> Trial<'a> {
     }
     fn adjust(&mut self, key: &str, delta: i64) -> Result<()> {
         let before = self.state.balances[key];
-        let after = before.checked_add(delta).ok_or("Balance overflow")?;
+        let after = crate::resolution::checked_add(before, delta).ok_or("Balance overflow")?;
         let b = if key.split('.').nth(1) == Some("track") {
             find!(self.r.tracks, "track", key)
         } else {
@@ -285,13 +284,7 @@ impl<'a> Trial<'a> {
         Ok(v)
     }
     fn holds(&self, op: Rel, left: i64, right: i64) -> bool {
-        match op {
-            Rel::Eq => left == right,
-            Rel::Gt => left > right,
-            Rel::Lt => left < right,
-            Rel::Gte => left >= right,
-            Rel::Lte => left <= right,
-        }
+        crate::resolution::holds(op, left, right)
     }
     fn ensure_guard(&self, guard: &Guard) -> Result<()> {
         let ok = match guard {

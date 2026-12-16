@@ -77,6 +77,15 @@ def compile_authoring(document: dict) -> dict:
     return _call(compile_json, json.dumps(document, allow_nan=False))
 
 
+def compile_bundle(document: dict) -> dict:
+    """Compile a Studio document. The same function Studio calls in-process."""
+    try:
+        from enedi_core import compile_bundle as compile_json
+    except ImportError as exc:
+        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(compile_json, json.dumps(document, allow_nan=False))
+
+
 def import_checks(profile: dict) -> dict:
     """Return a reversible, procedure-only draft without changing the saved profile."""
     try:

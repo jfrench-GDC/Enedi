@@ -2,11 +2,11 @@
 //! each [`Voice`] is a slot mixed onto that bus. Opening or ending a voice
 //! never creates or tears down a device stream, so beds and SFX do not glitch.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::collections::HashMap;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use symphonia::core::audio::SampleBuffer;
@@ -42,24 +42,33 @@ fn load(path: &Path) -> Result<Pcm, String> {
     }
     let pcm = decode(path)?;
     if let Ok(mut guard) = cache().lock() {
-        guard.insert(key, Pcm {
-            samples: Arc::clone(&pcm.samples),
-            rate: pcm.rate,
-            channels: pcm.channels,
-        });
+        guard.insert(
+            key,
+            Pcm {
+                samples: Arc::clone(&pcm.samples),
+                rate: pcm.rate,
+                channels: pcm.channels,
+            },
+        );
     }
     Ok(pcm)
 }
 
 fn decode(path: &Path) -> Result<Pcm, String> {
-    let file = File::open(path).map_err(|_| "The file could not be read for a filter.".to_string())?;
+    let file =
+        File::open(path).map_err(|_| "The file could not be read for a filter.".to_string())?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
         hint.with_extension(&ext.to_ascii_lowercase());
     }
     let probed = symphonia::default::get_probe()
-        .format(&hint, source, &FormatOptions::default(), &MetadataOptions::default())
+        .format(
+            &hint,
+            source,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
         .map_err(|_| "This file can't take a filter. Playback stays unfiltered.".to_string())?;
     let mut format = probed.format;
     let track = format
@@ -76,7 +85,9 @@ fn decode(path: &Path) -> Result<Pcm, String> {
         if packet.track_id() != track_id {
             continue;
         }
-        let Ok(decoded) = decoder.decode(&packet) else { continue };
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
         if decoded.frames() == 0 {
             continue;
         }
@@ -100,7 +111,11 @@ fn decode(path: &Path) -> Result<Pcm, String> {
     if interleaved.is_empty() || channels == 0 {
         return Err("This file has no audio to filter.".into());
     }
-    Ok(Pcm { samples: Arc::new(interleaved), rate, channels })
+    Ok(Pcm {
+        samples: Arc::new(interleaved),
+        rate,
+        channels,
+    })
 }
 
 struct Shared {
@@ -151,7 +166,8 @@ impl Shared {
         };
         self.filter.store(kind, Ordering::Relaxed);
         self.cutoff.store(bits(span.cutoff), Ordering::Relaxed);
-        self.resonance.store(bits(span.resonance), Ordering::Relaxed);
+        self.resonance
+            .store(bits(span.resonance), Ordering::Relaxed);
         self.gain.store(
             bits((span.gain * level).clamp(0.0, crate::audio::GAIN_MAX)),
             Ordering::Relaxed,
@@ -160,9 +176,12 @@ impl Shared {
         self.looping.store(span.looping, Ordering::Relaxed);
         self.start.store(bits(span.start), Ordering::Relaxed);
         self.end.store(bits(span.end), Ordering::Relaxed);
-        self.crossfade.store(bits(span.crossfade.max(0.0)), Ordering::Relaxed);
-        self.fade_in.store(bits(span.fade_in.max(0.0)), Ordering::Relaxed);
-        self.fade_out.store(bits(span.fade_out.max(0.0)), Ordering::Relaxed);
+        self.crossfade
+            .store(bits(span.crossfade.max(0.0)), Ordering::Relaxed);
+        self.fade_in
+            .store(bits(span.fade_in.max(0.0)), Ordering::Relaxed);
+        self.fade_out
+            .store(bits(span.fade_out.max(0.0)), Ordering::Relaxed);
     }
 
     /// Mix this voice into `data` (additive). Silent when paused or ended.
@@ -183,7 +202,8 @@ impl Shared {
         let end = f64::from(unbits(&self.end).clamp(0.0, 1.0)) * frames;
         let end = end.max(start + 1.0);
         let region = (end - start).max(1.0);
-        let lead = (f64::from(unbits(&self.crossfade)) * f64::from(file_rate)).clamp(0.0, region * 0.5);
+        let lead =
+            (f64::from(unbits(&self.crossfade)) * f64::from(file_rate)).clamp(0.0, region * 0.5);
         let fade_in = f64::from(unbits(&self.fade_in));
         let fade_out = f64::from(unbits(&self.fade_out));
         let first = self.laps.load(Ordering::Relaxed) == 0;
@@ -198,7 +218,16 @@ impl Shared {
             let end_s = end / f64::from(file_rate);
             let mut heard = [0.0f32; 8];
             for channel in 0..file_channels.min(8) {
-                let sample = mixed(samples, pos, start, end, lead, looping, channel, file_channels);
+                let sample = mixed(
+                    samples,
+                    pos,
+                    start,
+                    end,
+                    lead,
+                    looping,
+                    channel,
+                    file_channels,
+                );
                 let filtered = if channel < biquads.len() {
                     biquads[channel].process(sample)
                 } else {
@@ -215,7 +244,12 @@ impl Shared {
                 }
                 heard[channel] = level * gain;
             }
-            mix_frame(&heard[..file_channels.min(8)], device_channels, &mut index, data);
+            mix_frame(
+                &heard[..file_channels.min(8)],
+                device_channels,
+                &mut index,
+                data,
+            );
             pos += step;
             if looping && pos >= end {
                 pos = start + lead.min(region * 0.5);
@@ -266,7 +300,8 @@ fn mixed(
     let along = ((pos - (end - lead)) / lead).clamp(0.0, 1.0);
     let (out_gain, in_gain) = cross_gains(along);
     let incoming = start + (pos - (end - lead));
-    at(samples, pos, channel, channels) * out_gain + at(samples, incoming, channel, channels) * in_gain
+    at(samples, pos, channel, channels) * out_gain
+        + at(samples, incoming, channel, channels) * in_gain
 }
 
 #[cfg(test)]
@@ -297,7 +332,11 @@ fn at(samples: &[f32], frame: f64, channel: usize, channels: usize) -> f32 {
     if frames == 0 {
         return 0.0;
     }
-    let frame = if frame.is_finite() { frame.max(0.0) } else { 0.0 };
+    let frame = if frame.is_finite() {
+        frame.max(0.0)
+    } else {
+        0.0
+    };
     let index = (frame.floor() as usize).min(frames - 1);
     let next = (index + 1).min(frames - 1);
     let frac = (frame - index as f64) as f32;
@@ -387,9 +426,7 @@ impl Bus {
     }
 }
 
-fn open_stream(
-    voices: Arc<Mutex<Vec<VoiceSlot>>>,
-) -> Result<(cpal::Stream, f32), String> {
+fn open_stream(voices: Arc<Mutex<Vec<VoiceSlot>>>) -> Result<(cpal::Stream, f32), String> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -468,7 +505,13 @@ impl Drop for Voice {
 }
 
 impl Voice {
-    pub fn open(path: &Path, span: LoopSpan, level: f32, speed: f32, at: f64) -> Result<Self, String> {
+    pub fn open(
+        path: &Path,
+        span: LoopSpan,
+        level: f32,
+        speed: f32,
+        at: f64,
+    ) -> Result<Self, String> {
         let bus = bus()?;
         let pcm = load(path)?;
         let file_channels = pcm.channels.max(1);
@@ -524,7 +567,9 @@ impl Voice {
 
     pub fn seek(&self, fraction: f32) {
         let frame = f64::from(fraction.clamp(0.0, 1.0)) * self.frames;
-        self.shared.frame.store(frame_bits(frame), Ordering::Relaxed);
+        self.shared
+            .frame
+            .store(frame_bits(frame), Ordering::Relaxed);
         self.shared.ended.store(false, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
     }

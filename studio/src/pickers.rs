@@ -81,11 +81,20 @@ pub fn number(
     range: std::ops::RangeInclusive<i64>,
     on_commit: impl Fn(&mut Studio, i64) + 'static,
 ) -> El {
-    number_opt(k, s, key, label, Some(value), range, false, move |s, picked| {
-        if let Some(picked) = picked {
-            on_commit(s, picked);
-        }
-    })
+    number_opt(
+        k,
+        s,
+        key,
+        label,
+        Some(value),
+        range,
+        false,
+        move |s, picked| {
+            if let Some(picked) = picked {
+                on_commit(s, picked);
+            }
+        },
+    )
 }
 
 /// An integer field that may be left empty (`None` is "not set"). The box follows the saved
@@ -193,7 +202,11 @@ pub fn choice_chips(
         let chip_key = format!("{key}-{value}");
         line = line.child(
             Button::new(shown.clone())
-                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if on {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .on_press(move |s: &mut Studio| press(s, &value))
                 .build(k)
                 .key(chip_key),
@@ -290,6 +303,10 @@ pub fn card(k: &Kit, title: &str, key: &str) -> El {
         .child(
             text(title.to_string())
                 .font(k.ty.body_medium)
-                .color(if k.dark { shell::bone() } else { crate::paper::ink() }),
+                .color(if k.dark {
+                    shell::bone()
+                } else {
+                    crate::paper::ink()
+                }),
         )
 }

@@ -13,8 +13,12 @@ use crate::platform::{self, Apply, Fail, Session};
 use crate::shell;
 
 const PAGE: i64 = 50;
-pub const BAN_LENGTHS: [(&str, Option<u64>); 4] =
-    [("1 day", Some(86_400)), ("7 days", Some(7 * 86_400)), ("30 days", Some(30 * 86_400)), ("Permanent", None)];
+pub const BAN_LENGTHS: [(&str, Option<u64>); 4] = [
+    ("1 day", Some(86_400)),
+    ("7 days", Some(7 * 86_400)),
+    ("30 days", Some(30 * 86_400)),
+    ("Permanent", None),
+];
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -99,11 +103,13 @@ impl Users {
 
 fn load(session: &Session, search: &str, offset: i64) -> Result<(Stats, Vec<UserRow>), String> {
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
-    let stats = platform::rest("POST", "rpc/admin_stats", &token, Some(&json!({}))).map_err(Fail::text)?;
+    let stats =
+        platform::rest("POST", "rpc/admin_stats", &token, Some(&json!({}))).map_err(Fail::text)?;
     if !stats.ok() {
         return Err(stats.refusal("Enedi could not read account stats").text());
     }
-    let stats: Stats = serde_json::from_str(&stats.body).map_err(|_| "Account stats were unreadable.".to_string())?;
+    let stats: Stats = serde_json::from_str(&stats.body)
+        .map_err(|_| "Account stats were unreadable.".to_string())?;
     let list = platform::rest(
         "POST",
         "rpc/admin_users",
@@ -114,17 +120,26 @@ fn load(session: &Session, search: &str, offset: i64) -> Result<(Stats, Vec<User
     if !list.ok() {
         return Err(list.refusal("Enedi could not list accounts").text());
     }
-    let rows: Vec<UserRow> = serde_json::from_str(&list.body).map_err(|_| "The account list was unreadable.".to_string())?;
+    let rows: Vec<UserRow> = serde_json::from_str(&list.body)
+        .map_err(|_| "The account list was unreadable.".to_string())?;
     Ok((stats, rows))
 }
 
 fn sessions(session: &Session, user_id: &str) -> Result<Vec<UserSession>, String> {
-    let reply = platform::auth_post(session, "admin/list-user-sessions", &json!({ "userId": user_id })).map_err(Fail::text)?;
+    let reply = platform::auth_post(
+        session,
+        "admin/list-user-sessions",
+        &json!({ "userId": user_id }),
+    )
+    .map_err(Fail::text)?;
     if !reply.ok() {
         return Err(reply.refusal("Enedi could not list sessions").text());
     }
     let value: Value = serde_json::from_str(&reply.body).unwrap_or_default();
-    Ok(serde_json::from_value(value.get("sessions").cloned().unwrap_or_default()).unwrap_or_default())
+    Ok(
+        serde_json::from_value(value.get("sessions").cloned().unwrap_or_default())
+            .unwrap_or_default(),
+    )
 }
 
 /// One admin action: the Better Auth path, its body, and what to say when it worked.
@@ -138,7 +153,12 @@ fn act(session: &Session, path: &str, body: Value, done: &str) -> Result<String,
 
 fn send_reset(email: &str) -> Result<String, String> {
     let reply = platform::send(
-        platform::agent().post(&format!("{}/forget-password/email-otp", platform::auth_url())).set("Origin", "http://localhost"),
+        platform::agent()
+            .post(&format!(
+                "{}/forget-password/email-otp",
+                platform::auth_url()
+            ))
+            .set("Origin", "http://localhost"),
         Some(&json!({ "email": email })),
     )
     .map_err(Fail::text)?;
@@ -150,16 +170,30 @@ fn send_reset(email: &str) -> Result<String, String> {
 
 /// User agent → "Safari on macOS"-style label. The raw string stays out of view.
 pub fn device(agent: &str) -> String {
-    let browser = [("Edg/", "Edge"), ("Chrome/", "Chrome"), ("Firefox/", "Firefox"), ("Safari/", "Safari"), ("EnediStudio", "Enedi Studio"), ("curl/", "curl")]
-        .iter()
-        .filter(|(needle, _)| agent.contains(needle))
-        .map(|(_, name)| *name)
-        .find(|name| *name != "Safari" || !agent.contains("Chrome/"))
-        .unwrap_or("Unknown app");
-    let os = [("Windows", "Windows"), ("Mac OS X", "macOS"), ("Macintosh", "macOS"), ("iPhone", "iOS"), ("Android", "Android"), ("Linux", "Linux")]
-        .iter()
-        .find(|(needle, _)| agent.contains(needle))
-        .map(|(_, name)| *name);
+    let browser = [
+        ("Edg/", "Edge"),
+        ("Chrome/", "Chrome"),
+        ("Firefox/", "Firefox"),
+        ("Safari/", "Safari"),
+        ("EnediStudio", "Enedi Studio"),
+        ("curl/", "curl"),
+    ]
+    .iter()
+    .filter(|(needle, _)| agent.contains(needle))
+    .map(|(_, name)| *name)
+    .find(|name| *name != "Safari" || !agent.contains("Chrome/"))
+    .unwrap_or("Unknown app");
+    let os = [
+        ("Windows", "Windows"),
+        ("Mac OS X", "macOS"),
+        ("Macintosh", "macOS"),
+        ("iPhone", "iOS"),
+        ("Android", "Android"),
+        ("Linux", "Linux"),
+    ]
+    .iter()
+    .find(|(needle, _)| agent.contains(needle))
+    .map(|(_, name)| *name);
     match os {
         Some(os) => format!("{browser} on {os}"),
         None => browser.to_string(),
@@ -182,7 +216,9 @@ impl Studio {
 
     pub fn refresh_users(&mut self) {
         let p = &mut self.platform;
-        let Some(session) = p.session.clone() else { return };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
         if p.users.loading {
             return;
         }
@@ -237,7 +273,9 @@ impl Studio {
 
     fn load_user_sessions(&mut self) {
         let p = &mut self.platform;
-        let (Some(session), Some(user)) = (p.session.clone(), p.users.selected.clone()) else { return };
+        let (Some(session), Some(user)) = (p.session.clone(), p.users.selected.clone()) else {
+            return;
+        };
         p.run(move || {
             let result = sessions(&session, &user);
             Box::new(move |s: &mut Studio| {
@@ -254,9 +292,14 @@ impl Studio {
     }
 
     /// Run one admin action on the selected account, then reload.
-    fn user_action(&mut self, job: impl FnOnce(&Session) -> Result<String, String> + Send + 'static) {
+    fn user_action(
+        &mut self,
+        job: impl FnOnce(&Session) -> Result<String, String> + Send + 'static,
+    ) {
         let p = &mut self.platform;
-        let Some(session) = p.session.clone() else { return };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
         if p.users.working {
             return;
         }
@@ -287,22 +330,41 @@ impl Studio {
     }
 
     fn is_me(&self, id: &str) -> bool {
-        self.platform.session.as_ref().is_some_and(|me| me.user_id == id)
+        self.platform
+            .session
+            .as_ref()
+            .is_some_and(|me| me.user_id == id)
     }
 
     pub fn user_set_admin(&mut self, admin: bool) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         if self.is_me(&user.id) && !admin {
-            self.platform.users.note = "You can't remove your own admin role. Ask another admin.".into();
+            self.platform.users.note =
+                "You can't remove your own admin role. Ask another admin.".into();
             return;
         }
         let role = if admin { "admin" } else { "user" };
-        let done = if admin { format!("{} is now an admin.", user.name) } else { format!("{} is no longer an admin.", user.name) };
-        self.user_action(move |session| act(session, "admin/set-role", json!({ "userId": user.id, "role": role }), &done));
+        let done = if admin {
+            format!("{} is now an admin.", user.name)
+        } else {
+            format!("{} is no longer an admin.", user.name)
+        };
+        self.user_action(move |session| {
+            act(
+                session,
+                "admin/set-role",
+                json!({ "userId": user.id, "role": role }),
+                &done,
+            )
+        });
     }
 
     pub fn user_ban(&mut self) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         let users = &mut self.platform.users;
         if !users.banning {
             users.banning = true;
@@ -316,7 +378,8 @@ impl Studio {
         let users = &self.platform.users;
         let reason = users.ban_reason.text.trim().to_string();
         if reason.chars().count() < 3 {
-            self.platform.users.note = "Give a reason. The player sees it when sign-in is refused.".into();
+            self.platform.users.note =
+                "Give a reason. The player sees it when sign-in is refused.".into();
             return;
         }
         let (length, seconds) = BAN_LENGTHS[users.ban_for.min(BAN_LENGTHS.len() - 1)];
@@ -329,33 +392,60 @@ impl Studio {
     }
 
     pub fn user_unban(&mut self) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         let done = format!("{} can sign in again.", user.name);
-        self.user_action(move |session| act(session, "admin/unban-user", json!({ "userId": user.id }), &done));
+        self.user_action(move |session| {
+            act(
+                session,
+                "admin/unban-user",
+                json!({ "userId": user.id }),
+                &done,
+            )
+        });
     }
 
     pub fn user_verify_email(&mut self) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         let done = format!("{} is marked verified.", user.email);
         self.user_action(move |session| {
-            act(session, "admin/update-user", json!({ "userId": user.id, "data": { "emailVerified": true } }), &done)
+            act(
+                session,
+                "admin/update-user",
+                json!({ "userId": user.id, "data": { "emailVerified": true } }),
+                &done,
+            )
         });
     }
 
     pub fn user_send_reset(&mut self) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         self.user_action(move |_| send_reset(&user.email));
     }
 
     pub fn user_sign_out_everywhere(&mut self) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         if self.platform.users.confirm != Some(Confirm::SignOutAll) {
             self.platform.users.confirm = Some(Confirm::SignOutAll);
             return;
         }
         let done = format!("{} is signed out everywhere.", user.name);
         let me = self.is_me(&user.id);
-        self.user_action(move |session| act(session, "admin/revoke-user-sessions", json!({ "userId": user.id }), &done));
+        self.user_action(move |session| {
+            act(
+                session,
+                "admin/revoke-user-sessions",
+                json!({ "userId": user.id }),
+                &done,
+            )
+        });
         if me {
             self.platform_sign_out();
         }
@@ -363,16 +453,30 @@ impl Studio {
 
     pub fn user_end_session(&mut self, token: &str) {
         let token = token.to_string();
-        let mine = self.platform.session.as_ref().is_some_and(|me| me.cookie.contains(&token));
+        let mine = self
+            .platform
+            .session
+            .as_ref()
+            .is_some_and(|me| me.cookie.contains(&token));
         if mine {
-            self.platform.users.note = "That's this Studio. Use Sign out on the Account page.".into();
+            self.platform.users.note =
+                "That's this Studio. Use Sign out on the Account page.".into();
             return;
         }
-        self.user_action(move |session| act(session, "admin/revoke-user-session", json!({ "sessionToken": token }), "Session ended."));
+        self.user_action(move |session| {
+            act(
+                session,
+                "admin/revoke-user-session",
+                json!({ "sessionToken": token }),
+                "Session ended.",
+            )
+        });
     }
 
     pub fn user_delete(&mut self) {
-        let Some(user) = self.picked_user() else { return };
+        let Some(user) = self.picked_user() else {
+            return;
+        };
         if self.is_me(&user.id) {
             self.platform.users.note = "You can't delete your own account here.".into();
             return;
@@ -383,7 +487,14 @@ impl Studio {
         }
         let done = format!("{} ({}) was deleted.", user.name, user.email);
         self.platform.users.selected = None;
-        self.user_action(move |session| act(session, "admin/remove-user", json!({ "userId": user.id }), &done));
+        self.user_action(move |session| {
+            act(
+                session,
+                "admin/remove-user",
+                json!({ "userId": user.id }),
+                &done,
+            )
+        });
     }
 
     pub fn cancel_user_confirm(&mut self) {
@@ -413,7 +524,13 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
     }
     let list = list(s, k);
     let layout = match detail(s, k) {
-        Some(detail) => row().w_full().min_w(0.0).gap(20.0).items_start().child(list.grow(1.0).min_w(0.0)).child(detail),
+        Some(detail) => row()
+            .w_full()
+            .min_w(0.0)
+            .gap(20.0)
+            .items_start()
+            .child(list.grow(1.0).min_w(0.0))
+            .child(detail),
         None => row().w_full().min_w(0.0).child(list.grow(1.0).min_w(0.0)),
     };
     let page = col()
@@ -428,7 +545,12 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
 }
 
 fn note(k: &Kit, value: &str) -> El {
-    text(value.to_owned()).font(k.ty.small).color(shell::status_color(value)).wrap().w_full().min_w(0.0)
+    text(value.to_owned())
+        .font(k.ty.small)
+        .color(shell::status_color(value))
+        .wrap()
+        .w_full()
+        .min_w(0.0)
 }
 
 fn chip(k: &Kit, value: &str) -> El {
@@ -444,7 +566,9 @@ fn chip(k: &Kit, value: &str) -> El {
 }
 
 fn meta(k: &Kit, value: &str) -> El {
-    text(value.to_owned()).font(k.ty.small).color(shell::muted())
+    text(value.to_owned())
+        .font(k.ty.small)
+        .color(shell::muted())
 }
 
 fn card() -> El {
@@ -461,14 +585,25 @@ fn stat(k: &Kit, label: &str, value: i64, key: &str) -> El {
     card()
         .w(150.0)
         .key(key.to_string())
-        .child(text(value.to_string()).font(shell::serif(k, 26.0)).color(shell::bone()))
+        .child(
+            text(value.to_string())
+                .font(shell::serif(k, 26.0))
+                .color(shell::bone()),
+        )
         .child(meta(k, label))
 }
 
 fn stats(s: &Studio, k: &Kit) -> El {
     let Some(stats) = s.platform.users.stats.as_ref() else {
-        return shell::prose(k, if s.platform.users.loading { "Loading accounts…" } else { "No account data yet." })
-            .key("users-loading");
+        return shell::prose(
+            k,
+            if s.platform.users.loading {
+                "Loading accounts…"
+            } else {
+                "No account data yet."
+            },
+        )
+        .key("users-loading");
     };
     let mut line = row()
         .w_full()
@@ -476,8 +611,18 @@ fn stats(s: &Studio, k: &Kit) -> El {
         .flex_wrap()
         .key("users-stats")
         .child(stat(k, "Accounts", stats.users, "users-stat-total"))
-        .child(stat(k, "New this week", stats.new_this_week, "users-stat-new"))
-        .child(stat(k, "Active today", stats.active_today, "users-stat-active"))
+        .child(stat(
+            k,
+            "New this week",
+            stats.new_this_week,
+            "users-stat-new",
+        ))
+        .child(stat(
+            k,
+            "Active today",
+            stats.active_today,
+            "users-stat-active",
+        ))
         .child(stat(k, "Verified", stats.verified, "users-stat-verified"))
         .child(stat(k, "Admins", stats.admins, "users-stat-admins"))
         .child(stat(k, "Banned", stats.banned, "users-stat-banned"));
@@ -487,7 +632,11 @@ fn stats(s: &Studio, k: &Kit) -> El {
         card()
             .w(150.0)
             .key("users-stat-review")
-            .child(text(format!("{reviews} · {reports}")).font(shell::serif(k, 26.0)).color(shell::bone()))
+            .child(
+                text(format!("{reviews} · {reports}"))
+                    .font(shell::serif(k, 26.0))
+                    .color(shell::bone()),
+            )
             .child(meta(k, "To review · reports"))
             .on_press(|s: &mut Studio| s.show_review()),
     );
@@ -529,12 +678,16 @@ fn search_bar(s: &Studio, k: &Kit) -> El {
                 .key("users-search"),
         )
         .child(
-            Button::new(if users.loading { "Loading…" } else { "Refresh" })
-                .variant(ButtonVariant::Ghost)
-                .disabled(users.loading)
-                .on_press(|s: &mut Studio| s.refresh_users())
-                .build(k)
-                .key("users-refresh"),
+            Button::new(if users.loading {
+                "Loading…"
+            } else {
+                "Refresh"
+            })
+            .variant(ButtonVariant::Ghost)
+            .disabled(users.loading)
+            .on_press(|s: &mut Studio| s.refresh_users())
+            .build(k)
+            .key("users-refresh"),
         )
 }
 
@@ -557,14 +710,28 @@ fn list(s: &Studio, k: &Kit) -> El {
     let now = platform::now();
     let mut column = col().w_full().min_w(0.0).gap(8.0).key("users-list");
     if users.rows.is_empty() {
-        let empty = if users.loading { "Loading…" } else if users.search.text.trim().is_empty() { "No accounts yet." } else { "No accounts match." };
+        let empty = if users.loading {
+            "Loading…"
+        } else if users.search.text.trim().is_empty() {
+            "No accounts yet."
+        } else {
+            "No accounts match."
+        };
         return column.child(shell::prose(k, empty));
     }
     for user in &users.rows {
         let on = users.selected.as_deref() == Some(user.id.as_str());
         let id = user.id.clone();
-        let active = user.last_active.as_deref().map(|at| format!("Active {}", platform::ago(at, now))).unwrap_or_else(|| "Never signed in".into());
-        let name = if user.name.trim().is_empty() { "(no name)".to_string() } else { user.name.clone() };
+        let active = user
+            .last_active
+            .as_deref()
+            .map(|at| format!("Active {}", platform::ago(at, now)))
+            .unwrap_or_else(|| "Never signed in".into());
+        let name = if user.name.trim().is_empty() {
+            "(no name)".to_string()
+        } else {
+            user.name.clone()
+        };
         let line = row()
             .w_full()
             .min_w(0.0)
@@ -575,17 +742,30 @@ fn list(s: &Studio, k: &Kit) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(3.0)
-                    .child(row().gap(8.0).items_center().child(text(name).font(k.ty.body).color(shell::bone())).child(badges(k, user)))
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .items_center()
+                            .child(text(name).font(k.ty.body).color(shell::bone()))
+                            .child(badges(k, user)),
+                    )
                     .child(meta(k, &user.email)),
             )
             .child(
                 col()
                     .gap(3.0)
                     .items_end()
-                    .child(meta(k, &format!("Joined {}", platform::ago(&user.created_at, now))))
+                    .child(meta(
+                        k,
+                        &format!("Joined {}", platform::ago(&user.created_at, now)),
+                    ))
                     .child(meta(k, &active)),
             );
-        let mut item = card().w_full().key(format!("user-{}", user.id)).child(line).on_press(move |s: &mut Studio| s.select_user(&id));
+        let mut item = card()
+            .w_full()
+            .key(format!("user-{}", user.id))
+            .child(line)
+            .on_press(move |s: &mut Studio| s.select_user(&id));
         if on {
             item = item.border(1.0, shell::cream().alpha(0.5));
         }
@@ -623,13 +803,35 @@ fn list(s: &Studio, k: &Kit) -> El {
 }
 
 fn line(k: &Kit, label: &str, value: &str) -> El {
-    col().gap(2.0).w_full().min_w(0.0).child(shell::kicker(k, label)).child(
-        text(value.to_owned()).font(k.ty.body).color(shell::cream()).wrap().w_full().min_w(0.0).selection_enabled(true),
-    )
+    col()
+        .gap(2.0)
+        .w_full()
+        .min_w(0.0)
+        .child(shell::kicker(k, label))
+        .child(
+            text(value.to_owned())
+                .font(k.ty.body)
+                .color(shell::cream())
+                .wrap()
+                .w_full()
+                .min_w(0.0)
+                .selection_enabled(true),
+        )
 }
 
-fn action(k: &Kit, label: &str, key: &str, variant: ButtonVariant, disabled: bool, help: &str, on: impl Fn(&mut Studio) + 'static) -> El {
-    let mut button = Button::new(label.to_owned()).variant(variant).disabled(disabled).on_press(on);
+fn action(
+    k: &Kit,
+    label: &str,
+    key: &str,
+    variant: ButtonVariant,
+    disabled: bool,
+    help: &str,
+    on: impl Fn(&mut Studio) + 'static,
+) -> El {
+    let mut button = Button::new(label.to_owned())
+        .variant(variant)
+        .disabled(disabled)
+        .on_press(on);
     if !help.is_empty() {
         button = button.help(help.to_owned());
     }
@@ -646,14 +848,37 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
         .w(360.0)
         .gap(12.0)
         .key("user-detail")
-        .child(shell::stack_title(k, if user.name.trim().is_empty() { &user.email } else { &user.name }))
+        .child(shell::stack_title(
+            k,
+            if user.name.trim().is_empty() {
+                &user.email
+            } else {
+                &user.name
+            },
+        ))
         .child(badges(k, user))
-        .child(line(k, "Email", &format!("{}{}", user.email, if user.email_verified { "" } else { " (not verified)" })))
+        .child(line(
+            k,
+            "Email",
+            &format!(
+                "{}{}",
+                user.email,
+                if user.email_verified {
+                    ""
+                } else {
+                    " (not verified)"
+                }
+            ),
+        ))
         .child(line(k, "Joined", &platform::ago(&user.created_at, now)))
         .child(line(
             k,
             "Last active",
-            &user.last_active.as_deref().map(|at| platform::ago(at, now)).unwrap_or_else(|| "Never".into()),
+            &user
+                .last_active
+                .as_deref()
+                .map(|at| platform::ago(at, now))
+                .unwrap_or_else(|| "Never".into()),
         ))
         .child(line(k, "Store submissions", &user.submissions.to_string()))
         .child(
@@ -664,11 +889,22 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
                 .key("user-detail-id"),
         );
     if user.banned {
-        let until = user.ban_expires.as_deref().map(|at| format!("until {}", platform::ago(at, now).trim_end_matches(" ago"))).unwrap_or_else(|| "permanently".into());
-        panel = panel.child(line(k, "Banned", &format!("{} ({until})", user.ban_reason.clone().unwrap_or_default())));
+        let until = user
+            .ban_expires
+            .as_deref()
+            .map(|at| format!("until {}", platform::ago(at, now).trim_end_matches(" ago")))
+            .unwrap_or_else(|| "permanently".into());
+        panel = panel.child(line(
+            k,
+            "Banned",
+            &format!("{} ({until})", user.ban_reason.clone().unwrap_or_default()),
+        ));
     }
 
-    panel = panel.child(shell::kicker(k, &format!("Sessions ({})", users.sessions.len())));
+    panel = panel.child(shell::kicker(
+        k,
+        &format!("Sessions ({})", users.sessions.len()),
+    ));
     if users.sessions.is_empty() {
         panel = panel.child(meta(k, "No active sessions."));
     }
@@ -685,8 +921,15 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(2.0)
-                        .child(text(device(session.user_agent.as_deref().unwrap_or_default())).font(k.ty.small).color(shell::cream()))
-                        .child(meta(k, &format!("Active {}", platform::ago(&session.updated_at, now)))),
+                        .child(
+                            text(device(session.user_agent.as_deref().unwrap_or_default()))
+                                .font(k.ty.small)
+                                .color(shell::cream()),
+                        )
+                        .child(meta(
+                            k,
+                            &format!("Active {}", platform::ago(&session.updated_at, now)),
+                        )),
                 )
                 .child(
                     Button::new("End")
@@ -702,25 +945,77 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
     let mine = if me { "This is your account" } else { "" };
     let mut actions = col().w_full().gap(8.0).key("user-actions");
     actions = actions.child(if users.confirm == Some(Confirm::SignOutAll) {
-        action(k, "Confirm sign out everywhere", "user-signout-all", ButtonVariant::Danger, busy, "", |s| s.user_sign_out_everywhere())
+        action(
+            k,
+            "Confirm sign out everywhere",
+            "user-signout-all",
+            ButtonVariant::Danger,
+            busy,
+            "",
+            |s| s.user_sign_out_everywhere(),
+        )
     } else {
-        action(k, "Sign out everywhere", "user-signout-all", ButtonVariant::Outline, busy || users.sessions.is_empty(), "", |s| {
-            s.user_sign_out_everywhere()
-        })
+        action(
+            k,
+            "Sign out everywhere",
+            "user-signout-all",
+            ButtonVariant::Outline,
+            busy || users.sessions.is_empty(),
+            "",
+            |s| s.user_sign_out_everywhere(),
+        )
     });
     actions = actions.child(if user.is_admin() {
-        action(k, "Remove admin", "user-admin", ButtonVariant::Outline, busy || me, mine, |s| s.user_set_admin(false))
+        action(
+            k,
+            "Remove admin",
+            "user-admin",
+            ButtonVariant::Outline,
+            busy || me,
+            mine,
+            |s| s.user_set_admin(false),
+        )
     } else {
-        action(k, "Make admin", "user-admin", ButtonVariant::Outline, busy, "Admins edit News, manage accounts and review the store", |s| {
-            s.user_set_admin(true)
-        })
+        action(
+            k,
+            "Make admin",
+            "user-admin",
+            ButtonVariant::Outline,
+            busy,
+            "Admins edit News, manage accounts and review the store",
+            |s| s.user_set_admin(true),
+        )
     });
     if !user.email_verified {
-        actions = actions.child(action(k, "Mark email verified", "user-verify", ButtonVariant::Outline, busy, "", |s| s.user_verify_email()));
+        actions = actions.child(action(
+            k,
+            "Mark email verified",
+            "user-verify",
+            ButtonVariant::Outline,
+            busy,
+            "",
+            |s| s.user_verify_email(),
+        ));
     }
-    actions = actions.child(action(k, "Email a password reset code", "user-reset", ButtonVariant::Outline, busy, "", |s| s.user_send_reset()));
+    actions = actions.child(action(
+        k,
+        "Email a password reset code",
+        "user-reset",
+        ButtonVariant::Outline,
+        busy,
+        "",
+        |s| s.user_send_reset(),
+    ));
     if user.banned {
-        actions = actions.child(action(k, "Unban", "user-unban", ButtonVariant::Outline, busy, "", |s| s.user_unban()));
+        actions = actions.child(action(
+            k,
+            "Unban",
+            "user-unban",
+            ButtonVariant::Outline,
+            busy,
+            "",
+            |s| s.user_unban(),
+        ));
     } else if users.banning {
         let lengths: Vec<&str> = BAN_LENGTHS.iter().map(|(label, _)| *label).collect();
         actions = actions
@@ -750,7 +1045,18 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
                 row()
                     .w_full()
                     .gap(8.0)
-                    .child(action(k, "Ban account", "user-ban", ButtonVariant::Danger, busy, "", |s| s.user_ban()).grow(1.0))
+                    .child(
+                        action(
+                            k,
+                            "Ban account",
+                            "user-ban",
+                            ButtonVariant::Danger,
+                            busy,
+                            "",
+                            |s| s.user_ban(),
+                        )
+                        .grow(1.0),
+                    )
                     .child(
                         Button::new("Cancel")
                             .variant(ButtonVariant::Ghost)
@@ -760,18 +1066,43 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
                     ),
             );
     } else {
-        actions = actions.child(action(k, "Ban…", "user-ban", ButtonVariant::Outline, busy || me, mine, |s| s.user_ban()));
+        actions = actions.child(action(
+            k,
+            "Ban…",
+            "user-ban",
+            ButtonVariant::Outline,
+            busy || me,
+            mine,
+            |s| s.user_ban(),
+        ));
     }
     actions = actions.child(if users.confirm == Some(Confirm::Delete) {
         col()
             .w_full()
             .gap(6.0)
-            .child(note(k, &format!("Delete {} and everything they own on Enedi? This can't be undone.", user.email)))
+            .child(note(
+                k,
+                &format!(
+                    "Delete {} and everything they own on Enedi? This can't be undone.",
+                    user.email
+                ),
+            ))
             .child(
                 row()
                     .w_full()
                     .gap(8.0)
-                    .child(action(k, "Delete account", "user-delete", ButtonVariant::Danger, busy, "", |s| s.user_delete()).grow(1.0))
+                    .child(
+                        action(
+                            k,
+                            "Delete account",
+                            "user-delete",
+                            ButtonVariant::Danger,
+                            busy,
+                            "",
+                            |s| s.user_delete(),
+                        )
+                        .grow(1.0),
+                    )
                     .child(
                         Button::new("Cancel")
                             .variant(ButtonVariant::Ghost)
@@ -781,9 +1112,24 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
                     ),
             )
     } else {
-        action(k, "Delete account…", "user-delete", ButtonVariant::Danger, busy || me, mine, |s| s.user_delete())
+        action(
+            k,
+            "Delete account…",
+            "user-delete",
+            ButtonVariant::Danger,
+            busy || me,
+            mine,
+            |s| s.user_delete(),
+        )
     });
-    panel = panel.child(el().w_full().h(1.0).fill(shell::cream().alpha(0.1)).a11y_hidden()).child(actions);
+    panel = panel
+        .child(
+            el().w_full()
+                .h(1.0)
+                .fill(shell::cream().alpha(0.1))
+                .a11y_hidden(),
+        )
+        .child(actions);
     if !users.note.is_empty() {
         panel = panel.child(note(k, &users.note).key("user-note"));
     }
@@ -796,8 +1142,16 @@ mod tests {
 
     #[test]
     fn devices_read_as_browser_and_system() {
-        assert_eq!(device("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605 Version/17.0 Safari/605"), "Safari on macOS");
-        assert_eq!(device("Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537"), "Chrome on Windows");
+        assert_eq!(
+            device(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605 Version/17.0 Safari/605"
+            ),
+            "Safari on macOS"
+        );
+        assert_eq!(
+            device("Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537"),
+            "Chrome on Windows"
+        );
         assert_eq!(device("EnediStudio/0.1.0"), "Enedi Studio");
         assert_eq!(device(""), "Unknown app");
     }

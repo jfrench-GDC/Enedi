@@ -30,7 +30,13 @@ pub fn open_at(path: &Path, width: f32) -> Option<Pixels> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn decode(path: &Path, width: f32) -> Option<Pixels> {
-    Some(cache().get()?.file(source(path)?, width, 2.0).pixels().clone())
+    Some(
+        cache()
+            .get()?
+            .file(source(path)?, width, 2.0)
+            .pixels()
+            .clone(),
+    )
 }
 
 /// The browser can't see whether the host has a picture until it answers, so a
@@ -67,7 +73,10 @@ fn source(path: &Path) -> Option<std::path::PathBuf> {
     if text.starts_with(REMOTE) {
         return Some(path.to_path_buf());
     }
-    let inside = path.strip_prefix(crate::hold::scenarios_dir()).ok()?.to_str()?;
+    let inside = path
+        .strip_prefix(crate::hold::scenarios_dir())
+        .ok()?
+        .to_str()?;
     Some(format!("{REMOTE}?path={}", crate::platform::encode(inside)).into())
 }
 
@@ -81,7 +90,14 @@ fn art(owner: &str, name: &str) -> Option<std::path::PathBuf> {
         if owner.is_empty() || name.is_empty() || name.contains(['/', '\\', '|']) {
             return None;
         }
-        Some(format!("{REMOTE}?owner={}&name={}", crate::platform::encode(owner), crate::platform::encode(name)).into())
+        Some(
+            format!(
+                "{REMOTE}?owner={}&name={}",
+                crate::platform::encode(owner),
+                crate::platform::encode(name)
+            )
+            .into(),
+        )
     }
     #[cfg(not(target_arch = "wasm32"))]
     crate::audio::picture_path(owner, name)

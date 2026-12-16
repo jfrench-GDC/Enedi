@@ -1,0 +1,40 @@
+# Semantic colours for text and focus. Brand ink, bone, and oxblood stay in
+# design/DESIGN.md. A single hex is not used as text on both surfaces.
+minimum: 4.5
+surfaces:
+  paper: "F5E8D0"
+  ink: "181511"
+pairs:
+  - name: text.success.on-paper
+    fg: "146B30"
+    bg: paper
+  - name: text.success.on-ink
+    fg: "7DDBA0"
+    bg: ink
+  - name: text.warning.on-paper
+    fg: "6B4A1E"
+    bg: paper
+  - name: text.warning.on-ink
+    fg: "E6C27A"
+    bg: ink
+  - name: text.danger.on-paper
+    fg: "8E241C"
+    bg: paper
+  - name: text.danger.on-ink
+    fg: "F0A090"
+    bg: ink
+  - name: focus.on-paper
+    fg: "851F1B"
+    bg: paper
+  - name: focus.on-ink
+    fg: "F5E8D0"
+    bg: ink
+  - name: action.primary
+    fg: "F5E8D0"
+    bg: "851F1B"
+  - name: text.muted.on-paper
+    fg: "5C5348"
+    bg: paper
+  - name: text.muted.on-ink
+    fg: "C9BBA8"
+    bg: ink

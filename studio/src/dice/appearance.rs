@@ -6,7 +6,7 @@
 
 use rune::{Color, LineCap, Shape};
 
-use super::geometry::{centroid, lerp2, model_at, polar, Facet, Family, P};
+use super::geometry::{Facet, Family, P, centroid, lerp2, model_at, polar};
 
 /// What has happened to the face on top. Painted over the reading face.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,7 +40,12 @@ impl Default for Dressing {
         Dressing {
             wear: Wear::None,
             burst: None,
-            curse: Color { r: 0.54, g: 0.11, b: 0.11, a: 1.0 },
+            curse: Color {
+                r: 0.54,
+                g: 0.11,
+                b: 0.11,
+                a: 1.0,
+            },
             small: false,
             pattern: Pattern::Solid,
         }
@@ -49,7 +54,10 @@ impl Default for Dressing {
 
 impl Dressing {
     pub fn small() -> Dressing {
-        Dressing { small: true, ..Dressing::default() }
+        Dressing {
+            small: true,
+            ..Dressing::default()
+        }
     }
 }
 
@@ -184,8 +192,13 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 5] =
-        [Pattern::Solid, Pattern::Gold, Pattern::Obsidian, Pattern::Blood, Pattern::Bone];
+    pub const ALL: [Pattern; 5] = [
+        Pattern::Solid,
+        Pattern::Gold,
+        Pattern::Obsidian,
+        Pattern::Blood,
+        Pattern::Bone,
+    ];
 
     /// The word stored in a die kind. Anything unknown draws as `Solid`.
     pub fn parse(text: &str) -> Pattern {
@@ -220,11 +233,41 @@ impl Pattern {
 
     fn cut(self) -> Cut {
         match self {
-            Pattern::Solid => Cut { angles: &[35.0], spacing: 1.0, weight: 1.0, stipple: false, ruled: false },
-            Pattern::Gold => Cut { angles: &[35.0], spacing: 0.65, weight: 0.8, stipple: false, ruled: true },
-            Pattern::Obsidian => Cut { angles: &[35.0, 125.0], spacing: 1.35, weight: 0.9, stipple: false, ruled: false },
-            Pattern::Blood => Cut { angles: &[78.0], spacing: 0.85, weight: 1.2, stipple: false, ruled: false },
-            Pattern::Bone => Cut { angles: &[], spacing: 1.0, weight: 1.0, stipple: true, ruled: false },
+            Pattern::Solid => Cut {
+                angles: &[35.0],
+                spacing: 1.0,
+                weight: 1.0,
+                stipple: false,
+                ruled: false,
+            },
+            Pattern::Gold => Cut {
+                angles: &[35.0],
+                spacing: 0.65,
+                weight: 0.8,
+                stipple: false,
+                ruled: true,
+            },
+            Pattern::Obsidian => Cut {
+                angles: &[35.0, 125.0],
+                spacing: 1.35,
+                weight: 0.9,
+                stipple: false,
+                ruled: false,
+            },
+            Pattern::Blood => Cut {
+                angles: &[78.0],
+                spacing: 0.85,
+                weight: 1.2,
+                stipple: false,
+                ruled: false,
+            },
+            Pattern::Bone => Cut {
+                angles: &[],
+                spacing: 1.0,
+                weight: 1.0,
+                stipple: true,
+                ruled: false,
+            },
         }
     }
 }
@@ -263,8 +306,14 @@ fn ruling(pts: &[P], degrees: f32, spacing: f32) -> Vec<(P, P)> {
     let dir = [angle.cos(), angle.sin()];
     let across = [-dir[1], dir[0]];
     let along = |p: P, axis: [f32; 2]| p[0] * axis[0] + p[1] * axis[1];
-    let lo = pts.iter().map(|p| along(*p, across)).fold(f32::MAX, f32::min);
-    let hi = pts.iter().map(|p| along(*p, across)).fold(f32::MIN, f32::max);
+    let lo = pts
+        .iter()
+        .map(|p| along(*p, across))
+        .fold(f32::MAX, f32::min);
+    let hi = pts
+        .iter()
+        .map(|p| along(*p, across))
+        .fold(f32::MIN, f32::max);
     let mut out = Vec::new();
     let mut at = lo + spacing * 0.5;
     while at < hi {
@@ -277,7 +326,11 @@ fn ruling(pts: &[P], degrees: f32, spacing: f32) -> Vec<(P, P)> {
             }
         }
         if hits.len() >= 2 {
-            hits.sort_by(|a, b| along(*a, dir).partial_cmp(&along(*b, dir)).unwrap_or(std::cmp::Ordering::Equal));
+            hits.sort_by(|a, b| {
+                along(*a, dir)
+                    .partial_cmp(&along(*b, dir))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             out.push((hits[0], hits[hits.len() - 1]));
         }
         at += spacing;
@@ -318,14 +371,32 @@ pub fn engrave(facet: &Facet, pattern: Pattern) -> Engraving {
         return Engraving::default();
     }
     let light = toward_light(facet);
-    let spacing = if light > 0.3 { 4.6 } else if light > -0.2 { 3.4 } else { 2.6 };
+    let spacing = if light > 0.3 {
+        4.6
+    } else if light > -0.2 {
+        3.4
+    } else {
+        2.6
+    };
     let cut = pattern.cut();
     let spacing = spacing * cut.spacing;
     if cut.stipple {
-        return Engraving { lines: Vec::new(), dots: stipple(&facet.pts, spacing * 0.9), weight: 1.0 };
+        return Engraving {
+            lines: Vec::new(),
+            dots: stipple(&facet.pts, spacing * 0.9),
+            weight: 1.0,
+        };
     }
-    let lines = cut.angles.iter().flat_map(|angle| ruling(&facet.pts, *angle, spacing)).collect();
-    Engraving { lines, dots: Vec::new(), weight: cut.weight }
+    let lines = cut
+        .angles
+        .iter()
+        .flat_map(|angle| ruling(&facet.pts, *angle, spacing))
+        .collect();
+    Engraving {
+        lines,
+        dots: Vec::new(),
+        weight: cut.weight,
+    }
 }
 
 /// A faint engine-turned ruling across the reading face, for the patterns that have one.
@@ -378,10 +449,21 @@ pub fn crack(face: &[P]) -> Vec<Vec<P>> {
         let q = lerp2(start, end, t);
         [q[0] + side[0] * kink, q[1] + side[1] * kink]
     };
-    let main = vec![start, p(0.22, 1.0), p(0.42, -1.0), p(0.62, 1.2), p(0.8, -0.8), end];
+    let main = vec![
+        start,
+        p(0.22, 1.0),
+        p(0.42, -1.0),
+        p(0.62, 1.2),
+        p(0.8, -0.8),
+        end,
+    ];
     let branch_from = p(0.42, -1.0);
     let target = lerp2(face[n - 1], face[0], 0.5);
-    let branch = vec![branch_from, lerp2(branch_from, target, 0.5), lerp2(branch_from, target, 0.92)];
+    let branch = vec![
+        branch_from,
+        lerp2(branch_from, target, 0.5),
+        lerp2(branch_from, target, 0.92),
+    ];
     vec![main, branch]
 }
 
@@ -405,7 +487,10 @@ pub fn specks(face: &[P], count: usize) -> Vec<P> {
     let mut tries = 0;
     while out.len() < count && tries < count * 40 {
         tries += 1;
-        let point = [lo[0] + (hi[0] - lo[0]) * next(), lo[1] + (hi[1] - lo[1]) * next()];
+        let point = [
+            lo[0] + (hi[0] - lo[0]) * next(),
+            lo[1] + (hi[1] - lo[1]) * next(),
+        ];
         if inside(point, face) {
             out.push(point);
         }
@@ -478,19 +563,36 @@ pub fn shape_dressed(
         for f in body.facets.iter().filter(|f| f.bevel) {
             let cut = engrave(f, dressing.pattern);
             for (a, b) in cut.lines {
-                shape = shape.line(a, b, (seam * 0.6 * cut.weight).max(0.5), LineCap::Round, ink);
+                shape = shape.line(
+                    a,
+                    b,
+                    (seam * 0.6 * cut.weight).max(0.5),
+                    LineCap::Round,
+                    ink,
+                );
             }
             for p in cut.dots {
                 let r = 0.55;
                 shape = shape.fill(
-                    vec![[p[0], p[1] - r], [p[0] + r, p[1]], [p[0], p[1] + r], [p[0] - r, p[1]]],
+                    vec![
+                        [p[0], p[1] - r],
+                        [p[0] + r, p[1]],
+                        [p[0], p[1] + r],
+                        [p[0] - r, p[1]],
+                    ],
                     ink,
                 );
             }
         }
         for f in body.facets.iter().filter(|f| f.reading) {
             for (a, b) in ruled_face(f, dressing.pattern) {
-                shape = shape.line(a, b, (seam * 0.4).max(0.4), LineCap::Round, stroke.alpha(stroke.a * 0.16));
+                shape = shape.line(
+                    a,
+                    b,
+                    (seam * 0.4).max(0.4),
+                    LineCap::Round,
+                    stroke.alpha(stroke.a * 0.16),
+                );
             }
         }
     }
@@ -522,13 +624,24 @@ pub fn shape_dressed(
             for p in specks(&face, if dressing.small { 8 } else { 22 }) {
                 let r = if dressing.small { 1.6 } else { 1.1 };
                 shape = shape.fill(
-                    vec![[p[0], p[1] - r], [p[0] + r, p[1]], [p[0], p[1] + r], [p[0] - r, p[1]]],
+                    vec![
+                        [p[0], p[1] - r],
+                        [p[0] + r, p[1]],
+                        [p[0], p[1] + r],
+                        [p[0] - r, p[1]],
+                    ],
                     stroke.alpha(stroke.a * 0.45),
                 );
             }
         }
         Wear::Cursed => {
-            shape = shape.stroke_with(face.clone(), true, seam * 1.6, LineCap::Round, dressing.curse);
+            shape = shape.stroke_with(
+                face.clone(),
+                true,
+                seam * 1.6,
+                LineCap::Round,
+                dressing.curse,
+            );
             if !dressing.small {
                 for line in thorns(&face) {
                     shape = shape.stroke_with(line, false, seam, LineCap::Round, dressing.curse);
@@ -542,7 +655,7 @@ pub fn shape_dressed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dice::{model_at, Family};
+    use crate::dice::{Family, model_at};
 
     fn model(family: Family) -> crate::dice::Model {
         model_at(family, 1.0)
@@ -553,9 +666,16 @@ mod tests {
         let body = model_at(Family::D20, 1.0);
         for facet in body.facets.iter().filter(|f| f.reading) {
             let cut = engrave(facet, Pattern::Solid);
-            assert!(cut.lines.is_empty() && cut.dots.is_empty(), "the reading face stays clean");
+            assert!(
+                cut.lines.is_empty() && cut.dots.is_empty(),
+                "the reading face stays clean"
+            );
         }
-        assert!(body.facets.iter().any(|f| !f.reading && !engrave(f, Pattern::Solid).lines.is_empty()));
+        assert!(
+            body.facets
+                .iter()
+                .any(|f| !f.reading && !engrave(f, Pattern::Solid).lines.is_empty())
+        );
     }
 
     #[test]
@@ -567,7 +687,12 @@ mod tests {
         assert_eq!(Pattern::parse("solid"), Pattern::Solid);
         assert_eq!(Pattern::parse("sparkles"), Pattern::Solid);
         for pattern in Pattern::ALL {
-            assert_eq!(Pattern::parse(pattern.key()), pattern, "{} round-trips", pattern.label());
+            assert_eq!(
+                Pattern::parse(pattern.key()),
+                pattern,
+                "{} round-trips",
+                pattern.label()
+            );
         }
     }
 
@@ -575,17 +700,28 @@ mod tests {
     fn each_pattern_cuts_the_far_faces_its_own_way() {
         let body = model_at(Family::D20, 1.0);
         let side = body.facets.iter().filter(|f| !f.reading).max_by(|a, b| {
-            crate::dice::area(&a.pts).partial_cmp(&crate::dice::area(&b.pts)).unwrap()
+            crate::dice::area(&a.pts)
+                .partial_cmp(&crate::dice::area(&b.pts))
+                .unwrap()
         });
         let side = side.expect("a d20 shows other faces");
         let solid = engrave(side, Pattern::Solid);
         let gold = engrave(side, Pattern::Gold);
         let obsidian = engrave(side, Pattern::Obsidian);
         let bone = engrave(side, Pattern::Bone);
-        assert!(gold.lines.len() > solid.lines.len(), "gold is cut finer than solid");
+        assert!(
+            gold.lines.len() > solid.lines.len(),
+            "gold is cut finer than solid"
+        );
         assert!(obsidian.lines.len() > 0 && obsidian.weight < solid.weight + 0.2);
-        assert!(bone.lines.is_empty() && !bone.dots.is_empty(), "bone is stippled, not ruled");
-        assert!(engrave(side, Pattern::Blood).weight > solid.weight, "blood is cut heavier");
+        assert!(
+            bone.lines.is_empty() && !bone.dots.is_empty(),
+            "bone is stippled, not ruled"
+        );
+        assert!(
+            engrave(side, Pattern::Blood).weight > solid.weight,
+            "blood is cut heavier"
+        );
     }
 
     #[test]
@@ -593,7 +729,12 @@ mod tests {
         let body = model_at(Family::D8, 1.0);
         let face = body.reading_face();
         for pattern in Pattern::ALL {
-            assert_eq!(!ruled_face(face, pattern).is_empty(), pattern == Pattern::Gold, "{}", pattern.label());
+            assert_eq!(
+                !ruled_face(face, pattern).is_empty(),
+                pattern == Pattern::Gold,
+                "{}",
+                pattern.label()
+            );
         }
     }
 
@@ -678,24 +819,39 @@ mod tests {
                 }),
             );
         }
-        let cream = Color { r: 0.91, g: 0.86, b: 0.78, a: 1.0 };
-        let navy = Color { r: 0.11, g: 0.16, b: 0.22, a: 0.9 };
+        let cream = Color {
+            r: 0.91,
+            g: 0.86,
+            b: 0.78,
+            a: 1.0,
+        };
+        let navy = Color {
+            r: 0.11,
+            g: 0.16,
+            b: 0.22,
+            a: 0.9,
+        };
         let mut engraving = serde_json::Map::new();
         for pattern in Pattern::ALL {
             let body = model_at(Family::D20, 1.0);
             engraving.insert(
                 pattern.key().into(),
-                json!(body.facets.iter().map(|f| {
-                    let cut = engrave(f, pattern);
-                    json!({
-                        "lines": cut.lines.len(),
-                        "dots": cut.dots.len(),
-                        "first": cut.lines.first().map(|(a, b)| pts_json(&[*a, *b])),
-                        "weight": r2(cut.weight),
-                        "ruled": ruled_face(f, pattern).len(),
-                        "tone": rgba(tone(cream, navy, f)),
-                    })
-                }).collect::<Vec<_>>()),
+                json!(
+                    body.facets
+                        .iter()
+                        .map(|f| {
+                            let cut = engrave(f, pattern);
+                            json!({
+                                "lines": cut.lines.len(),
+                                "dots": cut.dots.len(),
+                                "first": cut.lines.first().map(|(a, b)| pts_json(&[*a, *b])),
+                                "weight": r2(cut.weight),
+                                "ruled": ruled_face(f, pattern).len(),
+                                "tone": rgba(tone(cream, navy, f)),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                ),
             );
         }
         let mut paint = serde_json::Map::new();
@@ -735,7 +891,11 @@ mod tests {
                 }
             }
             (Object(x), Object(y)) => {
-                for key in x.keys().chain(y.keys()).collect::<std::collections::BTreeSet<_>>() {
+                for key in x
+                    .keys()
+                    .chain(y.keys())
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
                     match (x.get(key), y.get(key)) {
                         (Some(p), Some(q)) => close(&format!("{path}.{key}"), p, q, out),
                         _ => out.push(format!("{path}.{key}: missing on one side")),
@@ -752,7 +912,8 @@ mod tests {
 
     #[test]
     fn dice_golden() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/dice-golden.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../engine/tests/fixtures/dice-golden.json");
         let now = golden();
         if std::env::var("DICE_GOLDEN_WRITE").is_ok() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -760,12 +921,17 @@ mod tests {
             return;
         }
         let saved: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(&path).expect("run with DICE_GOLDEN_WRITE=1 to create the dice fixture"),
+            &std::fs::read_to_string(&path)
+                .expect("run with DICE_GOLDEN_WRITE=1 to create the dice fixture"),
         )
         .unwrap();
         let mut off = Vec::new();
         close("$", &now, &saved, &mut off);
-        assert!(off.is_empty(), "Studio dice drifted from the fixture the web player also checks:\n{}", off.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+        assert!(
+            off.is_empty(),
+            "Studio dice drifted from the fixture the web player also checks:\n{}",
+            off.iter().take(12).cloned().collect::<Vec<_>>().join("\n")
+        );
     }
 
     /// Developer aid: `cargo test dump_dice_sheet -- --ignored` writes every die body, and
@@ -782,15 +948,41 @@ mod tests {
             )
         };
         let pts = |pts: &[P], dx: f32, dy: f32| {
-            pts.iter().map(|p| format!("{:.1},{:.1}", p[0] + dx, p[1] + dy)).collect::<Vec<_>>().join(" ")
+            pts.iter()
+                .map(|p| format!("{:.1},{:.1}", p[0] + dx, p[1] + dy))
+                .collect::<Vec<_>>()
+                .join(" ")
         };
-        let cream = Color { r: 0.91, g: 0.86, b: 0.78, a: 1.0 };
-        let navy = Color { r: 0.11, g: 0.16, b: 0.22, a: 1.0 };
-        let red = Color { r: 0.66, g: 0.2, b: 0.16, a: 1.0 };
+        let cream = Color {
+            r: 0.91,
+            g: 0.86,
+            b: 0.78,
+            a: 1.0,
+        };
+        let navy = Color {
+            r: 0.11,
+            g: 0.16,
+            b: 0.22,
+            a: 1.0,
+        };
+        let red = Color {
+            r: 0.66,
+            g: 0.2,
+            b: 0.16,
+            a: 1.0,
+        };
         let mut out = String::from(
             "<svg xmlns='http://www.w3.org/2000/svg' width='900' height='420' viewBox='0 0 900 420'><rect width='100%' height='100%' fill='#1B2838'/>",
         );
-        let mut draw = |out: &mut String, family: Family, plant: f32, dx: f32, dy: f32, wear: Wear, burst: bool, rim: Color, label: &str| {
+        let mut draw = |out: &mut String,
+                        family: Family,
+                        plant: f32,
+                        dx: f32,
+                        dy: f32,
+                        wear: Wear,
+                        burst: bool,
+                        rim: Color,
+                        label: &str| {
             let body = model_at(family, plant);
             for f in &body.facets {
                 out.push_str(&format!(
@@ -799,7 +991,11 @@ mod tests {
                     hex(tone(cream, navy, f)),
                     hex(navy)
                 ));
-                for (a, b) in engrave(f, Pattern::Solid).lines.into_iter().filter(|_| f.bevel) {
+                for (a, b) in engrave(f, Pattern::Solid)
+                    .lines
+                    .into_iter()
+                    .filter(|_| f.bevel)
+                {
                     out.push_str(&format!(
                         "<line x1='{}' y1='{}' x2='{}' y2='{}' stroke='{}' stroke-opacity='0.5' stroke-width='0.6'/>",
                         a[0] + dx, a[1] + dy, b[0] + dx, b[1] + dy, hex(navy)
@@ -811,25 +1007,46 @@ mod tests {
                 for (a, b) in burst_rays(&face, body.reading) {
                     out.push_str(&format!(
                         "<line x1='{}' y1='{}' x2='{}' y2='{}' stroke='{}' stroke-width='1.3'/>",
-                        a[0] + dx, a[1] + dy, b[0] + dx, b[1] + dy, hex(red)
+                        a[0] + dx,
+                        a[1] + dy,
+                        b[0] + dx,
+                        b[1] + dy,
+                        hex(red)
                     ));
                 }
             }
             match wear {
                 Wear::Cracked => {
                     for line in crack(&face) {
-                        out.push_str(&format!("<polyline points='{}' fill='none' stroke='{}' stroke-width='1.2'/>", pts(&line, dx, dy), hex(navy)));
+                        out.push_str(&format!(
+                            "<polyline points='{}' fill='none' stroke='{}' stroke-width='1.2'/>",
+                            pts(&line, dx, dy),
+                            hex(navy)
+                        ));
                     }
                 }
                 Wear::Dulled => {
                     for p in specks(&face, 22) {
-                        out.push_str(&format!("<circle cx='{}' cy='{}' r='1.1' fill='{}' fill-opacity='0.5'/>", p[0] + dx, p[1] + dy, hex(navy)));
+                        out.push_str(&format!(
+                            "<circle cx='{}' cy='{}' r='1.1' fill='{}' fill-opacity='0.5'/>",
+                            p[0] + dx,
+                            p[1] + dy,
+                            hex(navy)
+                        ));
                     }
                 }
                 Wear::Cursed => {
-                    out.push_str(&format!("<polygon points='{}' fill='none' stroke='{}' stroke-width='1.6'/>", pts(&face, dx, dy), hex(red)));
+                    out.push_str(&format!(
+                        "<polygon points='{}' fill='none' stroke='{}' stroke-width='1.6'/>",
+                        pts(&face, dx, dy),
+                        hex(red)
+                    ));
                     for line in thorns(&face) {
-                        out.push_str(&format!("<polyline points='{}' fill='none' stroke='{}' stroke-width='1'/>", pts(&line, dx, dy), hex(red)));
+                        out.push_str(&format!(
+                            "<polyline points='{}' fill='none' stroke='{}' stroke-width='1'/>",
+                            pts(&line, dx, dy),
+                            hex(red)
+                        ));
                     }
                 }
                 Wear::None => {}
@@ -856,7 +1073,17 @@ mod tests {
                 Family::D12 => "12",
                 Family::D20 => "20",
             };
-            draw(&mut out, *family, 1.0, 10.0 + i as f32 * 120.0, 10.0, Wear::None, false, navy, label);
+            draw(
+                &mut out,
+                *family,
+                1.0,
+                10.0 + i as f32 * 120.0,
+                10.0,
+                Wear::None,
+                false,
+                navy,
+                label,
+            );
         }
         let states: [(Wear, bool, Color); 6] = [
             (Wear::None, false, navy),
@@ -867,10 +1094,30 @@ mod tests {
             (Wear::Cursed, false, red),
         ];
         for (i, (wear, burst, rim)) in states.iter().enumerate() {
-            draw(&mut out, Family::D4, 1.0, 10.0 + i as f32 * 120.0, 150.0, *wear, *burst, *rim, "F");
+            draw(
+                &mut out,
+                Family::D4,
+                1.0,
+                10.0 + i as f32 * 120.0,
+                150.0,
+                *wear,
+                *burst,
+                *rim,
+                "F",
+            );
         }
         for (i, plant) in [0.0, 0.5, 1.0].iter().enumerate() {
-            draw(&mut out, Family::D4, *plant, 10.0 + i as f32 * 120.0, 290.0, Wear::None, false, navy, "F");
+            draw(
+                &mut out,
+                Family::D4,
+                *plant,
+                10.0 + i as f32 * 120.0,
+                290.0,
+                Wear::None,
+                false,
+                navy,
+                "F",
+            );
         }
         out.push_str("</svg>");
         std::fs::write("target/dice-sheet.svg", out).unwrap();

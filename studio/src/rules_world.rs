@@ -12,13 +12,25 @@ use crate::paper;
 use crate::pickers;
 use crate::shell;
 use crate::world_edit::{
-    WORLD_FAMILIES, ATTACH, BUILT_IN_CLOCK_TYPES, BUILT_IN_OPS, BUILT_IN_TRIGGERS, PARAMS, UNLOCK_VERBS,
+    ATTACH, BUILT_IN_CLOCK_TYPES, BUILT_IN_OPS, BUILT_IN_TRIGGERS, PARAMS, UNLOCK_VERBS,
+    WORLD_FAMILIES,
 };
 
 pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
     let k = &shell::paper_kit();
-    if let Some(id) = s.drafts.get("@world.beat").map(|edit| edit.text.clone()).filter(|id| !id.is_empty()) {
-        return paper::page(k, "world-scroll", "World / Climates", "World", beat_page(s, k, &id));
+    if let Some(id) = s
+        .drafts
+        .get("@world.beat")
+        .map(|edit| edit.text.clone())
+        .filter(|id| !id.is_empty())
+    {
+        return paper::page(
+            k,
+            "world-scroll",
+            "World / Climates",
+            "World",
+            beat_page(s, k, &id),
+        );
     }
     let read_only = s.world_read_only();
     let world = s.world_view();
@@ -43,10 +55,16 @@ pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
     let options = WORLD_FAMILIES
         .iter()
         .map(|(id, name)| {
-            (id.to_string(), format!("{name} {}", family_count(&world, id)), *id == family)
+            (
+                id.to_string(),
+                format!("{name} {}", family_count(&world, id)),
+                *id == family,
+            )
         })
         .collect();
-    body = body.child(paper::option_pills(k, "world-family", options, |s, id| s.set_draft("@world.family", id)));
+    body = body.child(paper::option_pills(k, "world-family", options, |s, id| {
+        s.set_draft("@world.family", id)
+    }));
     body = body.child(match family.as_str() {
         "climates" => climates(s, k, &world, read_only),
         "statuses" => statuses(s, k, read_only),
@@ -86,7 +104,12 @@ pub fn workspace(s: &Studio, _dark: &Kit, layer: &mut Vec<El>) -> El {
 fn family_count(world: &Value, key: &str) -> usize {
     world
         .get(key)
-        .map(|v| v.as_array().map(Vec::len).or_else(|| v.as_object().map(|o| o.len())).unwrap_or(0))
+        .map(|v| {
+            v.as_array()
+                .map(Vec::len)
+                .or_else(|| v.as_object().map(|o| o.len()))
+                .unwrap_or(0)
+        })
         .unwrap_or(0)
 }
 
@@ -99,7 +122,10 @@ fn tracks_sanity(s: &Studio) -> bool {
 
 pub fn inspector(s: &Studio, k: &Kit) -> El {
     let family = s.world_family();
-    let name = WORLD_FAMILIES.iter().find(|(id, _)| *id == family).map_or("World", |(_, name)| *name);
+    let name = WORLD_FAMILIES
+        .iter()
+        .find(|(id, _)| *id == family)
+        .map_or("World", |(_, name)| *name);
     let testing = family == "climates";
     let mut column = col()
         .key("world-inspector")
@@ -107,49 +133,83 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::kicker(k, if testing { "Climate" } else { "Records" }))
-        .child(paper::side_title(k, if testing { "Test this place" } else { name }));
+        .child(shell::kicker(
+            k,
+            if testing { "Climate" } else { "Records" },
+        ))
+        .child(paper::side_title(
+            k,
+            if testing { "Test this place" } else { name },
+        ));
     let world = s.world_view();
     if let Some(rows) = world.get(&family).and_then(Value::as_array) {
         for row in rows {
-            let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if id.is_empty() {
                 continue;
             }
             let label = row_label(row, &id);
             let pick = id.clone();
             let section = family.clone();
-            column = column.child(paper::side_button(k, &label, format!("world-side-{id}"), false, move |studio| {
-                studio.draft_mut("@world.record").text = format!("{section}:{pick}");
-            }));
+            column = column.child(paper::side_button(
+                k,
+                &label,
+                format!("world-side-{id}"),
+                false,
+                move |studio| {
+                    studio.draft_mut("@world.record").text = format!("{section}:{pick}");
+                },
+            ));
         }
     } else if let Some(rows) = world.get(&family).and_then(Value::as_object) {
         for (id, row) in rows {
             let label = row_label(row, id);
             let pick = id.clone();
             let section = family.clone();
-            column = column.child(paper::side_button(k, &label, format!("world-side-{id}"), testing && s.world_test().0 == *id, move |studio| {
-                if section == "climates" {
-                    studio.world_test_set("status", &pick);
-                }
-                studio.draft_mut("@world.record").text = format!("{section}:{pick}");
-            }));
+            column = column.child(paper::side_button(
+                k,
+                &label,
+                format!("world-side-{id}"),
+                testing && s.world_test().0 == *id,
+                move |studio| {
+                    if section == "climates" {
+                        studio.world_test_set("status", &pick);
+                    }
+                    studio.draft_mut("@world.record").text = format!("{section}:{pick}");
+                },
+            ));
         }
     }
     if s.book_editable() {
         let section = family.clone();
-        column = column.child(paper::command(k, "New record", "world-side-new", false, true, move |studio| {
-            if section == "places" || section == "locations" {
-                studio.add_world_place();
-            } else {
-                studio.world_row_add(&section, "New record");
-            }
-        }));
+        column = column.child(paper::command(
+            k,
+            "New record",
+            "world-side-new",
+            false,
+            true,
+            move |studio| {
+                if section == "places" || section == "locations" {
+                    studio.add_world_place();
+                } else {
+                    studio.world_row_add(&section, "New record");
+                }
+            },
+        ));
     }
     if testing {
-        column = column
-            .child(light_test(s, k))
-            .child(paper::command(k, "Use in Try It", "world-use-try", true, true, |studio| studio.show_try_it()));
+        column = column.child(light_test(s, k)).child(paper::command(
+            k,
+            "Use in Try It",
+            "world-use-try",
+            true,
+            true,
+            |studio| studio.show_try_it(),
+        ));
     }
     shell::scrolling(column)
 }
@@ -161,7 +221,17 @@ fn light_test(s: &Studio, k: &Kit) -> El {
     let climates: Vec<(String, String, bool)> = world
         .get("climates")
         .and_then(Value::as_object)
-        .map(|map| map.iter().map(|(id, row)| (id.clone(), row_label(row, id), row.get("weather").and_then(Value::as_bool).unwrap_or(false))).collect())
+        .map(|map| {
+            map.iter()
+                .map(|(id, row)| {
+                    (
+                        id.clone(),
+                        row_label(row, id),
+                        row.get("weather").and_then(Value::as_bool).unwrap_or(false),
+                    )
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let (status, layer, held) = s.world_test();
     let mut panel = col().key("world-test").w_full().min_w(0.0).gap(8.0);
@@ -170,17 +240,40 @@ fn light_test(s: &Studio, k: &Kit) -> El {
     panel = panel.child(paper::option_pills(
         k,
         "world-test-status",
-        climates.iter().map(|(id, label, _)| (id.clone(), label.clone(), *id == status)).collect(),
+        climates
+            .iter()
+            .map(|(id, label, _)| (id.clone(), label.clone(), *id == status))
+            .collect(),
         |s, id| s.world_test_set("status", id),
     ));
     let mut layers = vec![(String::new(), "No weather".to_string(), layer.is_empty())];
-    layers.extend(climates.iter().filter(|(_, _, weather)| *weather).map(|(id, label, _)| (id.clone(), label.clone(), *id == layer)));
-    panel = panel.child(paper::option_pills(k, "world-test-weather", layers, |s, id| s.world_test_set("weather", id)));
-    let lights = [("0", "No light"), ("1", "Candle 1"), ("2", "Lantern 2"), ("3", "Bright 3")]
-        .iter()
-        .map(|(id, name)| (id.to_string(), name.to_string(), held.to_string() == *id))
-        .collect();
-    panel = panel.child(paper::option_pills(k, "world-test-held", lights, |s, id| s.world_test_set("held", id)));
+    layers.extend(
+        climates
+            .iter()
+            .filter(|(_, _, weather)| *weather)
+            .map(|(id, label, _)| (id.clone(), label.clone(), *id == layer)),
+    );
+    panel = panel.child(paper::option_pills(
+        k,
+        "world-test-weather",
+        layers,
+        |s, id| s.world_test_set("weather", id),
+    ));
+    let lights = [
+        ("0", "No light"),
+        ("1", "Candle 1"),
+        ("2", "Lantern 2"),
+        ("3", "Bright 3"),
+    ]
+    .iter()
+    .map(|(id, name)| (id.to_string(), name.to_string(), held.to_string() == *id))
+    .collect();
+    panel = panel.child(paper::option_pills(
+        k,
+        "world-test-held",
+        lights,
+        |s, id| s.world_test_set("held", id),
+    ));
     panel = match s.world_test_reading() {
         Some(Ok(reading)) => panel.child(reading_view(s, k, &world, &reading)),
         Some(Err(error)) => panel.child(shell::prose(k, &error)),
@@ -202,14 +295,19 @@ fn kit_light_pills(s: &Studio, k: &Kit) -> El {
         .child(paper::option_pills(
             k,
             "world-test-item",
-            lights.into_iter().map(|(id, name, _)| (id.clone(), name, id == chosen)).collect(),
+            lights
+                .into_iter()
+                .map(|(id, name, _)| (id.clone(), name, id == chosen))
+                .collect(),
             |s, id| s.world_test_set("item", id),
         ))
 }
 
 /// Kit items that cast light, by name, so a test can hold the Dock Lantern rather than a bare number.
 fn held_kit_lights(s: &Studio) -> Vec<(String, String, i64)> {
-    let Some(book) = s.open_book_doc() else { return Vec::new() };
+    let Some(book) = s.open_book_doc() else {
+        return Vec::new();
+    };
     let mut rows: Vec<(String, String, i64)> = book
         .kit
         .table("items")
@@ -219,7 +317,11 @@ fn held_kit_lights(s: &Studio) -> Vec<(String, String, i64)> {
             if light <= 0 {
                 return None;
             }
-            let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+            let name = row
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(id);
             Some((id.clone(), name.to_string(), light))
         })
         .collect();
@@ -228,7 +330,11 @@ fn held_kit_lights(s: &Studio) -> Vec<(String, String, i64)> {
 }
 
 fn signed(value: i64) -> String {
-    if value > 0 { format!("+{value}") } else { value.to_string() }
+    if value > 0 {
+        format!("+{value}")
+    } else {
+        value.to_string()
+    }
 }
 
 fn reading_view(s: &Studio, k: &Kit, world: &Value, reading: &Value) -> El {
@@ -243,7 +349,10 @@ fn reading_view(s: &Studio, k: &Kit, world: &Value, reading: &Value) -> El {
     let costs = |at: &str| {
         let mut out = format!("vision {}", int(&format!("{at}/vision")));
         if sanity {
-            out.push_str(&format!(" · sanity {} per round", int(&format!("{at}/sanity"))));
+            out.push_str(&format!(
+                " · sanity {} per round",
+                int(&format!("{at}/sanity"))
+            ));
         }
         out
     };
@@ -258,7 +367,10 @@ fn reading_view(s: &Studio, k: &Kit, world: &Value, reading: &Value) -> El {
             shell::prose(k, &format!("{} · {}", name(status), costs("/raw")))
                 .key(format!("world-test-raw-{status}")),
         )
-        .child(shell::prose(k, &format!("Raw vision {raw_vision}")).key(format!("world-test-raw-vision-{raw_vision}")))
+        .child(
+            shell::prose(k, &format!("Raw vision {raw_vision}"))
+                .key(format!("world-test-raw-vision-{raw_vision}")),
+        )
         .child(shell::kicker(k, "Plays as"))
         .child(
             shell::prose(k, &format!("{} · {}", name(level), costs("/effective")))
@@ -270,21 +382,40 @@ fn reading_view(s: &Studio, k: &Kit, world: &Value, reading: &Value) -> El {
         );
     let entry_heal = int("/effective/entry_heal");
     if entry_heal > 0 {
-        view = view.child(shell::prose(k, &format!("Heals {entry_heal} sanity on entry.")));
+        view = view.child(shell::prose(
+            k,
+            &format!("Heals {entry_heal} sanity on entry."),
+        ));
     }
     view = view.child(shell::kicker(k, "Light"));
     if let Some(parts) = reading.get("parts").and_then(Value::as_array) {
         for (at, part) in parts.iter().enumerate() {
             let label = part.get("label").and_then(Value::as_str).unwrap_or("");
-            let note = part.get("note").and_then(Value::as_str).map(|note| format!(" ({note})")).unwrap_or_default();
-            let shown = world.pointer(&format!("/climates/{label}")).map(|row| row_label(row, label)).unwrap_or_else(|| label.to_string());
+            let note = part
+                .get("note")
+                .and_then(Value::as_str)
+                .map(|note| format!(" ({note})"))
+                .unwrap_or_default();
+            let shown = world
+                .pointer(&format!("/climates/{label}"))
+                .map(|row| row_label(row, label))
+                .unwrap_or_else(|| label.to_string());
             view = view.child(
-                shell::prose(k, &format!("{shown} {}{note}", signed(part.get("light").and_then(Value::as_i64).unwrap_or(0))))
-                    .key(format!("world-test-part-{at}")),
+                shell::prose(
+                    k,
+                    &format!(
+                        "{shown} {}{note}",
+                        signed(part.get("light").and_then(Value::as_i64).unwrap_or(0))
+                    ),
+                )
+                .key(format!("world-test-part-{at}")),
             );
         }
     }
-    view.child(shell::prose(k, &format!("Total light {}", signed(int("/light")))))
+    view.child(shell::prose(
+        k,
+        &format!("Total light {}", signed(int("/light"))),
+    ))
 }
 
 /// Places that sit in this climate, and beats that set it over a place's own schedule.
@@ -304,7 +435,13 @@ fn climate_uses(s: &Studio, k: &Kit, world: &Value, climate: &str) -> El {
         .gap(6.0)
         .child(shell::kicker(k, &format!("Where {label} is read")));
     if uses.is_empty() && beats.is_empty() && ruleset_places.is_empty() && rules.is_empty() {
-        return list.child(shell::prose(k, &format!("No scenario place or beat on this ruleset reads {}.", label.to_lowercase())));
+        return list.child(shell::prose(
+            k,
+            &format!(
+                "No scenario place or beat on this ruleset reads {}.",
+                label.to_lowercase()
+            ),
+        ));
     }
     for (id, rule) in rules {
         let open = id.clone();
@@ -319,7 +456,9 @@ fn climate_uses(s: &Studio, k: &Kit, world: &Value, climate: &str) -> El {
             );
     }
     for (id, name) in ruleset_places {
-        list = list.child(shell::prose(k, &format!("{name} sits in {label}")).key(format!("world-place-{id}")));
+        list = list.child(
+            shell::prose(k, &format!("{name} sits in {label}")).key(format!("world-place-{id}")),
+        );
     }
     for (id, title, places) in uses {
         let open = id.clone();
@@ -342,13 +481,16 @@ fn climate_uses(s: &Studio, k: &Kit, world: &Value, climate: &str) -> El {
                 "{} / Round {} · {} · {from} stays, this beat sets {label}",
                 beat.place_name, beat.after_round, beat.verb
             ))
-                .variant(ButtonVariant::Outline)
-                .on_press(move |studio: &mut Studio| {
-                    crate::find::remember(studio);
-                    studio.draft_mut("@world.beat").text = id.clone();
-                })
-                .build(k)
-                .key(format!("world-beat-{}-{}-{}", beat.scenario, beat.place, beat.index)),
+            .variant(ButtonVariant::Outline)
+            .on_press(move |studio: &mut Studio| {
+                crate::find::remember(studio);
+                studio.draft_mut("@world.beat").text = id.clone();
+            })
+            .build(k)
+            .key(format!(
+                "world-beat-{}-{}-{}",
+                beat.scenario, beat.place, beat.index
+            )),
         );
     }
     list
@@ -359,11 +501,18 @@ fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
     let mut parts = id.split(':');
     let scenario_id = parts.next().unwrap_or("");
     let place_id = parts.next().unwrap_or("");
-    let index = parts.next().and_then(|text| text.parse::<usize>().ok()).unwrap_or(0);
+    let index = parts
+        .next()
+        .and_then(|text| text.parse::<usize>().ok())
+        .unwrap_or(0);
     let scene = s.scenarios.iter().find(|scene| scene.id == scenario_id);
     let place = scene.and_then(|scene| scene.places.iter().find(|place| place.id == place_id));
     let beat = place.and_then(|place| place.clock.get(index));
-    let Some((scene, place, beat)) = scene.zip(place).zip(beat).map(|((scene, place), beat)| (scene, place, beat)) else {
+    let Some((scene, place, beat)) = scene
+        .zip(place)
+        .zip(beat)
+        .map(|((scene, place), beat)| (scene, place, beat))
+    else {
         return shell::prose(k, "That beat is not on this ruleset.");
     };
     let world = s.world_view();
@@ -373,21 +522,31 @@ fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
             .map(|row| row_label(row, climate))
             .unwrap_or_else(|| climate.to_string())
     };
-    let place_name = if place.name.is_empty() { place.id.clone() } else { place.name.clone() };
+    let place_name = if place.name.is_empty() {
+        place.id.clone()
+    } else {
+        place.name.clone()
+    };
     let mut schedule = col()
         .key("world-beat-schedule")
         .min_w(0.0)
         .gap(6.0)
         .child(shell::kicker(k, "Original schedule"))
         .child(
-            shell::prose(k, &format!("{place_name} starts as {}.", name(&place.climate)))
-                .key(format!("world-beat-schedule-{}", place.climate)),
+            shell::prose(
+                k,
+                &format!("{place_name} starts as {}.", name(&place.climate)),
+            )
+            .key(format!("world-beat-schedule-{}", place.climate)),
         );
     for (at, step) in place.clock.iter().enumerate() {
         let mark = if at == index { " · this beat" } else { "" };
         schedule = schedule.child(
-            shell::prose(k, &format!("Round {} · {}{mark}", step.after_round, step.verb))
-                .key(format!("world-beat-step-{at}")),
+            shell::prose(
+                k,
+                &format!("Round {} · {}{mark}", step.after_round, step.verb),
+            )
+            .key(format!("world-beat-step-{at}")),
         );
     }
     let mut override_col = col()
@@ -396,8 +555,11 @@ fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
         .gap(6.0)
         .child(shell::kicker(k, "Scenario override"))
         .child(
-            shell::prose(k, &format!("Round {} sets {}.", beat.after_round, name(&beat.climate)))
-                .key(format!("world-beat-override-{}", beat.climate)),
+            shell::prose(
+                k,
+                &format!("Round {} sets {}.", beat.after_round, name(&beat.climate)),
+            )
+            .key(format!("world-beat-override-{}", beat.climate)),
         )
         .child(
             shell::prose(k, &format!("After round {}", beat.after_round))
@@ -406,11 +568,21 @@ fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
     if !beat.text.is_empty() {
         override_col = override_col.child(shell::prose(k, &beat.text).key("world-beat-text"));
     }
-    let mut example = col().key("world-beat-example").min_w(0.0).gap(6.0).child(shell::kicker(k, "Example result"));
+    let mut example = col()
+        .key("world-beat-example")
+        .min_w(0.0)
+        .gap(6.0)
+        .child(shell::kicker(k, "Example result"));
     example = match s.world_test_reading() {
         Some(Ok(reading)) => {
-            let raw = reading.pointer("/raw/vision").and_then(Value::as_i64).unwrap_or(0);
-            let effective = reading.pointer("/effective/vision").and_then(Value::as_i64).unwrap_or(0);
+            let raw = reading
+                .pointer("/raw/vision")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let effective = reading
+                .pointer("/effective/vision")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             let level = reading.get("level").and_then(Value::as_str).unwrap_or("");
             let status = reading.get("status").and_then(Value::as_str).unwrap_or("");
             example
@@ -422,14 +594,21 @@ fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
                     shell::prose(k, &format!("Plays as {} · vision {effective}", name(level)))
                         .key(format!("world-beat-effective-vision-{effective}")),
                 )
-                .child(shell::prose(k, &format!("Level {level}")).key(format!("world-beat-level-{level}")))
+                .child(
+                    shell::prose(k, &format!("Level {level}"))
+                        .key(format!("world-beat-level-{level}")),
+                )
         }
         Some(Err(error)) => example.child(shell::prose(k, &error)),
-        None => example.child(shell::prose(k, "The engine has not answered this test yet.")),
+        None => example.child(shell::prose(
+            k,
+            "The engine has not answered this test yet.",
+        )),
     };
     let held = s.world_test_item();
     if !held.is_empty() {
-        example = example.child(shell::prose(k, &format!("Held {held}")).key(format!("world-beat-held-{held}")));
+        example = example
+            .child(shell::prose(k, &format!("Held {held}")).key(format!("world-beat-held-{held}")));
     }
     col()
         .key("world-beat")
@@ -437,7 +616,15 @@ fn beat_page(s: &Studio, k: &Kit, id: &str) -> El {
         .min_w(0.0)
         .gap(16.0)
         .child(shell::kicker(k, &format!("{} · {place_name}", scene.title)))
-        .child(row().w_full().gap(18.0).flex_wrap().child(schedule).child(override_col).child(example))
+        .child(
+            row()
+                .w_full()
+                .gap(18.0)
+                .flex_wrap()
+                .child(schedule)
+                .child(override_col)
+                .child(example),
+        )
 }
 
 fn section(k: &Kit, title: &str, blurb: &str, key: &str) -> El {
@@ -449,7 +636,11 @@ fn remove_button(k: &Kit, key: String, on_press: impl Fn(&mut Studio) + 'static)
 }
 
 fn row_label(row: &Value, id: &str) -> String {
-    row.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id).to_string()
+    row.get("label")
+        .and_then(Value::as_str)
+        .filter(|l| !l.is_empty())
+        .unwrap_or(id)
+        .to_string()
 }
 
 fn int_of(row: &Value, field: &str) -> i64 {
@@ -468,7 +659,9 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
         "Light and weather bands. Severity orders them, vision is what they cost per round, and weather layers a band over a place's own light (fog over darkness is pitch black)."
     };
     let mut card = section(k, "Climates", blurb, "world-climates").child(kit_light_pills(s, k));
-    let Some(map) = world.get("climates").and_then(Value::as_object) else { return card };
+    let Some(map) = world.get("climates").and_then(Value::as_object) else {
+        return card;
+    };
     for (id, row_value) in map {
         if read_only {
             let selected = s.world_test().0 == *id;
@@ -481,8 +674,16 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
                 &format!(
                     "Vision {}{}{}",
                     int_of(row_value, "vision"),
-                    if tracks_sanity { format!(" · sanity {} per round", int_of(row_value, "sanity")) } else { String::new() },
-                    if int_of(row_value, "entry_heal") > 0 { format!(" · heals {} on entry", int_of(row_value, "entry_heal")) } else { String::new() },
+                    if tracks_sanity {
+                        format!(" · sanity {} per round", int_of(row_value, "sanity"))
+                    } else {
+                        String::new()
+                    },
+                    if int_of(row_value, "entry_heal") > 0 {
+                        format!(" · heals {} on entry", int_of(row_value, "entry_heal"))
+                    } else {
+                        String::new()
+                    },
                 ),
                 if selected { "Testing" } else { "Test" },
                 selected,
@@ -493,19 +694,36 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
         let key = |field: &str| format!("world.climates.{id}.{field}");
         let numeric = |field: &'static str, label: &str, range: std::ops::RangeInclusive<i64>| {
             let id = id.clone();
-            pickers::number(k, s, &key(field), label, int_of(row_value, field), range, move |s, value| {
-                s.world_row_set("climates", &id, field, json!(value));
-            })
+            pickers::number(
+                k,
+                s,
+                &key(field),
+                label,
+                int_of(row_value, field),
+                range,
+                move |s, value| {
+                    s.world_row_set("climates", &id, field, json!(value));
+                },
+            )
         };
-        let weather = row_value.get("weather").and_then(Value::as_bool).unwrap_or(false);
+        let weather = row_value
+            .get("weather")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let toggle_id = id.clone();
         let remove_id = id.clone();
         let label_id = id.clone();
         card = card.child(
             pickers::card(k, &row_label(row_value, id), &format!("world-climate-{id}"))
-                .child(pickers::text_line(k, s, &key("label"), "Name", move |s, value| {
-                    s.world_row_set("climates", &label_id, "label", json!(value.trim()));
-                }))
+                .child(pickers::text_line(
+                    k,
+                    s,
+                    &key("label"),
+                    "Name",
+                    move |s, value| {
+                        s.world_row_set("climates", &label_id, "label", json!(value.trim()));
+                    },
+                ))
                 .child({
                     let mut numbers = row()
                         .w_full()
@@ -530,26 +748,38 @@ fn climates(s: &Studio, k: &Kit, world: &Value, read_only: bool) -> El {
                         .w_full()
                         .gap(8.0)
                         .child(
-                            Button::new(if s.world_test().0 == *id { "Testing" } else { "Test this climate" })
-                                .variant(ButtonVariant::Outline)
-                                .on_press({
-                                    let pick = id.clone();
-                                    move |studio: &mut Studio| studio.world_test_set("status", &pick)
-                                })
-                                .build(k)
-                                .key(format!("world-climate-test-{id}")),
+                            Button::new(if s.world_test().0 == *id {
+                                "Testing"
+                            } else {
+                                "Test this climate"
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press({
+                                let pick = id.clone();
+                                move |studio: &mut Studio| studio.world_test_set("status", &pick)
+                            })
+                            .build(k)
+                            .key(format!("world-climate-test-{id}")),
                         )
-                        .child(remove_button(k, format!("world-climate-remove-{id}"), move |s| {
-                            s.world_row_remove("climates", &remove_id)
-                        })),
+                        .child(remove_button(
+                            k,
+                            format!("world-climate-remove-{id}"),
+                            move |s| s.world_row_remove("climates", &remove_id),
+                        )),
                 ),
         );
     }
     if !read_only {
-        card = card.child(pickers::add_row(k, s, "world.add.climates", "Add a climate", |s, name| {
-            s.world_row_add("climates", &name);
-            s.world_seed_label_drafts();
-        }));
+        card = card.child(pickers::add_row(
+            k,
+            s,
+            "world.add.climates",
+            "Add a climate",
+            |s, name| {
+                s.world_row_add("climates", &name);
+                s.world_seed_label_drafts();
+            },
+        ));
     }
     let (status, _, _) = s.world_test();
     card.child(climate_uses(s, k, world, &status))
@@ -595,7 +825,11 @@ fn places_author(s: &Studio, k: &Kit) -> El {
             let mut rows: Vec<(String, String)> = map
                 .iter()
                 .map(|(id, row)| {
-                    let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(id);
+                    let label = row
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(id);
                     (id.clone(), label.to_string())
                 })
                 .collect();
@@ -617,26 +851,42 @@ fn places_author(s: &Studio, k: &Kit) -> El {
         ids.sort();
         for id in ids {
             let place = &map[id];
-            let name = place.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+            let name = place
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(id);
             let climate = place.get("climate").and_then(Value::as_str).unwrap_or("");
-            let to = place.pointer("/connections/0/to").and_then(Value::as_str).unwrap_or("");
+            let to = place
+                .pointer("/connections/0/to")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let note = if to.is_empty() {
                 format!("Climate {climate}")
             } else {
                 format!("Climate {climate} · to {to}")
             };
-            card = card.child(shell::prose(k, &format!("{name} · {note}")).key(format!("world-authored-{id}")));
+            card = card.child(
+                shell::prose(k, &format!("{name} · {note}")).key(format!("world-authored-{id}")),
+            );
             if s.blank_authoring() {
                 let place = id.clone();
-                card = card.child(pickers::text_line(k, s, &format!("world.places.{id}.name"), "Name", move |studio, value| {
-                    let next = value.trim();
-                    if !next.is_empty() {
-                        studio.world_row_set("places", &place, "name", json!(next));
-                    }
-                }));
+                card = card.child(pickers::text_line(
+                    k,
+                    s,
+                    &format!("world.places.{id}.name"),
+                    "Name",
+                    move |studio, value| {
+                        let next = value.trim();
+                        if !next.is_empty() {
+                            studio.world_row_set("places", &place, "name", json!(next));
+                        }
+                    },
+                ));
                 if climates.is_empty() {
                     card = card.child(
-                        shell::prose(k, "Add a climate before this place can use one.").key(format!("world-place-{id}-needs-climate")),
+                        shell::prose(k, "Add a climate before this place can use one.")
+                            .key(format!("world-place-{id}-needs-climate")),
                     );
                 } else {
                     let mut choices = row().w_full().gap(6.0).flex_wrap();
@@ -646,9 +896,18 @@ fn places_author(s: &Studio, k: &Kit) -> El {
                         let picked = climate_id.clone();
                         choices = choices.child(
                             Button::new(label.clone())
-                                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                                .variant(if on {
+                                    ButtonVariant::Submit
+                                } else {
+                                    ButtonVariant::Outline
+                                })
                                 .on_press(move |studio: &mut Studio| {
-                                    studio.world_row_set("places", &place, "climate", json!(picked));
+                                    studio.world_row_set(
+                                        "places",
+                                        &place,
+                                        "climate",
+                                        json!(picked),
+                                    );
                                 })
                                 .build(k)
                                 .key(format!("world-place-{id}-climate-{climate_id}")),
@@ -656,7 +915,10 @@ fn places_author(s: &Studio, k: &Kit) -> El {
                     }
                     card = card.child(choices);
                 }
-                let others: Vec<&String> = place_ids.iter().filter(|other| other.as_str() != id).collect();
+                let others: Vec<&String> = place_ids
+                    .iter()
+                    .filter(|other| other.as_str() != id)
+                    .collect();
                 if !others.is_empty() {
                     let mut links = row().w_full().gap(6.0).flex_wrap();
                     for other in others {
@@ -665,8 +927,14 @@ fn places_author(s: &Studio, k: &Kit) -> El {
                         let dest = other.clone();
                         links = links.child(
                             Button::new(format!("To {other}"))
-                                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
-                                .on_press(move |studio: &mut Studio| studio.set_world_place_link(&place, &dest))
+                                .variant(if on {
+                                    ButtonVariant::Submit
+                                } else {
+                                    ButtonVariant::Outline
+                                })
+                                .on_press(move |studio: &mut Studio| {
+                                    studio.set_world_place_link(&place, &dest)
+                                })
                                 .build(k)
                                 .key(format!("world-place-{id}-to-{other}")),
                         );
@@ -694,7 +962,11 @@ fn condition_rules(s: &Studio, k: &Kit) -> Option<El> {
             }
         }
     }
-    let mut list = col().key("world-condition-rules").w_full().min_w(0.0).gap(6.0);
+    let mut list = col()
+        .key("world-condition-rules")
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0);
     let mut shown = false;
     for name in names {
         for (id, label) in s.world_rules_for(&name) {
@@ -723,12 +995,19 @@ fn string_section(
     if read_only {
         return card.child(shell::prose(k, &items.join(", ")));
     }
-    card = card.child(pickers::removable_chips(k, &format!("world-{key}-chip"), &items, move |s, at| {
-        s.world_list_remove(key, at)
-    }));
-    card.child(pickers::add_row(k, s, &format!("world.add.{key}"), add_label, move |s, value| {
-        s.world_list_add(key, &value)
-    }))
+    card = card.child(pickers::removable_chips(
+        k,
+        &format!("world-{key}-chip"),
+        &items,
+        move |s, at| s.world_list_remove(key, at),
+    ));
+    card.child(pickers::add_row(
+        k,
+        s,
+        &format!("world.add.{key}"),
+        add_label,
+        move |s, value| s.world_list_add(key, &value),
+    ))
 }
 
 fn unlock_section(s: &Studio, k: &Kit, layer: &mut Vec<El>, read_only: bool) -> El {
@@ -742,9 +1021,12 @@ fn unlock_section(s: &Studio, k: &Kit, layer: &mut Vec<El>, read_only: bool) -> 
     if read_only {
         return card.child(shell::prose(k, &items.join(", ")));
     }
-    card = card.child(pickers::removable_chips(k, "world-unlock-chip", &items, |s, at| {
-        s.world_list_remove("unlock_triggers", at)
-    }));
+    card = card.child(pickers::removable_chips(
+        k,
+        "world-unlock-chip",
+        &items,
+        |s, at| s.world_list_remove("unlock_triggers", at),
+    ));
     let options: Vec<(String, String)> = UNLOCK_VERBS
         .iter()
         .filter(|(id, _)| !items.iter().any(|have| have == id))
@@ -754,7 +1036,13 @@ fn unlock_section(s: &Studio, k: &Kit, layer: &mut Vec<El>, read_only: bool) -> 
         return card;
     }
     card.child(pickers::select(
-        k, layer, s, "world-unlock-add", "Add a moment", &options, "",
+        k,
+        layer,
+        s,
+        "world-unlock-add",
+        "Add a moment",
+        &options,
+        "",
         |s, value| s.world_list_add("unlock_triggers", value),
     ))
 }
@@ -773,7 +1061,9 @@ fn label_params_section(
     read_only: bool,
 ) -> El {
     let mut card = section(k, title, blurb, &format!("world-{key}")).child(shell::prose(k, caveat));
-    let Some(map) = world.get(key).and_then(Value::as_object) else { return card };
+    let Some(map) = world.get(key).and_then(Value::as_object) else {
+        return card;
+    };
     let options: Vec<(String, String)> = PARAMS
         .iter()
         .map(|(id, label)| ((*id).to_string(), (*label).to_string()))
@@ -782,11 +1072,22 @@ fn label_params_section(
         let params: Vec<String> = row_value
             .get("params")
             .and_then(Value::as_array)
-            .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
         if read_only {
-            let asks = if params.is_empty() { "asks for nothing".to_string() } else { format!("asks for {}", params.join(", ")) };
-            card = card.child(shell::prose(k, &format!("{} · {asks}", row_label(row_value, id))));
+            let asks = if params.is_empty() {
+                "asks for nothing".to_string()
+            } else {
+                format!("asks for {}", params.join(", "))
+            };
+            card = card.child(shell::prose(
+                k,
+                &format!("{} · {asks}", row_label(row_value, id)),
+            ));
             continue;
         }
         let locked = built_in.contains(&id.as_str());
@@ -794,12 +1095,22 @@ fn label_params_section(
         let toggle_id = id.clone();
         let mut entry = pickers::card(
             k,
-            &format!("{}{}", row_label(row_value, id), if locked { " · built in" } else { "" }),
+            &format!(
+                "{}{}",
+                row_label(row_value, id),
+                if locked { " · built in" } else { "" }
+            ),
             &format!("world-{key}-{id}"),
         )
-        .child(pickers::text_line(k, s, &format!("world.{key}.{id}.label"), "Name", move |s, value| {
-            s.world_row_set(key, &label_id, "label", json!(value.trim()));
-        }))
+        .child(pickers::text_line(
+            k,
+            s,
+            &format!("world.{key}.{id}.label"),
+            "Name",
+            move |s, value| {
+                s.world_row_set(key, &label_id, "label", json!(value.trim()));
+            },
+        ))
         .child(pickers::choice_chips(
             k,
             "Asks for",
@@ -810,17 +1121,25 @@ fn label_params_section(
         ));
         if !locked {
             let remove_id = id.clone();
-            entry = entry.child(remove_button(k, format!("world-{key}-remove-{id}"), move |s| {
-                s.world_row_remove(key, &remove_id)
-            }));
+            entry = entry.child(remove_button(
+                k,
+                format!("world-{key}-remove-{id}"),
+                move |s| s.world_row_remove(key, &remove_id),
+            ));
         }
         card = card.child(entry);
     }
     if !read_only {
-        card = card.child(pickers::add_row(k, s, &format!("world.add.{key}"), add_label, move |s, name| {
-            s.world_row_add(key, &name);
-            s.world_seed_label_drafts();
-        }));
+        card = card.child(pickers::add_row(
+            k,
+            s,
+            &format!("world.add.{key}"),
+            add_label,
+            move |s, name| {
+                s.world_row_add(key, &name);
+                s.world_seed_label_drafts();
+            },
+        ));
     }
     card
 }
@@ -832,11 +1151,18 @@ fn clock_types(s: &Studio, k: &Kit, layer: &mut Vec<El>, world: &Value, read_onl
         "What a clock can be attached to, and what starts it by default.",
         "world-clock_types",
     );
-    let Some(map) = world.get("clock_types").and_then(Value::as_object) else { return card };
+    let Some(map) = world.get("clock_types").and_then(Value::as_object) else {
+        return card;
+    };
     let kinds: Vec<(String, String)> = world
         .get("trigger_kinds")
         .and_then(Value::as_object)
-        .map(|kinds| kinds.iter().map(|(id, row)| (id.clone(), row_label(row, id))).collect())
+        .map(|kinds| {
+            kinds
+                .iter()
+                .map(|(id, row)| (id.clone(), row_label(row, id)))
+                .collect()
+        })
         .unwrap_or_default();
     let attach_options: Vec<(String, String)> = ATTACH
         .iter()
@@ -846,7 +1172,11 @@ fn clock_types(s: &Studio, k: &Kit, layer: &mut Vec<El>, world: &Value, read_onl
         let attach: Vec<String> = row_value
             .get("attach")
             .and_then(Value::as_array)
-            .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
         let starts = row_value
             .get("default_when")
@@ -857,7 +1187,12 @@ fn clock_types(s: &Studio, k: &Kit, layer: &mut Vec<El>, world: &Value, read_onl
         if read_only {
             card = card.child(shell::prose(
                 k,
-                &format!("{} · on {} · starts on {}", row_label(row_value, id), attach.join(", "), starts),
+                &format!(
+                    "{} · on {} · starts on {}",
+                    row_label(row_value, id),
+                    attach.join(", "),
+                    starts
+                ),
             ));
             continue;
         }
@@ -867,12 +1202,22 @@ fn clock_types(s: &Studio, k: &Kit, layer: &mut Vec<El>, world: &Value, read_onl
         let when_id = id.clone();
         let mut entry = pickers::card(
             k,
-            &format!("{}{}", row_label(row_value, id), if locked { " · built in" } else { "" }),
+            &format!(
+                "{}{}",
+                row_label(row_value, id),
+                if locked { " · built in" } else { "" }
+            ),
             &format!("world-clock_types-{id}"),
         )
-        .child(pickers::text_line(k, s, &format!("world.clock_types.{id}.label"), "Name", move |s, value| {
-            s.world_row_set("clock_types", &label_id, "label", json!(value.trim()));
-        }))
+        .child(pickers::text_line(
+            k,
+            s,
+            &format!("world.clock_types.{id}.label"),
+            "Name",
+            move |s, value| {
+                s.world_row_set("clock_types", &label_id, "label", json!(value.trim()));
+            },
+        ))
         .child(pickers::choice_chips(
             k,
             "Can be attached to",
@@ -893,17 +1238,25 @@ fn clock_types(s: &Studio, k: &Kit, layer: &mut Vec<El>, world: &Value, read_onl
         ));
         if !locked {
             let remove_id = id.clone();
-            entry = entry.child(remove_button(k, format!("world-clock_types-remove-{id}"), move |s| {
-                s.world_row_remove("clock_types", &remove_id)
-            }));
+            entry = entry.child(remove_button(
+                k,
+                format!("world-clock_types-remove-{id}"),
+                move |s| s.world_row_remove("clock_types", &remove_id),
+            ));
         }
         card = card.child(entry);
     }
     if !read_only {
-        card = card.child(pickers::add_row(k, s, "world.add.clock_types", "Add a clock type", |s, name| {
-            s.world_row_add("clock_types", &name);
-            s.world_seed_label_drafts();
-        }));
+        card = card.child(pickers::add_row(
+            k,
+            s,
+            "world.add.clock_types",
+            "Add a clock type",
+            |s, name| {
+                s.world_row_add("clock_types", &name);
+                s.world_seed_label_drafts();
+            },
+        ));
     }
     card
 }
@@ -940,7 +1293,10 @@ mod tests {
                 }]
             }),
         );
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (900.0, 2200.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key: &str| {
@@ -951,11 +1307,25 @@ mod tests {
         };
         click(&mut rt, "world-add-place");
         click(&mut rt, "world-add-place");
-        assert!(rt.find("world-place-room").is_some(), "the room that sits in fog is listed");
-        assert!(rt.find("world-rule-search").is_some(), "the rule that reads fog is listed");
-        let book = rt.state.books.iter().find(|book| book.id == "world-book").expect("world book");
+        assert!(
+            rt.find("world-place-room").is_some(),
+            "the room that sits in fog is listed"
+        );
+        assert!(
+            rt.find("world-rule-search").is_some(),
+            "the rule that reads fog is listed"
+        );
+        let book = rt
+            .state
+            .books
+            .iter()
+            .find(|book| book.id == "world-book")
+            .expect("world book");
         assert_eq!(book.world["places"]["room"]["connections"][0]["to"], "hall");
         click(&mut rt, "world-family-statuses");
-        assert!(rt.find("world-condition-Bleeding-search").is_some(), "the rule that applies the condition is listed");
+        assert!(
+            rt.find("world-condition-Bleeding-search").is_some(),
+            "the rule that applies the condition is listed"
+        );
     }
 }

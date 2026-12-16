@@ -107,22 +107,46 @@ class TestCharacterDefinitions(unittest.TestCase):
     def test_two_owners_do_not_collapse_onto_one_resource(self):
         body = profile(nerve=2)
         body["characters"].append({"id": "bea", "name": "Bea", "nerve": 5, "harm": 0})
+        body["procedures"] = {
+            **body["procedures"],
+            "procedures": body["procedures"]["procedures"] + [
+                {
+                    "id": "read-ada", "label": "Read Ada",
+                    "outputs": [{"name": "total", "type": "number"}],
+                    "steps": [{"op": "set", "name": "total", "type": "number", "value": {"ref": "resource.ada.nerve"}}],
+                },
+                {
+                    "id": "read-bea", "label": "Read Bea",
+                    "outputs": [{"name": "total", "type": "number"}],
+                    "steps": [{"op": "set", "name": "total", "type": "number", "value": {"ref": "resource.bea.nerve"}}],
+                },
+            ],
+        }
         compiled = compile_profile(body)
-        self.assertFalse(compiled["ok"])
-        self.assertIsNone(compiled.get("plan"))
-        paths = [row["path"] for row in compiled["diagnostics"] if row["code"] == "OWNER_COLLISION"]
-        self.assertIn("characters.ada.nerve", paths)
-        self.assertIn("characters.bea.nerve", paths)
-        resources = ((compiled.get("plan") or {}).get("document") or {}).get("resources") or []
-        self.assertFalse(any(row.get("id") == "nerve" for row in resources))
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        resources = compiled["plan"]["document"]["resources"]
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "ada.nerve"), 2)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "bea.nerve"), 5)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "nerve"), 0)
+        document = compiled["plan"]["document"]
+        self.assertEqual(run(document, "read-ada")["outputs"]["total"], 2)
+        self.assertEqual(run(document, "read-bea")["outputs"]["total"], 5)
 
-        solo = compile_profile(profile(nerve=2))
-        self.assertFalse(solo["ok"])
-        self.assertIsNone(solo.get("plan"))
-        self.assertTrue(any(
-            row["path"] == "characters.ada.nerve" and row["code"] == "NOT_EXECUTABLE"
-            for row in solo["diagnostics"]
-        ))
+        solo = profile(nerve=2)
+        solo["procedures"] = {
+            **solo["procedures"],
+            "procedures": solo["procedures"]["procedures"] + [{
+                "id": "read-ada", "label": "Read Ada",
+                "outputs": [{"name": "total", "type": "number"}],
+                "steps": [{"op": "set", "name": "total", "type": "number", "value": {"ref": "resource.ada.nerve"}}],
+            }],
+        }
+        compiled = compile_profile(solo)
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        resources = compiled["plan"]["document"]["resources"]
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "ada.nerve"), 2)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "nerve"), 0)
+        self.assertEqual(run(compiled["plan"]["document"], "read-ada")["outputs"]["total"], 2)
 
     def test_a_character_outside_the_sheet_is_refused(self):
         legal = check("field-book", profile()["characters"][0], profile=profile())
@@ -157,11 +181,11 @@ class TestCharacterDefinitions(unittest.TestCase):
                 saved = save_studio_book(draft, {})
                 self.assertEqual(saved["character"]["budget"], 4)
                 live = systems.profile_for(saved["id"], book=True)
-                refused = compile_profile(live)
-                self.assertFalse(refused["ok"])
+                compiled = compile_profile(live)
+                self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+                resources = compiled["plan"]["document"]["resources"]
                 self.assertTrue(any(
-                    row["path"] == "world.climates.fog.severity" and row["code"] == "NOT_EXECUTABLE"
-                    for row in refused["diagnostics"]
+                    row["id"] == "fog.severity" and row["initial"] == 1 for row in resources
                 ))
                 bare = dict(live)
                 bare["world"] = {}

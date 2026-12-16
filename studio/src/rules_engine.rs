@@ -26,17 +26,31 @@ pub(super) fn runtime_label(book: &Book) -> &'static str {
 /// What an authored ruleset's engine is, in the words of the family it runs on.
 fn authored_line(book: &Book) -> &'static str {
     match book.family.as_str() {
-        "storyteller" => "Authored Storyteller. Difficulty and sheet lists are on Values. Act rolls Attribute+Ability.",
-        "pool" => "Authored dice pool. Hit faces and sheet lists are on Values. Act rolls Attribute+Skill.",
-        "brp" => "Runs the percentile engine: roll under, with hard and extreme successes. Profile values are on Values.",
-        "d20" | "fourth" | "fifth" => "Runs the d20 engine: roll, add the rating, beat the target. Difficulties and sheet lists are on Values.",
-        "fate" => "Runs the Fate engine: four Fate dice plus the rating against opposition. Profile values are on Values.",
-        "osr" => "Runs the old-school engine: saves, chance rolls and reaction tables. Profile values are on Values.",
+        "storyteller" => {
+            "Authored Storyteller. Difficulty and sheet lists are on Values. Act rolls Attribute+Ability."
+        }
+        "pool" => {
+            "Authored dice pool. Hit faces and sheet lists are on Values. Act rolls Attribute+Skill."
+        }
+        "brp" => {
+            "Runs the percentile engine: roll under, with hard and extreme successes. Profile values are on Values."
+        }
+        "d20" | "fourth" | "fifth" => {
+            "Runs the d20 engine: roll, add the rating, beat the target. Difficulties and sheet lists are on Values."
+        }
+        "fate" => {
+            "Runs the Fate engine: four Fate dice plus the rating against opposition. Profile values are on Values."
+        }
+        "osr" => {
+            "Runs the old-school engine: saves, chance rolls and reaction tables. Profile values are on Values."
+        }
         "gurps" => "Runs the 3d6 roll-under engine. Profile values are on Values.",
         "fitd" | "ore" | "gumshoe" | "icrpg" | "tiny" | "amber" => {
             "Runs this family's own dice engine at the table. Profile values are on Values."
         }
-        "dicebound" => "Runs the Dicebound engine: a pool of dice is spent on a d20 check against the room. Profile values are on Values.",
+        "dicebound" => {
+            "Runs the Dicebound engine: a pool of dice is spent on a d20 check against the room. Profile values are on Values."
+        }
         _ => "Runs this family's own engine at the table. Profile values are on Values.",
     }
 }
@@ -58,7 +72,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         } else {
             crate::procedure_ui::hero_title(s)
         };
-        let mut body = col().w_full().min_w(0.0).gap(14.0).key(format!("engine-{}", book.id));
+        let mut body = col()
+            .w_full()
+            .min_w(0.0)
+            .gap(14.0)
+            .key(format!("engine-{}", book.id));
         if crate::procedure_ui::shows_switch(s) {
             body = body.child(crate::procedure_ui::pane_switch(s, &paper_k));
         }
@@ -257,8 +275,12 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     {
         page = page.child(action_editor(s, k, draft, index));
     }
-    page = page.child(shell::kicker(k, "Resources"))
-        .child(shell::prose(k, "Starting pools. Costs come from the actor."));
+    page = page
+        .child(shell::kicker(k, "Resources"))
+        .child(shell::prose(
+            k,
+            "Starting pools. Costs come from the actor.",
+        ));
     for (index, resource) in draft.resources.iter().enumerate() {
         let panel = panel(k)
             .key(format!("resource-panel-{}", resource.id))
@@ -327,7 +349,11 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
         } else {
             rules_value_side(s, k)
         };
-        return col().w_full().min_h(0.0).child(sample_roll(s, k)).child(side);
+        return col()
+            .w_full()
+            .min_h(0.0)
+            .child(sample_roll(s, k))
+            .child(side);
     }
     if crate::procedure_ui::pane(s) == "procedures" {
         return crate::procedure_ui::inspector(s, k);
@@ -349,17 +375,20 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
         if let Some(book) = s.open_book_doc().filter(|book| !book.mechanics.is_empty()) {
             return shell::scrolling(values_sample(s, k, book));
         }
-        let note = s.open_book_doc().map(|book| {
-            if book.built_in {
-                "Built-in. Open Screens for layout."
-            } else if book.runtime_status == "invalid" {
-                "Fix the saved engine first."
-            } else if s.compiles_from_rules() {
-                "Add rules. The book compiles a plan when a path can run."
-            } else {
-                "Pick a starter to unlock sample rolls."
-            }
-        }).unwrap_or("Open a ruleset.");
+        let note = s
+            .open_book_doc()
+            .map(|book| {
+                if book.built_in {
+                    "Built-in. Open Screens for layout."
+                } else if book.runtime_status == "invalid" {
+                    "Fix the saved engine first."
+                } else if s.compiles_from_rules() {
+                    "Add rules. The book compiles a plan when a path can run."
+                } else {
+                    "Pick a starter to unlock sample rolls."
+                }
+            })
+            .unwrap_or("Open a ruleset.");
         return shell::scrolling(panel.child(shell::prose(k, note)));
     };
     if let Some(preview) = &draft.preview {
@@ -476,9 +505,20 @@ fn rules_value_side(s: &Studio, k: &Kit) -> El {
             value.as_i64().map(|amount| (key.clone(), amount))
         })
         .collect();
-    let focus = s.drafts.get("@engine.rule").map(|edit| edit.text.clone()).unwrap_or_default();
-    let current = numbers.iter().find(|(id, _)| id == &focus).cloned().or_else(|| numbers.first().cloned());
-    let title = current.as_ref().map(|(id, _)| id.clone()).unwrap_or_else(|| "Shared inputs".into());
+    let focus = s
+        .drafts
+        .get("@engine.rule")
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default();
+    let current = numbers
+        .iter()
+        .find(|(id, _)| id == &focus)
+        .cloned()
+        .or_else(|| numbers.first().cloned());
+    let title = current
+        .as_ref()
+        .map(|(id, _)| id.clone())
+        .unwrap_or_else(|| "Shared inputs".into());
     let mut panel = col()
         .key("engine-inspector")
         .w_full()
@@ -490,9 +530,17 @@ fn rules_value_side(s: &Studio, k: &Kit) -> El {
     if let Some((id, amount)) = current {
         let amount_id = id.clone();
         panel = panel
-            .child(crate::pickers::number(k, s, &format!("rule-amount-{id}"), "Amount", amount, 0..=9999, move |studio, next| {
-                studio.set_mechanic(&amount_id, serde_json::json!(next));
-            }))
+            .child(crate::pickers::number(
+                k,
+                s,
+                &format!("rule-amount-{id}"),
+                "Amount",
+                amount,
+                0..=9999,
+                move |studio, next| {
+                    studio.set_mechanic(&amount_id, serde_json::json!(next));
+                },
+            ))
             .child(shell::kicker(k, "Referenced by"));
         let mut linked = false;
         for row in crate::procedure_ui::rows(s) {
@@ -501,25 +549,44 @@ fn rules_value_side(s: &Studio, k: &Kit) -> El {
                 continue;
             }
             linked = true;
-            let proc = row.get("id").and_then(|value| value.as_str()).unwrap_or("").to_string();
+            let proc = row
+                .get("id")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
             let label = crate::procedure_ui::label_text(&row);
-            panel = panel.child(crate::paper::side_button(k, &label, format!("rule-read-{id}-{proc}"), false, move |studio| {
-                studio.open_named_procedure(&proc);
-                studio.draft_mut("@engine.tab").text = "sources".into();
-            }));
+            panel = panel.child(crate::paper::side_button(
+                k,
+                &label,
+                format!("rule-read-{id}-{proc}"),
+                false,
+                move |studio| {
+                    studio.open_named_procedure(&proc);
+                    studio.draft_mut("@engine.tab").text = "sources".into();
+                },
+            ));
         }
         if !linked {
             panel = panel.child(shell::prose(k, "No procedure reads this value yet."));
         }
     } else {
-        panel = panel.child(shell::prose(k, "Add a number on this page. Procedures read it by name."));
+        panel = panel.child(shell::prose(
+            k,
+            "Add a number on this page. Procedures read it by name.",
+        ));
     }
     for (id, _) in &numbers {
         let on = current_is(&title, id);
         let pick = id.clone();
-        panel = panel.child(crate::paper::side_button(k, id, format!("rule-value-{id}"), on, move |studio| {
-            studio.draft_mut("@engine.rule").text = pick.clone();
-        }));
+        panel = panel.child(crate::paper::side_button(
+            k,
+            id,
+            format!("rule-value-{id}"),
+            on,
+            move |studio| {
+                studio.draft_mut("@engine.rule").text = pick.clone();
+            },
+        ));
     }
     shell::scrolling(panel)
 }
@@ -530,7 +597,9 @@ fn current_is(title: &str, id: &str) -> bool {
 
 /// The sample roll, kept at the top of the values inspector so it stays on screen.
 fn sample_roll(s: &Studio, k: &Kit) -> El {
-    let rolls = s.open_book_doc().is_some_and(|book| crate::odds::sample(book, 1).is_some());
+    let rolls = s
+        .open_book_doc()
+        .is_some_and(|book| crate::odds::sample(book, 1).is_some());
     if !rolls {
         return col();
     }
@@ -542,7 +611,9 @@ fn sample_roll(s: &Studio, k: &Kit) -> El {
                 let seed = web_time::SystemTime::now()
                     .duration_since(web_time::UNIX_EPOCH)
                     .map_or(7, |d| d.as_nanos() as u64);
-                s.engine_sample = s.open_book_doc().and_then(|book| crate::odds::sample(book, seed));
+                s.engine_sample = s
+                    .open_book_doc()
+                    .and_then(|book| crate::odds::sample(book, seed));
             })
             .build(k)
             .w_full()
@@ -590,7 +661,9 @@ fn values_sample(s: &Studio, k: &Kit, book: &Book) -> El {
                     let seed = web_time::SystemTime::now()
                         .duration_since(web_time::UNIX_EPOCH)
                         .map_or(7, |d| d.as_nanos() as u64);
-                    s.engine_sample = s.open_book_doc().and_then(|book| crate::odds::sample(book, seed));
+                    s.engine_sample = s
+                        .open_book_doc()
+                        .and_then(|book| crate::odds::sample(book, seed));
                 })
                 .build(k)
                 .w_full()
@@ -653,14 +726,20 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
                 let id = role.clone();
                 fields = fields.child(number_field(
                     k,
-                    entry.discounts.as_ref().and_then(|values| values.get(role)).unwrap_or(&zero),
+                    entry
+                        .discounts
+                        .as_ref()
+                        .and_then(|values| values.get(role))
+                        .unwrap_or(&zero),
                     quorum_label(role),
                     &format!("quorum-discount-{role}"),
                     0..=MAX,
                     move |s| {
-                        quorum_edit(s).moves[index].discounts
+                        quorum_edit(s).moves[index]
+                            .discounts
                             .get_or_insert_with(BTreeMap::new)
-                            .entry(id.clone()).or_insert_with(|| number_edit(0))
+                            .entry(id.clone())
+                            .or_insert_with(|| number_edit(0))
                     },
                 ));
             }
@@ -687,38 +766,90 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
                 s.engine_edit().changed();
             })));
     if let Some(count) = &quorum.min_seals {
-        win = win.child(number_field(k, count, "Minimum seals", "quorum-min-seals", 1..=MAX, |s| {
-            quorum_edit(s).min_seals.as_mut().unwrap()
-        }));
+        win = win.child(number_field(
+            k,
+            count,
+            "Minimum seals",
+            "quorum-min-seals",
+            1..=MAX,
+            |s| quorum_edit(s).min_seals.as_mut().unwrap(),
+        ));
     }
-    win = win.child(buttons()
-        .child(button(k, "No challenge cap", "quorum-any-challenges", uncapped, uncapped, |s| {
-            quorum_edit(s).max_open_challenges = None;
-            s.engine_edit().changed();
-        }))
-        .child(button(k, "Cap challenges", "quorum-cap-challenges", !uncapped, !uncapped, |s| {
-            quorum_edit(s).max_open_challenges = Some(number_edit(0));
-            s.engine_edit().changed();
-        })));
+    win = win.child(
+        buttons()
+            .child(button(
+                k,
+                "No challenge cap",
+                "quorum-any-challenges",
+                uncapped,
+                uncapped,
+                |s| {
+                    quorum_edit(s).max_open_challenges = None;
+                    s.engine_edit().changed();
+                },
+            ))
+            .child(button(
+                k,
+                "Cap challenges",
+                "quorum-cap-challenges",
+                !uncapped,
+                !uncapped,
+                |s| {
+                    quorum_edit(s).max_open_challenges = Some(number_edit(0));
+                    s.engine_edit().changed();
+                },
+            )),
+    );
     if let Some(count) = &quorum.max_open_challenges {
-        win = win.child(number_field(k, count, "Maximum open challenges", "quorum-max-challenges", 0..=MAX, |s| {
-            quorum_edit(s).max_open_challenges.as_mut().unwrap()
-        }));
+        win = win.child(number_field(
+            k,
+            count,
+            "Maximum open challenges",
+            "quorum-max-challenges",
+            0..=MAX,
+            |s| quorum_edit(s).max_open_challenges.as_mut().unwrap(),
+        ));
     }
     let lose = panel(k)
         .child(shell::kicker(k, "Lose · fail the campaign"))
-        .child(shell::prose(k, "At the end of a Pulse, either threshold can cause a loss."))
-        .child(buttons()
-            .child(number_field(k, &quorum.ticks_lte, "Ticks at or below", "quorum-ticks-lte", 0..=MAX, |s| &mut quorum_edit(s).ticks_lte))
-            .child(number_field(k, &quorum.drift_gte, "Drift at or above", "quorum-drift-gte", 1..=MAX, |s| &mut quorum_edit(s).drift_gte)));
+        .child(shell::prose(
+            k,
+            "At the end of a Pulse, either threshold can cause a loss.",
+        ))
+        .child(
+            buttons()
+                .child(number_field(
+                    k,
+                    &quorum.ticks_lte,
+                    "Ticks at or below",
+                    "quorum-ticks-lte",
+                    0..=MAX,
+                    |s| &mut quorum_edit(s).ticks_lte,
+                ))
+                .child(number_field(
+                    k,
+                    &quorum.drift_gte,
+                    "Drift at or above",
+                    "quorum-drift-gte",
+                    1..=MAX,
+                    |s| &mut quorum_edit(s).drift_gte,
+                )),
+        );
 
     let mut roles = buttons();
     for role in &vocabulary.roles {
         let id = role.clone();
-        roles = roles.child(button(k, quorum_label(role), format!("quorum-role-{role}"), quorum.sample_role == *role, false, move |s| {
-            quorum_edit(s).sample_role.clone_from(&id);
-            s.engine_edit().changed();
-        }));
+        roles = roles.child(button(
+            k,
+            quorum_label(role),
+            format!("quorum-role-{role}"),
+            quorum.sample_role == *role,
+            false,
+            move |s| {
+                quorum_edit(s).sample_role.clone_from(&id);
+                s.engine_edit().changed();
+            },
+        ));
     }
     group.child(win).child(lose).child(panel(k)
         .child(shell::kicker(k, "Preview this move"))
@@ -746,24 +877,49 @@ fn quorum_label(id: &str) -> &str {
 }
 
 fn quorum_inspector(k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum) -> El {
-    let mut panel = col().key("engine-inspector").w_full().padding(16.0).gap(10.0)
+    let mut panel = col()
+        .key("engine-inspector")
+        .w_full()
+        .padding(16.0)
+        .gap(10.0)
         .child(shell::stack_title(k, "Sample"))
         .child(shell::prose(k, "Draft preview. Nothing is saved."));
     if let Some(preview) = &quorum.preview {
-        panel = panel.child(shell::kicker(k, &format!("{} · {}", quorum_label(&draft.action), quorum_label(&quorum.sample_role))));
+        panel = panel.child(shell::kicker(
+            k,
+            &format!(
+                "{} · {}",
+                quorum_label(&draft.action),
+                quorum_label(&quorum.sample_role)
+            ),
+        ));
         if let Some(blocked) = &preview.blocked {
             panel = panel.child(shell::prose(k, &format!("Move blocked: {blocked}")));
         }
         for (label, before, after) in [
-            ("Attention", preview.before.attention, preview.after.attention),
+            (
+                "Attention",
+                preview.before.attention,
+                preview.after.attention,
+            ),
             ("Ticks", preview.before.ticks, preview.after.ticks),
             ("Drift", preview.before.drift, preview.after.drift),
             ("Seals", preview.before.seals, preview.after.seals),
-            ("Open challenges", preview.before.open_challenges, preview.after.open_challenges),
+            (
+                "Open challenges",
+                preview.before.open_challenges,
+                preview.after.open_challenges,
+            ),
         ] {
             panel = panel.child(shell::prose(k, &format!("{label}: {before} → {after}")));
         }
-        panel = panel.child(shell::prose(k, &format!("Status: {} → {}", preview.before.status, preview.after.status)));
+        panel = panel.child(shell::prose(
+            k,
+            &format!(
+                "Status: {} → {}",
+                preview.before.status, preview.after.status
+            ),
+        ));
     } else if !draft.note.is_empty() {
         panel = panel.child(shell::prose(k, &draft.note));
     }
@@ -1213,9 +1369,14 @@ fn cost_editor(
 }
 
 fn track_editor(s: &Studio, k: &Kit, draft: &EngineDraft) -> El {
-    let mut group = col().w_full().gap(12.0)
+    let mut group = col()
+        .w_full()
+        .gap(12.0)
         .child(shell::kicker(k, "Tracks and clocks"))
-        .child(shell::prose(k, "Starting counters. Fill or drain; clocks don't fire actions."));
+        .child(shell::prose(
+            k,
+            "Starting counters. Fill or drain; clocks don't fire actions.",
+        ));
     let mut add = buttons();
     for kind in &s.kernel_catalog.track_kinds {
         let add_label = match kind.as_str() {
@@ -1776,7 +1937,10 @@ mod tests {
             "engine-start-cards",
             "engine-start-quorum",
         ] {
-            assert!(rt.find(key).is_none(), "{key} is not how a book-only ruleset rolls");
+            assert!(
+                rt.find(key).is_none(),
+                "{key} is not how a book-only ruleset rolls"
+            );
         }
         // The kernel editor still opens when a draft is started on this custom book.
         rt.state.start_engine();
@@ -1811,7 +1975,10 @@ mod tests {
         studio.draft_name = TextEdit::new("Studio Quorum Workspace Test");
         studio.write_ruleset();
         studio.show_engine();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 1300.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key| {
@@ -1829,7 +1996,17 @@ mod tests {
         click(&mut rt, "quorum-choose-propose");
         assert!(rt.find("quorum-discount-scout").is_some());
         click(&mut rt, "move-up");
-        assert_eq!(rt.state.engine_draft().unwrap().quorum.as_ref().unwrap().moves[2].id, "propose");
+        assert_eq!(
+            rt.state
+                .engine_draft()
+                .unwrap()
+                .quorum
+                .as_ref()
+                .unwrap()
+                .moves[2]
+                .id,
+            "propose"
+        );
         click(&mut rt, "quorum-count-seals");
         assert!(rt.find("quorum-min-seals").is_some());
         click(&mut rt, "quorum-cap-challenges");
@@ -1878,7 +2055,10 @@ mod tests {
             }),
         );
         studio.set_mechanic("pool", serde_json::json!(4));
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let panes = |s: &Studio, _: &mut Cx<Studio>| {
             col()
                 .child(workspace(s, &shell::theme()))
@@ -1916,7 +2096,10 @@ mod tests {
         assert!(rt.find("engine-sources").is_some());
         // The back link names the group it returns to. A book-only ruleset has no starter tab.
         click(&mut rt, "engine-proc-back");
-        assert!(rt.find("engine-group-Procedures").is_some(), "the group pills show");
+        assert!(
+            rt.find("engine-group-Procedures").is_some(),
+            "the group pills show"
+        );
         assert!(rt.find("engine-pane-starter").is_none());
         assert!(rt.find("engine-start").is_none());
     }
@@ -1928,7 +2111,10 @@ mod tests {
         studio.draft_name = TextEdit::new("Book Only Plan");
         studio.write_ruleset();
         studio.show_engine();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
         rt.frame(0.0);
         for key in [
@@ -1940,7 +2126,10 @@ mod tests {
             assert!(rt.find(key).is_none(), "{key}");
         }
         assert!(rt.state.compiles_from_rules());
-        assert!(rt.state.can_start_engine(), "a non-blank custom book can still open a kernel draft");
+        assert!(
+            rt.state.can_start_engine(),
+            "a non-blank custom book can still open a kernel draft"
+        );
         rt.state.start_engine();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
@@ -1955,7 +2144,10 @@ mod tests {
         studio.draft_name = TextEdit::new("Save Intent");
         studio.write_ruleset();
         studio.show_engine_procedures();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key: &str| {
@@ -1967,7 +2159,10 @@ mod tests {
         assert!(rt.find("procedures-origin").is_some());
         assert!(rt.find("procedures-intent-keep").is_some());
         click(&mut rt, "procedures-intent-replace");
-        assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "replace");
+        assert_eq!(
+            rt.state.open_book_doc().unwrap().procedures_intent,
+            "replace"
+        );
         click(&mut rt, "procedures-intent-keep");
         assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "keep");
         click(&mut rt, "procedures-intent-clear");
@@ -1987,11 +2182,20 @@ mod tests {
         studio.draft_name = TextEdit::new("Test Book");
         studio.write_ruleset();
         studio.show_engine_procedures();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
         rt.frame(0.0);
-        assert!(rt.find("procedure-fear").is_none(), "Resolve Fear is a published procedure");
-        assert!(rt.find("procedure-new").is_some(), "a blank book starts with a check on the Engine");
+        assert!(
+            rt.find("procedure-fear").is_none(),
+            "Resolve Fear is a published procedure"
+        );
+        assert!(
+            rt.find("procedure-new").is_some(),
+            "a blank book starts with a check on the Engine"
+        );
         assert!(rt.find("blank-open-book").is_none());
     }
 
@@ -2008,7 +2212,10 @@ mod tests {
         studio.draft_name = TextEdit::new("Harbor Bell");
         studio.write_ruleset();
         studio.show_engine_procedures();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 1200.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key: &str| {
@@ -2041,7 +2248,10 @@ mod tests {
         studio.draft_name = TextEdit::new("Outline Bell");
         studio.write_ruleset();
         studio.show_engine_procedures();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 1400.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key: &str| {
@@ -2054,18 +2264,21 @@ mod tests {
         click(&mut rt, "engine-step-0");
         assert!(rt.find("procedure-insert-above").is_some());
         click(&mut rt, "procedure-insert-above");
-        let steps = rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
+        let steps =
+            rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
         assert_eq!(steps.as_array().unwrap().len(), 3);
         assert_eq!(steps[0]["sides"], 6);
         assert_eq!(steps[1]["sides"], 20);
         assert_eq!(rt.state.drafts.get("@engine.step").unwrap().text, "0");
         click(&mut rt, "procedure-step-undo");
-        let steps = rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
+        let steps =
+            rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
         assert_eq!(steps.as_array().unwrap().len(), 2);
         assert_eq!(steps[0]["sides"], 20);
         assert_eq!(rt.state.drafts.get("@engine.step").unwrap().text, "0");
         click(&mut rt, "procedure-wrap-step");
-        let steps = rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
+        let steps =
+            rt.state.mechanic("procedures").expect("procedures")["procedures"][0]["steps"].clone();
         assert_eq!(steps[0]["op"], "branch");
         assert_eq!(steps[0]["then"][0]["sides"], 20);
         click(&mut rt, "procedure-step-undo");
@@ -2091,7 +2304,10 @@ mod tests {
         studio.draft_name = TextEdit::new("Try Digest");
         studio.write_ruleset();
         studio.show_engine_procedures();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (800.0, 1400.0), env);
         rt.frame(0.0);
         let (x, y) = rt.find("procedure-new").expect("new check");
@@ -2134,7 +2350,10 @@ mod tests {
                 ]
             }),
         );
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let panes = |s: &Studio, _: &mut Cx<Studio>| {
             col()
                 .child(workspace(s, &shell::theme()))
@@ -2153,7 +2372,10 @@ mod tests {
         let doc = rt.state.mechanic("procedures").expect("procedures");
         let call = &doc["procedures"][0]["steps"][1];
         assert_eq!(call["op"], "call");
-        assert_eq!(call["procedure"], "", "a new call does not take the first procedure");
+        assert_eq!(
+            call["procedure"], "",
+            "a new call does not take the first procedure"
+        );
         click(&mut rt, "engine-step-1");
         assert!(rt.find("engine-bound-call").is_some());
         click(&mut rt, "engine-call-helper");
@@ -2166,7 +2388,13 @@ mod tests {
         click(&mut rt, "engine-step-2");
         click(&mut rt, "engine-branch-add-then");
         let doc = rt.state.mechanic("procedures").expect("procedures");
-        assert_eq!(doc["procedures"][0]["steps"][2]["then"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            doc["procedures"][0]["steps"][2]["then"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         click(&mut rt, "procedure-add-loop");
         click(&mut rt, "engine-step-3");
         assert!(rt.find("engine-bound-repeat").is_some());
@@ -2199,13 +2427,25 @@ mod tests {
             }),
         );
         studio.show_engine_values();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, view, (900.0, 1600.0), env);
         rt.frame(0.0);
-        assert!(rt.find("engine-read-target-search").is_some(), "search reads value.target");
-        assert!(rt.find("engine-read-target-decoy").is_none(), "a label is not a reader");
+        assert!(
+            rt.find("engine-read-target-search").is_some(),
+            "search reads value.target"
+        );
+        assert!(
+            rt.find("engine-read-target-decoy").is_none(),
+            "a label is not a reader"
+        );
         assert!(rt.find("value-family-reactions_per_round").is_some());
-        assert!(rt.find("ev:reactions_per_round").is_none(), "the family setting cannot be edited");
+        assert!(
+            rt.find("ev:reactions_per_round").is_none(),
+            "the family setting cannot be edited"
+        );
         let click = |rt: &mut Runtime<Studio>, key: &str| {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
             rt.pointer_down(x, y);
@@ -2230,11 +2470,20 @@ mod tests {
         studio.draft_name = TextEdit::new("Field Book");
         studio.write_ruleset();
         studio.show_characters();
-        let env = Env { system_dark: true, scale: 1.0 };
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
         let mut rt = Runtime::new(studio, characters_page, (900.0, 1400.0), env);
         rt.frame(0.0);
-        assert!(rt.find("character-budget").is_some(), "the creation budget is a control");
-        assert!(rt.find("character-loadout").is_some(), "the loadout is a control");
+        assert!(
+            rt.find("character-budget").is_some(),
+            "the creation budget is a control"
+        );
+        assert!(
+            rt.find("character-loadout").is_some(),
+            "the loadout is a control"
+        );
         let click = |rt: &mut Runtime<Studio>, key: &str| {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
             rt.pointer_down(x, y);
@@ -2243,13 +2492,21 @@ mod tests {
         };
         click(&mut rt, "character-add-field");
         click(&mut rt, "character-add-track");
-        let book = rt.state.books.iter().find(|book| book.id == "field-book").expect("field book");
+        let book = rt
+            .state
+            .books
+            .iter()
+            .find(|book| book.id == "field-book")
+            .expect("field book");
         assert_eq!(book.character["fields"][0]["id"], "nerve");
         assert_eq!(book.character["fields"][0]["owner"], "personal");
         assert_eq!(book.character["fields"][0]["max"], 6);
         assert_eq!(book.character["tracks"][0]["id"], "harm");
         assert_eq!(book.character["tracks"][0]["max"], 3);
         assert_eq!(book.character["tracks"][0]["thresholds"][0]["at"], 3);
-        assert_eq!(book.character["tracks"][0]["thresholds"][0]["event"], "down");
+        assert_eq!(
+            book.character["tracks"][0]["thresholds"][0]["event"],
+            "down"
+        );
     }
 }

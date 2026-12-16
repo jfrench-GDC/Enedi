@@ -28,7 +28,9 @@ fn cards(s: &Studio, k: &Kit) -> El {
             let owned = s.scenarios.iter().any(|scene| scene.id == offer.id);
             let id = offer.id.clone();
             let on = s.shop_pick.as_deref() == Some(offer.id.as_str())
-                || (owned && s.platform.store.pick.is_none() && s.scenario.as_deref() == Some(offer.id.as_str()));
+                || (owned
+                    && s.platform.store.pick.is_none()
+                    && s.scenario.as_deref() == Some(offer.id.as_str()));
             covers.push(
                 shell::cover_with_art(k, &offer.title, &s.ruleset_label(&offer.ruleset), on, None)
                     .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
@@ -45,9 +47,15 @@ fn cards(s: &Studio, k: &Kit) -> El {
             && s.scenario.as_deref() == Some(scene.id.as_str());
         let art = crate::pictures::open_scenario_art(&scene.art);
         covers.push(
-            shell::cover_with_art(k, &scene.title, &s.ruleset_label(&scene.ruleset), on, art.as_ref())
-                .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
-                .key(format!("scenario-{}", scene.id)),
+            shell::cover_with_art(
+                k,
+                &scene.title,
+                &s.ruleset_label(&scene.ruleset),
+                on,
+                art.as_ref(),
+            )
+            .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
+            .key(format!("scenario-{}", scene.id)),
         );
     }
     let mut page = col()
@@ -93,8 +101,9 @@ fn panel(s: &Studio, k: &Kit) -> El {
         .and_then(crate::model::shop_offer_scenario)
         .filter(|offer| !s.scenarios.iter().any(|scene| scene.id == offer.id));
     let Some(scene) = offer.as_ref().or_else(|| {
-        s.open_scenario()
-            .filter(|scene| s.shop_pick.is_none() && (s.in_shop_scenario(scene) || scene.file.is_empty()))
+        s.open_scenario().filter(|scene| {
+            s.shop_pick.is_none() && (s.in_shop_scenario(scene) || scene.file.is_empty())
+        })
     }) else {
         return col()
             .key("shop-scenario-inspector")
@@ -118,9 +127,14 @@ fn panel(s: &Studio, k: &Kit) -> El {
         .child(shell::stack_title(k, &scene.title))
         .child(shell::kicker(k, &s.ruleset_label(&scene.ruleset)))
         .child(
-            shell::scrolling(col().w_full().gap(12.0).child(shell::prose(k, &scene.description)))
-                .grow(1.0)
-                .min_h(0.0),
+            shell::scrolling(
+                col()
+                    .w_full()
+                    .gap(12.0)
+                    .child(shell::prose(k, &scene.description)),
+            )
+            .grow(1.0)
+            .min_h(0.0),
         )
         .child(shell::shop_credit_pills(k, &scene.credit))
         .child(shell::shop_library_line(k, owned))

@@ -101,7 +101,10 @@ pub fn parse_range(value: &Value) -> Option<(i64, i64)> {
 
 /// The selection die, when the enemy has a valid one.
 pub fn die_sides(enemy: &Enemy) -> Option<i64> {
-    enemy.get("attack_choice").and_then(|c| c.get("die")).and_then(parse_die)
+    enemy
+        .get("attack_choice")
+        .and_then(|c| c.get("die"))
+        .and_then(parse_die)
 }
 
 fn spans(faces: &[i64]) -> String {
@@ -114,7 +117,11 @@ fn spans(faces: &[i64]) -> String {
             i += 1;
             end = faces[i];
         }
-        out.push(if start == end { start.to_string() } else { format!("{start}-{end}") });
+        out.push(if start == end {
+            start.to_string()
+        } else {
+            format!("{start}-{end}")
+        });
         i += 1;
     }
     out.join(", ")
@@ -122,7 +129,9 @@ fn spans(faces: &[i64]) -> String {
 
 /// Faces of the selection die that no row covers (empty when the table is complete).
 pub fn uncovered(enemy: &Enemy) -> Vec<i64> {
-    let Some(sides) = die_sides(enemy) else { return Vec::new() };
+    let Some(sides) = die_sides(enemy) else {
+        return Vec::new();
+    };
     (1..=sides)
         .filter(|face| {
             !table_rows(enemy)
@@ -135,7 +144,9 @@ pub fn uncovered(enemy: &Enemy) -> Vec<i64> {
 
 fn valid_id(id: &str) -> bool {
     let mut chars = id.chars();
-    chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && id.len() <= 40
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
@@ -146,8 +157,10 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
     let mut issues = Vec::new();
     let attacks = enemy.get("attacks");
     let choice = enemy.get("attack_choice");
-    let none_attacks = attacks.is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty));
-    let none_choice = choice.is_none_or(|v| v.is_null() || v.as_object().is_some_and(Map::is_empty));
+    let none_attacks =
+        attacks.is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty));
+    let none_choice =
+        choice.is_none_or(|v| v.is_null() || v.as_object().is_some_and(Map::is_empty));
     if none_attacks && none_choice {
         return issues;
     }
@@ -173,7 +186,11 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
             } else {
                 ids.push(id.to_string());
             }
-            let label = if id.is_empty() { format!("#{n}") } else { id.to_string() };
+            let label = if id.is_empty() {
+                format!("#{n}")
+            } else {
+                id.to_string()
+            };
             let damage = row.get("damage").map(|d| match d {
                 Value::String(t) => t.trim().to_string(),
                 other => other.to_string(),
@@ -182,12 +199,15 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
                 None | Some("") | Some("null") => {
                     issues.push(format!("attack '{label}' has no damage formula"))
                 }
-                Some(formula) if kc::parse_dice(formula).is_none() => {
-                    issues.push(format!("attack '{label}' damage: Malformed dice formula: '{formula}'"))
-                }
+                Some(formula) if kc::parse_dice(formula).is_none() => issues.push(format!(
+                    "attack '{label}' damage: Malformed dice formula: '{formula}'"
+                )),
                 _ => {}
             }
-            if row.get("sanity").is_some_and(|v| !v.is_null() && v.as_i64().is_none()) {
+            if row
+                .get("sanity")
+                .is_some_and(|v| !v.is_null() && v.as_i64().is_none())
+            {
                 issues.push(format!("attack '{label}' sanity must be a whole number"));
             }
         }
@@ -200,7 +220,10 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
         }
         return issues;
     }
-    if enemy.get("attack_table").is_some_and(|t| t.as_array().is_some_and(|a| !a.is_empty())) {
+    if enemy
+        .get("attack_table")
+        .is_some_and(|t| t.as_array().is_some_and(|a| !a.is_empty()))
+    {
         issues.push("attack_choice and attack_table are two selection rules; keep one".into());
     }
     let Some(choice) = choice.and_then(Value::as_object) else {
@@ -216,10 +239,18 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
         };
         issues.push(format!(
             "attack_choice die {shown} is not supported (use one of {})",
-            SIDES.iter().map(|s| format!("d{s}")).collect::<Vec<_>>().join(", ")
+            SIDES
+                .iter()
+                .map(|s| format!("d{s}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
-    let table = choice.get("table").and_then(Value::as_array).cloned().unwrap_or_default();
+    let table = choice
+        .get("table")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if table.is_empty() {
         issues.push("attack_choice table needs at least one row".into());
         return issues;
@@ -235,17 +266,23 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
         if reference.is_empty() {
             issues.push(format!("attack_choice row {n} names no attack"));
         } else if !ids.iter().any(|id| id == reference) {
-            issues.push(format!("attack_choice row {n} names unknown attack '{reference}'"));
+            issues.push(format!(
+                "attack_choice row {n} names unknown attack '{reference}'"
+            ));
         }
         let Some((lo, hi)) = row.get("range").and_then(parse_range) else {
             issues.push(format!(
                 "attack_choice row {n} range {} must be [from, to] whole numbers",
-                row.get("range").map(Value::to_string).unwrap_or_else(|| "None".into())
+                row.get("range")
+                    .map(Value::to_string)
+                    .unwrap_or_else(|| "None".into())
             ));
             continue;
         };
         if lo > hi {
-            issues.push(format!("attack_choice row {n} range {lo}-{hi} runs backwards"));
+            issues.push(format!(
+                "attack_choice row {n} range {lo}-{hi} runs backwards"
+            ));
             continue;
         }
         if let Some(sides) = sides {
@@ -266,8 +303,9 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
         }
     }
     if let Some(sides) = sides {
-        let missing: Vec<i64> =
-            (1..=sides).filter(|f| !seen.iter().any(|(s, _)| s == f)).collect();
+        let missing: Vec<i64> = (1..=sides)
+            .filter(|f| !seen.iter().any(|(s, _)| s == f))
+            .collect();
         if !missing.is_empty() {
             issues.push(format!(
                 "attack_choice leaves {} {} uncovered on the d{sides}",
@@ -285,7 +323,11 @@ pub fn validate(enemy: &Enemy) -> Vec<String> {
 
 fn free_id(enemy: &Enemy, base: &str) -> String {
     let base = if base.is_empty() { "attack" } else { base };
-    let taken = |id: &str| attack_rows(enemy).iter().any(|row| text_of(row, "id") == id);
+    let taken = |id: &str| {
+        attack_rows(enemy)
+            .iter()
+            .any(|row| text_of(row, "id") == id)
+    };
     if !taken(base) {
         return base.to_string();
     }
@@ -304,7 +346,9 @@ fn attacks_mut(enemy: &mut Enemy) -> &mut Vec<Value> {
 }
 
 fn table_mut(enemy: &mut Enemy) -> &mut Vec<Value> {
-    let choice = enemy.entry("attack_choice").or_insert_with(|| json!({"die": "d6", "table": []}));
+    let choice = enemy
+        .entry("attack_choice")
+        .or_insert_with(|| json!({"die": "d6", "table": []}));
     if !choice.is_object() {
         *choice = json!({"die": "d6", "table": []});
     }
@@ -375,7 +419,10 @@ pub fn remove_attack(enemy: &mut Enemy, index: usize) {
 pub fn set_attack_field(enemy: &mut Enemy, index: usize, field: &str, value: &str) {
     let value = value.trim();
     let (old_id, old_name) = match attack_rows(enemy).get(index) {
-        Some(row) => (text_of(row, "id").to_string(), text_of(row, "name").to_string()),
+        Some(row) => (
+            text_of(row, "id").to_string(),
+            text_of(row, "name").to_string(),
+        ),
         None => return,
     };
     let mut rename: Option<String> = None;
@@ -390,7 +437,10 @@ pub fn set_attack_field(enemy: &mut Enemy, index: usize, field: &str, value: &st
             rename = Some(free_id(&others, &base));
         }
     }
-    let Some(row) = attacks_mut(enemy).get_mut(index).and_then(Value::as_object_mut) else {
+    let Some(row) = attacks_mut(enemy)
+        .get_mut(index)
+        .and_then(Value::as_object_mut)
+    else {
         return;
     };
     match field {
@@ -413,7 +463,10 @@ pub fn set_attack_field(enemy: &mut Enemy, index: usize, field: &str, value: &st
         _ => return,
     }
     if let Some(new_id) = rename {
-        if let Some(row) = attacks_mut(enemy).get_mut(index).and_then(Value::as_object_mut) {
+        if let Some(row) = attacks_mut(enemy)
+            .get_mut(index)
+            .and_then(Value::as_object_mut)
+        {
             row.insert("id".into(), new_id.clone().into());
         }
         if enemy.get("attack_choice").is_some() {
@@ -429,7 +482,10 @@ pub fn set_attack_field(enemy: &mut Enemy, index: usize, field: &str, value: &st
 /// Choose the selection die. Rows are kept; any face a row no longer covers is reported.
 pub fn set_die(enemy: &mut Enemy, sides: i64) {
     table_mut(enemy);
-    if let Some(choice) = enemy.get_mut("attack_choice").and_then(Value::as_object_mut) {
+    if let Some(choice) = enemy
+        .get_mut("attack_choice")
+        .and_then(Value::as_object_mut)
+    {
         choice.insert("die".into(), format!("d{sides}").into());
     }
 }
@@ -504,7 +560,11 @@ pub fn kit_edit() -> Edit {
 pub fn kit_enemy(s: &Studio) -> Enemy {
     let mut enemy = Enemy::new();
     for key in ["attacks", "attack_choice", "attack_table", "damage"] {
-        let raw = s.drafts.get(key).map(|e| e.text.trim().to_string()).unwrap_or_default();
+        let raw = s
+            .drafts
+            .get(key)
+            .map(|e| e.text.trim().to_string())
+            .unwrap_or_default();
         if raw.is_empty() {
             continue;
         }
@@ -552,7 +612,11 @@ fn text_row(
                         .get(&change_key)
                         .map(|e| e.text.clone())
                         .unwrap_or_default();
-                    edit(s, false, Box::new(move |e| set_attack_field(e, index, field, &value)));
+                    edit(
+                        s,
+                        false,
+                        Box::new(move |e| set_attack_field(e, index, field, &value)),
+                    );
                 })
                 .build(k)
                 .key(key),
@@ -597,7 +661,11 @@ pub fn editor(
         let title = format!(
             "Attack {} · {}",
             index + 1,
-            if name.is_empty() { text_of(attack, "id") } else { name }
+            if name.is_empty() {
+                text_of(attack, "id")
+            } else {
+                name
+            }
         );
         let damage_edit = edit.clone();
         let sanity_edit = edit.clone();
@@ -612,7 +680,16 @@ pub fn editor(
                 .radius(4.0)
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &title))
-                .child(text_row(s, k, scope, index, "name", "Name", text_of(attack, "name"), &edit))
+                .child(text_row(
+                    s,
+                    k,
+                    scope,
+                    index,
+                    "name",
+                    "Name",
+                    text_of(attack, "name"),
+                    &edit,
+                ))
                 .child(kc::dice_value(
                     k,
                     layer,
@@ -646,7 +723,16 @@ pub fn editor(
                         );
                     },
                 ))
-                .child(text_row(s, k, scope, index, "line", "Line", text_of(attack, "line"), &edit))
+                .child(text_row(
+                    s,
+                    k,
+                    scope,
+                    index,
+                    "line",
+                    "Line",
+                    text_of(attack, "line"),
+                    &edit,
+                ))
                 .child(
                     Button::new("Remove attack")
                         .variant(ButtonVariant::Outline)
@@ -672,11 +758,12 @@ pub fn editor(
     }
     let problems = validate(enemy);
     if !problems.is_empty() {
-        let mut list = col().key(format!("attack-problems-{scope}")).w_full().gap(2.0);
+        let mut list = col()
+            .key(format!("attack-problems-{scope}"))
+            .w_full()
+            .gap(2.0);
         for problem in problems {
-            list = list.child(
-                text(problem).font(k.ty.small).color(shell::color(ERROR)),
-            );
+            list = list.child(text(problem).font(k.ty.small).color(shell::color(ERROR)));
         }
         panel = panel.child(list);
     }
@@ -692,13 +779,19 @@ fn choice_editor(
     edit: &Edit,
 ) -> El {
     let sides = die_sides(enemy);
-    let die_options: Vec<(String, String)> =
-        SIDES.iter().map(|n| (n.to_string(), format!("d{n}"))).collect();
+    let die_options: Vec<(String, String)> = SIDES
+        .iter()
+        .map(|n| (n.to_string(), format!("d{n}")))
+        .collect();
     let current = sides.map(|n| n.to_string()).unwrap_or_else(|| {
         enemy
             .get("attack_choice")
             .and_then(|c| c.get("die"))
-            .map(|d| d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string()))
+            .map(|d| {
+                d.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| d.to_string())
+            })
             .unwrap_or_default()
     });
     let die_edit = edit.clone();
@@ -707,7 +800,14 @@ fn choice_editor(
         .map(|row| {
             let id = text_of(row, "id").to_string();
             let name = text_of(row, "name");
-            (id.clone(), if name.is_empty() { id } else { name.to_string() })
+            (
+                id.clone(),
+                if name.is_empty() {
+                    id
+                } else {
+                    name.to_string()
+                },
+            )
         })
         .collect();
     let mut panel = col()
@@ -760,7 +860,11 @@ fn choice_editor(
                     move |s, picked| {
                         let from = picked.unwrap_or(1);
                         let to = hi.unwrap_or(from).max(from);
-                        from_edit(s, false, Box::new(move |e| set_row_range(e, index, from, to)));
+                        from_edit(
+                            s,
+                            false,
+                            Box::new(move |e| set_row_range(e, index, from, to)),
+                        );
                     },
                 ))
                 .child(pickers::number_opt(
@@ -774,7 +878,11 @@ fn choice_editor(
                     move |s, picked| {
                         let to = picked.unwrap_or(top);
                         let from = lo.unwrap_or(to).min(to);
-                        to_edit(s, false, Box::new(move |e| set_row_range(e, index, from, to)));
+                        to_edit(
+                            s,
+                            false,
+                            Box::new(move |e| set_row_range(e, index, from, to)),
+                        );
                     },
                 ))
                 .child(
@@ -871,22 +979,67 @@ mod tests {
 
     #[test]
     fn every_failure_reads_the_same_as_the_engine() {
-        assert!(errors(|e| { e.insert("attack_choice".into(), json!({"die": "d7", "table": [{"range": [1, 6], "attack": "strike"}]})); })
-            .contains("attack_choice die 'd7' is not supported"));
-        assert!(errors(|e| { table_mut(e).pop(); }).contains("leaves face 6 uncovered on the d6"));
+        assert!(
+            errors(|e| {
+                e.insert(
+                    "attack_choice".into(),
+                    json!({"die": "d7", "table": [{"range": [1, 6], "attack": "strike"}]}),
+                );
+            })
+            .contains("attack_choice die 'd7' is not supported")
+        );
+        assert!(
+            errors(|e| {
+                table_mut(e).pop();
+            })
+            .contains("leaves face 6 uncovered on the d6")
+        );
         assert!(errors(|e| set_row_range(e, 0, 2, 3)).contains("faces 1, 4-5 uncovered"));
-        assert!(errors(|e| set_row_range(e, 1, 5, 6)).contains("face 5 is covered by rows 1 and 2"));
+        assert!(
+            errors(|e| set_row_range(e, 1, 5, 6)).contains("face 5 is covered by rows 1 and 2")
+        );
         assert!(errors(|e| set_row_attack(e, 1, "slam")).contains("unknown attack 'slam'"));
         assert!(errors(|e| set_row_range(e, 1, 6, 7)).contains("falls outside 1-6"));
         assert!(errors(|e| set_row_range(e, 0, 5, 1)).contains("runs backwards"));
-        assert!(errors(|e| { attacks_mut(e)[1]["id"] = "strike".into(); }).contains("defined twice"));
-        assert!(errors(|e| { attacks_mut(e)[0].as_object_mut().unwrap().remove("damage"); })
-            .contains("has no damage formula"));
-        assert!(errors(|e| { attacks_mut(e)[0]["damage"] = "lots".into(); }).contains("damage"));
-        assert!(errors(|e| { e.remove("attacks"); }).contains("needs attacks to choose from"));
-        assert!(errors(|e| { e.remove("attack_choice"); }).contains("need an attack_choice"));
-        assert!(errors(|e| { e.insert("attack_table".into(), json!([{"band": "2-40", "damage": "1d4"}])); })
-            .contains("two selection rules"));
+        assert!(
+            errors(|e| {
+                attacks_mut(e)[1]["id"] = "strike".into();
+            })
+            .contains("defined twice")
+        );
+        assert!(
+            errors(|e| {
+                attacks_mut(e)[0].as_object_mut().unwrap().remove("damage");
+            })
+            .contains("has no damage formula")
+        );
+        assert!(
+            errors(|e| {
+                attacks_mut(e)[0]["damage"] = "lots".into();
+            })
+            .contains("damage")
+        );
+        assert!(
+            errors(|e| {
+                e.remove("attacks");
+            })
+            .contains("needs attacks to choose from")
+        );
+        assert!(
+            errors(|e| {
+                e.remove("attack_choice");
+            })
+            .contains("need an attack_choice")
+        );
+        assert!(
+            errors(|e| {
+                e.insert(
+                    "attack_table".into(),
+                    json!([{"band": "2-40", "damage": "1d4"}]),
+                );
+            })
+            .contains("two selection rules")
+        );
     }
 
     #[test]
@@ -905,7 +1058,11 @@ mod tests {
         let mut e = townsman();
         set_die(&mut e, 8);
         assert_eq!(uncovered(&e), vec![7, 8]);
-        assert!(validate(&e).join("\n").contains("faces 7-8 uncovered on the d8"));
+        assert!(
+            validate(&e)
+                .join("\n")
+                .contains("faces 7-8 uncovered on the d8")
+        );
         add_row(&mut e);
         assert_eq!(table_rows(&e).len(), 3);
         assert_eq!(table_rows(&e)[2]["range"], json!([7, 8]));
@@ -917,10 +1074,10 @@ mod tests {
         let mut e = enemy(json!({"name": "Rat", "damage": "1d3"}));
         add_attack(&mut e);
         assert_eq!(attack_rows(&e).len(), 2);
-        assert_eq!(attack_rows(&e)[0]["damage"], "1d3");     // its old single attack, unchanged
+        assert_eq!(attack_rows(&e)[0]["damage"], "1d3"); // its old single attack, unchanged
         assert_eq!(attack_rows(&e)[0]["id"], "strike");
         assert!(validate(&e).is_empty(), "{:?}", validate(&e));
-        add_attack(&mut e);                                   // a third, not yet in the table
+        add_attack(&mut e); // a third, not yet in the table
         assert_eq!(attack_rows(&e).len(), 3);
         assert!(validate(&e).is_empty());
         assert_eq!(attack_rows(&e)[2]["id"], "attack-3");
@@ -996,20 +1153,30 @@ mod tests {
         let k = Kit::neutral(true);
         let mut layer = vec![];
         let body = editor(s, &k, &mut layer, "kit", &kit_enemy(s), kit_edit());
-        rune::el().w_full().h_full().child(shell::scrolling(body)).children(layer)
+        rune::el()
+            .w_full()
+            .h_full()
+            .child(shell::scrolling(body))
+            .children(layer)
     }
 
     fn kit_runtime(id: &str) -> Runtime<Studio> {
         let mut s = Studio::sample();
         s.duplicate_ruleset("dicebound");
         s.show_kit();
-        s.selection = Selection::KitEntry { kind: "enemies".into(), id: id.into() };
+        s.selection = Selection::KitEntry {
+            kind: "enemies".into(),
+            id: id.into(),
+        };
         s.load_fields();
         let mut rt = Runtime::new(
             s,
             kit_view,
             (420.0, 2600.0),
-            Env { system_dark: true, scale: 1.0 },
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
         );
         rt.frame(0.0);
         rt
@@ -1023,7 +1190,14 @@ mod tests {
     }
 
     fn kit_row(rt: &Runtime<Studio>, id: &str) -> Value {
-        rt.state.open_book_doc().unwrap().kit.table("enemies").get(id).cloned().unwrap()
+        rt.state
+            .open_book_doc()
+            .unwrap()
+            .kit
+            .table("enemies")
+            .get(id)
+            .cloned()
+            .unwrap()
     }
 
     #[test]
@@ -1035,7 +1209,10 @@ mod tests {
         assert!(rt.find("attack-row-kit-0").is_some());
         assert!(rt.find("attack-row-kit-1").is_some());
         assert!(rt.find("atk-die-kit").is_some(), "the die is a select");
-        assert!(rt.find("attack-problems-kit").is_none(), "no errors on a complete table");
+        assert!(
+            rt.find("attack-problems-kit").is_none(),
+            "no errors on a complete table"
+        );
         let row = kit_row(&rt, "red-townsman");
         assert_eq!(row["attack_choice"]["die"], "d6");
         assert_eq!(row["attacks"][1]["damage"], "1d6+1");
@@ -1045,22 +1222,33 @@ mod tests {
     fn a_kit_enemy_gets_attacks_a_die_and_a_range_table_without_typing_json() {
         let mut rt = kit_runtime("writhing-mass");
         assert!(rt.find("attack-card-kit-0").is_none());
-        assert!(rt.find("attack-choice-kit").is_none(), "one plain attack has no rule to edit");
+        assert!(
+            rt.find("attack-choice-kit").is_none(),
+            "one plain attack has no rule to edit"
+        );
         press(&mut rt, "attack-add-kit");
         let row = kit_row(&rt, "writhing-mass");
         assert_eq!(row["attacks"].as_array().map(Vec::len), Some(2));
-        assert_eq!(row["attacks"][0]["damage"], "1d4");      // the old single attack, unchanged
+        assert_eq!(row["attacks"][0]["damage"], "1d4"); // the old single attack, unchanged
         assert_eq!(row["attack_choice"]["die"], "d6");
         assert!(rt.find("attack-choice-kit").is_some());
         assert!(rt.find("attack-problems-kit").is_none());
         // Drop a range: the uncovered face is an inline error and nothing is hidden.
         press(&mut rt, "attack-row-remove-kit-1");
         assert!(rt.find("attack-problems-kit").is_some());
-        assert_eq!(kit_row(&rt, "writhing-mass")["attack_choice"]["table"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            kit_row(&rt, "writhing-mass")["attack_choice"]["table"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
         // Add range fills the gap and the error clears.
         press(&mut rt, "attack-row-add-kit");
         assert!(rt.find("attack-problems-kit").is_none());
-        assert_eq!(kit_row(&rt, "writhing-mass")["attack_choice"]["table"][1]["range"], json!([6, 6]));
+        assert_eq!(
+            kit_row(&rt, "writhing-mass")["attack_choice"]["table"][1]["range"],
+            json!([6, 6])
+        );
         // A third attack can be added and removed; its rows follow it.
         press(&mut rt, "attack-add-kit");
         assert!(rt.find("attack-card-kit-2").is_some());
@@ -1078,14 +1266,20 @@ mod tests {
     fn picking_the_die_and_an_attack_per_row_edits_the_kit_entry() {
         let mut rt = kit_runtime("red-townsman");
         press(&mut rt, "atk-die-kit-trigger");
-        press(&mut rt, "option2");                 // d4 d6 d8: the third option is d8
+        press(&mut rt, "option2"); // d4 d6 d8: the third option is d8
         assert_eq!(kit_row(&rt, "red-townsman")["attack_choice"]["die"], "d8");
-        assert!(rt.find("attack-problems-kit").is_some(), "faces 7-8 are now uncovered");
+        assert!(
+            rt.find("attack-problems-kit").is_some(),
+            "faces 7-8 are now uncovered"
+        );
         press(&mut rt, "attack-row-add-kit");
         assert!(rt.find("attack-problems-kit").is_none());
         press(&mut rt, "atk-pick-kit-1-trigger");
         press(&mut rt, "option0");
-        assert_eq!(kit_row(&rt, "red-townsman")["attack_choice"]["table"][1]["attack"], "strike");
+        assert_eq!(
+            kit_row(&rt, "red-townsman")["attack_choice"]["table"][1]["attack"],
+            "strike"
+        );
         // The saved row stays the shape the engine reads (and survives a YAML round trip).
         let row = kit_row(&rt, "red-townsman");
         let enemy = row.as_object().cloned().unwrap();
@@ -1097,11 +1291,21 @@ mod tests {
     #[test]
     fn damage_name_and_sanity_are_typed_controls() {
         let mut rt = kit_runtime("red-townsman");
-        rt.state.drafts.insert("_atk.kit.1.name".into(), TextEdit::new("Crushing Blow"));
+        rt.state
+            .drafts
+            .insert("_atk.kit.1.name".into(), TextEdit::new("Crushing Blow"));
         let mut change = kit_edit();
-        change(&mut rt.state, false, Box::new(|e| set_attack_field(e, 1, "name", "Crushing Blow")));
+        change(
+            &mut rt.state,
+            false,
+            Box::new(|e| set_attack_field(e, 1, "name", "Crushing Blow")),
+        );
         change = kit_edit();
-        change(&mut rt.state, false, Box::new(|e| set_attack_field(e, 1, "sanity", "-1")));
+        change(
+            &mut rt.state,
+            false,
+            Box::new(|e| set_attack_field(e, 1, "sanity", "-1")),
+        );
         let row = kit_row(&rt, "red-townsman");
         assert_eq!(row["attacks"][1]["id"], "crushing-blow");
         assert_eq!(row["attacks"][1]["sanity"], -1);

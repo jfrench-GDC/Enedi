@@ -25,14 +25,11 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let submit_id = scene.id.clone();
         let owned = !scene.built_in;
         let art = crate::pictures::open_scenario_art(&scene.art);
-        let mut card = col()
-            .w(shell::COVER_CARD_W)
-            .gap(8.0)
-            .child(
-                shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
-                    .on_press(move |s: &mut Studio| s.open_scenario_board(&id))
-                    .key(format!("custom-{}", scene.id)),
-            );
+        let mut card = col().w(shell::COVER_CARD_W).gap(8.0).child(
+            shell::cover_with_art(k, &scene.title, &foot, on, art.as_ref())
+                .on_press(move |s: &mut Studio| s.open_scenario_board(&id))
+                .key(format!("custom-{}", scene.id)),
+        );
         if owned {
             card = card.child(
                 row()
@@ -111,7 +108,11 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
 }
 
 pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
-    let place = if s.assets_mine { "Your library" } else { "Shop" };
+    let place = if s.assets_mine {
+        "Your library"
+    } else {
+        "Shop"
+    };
     let mine = s.assets_mine;
     let kinds: Vec<(&str, AssetKind)> = if mine {
         vec![
@@ -140,24 +141,20 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         .position(|(_, kind)| *kind == s.asset && !s.archived_view);
     let labels: Vec<&str> = kinds.iter().map(|(label, _)| *label).collect();
     let pick_kinds: Vec<AssetKind> = kinds.iter().map(|(_, kind)| *kind).collect();
-    let mut filters = row()
-        .w_full()
-        .gap(8.0)
-        .min_w(0.0)
-        .child(
-            SegmentedControl::new(&labels, selected)
-                .label("Asset kind")
-                .width(None)
-                .on_pick(move |s: &mut Studio, i, _| {
-                    let kind = pick_kinds.get(i).copied().unwrap_or(AssetKind::Sfx);
-                    s.archived_view = false;
-                    s.show_assets(mine, kind);
-                })
-                .build(k)
-                .grow(1.0)
-                .min_w(0.0)
-                .key("asset-kind"),
-        );
+    let mut filters = row().w_full().gap(8.0).min_w(0.0).child(
+        SegmentedControl::new(&labels, selected)
+            .label("Asset kind")
+            .width(None)
+            .on_pick(move |s: &mut Studio, i, _| {
+                let kind = pick_kinds.get(i).copied().unwrap_or(AssetKind::Sfx);
+                s.archived_view = false;
+                s.show_assets(mine, kind);
+            })
+            .build(k)
+            .grow(1.0)
+            .min_w(0.0)
+            .key("asset-kind"),
+    );
     if mine && !s.archived_view {
         filters = filters.child(
             Button::new("Add")
@@ -292,11 +289,7 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                     .key("assets-open-shop"),
             );
     }
-    (
-        col().w(0.0),
-        shell::scrolling(page),
-        col().w(0.0),
-    )
+    (col().w(0.0), shell::scrolling(page), col().w(0.0))
 }
 
 pub(crate) const AUDIO_CARD_W: f32 = 420.0;
@@ -312,7 +305,12 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
     let (at, duration) = if playing {
         s.clip_clock()
     } else {
-        (0.0, path.as_deref().and_then(crate::wave::seconds).unwrap_or(0.0))
+        (
+            0.0,
+            path.as_deref()
+                .and_then(crate::wave::seconds)
+                .unwrap_or(0.0),
+        )
     };
     let wave_name = if file.playlist {
         if playing {
@@ -445,57 +443,56 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                 .shape_with(move |size, _| {
                     crate::wave::shape(&wave_peaks, size, head, loop_start, loop_end)
                 })
-                .on_drag(move |s: &mut Studio, drag: &mut rune::Drag, tx: &mut rune::Tx| {
-                    let fraction = if drag.w > 1.0 {
-                        (drag.x / drag.w).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    if edit_marks {
-                        if let Some(path) = loop_path.clone() {
-                        if drag.phase == Phase::Down {
-                            let current = crate::audio::shown_asset(&path);
-                            let start_x = crate::wave::mark_x(current.start, drag.w);
-                            let end_x = crate::wave::mark_x(current.end, drag.w);
-                            let start_d = (drag.start_x - start_x).abs();
-                            let end_d = (drag.start_x - end_x).abs();
-                            let hit = 10.0;
-                            drag.data = if start_d <= hit && start_d <= end_d {
-                                1.0
-                            } else if end_d <= hit {
-                                2.0
-                            } else {
-                                0.0
-                            };
-                        }
-                        if drag.data == 1.0 || drag.data == 2.0 {
-                            tx.instant();
-                            let current = crate::audio::shown_asset(&path);
-                            let next = if drag.data == 1.0 {
-                                current.with_start(fraction)
-                            } else {
-                                current.with_end(fraction)
-                            };
-                            if drag.phase == Phase::Up {
-                                if drag.cancelled() {
-                                    crate::audio::clear_stage(&path);
-                                } else if let Err(err) = crate::audio::commit_asset(&path, next) {
-                                    s.status = err;
+                .on_drag(
+                    move |s: &mut Studio, drag: &mut rune::Drag, tx: &mut rune::Tx| {
+                        let fraction = if drag.w > 1.0 {
+                            (drag.x / drag.w).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        if edit_marks {
+                            if let Some(path) = loop_path.clone() {
+                                if drag.phase == Phase::Down {
+                                    let current = crate::audio::shown_asset(&path);
+                                    let start_x = crate::wave::mark_x(current.start, drag.w);
+                                    let end_x = crate::wave::mark_x(current.end, drag.w);
+                                    let start_d = (drag.start_x - start_x).abs();
+                                    let end_d = (drag.start_x - end_x).abs();
+                                    let hit = 10.0;
+                                    drag.data = if start_d <= hit && start_d <= end_d {
+                                        1.0
+                                    } else if end_d <= hit {
+                                        2.0
+                                    } else {
+                                        0.0
+                                    };
                                 }
-                            } else {
-                                crate::audio::stage(&path, next);
+                                if drag.data == 1.0 || drag.data == 2.0 {
+                                    tx.instant();
+                                    let current = crate::audio::shown_asset(&path);
+                                    let next = if drag.data == 1.0 {
+                                        current.with_start(fraction)
+                                    } else {
+                                        current.with_end(fraction)
+                                    };
+                                    if drag.phase == Phase::Up {
+                                        if drag.cancelled() {
+                                            crate::audio::clear_stage(&path);
+                                        } else if let Err(err) =
+                                            crate::audio::commit_asset(&path, next)
+                                        {
+                                            s.status = err;
+                                        }
+                                    } else {
+                                        crate::audio::stage(&path, next);
+                                    }
+                                    return;
+                                }
                             }
-                            return;
                         }
-                        }
-                    }
-                    s.scrub_clip(
-                        &scrub_file,
-                        &scrub_name,
-                        fraction,
-                        drag.phase == Phase::Up,
-                    );
-                })
+                        s.scrub_clip(&scrub_file, &scrub_name, fraction, drag.phase == Phase::Up);
+                    },
+                )
                 .key(format!("wave-{}-{}", file.file, file.name)),
         );
     if file.playlist && !editing {
@@ -508,195 +505,193 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
         card = card.child(shell::kicker(k, &label));
     }
     if editing {
-        card = card.child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .items_center()
-                .child(
-                    text("Crossfade")
-                        .font(k.ty.small)
-                        .color(shell::color("#C4B7A4")),
-                )
-                .child(
-                    Slider::new(
-                        format!("crossfade-{}-{}", file.file, file.name),
-                        crossfade,
-                    )
-                    .label("Crossfade")
-                    .hide_label()
-                    .range(0.0..=8.0)
-                    .step(0.1)
-                    .width(200.0)
-                    .control_size(ControlSize::Small)
-                    .value_text(format!("{crossfade:.1} s"))
-                    .on_change(move |s: &mut Studio, value, done| {
-                        let Some(path) = fade_path.clone() else {
-                            return;
-                        };
-                        let next = crate::audio::shown_asset(&path).with_crossfade(value);
-                        if done {
-                            if let Err(err) = crate::audio::commit_asset(&path, next) {
-                                s.status = err;
-                            }
-                        } else {
-                            crate::audio::stage(&path, next);
-                        }
-                    })
-                    .build(k),
-                )
-                .child(
-                    text(format!("{crossfade:.1} s"))
-                        .font(k.ty.small)
-                        .color(shell::cream()),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .items_center()
-                .child(
-                    Button::new(if looping { "Looping" } else { "Once" })
-                        .variant(if looping {
-                            ButtonVariant::Submit
-                        } else {
-                            ButtonVariant::Outline
-                        })
-                        .on_press(move |s: &mut Studio| {
-                            let Some(path) = loop_flag.clone() else {
-                                return;
-                            };
-                            let next = crate::audio::shown_asset(&path).with_looping(!looping);
-                            if let Err(err) = crate::audio::commit_asset(&path, next) {
-                                s.status = err;
-                            }
-                        })
-                        .build(k)
-                        .key(format!("loop-asset-{}-{}", file.file, file.name)),
-                )
-                .child(span_slider(
-                    k,
-                    "Gain",
-                    format!("gain-{}-{}", file.file, file.name),
-                    gain,
-                    gain_path,
-                    0.0,
-                    crate::audio::GAIN_MAX,
-                    0.05,
-                    two_places,
-                    crate::audio::LoopSpan::with_gain,
-                )),
-        )
-        .child(span_slider(
-            k,
-            "Fade in",
-            format!("fade-in-{}-{}", file.file, file.name),
-            fade_in,
-            fade_in_path,
-            0.0,
-            8.0,
-            0.1,
-            seconds,
-            crate::audio::LoopSpan::with_fade_in,
-        ))
-        .child(span_slider(
-            k,
-            "Fade out",
-            format!("fade-out-{}-{}", file.file, file.name),
-            fade_out,
-            fade_out_path,
-            0.0,
-            8.0,
-            0.1,
-            seconds,
-            crate::audio::LoopSpan::with_fade_out,
-        ))
-        .child(filter_controls(
-            k,
-            file,
-            filter,
-            cutoff,
-            resonance,
-            filter_path,
-            cutoff_path,
-            resonance_path,
-        ));
-    if file.playlist {
-        let listed = if file.takes.is_empty() {
-            "No takes yet".to_string()
-        } else {
-            format!("{} takes · {}", file.takes.len(), file.takes.join(", "))
-        };
-        card = card.child(
-            text(listed)
-                .font(k.ty.small)
-                .color(shell::color("#C4B7A4"))
-                .wrap()
-                .w_full()
-                .min_w(0.0),
-        );
-    }
-    if one_shot {
         card = card
             .child(
-                Button::new("Add takes")
-                    .variant(ButtonVariant::Outline)
-                    .on_press_tx(move |s: &mut Studio, tx| {
-                        s.pick_takes(&takes_file, &takes_card, tx);
-                    })
-                    .build(k)
-                    .key(format!("takes-{}-{}", file.file, file.name)),
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .child(
+                        text("Crossfade")
+                            .font(k.ty.small)
+                            .color(shell::color("#C4B7A4")),
+                    )
+                    .child(
+                        Slider::new(format!("crossfade-{}-{}", file.file, file.name), crossfade)
+                            .label("Crossfade")
+                            .hide_label()
+                            .range(0.0..=8.0)
+                            .step(0.1)
+                            .width(200.0)
+                            .control_size(ControlSize::Small)
+                            .value_text(format!("{crossfade:.1} s"))
+                            .on_change(move |s: &mut Studio, value, done| {
+                                let Some(path) = fade_path.clone() else {
+                                    return;
+                                };
+                                let next = crate::audio::shown_asset(&path).with_crossfade(value);
+                                if done {
+                                    if let Err(err) = crate::audio::commit_asset(&path, next) {
+                                        s.status = err;
+                                    }
+                                } else {
+                                    crate::audio::stage(&path, next);
+                                }
+                            })
+                            .build(k),
+                    )
+                    .child(
+                        text(format!("{crossfade:.1} s"))
+                            .font(k.ty.small)
+                            .color(shell::cream()),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .child(
+                        Button::new(if looping { "Looping" } else { "Once" })
+                            .variant(if looping {
+                                ButtonVariant::Submit
+                            } else {
+                                ButtonVariant::Outline
+                            })
+                            .on_press(move |s: &mut Studio| {
+                                let Some(path) = loop_flag.clone() else {
+                                    return;
+                                };
+                                let next = crate::audio::shown_asset(&path).with_looping(!looping);
+                                if let Err(err) = crate::audio::commit_asset(&path, next) {
+                                    s.status = err;
+                                }
+                            })
+                            .build(k)
+                            .key(format!("loop-asset-{}-{}", file.file, file.name)),
+                    )
+                    .child(span_slider(
+                        k,
+                        "Gain",
+                        format!("gain-{}-{}", file.file, file.name),
+                        gain,
+                        gain_path,
+                        0.0,
+                        crate::audio::GAIN_MAX,
+                        0.05,
+                        two_places,
+                        crate::audio::LoopSpan::with_gain,
+                    )),
             )
             .child(span_slider(
                 k,
-                "Pitch from",
-                format!("pitch-min-{}-{}", file.file, file.name),
-                pitch_min,
-                pitch_path.clone(),
-                -12.0,
-                12.0,
-                0.5,
-                signed_semitone,
-                crate::audio::LoopSpan::with_pitch_min,
-            ))
-            .child(span_slider(
-                k,
-                "Pitch to",
-                format!("pitch-max-{}-{}", file.file, file.name),
-                pitch_max,
-                pitch_path,
-                -12.0,
-                12.0,
-                0.5,
-                signed_semitone,
-                crate::audio::LoopSpan::with_pitch_max,
-            ))
-            .child(span_slider(
-                k,
-                "Volume from",
-                format!("volume-min-{}-{}", file.file, file.name),
-                volume_min,
-                volume_path.clone(),
+                "Fade in",
+                format!("fade-in-{}-{}", file.file, file.name),
+                fade_in,
+                fade_in_path,
                 0.0,
-                1.0,
-                0.05,
-                percent,
-                crate::audio::LoopSpan::with_volume_min,
+                8.0,
+                0.1,
+                seconds,
+                crate::audio::LoopSpan::with_fade_in,
             ))
             .child(span_slider(
                 k,
-                "Volume to",
-                format!("volume-max-{}-{}", file.file, file.name),
-                volume_max,
-                volume_path,
+                "Fade out",
+                format!("fade-out-{}-{}", file.file, file.name),
+                fade_out,
+                fade_out_path,
                 0.0,
-                1.0,
-                0.05,
-                percent,
-                crate::audio::LoopSpan::with_volume_max,
+                8.0,
+                0.1,
+                seconds,
+                crate::audio::LoopSpan::with_fade_out,
+            ))
+            .child(filter_controls(
+                k,
+                file,
+                filter,
+                cutoff,
+                resonance,
+                filter_path,
+                cutoff_path,
+                resonance_path,
             ));
-    }
+        if file.playlist {
+            let listed = if file.takes.is_empty() {
+                "No takes yet".to_string()
+            } else {
+                format!("{} takes · {}", file.takes.len(), file.takes.join(", "))
+            };
+            card = card.child(
+                text(listed)
+                    .font(k.ty.small)
+                    .color(shell::color("#C4B7A4"))
+                    .wrap()
+                    .w_full()
+                    .min_w(0.0),
+            );
+        }
+        if one_shot {
+            card = card
+                .child(
+                    Button::new("Add takes")
+                        .variant(ButtonVariant::Outline)
+                        .on_press_tx(move |s: &mut Studio, tx| {
+                            s.pick_takes(&takes_file, &takes_card, tx);
+                        })
+                        .build(k)
+                        .key(format!("takes-{}-{}", file.file, file.name)),
+                )
+                .child(span_slider(
+                    k,
+                    "Pitch from",
+                    format!("pitch-min-{}-{}", file.file, file.name),
+                    pitch_min,
+                    pitch_path.clone(),
+                    -12.0,
+                    12.0,
+                    0.5,
+                    signed_semitone,
+                    crate::audio::LoopSpan::with_pitch_min,
+                ))
+                .child(span_slider(
+                    k,
+                    "Pitch to",
+                    format!("pitch-max-{}-{}", file.file, file.name),
+                    pitch_max,
+                    pitch_path,
+                    -12.0,
+                    12.0,
+                    0.5,
+                    signed_semitone,
+                    crate::audio::LoopSpan::with_pitch_max,
+                ))
+                .child(span_slider(
+                    k,
+                    "Volume from",
+                    format!("volume-min-{}-{}", file.file, file.name),
+                    volume_min,
+                    volume_path.clone(),
+                    0.0,
+                    1.0,
+                    0.05,
+                    percent,
+                    crate::audio::LoopSpan::with_volume_min,
+                ))
+                .child(span_slider(
+                    k,
+                    "Volume to",
+                    format!("volume-max-{}-{}", file.file, file.name),
+                    volume_max,
+                    volume_path,
+                    0.0,
+                    1.0,
+                    0.05,
+                    percent,
+                    crate::audio::LoopSpan::with_volume_max,
+                ));
+        }
     }
     card
 }
@@ -825,11 +820,7 @@ fn span_slider(
     row()
         .gap(10.0)
         .items_center()
-        .child(
-            text(label)
-                .font(k.ty.small)
-                .color(shell::color("#C4B7A4")),
-        )
+        .child(text(label).font(k.ty.small).color(shell::color("#C4B7A4")))
         .child(
             Slider::new(key, value)
                 .label(label)

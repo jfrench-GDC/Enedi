@@ -88,7 +88,12 @@ pub fn sync(s: &mut Studio) {
             .and_then(|rows| rows.first())
             .map(|row| str_of(row, "id"))
             .unwrap_or_else(|| "written".into());
-        s.chargen = Chargen { key, pick, draft: json!({}), ..Chargen::default() };
+        s.chargen = Chargen {
+            key,
+            pick,
+            draft: json!({}),
+            ..Chargen::default()
+        };
     }
     let Some(echo) = choice.get("draft").filter(|d| d.is_object()) else {
         return;
@@ -208,7 +213,9 @@ pub fn settle(s: &mut Studio) {
 /// The draft as a library entry: the player's choices, under a stable id.
 fn library_row(s: &Studio, book: &Book, index: Option<usize>) -> Value {
     let mut row = s.chargen.draft.clone();
-    let kept = index.and_then(|i| book.characters.get(i)).map(|r| str_of(r, "id"));
+    let kept = index
+        .and_then(|i| book.characters.get(i))
+        .map(|r| str_of(r, "id"));
     let id = kept.filter(|id| !id.is_empty()).unwrap_or_else(|| {
         let taken: Vec<String> = book
             .characters
@@ -217,7 +224,11 @@ fn library_row(s: &Studio, book: &Book, index: Option<usize>) -> Value {
             .map(|r| str_of(r, "id"))
             .collect();
         let stem = crate::model::slug(&str_of(&row, "name"));
-        let stem = if stem.is_empty() { "character".to_string() } else { stem };
+        let stem = if stem.is_empty() {
+            "character".to_string()
+        } else {
+            stem
+        };
         let mut id = stem.clone();
         let mut n = 2;
         while taken.contains(&id) {
@@ -246,7 +257,11 @@ fn keep(s: &mut Studio) -> Result<String, String> {
     let (book_id, index) = (author.book.clone(), author.index);
     let sheet = checked_ok(s).ok_or_else(|| {
         let name = str_of(&s.chargen.draft, "name");
-        let name = if name.trim().is_empty() { "this character".to_string() } else { name };
+        let name = if name.trim().is_empty() {
+            "this character".to_string()
+        } else {
+            name
+        };
         format!("Settle what the rules still ask for on {name}, or cancel the builder.")
     })?;
     let Some(book) = s.books.iter().find(|book| book.id == book_id) else {
@@ -305,7 +320,13 @@ pub fn fork_cast(book: &mut Book) {
             .collect();
         let sheets: Vec<(String, String, Value)> = rows(&book.character_library, "shipped")
             .iter()
-            .map(|row| (str_of(row, "id"), str_of(row, "name"), row.get("sheet").cloned().unwrap_or(Value::Null)))
+            .map(|row| {
+                (
+                    str_of(row, "id"),
+                    str_of(row, "name"),
+                    row.get("sheet").cloned().unwrap_or(Value::Null),
+                )
+            })
             .collect();
         for (id, name, sheet) in sheets {
             remember_sheet(book, &id, &name, sheet);
@@ -338,7 +359,11 @@ fn scenario_entries(s: &Studio, ruleset: &str) -> Vec<Entry> {
             continue;
         }
         for sheet in &scene.sheets {
-            let dice = if sheet.dice.as_array().is_some() { sheet.dice.clone() } else { json!([]) };
+            let dice = if sheet.dice.as_array().is_some() {
+                sheet.dice.clone()
+            } else {
+                json!([])
+            };
             if sheet.name.is_empty() && dice.as_array().is_some_and(Vec::is_empty) {
                 continue;
             }
@@ -362,7 +387,10 @@ fn scenario_entries(s: &Studio, ruleset: &str) -> Vec<Entry> {
 pub fn open_sheet(s: &mut Studio) {
     crate::find::remember(s);
     let ruleset = s.book.clone().unwrap_or_default();
-    let pick = scenario_entries(s, &ruleset).into_iter().next().map(|entry| entry.pick);
+    let pick = scenario_entries(s, &ruleset)
+        .into_iter()
+        .next()
+        .map(|entry| entry.pick);
     s.show_characters();
     if let Some(pick) = pick {
         s.draft_mut(LIBRARY_PICK).text = pick;
@@ -388,10 +416,14 @@ fn library_entries(s: &Studio, book: &Book) -> Vec<Entry> {
         let sheet = checked
             .and_then(|row| row.get("sheet").cloned())
             .unwrap_or_else(|| draft.clone());
-        let name = Some(str_of(&sheet, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone());
+        let name = Some(str_of(&sheet, "name"))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| id.clone());
         out.push(Entry {
             pick: format!("own:{id}"),
-            concept: checked.map(|row| str_of(row, "concept")).unwrap_or_default(),
+            concept: checked
+                .map(|row| str_of(row, "concept"))
+                .unwrap_or_default(),
             id,
             name,
             draft: draft.clone(),
@@ -407,13 +439,22 @@ fn library_entries(s: &Studio, book: &Book) -> Vec<Entry> {
 /// every run, and the builder that writes its own.
 pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
     let k = &shell::paper_kit();
-    let schema = book.character_library.get("schema").cloned().unwrap_or(Value::Null);
+    let schema = book
+        .character_library
+        .get("schema")
+        .cloned()
+        .unwrap_or(Value::Null);
     if !schema.is_object() {
         let mut page = page_frame(k).padding(24.0).gap(16.0);
         if s.compiles_from_rules() && s.book_editable() {
-            page = page.child(sheet_definition(s, k, book)).child(people_author(s, k, book));
+            page = page
+                .child(sheet_definition(s, k, book))
+                .child(people_author(s, k, book));
         } else {
-            page = page.child(shell::prose(k, "Save this ruleset to give it a character sheet."));
+            page = page.child(shell::prose(
+                k,
+                "Save this ruleset to give it a character sheet.",
+            ));
         }
         return page;
     }
@@ -423,7 +464,16 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
             "premades": [], "draft": author.echo, "stacked": true,
         }});
         let mut page = page_frame(k)
-            .child(library_header(k, book, &schema, if author.index.is_some() { "EDITING" } else { "NEW CHARACTER" }))
+            .child(library_header(
+                k,
+                book,
+                &schema,
+                if author.index.is_some() {
+                    "EDITING"
+                } else {
+                    "NEW CHARACTER"
+                },
+            ))
             .child(builder(s, k, layer, &state))
             .child(author_actions(s, k));
         if !author.note.is_empty() {
@@ -432,7 +482,11 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
         return page;
     }
     let entries = library_entries(s, book);
-    let current = s.drafts.get(LIBRARY_PICK).map(|edit| edit.text.clone()).unwrap_or_default();
+    let current = s
+        .drafts
+        .get(LIBRARY_PICK)
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default();
     let picked = entries
         .iter()
         .position(|entry| entry.pick == current)
@@ -458,10 +512,16 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
         }
         let pick = entry.pick.clone();
         list = list.child(
-            card_face(k, &entry.name, &entry.concept, &glance(&schema, &entry.sheet), picked == Some(i))
-                .on_press(move |s: &mut Studio| s.draft_mut(LIBRARY_PICK).text = pick.clone())
-                .help(format!("Look at {}", entry.name))
-                .key(format!("chargen-library-{}", entry.pick.replace(':', "-"))),
+            card_face(
+                k,
+                &entry.name,
+                &entry.concept,
+                &glance(&schema, &entry.sheet),
+                picked == Some(i),
+            )
+            .on_press(move |s: &mut Studio| s.draft_mut(LIBRARY_PICK).text = pick.clone())
+            .help(format!("Look at {}", entry.name))
+            .key(format!("chargen-library-{}", entry.pick.replace(':', "-"))),
         );
     }
     if !entries.iter().any(|e| e.own.is_some()) {
@@ -478,32 +538,50 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
             .pr(22.0)
             .pl(shell::PAGE_INSET)
             .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10))
-            .child(col().w_full().gap(2.0).child(display(k, &entry.name, 22.0)).child(lead(k, &entry.concept)))
+            .child(
+                col()
+                    .w_full()
+                    .gap(2.0)
+                    .child(display(k, &entry.name, 22.0))
+                    .child(lead(k, &entry.concept)),
+            )
             .key(format!("chargen-open-{}", entry.id))
             .child(sheet_view(k, &schema, &entry.sheet, 2))
             .child(pool_panel(s, k, &entry.sheet)),
-        None => col().padding(18.0).child(faint(k, "No premade characters yet.")),
+        None => col()
+            .padding(18.0)
+            .child(faint(k, "No premade characters yet.")),
     };
     let mut page = page_frame(k).child(library_header(k, book, &schema, "CHARACTERS"));
     if s.compiles_from_rules() && s.book_editable() {
-        page = page.child(sheet_definition(s, k, book).padding(14.0).pl(shell::PAGE_INSET));
+        page = page.child(
+            sheet_definition(s, k, book)
+                .padding(14.0)
+                .pl(shell::PAGE_INSET),
+        );
     }
     page.child(
-            col()
-                .key("chargen-cast")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(list)
-                .child(preview),
-        )
-        .child(library_actions(s, k, book, picked.map(|i| &entries[i])))
+        col()
+            .key("chargen-cast")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(list)
+            .child(preview),
+    )
+    .child(library_actions(s, k, book, picked.map(|i| &entries[i])))
 }
 
 /// Fields, tracks, the creation budget, and the loadout. The compiler reads these.
 fn sheet_definition(s: &Studio, k: &Kit, book: &Book) -> El {
-    let mut panel = col().key("character-sheet").w_full().gap(8.0).child(kicker(k, "SHEET"));
+    let mut panel = col()
+        .key("character-sheet")
+        .w_full()
+        .gap(8.0)
+        .child(kicker(k, "SHEET"));
     panel = panel.child(
         row()
             .w_full()
@@ -512,8 +590,20 @@ fn sheet_definition(s: &Studio, k: &Kit, book: &Book) -> El {
             .child(limit_field(k, book, "loadout", "Loadout")),
     );
     panel = panel
-        .child(crate::pickers::text_line(k, s, "@character.field", "Field", |_, _| {}))
-        .child(crate::pickers::text_line(k, s, "@character.track", "Track", |_, _| {}));
+        .child(crate::pickers::text_line(
+            k,
+            s,
+            "@character.field",
+            "Field",
+            |_, _| {},
+        ))
+        .child(crate::pickers::text_line(
+            k,
+            s,
+            "@character.track",
+            "Track",
+            |_, _| {},
+        ));
     let id = book.id.clone();
     panel = panel.child(
         row()
@@ -548,8 +638,7 @@ fn sheet_definition(s: &Studio, k: &Kit, book: &Book) -> El {
             let low = field.get("min").and_then(Value::as_i64).unwrap_or(0);
             let high = field.get("max").and_then(Value::as_i64).unwrap_or(low);
             panel = panel.child(
-                faint(k, &format!("{name}  {low}–{high}"))
-                    .key(format!("character-field-{name}")),
+                faint(k, &format!("{name}  {low}–{high}")).key(format!("character-field-{name}")),
             );
         }
     }
@@ -634,7 +723,13 @@ fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
     }
     let book_id = book.id.clone();
     panel
-        .child(crate::pickers::text_line(k, s, "@character.person", "Character name", |_, _| {}))
+        .child(crate::pickers::text_line(
+            k,
+            s,
+            "@character.person",
+            "Character name",
+            |_, _| {},
+        ))
         .child(
             Button::new("Add a character")
                 .variant(ButtonVariant::Outline)
@@ -657,9 +752,10 @@ fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {
             if field_id.is_empty() {
                 continue;
             }
-            let current = person.get(field_id).and_then(Value::as_i64).unwrap_or_else(|| {
-                field.get("initial").and_then(Value::as_i64).unwrap_or(0)
-            });
+            let current = person
+                .get(field_id)
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| field.get("initial").and_then(Value::as_i64).unwrap_or(0));
             let book_id = book.id.clone();
             let who = person_id.clone();
             let stat = field_id.to_string();
@@ -687,7 +783,11 @@ fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {
 
 fn set_person_number(s: &mut Studio, book_id: &str, person_id: &str, field: &str, value: i64) {
     if let Some(book) = s.books.iter_mut().find(|book| book.id == book_id) {
-        if let Some(person) = book.characters.iter_mut().find(|person| str_of(person, "id") == person_id) {
+        if let Some(person) = book
+            .characters
+            .iter_mut()
+            .find(|person| str_of(person, "id") == person_id)
+        {
             if let Some(object) = person.as_object_mut() {
                 object.insert(field.to_string(), json!(value));
             }
@@ -702,7 +802,11 @@ fn add_person(s: &mut Studio, book_id: &str) {
         .get("@character.person")
         .map(|edit| edit.text.trim().to_string())
         .unwrap_or_default();
-    let name = if named.is_empty() { "Character".to_string() } else { named };
+    let name = if named.is_empty() {
+        "Character".to_string()
+    } else {
+        named
+    };
     let Some(book) = s.books.iter_mut().find(|book| book.id == book_id) else {
         return;
     };
@@ -712,7 +816,11 @@ fn add_person(s: &mut Studio, book_id: &str) {
     }
     let mut n = 2u32;
     let base = id.clone();
-    while book.characters.iter().any(|person| str_of(person, "id") == id) {
+    while book
+        .characters
+        .iter()
+        .any(|person| str_of(person, "id") == id)
+    {
         id = format!("{base}-{n}");
         n += 1;
     }
@@ -736,11 +844,20 @@ fn add_person(s: &mut Studio, book_id: &str) {
 
 fn add_sheet_field(s: &mut Studio, id: &str) {
     let named = sheet_name(s, "@character.field");
-    let field_id = if named.is_empty() { "nerve".to_string() } else { named };
+    let field_id = if named.is_empty() {
+        "nerve".to_string()
+    } else {
+        named
+    };
     if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
-        let fields = character_object(book).entry("fields").or_insert_with(|| json!([]));
+        let fields = character_object(book)
+            .entry("fields")
+            .or_insert_with(|| json!([]));
         if let Some(list) = fields.as_array_mut() {
-            if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some(field_id.as_str())) {
+            if !list
+                .iter()
+                .any(|row| row.get("id").and_then(Value::as_str) == Some(field_id.as_str()))
+            {
                 list.push(json!({
                     "id": field_id,
                     "type": "number",
@@ -758,10 +875,15 @@ fn add_sheet_field(s: &mut Studio, id: &str) {
 fn add_sheet_track(s: &mut Studio, id: &str) {
     let named = sheet_name(s, "@character.track");
     if let Some(book) = s.books.iter_mut().find(|book| book.id == id) {
-        let tracks = character_object(book).entry("tracks").or_insert_with(|| json!([]));
+        let tracks = character_object(book)
+            .entry("tracks")
+            .or_insert_with(|| json!([]));
         if let Some(list) = tracks.as_array_mut() {
             if named.is_empty() {
-                if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some("harm")) {
+                if !list
+                    .iter()
+                    .any(|row| row.get("id").and_then(Value::as_str) == Some("harm"))
+                {
                     list.push(json!({
                         "id": "harm",
                         "owner": "personal",
@@ -771,7 +893,10 @@ fn add_sheet_track(s: &mut Studio, id: &str) {
                         "thresholds": [{"at": 3, "event": "down"}]
                     }));
                 }
-            } else if !list.iter().any(|row| row.get("id").and_then(Value::as_str) == Some(named.as_str())) {
+            } else if !list
+                .iter()
+                .any(|row| row.get("id").and_then(Value::as_str) == Some(named.as_str()))
+            {
                 list.push(json!({
                     "id": named,
                     "owner": "personal",
@@ -798,7 +923,10 @@ fn page_frame(k: &Kit) -> El {
 
 fn error_line(k: &Kit, message: &str) -> El {
     text(message.to_string())
-        .font(TextStyle { size: 12.0, ..k.ty.small })
+        .font(TextStyle {
+            size: 12.0,
+            ..k.ty.small
+        })
         .color(shell::color("#e7a29b"))
         .wrap()
         .w_full()
@@ -863,25 +991,41 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
         let (book_id, own) = (id.clone(), entry.own);
         let buildable = s.book_editable()
             && entry.sheet.is_object()
-            && book.character_library.pointer("/schema/buildable").and_then(Value::as_bool).unwrap_or(true);
+            && book
+                .character_library
+                .pointer("/schema/buildable")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
         if buildable && !entry.scene {
             bar = bar.child(
-                Button::new(if own.is_some() { "Edit" } else { "Start from this one" }).variant(ButtonVariant::Outline)
-                    .disabled(!ready)
-                    .on_press(move |s: &mut Studio| author(s, &book_id, own, draft.clone()))
-                    .build(k)
-                    .grow(1.0)
-                    .h(44.0)
-                    .key(if own.is_some() { "chargen-library-edit" } else { "chargen-library-start" }),
+                Button::new(if own.is_some() {
+                    "Edit"
+                } else {
+                    "Start from this one"
+                })
+                .variant(ButtonVariant::Outline)
+                .disabled(!ready)
+                .on_press(move |s: &mut Studio| author(s, &book_id, own, draft.clone()))
+                .build(k)
+                .grow(1.0)
+                .h(44.0)
+                .key(if own.is_some() {
+                    "chargen-library-edit"
+                } else {
+                    "chargen-library-start"
+                }),
             );
         }
         if let Some(index) = own {
             let (book_id, removed) = (id.clone(), entry.id.clone());
             bar = bar.child(
-                Button::new("Remove").variant(ButtonVariant::GhostMuted)
+                Button::new("Remove")
+                    .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut Studio| {
                         if let Some(book) = s.books.iter_mut().find(|b| b.id == book_id) {
-                            if index < book.characters.len() && str_of(&book.characters[index], "id") == removed {
+                            if index < book.characters.len()
+                                && str_of(&book.characters[index], "id") == removed
+                            {
                                 book.characters.remove(index);
                                 s.dirty = true;
                                 s.draft_mut(LIBRARY_PICK).text.clear();
@@ -896,9 +1040,14 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
     }
     let book_id = id.clone();
     bar.child(
-        Button::new("New character").variant(ButtonVariant::Submit)
+        Button::new("New character")
+            .variant(ButtonVariant::Submit)
             .disabled(!ready)
-            .help(if ready { "Build a character on this ruleset's sheet".to_string() } else { "Save this ruleset first".into() })
+            .help(if ready {
+                "Build a character on this ruleset's sheet".to_string()
+            } else {
+                "Save this ruleset first".into()
+            })
             .on_press(move |s: &mut Studio| author(s, &book_id, None, json!({})))
             .build(k)
             .grow(1.0)
@@ -911,7 +1060,8 @@ fn author_actions(s: &Studio, k: &Kit) -> El {
     let ready = checked_ok(s).is_some();
     action_bar()
         .child(
-            Button::new("Cancel").variant(ButtonVariant::Outline)
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
                 .on_press(leave)
                 .build(k)
                 .grow(1.0)
@@ -919,15 +1069,19 @@ fn author_actions(s: &Studio, k: &Kit) -> El {
                 .key("chargen-author-cancel"),
         )
         .child(
-            Button::new("Keep in this ruleset").variant(ButtonVariant::Submit)
+            Button::new("Keep in this ruleset")
+                .variant(ButtonVariant::Submit)
                 .disabled(!ready)
                 .help(if ready {
-                    "Add this character to the ruleset's premades (saved with the ruleset)".to_string()
+                    "Add this character to the ruleset's premades (saved with the ruleset)"
+                        .to_string()
                 } else {
                     "Settle everything the rules still ask for".into()
                 })
                 .on_press(|s: &mut Studio| match keep(s) {
-                    Ok(name) => s.status = format!("{name} joins this ruleset's premades. Save to keep it."),
+                    Ok(name) => {
+                        s.status = format!("{name} joins this ruleset's premades. Save to keep it.")
+                    }
                     Err(error) => {
                         if let Some(author) = s.chargen.author.as_mut() {
                             author.note = error;
@@ -962,12 +1116,17 @@ fn str_at(value: &Value, pointer: &str) -> String {
 }
 
 fn rows<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 /// `scores.STR` style paths into a sheet.
 fn at<'a>(sheet: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.').try_fold(sheet, |value, part| value.get(part))
+    path.split('.')
+        .try_fold(sheet, |value, part| value.get(part))
 }
 
 fn shown(value: &Value) -> String {
@@ -977,7 +1136,12 @@ fn shown(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         Value::Bool(true) => "Yes".into(),
         Value::Bool(false) => "No".into(),
-        Value::Array(items) => items.iter().map(shown).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "),
+        Value::Array(items) => items
+            .iter()
+            .map(shown)
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
         Value::Object(map) => map
             .iter()
             .map(|(k, v)| format!("{k} {}", shown(v)))
@@ -1042,7 +1206,10 @@ fn written_sheet(state: &Value) -> Value {
 fn picked(s: &Studio, state: &Value) -> (String, String, Value, Value) {
     let choice = choice_of(state);
     if s.chargen.pick != "written" {
-        if let Some(row) = rows(choice, "premades").iter().find(|row| str_of(row, "id") == s.chargen.pick) {
+        if let Some(row) = rows(choice, "premades")
+            .iter()
+            .find(|row| str_of(row, "id") == s.chargen.pick)
+        {
             return (
                 str_of(row, "name"),
                 str_of(row, "concept"),
@@ -1053,7 +1220,12 @@ fn picked(s: &Studio, state: &Value) -> (String, String, Value, Value) {
     }
     let written = choice.get("written").cloned().unwrap_or(Value::Null);
     let sheet = written_sheet(state);
-    (str_of(&written, "name"), str_of(&written, "concept"), sheet.clone(), sheet)
+    (
+        str_of(&written, "name"),
+        str_of(&written, "concept"),
+        sheet.clone(),
+        sheet,
+    )
 }
 
 // --------------------------------------------------------------------------- //
@@ -1139,7 +1311,10 @@ pub fn start_from_pick(s: &mut Studio) {
 }
 
 fn text_edit<'a>(s: &'a mut Studio, id: &str, initial: &str) -> &'a mut TextEdit {
-    s.chargen.texts.entry(id.to_string()).or_insert_with(|| TextEdit::new(initial))
+    s.chargen
+        .texts
+        .entry(id.to_string())
+        .or_insert_with(|| TextEdit::new(initial))
 }
 
 fn number_edit<'a>(s: &'a mut Studio, id: &str, initial: Option<i64>) -> &'a mut NumberFieldState {
@@ -1174,7 +1349,10 @@ pub fn screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
     if !s.status.is_empty() && !s.status.ends_with("is on the table.") {
         page = page.child(
             text(s.status.clone())
-                .font(TextStyle { size: 12.0, ..k.ty.small })
+                .font(TextStyle {
+                    size: 12.0,
+                    ..k.ty.small
+                })
                 .color(shell::color("#e7a29b"))
                 .wrap()
                 .w_full()
@@ -1190,7 +1368,11 @@ fn header(s: &Studio, k: &Kit, choice: &Value, schema: &Value) -> El {
     let summary = str_of(schema, "summary");
     let tab = |label: &str, on: bool, building: bool, key: &str| {
         Button::new(label)
-            .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::GhostMuted })
+            .variant(if on {
+                ButtonVariant::Contrast
+            } else {
+                ButtonVariant::GhostMuted
+            })
             .on_press(move |s: &mut Studio| {
                 if building && s.chargen.draft.as_object().is_none_or(Map::is_empty) {
                     start_from(s, json!({}));
@@ -1220,11 +1402,24 @@ fn header(s: &Studio, k: &Kit, choice: &Value, schema: &Value) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(2.0)
-                        .child(kicker(k, &format!("WHO ARE YOU? · {}", ruleset.to_uppercase())))
+                        .child(kicker(
+                            k,
+                            &format!("WHO ARE YOU? · {}", ruleset.to_uppercase()),
+                        ))
                         .child(display(k, &str_of(schema, "title"), 24.0)),
                 )
-                .child(tab("Premade characters", !s.chargen.building, false, "chargen-tab-cast"))
-                .child(tab("Build a character", s.chargen.building, true, "chargen-tab-build")),
+                .child(tab(
+                    "Premade characters",
+                    !s.chargen.building,
+                    false,
+                    "chargen-tab-cast",
+                ))
+                .child(tab(
+                    "Build a character",
+                    s.chargen.building,
+                    true,
+                    "chargen-tab-build",
+                )),
         )
         .child(faint(k, &summary))
 }
@@ -1249,8 +1444,14 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
         } else {
             json!({ "mode": "premade", "id": pick })
         };
-        if schema.get("buildable").and_then(Value::as_bool).unwrap_or(true)
-            && !schema.get("forge").and_then(Value::as_bool).unwrap_or(false)
+        if schema
+            .get("buildable")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+            && !schema
+                .get("forge")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
         {
             bar = bar.child(
                 Button::new("Start from this one")
@@ -1264,17 +1465,28 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             );
         }
         return bar.child(
-            Button::new(format!("Play as {}", if name.is_empty() { "this character" } else { &name }))
-                .variant(ButtonVariant::Submit)
-                .disabled(busy)
-                .on_press(move |s: &mut Studio| choose(s, body.clone()))
-                .build(k)
-                .grow(1.0)
-                .h(48.0)
-                .key("chargen-play"),
+            Button::new(format!(
+                "Play as {}",
+                if name.is_empty() {
+                    "this character"
+                } else {
+                    &name
+                }
+            ))
+            .variant(ButtonVariant::Submit)
+            .disabled(busy)
+            .on_press(move |s: &mut Studio| choose(s, body.clone()))
+            .build(k)
+            .grow(1.0)
+            .h(48.0)
+            .key("chargen-play"),
         );
     }
-    if schema.get("forge").and_then(Value::as_bool).unwrap_or(false) {
+    if schema
+        .get("forge")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return bar.child(
             Button::new("Forge your dice")
                 .variant(ButtonVariant::Submit)
@@ -1301,15 +1513,25 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             .key("chargen-reset"),
     )
     .child(
-        Button::new(if name.trim().is_empty() { "Play this character".to_string() } else { format!("Play as {}", name.trim()) })
-            .variant(ButtonVariant::Submit)
-            .disabled(busy || !ready)
-            .help(if ready { "Take this character to the table".to_string() } else { "Settle everything the rules still ask for".into() })
-            .on_press(move |s: &mut Studio| choose(s, json!({ "mode": "build", "sheet": sheet.clone() })))
-            .build(k)
-            .grow(1.0)
-            .h(48.0)
-            .key("chargen-build-play"),
+        Button::new(if name.trim().is_empty() {
+            "Play this character".to_string()
+        } else {
+            format!("Play as {}", name.trim())
+        })
+        .variant(ButtonVariant::Submit)
+        .disabled(busy || !ready)
+        .help(if ready {
+            "Take this character to the table".to_string()
+        } else {
+            "Settle everything the rules still ask for".into()
+        })
+        .on_press(move |s: &mut Studio| {
+            choose(s, json!({ "mode": "build", "sheet": sheet.clone() }))
+        })
+        .build(k)
+        .grow(1.0)
+        .h(48.0)
+        .key("chargen-build-play"),
     )
 }
 
@@ -1336,14 +1558,16 @@ fn cast(s: &Studio, k: &Kit, state: &Value) -> El {
         ));
     }
     let written_sheet = written_sheet(state);
-    list = list.child(kicker(k, "THE SCENARIO'S CHARACTER").pt(6.0)).child(card(
-        k,
-        "written",
-        &str_of(&written, "name"),
-        &preview_blurb(&str_of(&written, "concept"), &written_sheet),
-        "As written, with the scenario's sheet",
-        s.chargen.pick == "written",
-    ));
+    list = list
+        .child(kicker(k, "THE SCENARIO'S CHARACTER").pt(6.0))
+        .child(card(
+            k,
+            "written",
+            &str_of(&written, "name"),
+            &preview_blurb(&str_of(&written, "concept"), &written_sheet),
+            "As written, with the scenario's sheet",
+            s.chargen.pick == "written",
+        ));
     let (name, concept, sheet, _) = picked(s, state);
     let blurb = preview_blurb(&concept, &sheet);
     let mut heading = col().w_full().gap(2.0).child(display(k, &name, 22.0));
@@ -1379,7 +1603,10 @@ fn preview_blurb(concept: &str, sheet: &Value) -> String {
 
 fn same_prose(a: &str, b: &str) -> bool {
     let norm = |raw: &str| {
-        raw.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
+        raw.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
     };
     let left = norm(a);
     let right = norm(b);
@@ -1399,7 +1626,9 @@ fn two_pane(list: El, preview: El) -> El {
                 .h_full()
                 .min_h(0.0)
                 .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10))
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(list),
         )
         .child(
@@ -1409,7 +1638,9 @@ fn two_pane(list: El, preview: El) -> El {
                 .min_w(0.0)
                 .h_full()
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(preview),
         )
 }
@@ -1430,13 +1661,24 @@ fn card_face(k: &Kit, name: &str, concept: &str, glance: &str, on: bool) -> El {
         .padding(12.0)
         .radius(6.0)
         .fill(if on {
-            if k.dark { shell::color("#243447") } else { shell::color("#FFF6E4") }
+            if k.dark {
+                shell::color("#243447")
+            } else {
+                shell::color("#FFF6E4")
+            }
         } else if k.dark {
             shell::color("#E8DCC8").alpha(0.04)
         } else {
             rune::Color::TRANSPARENT
         })
-        .border(1.0, if on { shell::brass() } else { shell::color("#CBB498") })
+        .border(
+            1.0,
+            if on {
+                shell::brass()
+            } else {
+                shell::color("#CBB498")
+            },
+        )
         .child(display(k, name, 16.0));
     if !concept.is_empty() {
         body = body.child(lead(k, concept));
@@ -1455,7 +1697,9 @@ fn glance(schema: &Value, sheet: &Value) -> String {
             continue;
         }
         for item in rows(section, "items") {
-            let value = at(sheet, &str_of(item, "key")).map(shown).unwrap_or_default();
+            let value = at(sheet, &str_of(item, "key"))
+                .map(shown)
+                .unwrap_or_default();
             if !value.is_empty() && value.len() <= 12 {
                 bits.push(format!("{} {}", str_of(item, "label"), value));
             }
@@ -1510,7 +1754,10 @@ pub fn sheet_view(k: &Kit, schema: &Value, sheet: &Value, columns: usize) -> El 
 /// The parts of a played character that only character creation knows about
 /// (feats, disciplines, powers, playbook …), on the ruleset's sheet.
 pub fn details_view(k: &Kit, schema: &Value, pc: &Value) -> Option<El> {
-    let details = pc.get("details").and_then(Value::as_object).filter(|d| !d.is_empty())?;
+    let details = pc
+        .get("details")
+        .and_then(Value::as_object)
+        .filter(|d| !d.is_empty())?;
     let mut sheet = pc.clone();
     if let Value::Object(map) = &mut sheet {
         for (key, value) in details {
@@ -1562,7 +1809,10 @@ fn fields_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
         let key = str_of(field, "key");
         let raw = at(sheet, &key).cloned().unwrap_or(Value::Null);
         let mut value = shown(&raw);
-        if let Some(option) = rows(field, "options").iter().find(|o| str_of(o, "id") == value) {
+        if let Some(option) = rows(field, "options")
+            .iter()
+            .find(|o| str_of(o, "id") == value)
+        {
             value = str_of(option, "label");
         }
         // Don't print Concept when it is the same essay as Background.
@@ -1584,7 +1834,11 @@ fn fields_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
 }
 
 fn rating_text(section: &Value, value: i64) -> String {
-    if section.get("dots").and_then(Value::as_bool).unwrap_or(false) {
+    if section
+        .get("dots")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         let max = rows(section, "items")
             .iter()
             .filter_map(|item| number(item.get("max")))
@@ -1592,20 +1846,37 @@ fn rating_text(section: &Value, value: i64) -> String {
             .unwrap_or(5)
             .clamp(1, 10);
         let filled = value.clamp(0, max) as usize;
-        return format!("{}{}", "●".repeat(filled), "○".repeat(max as usize - filled));
+        return format!(
+            "{}{}",
+            "●".repeat(filled),
+            "○".repeat(max as usize - filled)
+        );
     }
     if let Some(ladder) = section.get("ladder").and_then(Value::as_object) {
         if let Some(name) = ladder.get(&value.to_string()).and_then(Value::as_str) {
             return format!("{name} (+{value})");
         }
     }
-    if section.get("percent").and_then(Value::as_bool).unwrap_or(false) {
+    if section
+        .get("percent")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return format!("{value}%");
     }
-    if section.get("dice").and_then(Value::as_bool).unwrap_or(false) {
+    if section
+        .get("dice")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return format!("{value}d");
     }
-    if section.get("signed").and_then(Value::as_bool).unwrap_or(false) && value > 0 {
+    if section
+        .get("signed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && value > 0
+    {
         return format!("+{value}");
     }
     value.to_string()
@@ -1640,8 +1911,10 @@ fn ratings_view(k: &Kit, section: &Value, sheet: &Value, columns: usize) -> Opti
     if named.is_empty() {
         return None;
     }
-    let cells: Vec<(String, String)> =
-        named.into_iter().map(|(name, value)| (name, rating_text(section, value))).collect();
+    let cells: Vec<(String, String)> = named
+        .into_iter()
+        .map(|(name, value)| (name, rating_text(section, value)))
+        .collect();
     Some(grouped(k, section, cells, columns))
 }
 
@@ -1675,7 +1948,10 @@ fn grouped(k: &Kit, section: &Value, cells: Vec<(String, String)>, columns: usiz
                 .child(grid(k, &members, columns)),
         );
     }
-    let rest: Vec<(String, String)> = cells.into_iter().filter(|(n, _)| !used.contains(n)).collect();
+    let rest: Vec<(String, String)> = cells
+        .into_iter()
+        .filter(|(n, _)| !used.contains(n))
+        .collect();
     if !rest.is_empty() {
         out = out.child(grid(k, &rest, columns));
     }
@@ -1708,7 +1984,10 @@ fn cell(k: &Kit, name: &str, value: &str) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.06))
         .child(
             text(name.to_string())
-                .font(TextStyle { size: 12.5, ..k.ty.small })
+                .font(TextStyle {
+                    size: 12.5,
+                    ..k.ty.small
+                })
                 .color(shell::color("#C4B7A4"))
                 .grow(1.0)
                 .min_w(0.0)
@@ -1716,7 +1995,11 @@ fn cell(k: &Kit, name: &str, value: &str) -> El {
         )
         .child(
             text(value.to_string())
-                .font(TextStyle { size: 13.0, weight: 700.0, ..k.ty.small })
+                .font(TextStyle {
+                    size: 13.0,
+                    weight: 700.0,
+                    ..k.ty.small
+                })
                 .color(shell::cream())
                 .nowrap(),
         )
@@ -1748,8 +2031,15 @@ fn derived_view(k: &Kit, section: &Value, sheet: &Value, columns: usize) -> Opti
             continue;
         };
         let mut shown_value = shown(value);
-        if let Some(modifier) = item.get("modifier").and_then(Value::as_str).and_then(|path| number(at(sheet, path))) {
-            shown_value = format!("{shown_value} ({}{modifier})", if modifier >= 0 { "+" } else { "" });
+        if let Some(modifier) = item
+            .get("modifier")
+            .and_then(Value::as_str)
+            .and_then(|path| number(at(sheet, path)))
+        {
+            shown_value = format!(
+                "{shown_value} ({}{modifier})",
+                if modifier >= 0 { "+" } else { "" }
+            );
         }
         if !shown_value.is_empty() {
             cells.push((str_of(item, "label"), shown_value));
@@ -1782,7 +2072,9 @@ fn list_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
 }
 
 fn table_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
-    let items = at(sheet, &str_of(section, "key")).and_then(Value::as_array).filter(|r| !r.is_empty())?;
+    let items = at(sheet, &str_of(section, "key"))
+        .and_then(Value::as_array)
+        .filter(|r| !r.is_empty())?;
     let columns = rows(section, "columns");
     let mut out = col().w_full().gap(2.0);
     let mut head = row().w_full().gap(8.0).equal_columns(columns.len().max(1));
@@ -1791,16 +2083,30 @@ fn table_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
     }
     out = out.child(head);
     for item in items {
-        let mut line = row().w_full().gap(8.0).equal_columns(columns.len().max(1)).py(3.0);
+        let mut line = row()
+            .w_full()
+            .gap(8.0)
+            .equal_columns(columns.len().max(1))
+            .py(3.0);
         for column in columns {
-            let value = item.get(str_of(column, "key")).map(shown).unwrap_or_default();
+            let value = item
+                .get(str_of(column, "key"))
+                .map(shown)
+                .unwrap_or_default();
             line = line.child(
-                text(if value.is_empty() { "—".into() } else { value })
-                    .font(TextStyle { size: 12.5, ..k.ty.small })
-                    .color(shell::cream())
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
+                text(if value.is_empty() {
+                    "—".into()
+                } else {
+                    value
+                })
+                .font(TextStyle {
+                    size: 12.5,
+                    ..k.ty.small
+                })
+                .color(shell::cream())
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
             );
         }
         out = out.child(line);
@@ -1812,11 +2118,19 @@ const ROLL: &str = "@chargen.face";
 
 /// A test roll of the selected character. The authored dice stay as they are.
 fn pool_panel(s: &Studio, k: &Kit, sheet: &Value) -> El {
-    let dice = sheet.get("dice").and_then(Value::as_array).cloned().unwrap_or_default();
+    let dice = sheet
+        .get("dice")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if dice.is_empty() {
         return col();
     }
-    let face = s.drafts.get(ROLL).and_then(|edit| edit.text.parse::<usize>().ok()).unwrap_or(0);
+    let face = s
+        .drafts
+        .get(ROLL)
+        .and_then(|edit| edit.text.parse::<usize>().ok())
+        .unwrap_or(0);
     let mut panel = col().w_full().gap(6.0).key("chargen-pool");
     for die in &dice {
         let id = str_of(die, "id");
@@ -1858,16 +2172,29 @@ fn pool_panel(s: &Studio, k: &Kit, sheet: &Value) -> El {
 }
 
 fn roll_buttons(s: &Studio, k: &Kit, sheet: &Value) -> El {
-    let Some(dice) = sheet.get("dice").and_then(Value::as_array).filter(|rows| !rows.is_empty()) else {
+    let Some(dice) = sheet
+        .get("dice")
+        .and_then(Value::as_array)
+        .filter(|rows| !rows.is_empty())
+    else {
         return row();
     };
     let span = dice
         .iter()
-        .map(|die| die.get("faces").and_then(Value::as_array).map(Vec::len).unwrap_or(0))
+        .map(|die| {
+            die.get("faces")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0)
+        })
         .max()
         .unwrap_or(1)
         .max(1);
-    let face = s.drafts.get(ROLL).and_then(|edit| edit.text.parse::<usize>().ok()).unwrap_or(0);
+    let face = s
+        .drafts
+        .get(ROLL)
+        .and_then(|edit| edit.text.parse::<usize>().ok())
+        .unwrap_or(0);
     let mut line = row().gap(8.0).child(
         Button::new("Run the pool")
             .variant(ButtonVariant::Outline)
@@ -1880,7 +2207,11 @@ fn roll_buttons(s: &Studio, k: &Kit, sheet: &Value) -> El {
             Button::new("Next test face")
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut Studio| {
-                    let now = s.drafts.get(ROLL).and_then(|edit| edit.text.parse::<usize>().ok()).unwrap_or(1);
+                    let now = s
+                        .drafts
+                        .get(ROLL)
+                        .and_then(|edit| edit.text.parse::<usize>().ok())
+                        .unwrap_or(1);
                     let next = if now >= span { 1 } else { now + 1 };
                     s.draft_mut(ROLL).text = next.to_string();
                 })
@@ -1895,10 +2226,14 @@ fn showing(dice: &[Value], index: usize) -> Vec<(String, i64)> {
     let mut totals: Vec<(String, i64)> = Vec::new();
     for die in dice {
         let faces = rows(die, "faces");
-        let Some(face) = faces.get(index - 1) else { continue };
+        let Some(face) = faces.get(index - 1) else {
+            continue;
+        };
         let Value::Object(map) = face else { continue };
         for (attr, value) in map {
-            let Some(points) = value.as_i64() else { continue };
+            let Some(points) = value.as_i64() else {
+                continue;
+            };
             if let Some((_, total)) = totals.iter_mut().find(|(name, _)| name == attr) {
                 *total += points;
             } else {
@@ -1932,7 +2267,9 @@ fn proficiency(dice: &[Value], attribute: &str) -> i64 {
 }
 
 fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
-    let dice = at(sheet, &str_of(section, "key")).and_then(Value::as_array).filter(|d| !d.is_empty())?;
+    let dice = at(sheet, &str_of(section, "key"))
+        .and_then(Value::as_array)
+        .filter(|d| !d.is_empty())?;
     let mut out = col().w_full().gap(4.0);
     for (index, die) in dice.iter().enumerate() {
         let faces: Vec<String> = rows(die, "faces")
@@ -1950,7 +2287,11 @@ fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
             })
             .collect();
         let id = str_of(die, "id");
-        let label = if id.is_empty() { format!("Die {}", index + 1) } else { id };
+        let label = if id.is_empty() {
+            format!("Die {}", index + 1)
+        } else {
+            id
+        };
         out = out.child(pair(k, &label, &faces.join(" · ")));
     }
     Some(out)
@@ -1962,7 +2303,11 @@ fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
 
 fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
     let schema = schema_of(state);
-    if schema.get("forge").and_then(Value::as_bool).unwrap_or(false) {
+    if schema
+        .get("forge")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return col()
             .key("chargen-build")
             .w_full()
@@ -1973,16 +2318,25 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
             .pl(shell::PAGE_INSET)
             .child(display(k, "Forge your own dice", 20.0))
             .child(lead(k, &str_of(schema, "summary")))
-            .child(faint(k, "The forge opens next: mark every face, then split Health and Sanity."));
+            .child(faint(
+                k,
+                "The forge opens next: mark every face, then split Health and Sanity.",
+            ));
     }
     let result = checked(s, state);
     let sheet = result
         .and_then(|(r, _)| r.get("sheet"))
         .cloned()
         .unwrap_or_else(|| s.chargen.draft.clone());
-    let mut form = col().w_full().gap(20.0).padding(18.0).pl(shell::PAGE_INSET).pr(22.0);
+    let mut form = col()
+        .w_full()
+        .gap(20.0)
+        .padding(18.0)
+        .pl(shell::PAGE_INSET)
+        .pr(22.0);
     for section in rows(schema, "sections") {
-        if !applies(section.get("when"), &s.chargen.draft) && !applies(section.get("when"), &sheet) {
+        if !applies(section.get("when"), &s.chargen.draft) && !applies(section.get("when"), &sheet)
+        {
             continue;
         }
         let body = match str_of(section, "kind").as_str() {
@@ -1994,25 +2348,38 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
             _ => None,
         };
         let Some(body) = body else { continue };
-        let mut head = row().w_full().center_y().gap(10.0).child(
-            kicker(k, &str_of(section, "title").to_uppercase()).grow(1.0),
-        );
+        let mut head = row()
+            .w_full()
+            .center_y()
+            .gap(10.0)
+            .child(kicker(k, &str_of(section, "title").to_uppercase()).grow(1.0));
         if let Some((result, _)) = result {
             let id = str_of(section, "id");
-            for budget in rows(result, "budgets").iter().filter(|b| str_of(b, "section") == id) {
+            for budget in rows(result, "budgets")
+                .iter()
+                .filter(|b| str_of(b, "section") == id)
+            {
                 head = head.child(budget_chip(k, budget));
             }
         }
-        if section.get("roll").and_then(Value::as_bool).unwrap_or(false) {
+        if section
+            .get("roll")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             let id = str_of(section, "id");
             let label = str_of(section, "roll_label");
             head = head.child(
-                Button::new(if label.is_empty() { "Roll".to_string() } else { label })
-                    .variant(ButtonVariant::Outline)
-                    .disabled(busy(s))
-                    .on_press(move |s: &mut Studio| send(s, Some(&id)))
-                    .build(k)
-                    .key(format!("chargen-roll-{}", str_of(section, "id"))),
+                Button::new(if label.is_empty() {
+                    "Roll".to_string()
+                } else {
+                    label
+                })
+                .variant(ButtonVariant::Outline)
+                .disabled(busy(s))
+                .on_press(move |s: &mut Studio| send(s, Some(&id)))
+                .build(k)
+                .key(format!("chargen-roll-{}", str_of(section, "id"))),
             );
         }
         let mut block = col().w_full().gap(8.0).child(head);
@@ -2022,13 +2389,19 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
         }
         form = form.child(block.child(body));
     }
-    if choice_of(state).get("stacked").and_then(Value::as_bool).unwrap_or(false) {
+    if choice_of(state)
+        .get("stacked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return col()
             .key("chargen-build")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
             .child(
                 col()
                     .key("chargen-live")
@@ -2051,7 +2424,9 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
                 .min_w(0.0)
                 .h_full()
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(form),
         )
         .child(
@@ -2062,7 +2437,9 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
                 .min_h(0.0)
                 .fill(shell::color("#121A24"))
                 .border_sides([0.0, 0.0, 0.0, 1.0], shell::color("#E8DCC8").alpha(0.10))
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(live(k, schema, result, &sheet)),
         )
 }
@@ -2088,7 +2465,11 @@ fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) 
                     .child(lead(k, &str_of(budget, "label")).grow(1.0))
                     .child(
                         text(format!("{used} / {total}"))
-                            .font(TextStyle { size: 13.0, weight: 700.0, ..k.ty.small })
+                            .font(TextStyle {
+                                size: 13.0,
+                                weight: 700.0,
+                                ..k.ty.small
+                            })
                             .color(shell::color(tone))
                             .nowrap(),
                     ),
@@ -2099,9 +2480,17 @@ fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) 
     let issues: Vec<String> = rows(result, "issues").iter().map(shown).collect();
     let ok = result.get("ok").and_then(Value::as_bool).unwrap_or(false);
     out = out.child(if ok {
-        text(if fresh { "Ready for the table." } else { "Checking…" })
-            .font(TextStyle { size: 13.0, weight: 700.0, ..k.ty.small })
-            .color(shell::color("#9FC27E"))
+        text(if fresh {
+            "Ready for the table."
+        } else {
+            "Checking…"
+        })
+        .font(TextStyle {
+            size: 13.0,
+            weight: 700.0,
+            ..k.ty.small
+        })
+        .color(shell::color("#9FC27E"))
     } else {
         col()
             .w_full()
@@ -2130,7 +2519,13 @@ fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) 
 fn budget_chip(k: &Kit, budget: &Value) -> El {
     let used = number(budget.get("used")).unwrap_or(0);
     let total = number(budget.get("total")).unwrap_or(0);
-    let tone = if used == total { "#9FC27E" } else if used > total { "#E7A29B" } else { "#C6A15A" };
+    let tone = if used == total {
+        "#9FC27E"
+    } else if used > total {
+        "#E7A29B"
+    } else {
+        "#C6A15A"
+    };
     row()
         .px(8.0)
         .py(2.0)
@@ -2139,7 +2534,11 @@ fn budget_chip(k: &Kit, budget: &Value) -> El {
         .border(1.0, shell::color(tone).alpha(0.5))
         .child(
             text(format!("{} {used}/{total}", str_of(budget, "label")))
-                .font(TextStyle { size: 11.0, weight: 650.0, ..k.ty.small })
+                .font(TextStyle {
+                    size: 11.0,
+                    weight: 650.0,
+                    ..k.ty.small
+                })
                 .color(shell::color(tone))
                 .nowrap(),
         )
@@ -2162,16 +2561,20 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
             "number" => {
                 let id = format!("n:{key}");
                 let initial = number(Some(&current)).or_else(|| number(at(sheet, &key)));
-                let state = s.chargen.numbers.get(&id).cloned().unwrap_or_else(|| {
-                    NumberFieldState::new(initial.map(|v| v as f64))
-                });
+                let state = s
+                    .chargen
+                    .numbers
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| NumberFieldState::new(initial.map(|v| v as f64)));
                 let (lens, path) = (id.clone(), key.clone());
                 let mut field_ = NumberField::new(&state)
                     .label(&label)
                     .integer()
                     .stepper(true)
                     .width(Some(120.0));
-                if let (Some(min), Some(max)) = (number(field.get("min")), number(field.get("max"))) {
+                if let (Some(min), Some(max)) = (number(field.get("min")), number(field.get("max")))
+                {
                     field_ = field_.range(min as f64..=max as f64);
                 }
                 field_
@@ -2184,14 +2587,24 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
             "longtext" => {
                 let id = format!("t:{key}");
                 let initial = shown(&current);
-                let edit = s.chargen.texts.get(&id).cloned().unwrap_or_else(|| TextEdit::new(&initial));
+                let edit = s
+                    .chargen
+                    .texts
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| TextEdit::new(&initial));
                 let (lens, path) = (id.clone(), key.clone());
                 TextArea::new(&edit)
                     .label(&label)
                     .width(Some(520.0))
                     .on_edit(move |s: &mut Studio| text_edit(s, &lens, &initial))
                     .on_change(move |s: &mut Studio, _| {
-                        let value = s.chargen.texts.get(&id).map(|t| t.text.clone()).unwrap_or_default();
+                        let value = s
+                            .chargen
+                            .texts
+                            .get(&id)
+                            .map(|t| t.text.clone())
+                            .unwrap_or_default();
                         set(s, &path, Some(json!(value)));
                     })
                     .build(k)
@@ -2199,7 +2612,12 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
             _ => {
                 let id = format!("t:{key}");
                 let initial = shown(&current);
-                let edit = s.chargen.texts.get(&id).cloned().unwrap_or_else(|| TextEdit::new(&initial));
+                let edit = s
+                    .chargen
+                    .texts
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| TextEdit::new(&initial));
                 let (lens, path) = (id.clone(), key.clone());
                 TextInput::new(&edit)
                     .label(&label)
@@ -2207,7 +2625,12 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
                     .width(Some(240.0))
                     .on_edit(move |s: &mut Studio| text_edit(s, &lens, &initial))
                     .on_change(move |s: &mut Studio, _| {
-                        let value = s.chargen.texts.get(&id).map(|t| t.text.clone()).unwrap_or_default();
+                        let value = s
+                            .chargen
+                            .texts
+                            .get(&id)
+                            .map(|t| t.text.clone())
+                            .unwrap_or_default();
                         set(s, &path, Some(json!(value)));
                     })
                     .build(k)
@@ -2238,19 +2661,33 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
     out.child(line)
 }
 
-fn choice_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, field: &Value, key: &str, current: &Value) -> El {
+fn choice_edit(
+    s: &Studio,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    field: &Value,
+    key: &str,
+    current: &Value,
+) -> El {
     let options: Vec<(String, String)> = rows(field, "options")
         .iter()
         .map(|o| match o {
             Value::String(text) => (text.clone(), text.clone()),
             other => (str_of(other, "id"), {
                 let label = str_of(other, "label");
-                if label.is_empty() { str_of(other, "id") } else { label }
+                if label.is_empty() {
+                    str_of(other, "id")
+                } else {
+                    label
+                }
             }),
         })
         .collect();
     let have = shown(current);
-    let shown_label = options.iter().find(|(id, _)| *id == have).map(|(_, label)| label.clone());
+    let shown_label = options
+        .iter()
+        .find(|(id, _)| *id == have)
+        .map(|(_, label)| label.clone());
     let labels: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
     let menu = format!("chargen-{key}");
     let (open_id, close_id, path) = (menu.clone(), menu.clone(), key.to_string());
@@ -2284,8 +2721,14 @@ fn choice_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, field: &Value, key: &st
 
 fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet: &Value) -> El {
     let key = str_of(section, "key");
-    let locked = section.get("locked").and_then(Value::as_bool).unwrap_or(false);
-    let dots = section.get("dots").and_then(Value::as_bool).unwrap_or(false);
+    let locked = section
+        .get("locked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let dots = section
+        .get("dots")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mut out = col().w_full().gap(8.0);
     let methods = rows(section, "methods");
     let method_key = str_of(section, "method_key");
@@ -2294,7 +2737,9 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
             "label": "Method",
             "options": methods.iter().map(|m| json!({"id": str_of(m, "id"), "label": str_of(m, "label")})).collect::<Vec<_>>(),
         });
-        let current = at(&s.chargen.draft, &method_key).cloned().unwrap_or(Value::Null);
+        let current = at(&s.chargen.draft, &method_key)
+            .cloned()
+            .unwrap_or(Value::Null);
         out = out.child(choice_edit(s, k, layer, &field, &method_key, &current).w(260.0));
     }
     let mut hints = Vec::new();
@@ -2334,7 +2779,11 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
         steps.sort();
         hints.push(format!(
             "Costs: {}.",
-            steps.iter().map(|(score, cost)| format!("{score} = {cost}")).collect::<Vec<_>>().join(", ")
+            steps
+                .iter()
+                .map(|(score, cost)| format!("{score} = {cost}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     for hint in hints {
@@ -2344,7 +2793,10 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
     let checked_table = at(sheet, &key).and_then(Value::as_object);
     let draft_table = at(&s.chargen.draft, &key).and_then(Value::as_object);
     let mut cells: Vec<(String, El)> = Vec::new();
-    let mut names: Vec<(String, Value)> = items.iter().map(|item| (str_of(item, "name"), item.clone())).collect();
+    let mut names: Vec<(String, Value)> = items
+        .iter()
+        .map(|item| (str_of(item, "name"), item.clone()))
+        .collect();
     if let Some(table) = draft_table {
         for name in table.keys() {
             if !names.iter().any(|(n, _)| n == name) {
@@ -2364,14 +2816,23 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
         let path = format!("{key}.{name}");
         let control = if locked {
             text(rating_text(section, value))
-                .font(TextStyle { size: 14.0, weight: 700.0, ..k.ty.small })
+                .font(TextStyle {
+                    size: 14.0,
+                    weight: 700.0,
+                    ..k.ty.small
+                })
                 .color(shell::cream())
                 .nowrap()
         } else if dots {
             dot_track(k, &path, value, min, max)
         } else {
             let id = format!("n:{path}");
-            let state = s.chargen.numbers.get(&id).cloned().unwrap_or_else(|| NumberFieldState::new(Some(value as f64)));
+            let state = s
+                .chargen
+                .numbers
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| NumberFieldState::new(Some(value as f64)));
             let step = number(item.get("step")).unwrap_or(1).max(1);
             let (lens, write) = (id.clone(), path.clone());
             let mut field = NumberField::new(&state)
@@ -2382,7 +2843,11 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
                 .range(min as f64..=max as f64)
                 .allow_empty(false)
                 .width(Some(104.0));
-            if section.get("percent").and_then(Value::as_bool).unwrap_or(false) {
+            if section
+                .get("percent")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
                 field = field.suffix("%");
             }
             field
@@ -2394,17 +2859,15 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
                 })
                 .build(k)
         };
-        let mut label = row()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(6.0)
-            .center_y()
-            .child(
-                text(name.clone())
-                    .font(TextStyle { size: 12.5, ..k.ty.small })
-                    .color(shell::color("#C4B7A4"))
-                    .nowrap(),
-            );
+        let mut label = row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(
+            text(name.clone())
+                .font(TextStyle {
+                    size: 12.5,
+                    ..k.ty.small
+                })
+                .color(shell::color("#C4B7A4"))
+                .nowrap(),
+        );
         if let Some(ladder) = section.get("ladder").and_then(Value::as_object) {
             if let Some(word) = ladder.get(&value.to_string()).and_then(Value::as_str) {
                 label = label.child(faint(k, word).shrink());
@@ -2445,8 +2908,13 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
     if let Some(groups) = section.get("groups").and_then(Value::as_object) {
         let mut rest: Vec<(String, El)> = cells;
         for (group, members) in groups {
-            let members: Vec<&str> = members.as_array().map(|m| m.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-            let (inside, outside): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(name, _)| members.contains(&name.as_str()));
+            let members: Vec<&str> = members
+                .as_array()
+                .map(|m| m.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let (inside, outside): (Vec<_>, Vec<_>) = rest
+                .into_iter()
+                .partition(|(name, _)| members.contains(&name.as_str()));
             rest = outside;
             if !inside.is_empty() {
                 out = out
@@ -2460,9 +2928,19 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
     } else {
         out = out.child(layout(cells.into_iter().map(|(_, cell)| cell).collect()));
     }
-    if section.get("open").and_then(Value::as_bool).unwrap_or(false) && !locked {
+    if section
+        .get("open")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && !locked
+    {
         let id = format!("open:{key}");
-        let edit = s.chargen.texts.get(&id).cloned().unwrap_or_else(|| TextEdit::new(""));
+        let edit = s
+            .chargen
+            .texts
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| TextEdit::new(""));
         let (lens, add, table) = (id.clone(), id.clone(), key.clone());
         let hint = str_of(section, "open_hint");
         out = out.child(
@@ -2472,7 +2950,11 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
                 .child(
                     TextInput::new(&edit)
                         .label("Add")
-                        .placeholder(if hint.is_empty() { "Add another".to_string() } else { hint })
+                        .placeholder(if hint.is_empty() {
+                            "Add another".to_string()
+                        } else {
+                            hint
+                        })
                         .width(Some(360.0))
                         .on_edit(move |s: &mut Studio| text_edit(s, &lens, ""))
                         .build(k)
@@ -2482,7 +2964,12 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
                     Button::new("Add")
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut Studio| {
-                            let name = s.chargen.texts.get(&add).map(|t| t.text.trim().to_string()).unwrap_or_default();
+                            let name = s
+                                .chargen
+                                .texts
+                                .get(&add)
+                                .map(|t| t.text.trim().to_string())
+                                .unwrap_or_default();
                             if name.is_empty() {
                                 return;
                             }
@@ -2501,14 +2988,24 @@ fn dot_track(k: &Kit, path: &str, value: i64, min: i64, max: i64) -> El {
     let mut track = row().gap(3.0).center_y();
     for dot in 1..=max.clamp(1, 10) {
         let filled = dot <= value;
-        let target = if dot == value { (dot - 1).max(min) } else { dot.max(min) };
+        let target = if dot == value {
+            (dot - 1).max(min)
+        } else {
+            dot.max(min)
+        };
         let write = path.to_string();
         track = track.child(
-            el()
-                .size(14.0, 14.0)
+            el().size(14.0, 14.0)
                 .radius(7.0)
-                .fill(if filled { shell::color("#C6A15A") } else { shell::color("#1f1c19") })
-                .border(1.0, shell::color("#C6A15A").alpha(if filled { 1.0 } else { 0.45 }))
+                .fill(if filled {
+                    shell::color("#C6A15A")
+                } else {
+                    shell::color("#1f1c19")
+                })
+                .border(
+                    1.0,
+                    shell::color("#C6A15A").alpha(if filled { 1.0 } else { 0.45 }),
+                )
                 .on_press(move |s: &mut Studio| set(s, &write, Some(json!(target))))
                 .key(format!("chargen-dot-{path}-{dot}")),
         );
@@ -2560,8 +3057,16 @@ fn picks_edit(s: &Studio, k: &Kit, schema: &Value, section: &Value, sheet: &Valu
                 .border(1.0, shell::color(tone).alpha(if on { 0.9 } else { 0.3 }))
                 .child(
                     text(option.clone())
-                        .font(TextStyle { size: 12.0, weight: if on { 700.0 } else { 500.0 }, ..k.ty.small })
-                        .color(if on { shell::cream() } else { shell::color("#C4B7A4") })
+                        .font(TextStyle {
+                            size: 12.0,
+                            weight: if on { 700.0 } else { 500.0 },
+                            ..k.ty.small
+                        })
+                        .color(if on {
+                            shell::cream()
+                        } else {
+                            shell::color("#C4B7A4")
+                        })
                         .nowrap(),
                 )
                 .shrink()
@@ -2617,16 +3122,34 @@ fn list_edit(s: &Studio, k: &Kit, section: &Value) -> El {
     for i in 0..shown_rows {
         let id = format!("l:{key}:{i}");
         let initial = items.get(i).cloned().unwrap_or_default();
-        let edit = s.chargen.texts.get(&id).cloned().unwrap_or_else(|| TextEdit::new(&initial));
+        let edit = s
+            .chargen
+            .texts
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| TextEdit::new(&initial));
         let label = labels.get(i).and_then(Value::as_str).map(str::to_owned);
         let (lens, read, path) = (id.clone(), id.clone(), key.clone());
         let input = TextInput::new(&edit)
-            .label(label.clone().unwrap_or_else(|| format!("{} {}", str_of(section, "title"), i + 1)))
-            .placeholder(if i == 0 { str_of(section, "help") } else { String::new() })
+            .label(
+                label
+                    .clone()
+                    .unwrap_or_else(|| format!("{} {}", str_of(section, "title"), i + 1)),
+            )
+            .placeholder(if i == 0 {
+                str_of(section, "help")
+            } else {
+                String::new()
+            })
             .width(Some(520.0))
             .on_edit(move |s: &mut Studio| text_edit(s, &lens, &initial))
             .on_change(move |s: &mut Studio, _| {
-                let value = s.chargen.texts.get(&read).map(|t| t.text.clone()).unwrap_or_default();
+                let value = s
+                    .chargen
+                    .texts
+                    .get(&read)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default();
                 let mut list: Vec<Value> = at(&s.chargen.draft, &path)
                     .and_then(Value::as_array)
                     .cloned()
@@ -2641,7 +3164,10 @@ fn list_edit(s: &Studio, k: &Kit, section: &Value) -> El {
                     list.push(json!(""));
                 }
                 list[i] = json!(value);
-                while list.last().is_some_and(|last| shown(last).trim().is_empty()) {
+                while list
+                    .last()
+                    .is_some_and(|last| shown(last).trim().is_empty())
+                {
                     list.pop();
                 }
                 set(s, &path, Some(Value::Array(list)));
@@ -2660,7 +3186,10 @@ fn list_edit(s: &Studio, k: &Kit, section: &Value) -> El {
 fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
     let key = str_of(section, "key");
     let columns = rows(section, "columns").to_vec();
-    let items: Vec<Value> = at(&s.chargen.draft, &key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let items: Vec<Value> = at(&s.chargen.draft, &key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut out = col().w_full().gap(6.0);
     for (i, item) in items.iter().enumerate() {
         let mut line = row().w_full().gap(6.0).center_y();
@@ -2668,7 +3197,12 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
             let field = str_of(column, "key");
             let id = format!("tb:{key}:{i}:{field}");
             let initial = item.get(&field).map(shown).unwrap_or_default();
-            let edit = s.chargen.texts.get(&id).cloned().unwrap_or_else(|| TextEdit::new(&initial));
+            let edit = s
+                .chargen
+                .texts
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| TextEdit::new(&initial));
             let (lens, read, path, cell) = (id.clone(), id.clone(), key.clone(), field.clone());
             line = line.child(
                 TextInput::new(&edit)
@@ -2677,8 +3211,16 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
                     .width(Some(if field == "name" { 150.0 } else { 92.0 }))
                     .on_edit(move |s: &mut Studio| text_edit(s, &lens, &initial))
                     .on_change(move |s: &mut Studio, _| {
-                        let value = s.chargen.texts.get(&read).map(|t| t.text.clone()).unwrap_or_default();
-                        let mut list = at(&s.chargen.draft, &path).and_then(Value::as_array).cloned().unwrap_or_default();
+                        let value = s
+                            .chargen
+                            .texts
+                            .get(&read)
+                            .map(|t| t.text.clone())
+                            .unwrap_or_default();
+                        let mut list = at(&s.chargen.draft, &path)
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
                         if let Some(Value::Object(row)) = list.get_mut(i) {
                             row.insert(cell.clone(), json!(value));
                         }
@@ -2693,11 +3235,16 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
             Button::new("Remove")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Studio| {
-                    let mut list = at(&s.chargen.draft, &path).and_then(Value::as_array).cloned().unwrap_or_default();
+                    let mut list = at(&s.chargen.draft, &path)
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
                     if i < list.len() {
                         list.remove(i);
                     }
-                    s.chargen.texts.retain(|id, _| !id.starts_with(&format!("tb:{path}:")));
+                    s.chargen
+                        .texts
+                        .retain(|id, _| !id.starts_with(&format!("tb:{path}:")));
                     set(s, &path, Some(Value::Array(list)));
                 })
                 .build(k)
@@ -2710,7 +3257,10 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
         Button::new("Add a row")
             .variant(ButtonVariant::Outline)
             .on_press(move |s: &mut Studio| {
-                let mut list = at(&s.chargen.draft, &path).and_then(Value::as_array).cloned().unwrap_or_default();
+                let mut list = at(&s.chargen.draft, &path)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 list.push(json!({}));
                 set(s, &path, Some(Value::Array(list)));
             })
@@ -2725,8 +3275,17 @@ fn table_edit(s: &Studio, k: &Kit, section: &Value) -> El {
 
 fn display(k: &Kit, value: &str, size: f32) -> El {
     text(value.to_owned())
-        .font(TextStyle { family: Family::Named("IM FELL English"), size, weight: 400.0, ..k.ty.body_medium })
-        .color(if k.dark { shell::cream() } else { crate::paper::ink() })
+        .font(TextStyle {
+            family: Family::Named("IM FELL English"),
+            size,
+            weight: 400.0,
+            ..k.ty.body_medium
+        })
+        .color(if k.dark {
+            shell::cream()
+        } else {
+            crate::paper::ink()
+        })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -2734,7 +3293,11 @@ fn display(k: &Kit, value: &str, size: f32) -> El {
 
 fn kicker(k: &Kit, value: &str) -> El {
     text(value.to_owned())
-        .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
+        .font(TextStyle {
+            weight: 650.0,
+            size: 11.0,
+            ..k.ty.small
+        })
         .color(shell::color("#C6A15A"))
         .wrap()
         .w_full()
@@ -2743,7 +3306,11 @@ fn kicker(k: &Kit, value: &str) -> El {
 
 fn label(k: &Kit, value: &str) -> El {
     text(value.to_owned())
-        .font(TextStyle { weight: 700.0, size: 10.5, ..k.ty.small })
+        .font(TextStyle {
+            weight: 700.0,
+            size: 10.5,
+            ..k.ty.small
+        })
         .color(shell::color("#8FA3B8"))
         .nowrap()
 }
@@ -2754,8 +3321,15 @@ fn label_el(k: &Kit, value: &str) -> El {
 
 fn lead(k: &Kit, value: &str) -> El {
     text(value.to_owned())
-        .font(TextStyle { size: 13.0, ..k.ty.small })
-        .color(if k.dark { shell::color("#C4B7A4") } else { crate::paper::soft() })
+        .font(TextStyle {
+            size: 13.0,
+            ..k.ty.small
+        })
+        .color(if k.dark {
+            shell::color("#C4B7A4")
+        } else {
+            crate::paper::soft()
+        })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -2763,8 +3337,15 @@ fn lead(k: &Kit, value: &str) -> El {
 
 fn faint(k: &Kit, value: &str) -> El {
     text(value.to_owned())
-        .font(TextStyle { size: 11.5, ..k.ty.small })
-        .color(if k.dark { shell::muted() } else { crate::paper::soft() })
+        .font(TextStyle {
+            size: 11.5,
+            ..k.ty.small
+        })
+        .color(if k.dark {
+            shell::muted()
+        } else {
+            crate::paper::soft()
+        })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -2777,7 +3358,10 @@ fn pair(k: &Kit, name: &str, value: &str) -> El {
         .child(label(k, &name.to_uppercase()).w(130.0))
         .child(
             text(value.to_owned())
-                .font(TextStyle { size: 13.0, ..k.ty.small })
+                .font(TextStyle {
+                    size: 13.0,
+                    ..k.ty.small
+                })
                 .color(shell::cream())
                 .wrap()
                 .grow(1.0)
@@ -2797,7 +3381,11 @@ fn chips(k: &Kit, values: &[String]) -> El {
                 .border(1.0, shell::color("#C6A15A").alpha(0.4))
                 .child(
                     text(value.clone())
-                        .font(TextStyle { size: 12.0, weight: 600.0, ..k.ty.small })
+                        .font(TextStyle {
+                            size: 12.0,
+                            weight: 600.0,
+                            ..k.ty.small
+                        })
                         .color(shell::cream())
                         .nowrap(),
                 )
@@ -2814,7 +3402,14 @@ fn bullets(k: &Kit, values: &[String]) -> El {
             row()
                 .w_full()
                 .gap(8.0)
-                .child(text("•").font(TextStyle { size: 13.0, ..k.ty.small }).color(shell::color("#C6A15A")))
+                .child(
+                    text("•")
+                        .font(TextStyle {
+                            size: 13.0,
+                            ..k.ty.small
+                        })
+                        .color(shell::color("#C6A15A")),
+                )
                 .child(lead(k, value).grow(1.0)),
         );
     }
@@ -2830,7 +3425,10 @@ mod tests {
         let mut draft = json!({});
         put(&mut draft, "skills.Spot Hidden", Some(json!(60)));
         put(&mut draft, "name", Some(json!("Ruth")));
-        assert_eq!(draft, json!({"skills": {"Spot Hidden": 60}, "name": "Ruth"}));
+        assert_eq!(
+            draft,
+            json!({"skills": {"Spot Hidden": 60}, "name": "Ruth"})
+        );
         put(&mut draft, "skills.Spot Hidden", None);
         assert_eq!(draft, json!({"skills": {}, "name": "Ruth"}));
     }
@@ -2838,7 +3436,10 @@ mod tests {
     #[test]
     fn when_reads_the_sheet() {
         let sheet = json!({"class": "Cleric"});
-        assert!(applies(Some(&json!({"class": ["Cleric", "Paladin"]})), &sheet));
+        assert!(applies(
+            Some(&json!({"class": ["Cleric", "Paladin"]})),
+            &sheet
+        ));
         assert!(!applies(Some(&json!({"class": ["Thief"]})), &sheet));
         assert!(applies(None, &sheet));
     }
@@ -2900,11 +3501,23 @@ mod tests {
         assert_eq!(keep(&mut s).unwrap(), "Ruth Ashby");
         assert!(s.dirty);
         assert!(s.chargen.author.is_none());
-        assert_eq!(s.chargen.pick, "eleanor-vance", "the table's choice comes back");
+        assert_eq!(
+            s.chargen.pick, "eleanor-vance",
+            "the table's choice comes back"
+        );
         let book = s.books.iter().find(|b| b.id == id).unwrap();
-        assert_eq!(book.characters, vec![json!({"name": "Ruth Ashby", "id": "ruth-ashby"})]);
+        assert_eq!(
+            book.characters,
+            vec![json!({"name": "Ruth Ashby", "id": "ruth-ashby"})]
+        );
 
-        authoring(&mut s, &id, Some(0), json!({"name": "Ruth Ashby", "age": 40}), true);
+        authoring(
+            &mut s,
+            &id,
+            Some(0),
+            json!({"name": "Ruth Ashby", "age": 40}),
+            true,
+        );
         keep(&mut s).unwrap();
         let book = s.books.iter().find(|b| b.id == id).unwrap();
         assert_eq!(book.characters.len(), 1);

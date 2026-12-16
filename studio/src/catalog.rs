@@ -17,8 +17,8 @@ use serde_yaml::Value;
 
 use crate::model::{
     Book, Check, ClockBeat, Door, EngineSpec, Fact, Family, Feature, Item, KernelCatalog,
-    KernelPreview, KernelSpec, Layer, Person, Place, Prose, QuorumKernel, QuorumPreview, Scenario, Sheet,
-    SheetField, Sound, Threat,
+    KernelPreview, KernelSpec, Layer, Person, Place, Prose, QuorumKernel, QuorumPreview, Scenario,
+    Sheet, SheetField, Sound, Threat,
 };
 
 #[derive(Deserialize)]
@@ -45,7 +45,11 @@ pub fn scenarios() -> Vec<Scenario> {
         return Vec::new();
     };
     shelved(
-        shelf.files.iter().filter_map(|file| parse_scenario(std::path::Path::new(&file.file), &file.text)).collect(),
+        shelf
+            .files
+            .iter()
+            .filter_map(|file| parse_scenario(std::path::Path::new(&file.file), &file.text))
+            .collect(),
     )
 }
 
@@ -66,7 +70,12 @@ pub fn scenarios() -> Vec<Scenario> {
         })
         .collect();
     files.sort();
-    shelved(files.iter().filter_map(|path| read_scenario(path)).collect())
+    shelved(
+        files
+            .iter()
+            .filter_map(|path| read_scenario(path))
+            .collect(),
+    )
 }
 
 fn shelved(mut scenarios: Vec<Scenario>) -> Vec<Scenario> {
@@ -114,19 +123,32 @@ pub fn light_reading(request: &serde_json::Value) -> Result<serde_json::Value, S
 }
 
 pub fn check_kernel(spec: &EngineSpec) -> Result<EngineSpec, String> {
-    studio_catalog(Some(("--check-kernels", &serde_json::json!({ "kernels": spec }))))
+    studio_catalog(Some((
+        "--check-kernels",
+        &serde_json::json!({ "kernels": spec }),
+    )))
 }
 
 pub fn preview_kernel(spec: &KernelSpec, action: &str, face: i64) -> Result<KernelPreview, String> {
-    studio_catalog(Some(("--preview-kernels", &serde_json::json!({
-        "kernels": spec, "action": action, "face": face,
-    }))))
+    studio_catalog(Some((
+        "--preview-kernels",
+        &serde_json::json!({
+            "kernels": spec, "action": action, "face": face,
+        }),
+    )))
 }
 
-pub fn preview_quorum(spec: &QuorumKernel, action: &str, role: &str) -> Result<QuorumPreview, String> {
-    studio_catalog(Some(("--preview-quorum", &serde_json::json!({
-        "kernels": spec, "action": action, "role": role,
-    }))))
+pub fn preview_quorum(
+    spec: &QuorumKernel,
+    action: &str,
+    role: &str,
+) -> Result<QuorumPreview, String> {
+    studio_catalog(Some((
+        "--preview-quorum",
+        &serde_json::json!({
+            "kernels": spec, "action": action, "role": role,
+        }),
+    )))
 }
 
 pub fn save_kernel(working: &Book, spec: &EngineSpec) -> Result<Book, String> {
@@ -134,7 +156,9 @@ pub fn save_kernel(working: &Book, spec: &EngineSpec) -> Result<Book, String> {
 }
 
 fn save_kernel_with(
-    working: &Book, spec: &EngineSpec, command: impl Fn() -> Command,
+    working: &Book,
+    spec: &EngineSpec,
+    command: impl Fn() -> Command,
 ) -> Result<Book, String> {
     let mut book = if working.revision.is_empty() {
         working.clone()
@@ -142,7 +166,9 @@ fn save_kernel_with(
         // Use the published document so Engine Save doesn't publish open
         // Screen/Book drafts. --save checks the revision again under its lock.
         let current: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>)?;
-        current.books.into_iter()
+        current
+            .books
+            .into_iter()
             .find(|book| book.id == working.id && book.revision == working.revision)
             .ok_or("This ruleset changed on disk. Reopen Studio to load the latest version.")?
     };
@@ -172,9 +198,13 @@ fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
         None => crate::net::table_json("GET", "/api/studio/rules", None),
         Some((action, body)) => {
             let body = serde_json::to_value(body).map_err(|err| err.to_string())?;
-            crate::net::table_json("POST", "/api/studio/catalog", Some(&serde_json::json!({
-                "action": action, "payload": body,
-            })))
+            crate::net::table_json(
+                "POST",
+                "/api/studio/catalog",
+                Some(&serde_json::json!({
+                    "action": action, "payload": body,
+                })),
+            )
         }
     }
 }
@@ -187,7 +217,10 @@ fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     if let Some((action, _)) = payload {
         command.arg(action);
     }
-    let payload = payload.map(|(_, body)| serde_json::to_vec(body)).transpose().map_err(|err| err.to_string())?;
+    let payload = payload
+        .map(|(_, body)| serde_json::to_vec(body))
+        .transpose()
+        .map_err(|err| err.to_string())?;
     run_author(&mut command, payload.as_deref())
 }
 
@@ -199,7 +232,8 @@ pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario,
         "ruleset": ruleset,
     });
     #[cfg(target_arch = "wasm32")]
-    let result: serde_json::Value = crate::net::table_json("POST", "/api/studio/create-scenario", Some(&payload))?;
+    let result: serde_json::Value =
+        crate::net::table_json("POST", "/api/studio/create-scenario", Some(&payload))?;
     #[cfg(not(target_arch = "wasm32"))]
     let result = create_scenario_file(&payload)?;
     let file = result
@@ -247,9 +281,13 @@ pub fn pack_save_queue(payload: &serde_json::Value) -> Result<serde_json::Value,
 
 #[cfg(target_arch = "wasm32")]
 fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    crate::net::table_json("POST", "/api/studio/pack", Some(&serde_json::json!({
-        "action": flag, "payload": payload,
-    })))
+    crate::net::table_json(
+        "POST",
+        "/api/studio/pack",
+        Some(&serde_json::json!({
+            "action": flag, "payload": payload,
+        })),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -259,12 +297,19 @@ fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json
     run_author(&mut command, Some(payload.to_string().as_bytes()))
 }
 
-pub fn apply_board(scene: &Scenario, dry: bool, as_owner: bool) -> Result<serde_json::Value, String> {
+pub fn apply_board(
+    scene: &Scenario,
+    dry: bool,
+    as_owner: bool,
+) -> Result<serde_json::Value, String> {
     apply_board_in(scene, dry, as_owner, &crate::hold::scenarios_dir())
 }
 
 pub(crate) fn apply_board_in(
-    scene: &Scenario, dry: bool, as_owner: bool, root: &std::path::Path,
+    scene: &Scenario,
+    dry: bool,
+    as_owner: bool,
+    root: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
     if scene.file.is_empty() {
         return Err("Choose a scenario backed by a library file.".into());
@@ -291,7 +336,9 @@ fn author(body: &serde_json::Value, _root: &std::path::Path) -> Result<serde_jso
 #[cfg(not(target_arch = "wasm32"))]
 fn author(body: &serde_json::Value, root: &std::path::Path) -> Result<serde_json::Value, String> {
     let mut command = crate::hold::python_command();
-    command.args(["-m", "dmcore.studio_author", "--root"]).arg(root);
+    command
+        .args(["-m", "dmcore.studio_author", "--root"])
+        .arg(root);
     run_author(&mut command, Some(body.to_string().as_bytes()))
 }
 
@@ -334,8 +381,14 @@ pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
     }
     let name = path.file_name()?.to_str()?;
     let file: File = crate::net::table_json(
-        "GET", &format!("/api/studio/scenario?file={}", crate::platform::encode(name)), None,
-    ).ok()?;
+        "GET",
+        &format!(
+            "/api/studio/scenario?file={}",
+            crate::platform::encode(name)
+        ),
+        None,
+    )
+    .ok()?;
     parse_scenario(path, &file.text)
 }
 
@@ -417,7 +470,10 @@ fn scenario_builtin_fallback(id: &str) -> bool {
 }
 
 fn credits_of(map: &serde_yaml::Mapping) -> crate::model::Credits {
-    if let Some(nested) = map.get(Value::String("credit".into())).and_then(Value::as_mapping) {
+    if let Some(nested) = map
+        .get(Value::String("credit".into()))
+        .and_then(Value::as_mapping)
+    {
         return crate::model::Credits {
             designer: field(nested, "designer"),
             author: field(nested, "author"),
@@ -507,9 +563,15 @@ fn features_of(value: Option<&Value>) -> Vec<Feature> {
             if id.is_empty() {
                 return None;
             }
-            let sounds = map.get(Value::String("sounds".into())).and_then(Value::as_mapping);
-            let check = map.get(Value::String("check".into())).and_then(Value::as_mapping);
-            let prose = map.get(Value::String("prose".into())).and_then(Value::as_mapping);
+            let sounds = map
+                .get(Value::String("sounds".into()))
+                .and_then(Value::as_mapping);
+            let check = map
+                .get(Value::String("check".into()))
+                .and_then(Value::as_mapping);
+            let prose = map
+                .get(Value::String("prose".into()))
+                .and_then(Value::as_mapping);
             Some(Feature {
                 id,
                 name: field(map, "name"),
@@ -550,11 +612,7 @@ fn knife_routes_of(value: Option<&Value>) -> crate::model::KnifeRoutes {
     };
     let cost = |map: Option<&serde_yaml::Mapping>| -> String {
         match map.and_then(|row| row.get(Value::String("cost".into()))) {
-            Some(Value::Mapping(points)) => points
-                .values()
-                .next()
-                .map(scalar)
-                .unwrap_or_default(),
+            Some(Value::Mapping(points)) => points.values().next().map(scalar).unwrap_or_default(),
             Some(other) => scalar(other),
             None => String::new(),
         }
@@ -586,7 +644,9 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
             if id.is_empty() {
                 return None;
             }
-            let line_map = map.get(Value::String("lines".into())).and_then(Value::as_mapping);
+            let line_map = map
+                .get(Value::String("lines".into()))
+                .and_then(Value::as_mapping);
             let mut line_keys: Vec<String> = crate::model::NPC_LINES
                 .iter()
                 .map(|key| (*key).to_string())
@@ -632,7 +692,9 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
                 knife: knife_routes_of(map.get(Value::String("knife".into()))),
                 lines,
                 sounds: {
-                    let sounds = map.get(Value::String("sounds".into())).and_then(Value::as_mapping);
+                    let sounds = map
+                        .get(Value::String("sounds".into()))
+                        .and_then(Value::as_mapping);
                     crate::model::NPC_LINES
                         .iter()
                         .map(|key| ((*key).to_string(), sound_at(sounds, key)))
@@ -651,7 +713,9 @@ fn items_of(value: Option<&Value>) -> Vec<Item> {
             if id.is_empty() {
                 return None;
             }
-            let sounds = map.get(Value::String("sounds".into())).and_then(Value::as_mapping);
+            let sounds = map
+                .get(Value::String("sounds".into()))
+                .and_then(Value::as_mapping);
             Some(Item {
                 id,
                 name: field(map, "name"),
@@ -719,7 +783,11 @@ fn first_update(map: &serde_yaml::Mapping, key: &str) -> String {
 }
 
 fn aims_of(value: Option<&Value>) -> Vec<crate::model::Aim> {
-    value.and_then(Value::as_sequence).into_iter().flatten().enumerate()
+    value
+        .and_then(Value::as_sequence)
+        .into_iter()
+        .flatten()
+        .enumerate()
         .filter_map(|(origin, row)| row.as_mapping().map(|map| (origin, map)))
         .map(|(origin, map)| crate::model::Aim {
             origin: Some(origin),
@@ -727,7 +795,11 @@ fn aims_of(value: Option<&Value>) -> Vec<crate::model::Aim> {
             description: field(map, "description"),
             when: {
                 let when = field(map, "when");
-                if when.is_empty() { "start".into() } else { when }
+                if when.is_empty() {
+                    "start".into()
+                } else {
+                    when
+                }
             },
             requires_fact: field(map, "requires_fact"),
             // Studio authors the first reword; later ones stay in the source.
@@ -933,7 +1005,11 @@ fn clock_of(value: Option<&Value>) -> Vec<ClockBeat> {
             climate: field(map, "climate"),
             stinger: {
                 let stinger = field(map, "stinger");
-                if stinger.is_empty() { field(map, "sfx") } else { stinger }
+                if stinger.is_empty() {
+                    field(map, "sfx")
+                } else {
+                    stinger
+                }
             },
             chance: match map.get(Value::String("chance".into())) {
                 Some(Value::Number(n)) => n.to_string(),
@@ -977,9 +1053,7 @@ fn yaml_to_json(value: &Value) -> serde_json::Value {
             }
         }
         Value::String(text) => serde_json::Value::String(text.clone()),
-        Value::Sequence(rows) => {
-            serde_json::Value::Array(rows.iter().map(yaml_to_json).collect())
-        }
+        Value::Sequence(rows) => serde_json::Value::Array(rows.iter().map(yaml_to_json).collect()),
         Value::Mapping(map) => {
             let mut out = serde_json::Map::new();
             for (key, value) in map {
@@ -1232,21 +1306,27 @@ mod tests {
 
         fn command(&self) -> Command {
             let mut command = crate::hold::python_command();
-            command.args(["-c", r#"
+            command.args([
+                "-c",
+                r#"
 import runpy, sys
 from pathlib import Path
 from dmcore import systems
 systems.OVERLAY_DIR = Path(sys.argv.pop(1))
 runpy.run_path(sys.argv.pop(1), run_name="__main__")
-"#]);
-            command.arg(&self.0)
+"#,
+            ]);
+            command
+                .arg(&self.0)
                 .arg(crate::hold::source_tree().join("build_catalog.py"));
             command
         }
     }
 
     impl Drop for Overlay {
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
@@ -1254,30 +1334,64 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         let overlay = Overlay::new("engine-save");
         let command = || overlay.command();
         let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
-        let spec: EngineSpec = serde_json::from_value(catalog.kernel_catalog.templates[KernelSpec::HOST].clone()).unwrap();
+        let spec: EngineSpec =
+            serde_json::from_value(catalog.kernel_catalog.templates[KernelSpec::HOST].clone())
+                .unwrap();
         let mut working: Book = serde_json::from_value(serde_json::json!({
             "id": "studio-engine-test", "name": "Engine Sample", "family": "ember",
             "runs": false, "says": "", "chapters": [],
-        })).unwrap();
+        }))
+        .unwrap();
         let saved = save_kernel_with(&working, &spec, command).unwrap();
         assert_eq!(saved.kernels, Some(serde_json::to_value(&spec).unwrap()));
         assert_ne!(saved.runtime_status, "book_only");
         assert!(save_kernel_with(&working, &spec, command).is_err());
 
         working = saved;
-        let rail = working.screens.rail.iter_mut().find(|row| row.id == "play").unwrap();
+        let rail = working
+            .screens
+            .rail
+            .iter_mut()
+            .find(|row| row.id == "play")
+            .unwrap();
         let published_label = std::mem::replace(&mut rail.label, "Unsaved screen label".into());
-        let published_chapters = working.chapters.iter().map(|chapter| chapter.id.clone()).collect::<Vec<_>>();
+        let published_chapters = working
+            .chapters
+            .iter()
+            .map(|chapter| chapter.id.clone())
+            .collect::<Vec<_>>();
         assert!(working.chapters.len() > 1);
         working.chapters.reverse();
         let mut next = spec;
-        let EngineSpec::Pool(pool) = &mut next else { panic!("expected pool starter") };
+        let EngineSpec::Pool(pool) = &mut next else {
+            panic!("expected pool starter")
+        };
         pool.resources[0].label = "Energy".into();
         let saved = save_kernel_with(&working, &next, command).unwrap();
         assert_eq!(saved.kernels, Some(serde_json::to_value(&next).unwrap()));
-        assert_eq!(saved.screens.rail.iter().find(|row| row.id == "play").unwrap().label, published_label);
-        assert_eq!(saved.chapters.iter().map(|chapter| chapter.id.clone()).collect::<Vec<_>>(), published_chapters);
-        assert!(save_kernel_with(&working, &next, command).unwrap_err().contains("changed on disk"));
+        assert_eq!(
+            saved
+                .screens
+                .rail
+                .iter()
+                .find(|row| row.id == "play")
+                .unwrap()
+                .label,
+            published_label
+        );
+        assert_eq!(
+            saved
+                .chapters
+                .iter()
+                .map(|chapter| chapter.id.clone())
+                .collect::<Vec<_>>(),
+            published_chapters
+        );
+        assert!(
+            save_kernel_with(&working, &next, command)
+                .unwrap_err()
+                .contains("changed on disk")
+        );
     }
 
     #[test]
@@ -1285,17 +1399,30 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         let overlay = Overlay::new("quorum-save");
         let command = || overlay.command();
         let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
-        let spec: EngineSpec = serde_json::from_value(catalog.kernel_catalog.templates[EngineSpec::QUORUM].clone()).unwrap();
+        let spec: EngineSpec =
+            serde_json::from_value(catalog.kernel_catalog.templates[EngineSpec::QUORUM].clone())
+                .unwrap();
         let draft: Book = serde_json::from_value(serde_json::json!({
             "id": "studio-quorum-test", "name": "Quorum Sample", "family": "blank",
             "runs": false, "says": "", "chapters": [],
-        })).unwrap();
+        }))
+        .unwrap();
         let published: Book = studio_catalog_with(command(), Some(("--save", &draft))).unwrap();
         let saved = save_kernel_with(&published, &spec, command).unwrap();
         assert_eq!(saved.family, "quorum");
         assert!(saved.runs && !saved.built_in);
-        assert!(saved.component_catalog.iter().any(|component| component.id == "quorum_frame"));
-        assert!(!saved.component_catalog.iter().any(|component| component.id == "authored_actions"));
+        assert!(
+            saved
+                .component_catalog
+                .iter()
+                .any(|component| component.id == "quorum_frame")
+        );
+        assert!(
+            !saved
+                .component_catalog
+                .iter()
+                .any(|component| component.id == "authored_actions")
+        );
         assert_eq!(saved.kernels, Some(serde_json::to_value(&spec).unwrap()));
 
         let mut edited_wire = saved.kernels.clone().unwrap();
@@ -1314,7 +1441,11 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         let edited = serde_json::from_value(edited_wire.clone()).unwrap();
         let saved = save_kernel_with(&saved, &edited, command).unwrap();
         let reloaded: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
-        let book = reloaded.books.iter().find(|book| book.id == saved.id).unwrap();
+        let book = reloaded
+            .books
+            .iter()
+            .find(|book| book.id == saved.id)
+            .unwrap();
         assert_eq!(book.revision, saved.revision);
         assert_eq!(book.kernels.as_ref(), Some(&edited_wire));
     }
@@ -1340,8 +1471,12 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         }
 
         wire["protocol"]["lose"]["ticks_lte"] = 5.into();
-        let passage = wire["protocol"]["moves"].as_array_mut().unwrap().iter_mut()
-            .find(|row| row["id"] == "pass").unwrap();
+        let passage = wire["protocol"]["moves"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "pass")
+            .unwrap();
         passage["cost"]["Attention"] = 4.into();
         let spec = serde_json::from_value(wire).unwrap();
         let blocked = preview_quorum(&spec, "pass", "critic").unwrap();
@@ -1372,8 +1507,20 @@ fn slipway_barrel_carries_its_unblocked_text() {
         .into_iter()
         .find(|s| s.id == "minster-requiem")
         .expect("Bell's Red Requiem ships in the catalog");
-    let dock = scene.places.iter().find(|p| p.id == "the-dock").expect("the Slipway");
-    let barrel = dock.features.iter().find(|f| f.id == "barrel").expect("the barrel");
+    let dock = scene
+        .places
+        .iter()
+        .find(|p| p.id == "the-dock")
+        .expect("the Slipway");
+    let barrel = dock
+        .features
+        .iter()
+        .find(|f| f.id == "barrel")
+        .expect("the barrel");
     assert_eq!(barrel.blocked_by, "lantern");
-    assert!(barrel.text_unblocked.contains("where the lantern stood"), "{}", barrel.text_unblocked);
+    assert!(
+        barrel.text_unblocked.contains("where the lantern stood"),
+        "{}",
+        barrel.text_unblocked
+    );
 }

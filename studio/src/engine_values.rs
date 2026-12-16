@@ -32,10 +32,10 @@ fn label_name(key: &str) -> String {
         "reaction_spent" => return "When no counter is left this round".into(),
         _ => {}
     }
-    LABEL_NAMES
-        .iter()
-        .find(|(id, _)| *id == key)
-        .map_or_else(|| cap(&key.replace('_', " ")), |(_, name)| (*name).to_string())
+    LABEL_NAMES.iter().find(|(id, _)| *id == key).map_or_else(
+        || cap(&key.replace('_', " ")),
+        |(_, name)| (*name).to_string(),
+    )
 }
 
 fn cap(text: &str) -> String {
@@ -92,10 +92,9 @@ impl Studio {
             }
         }
         book.mechanics.insert(key.to_string(), next.clone());
-        let text = next
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| serde_json::to_string_pretty(&next).unwrap_or_else(|_| next.to_string()));
+        let text = next.as_str().map(str::to_owned).unwrap_or_else(|| {
+            serde_json::to_string_pretty(&next).unwrap_or_else(|_| next.to_string())
+        });
         self.rules_value_drafts
             .insert((false, key.to_string()), TextEdit::new(&text));
         self.dirty = true;
@@ -103,7 +102,10 @@ impl Studio {
 
     /// Change one entry of a table value (`labels`, `env_severity`, …).
     pub fn set_mechanic_entry(&mut self, key: &str, name: &str, next: Option<Value>) {
-        let mut map = self.mechanic(key).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let mut map = self
+            .mechanic(key)
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
         match next {
             Some(value) => {
                 map.insert(name.to_string(), value);
@@ -158,7 +160,11 @@ impl Studio {
             .unwrap_or_default();
         let mut n = 1;
         loop {
-            let id = if n == 1 { "value".to_string() } else { format!("value-{n}") };
+            let id = if n == 1 {
+                "value".to_string()
+            } else {
+                format!("value-{n}")
+            };
             if !taken.iter().any(|key| key == &id) {
                 return id;
             }
@@ -167,7 +173,8 @@ impl Studio {
     }
 
     pub fn mechanic(&self, key: &str) -> Option<Value> {
-        self.open_book_doc().and_then(|book| book.mechanics.get(key).cloned())
+        self.open_book_doc()
+            .and_then(|book| book.mechanics.get(key).cloned())
     }
 
     /// `labels.<name>` drafts, so each reworded control has a box to type in.
@@ -208,7 +215,11 @@ impl Studio {
     pub fn mechanic_list(&self, key: &str) -> Vec<String> {
         self.mechanic(key)
             .and_then(|v| v.as_array().cloned())
-            .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -260,7 +271,11 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
                 &format!("ev:{key}"),
                 label,
                 n.as_i64(),
-                if s.compiles_from_rules() { -9999..=9999 } else { int_range(key) },
+                if s.compiles_from_rules() {
+                    -9999..=9999
+                } else {
+                    int_range(key)
+                },
                 false,
                 move |s, picked| {
                     if let Some(n) = picked {
@@ -272,12 +287,18 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
         ("bool", Value::Bool(on)) => {
             let key_owned = key.to_string();
             pickers::switch(k, label, &format!("ev-switch-{key}"), *on, move |s| {
-                let now = s.mechanic(&key_owned).and_then(|v| v.as_bool()).unwrap_or(false);
+                let now = s
+                    .mechanic(&key_owned)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 s.set_mechanic(&key_owned, json!(!now));
             })
         }
         ("lines", Value::Array(rows)) => {
-            let items: Vec<String> = rows.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+            let items: Vec<String> = rows
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
             lines(s, k, key, label, &items)
         }
         ("map", Value::Object(map)) => table(s, k, key, label, map),
@@ -303,7 +324,11 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
         ("text", Value::String(text)) => {
             let key_owned = key.to_string();
             let text_key = format!("ev-text.{}.{key}", s.book.as_deref().unwrap_or(""));
-            let edit = s.drafts.get(&text_key).cloned().unwrap_or_else(|| TextEdit::new(text));
+            let edit = s
+                .drafts
+                .get(&text_key)
+                .cloned()
+                .unwrap_or_else(|| TextEdit::new(text));
             let commit = key_owned.clone();
             let edit_key = text_key.clone();
             Field::new()
@@ -313,11 +338,20 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
                         .label(label)
                         .width(None)
                         .on_edit(move |s: &mut Studio| {
-                            let current = s.mechanic(&key_owned).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-                            s.drafts.entry(edit_key.clone()).or_insert_with(|| TextEdit::new(&current))
+                            let current = s
+                                .mechanic(&key_owned)
+                                .and_then(|v| v.as_str().map(str::to_owned))
+                                .unwrap_or_default();
+                            s.drafts
+                                .entry(edit_key.clone())
+                                .or_insert_with(|| TextEdit::new(&current))
                         })
                         .on_change(move |s: &mut Studio, _| {
-                            let text = s.drafts.get(&text_key).map(|e| e.text.trim().to_string()).unwrap_or_default();
+                            let text = s
+                                .drafts
+                                .get(&text_key)
+                                .map(|e| e.text.trim().to_string())
+                                .unwrap_or_default();
                             if !text.is_empty() {
                                 s.set_mechanic(&commit, json!(text));
                             }
@@ -492,36 +526,36 @@ fn table(s: &Studio, k: &Kit, key: &str, label: &str, map: &Map<String, Value>) 
             let edit_name = name.clone();
             let commit_name = name.clone();
             let commit_key = key.to_string();
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(
-                    Field::new()
-                        .label(&shown)
-                        .control(
-                            TextInput::new(&edit)
-                                .label(&shown)
-                                .width(None)
-                                .on_edit(move |s: &mut Studio| {
-                                    s.edit_rules_value(false, &format!("labels.{edit_name}"))
-                                })
-                                .on_change(move |s: &mut Studio, _| {
-                                    let text = s
-                                        .rules_value_drafts
-                                        .get(&(false, format!("labels.{commit_name}")))
-                                        .map(|e| e.text.trim().to_string())
+            col().grow(1.0).min_w(0.0).child(
+                Field::new()
+                    .label(&shown)
+                    .control(
+                        TextInput::new(&edit)
+                            .label(&shown)
+                            .width(None)
+                            .on_edit(move |s: &mut Studio| {
+                                s.edit_rules_value(false, &format!("labels.{edit_name}"))
+                            })
+                            .on_change(move |s: &mut Studio, _| {
+                                let text = s
+                                    .rules_value_drafts
+                                    .get(&(false, format!("labels.{commit_name}")))
+                                    .map(|e| e.text.trim().to_string())
+                                    .unwrap_or_default();
+                                if !text.is_empty() {
+                                    let mut map = s
+                                        .mechanic(&commit_key)
+                                        .and_then(|v| v.as_object().cloned())
                                         .unwrap_or_default();
-                                    if !text.is_empty() {
-                                        let mut map = s.mechanic(&commit_key).and_then(|v| v.as_object().cloned()).unwrap_or_default();
-                                        map.insert(commit_name.clone(), json!(text));
-                                        s.set_mechanic(&commit_key, Value::Object(map));
-                                    }
-                                })
-                                .build(k)
-                                .key(format!("ev-word-{name}")),
-                        )
-                        .build(k),
-                )
+                                    map.insert(commit_name.clone(), json!(text));
+                                    s.set_mechanic(&commit_key, Value::Object(map));
+                                }
+                            })
+                            .build(k)
+                            .key(format!("ev-word-{name}")),
+                    )
+                    .build(k),
+            )
         } else {
             let set_key = key.to_string();
             let set_name = name.clone();
@@ -540,7 +574,14 @@ fn table(s: &Studio, k: &Kit, key: &str, label: &str, map: &Map<String, Value>) 
                 },
             ))
         };
-        body = body.child(row().w_full().gap(8.0).items_end().child(control).child(remove));
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_end()
+                .child(control)
+                .child(remove),
+        );
     }
     let free: Vec<(String, String)> = if is_words {
         LABEL_NAMES
@@ -549,7 +590,11 @@ fn table(s: &Studio, k: &Kit, key: &str, label: &str, map: &Map<String, Value>) 
             .map(|(id, name)| ((*id).to_string(), (*name).to_string()))
             .collect()
     } else {
-        climates.iter().filter(|(id, _)| !map.contains_key(id)).cloned().collect()
+        climates
+            .iter()
+            .filter(|(id, _)| !map.contains_key(id))
+            .cloned()
+            .collect()
     };
     if !free.is_empty() {
         let add_key = key.to_string();
@@ -563,7 +608,11 @@ fn table(s: &Studio, k: &Kit, key: &str, label: &str, map: &Map<String, Value>) 
                 Button::new(format!("+ {name}"))
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut Studio| {
-                        let seed = if seed == json!("") { json!(label_name(&entry)) } else { seed.clone() };
+                        let seed = if seed == json!("") {
+                            json!(label_name(&entry))
+                        } else {
+                            seed.clone()
+                        };
                         s.set_mechanic_entry(&add_key, &entry, Some(seed));
                     })
                     .build(k)
@@ -607,97 +656,121 @@ fn levels(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
             "Each row is one health level. The penalty is dice lost. −99 means the character cannot act.",
         ));
     for (at, row_value) in rows.iter().enumerate() {
-        let Some(cells) = row_value.as_array() else { continue };
-        let level = cells.first().and_then(Value::as_i64).unwrap_or((at as i64) + 1);
-        let penalty = cells.get(1).and_then(Value::as_i64);
-        let name = cells.get(2).and_then(Value::as_str).unwrap_or("").to_string();
-        let write = |cells: &[Value], at: usize, index: usize, value: Value, key: &str, s: &mut Studio| {
-            let mut rows = s.mechanic(key).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-            let mut next = cells.to_vec();
-            while next.len() < 4 {
-                next.push(json!(0));
-            }
-            next[index] = value;
-            if at < rows.len() {
-                rows[at] = Value::Array(next);
-            }
-            s.set_mechanic(key, Value::Array(rows));
+        let Some(cells) = row_value.as_array() else {
+            continue;
         };
+        let level = cells
+            .first()
+            .and_then(Value::as_i64)
+            .unwrap_or((at as i64) + 1);
+        let penalty = cells.get(1).and_then(Value::as_i64);
+        let name = cells
+            .get(2)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let write =
+            |cells: &[Value], at: usize, index: usize, value: Value, key: &str, s: &mut Studio| {
+                let mut rows = s
+                    .mechanic(key)
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default();
+                let mut next = cells.to_vec();
+                while next.len() < 4 {
+                    next.push(json!(0));
+                }
+                next[index] = value;
+                if at < rows.len() {
+                    rows[at] = Value::Array(next);
+                }
+                s.set_mechanic(key, Value::Array(rows));
+            };
         let cells_pen = cells.clone();
         let key_pen = key.to_string();
-        let name_key = format!("ev-level-name.{}.{key}.{at}", s.book.as_deref().unwrap_or(""));
-        let edit = s.drafts.get(&name_key).cloned().unwrap_or_else(|| TextEdit::new(&name));
+        let name_key = format!(
+            "ev-level-name.{}.{key}.{at}",
+            s.book.as_deref().unwrap_or("")
+        );
+        let edit = s
+            .drafts
+            .get(&name_key)
+            .cloned()
+            .unwrap_or_else(|| TextEdit::new(&name));
         let edit_key = name_key.clone();
         let edit_seed = name.clone();
         let cells_name = cells.clone();
         let key_name = key.to_string();
         let key_remove = key.to_string();
         body = body.child(
-            pickers::card(k, &format!("{level}. {name}"), &format!("ev-level-card-{key}-{at}"))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .items_end()
-                        .flex_wrap()
-                        .child(
-                            Field::new()
-                                .label("Name")
-                                .control(
-                                    TextInput::new(&edit)
-                                        .label("Name")
-                                        .width(None)
-                                        .on_edit(move |s: &mut Studio| {
-                                            s.drafts
-                                                .entry(edit_key.clone())
-                                                .or_insert_with(|| TextEdit::new(&edit_seed))
-                                        })
-                                        .on_change(move |s: &mut Studio, _| {
-                                            let text = s
-                                                .drafts
-                                                .get(&name_key)
-                                                .map(|e| e.text.trim().to_string())
-                                                .unwrap_or_default();
-                                            if !text.is_empty() {
-                                                write(&cells_name, at, 2, json!(text), &key_name, s);
-                                            }
-                                        })
-                                        .build(k)
-                                        .key(format!("ev-level-name-{key}-{at}")),
-                                )
-                                .build(k),
-                        )
-                        .child(pickers::number_opt(
-                            k,
-                            s,
-                            &format!("ev-level:{key}.{at}.pen"),
-                            "Penalty",
-                            penalty,
-                            -99..=0,
-                            false,
-                            move |s, picked| {
-                                if let Some(n) = picked {
-                                    write(&cells_pen, at, 1, json!(n), &key_pen, s);
-                                }
-                            },
-                        ))
-                        .child(shell::icon_action_ghost(
-                            k,
-                            &crate::icons::TRASH,
-                            "Remove level",
-                            format!("ev-level-remove-{key}-{at}"),
-                            move |s: &mut Studio| {
-                                let mut rows = s
-                                    .mechanic(&key_remove)
-                                    .and_then(|v| v.as_array().cloned())
-                                    .unwrap_or_default();
-                                if at < rows.len() {
-                                    rows.remove(at);
-                                }
-                                s.set_mechanic(&key_remove, Value::Array(rows));
-                            },
-                        )),
-                ),
+            pickers::card(
+                k,
+                &format!("{level}. {name}"),
+                &format!("ev-level-card-{key}-{at}"),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_end()
+                    .flex_wrap()
+                    .child(
+                        Field::new()
+                            .label("Name")
+                            .control(
+                                TextInput::new(&edit)
+                                    .label("Name")
+                                    .width(None)
+                                    .on_edit(move |s: &mut Studio| {
+                                        s.drafts
+                                            .entry(edit_key.clone())
+                                            .or_insert_with(|| TextEdit::new(&edit_seed))
+                                    })
+                                    .on_change(move |s: &mut Studio, _| {
+                                        let text = s
+                                            .drafts
+                                            .get(&name_key)
+                                            .map(|e| e.text.trim().to_string())
+                                            .unwrap_or_default();
+                                        if !text.is_empty() {
+                                            write(&cells_name, at, 2, json!(text), &key_name, s);
+                                        }
+                                    })
+                                    .build(k)
+                                    .key(format!("ev-level-name-{key}-{at}")),
+                            )
+                            .build(k),
+                    )
+                    .child(pickers::number_opt(
+                        k,
+                        s,
+                        &format!("ev-level:{key}.{at}.pen"),
+                        "Penalty",
+                        penalty,
+                        -99..=0,
+                        false,
+                        move |s, picked| {
+                            if let Some(n) = picked {
+                                write(&cells_pen, at, 1, json!(n), &key_pen, s);
+                            }
+                        },
+                    ))
+                    .child(shell::icon_action_ghost(
+                        k,
+                        &crate::icons::TRASH,
+                        "Remove level",
+                        format!("ev-level-remove-{key}-{at}"),
+                        move |s: &mut Studio| {
+                            let mut rows = s
+                                .mechanic(&key_remove)
+                                .and_then(|v| v.as_array().cloned())
+                                .unwrap_or_default();
+                            if at < rows.len() {
+                                rows.remove(at);
+                            }
+                            s.set_mechanic(&key_remove, Value::Array(rows));
+                        },
+                    )),
+            ),
         );
     }
     let key_add = key.to_string();
@@ -706,7 +779,10 @@ fn levels(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
         Button::new("Add level")
             .variant(ButtonVariant::Outline)
             .on_press(move |s: &mut Studio| {
-                let mut rows = s.mechanic(&key_add).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let mut rows = s
+                    .mechanic(&key_add)
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default();
                 rows.push(json!([next_level, 0, "New level", 0]));
                 s.set_mechanic(&key_add, Value::Array(rows));
             })
@@ -720,28 +796,44 @@ fn levels(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
 fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
     let mut body = col().w_full().gap(8.0);
     for (at, row_value) in rows.iter().enumerate() {
-        let Some(cells) = row_value.as_array() else { continue };
+        let Some(cells) = row_value.as_array() else {
+            continue;
+        };
         let low = cells.first().and_then(Value::as_i64);
         let high = cells.get(1).and_then(Value::as_i64);
-        let bonus = cells.get(2).and_then(Value::as_str).unwrap_or("0").to_string();
+        let bonus = cells
+            .get(2)
+            .and_then(Value::as_str)
+            .unwrap_or("0")
+            .to_string();
         let build = cells.get(3).and_then(Value::as_i64);
-        let write = |cells: &[Value], at: usize, index: usize, value: Value, key: &str, s: &mut Studio| {
-            let mut rows = s.mechanic(key).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-            let mut next = cells.to_vec();
-            if index < next.len() {
-                next[index] = value;
-            }
-            if at < rows.len() {
-                rows[at] = Value::Array(next);
-            }
-            s.set_mechanic(key, Value::Array(rows));
-        };
+        let write =
+            |cells: &[Value], at: usize, index: usize, value: Value, key: &str, s: &mut Studio| {
+                let mut rows = s
+                    .mechanic(key)
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default();
+                let mut next = cells.to_vec();
+                if index < next.len() {
+                    next[index] = value;
+                }
+                if at < rows.len() {
+                    rows[at] = Value::Array(next);
+                }
+                s.set_mechanic(key, Value::Array(rows));
+            };
         let mut line = row().w_full().gap(8.0).items_end().flex_wrap();
         for (index, (name, value)) in [("From", low), ("To", high)].into_iter().enumerate() {
             let cells = cells.clone();
             let key_owned = key.to_string();
             line = line.child(pickers::number_opt(
-                k, s, &format!("ev-band:{key}.{at}.{index}"), name, value, 0..=2000, false,
+                k,
+                s,
+                &format!("ev-band:{key}.{at}.{index}"),
+                name,
+                value,
+                0..=2000,
+                false,
                 move |s, picked| {
                     if let Some(n) = picked {
                         write(&cells, at, index, json!(n), &key_owned, s);
@@ -751,7 +843,10 @@ fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
         }
         let key_bonus = key.to_string();
         let cells_bonus = cells.clone();
-        let bonus_draft = format!("ev-band-bonus.{}.{key}.{at}", s.book.as_deref().unwrap_or(""));
+        let bonus_draft = format!(
+            "ev-band-bonus.{}.{key}.{at}",
+            s.book.as_deref().unwrap_or("")
+        );
         let edit = s
             .drafts
             .get(&bonus_draft)
@@ -768,10 +863,16 @@ fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
                             .label("Bonus")
                             .width(None)
                             .on_edit(move |s: &mut Studio| {
-                                s.drafts.entry(edit_key.clone()).or_insert_with(|| TextEdit::new(&edit_seed))
+                                s.drafts
+                                    .entry(edit_key.clone())
+                                    .or_insert_with(|| TextEdit::new(&edit_seed))
                             })
                             .on_change(move |s: &mut Studio, _| {
-                                let text = s.drafts.get(&bonus_draft).map(|e| e.text.trim().to_string()).unwrap_or_default();
+                                let text = s
+                                    .drafts
+                                    .get(&bonus_draft)
+                                    .map(|e| e.text.trim().to_string())
+                                    .unwrap_or_default();
                                 if !text.is_empty() {
                                     write(&cells_bonus, at, 2, json!(text), &key_bonus, s);
                                 }
@@ -785,7 +886,13 @@ fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
         let cells_build = cells.clone();
         let key_build = key.to_string();
         line = line.child(pickers::number_opt(
-            k, s, &format!("ev-band:{key}.{at}.3"), "Build", build, -10..=10, false,
+            k,
+            s,
+            &format!("ev-band:{key}.{at}.3"),
+            "Build",
+            build,
+            -10..=10,
+            false,
             move |s, picked| {
                 if let Some(n) = picked {
                     write(&cells_build, at, 3, json!(n), &key_build, s);
@@ -799,11 +906,15 @@ fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
             "Remove band",
             format!("ev-band-remove-{key}-{at}"),
             move |s: &mut Studio| {
-                let mut rows = s.mechanic(&key_remove).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let mut rows = s
+                    .mechanic(&key_remove)
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default();
                 if at < rows.len() {
                     rows.remove(at);
                 }
-                s.drafts.retain(|name, _| !name.starts_with("ev-band-bonus."));
+                s.drafts
+                    .retain(|name, _| !name.starts_with("ev-band-bonus."));
                 s.set_mechanic(&key_remove, Value::Array(rows));
             },
         ));
@@ -811,7 +922,8 @@ fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
             (Some(low), Some(high)) => format!("{low} to {high}"),
             _ => format!("Band {}", at + 1),
         };
-        body = body.child(pickers::card(k, &title, &format!("ev-band-card-{key}-{at}")).child(line));
+        body =
+            body.child(pickers::card(k, &title, &format!("ev-band-card-{key}-{at}")).child(line));
     }
     let key_add = key.to_string();
     let next_low = rows
@@ -823,7 +935,10 @@ fn bands(s: &Studio, k: &Kit, key: &str, label: &str, rows: &[Value]) -> El {
         Button::new("Add band")
             .variant(ButtonVariant::Outline)
             .on_press(move |s: &mut Studio| {
-                let mut rows = s.mechanic(&key_add).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let mut rows = s
+                    .mechanic(&key_add)
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default();
                 rows.push(json!([next_low, next_low + 19, "0", 0]));
                 s.set_mechanic(&key_add, Value::Array(rows));
             })

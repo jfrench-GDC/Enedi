@@ -43,7 +43,11 @@ pub fn workspace(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("kit-face-back"),
         )
-        .child(shell::stack_title(k, &format!("{title} card")).grow(1.0).min_w(0.0));
+        .child(
+            shell::stack_title(k, &format!("{title} card"))
+                .grow(1.0)
+                .min_w(0.0),
+        );
     if editable {
         head = head.child(
             Button::new("Reset layout")
@@ -65,7 +69,12 @@ pub fn workspace(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         health: None,
     };
     let canvas = cards::card(k, &face, sample, &look).key(format!("card-canvas-{}", face.id));
-    let mut stage = row().w_full().gap(20.0).flex_wrap().items_start().child(canvas);
+    let mut stage = row()
+        .w_full()
+        .gap(20.0)
+        .flex_wrap()
+        .items_start()
+        .child(canvas);
     if editable {
         stage = stage.child(slot_tools(s, k, layer, &face).w(230.0));
     }
@@ -113,7 +122,10 @@ pub(crate) fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
     let mut chips = row().w_full().gap(6.0).flex_wrap();
     let mut shown = 0usize;
     let name_of = |id: &String, row: &serde_json::Value| -> String {
-        row.get("name").and_then(|v| v.as_str()).unwrap_or(id.as_str()).to_string()
+        row.get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(id.as_str())
+            .to_string()
     };
     for (id, row) in table {
         let name = name_of(id, row);
@@ -121,8 +133,15 @@ pub(crate) fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
             continue;
         }
         // Two templates can share a name; the id tells them apart.
-        let twins = table.iter().filter(|(other, r)| *other != id && name_of(other, r) == name).count();
-        let name = if twins > 0 { format!("{name} · {id}") } else { name };
+        let twins = table
+            .iter()
+            .filter(|(other, r)| *other != id && name_of(other, r) == name)
+            .count();
+        let name = if twins > 0 {
+            format!("{name} · {id}")
+        } else {
+            name
+        };
         shown += 1;
         let selected = matches!(
             &s.selection,
@@ -132,13 +151,21 @@ pub(crate) fn template_strip(s: &Studio, k: &Kit, kind: &str) -> El {
         let id_owned = id.clone();
         chips = chips.child(
             Button::new(name)
-                .variant(if selected { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if selected {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .on_press(move |s: &mut Studio| s.select_kit_entry(&kind_owned, &id_owned))
                 .build(k)
                 .key(format!("card-tpl-{kind}-{id}")),
         );
     }
-    let mut column = col().w_full().gap(8.0).child(shell::kicker(k, &format!("{title} · {}", table.len()))).child(head);
+    let mut column = col()
+        .w_full()
+        .gap(8.0)
+        .child(shell::kicker(k, &format!("{title} · {}", table.len())))
+        .child(head);
     if table.is_empty() {
         column = column
             .child(shell::prose(
@@ -193,11 +220,21 @@ fn slot_tools(s: &Studio, k: &Kit, layer: &mut Vec<El>, face: &CardFace) -> El {
                 .gap(8.0)
                 .flex_wrap()
                 .child(pickers::number(
-                    k, s, "card-face-w", "Width", face.w.round() as i64, 120..=800,
+                    k,
+                    s,
+                    "card-face-w",
+                    "Width",
+                    face.w.round() as i64,
+                    120..=800,
                     |s, w| s.set_card_face_size(Some(w), None),
                 ))
                 .child(pickers::number(
-                    k, s, "card-face-h", "Height", face.h.round() as i64, 120..=1000,
+                    k,
+                    s,
+                    "card-face-h",
+                    "Height",
+                    face.h.round() as i64,
+                    120..=1000,
                     |s, h| s.set_card_face_size(None, Some(h)),
                 )),
         )
@@ -217,7 +254,11 @@ fn slot_tools(s: &Studio, k: &Kit, layer: &mut Vec<El>, face: &CardFace) -> El {
         let id = slot.id.clone();
         list = list.child(
             Button::new(slot.label.clone())
-                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if on {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .on_press(move |s: &mut Studio| s.select_card_slot(&id))
                 .build(k)
                 .help(format!("Bound to {}", slot.bind))
@@ -310,7 +351,11 @@ fn add_slot_picker(
         })
         .on_choose(move |s: &mut Studio, value: &str, _| {
             s.audio_menu.clear();
-            if let Some(id) = pick_labels.iter().position(|label| label == value).and_then(|i| ids.get(i)) {
+            if let Some(id) = pick_labels
+                .iter()
+                .position(|label| label == value)
+                .and_then(|i| ids.get(i))
+            {
                 s.add_card_slot(id);
             }
         })

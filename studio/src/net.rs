@@ -41,7 +41,11 @@ pub fn block_on<F: std::future::Future>(task: F) -> F::Output {
 
 /// A same-origin request from the page: `(status, body)`.
 #[cfg(target_arch = "wasm32")]
-pub async fn fetch(method: &str, path: &str, body: Option<(&str, &[u8])>) -> Result<(u16, String), String> {
+pub async fn fetch(
+    method: &str,
+    path: &str,
+    body: Option<(&str, &[u8])>,
+) -> Result<(u16, String), String> {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
@@ -49,7 +53,9 @@ pub async fn fetch(method: &str, path: &str, body: Option<(&str, &[u8])>) -> Res
     init.set_method(method);
     init.set_credentials(web_sys::RequestCredentials::SameOrigin);
     let headers = web_sys::Headers::new().map_err(js_error)?;
-    headers.set("Accept", "application/json").map_err(js_error)?;
+    headers
+        .set("Accept", "application/json")
+        .map_err(js_error)?;
     if let Some((mime, data)) = body {
         headers.set("Content-Type", mime).map_err(js_error)?;
         init.set_body(&js_sys::Uint8Array::from(data).into());
@@ -74,34 +80,53 @@ pub const UNREACHABLE: &str = "Can't reach the table. The host may have stopped 
 /// host's authoring tools are blocking on the desktop too; the browser has no
 /// threads to put them on, so this is a synchronous `XMLHttpRequest`.
 #[cfg(target_arch = "wasm32")]
-pub fn fetch_blocking(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&[u8]>) -> Result<(u16, String), String> {
+pub fn fetch_blocking(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Result<(u16, String), String> {
     let xhr = web_sys::XmlHttpRequest::new().map_err(js_error)?;
     xhr.open_with_async(method, url, false).map_err(js_error)?;
     for (name, value) in headers {
         xhr.set_request_header(name, value).map_err(js_error)?;
     }
-    xhr.send_with_opt_u8_array(body).map_err(|_| UNREACHABLE.to_string())?;
+    xhr.send_with_opt_u8_array(body)
+        .map_err(|_| UNREACHABLE.to_string())?;
     let status = xhr.status().map_err(js_error)?;
     if status == 0 {
         return Err(UNREACHABLE.into());
     }
-    Ok((status, xhr.response_text().map_err(js_error)?.unwrap_or_default()))
+    Ok((
+        status,
+        xhr.response_text().map_err(js_error)?.unwrap_or_default(),
+    ))
 }
 
 /// A JSON request to one of the table's host endpoints. Errors carry the table's own words.
 #[cfg(target_arch = "wasm32")]
-pub fn table_json<T: serde::de::DeserializeOwned>(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<T, String> {
+pub fn table_json<T: serde::de::DeserializeOwned>(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<T, String> {
     let payload = body.map(|body| body.to_string());
     let headers: &[(&str, &str)] = if payload.is_some() {
-        &[("Accept", "application/json"), ("Content-Type", "application/json")]
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+        ]
     } else {
         &[("Accept", "application/json")]
     };
-    let (status, text) = fetch_blocking(method, path, headers, payload.as_deref().map(str::as_bytes))?;
+    let (status, text) =
+        fetch_blocking(method, path, headers, payload.as_deref().map(str::as_bytes))?;
     let value: serde_json::Value = serde_json::from_str(&text)
         .map_err(|_| format!("The table sent an unreadable reply ({status})."))?;
     if !(200..300).contains(&status) {
-        return Err(value.get("error").and_then(|error| error.as_str())
+        return Err(value
+            .get("error")
+            .and_then(|error| error.as_str())
             .map(str::to_string)
             .unwrap_or_else(|| format!("The table refused that ({status}).")));
     }
@@ -111,7 +136,11 @@ pub fn table_json<T: serde::de::DeserializeOwned>(method: &str, path: &str, body
 /// The page's `localStorage`: only the Enedi session and Studio's plain settings live here.
 #[cfg(target_arch = "wasm32")]
 pub fn stored(key: &str) -> Option<String> {
-    web_sys::window()?.local_storage().ok()??.get_item(key).ok()?
+    web_sys::window()?
+        .local_storage()
+        .ok()??
+        .get_item(key)
+        .ok()?
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -129,7 +158,11 @@ pub fn store(key: &str, value: Option<&str>) -> Result<(), String> {
 /// Leave this page for another table's address.
 #[cfg(target_arch = "wasm32")]
 pub fn go_to(url: &str) -> Result<(), String> {
-    web_sys::window().ok_or("No browser window.")?.location().assign(url).map_err(js_error)
+    web_sys::window()
+        .ok_or("No browser window.")?
+        .location()
+        .assign(url)
+        .map_err(js_error)
 }
 
 /// Party tables that share one invite clear `dm_gm` on `/play`; switching the
@@ -147,7 +180,10 @@ pub fn needs_gm_desk(err: &str) -> bool {
 
 #[cfg(target_arch = "wasm32")]
 pub fn stash_pending_switch(file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
-    store(PENDING_SWITCH, Some(&format!("{file}\n{scenario_id}\n{fresh}")))
+    store(
+        PENDING_SWITCH,
+        Some(&format!("{file}\n{scenario_id}\n{fresh}")),
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -168,7 +204,9 @@ pub fn take_pending_switch() -> Option<(String, String, bool)> {
 #[cfg(target_arch = "wasm32")]
 pub fn open_tab(url: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or("No browser window.")?;
-    window.open_with_url_and_target(url, "_blank").map_err(js_error)?;
+    window
+        .open_with_url_and_target(url, "_blank")
+        .map_err(js_error)?;
     Ok(())
 }
 

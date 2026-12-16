@@ -22,13 +22,12 @@ pub struct Look<'a> {
 /// The ruleset's face for `kind` from a profile's `kit.faces`, else the built-in layout.
 pub fn face_from(system: &Value, kind: &str) -> CardFace {
     let faces = system.pointer("/kit/faces");
-    let raw = faces
-        .and_then(|faces| faces.get(kind))
-        .or_else(|| {
-            faces
-                .and_then(Value::as_object)
-                .and_then(|map| map.values().find(|face| face.get("kind").and_then(Value::as_str) == Some(kind)))
-        });
+    let raw = faces.and_then(|faces| faces.get(kind)).or_else(|| {
+        faces.and_then(Value::as_object).and_then(|map| {
+            map.values()
+                .find(|face| face.get("kind").and_then(Value::as_str) == Some(kind))
+        })
+    });
     raw.and_then(|value| serde_json::from_value::<CardFace>(value.clone()).ok())
         .filter(|face| !face.slots.is_empty())
         .unwrap_or_else(|| default_card_face(kind))
@@ -59,8 +58,7 @@ pub fn card(k: &Kit, face: &CardFace, row: Option<&Value>, look: &Look) -> El {
         .border((1.5 * s).max(1.0), gilt().alpha(0.7))
         .clip_soft(0.0)
         .child(
-            el()
-                .pin(Some(5.0 * s), Some(5.0 * s), Some(5.0 * s), Some(5.0 * s))
+            el().pin(Some(5.0 * s), Some(5.0 * s), Some(5.0 * s), Some(5.0 * s))
                 .radius(8.0 * s)
                 .fill(shell::bone_2())
                 .border(1.0, gilt().alpha(0.28))
@@ -82,7 +80,13 @@ fn region(k: &Kit, slot: &CardSlot, row: Option<&Value>, look: &Look, cw: f32, c
     let width = (slot.w * cw).max(8.0).min(cw - left);
     let height = (slot.h * ch).max(6.0).min(ch - top);
     let inner = (width - 4.0 * s).max(4.0);
-    let fill = Fill { k, row, look, w: inner, h: (height - 2.0 * s).max(4.0) };
+    let fill = Fill {
+        k,
+        row,
+        look,
+        w: inner,
+        h: (height - 2.0 * s).max(4.0),
+    };
     let mut region = col()
         .pin(Some(left), Some(top), None, None)
         .size(width, height)
@@ -95,16 +99,34 @@ fn region(k: &Kit, slot: &CardSlot, row: Option<&Value>, look: &Look, cw: f32, c
         let id = slot.id.clone();
         region = region
             .radius(4.0 * s)
-            .fill(if selected { shell::brass().alpha(0.16) } else { shell::ink().alpha(0.0) })
-            .border(if selected { 1.5 } else { 1.0 }, if selected { gilt() } else { shell::ink().alpha(0.14) })
+            .fill(if selected {
+                shell::brass().alpha(0.16)
+            } else {
+                shell::ink().alpha(0.0)
+            })
+            .border(
+                if selected { 1.5 } else { 1.0 },
+                if selected {
+                    gilt()
+                } else {
+                    shell::ink().alpha(0.14)
+                },
+            )
             .child(
                 text(slot.label.to_uppercase())
-                    .font(TextStyle { tracking: 0.6, ..ui(k, 7.5, 650.0) })
+                    .font(TextStyle {
+                        tracking: 0.6,
+                        ..ui(k, 7.5, 650.0)
+                    })
                     .color(shell::bone_2())
                     .pin(None, Some(-1.0), Some(-1.0), None)
                     .px(4.0)
                     .radius(3.0)
-                    .fill(if selected { gilt() } else { shell::ink().alpha(0.42) })
+                    .fill(if selected {
+                        gilt()
+                    } else {
+                        shell::ink().alpha(0.42)
+                    })
                     .a11y_hidden(),
             )
             .label(format!("{} slot", slot.label))
@@ -169,7 +191,11 @@ impl Fill<'_> {
             Some(Value::Bool(flag)) => if *flag { "Yes" } else { "No" }.into(),
             Some(Value::Array(rows)) => rows
                 .iter()
-                .filter_map(|row| row.as_str().map(str::to_string).or_else(|| row.get("name")?.as_str().map(str::to_string)))
+                .filter_map(|row| {
+                    row.as_str()
+                        .map(str::to_string)
+                        .or_else(|| row.get("name")?.as_str().map(str::to_string))
+                })
                 .collect::<Vec<_>>()
                 .join(", "),
             Some(Value::Object(map)) => map
@@ -187,7 +213,10 @@ impl Fill<'_> {
 
     fn heading(&self, label: &str) -> El {
         text(label.to_uppercase())
-            .font(TextStyle { tracking: 0.8 * self.scale(), ..ui(self.k, (7.5 * self.scale()).max(6.5), 700.0) })
+            .font(TextStyle {
+                tracking: 0.8 * self.scale(),
+                ..ui(self.k, (7.5 * self.scale()).max(6.5), 700.0)
+            })
             .color(gilt())
             .truncate()
             .w_full()
@@ -210,7 +239,11 @@ impl Fill<'_> {
             );
         } else {
             let name = self.string("name");
-            let mark = if name.is_empty() { "Art".to_string() } else { monogram(&name) };
+            let mark = if name.is_empty() {
+                "Art".to_string()
+            } else {
+                monogram(&name)
+            };
             plate = plate.child(
                 text(mark)
                     .font(TextStyle {
@@ -226,7 +259,8 @@ impl Fill<'_> {
             let share = (hp.max(0) as f32 / max as f32).clamp(0.0, 1.0);
             let bar_h = (14.0 * s).max(10.0);
             plate = plate.child(
-                row().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                row()
+                    .pin(Some(0.0), None, Some(0.0), Some(0.0))
                     .h(bar_h)
                     .items_center()
                     .justify_center()
@@ -234,7 +268,16 @@ impl Fill<'_> {
                     .child(
                         el().pin(Some(0.0), Some(0.0), None, Some(0.0))
                             .w(self.w * share)
-                            .fill(shell::color(if share > 0.5 { "#6f9a5b" } else if share > 0.25 { "#c69a3a" } else { "#b8483a" }).alpha(0.85)),
+                            .fill(
+                                shell::color(if share > 0.5 {
+                                    "#6f9a5b"
+                                } else if share > 0.25 {
+                                    "#c69a3a"
+                                } else {
+                                    "#b8483a"
+                                })
+                                .alpha(0.85),
+                            ),
                     )
                     .child(
                         text(format!("{hp} / {max}"))
@@ -248,7 +291,11 @@ impl Fill<'_> {
     }
 
     fn title(&self) -> El {
-        let name = if self.sample() { "Card name".to_string() } else { self.string("name") };
+        let name = if self.sample() {
+            "Card name".to_string()
+        } else {
+            self.string("name")
+        };
         let chars = name.chars().count().max(1) as f32;
         let one_line = (self.h * 0.72).min(self.w / (chars * 0.5));
         let (size, lines) = if one_line >= 10.0 * self.scale().min(1.0) {
@@ -257,7 +304,10 @@ impl Fill<'_> {
             ((self.h * 0.44).clamp(8.0, 14.0), 2)
         };
         text(name)
-            .font(TextStyle { line_height: size * 1.1, ..shell::serif(self.k, size) })
+            .font(TextStyle {
+                line_height: size * 1.1,
+                ..shell::serif(self.k, size)
+            })
             .color(shell::ink())
             .max_lines(lines)
             .w_full()
@@ -265,10 +315,17 @@ impl Fill<'_> {
     }
 
     fn kicker(&self, bind: &str) -> El {
-        let value = if self.sample() { placeholder(bind).to_string() } else { self.string(bind) };
+        let value = if self.sample() {
+            placeholder(bind).to_string()
+        } else {
+            self.string(bind)
+        };
         let size = (self.h * 0.62).clamp(7.0, 11.0 * self.scale().max(0.8));
         text(value.to_uppercase())
-            .font(TextStyle { tracking: 1.0 * self.scale(), ..ui(self.k, size, 700.0) })
+            .font(TextStyle {
+                tracking: 1.0 * self.scale(),
+                ..ui(self.k, size, 700.0)
+            })
             .color(gilt())
             .truncate()
             .w_full()
@@ -278,7 +335,11 @@ impl Fill<'_> {
         if !self.look.design && !self.sample() {
             return el();
         }
-        let value = if self.sample() { "template-id".to_string() } else { self.string("id").max_or(self.string("template")) };
+        let value = if self.sample() {
+            "template-id".to_string()
+        } else {
+            self.string("id").max_or(self.string("template"))
+        };
         let size = (self.h * 0.6).clamp(6.5, 9.0 * self.scale().max(0.8));
         text(value)
             .font(ui(self.k, size, 500.0))
@@ -298,27 +359,54 @@ impl Fill<'_> {
             .fill(shell::ink().alpha(0.07))
             .border(1.0, gilt().alpha(0.35))
             .items_center()
-            .child(text(label.to_uppercase()).font(TextStyle { tracking: 0.5, ..ui(self.k, size * 0.78, 700.0) }).color(gilt()))
-            .child(text(value.to_string()).font(ui(self.k, size, 700.0)).color(shell::ink()))
+            .child(
+                text(label.to_uppercase())
+                    .font(TextStyle {
+                        tracking: 0.5,
+                        ..ui(self.k, size * 0.78, 700.0)
+                    })
+                    .color(gilt()),
+            )
+            .child(
+                text(value.to_string())
+                    .font(ui(self.k, size, 700.0))
+                    .color(shell::ink()),
+            )
     }
 
     fn stats(&self) -> El {
         let size = (self.h * 0.36).clamp(7.0, 12.0 * self.scale().max(0.8));
         let picks: Vec<(&str, String)> = if self.sample() {
-            vec![("HP", "12".into()), ("AC", "14".into()), ("Hit", "+3".into()), ("Dmg", "1d6".into())]
+            vec![
+                ("HP", "12".into()),
+                ("AC", "14".into()),
+                ("Hit", "+3".into()),
+                ("Dmg", "1d6".into()),
+            ]
         } else {
             let mut out = Vec::new();
             let hp = self.string("hp");
             let max = self.string("max_hp");
             if !hp.is_empty() {
-                out.push(("HP", if !max.is_empty() && max != hp && self.look.health.is_none() { format!("{hp}/{max}") } else { max.max_or(hp) }));
+                out.push((
+                    "HP",
+                    if !max.is_empty() && max != hp && self.look.health.is_none() {
+                        format!("{hp}/{max}")
+                    } else {
+                        max.max_or(hp)
+                    },
+                ));
             }
             for (label, key) in [("AC", "ac"), ("Hit", "to_hit"), ("Dmg", "damage")] {
                 let value = self.string(key);
                 if value.is_empty() {
                     continue;
                 }
-                let shown = if key == "to_hit" && !value.starts_with(['+', '-']) { format!("+{value}") } else { value };
+                let shown = if key == "to_hit" && !value.starts_with(['+', '-']) {
+                    format!("+{value}")
+                } else {
+                    value
+                };
                 out.push((label, shown));
             }
             out
@@ -330,7 +418,11 @@ impl Fill<'_> {
                 .truncate()
                 .w_full();
         }
-        let mut line = row().w_full().gap(4.0 * self.scale()).flex_wrap().items_center();
+        let mut line = row()
+            .w_full()
+            .gap(4.0 * self.scale())
+            .flex_wrap()
+            .items_center();
         for (label, value) in picks {
             line = line.child(self.pill(label, &value, size));
         }
@@ -339,7 +431,11 @@ impl Fill<'_> {
 
     fn stat_one(&self, bind: &str, label: &str) -> El {
         let size = (self.h * 0.5).clamp(7.0, 12.0 * self.scale().max(0.8));
-        let value = if self.sample() { placeholder(bind).to_string() } else { self.string(bind) };
+        let value = if self.sample() {
+            placeholder(bind).to_string()
+        } else {
+            self.string(bind)
+        };
         if value.is_empty() {
             return el();
         }
@@ -353,21 +449,26 @@ impl Fill<'_> {
         } else {
             self.value(bind)
                 .and_then(Value::as_object)
-                .map(|map| map.iter().map(|(tag, n)| format!("{tag} {}", plain(n))).collect::<Vec<_>>().join(" · "))
+                .map(|map| {
+                    map.iter()
+                        .map(|(tag, n)| format!("{tag} {}", plain(n)))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                })
                 .unwrap_or_default()
         };
-        col()
+        col().w_full().gap(1.0).child(self.heading(label)).child(
+            text(if value.is_empty() {
+                "—".into()
+            } else {
+                value
+            })
+            .font(ui(self.k, size, 500.0))
+            .color(shell::ink())
+            .max_lines(self.fit_lines(size).saturating_sub(1).max(1))
             .w_full()
-            .gap(1.0)
-            .child(self.heading(label))
-            .child(
-                text(if value.is_empty() { "—".into() } else { value })
-                    .font(ui(self.k, size, 500.0))
-                    .color(shell::ink())
-                    .max_lines(self.fit_lines(size).saturating_sub(1).max(1))
-                    .w_full()
-                    .min_w(0.0),
-            )
+            .min_w(0.0),
+        )
     }
 
     fn list(&self, label: &str, lines: Vec<(String, String, String)>, empty: &str) -> El {
@@ -378,18 +479,45 @@ impl Fill<'_> {
         let room = (((self.h - heading) / (size * 1.32)).floor() as usize).max(1);
         let mut column = col().w_full().gap(0.0).child(self.heading(label));
         if lines.is_empty() {
-            return column.child(text(empty.to_string()).font(ui(self.k, size, 500.0)).color(shell::ink().alpha(0.45)).truncate().w_full());
+            return column.child(
+                text(empty.to_string())
+                    .font(ui(self.k, size, 500.0))
+                    .color(shell::ink().alpha(0.45))
+                    .truncate()
+                    .w_full(),
+            );
         }
         let hidden = lines.len().saturating_sub(room);
-        let shown = if hidden > 0 { room.saturating_sub(1).max(1) } else { lines.len() };
+        let shown = if hidden > 0 {
+            room.saturating_sub(1).max(1)
+        } else {
+            lines.len()
+        };
         for (lead, name, tail) in lines.iter().take(shown) {
             let mut line = row().w_full().gap(4.0 * s).items_center();
             if !lead.is_empty() {
-                line = line.child(text(lead.clone()).font(ui(self.k, size, 500.0)).color(gilt()).nowrap());
+                line = line.child(
+                    text(lead.clone())
+                        .font(ui(self.k, size, 500.0))
+                        .color(gilt())
+                        .nowrap(),
+                );
             }
-            line = line.child(text(name.clone()).font(ui(self.k, size, 600.0)).color(shell::ink()).truncate().grow(1.0).min_w(0.0));
+            line = line.child(
+                text(name.clone())
+                    .font(ui(self.k, size, 600.0))
+                    .color(shell::ink())
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            );
             if !tail.is_empty() {
-                line = line.child(text(tail.clone()).font(ui(self.k, size, 700.0)).color(shell::ink()).nowrap());
+                line = line.child(
+                    text(tail.clone())
+                        .font(ui(self.k, size, 700.0))
+                        .color(shell::ink())
+                        .nowrap(),
+                );
             }
             column = column.child(line);
         }
@@ -405,7 +533,10 @@ impl Fill<'_> {
 
     fn attacks(&self, label: &str) -> El {
         let lines = if self.sample() {
-            vec![("2–12".into(), "Strike".into(), "1d6".into()), ("13–22".into(), "Lash".into(), "1d8".into())]
+            vec![
+                ("2–12".into(), "Strike".into(), "1d6".into()),
+                ("13–22".into(), "Lash".into(), "1d8".into()),
+            ]
         } else {
             self.value("attack_table")
                 .and_then(Value::as_array)
@@ -413,8 +544,14 @@ impl Fill<'_> {
                     rows.iter()
                         .map(|band| {
                             (
-                                band.get("band").map(plain).unwrap_or_default().replace('-', "–"),
-                                band.get("name").map(plain).filter(|n| !n.is_empty()).unwrap_or_else(|| "Strike".into()),
+                                band.get("band")
+                                    .map(plain)
+                                    .unwrap_or_default()
+                                    .replace('-', "–"),
+                                band.get("name")
+                                    .map(plain)
+                                    .filter(|n| !n.is_empty())
+                                    .unwrap_or_else(|| "Strike".into()),
                                 band.get("damage").map(plain).unwrap_or_default(),
                             )
                         })
@@ -441,7 +578,11 @@ impl Fill<'_> {
                     rows.iter()
                         .filter_map(|mark| {
                             let name = mark.get("name")?.as_str()?.to_string();
-                            let ac = mark.get("ac_mod").and_then(Value::as_i64).map(|n| format!("AC {n:+}")).unwrap_or_default();
+                            let ac = mark
+                                .get("ac_mod")
+                                .and_then(Value::as_i64)
+                                .map(|n| format!("AC {n:+}"))
+                                .unwrap_or_default();
                             Some((String::new(), name, ac))
                         })
                         .collect()
@@ -470,8 +611,16 @@ impl Fill<'_> {
                                 .or_else(|| ability.get("name").and_then(Value::as_str))?
                                 .replace('_', " ");
                             let cost = ability.get("cost").map(plain).unwrap_or_default();
-                            let dc = ability.pointer("/check/dc").map(plain).map(|dc| format!("DC {dc}")).unwrap_or_default();
-                            let tail = [cost, dc].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+                            let dc = ability
+                                .pointer("/check/dc")
+                                .map(plain)
+                                .map(|dc| format!("DC {dc}"))
+                                .unwrap_or_default();
+                            let tail = [cost, dc]
+                                .into_iter()
+                                .filter(|p| !p.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · ");
                             Some((String::new(), title_case(&name), tail))
                         })
                         .collect()
@@ -486,11 +635,19 @@ impl Fill<'_> {
 
     fn cost(&self, bind: &str) -> El {
         let size = (self.h * 0.5).clamp(7.0, 11.0 * self.scale().max(0.8));
-        let value = if self.sample() { "Brawn 1".to_string() } else { self.string(bind) };
+        let value = if self.sample() {
+            "Brawn 1".to_string()
+        } else {
+            self.string(bind)
+        };
         if value.is_empty() {
             return el();
         }
-        text(value).font(ui(self.k, size, 650.0)).color(gilt()).truncate().w_full()
+        text(value)
+            .font(ui(self.k, size, 650.0))
+            .color(gilt())
+            .truncate()
+            .w_full()
     }
 
     fn body(&self, bind: &str) -> El {
@@ -500,10 +657,16 @@ impl Fill<'_> {
         } else {
             ["notes", "text", "journal"]
                 .into_iter()
-                .fold(self.string(bind), |value, alt| value.max_or(self.string(alt)))
+                .fold(self.string(bind), |value, alt| {
+                    value.max_or(self.string(alt))
+                })
         };
         text(value)
-            .font(TextStyle { family: Family::Named("IM FELL English"), weight: 400.0, ..ui(self.k, size, 420.0) })
+            .font(TextStyle {
+                family: Family::Named("IM FELL English"),
+                weight: 400.0,
+                ..ui(self.k, size, 420.0)
+            })
             .color(shell::ink())
             .align(Align::Start)
             .max_lines(self.fit_lines(size))
@@ -527,7 +690,11 @@ fn plain(value: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Number(n) => n.to_string(),
         Value::Bool(flag) => if *flag { "yes" } else { "no" }.into(),
-        Value::Object(map) => map.iter().map(|(k, v)| format!("{k} {}", plain(v))).collect::<Vec<_>>().join(" · "),
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, v)| format!("{k} {}", plain(v)))
+            .collect::<Vec<_>>()
+            .join(" · "),
         Value::Array(rows) => rows.iter().map(plain).collect::<Vec<_>>().join(", "),
         Value::Null => String::new(),
     }
@@ -548,7 +715,11 @@ pub fn monogram(name: &str) -> String {
         .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
         .take(2)
         .collect();
-    if letters.is_empty() { "·".into() } else { letters.to_uppercase() }
+    if letters.is_empty() {
+        "·".into()
+    } else {
+        letters.to_uppercase()
+    }
 }
 
 fn placeholder(bind: &str) -> &'static str {
@@ -583,7 +754,12 @@ mod tests {
         assert_eq!(face.label, "Foe");
         assert_eq!(face.slots.len(), 1);
         let fallback = face_from(&serde_json::json!({}), "enemies");
-        assert!(fallback.slots.iter().any(|slot| slot.bind == "attack_table"));
+        assert!(
+            fallback
+                .slots
+                .iter()
+                .any(|slot| slot.bind == "attack_table")
+        );
     }
 
     #[test]

@@ -1,0 +1,14 @@
+---
+description: Original acceptance text stays locked until a product owner approves a change
+alwaysApply: true
+---
+
+# Acceptance integrity
+
+`docs/acceptance/requirements.yaml` holds the requirement. `docs/acceptance/locks.json` hashes the acceptance lines.
+
+- Update status and evidence. Do not rewrite acceptance lines to fit the implementation.
+- A wording change needs an entry in `docs/acceptance/approvals.yaml` for the new hash.
+- `complete` requires every `required_evidence` file to exist. `python -m tools.quality.acceptance` must pass.
+- P1A-12 is partial. A digest, an index, or `test_field_consumers.py` does not close it.
+- A behavioural gap stays listed. It is not removed by narrowing the sentence.

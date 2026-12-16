@@ -133,15 +133,24 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .pressed(s.inspector.is_open())
                 .on_press(|s: &mut Studio| {
-                    let settings = s.drafts.get("@table.side").map(|edit| edit.text.as_str()) != Some("canvas");
-                    s.draft_mut("@table.side").text = if settings { "canvas".into() } else { "settings".into() };
+                    let settings = s.drafts.get("@table.side").map(|edit| edit.text.as_str())
+                        != Some("canvas");
+                    s.draft_mut("@table.side").text = if settings {
+                        "canvas".into()
+                    } else {
+                        "settings".into()
+                    };
                     s.inspector.set_open(true);
                 })
                 .build(k)
                 .press_on_return()
                 .key("designer-settings"),
         );
-    let view = s.drafts.get("@screens.view").map(|edit| edit.text.clone()).unwrap_or_default();
+    let view = s
+        .drafts
+        .get("@screens.view")
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default();
     let body = if matches!(view.as_str(), "availability" | "dice" | "wording" | "help") {
         reference(s, k, book, &view)
     } else {
@@ -167,7 +176,11 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         .fill(crate::paper::paper())
         .padding(16.0)
         .gap(10.0)
-        .child(crate::paper::hero(&shell::paper_kit(), "Presentation / Dicebound", "Table Designer"))
+        .child(crate::paper::hero(
+            &shell::paper_kit(),
+            "Presentation / Dicebound",
+            "Table Designer",
+        ))
         .child(shell::prose(
             k,
             "Preview with sample data. Save to publish the layout to the table.",
@@ -194,7 +207,11 @@ fn view_row(k: &Kit, current: &str) -> El {
         let id = id.to_string();
         let key = format!("designer-view-{id}");
         Button::new(label)
-            .variant(if current == id { ButtonVariant::Submit } else { ButtonVariant::Outline })
+            .variant(if current == id {
+                ButtonVariant::Submit
+            } else {
+                ButtonVariant::Outline
+            })
             .on_press(move |s: &mut Studio| {
                 if id == "player" {
                     s.select_screen_face(DeskFace::Player);
@@ -246,10 +263,22 @@ fn hide_row(s: &Studio, k: &Kit, book: &Book, face: DeskFace) -> El {
                 .on_press(move |s: &mut Studio| {
                     let len = s
                         .open_book_doc()
-                        .and_then(|book| book.screens.zones(face).iter().find(|zone| zone.id == "off"))
+                        .and_then(|book| {
+                            book.screens
+                                .zones(face)
+                                .iter()
+                                .find(|zone| zone.id == "off")
+                        })
                         .map(|zone| zone.blocks.len())
                         .unwrap_or(0);
-                    s.place_screen_block(face, &id, &ScreenInsertion { zone: "off".into(), index: len });
+                    s.place_screen_block(
+                        face,
+                        &id,
+                        &ScreenInsertion {
+                            zone: "off".into(),
+                            index: len,
+                        },
+                    );
                 })
                 .build(k)
                 .press_on_return()
@@ -315,10 +344,16 @@ fn plan_availability(s: &Studio, k: &Kit, book: &Book) -> El {
         return column;
     };
     if actions.is_empty() {
-        column = column.child(shell::prose(k, "No published action yet.").key("designer-actions-empty"));
+        column =
+            column.child(shell::prose(k, "No published action yet.").key("designer-actions-empty"));
     } else {
-        let names = actions.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>().join(", ");
-        column = column.child(shell::prose(k, &format!("Actions: {names}")).key("designer-bind-actions"));
+        let names = actions
+            .iter()
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        column = column
+            .child(shell::prose(k, &format!("Actions: {names}")).key("designer-bind-actions"));
         for (id, label) in actions {
             column = column.child(plan_link(k, label, id));
         }
@@ -374,9 +409,10 @@ fn prompt_is_hidden(book: &Book, face: DeskFace) -> bool {
         walk_prompts(row.get("steps"), &mut needs_actions, &mut needs_reactions);
     }
     let placed = |id: &str| {
-        book.screens.zones(face).iter().any(|zone| {
-            zone.id != "off" && zone.blocks.iter().any(|block| block.id == id)
-        })
+        book.screens
+            .zones(face)
+            .iter()
+            .any(|zone| zone.id != "off" && zone.blocks.iter().any(|block| block.id == id))
     };
     (needs_actions && !placed("actions") && !placed("authored_actions"))
         || (needs_reactions && !placed("reactions"))
@@ -389,7 +425,9 @@ fn walk_prompts(steps: Option<&Value>, needs_actions: &mut bool, needs_reactions
     for step in steps {
         match step.get("op").and_then(|value| value.as_str()) {
             Some("choice") => *needs_actions = true,
-            Some("wait") if step.get("optional").and_then(|value| value.as_bool()) != Some(true) => {
+            Some("wait")
+                if step.get("optional").and_then(|value| value.as_bool()) != Some(true) =>
+            {
                 if step.get("kind").and_then(|value| value.as_str()) == Some("reaction") {
                     *needs_reactions = true;
                 } else {
@@ -415,7 +453,12 @@ fn plan_chips(k: &Kit, actions: &[(String, String)]) -> El {
                     .radius(6.0)
                     .fill(k.c.layer_02)
                     .border(1.0, shell::cream().alpha(0.15))
-                    .child(text(label.clone()).font(k.ty.body).color(shell::cream()).wrap())
+                    .child(
+                        text(label.clone())
+                            .font(k.ty.body)
+                            .color(shell::cream())
+                            .wrap(),
+                    )
                     .key(format!("designer-action-{id}"))
             })
             .collect::<Vec<_>>(),
@@ -445,12 +488,17 @@ fn wording_view(k: &Kit, book: &Book) -> El {
         .w_full()
         .gap(8.0)
         .child(shell::kicker(k, "Wording"))
-        .child(shell::prose(k, "Labels, waiting lines and voice guidance. They do not decide who may react."));
+        .child(shell::prose(
+            k,
+            "Labels, waiting lines and voice guidance. They do not decide who may react.",
+        ));
     if book.wait_lines.is_empty() {
-        column = column.child(shell::prose(k, "No waiting lines yet.").key("designer-wording-empty"));
+        column =
+            column.child(shell::prose(k, "No waiting lines yet.").key("designer-wording-empty"));
     }
     for (id, line) in &book.wait_lines {
-        column = column.child(shell::prose(k, &format!("{id}: {line}")).key(format!("designer-wording-{id}")));
+        column = column
+            .child(shell::prose(k, &format!("{id}: {line}")).key(format!("designer-wording-{id}")));
     }
     column
 }
@@ -521,7 +569,10 @@ fn panel_shown(s: &Studio, title: &str) -> bool {
     } else {
         return true;
     };
-    s.drafts.get(&format!("@table.show.{key}")).map(|edit| edit.text.as_str()) != Some("off")
+    s.drafts
+        .get(&format!("@table.show.{key}"))
+        .map(|edit| edit.text.as_str())
+        != Some("off")
 }
 
 fn preview(
@@ -601,7 +652,12 @@ fn preview(
         .child(shell::kicker(k, label));
     if let Some(zone) = current {
         let sample = sample_state(book);
-        for (index, block) in zone.blocks.iter().enumerate().filter(|(_, block)| panel_shown(s, &block.title)) {
+        for (index, block) in zone
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| panel_shown(s, &block.title))
+        {
             let at = ScreenInsertion {
                 zone: zone.id.clone(),
                 index,
@@ -649,10 +705,7 @@ fn preview(
             ));
         }
         if zone.blocks.is_empty() {
-            body = body.child(shell::prose(
-                k,
-                "Empty. Add a component.",
-            ));
+            body = body.child(shell::prose(k, "Empty. Add a component."));
         }
         let end = ScreenInsertion {
             zone: zone.id.clone(),
@@ -730,9 +783,18 @@ fn palette(s: &Studio, k: &Kit, book: &Book, face: DeskFace, current: Option<&Sc
     let zones = book.screens.zones(face);
     let off = zones.iter().find(|zone| zone.id == "off");
     let picked = selected(s, face);
-    let mut sidebar = col().h_full().min_h(0.0).gap(6.0).padding(10.0).radius(8.0).fill(k.c.layer_01)
+    let mut sidebar = col()
+        .h_full()
+        .min_h(0.0)
+        .gap(6.0)
+        .padding(10.0)
+        .radius(8.0)
+        .fill(k.c.layer_01)
         .child(shell::stack_title(k, "Components"))
-        .child(shell::prose(k, "Drag into the preview, or select then place."));
+        .child(shell::prose(
+            k,
+            "Drag into the preview, or select then place.",
+        ));
     if let Some(off) = off {
         let at = ScreenInsertion {
             zone: off.id.clone(),
@@ -990,11 +1052,13 @@ fn component(s: &Studio, k: &Kit, book: &Book, id: &str) -> El {
             .child(shell::stack_title(k, "The lantern room"))
             .child(details("Rain taps against a high stained-glass window.")),
         "seen" => chips(&["Locked chest", "Brass lantern", "North arch"]),
-        "actions" | "authored_actions" if book_compiles(book) => match crate::compiler_status::offered(s) {
-            Some(actions) if actions.is_empty() => details("No published action yet."),
-            Some(actions) => plan_chips(k, &actions),
-            None => crate::compiler_status::notice(s, k, "designer-preview"),
-        },
+        "actions" | "authored_actions" if book_compiles(book) => {
+            match crate::compiler_status::offered(s) {
+                Some(actions) if actions.is_empty() => details("No published action yet."),
+                Some(actions) => plan_chips(k, &actions),
+                None => crate::compiler_status::notice(s, k, "designer-preview"),
+            }
+        }
         "actions" => chips(&["Look", "Speak", "Move"]),
         "authored_actions" => chips(&["Sample move", "Sample check"]),
         "authored_resources" => chips(&["Sample resource  3 / 5", "Sample reserve  2 / 4"]),
@@ -1274,7 +1338,11 @@ mod tests {
                 }]
             }),
         );
-        let book = studio.books.iter_mut().find(|book| book.id == "table-book").expect("table book");
+        let book = studio
+            .books
+            .iter_mut()
+            .find(|book| book.id == "table-book")
+            .expect("table book");
         book.screens = serde_json::from_value(json!({
             "player": [
                 {"id": "play", "title": "Play", "blocks": [{"id": "actions", "title": "Actions"}]},
@@ -1295,17 +1363,38 @@ mod tests {
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
-        assert!(rt.find("designer-open-keep").is_some(), "the compiler's action is listed");
-        assert!(rt.find("designer-bind-actions").is_some(), "actions are bound to the plan");
-        assert!(rt.find("designer-bind-reactions").is_none(), "a follow-up is not invented beside the compiler");
-        assert!(rt.find("designer-open-gate").is_none(), "a new ruleset does not list the dicebound verbs");
-        assert!(rt.find("designer-fallback").is_none(), "the prompt's control is on screen");
+        assert!(
+            rt.find("designer-open-keep").is_some(),
+            "the compiler's action is listed"
+        );
+        assert!(
+            rt.find("designer-bind-actions").is_some(),
+            "actions are bound to the plan"
+        );
+        assert!(
+            rt.find("designer-bind-reactions").is_none(),
+            "a follow-up is not invented beside the compiler"
+        );
+        assert!(
+            rt.find("designer-open-gate").is_none(),
+            "a new ruleset does not list the dicebound verbs"
+        );
+        assert!(
+            rt.find("designer-fallback").is_none(),
+            "the prompt's control is on screen"
+        );
         let (x, y) = rt.find("designer-hide-actions").expect("hide the prompt");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("designer-fallback").is_some(), "a hidden prompt keeps a standard answer");
-        assert!(rt.find("designer-open-keep").is_some(), "hiding the control does not remove the action");
+        assert!(
+            rt.find("designer-fallback").is_some(),
+            "a hidden prompt keeps a standard answer"
+        );
+        assert!(
+            rt.find("designer-open-keep").is_some(),
+            "hiding the control does not remove the action"
+        );
         assert_eq!(ids(&rt.state, DeskFace::Gm, "scene"), ["advance"]);
         assert_eq!(ids(&rt.state, DeskFace::Player, "off"), ["actions"]);
     }

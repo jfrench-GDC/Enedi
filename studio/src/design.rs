@@ -35,7 +35,9 @@ const CLOCK_DO: &[&str] = &[
     "emit_event",
     "effect",
 ];
-const UNLOCK_ON: &[&str] = &["start", "read", "talk", "learn", "examine", "take", "arrive"];
+const UNLOCK_ON: &[&str] = &[
+    "start", "read", "talk", "learn", "examine", "take", "arrive",
+];
 const LINE_KEYS: &[&str] = &[
     "ask",
     "stay",
@@ -87,7 +89,9 @@ fn panel(s: &Studio, k: &Kit) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
                 .px(16.0)
                 .py(12.0)
                 .child(tab_body(s, k, &doc, &loc_id)),
@@ -97,7 +101,10 @@ fn panel(s: &Studio, k: &Kit) -> El {
     }
     let status_color = if s.editor_status.starts_with("Saved") {
         shell::color("#b8d4a8")
-    } else if s.editor_status == "Unsaved changes" || s.editor_status == "Saving…" || s.editor_status.is_empty() {
+    } else if s.editor_status == "Unsaved changes"
+        || s.editor_status == "Saving…"
+        || s.editor_status.is_empty()
+    {
         shell::color("#C4B7A4")
     } else {
         shell::color("#e8a090")
@@ -158,7 +165,11 @@ fn tabs(k: &Kit, current: &str) -> El {
     for (id, label) in TABS {
         let on = *id == current;
         let page = (*id).to_string();
-        let ink = if on { shell::color("#1a0a00") } else { shell::color("#7a6f62") };
+        let ink = if on {
+            shell::color("#1a0a00")
+        } else {
+            shell::color("#7a6f62")
+        };
         let mut tab = row()
             .h(44.0)
             .min_w(0.0)
@@ -168,8 +179,19 @@ fn tabs(k: &Kit, current: &str) -> El {
             .gap(if on { 6.0 } else { 0.0 })
             .px(if on { 8.0 } else { 0.0 })
             .radius(4.0)
-            .fill(if on { shell::color("#C6A15A") } else { shell::color("#243447") })
-            .border(1.0, if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.10) })
+            .fill(if on {
+                shell::color("#C6A15A")
+            } else {
+                shell::color("#243447")
+            })
+            .border(
+                1.0,
+                if on {
+                    shell::color("#C6A15A")
+                } else {
+                    shell::color("#E8DCC8").alpha(0.10)
+                },
+            )
             .child(icon(tab_icon(id), 16.0).color(ink))
             .on_press(move |s: &mut Studio| {
                 s.editor_tab = page.clone();
@@ -245,8 +267,14 @@ fn place_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
         .child(text_line(k, s, "Draws", "place.draws"))
         .child(text_line(k, s, "Exits (comma ids)", "place.exits"))
         .child(section(k, "Clock"))
-        .child(add_button(k, "Add clock beat", "design-add-clock", |s| s.editor_add_clock()));
-    let beats = loc.get("clock").and_then(Value::as_array).cloned().unwrap_or_default();
+        .child(add_button(k, "Add clock beat", "design-add-clock", |s| {
+            s.editor_add_clock()
+        }));
+    let beats = loc
+        .get("clock")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if beats.is_empty() {
         column = column.child(shell::prose(k, "No clock beats yet."));
     }
@@ -255,7 +283,12 @@ fn place_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
         let verb = if verb.is_empty() { "note".into() } else { verb };
         column = column
             .child(card_title(k, &format!("Beat {}", index + 1)))
-            .child(text_line(k, s, "After round", &format!("clock.{index}.after_round")))
+            .child(text_line(
+                k,
+                s,
+                "After round",
+                &format!("clock.{index}.after_round"),
+            ))
             .child(choice(
                 k,
                 s,
@@ -264,11 +297,22 @@ fn place_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
                 &verb_options(&verb),
                 &verb,
             ))
-            .child(text_line(k, s, "Encounter (optional)", &format!("clock.{index}.encounter")))
+            .child(text_line(
+                k,
+                s,
+                "Encounter (optional)",
+                &format!("clock.{index}.encounter"),
+            ))
             .child(area_line(k, s, "Text", &format!("clock.{index}.text")))
-            .child(remove_button(k, "Remove", &format!("design-remove-clock-{index}"), index, |s, i| {
-                s.editor_remove_clock(i);
-            }));
+            .child(remove_button(
+                k,
+                "Remove",
+                &format!("design-remove-clock-{index}"),
+                index,
+                |s, i| {
+                    s.editor_remove_clock(i);
+                },
+            ));
     }
     column
 }
@@ -279,8 +323,14 @@ fn beds_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
     };
     let ambience = str_of(loc, "ambience");
     let music = str_of(loc, "music");
-    let amb_gain = loc.get("ambience_gain").and_then(Value::as_f64).unwrap_or(0.82) as f32;
-    let mus_gain = loc.get("music_gain").and_then(Value::as_f64).unwrap_or(0.55) as f32;
+    let amb_gain = loc
+        .get("ambience_gain")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.82) as f32;
+    let mus_gain = loc
+        .get("music_gain")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.55) as f32;
     let mut column = col()
         .w_full()
         .gap(8.0)
@@ -288,17 +338,35 @@ fn beds_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
         .child(gain(k, "Ambience gain", "place.ambience_gain", amb_gain))
         .child(audio_choice(k, s, "Music", "place.music", &music))
         .child(gain(k, "Music gain", "place.music_gain", mus_gain))
-        .child(add_button(k, "Add layer", "design-add-layer", |s| s.editor_add_layer()));
-    let layers = loc.get("ambience_layers").and_then(Value::as_array).cloned().unwrap_or_default();
+        .child(add_button(k, "Add layer", "design-add-layer", |s| {
+            s.editor_add_layer()
+        }));
+    let layers = loc
+        .get("ambience_layers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     for (index, row) in layers.iter().enumerate() {
         let (file, level) = layer_of(row);
         column = column
             .child(card_title(k, &format!("Layer {}", index + 1)))
-            .child(audio_choice(k, s, "File", &format!("layer.{index}.file"), &file))
+            .child(audio_choice(
+                k,
+                s,
+                "File",
+                &format!("layer.{index}.file"),
+                &file,
+            ))
             .child(gain(k, "Gain", &format!("layer.{index}.gain"), level))
-            .child(remove_button(k, "Remove", &format!("design-remove-layer-{index}"), index, |s, i| {
-                s.editor_remove_layer(i);
-            }));
+            .child(remove_button(
+                k,
+                "Remove",
+                &format!("design-remove-layer-{index}"),
+                index,
+                |s, i| {
+                    s.editor_remove_layer(i);
+                },
+            ));
     }
     column
 }
@@ -307,7 +375,11 @@ fn features_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
     let Some(loc) = location(doc, loc_id) else {
         return shell::prose(k, "No location loaded.");
     };
-    let feats = loc.get("features").and_then(Value::as_array).cloned().unwrap_or_default();
+    let feats = loc
+        .get("features")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if feats.is_empty() {
         return shell::prose(k, "No features here.");
     }
@@ -315,18 +387,57 @@ fn features_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
     for (index, feat) in feats.iter().enumerate() {
         let hidden = feat.get("hidden").and_then(Value::as_bool).unwrap_or(false);
         column = column
-            .child(card_title(k, &fallback(&str_of(feat, "name"), &str_of(feat, "id"), "Feature")))
+            .child(card_title(
+                k,
+                &fallback(&str_of(feat, "name"), &str_of(feat, "id"), "Feature"),
+            ))
             .child(text_line(k, s, "Name", &format!("feat.{index}.name")))
             .child(area_line(k, s, "Look text", &format!("feat.{index}.text")))
             .child(text_line(k, s, "Words", &format!("feat.{index}.words")))
             .child(toggle(k, "Hidden", &format!("feat.{index}.hidden"), hidden))
-            .child(text_line(k, s, "Check ability", &format!("feat.{index}.check.ability")))
-            .child(text_line(k, s, "Check DC", &format!("feat.{index}.check.dc")))
-            .child(text_line(k, s, "Partial width", &format!("feat.{index}.check.partial")))
-            .child(area_line(k, s, "Prose fail", &format!("feat.{index}.prose.fail")))
-            .child(area_line(k, s, "Prose partial", &format!("feat.{index}.prose.partial")))
-            .child(area_line(k, s, "Prose open", &format!("feat.{index}.prose.open")))
-            .child(sounds(k, s, &format!("feat.{index}"), feat, &["fail", "partial", "open"]));
+            .child(text_line(
+                k,
+                s,
+                "Check ability",
+                &format!("feat.{index}.check.ability"),
+            ))
+            .child(text_line(
+                k,
+                s,
+                "Check DC",
+                &format!("feat.{index}.check.dc"),
+            ))
+            .child(text_line(
+                k,
+                s,
+                "Partial width",
+                &format!("feat.{index}.check.partial"),
+            ))
+            .child(area_line(
+                k,
+                s,
+                "Prose fail",
+                &format!("feat.{index}.prose.fail"),
+            ))
+            .child(area_line(
+                k,
+                s,
+                "Prose partial",
+                &format!("feat.{index}.prose.partial"),
+            ))
+            .child(area_line(
+                k,
+                s,
+                "Prose open",
+                &format!("feat.{index}.prose.open"),
+            ))
+            .child(sounds(
+                k,
+                s,
+                &format!("feat.{index}"),
+                feat,
+                &["fail", "partial", "open"],
+            ));
     }
     column
 }
@@ -336,20 +447,40 @@ fn items_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
     if indexes.is_empty() {
         return shell::prose(k, "No items authored at this place.");
     }
-    let items = doc.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let items = doc
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut column = col().w_full().gap(8.0);
     for index in indexes {
-        let Some(item) = items.get(index) else { continue };
+        let Some(item) = items.get(index) else {
+            continue;
+        };
         let tucked = item.get("tucked").and_then(Value::as_bool).unwrap_or(false);
         column = column
-            .child(card_title(k, &fallback(&str_of(item, "name"), &str_of(item, "id"), "Item")))
+            .child(card_title(
+                k,
+                &fallback(&str_of(item, "name"), &str_of(item, "id"), "Item"),
+            ))
             .child(text_line(k, s, "Name", &format!("item.{index}.name")))
             .child(area_line(k, s, "Found", &format!("item.{index}.found")))
-            .child(area_line(k, s, "Text / page", &format!("item.{index}.text")))
+            .child(area_line(
+                k,
+                s,
+                "Text / page",
+                &format!("item.{index}.text"),
+            ))
             .child(text_line(k, s, "Journal", &format!("item.{index}.journal")))
             .child(text_line(k, s, "Feature", &format!("item.{index}.feature")))
             .child(toggle(k, "Tucked", &format!("item.{index}.tucked"), tucked))
-            .child(sounds(k, s, &format!("item.{index}"), item, &["read", "take"]));
+            .child(sounds(
+                k,
+                s,
+                &format!("item.{index}"),
+                item,
+                &["read", "take"],
+            ));
     }
     column
 }
@@ -359,41 +490,86 @@ fn people_tab(s: &Studio, k: &Kit, doc: &Value, loc_id: &str) -> El {
     if indexes.is_empty() {
         return shell::prose(k, "No people authored here.");
     }
-    let npcs = doc.get("npcs").and_then(Value::as_array).cloned().unwrap_or_default();
+    let npcs = doc
+        .get("npcs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut column = col().w_full().gap(8.0);
     for index in indexes {
         let Some(npc) = npcs.get(index) else { continue };
         let keys = npc_line_keys(npc);
         column = column
-            .child(card_title(k, &fallback(&str_of(npc, "name"), &str_of(npc, "id"), "Person")))
-            .child(area_line(k, s, "Personality", &format!("npc.{index}.personality")))
-            .child(area_line(k, s, "Motivations", &format!("npc.{index}.motivations")))
-            .child(area_line(k, s, "Knowledge (one per line)", &format!("npc.{index}.knowledge")));
+            .child(card_title(
+                k,
+                &fallback(&str_of(npc, "name"), &str_of(npc, "id"), "Person"),
+            ))
+            .child(area_line(
+                k,
+                s,
+                "Personality",
+                &format!("npc.{index}.personality"),
+            ))
+            .child(area_line(
+                k,
+                s,
+                "Motivations",
+                &format!("npc.{index}.motivations"),
+            ))
+            .child(area_line(
+                k,
+                s,
+                "Knowledge (one per line)",
+                &format!("npc.{index}.knowledge"),
+            ));
         for key in &keys {
             column = column.child(area_line(k, s, key, &format!("npc.{index}.line.{key}")));
         }
-        let sound_keys: Vec<&str> = keys.iter().filter(|key| !key.to_ascii_lowercase().ends_with("dc")).map(String::as_str).collect();
+        let sound_keys: Vec<&str> = keys
+            .iter()
+            .filter(|key| !key.to_ascii_lowercase().ends_with("dc"))
+            .map(String::as_str)
+            .collect();
         column = column.child(sounds(k, s, &format!("npc.{index}"), npc, &sound_keys));
     }
     column
 }
 
 fn aims_tab(s: &Studio, k: &Kit, doc: &Value) -> El {
-    let rows = doc.get("objectives").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut column = col()
-        .w_full()
-        .gap(8.0)
-        .child(add_button(k, "Add aim", "design-add-aim", |s| s.editor_add_aim()));
+    let rows = doc
+        .get("objectives")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut column =
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(add_button(k, "Add aim", "design-add-aim", |s| {
+                s.editor_add_aim()
+            }));
     if rows.is_empty() {
-        column = column.child(shell::prose(k, "No aims yet. Add one for the Journal Aims list."));
+        column = column.child(shell::prose(
+            k,
+            "No aims yet. Add one for the Journal Aims list.",
+        ));
     }
     for (index, aim) in rows.iter().enumerate() {
         let when = str_of(aim, "when");
-        let when = if when.is_empty() { "start".into() } else { when };
+        let when = if when.is_empty() {
+            "start".into()
+        } else {
+            when
+        };
         column = column
             .child(card_title(k, &format!("Aim {}", index + 1)))
             .child(text_line(k, s, "Name", &format!("aim.{index}.name")))
-            .child(area_line(k, s, "Description", &format!("aim.{index}.description")))
+            .child(area_line(
+                k,
+                s,
+                "Description",
+                &format!("aim.{index}.description"),
+            ))
             .child(choice(
                 k,
                 s,
@@ -402,8 +578,19 @@ fn aims_tab(s: &Studio, k: &Kit, doc: &Value) -> El {
                 &when_options(&when),
                 &when_label(&when),
             ))
-            .child(text_line(k, s, "Requires fact", &format!("aim.{index}.requires_fact")))
-            .child(remove_button(k, "Remove", &format!("design-remove-aim-{index}"), index, |s, i| s.editor_remove_aim(i)));
+            .child(text_line(
+                k,
+                s,
+                "Requires fact",
+                &format!("aim.{index}.requires_fact"),
+            ))
+            .child(remove_button(
+                k,
+                "Remove",
+                &format!("design-remove-aim-{index}"),
+                index,
+                |s, i| s.editor_remove_aim(i),
+            ));
     }
     column
 }
@@ -415,12 +602,21 @@ fn journal_tab(s: &Studio, k: &Kit, doc: &Value) -> El {
     } else {
         format!("Entries save to {file}.")
     };
-    let rows = doc.get("journal").and_then(Value::as_array).cloned().unwrap_or_default();
+    let rows = doc
+        .get("journal")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut column = col()
         .w_full()
         .gap(8.0)
         .child(shell::prose(k, &note))
-        .child(add_button(k, "Add journal entry", "design-add-journal", |s| s.editor_add_journal()));
+        .child(add_button(
+            k,
+            "Add journal entry",
+            "design-add-journal",
+            |s| s.editor_add_journal(),
+        ));
     if rows.is_empty() {
         column = column.child(shell::prose(k, "No journal entries yet."));
     }
@@ -434,13 +630,22 @@ fn journal_tab(s: &Studio, k: &Kit, doc: &Value) -> El {
                 title
             } else {
                 let id = str_of(entry, "id");
-                if id.is_empty() { format!("Entry {}", index + 1) } else { id }
+                if id.is_empty() {
+                    format!("Entry {}", index + 1)
+                } else {
+                    id
+                }
             }
         };
         column = column
             .child(card_title(k, &heading))
             .child(text_line(k, s, "Id", &format!("journal.{index}.id")))
-            .child(text_line(k, s, "Expands", &format!("journal.{index}.expands")))
+            .child(text_line(
+                k,
+                s,
+                "Expands",
+                &format!("journal.{index}.expands"),
+            ))
             .child(text_line(k, s, "Title", &format!("journal.{index}.title")))
             .child(area_line(k, s, "Text", &format!("journal.{index}.text")))
             .child(choice(
@@ -451,13 +656,39 @@ fn journal_tab(s: &Studio, k: &Kit, doc: &Value) -> El {
                 &unlock_options(&on),
                 &on,
             ))
-            .child(text_line(k, s, "Unlock item", &format!("journal.{index}.unlock.item")))
-            .child(text_line(k, s, "Unlock fact", &format!("journal.{index}.unlock.fact")))
-            .child(text_line(k, s, "Unlock feature", &format!("journal.{index}.unlock.feature")))
-            .child(text_line(k, s, "Unlock npc", &format!("journal.{index}.unlock.npc")))
-            .child(remove_button(k, "Remove", &format!("design-remove-journal-{index}"), index, |s, i| {
-                s.editor_remove_journal(i);
-            }));
+            .child(text_line(
+                k,
+                s,
+                "Unlock item",
+                &format!("journal.{index}.unlock.item"),
+            ))
+            .child(text_line(
+                k,
+                s,
+                "Unlock fact",
+                &format!("journal.{index}.unlock.fact"),
+            ))
+            .child(text_line(
+                k,
+                s,
+                "Unlock feature",
+                &format!("journal.{index}.unlock.feature"),
+            ))
+            .child(text_line(
+                k,
+                s,
+                "Unlock npc",
+                &format!("journal.{index}.unlock.npc"),
+            ))
+            .child(remove_button(
+                k,
+                "Remove",
+                &format!("design-remove-journal-{index}"),
+                index,
+                |s, i| {
+                    s.editor_remove_journal(i);
+                },
+            ));
     }
     column
 }
@@ -484,7 +715,13 @@ fn sounds(k: &Kit, s: &Studio, owner: &str, row: &Value, keys: &[&str]) -> El {
     for cue in keys {
         let (file, level) = sound_of(row, cue);
         column = column
-            .child(audio_choice(k, s, &format!("{cue} sound"), &format!("sound.{owner}.{cue}"), &file))
+            .child(audio_choice(
+                k,
+                s,
+                &format!("{cue} sound"),
+                &format!("sound.{owner}.{cue}"),
+                &file,
+            ))
             .child(gain(k, "Gain", &format!("soundgain.{owner}.{cue}"), level))
             .child(preview_button(k, owner, cue));
     }
@@ -532,12 +769,25 @@ fn area_line(k: &Kit, s: &Studio, label: &str, key: &str) -> El {
         .key(format!("design-field-{key}"))
 }
 
-fn choice(k: &Kit, s: &Studio, label: &str, key: &str, options: &[(String, String)], current: &str) -> El {
+fn choice(
+    k: &Kit,
+    s: &Studio,
+    label: &str,
+    key: &str,
+    options: &[(String, String)],
+    current: &str,
+) -> El {
     let shown = options
         .iter()
         .find(|(_, value)| value == current)
         .map(|(label, _)| label.clone())
-        .unwrap_or_else(|| if current.is_empty() { "None".into() } else { current.to_string() });
+        .unwrap_or_else(|| {
+            if current.is_empty() {
+                "None".into()
+            } else {
+                current.to_string()
+            }
+        });
     let menu = key.to_string();
     let open = s.editor_menu == key;
     let mut block = col()
@@ -561,10 +811,18 @@ fn choice(k: &Kit, s: &Studio, label: &str, key: &str, options: &[(String, Strin
         for (label, value) in options {
             let write = key.to_string();
             let stored = value.clone();
-            let option = if value.is_empty() { "none".into() } else { value.clone() };
+            let option = if value.is_empty() {
+                "none".into()
+            } else {
+                value.clone()
+            };
             block = block.child(
                 Button::new(label.clone())
-                    .variant(if value == current { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                    .variant(if value == current {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
                     .on_press(move |s: &mut Studio| {
                         s.editor_menu.clear();
                         s.editor_choose(&write, &stored);
@@ -615,11 +873,19 @@ fn gain(k: &Kit, label: &str, key: &str, value: f32) -> El {
 
 fn toggle(k: &Kit, label: &str, key: &str, on: bool) -> El {
     let write = key.to_string();
-    Button::new(if on { format!("{label} on") } else { label.to_string() })
-        .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
-        .on_press(move |s: &mut Studio| s.editor_toggle(&write))
-        .build(k)
-        .key(format!("design-field-{key}"))
+    Button::new(if on {
+        format!("{label} on")
+    } else {
+        label.to_string()
+    })
+    .variant(if on {
+        ButtonVariant::Submit
+    } else {
+        ButtonVariant::Outline
+    })
+    .on_press(move |s: &mut Studio| s.editor_toggle(&write))
+    .build(k)
+    .key(format!("design-field-{key}"))
 }
 
 fn preview_button(k: &Kit, owner: &str, cue: &str) -> El {
@@ -722,7 +988,13 @@ fn sheet_title(tab: &str, doc: &Value, loc_id: &str) -> String {
         _ => location(doc, loc_id)
             .map(|loc| str_of(loc, "name"))
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| if loc_id.is_empty() { "Edit place".into() } else { loc_id.to_string() }),
+            .unwrap_or_else(|| {
+                if loc_id.is_empty() {
+                    "Edit place".into()
+                } else {
+                    loc_id.to_string()
+                }
+            }),
     }
 }
 
@@ -795,14 +1067,23 @@ fn held_ids(s: &Studio) -> Vec<String> {
     };
     let mut ids = Vec::new();
     for key in ["hand", "ground"] {
-        for row in state.get(key).and_then(Value::as_array).into_iter().flatten() {
+        for row in state
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let id = str_of(row, "id");
             if !id.is_empty() {
                 ids.push(id);
             }
         }
     }
-    if let Some(hands) = state.get("pc").and_then(|pc| pc.get("hands")).and_then(Value::as_array) {
+    if let Some(hands) = state
+        .get("pc")
+        .and_then(|pc| pc.get("hands"))
+        .and_then(Value::as_array)
+    {
         for row in hands {
             let id = str_of(row, "id");
             if id.is_empty() {
@@ -823,12 +1104,21 @@ fn present_ids(s: &Studio) -> Vec<String> {
         .as_ref()
         .and_then(|state| state.get("present"))
         .and_then(Value::as_array)
-        .map(|rows| rows.iter().map(|row| str_of(row, "id")).filter(|id| !id.is_empty()).collect())
+        .map(|rows| {
+            rows.iter()
+                .map(|row| str_of(row, "id"))
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn str_of(value: &Value, key: &str) -> String {
-    value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn fallback(name: &str, id: &str, generic: &str) -> String {
@@ -846,7 +1136,11 @@ fn layer_of(row: &Value) -> (String, f32) {
         Value::String(text) => (text.clone(), 0.32),
         _ => {
             let file = str_of(row, "file");
-            let file = if file.is_empty() { str_of(row, "name") } else { file };
+            let file = if file.is_empty() {
+                str_of(row, "name")
+            } else {
+                file
+            };
             let gain = row.get("gain").and_then(Value::as_f64).unwrap_or(0.32) as f32;
             (file, gain)
         }
@@ -861,7 +1155,11 @@ fn sound_of(row: &Value, cue: &str) -> (String, f32) {
         Value::String(text) => (text.clone(), 0.7),
         _ => {
             let file = str_of(raw, "file");
-            let file = if file.is_empty() { str_of(raw, "name") } else { file };
+            let file = if file.is_empty() {
+                str_of(raw, "name")
+            } else {
+                file
+            };
             let gain = raw.get("gain").and_then(Value::as_f64).unwrap_or(0.7) as f32;
             (file, gain)
         }
@@ -906,7 +1204,11 @@ fn surface_options(current: &str) -> Vec<(String, String)> {
 }
 
 fn surface_label(value: &str) -> String {
-    if value.is_empty() { "None".into() } else { value.to_string() }
+    if value.is_empty() {
+        "None".into()
+    } else {
+        value.to_string()
+    }
 }
 
 fn verb_options(current: &str) -> Vec<(String, String)> {
@@ -922,7 +1224,10 @@ fn listed(base: &[&str], current: &str) -> Vec<(String, String)> {
     if !current.is_empty() && !values.iter().any(|value| value == current) {
         values.insert(0, current.to_string());
     }
-    values.into_iter().map(|value| (value.clone(), value)).collect()
+    values
+        .into_iter()
+        .map(|value| (value.clone(), value))
+        .collect()
 }
 
 fn when_options(current: &str) -> Vec<(String, String)> {
@@ -1022,8 +1327,11 @@ impl Studio {
             self.editor_files = note.files;
         }
         if note.saved {
-            if let Some(scene) = self.desk.as_ref().and_then(|desk| self.scenarios.iter_mut()
-                .find(|scene| scene.id == desk.scenario_id)) {
+            if let Some(scene) = self.desk.as_ref().and_then(|desk| {
+                self.scenarios
+                    .iter_mut()
+                    .find(|scene| scene.id == desk.scenario_id)
+            }) {
                 // Preserve pending Board edits. Its revision check will flag the conflict.
                 let path = crate::hold::scenarios_dir().join(&scene.file);
                 if !self.dirty {
@@ -1056,12 +1364,18 @@ impl Studio {
         };
         let loc_id = location_id(self);
         for (key, value) in text_fields(&doc, &loc_id) {
-            self.editor_text.entry(key).or_insert_with(|| rune::TextEdit::new(&value));
+            self.editor_text
+                .entry(key)
+                .or_insert_with(|| rune::TextEdit::new(&value));
         }
     }
 
     pub fn editor_write(&mut self, key: &str) {
-        let raw = self.editor_text.get(key).map(|edit| edit.text.clone()).unwrap_or_default();
+        let raw = self
+            .editor_text
+            .get(key)
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
         self.write_raw(key, &raw);
     }
 
@@ -1209,7 +1523,10 @@ impl Studio {
         let mut beds = Vec::new();
         let ambience = str_of(&loc, "ambience");
         if !ambience.is_empty() {
-            let gain = loc.get("ambience_gain").and_then(Value::as_f64).unwrap_or(0.82) as f32;
+            let gain = loc
+                .get("ambience_gain")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.82) as f32;
             beds.push((format!("/audio/{ambience}"), gain));
         }
         if let Some(rows) = loc.get("ambience_layers").and_then(Value::as_array) {
@@ -1222,7 +1539,10 @@ impl Studio {
         }
         let music = str_of(&loc, "music");
         if !music.is_empty() {
-            let gain = loc.get("music_gain").and_then(Value::as_f64).unwrap_or(0.55) as f32;
+            let gain = loc
+                .get("music_gain")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.55) as f32;
             beds.push((format!("/audio/{music}"), gain));
         }
         let mark = beds
@@ -1256,7 +1576,10 @@ fn sound_ref(doc: &Value, loc_id: &str, owner: &str, cue: &str) -> Option<(Strin
     let kind = parts.next()?;
     let index: usize = parts.next()?.parse().ok()?;
     let row = match kind {
-        "feat" => location(doc, loc_id)?.get("features")?.as_array()?.get(index)?,
+        "feat" => location(doc, loc_id)?
+            .get("features")?
+            .as_array()?
+            .get(index)?,
         "item" => doc.get("items")?.as_array()?.get(index)?,
         "npc" => doc.get("npcs")?.as_array()?.get(index)?,
         _ => return None,
@@ -1278,13 +1601,24 @@ fn text_fields(doc: &Value, loc_id: &str) -> Vec<(String, String)> {
         let exits = loc
             .get("exits")
             .and_then(Value::as_array)
-            .map(|ids| ids.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
             .unwrap_or_default();
         rows.push(("place.exits".into(), exits));
         if let Some(beats) = loc.get("clock").and_then(Value::as_array) {
             for (index, beat) in beats.iter().enumerate() {
-                rows.push((format!("clock.{index}.after_round"), number_str(beat, "after_round")));
-                rows.push((format!("clock.{index}.encounter"), str_of(beat, "encounter")));
+                rows.push((
+                    format!("clock.{index}.after_round"),
+                    number_str(beat, "after_round"),
+                ));
+                rows.push((
+                    format!("clock.{index}.encounter"),
+                    str_of(beat, "encounter"),
+                ));
                 rows.push((format!("clock.{index}.text"), str_of(beat, "text")));
             }
         }
@@ -1295,13 +1629,25 @@ fn text_fields(doc: &Value, loc_id: &str) -> Vec<(String, String)> {
                 let words = feat
                     .get("words")
                     .and_then(Value::as_array)
-                    .map(|words| words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                    .map(|words| {
+                        words
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
                     .unwrap_or_default();
                 rows.push((format!("feat.{index}.words"), words));
                 let check = feat.get("check").cloned().unwrap_or(Value::Null);
-                rows.push((format!("feat.{index}.check.ability"), str_of(&check, "ability")));
+                rows.push((
+                    format!("feat.{index}.check.ability"),
+                    str_of(&check, "ability"),
+                ));
                 rows.push((format!("feat.{index}.check.dc"), number_str(&check, "dc")));
-                rows.push((format!("feat.{index}.check.partial"), number_str(&check, "partial")));
+                rows.push((
+                    format!("feat.{index}.check.partial"),
+                    number_str(&check, "partial"),
+                ));
                 let prose = feat.get("prose").cloned().unwrap_or(Value::Null);
                 for key in ["fail", "partial", "open"] {
                     rows.push((format!("feat.{index}.prose.{key}"), str_of(&prose, key)));
@@ -1318,12 +1664,23 @@ fn text_fields(doc: &Value, loc_id: &str) -> Vec<(String, String)> {
     }
     if let Some(npcs) = doc.get("npcs").and_then(Value::as_array) {
         for (index, npc) in npcs.iter().enumerate() {
-            rows.push((format!("npc.{index}.personality"), str_of(npc, "personality")));
-            rows.push((format!("npc.{index}.motivations"), str_of(npc, "motivations")));
+            rows.push((
+                format!("npc.{index}.personality"),
+                str_of(npc, "personality"),
+            ));
+            rows.push((
+                format!("npc.{index}.motivations"),
+                str_of(npc, "motivations"),
+            ));
             let knowledge = npc
                 .get("knowledge")
                 .and_then(Value::as_array)
-                .map(|rows| rows.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
                 .unwrap_or_default();
             rows.push((format!("npc.{index}.knowledge"), knowledge));
             for key in npc_line_keys(npc) {
@@ -1339,8 +1696,14 @@ fn text_fields(doc: &Value, loc_id: &str) -> Vec<(String, String)> {
     if let Some(aims) = doc.get("objectives").and_then(Value::as_array) {
         for (index, aim) in aims.iter().enumerate() {
             rows.push((format!("aim.{index}.name"), str_of(aim, "name")));
-            rows.push((format!("aim.{index}.description"), str_of(aim, "description")));
-            rows.push((format!("aim.{index}.requires_fact"), str_of(aim, "requires_fact")));
+            rows.push((
+                format!("aim.{index}.description"),
+                str_of(aim, "description"),
+            ));
+            rows.push((
+                format!("aim.{index}.requires_fact"),
+                str_of(aim, "requires_fact"),
+            ));
         }
     }
     if let Some(entries) = doc.get("journal").and_then(Value::as_array) {
@@ -1351,7 +1714,10 @@ fn text_fields(doc: &Value, loc_id: &str) -> Vec<(String, String)> {
             rows.push((format!("journal.{index}.text"), str_of(entry, "text")));
             let unlock = entry.get("unlock").cloned().unwrap_or(Value::Null);
             for key in ["item", "fact", "feature", "npc"] {
-                rows.push((format!("journal.{index}.unlock.{key}"), str_of(&unlock, key)));
+                rows.push((
+                    format!("journal.{index}.unlock.{key}"),
+                    str_of(&unlock, key),
+                ));
             }
         }
     }
@@ -1411,12 +1777,16 @@ pub fn apply(doc: &mut Value, loc_id: &str, key: &str, raw: &str) {
         apply_sound_key(doc, loc_id, rest, None, Some(gain));
         return;
     }
-    let Some(loc) = doc.get_mut("locations").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)) else {
+    let Some(loc) = doc
+        .get_mut("locations")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(index))
+    else {
         return;
     };
     match key {
-        "place.name" | "place.description" | "place.environment" | "place.draws" | "place.surface"
-        | "place.ambience" | "place.music" => {
+        "place.name" | "place.description" | "place.environment" | "place.draws"
+        | "place.surface" | "place.ambience" | "place.music" => {
             let field = key.trim_start_matches("place.");
             set_kept(loc, field, raw);
         }
@@ -1434,11 +1804,15 @@ pub fn apply(doc: &mut Value, loc_id: &str, key: &str, raw: &str) {
 
 pub fn apply_bool(doc: &mut Value, loc_id: &str, key: &str) {
     if let Some(rest) = key.strip_prefix("feat.") {
-        let Some((index, field)) = split_index(rest) else { return };
+        let Some((index, field)) = split_index(rest) else {
+            return;
+        };
         if field != "hidden" {
             return;
         }
-        let Some(loc_at) = loc_index(doc, loc_id) else { return };
+        let Some(loc_at) = loc_index(doc, loc_id) else {
+            return;
+        };
         let Some(feat) = doc
             .get_mut("locations")
             .and_then(Value::as_array_mut)
@@ -1458,11 +1832,17 @@ pub fn apply_bool(doc: &mut Value, loc_id: &str, key: &str) {
         return;
     }
     if let Some(rest) = key.strip_prefix("item.") {
-        let Some((index, field)) = split_index(rest) else { return };
+        let Some((index, field)) = split_index(rest) else {
+            return;
+        };
         if field != "tucked" {
             return;
         }
-        let Some(item) = doc.get_mut("items").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)) else {
+        let Some(item) = doc
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.get_mut(index))
+        else {
             return;
         };
         let on = !item.get("tucked").and_then(Value::as_bool).unwrap_or(false);
@@ -1475,16 +1855,24 @@ pub fn apply_bool(doc: &mut Value, loc_id: &str, key: &str) {
 }
 
 pub fn add_clock(doc: &mut Value, loc_id: &str) {
-    let Some(loc) = loc_mut(doc, loc_id) else { return };
+    let Some(loc) = loc_mut(doc, loc_id) else {
+        return;
+    };
     let clock = loc.entry("clock").or_insert_with(|| json!([]));
-    let Some(rows) = clock.as_array_mut() else { return };
+    let Some(rows) = clock.as_array_mut() else {
+        return;
+    };
     let after = rows.len() as i64 + 1;
     rows.push(json!({ "after_round": after, "do": "note" }));
 }
 
 pub fn remove_clock(doc: &mut Value, loc_id: &str, index: usize) {
-    let Some(loc) = loc_mut(doc, loc_id) else { return };
-    let Some(rows) = loc.get_mut("clock").and_then(Value::as_array_mut) else { return };
+    let Some(loc) = loc_mut(doc, loc_id) else {
+        return;
+    };
+    let Some(rows) = loc.get_mut("clock").and_then(Value::as_array_mut) else {
+        return;
+    };
     if index < rows.len() {
         rows.remove(index);
     }
@@ -1494,7 +1882,9 @@ pub fn remove_clock(doc: &mut Value, loc_id: &str, index: usize) {
 }
 
 pub fn add_layer(doc: &mut Value, loc_id: &str) {
-    let Some(loc) = loc_mut(doc, loc_id) else { return };
+    let Some(loc) = loc_mut(doc, loc_id) else {
+        return;
+    };
     let layers = loc.entry("ambience_layers").or_insert_with(|| json!([]));
     if let Some(rows) = layers.as_array_mut() {
         rows.push(json!({ "file": "", "gain": 0.32 }));
@@ -1502,7 +1892,9 @@ pub fn add_layer(doc: &mut Value, loc_id: &str) {
 }
 
 pub fn remove_layer(doc: &mut Value, loc_id: &str, index: usize) {
-    let Some(loc) = loc_mut(doc, loc_id) else { return };
+    let Some(loc) = loc_mut(doc, loc_id) else {
+        return;
+    };
     if let Some(rows) = loc.get_mut("ambience_layers").and_then(Value::as_array_mut) {
         if index < rows.len() {
             rows.remove(index);
@@ -1548,12 +1940,21 @@ pub fn remove_journal(doc: &mut Value, index: usize) {
 
 fn loc_mut<'a>(doc: &'a mut Value, loc_id: &str) -> Option<&'a mut serde_json::Map<String, Value>> {
     let index = loc_index(doc, loc_id)?;
-    doc.get_mut("locations")?.as_array_mut()?.get_mut(index)?.as_object_mut()
+    doc.get_mut("locations")?
+        .as_array_mut()?
+        .get_mut(index)?
+        .as_object_mut()
 }
 
 fn apply_aim(doc: &mut Value, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
-    let Some(row) = doc.get_mut("objectives").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)) else {
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
+    let Some(row) = doc
+        .get_mut("objectives")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(index))
+    else {
         return;
     };
     let trimmed = raw.trim();
@@ -1571,8 +1972,14 @@ fn apply_aim(doc: &mut Value, rest: &str, raw: &str) {
 }
 
 fn apply_journal(doc: &mut Value, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
-    let Some(row) = doc.get_mut("journal").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)) else {
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
+    let Some(row) = doc
+        .get_mut("journal")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(index))
+    else {
         return;
     };
     let trimmed = raw.trim();
@@ -1607,16 +2014,28 @@ fn apply_journal(doc: &mut Value, rest: &str, raw: &str) {
 }
 
 fn apply_item(doc: &mut Value, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
-    let Some(item) = doc.get_mut("items").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)) else {
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
+    let Some(item) = doc
+        .get_mut("items")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(index))
+    else {
         return;
     };
     item[field] = json!(raw);
 }
 
 fn apply_npc(doc: &mut Value, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
-    let Some(npc) = doc.get_mut("npcs").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)) else {
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
+    let Some(npc) = doc
+        .get_mut("npcs")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.get_mut(index))
+    else {
         return;
     };
     if field == "knowledge" {
@@ -1636,7 +2055,9 @@ fn apply_npc(doc: &mut Value, rest: &str, raw: &str) {
 }
 
 fn apply_feat(doc: &mut Value, loc_at: usize, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
     let Some(feat) = doc
         .get_mut("locations")
         .and_then(Value::as_array_mut)
@@ -1686,7 +2107,9 @@ fn apply_feat(doc: &mut Value, loc_at: usize, rest: &str, raw: &str) {
 }
 
 fn apply_clock(doc: &mut Value, loc_at: usize, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
     let Some(beat) = doc
         .get_mut("locations")
         .and_then(Value::as_array_mut)
@@ -1715,7 +2138,9 @@ fn apply_clock(doc: &mut Value, loc_at: usize, rest: &str, raw: &str) {
 }
 
 fn apply_layer(doc: &mut Value, loc_at: usize, rest: &str, raw: &str) {
-    let Some((index, field)) = split_index(rest) else { return };
+    let Some((index, field)) = split_index(rest) else {
+        return;
+    };
     let Some(row) = doc
         .get_mut("locations")
         .and_then(Value::as_array_mut)
@@ -1734,10 +2159,19 @@ fn apply_layer(doc: &mut Value, loc_at: usize, rest: &str, raw: &str) {
     }
 }
 
-fn apply_sound_key(doc: &mut Value, loc_id: &str, rest: &str, file: Option<&str>, gain: Option<f64>) {
+fn apply_sound_key(
+    doc: &mut Value,
+    loc_id: &str,
+    rest: &str,
+    file: Option<&str>,
+    gain: Option<f64>,
+) {
     let mut parts = rest.splitn(3, '.');
     let kind = parts.next().unwrap_or("");
-    let index: usize = parts.next().and_then(|text| text.parse().ok()).unwrap_or(usize::MAX);
+    let index: usize = parts
+        .next()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(usize::MAX);
     let cue = parts.next().unwrap_or("");
     if cue.is_empty() || index == usize::MAX {
         return;
@@ -1755,8 +2189,14 @@ fn apply_sound_key(doc: &mut Value, loc_id: &str, rest: &str, file: Option<&str>
                 .and_then(Value::as_array_mut)
                 .and_then(|rows| rows.get_mut(index))
         }
-        "item" => doc.get_mut("items").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)),
-        "npc" => doc.get_mut("npcs").and_then(Value::as_array_mut).and_then(|rows| rows.get_mut(index)),
+        "item" => doc
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.get_mut(index)),
+        "npc" => doc
+            .get_mut("npcs")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.get_mut(index)),
         _ => None,
     };
     let Some(target) = target else { return };
@@ -1764,13 +2204,21 @@ fn apply_sound_key(doc: &mut Value, loc_id: &str, rest: &str, file: Option<&str>
 }
 
 fn write_sound(target: &mut Value, cue: &str, file: Option<&str>, gain: Option<f64>) {
-    let current = target.get("sounds").and_then(|sounds| sounds.get(cue)).cloned().unwrap_or(Value::Null);
+    let current = target
+        .get("sounds")
+        .and_then(|sounds| sounds.get(cue))
+        .cloned()
+        .unwrap_or(Value::Null);
     let (have_file, have_gain) = match &current {
         Value::String(text) => (text.clone(), 0.7),
         Value::Object(_) => (
             {
                 let name = str_of(&current, "file");
-                if name.is_empty() { str_of(&current, "name") } else { name }
+                if name.is_empty() {
+                    str_of(&current, "name")
+                } else {
+                    name
+                }
             },
             current.get("gain").and_then(Value::as_f64).unwrap_or(0.7),
         ),
@@ -1784,7 +2232,10 @@ fn write_sound(target: &mut Value, cue: &str, file: Option<&str>, gain: Option<f
     } else {
         target["sounds"][cue] = json!({ "file": file, "gain": gain });
     }
-    let empty = target["sounds"].as_object().map(|map| map.is_empty()).unwrap_or(true);
+    let empty = target["sounds"]
+        .as_object()
+        .map(|map| map.is_empty())
+        .unwrap_or(true);
     if empty {
         target.as_object_mut().map(|map| map.remove("sounds"));
     }
@@ -1809,11 +2260,19 @@ fn set_kept(value: &mut Value, field: &str, raw: &str) {
 }
 
 fn split_commas(raw: &str) -> Vec<String> {
-    raw.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect()
+    raw.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn split_lines(raw: &str) -> Vec<String> {
-    raw.split('\n').map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect()
+    raw.split('\n')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn split_index(rest: &str) -> Option<(usize, String)> {
@@ -1861,10 +2320,23 @@ mod tests {
         apply(&mut doc, "dock", "soundgain.feat.0.open", "0.9");
         assert_eq!(doc["locations"][0]["ambience_gain"], json!(0.4));
         assert_eq!(doc["locations"][0]["music_gain"], json!(0.2));
-        assert_eq!(doc["locations"][0]["ambience_layers"][0]["gain"], json!(0.15));
-        assert_eq!(doc["locations"][0]["features"][0]["sounds"]["fail"]["gain"], json!(0.3));
-        assert_eq!(doc["locations"][0]["features"][0]["sounds"]["fail"]["file"], json!("a.mp3"));
-        assert!(doc["locations"][0]["features"][0]["sounds"].get("open").is_none());
+        assert_eq!(
+            doc["locations"][0]["ambience_layers"][0]["gain"],
+            json!(0.15)
+        );
+        assert_eq!(
+            doc["locations"][0]["features"][0]["sounds"]["fail"]["gain"],
+            json!(0.3)
+        );
+        assert_eq!(
+            doc["locations"][0]["features"][0]["sounds"]["fail"]["file"],
+            json!("a.mp3")
+        );
+        assert!(
+            doc["locations"][0]["features"][0]["sounds"]
+                .get("open")
+                .is_none()
+        );
         apply(&mut doc, "dock", "clock.0.encounter", "  ");
         assert!(doc["locations"][0]["clock"][0].get("encounter").is_none());
         apply(&mut doc, "dock", "clock.0.text", "");
@@ -1872,7 +2344,10 @@ mod tests {
         remove_clock(&mut doc, "dock", 0);
         assert!(doc["locations"][0].get("clock").is_none());
         apply(&mut doc, "dock", "feat.0.words", "red, wax");
-        assert_eq!(doc["locations"][0]["features"][0]["words"], json!(["red", "wax"]));
+        assert_eq!(
+            doc["locations"][0]["features"][0]["words"],
+            json!(["red", "wax"])
+        );
         apply_bool(&mut doc, "dock", "feat.0.hidden");
         assert!(doc["locations"][0]["features"][0].get("hidden").is_none());
         apply(&mut doc, "dock", "feat.0.check.ability", "");

@@ -1,0 +1,10 @@
+---
+description: The implementing agent records which review roles were not performed
+alwaysApply: true
+---
+
+# Independent review
+
+On a new mechanic or a visible Studio surface, the author is not the only judge. `docs/quality/agent-roles.md` lists the roles.
+
+Say which roles this change covered and which evidence is still missing. Do not mark `docs/acceptance` complete in the same breath as the implementation. P1A-12 and any other `partial` item stay partial until the required evidence files exist.

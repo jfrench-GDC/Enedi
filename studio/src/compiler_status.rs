@@ -1,13 +1,13 @@
 //! Counts, offered actions, and field errors from the in-process compiler.
 //!
-//! A blank ruleset is imported and compiled with `enedi_core`. The input is the
-//! procedure document plus the character, kit, world, and book advice stored on
-//! the book. A field the procedure importer leaves outside its scope, and does
-//! not execute, is named on the status. A family ruleset is compiled by the
-//! Python profile compiler, which this process cannot call. Those pages say so.
-//! They do not invent a second compiler.
+//! A blank ruleset is compiled with `enedi_core::document::compile_bundle`. The
+//! input is the whole editable book: procedures, characters, kit, world, engine
+//! values, and book advice. A gap or a prose cost is a diagnostic. A book with
+//! no procedures still publishes the other definitions. A family ruleset is
+//! compiled by the Python profile compiler, which this process cannot call.
+//! Those pages say so. They do not invent a second compiler.
 
-use enedi_core::{compile, migration, model::Ruleset};
+use enedi_core::document::compile_bundle;
 use rune::{El, col};
 use rune_kit::Kit;
 use serde_json::{Map, Value, json};
@@ -17,44 +17,8 @@ use crate::shell;
 
 pub const UNAVAILABLE: &str = "This ruleset is compiled by the Python profile compiler. Studio cannot call that compiler from here, so these counts, Runs badges, and offered actions are not taken from a second compiler.";
 
-/// Operations a versioned kit play may name. The same list the procedure host uses.
-const PLAY_OPERATIONS: &[&str] = &[
-    "roll",
-    "read",
-    "compare",
-    "set",
-    "adjust",
-    "condition",
-    "choice",
-    "wait",
-    "call",
-    "repeat",
-    "branch",
-    "commit",
-    "cancel",
-    "draw",
-    "shuffle",
-    "move",
-    "reveal",
-    "search",
-    "exchange",
-    "exhaust",
-    "ready",
-    "token_draw",
-    "token_transfer",
-    "token_face",
-    "token_return",
-    "effect",
-    "emit",
-    "end",
-    "advance",
-    "unlock",
-    "target",
-    "reroll",
-];
-
 pub enum CompilerView {
-    /// `import_checks` produced a ruleset and `compile` accepted it.
+    /// The document compiler published a plan.
     Ready {
         procedures: usize,
         values: usize,
@@ -84,31 +48,7 @@ pub fn view(s: &Studio) -> CompilerView {
     }
     let procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
     let source = authored_source(book, &procedures);
-    let pending = unexecuted(&source);
-    let rows = procedures.get("procedures").and_then(Value::as_array);
-    if rows.is_none_or(|rows| rows.is_empty()) {
-        if pending.is_empty() {
-            return CompilerView::Ready {
-                procedures: 0,
-                values: 0,
-                actions: Vec::new(),
-            };
-        }
-        return CompilerView::Faults(pending);
-    }
-    match migration::import_checks(&source) {
-        Ok(imported) => {
-            if !pending.is_empty() {
-                return CompilerView::Faults(pending);
-            }
-            ready(&imported)
-        }
-        Err(message) => {
-            let mut faults = faults_from(&message);
-            faults.extend(pending);
-            CompilerView::Faults(faults)
-        }
-    }
+    ready_bundle(&compile_bundle(&source))
 }
 
 /// Actions the compiler published. `None` when it did not produce a plan.
@@ -128,12 +68,12 @@ pub fn notice(s: &Studio, k: &Kit, page: &str) -> El {
         CompilerView::Faults(faults) => fault_column(k, page, &faults),
         CompilerView::Ready {
             procedures,
+            values,
             actions,
-            ..
         } => shell::prose(
             k,
             &format!(
-                "{procedures} procedures and {} offered actions come from the compiler.",
+                "{procedures} procedures, {values} definitions, and {} offered actions come from the compiler.",
                 actions.len()
             ),
         )
@@ -162,18 +102,11 @@ fn fault_column(k: &Kit, page: &str, faults: &[Fault]) -> El {
 }
 
 fn fault_key(page: &str, fault: &Fault) -> String {
-    if fault.path.is_empty() {
-        format!("{page}-compiler-{}", fault.code)
-    } else {
-        format!(
-            "{page}-compiler-{}-{}",
-            fault.code,
-            fault.path.replace(['.', '/'], "-")
-        )
-    }
+    // The page looks this code up. The path stays in the message.
+    format!("{page}-compiler-{}", fault.code)
 }
 
-/// Procedure document plus the character, kit, world, and book advice on this book.
+/// Procedure document plus the character, kit, world, engine values, and book advice.
 fn authored_source(book: &Book, procedures: &Value) -> Value {
     let advice: Vec<Value> = book
         .advice
@@ -181,6 +114,15 @@ fn authored_source(book: &Book, procedures: &Value) -> Value {
         .map(|note| json!({"id": note.id, "text": note.text, "rule": note.rule}))
         .collect();
     let kit = serde_json::to_value(&book.kit).unwrap_or_else(|_| json!({}));
+    let mut rules = Map::new();
+    for (key, value) in &book.mechanics {
+        if key == "procedures" {
+            continue;
+        }
+        if value.as_i64().is_some() || value.is_boolean() {
+            rules.insert(key.clone(), value.clone());
+        }
+    }
     json!({
         "family": "blank",
         "sheet": "written",
@@ -190,528 +132,64 @@ fn authored_source(book: &Book, procedures: &Value) -> Value {
         "characters": book.characters,
         "kit": kit,
         "world": book.world,
+        "rules": rules,
         "book": {"advice": advice},
     })
 }
 
-/// Fields the procedure importer does not execute.
-///
-/// Clocks, a condition without a modifier, and a sheet number the owner still
-/// matches are executed by the profile compiler, so they are not listed here.
-/// Book advice is stored with the document and is not a rule.
-fn unexecuted(source: &Value) -> Vec<Fault> {
-    let mut faults = Vec::new();
-    character_fields(source, &mut faults);
-    if let Some(kit) = source.get("kit") {
-        kit_fields(kit, &mut faults);
-    }
-    if let Some(world) = source.get("world") {
-        world_fields(world, &mut faults);
-    }
-    faults
-}
-
-fn character_fields(source: &Value, faults: &mut Vec<Fault>) {
-    let characters = source.get("characters").and_then(Value::as_array);
-    if let Some(rows) = characters {
-        for character in rows {
-            let Some(who) = character.as_object() else {
-                continue;
-            };
-            let id = text_at(who, "id").unwrap_or("character");
-            for field in who
-                .get("fields")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(field) = field.as_object() else {
-                    continue;
-                };
-                if field.get("type").and_then(Value::as_str) != Some("number") {
-                    continue;
-                }
-                let field_id = text_at(field, "id").unwrap_or("");
-                faults.push(named(
-                    &format!("characters.{id}.fields.{field_id}"),
-                    "NOT_EXECUTABLE",
-                    "an owned field is not a global resource",
-                ));
-            }
-        }
-    }
-    let Some(sheet) = source.get("character").and_then(Value::as_object) else {
-        return;
-    };
-    for field in sheet
-        .get("fields")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(field) = field.as_object() else {
-            continue;
-        };
-        if field
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|ty| ty != "number")
-        {
-            continue;
-        }
-        let Some(field_id) = text_at(field, "id").filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        let low = whole(field.get("min"), 0);
-        let initial = whole(field.get("initial"), low);
-        refuse_collapsed(characters, field_id, initial, faults);
-    }
-    for track in sheet
-        .get("tracks")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(track) = track.as_object() else {
-            continue;
-        };
-        let Some(track_id) = text_at(track, "id").filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        let low = whole(track.get("min"), 0);
-        let initial = whole(track.get("initial"), low);
-        refuse_collapsed(characters, track_id, initial, faults);
-    }
-}
-
-fn refuse_collapsed(
-    characters: Option<&Vec<Value>>,
-    key: &str,
-    initial: i64,
-    faults: &mut Vec<Fault>,
-) {
-    let owned = owned_numbers(characters, key);
-    let distinct: std::collections::BTreeSet<i64> = owned.iter().map(|(_, value)| *value).collect();
-    let (code, message) = if distinct.len() > 1 {
-        ("OWNER_COLLISION", "owned values stay with their owner")
-    } else if !distinct.is_empty() && !distinct.contains(&initial) {
-        ("NOT_EXECUTABLE", "an owned value is not a global resource")
-    } else {
-        return;
-    };
-    for (who, _) in &owned {
-        faults.push(named(&format!("characters.{who}.{key}"), code, message));
-    }
-}
-
-fn owned_numbers(characters: Option<&Vec<Value>>, key: &str) -> Vec<(String, i64)> {
-    let Some(rows) = characters else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for who in rows {
-        let Some(map) = who.as_object() else { continue };
-        let Some(value) = map.get(key).and_then(Value::as_i64) else {
-            continue;
-        };
-        let id = text_at(map, "id").unwrap_or("character").to_string();
-        found.push((id, value));
-    }
-    found
-}
-
-fn kit_fields(kit: &Value, faults: &mut Vec<Fault>) {
-    if let Some(items) = kit.get("items").and_then(Value::as_object) {
-        for (item_id, item) in items {
-            let Some(item) = item.as_object() else {
-                continue;
-            };
-            let item_key = entry_id(item, item_id);
-            if item.contains_key("light") {
-                faults.push(named(
-                    &format!("kit.items.{item_key}.light"),
-                    "NOT_EXECUTABLE",
-                    "an item's light is not a global resource",
-                ));
-            }
-            for play in item
-                .get("plays")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(message) = cost_message(play.get("cost")) {
-                    faults.push(named(
-                        &format!("kit.items.{item_key}.plays"),
-                        "INVALID",
-                        message,
-                    ));
-                }
-            }
-        }
-    }
-    for kind in ["items", "cards", "tokens", "dice", "enemies"] {
-        let Some(table) = kit_table(kit, kind) else {
-            continue;
-        };
-        for (key, row) in table {
-            let Some(row) = row.as_object() else { continue };
-            let ident = entry_id(row, key);
-            let mut abilities = false;
-            for source in ["abilities", "plays"] {
-                for play in row
-                    .get(source)
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    match play_ability(play) {
-                        Play::Skip => {}
-                        Play::Ability => abilities = true,
-                        Play::Refused(message) => {
-                            faults.push(named(&format!("kit.{kind}.{ident}"), "INVALID", message));
-                        }
-                    }
-                }
-            }
-            let sides = kind == "dice" && row.get("sides").and_then(Value::as_i64).is_some();
-            if abilities || sides {
-                faults.push(named(
-                    &format!("definitions.templates.{ident}"),
-                    "NOT_EXECUTABLE",
-                    "templates are not executed by this host",
-                ));
-            }
-        }
-    }
-}
-
-fn kit_table<'a>(kit: &'a Value, kind: &str) -> Option<&'a Map<String, Value>> {
-    match kit.get(kind) {
-        Some(Value::Object(table)) => Some(table),
-        _ => kit
-            .get("tables")
-            .and_then(|tables| tables.get(kind))
-            .and_then(Value::as_object),
-    }
-}
-
-fn world_fields(world: &Value, faults: &mut Vec<Fault>) {
-    if let Some(climates) = world.get("climates").and_then(Value::as_object) {
-        for (climate_id, row) in climates {
-            let Some(row) = row.as_object() else { continue };
-            for field in ["severity", "vision", "sanity"] {
-                if row.contains_key(field) {
-                    faults.push(named(
-                        &format!("world.climates.{climate_id}.{field}"),
-                        "NOT_EXECUTABLE",
-                        "a climate value stays on the climate",
-                    ));
-                }
-            }
-        }
-    }
-    if let Some(places) = world.get("places").and_then(Value::as_object) {
-        for (key, row) in places {
-            let Some(row) = row.as_object() else { continue };
-            let ident = entry_id(row, key);
-            if ident.is_empty() {
-                continue;
-            }
-            faults.push(named(
-                &format!("definitions.places.{ident}"),
-                "NOT_EXECUTABLE",
-                "places are not executed by this host",
-            ));
-        }
-    }
-    if let Some(conditions) = world.get("conditions").and_then(Value::as_object) {
-        for (key, row) in conditions {
-            let Some(row) = row.as_object() else { continue };
-            let ident = entry_id(row, key);
-            if ident.is_empty() || !row.contains_key("modifier") {
-                continue;
-            }
-            faults.push(named(
-                &format!("world.conditions.{ident}.modifier"),
-                "NOT_EXECUTABLE",
-                "a condition modifier is not a global resource",
-            ));
-        }
-    }
-    for table in table_rows(world) {
-        let Some(table) = table.as_object() else {
-            continue;
-        };
-        let ident = entry_id(table, "table");
-        faults.push(named(
-            &format!("definitions.tables.{ident}"),
-            "NOT_EXECUTABLE",
-            "tables are not executed by this host",
-        ));
-        let path = format!("world.tables.{ident}");
-        let rows: Vec<&Value> = table
-            .get("rows")
+fn ready_bundle(bundle: &Value) -> CompilerView {
+    if bundle.get("ok").and_then(Value::as_bool) != Some(true) {
+        let rows = bundle
+            .get("diagnostics")
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|row| row.is_object())
-            .collect();
-        if let (Some(low), Some(high)) = (
-            table.get("min").and_then(Value::as_i64),
-            table.get("max").and_then(Value::as_i64),
-        ) {
-            for (suffix, message) in coverage_messages(&rows, low, high) {
-                faults.push(named(&format!("{path}{suffix}"), "COVERAGE", &message));
-            }
-        }
-        for row in &rows {
-            let consumer = row
-                .get("consumer")
-                .and_then(Value::as_str)
-                .filter(|text| !text.trim().is_empty());
-            let output = row
-                .get("output")
-                .and_then(Value::as_str)
-                .filter(|text| !text.trim().is_empty());
-            if consumer.or(output).is_none() {
-                let name = row
-                    .get("name")
+            .cloned()
+            .unwrap_or_default();
+        let faults = rows
+            .iter()
+            .map(|row| {
+                let code = row
+                    .get("code")
                     .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .unwrap_or("row");
-                faults.push(named(
-                    &format!("{path}.{name}"),
-                    "MISSING_REFERENCE",
-                    "every band needs a consumer",
-                ));
-            }
-        }
-    }
-}
-
-fn table_rows(world: &Value) -> Vec<&Value> {
-    match world.get("tables") {
-        Some(Value::Array(rows)) => rows.iter().filter(|row| row.is_object()).collect(),
-        Some(Value::Object(map)) => map.values().filter(|row| row.is_object()).collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn coverage_messages(rows: &[&Value], low: i64, high: i64) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    let mut intervals = Vec::new();
-    for row in rows {
-        let name = row
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .or_else(|| {
-                row.get("result")
+                    .unwrap_or("error")
+                    .to_string();
+                let path = row.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+                let text = row
+                    .get("message")
                     .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
+                    .unwrap_or("The compiler refused this document.");
+                Fault {
+                    code,
+                    path: path.clone(),
+                    message: if path.is_empty() {
+                        text.to_string()
+                    } else {
+                        format!("{path} {text}")
+                    },
+                }
             })
-            .unwrap_or("row");
-        let Some(start) = row.get("min").and_then(Value::as_i64) else {
-            continue;
-        };
-        let Some(end) = row.get("max").and_then(Value::as_i64) else {
-            continue;
-        };
-        if start > end {
-            found.push((
-                format!(".{name}"),
-                format!("reversed coverage {start}–{end}"),
-            ));
-            continue;
-        }
-        if start < low || end > high {
-            found.push((
-                format!(".{name}"),
-                format!("{name} is outside {low}–{high}"),
-            ));
-        }
-        intervals.push((start, end, name.to_string()));
+            .collect();
+        return CompilerView::Faults(faults);
     }
-    intervals.sort();
-    for pair in intervals.windows(2) {
-        let (_, end, name) = &pair[0];
-        let (next, _, other) = &pair[1];
-        if next <= end {
-            found.push((
-                String::new(),
-                format!("overlapping coverage {name} and {other}"),
-            ));
-        }
-    }
-    let mut cursor = low;
-    for (start, end, _) in &intervals {
-        if *start > cursor {
-            found.push((
-                String::new(),
-                format!("missing coverage {cursor}–{}", start - 1),
-            ));
-        }
-        cursor = cursor.max(end + 1);
-    }
-    if cursor <= high {
-        found.push((String::new(), format!("missing coverage {cursor}–{high}")));
-    }
-    found
-}
-
-enum Play {
-    Skip,
-    Ability,
-    Refused(&'static str),
-}
-
-fn play_ability(play: &Value) -> Play {
-    if !play.is_object() {
-        return Play::Skip;
-    }
-    match versioned_effect(play.get("effect")) {
-        Effect::Absent => return Play::Skip,
-        Effect::Refused(message) => return Play::Refused(message),
-        Effect::Ready => {}
-    }
-    match cost_message(play.get("cost")) {
-        Some(message) => Play::Refused(message),
-        None if play.get("cost").is_some_and(Value::is_object) => Play::Ability,
-        None => Play::Refused("a cost is a resource and a positive amount"),
-    }
-}
-
-enum Effect {
-    Absent,
-    Ready,
-    Refused(&'static str),
-}
-
-fn versioned_effect(effect: Option<&Value>) -> Effect {
-    let Some(effect) = effect.and_then(Value::as_object) else {
-        return Effect::Absent;
-    };
-    if !effect.contains_key("operation") {
-        let prose = effect.contains_key("kind")
-            || ["damage", "status", "status_rounds", "journal", "sanity"]
-                .iter()
-                .any(|key| effect.contains_key(*key));
-        return if prose {
-            Effect::Absent
-        } else {
-            Effect::Refused("unsupported effect")
-        };
-    }
-    let operation = effect
-        .get("operation")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let target = effect.get("target").and_then(Value::as_str).is_some();
-    let amount = effect.get("amount").and_then(Value::as_i64).is_some();
-    let parameters = effect.get("parameters").is_none_or(Value::is_object);
-    if !PLAY_OPERATIONS.contains(&operation) || !target || !amount || !parameters {
-        Effect::Refused("unsupported effect")
-    } else {
-        Effect::Ready
-    }
-}
-
-fn cost_message(cost: Option<&Value>) -> Option<&'static str> {
-    match cost {
-        Some(Value::String(text)) if !text.trim().is_empty() => {
-            Some("a prose cost is not an evaluator")
-        }
-        Some(Value::String(_)) | None | Some(Value::Null) => None,
-        Some(Value::Object(cost)) => {
-            let resource = cost
-                .get("resource")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            let amount = cost.get("amount").and_then(Value::as_i64);
-            if resource.is_empty() || amount.is_none_or(|value| value < 1) {
-                Some("a cost is a resource and a positive amount")
-            } else {
-                None
-            }
-        }
-        Some(_) => Some("a play names its cost"),
-    }
-}
-
-fn named(path: &str, code: &str, message: &str) -> Fault {
-    Fault {
-        code: code.into(),
-        path: path.into(),
-        message: format!("{path} {code}: {message}"),
-    }
-}
-
-fn entry_id(row: &Map<String, Value>, fallback: &str) -> String {
-    text_at(row, "id")
-        .filter(|id| !id.is_empty())
-        .unwrap_or(fallback)
-        .to_string()
-}
-
-fn text_at<'a>(row: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    row.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-}
-
-fn whole(value: Option<&Value>, default: i64) -> i64 {
-    value.and_then(Value::as_i64).unwrap_or(default)
-}
-
-fn ready(imported: &Value) -> CompilerView {
-    let Ok(ruleset) = serde_json::from_value::<Ruleset>(imported["draft"].clone()) else {
-        return CompilerView::Faults(vec![Fault {
-            code: "error".into(),
-            path: String::new(),
-            message: "The imported draft could not be read.".into(),
-        }]);
-    };
-    let report = compile(&ruleset);
-    if !report.diagnostics.is_empty() {
-        return CompilerView::Faults(
-            report
-                .diagnostics
-                .iter()
-                .map(|row| Fault {
-                    code: row.code.into(),
-                    path: String::new(),
-                    message: format!("{} {}: {}", row.path, row.code, row.message),
-                })
-                .collect(),
-        );
-    }
-    let procedures = report
-        .index
-        .values()
-        .filter(|path| path.contains("/procedures/"))
-        .count();
-    let values = report
-        .index
-        .values()
-        .filter(|path| path.contains("/values/"))
-        .count();
-    let mut actions = Vec::new();
-    for keys in report.actions.values() {
-        for key in keys {
-            let id = key.rsplit('.').next().unwrap_or(key);
-            let label = ruleset
-                .presentation
-                .labels
-                .get(&format!("actor.procedure.{id}"))
-                .cloned()
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| id.to_string());
-            actions.push((id.to_string(), label));
-        }
-    }
+    let procedures = bundle
+        .pointer("/counts/procedures")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let values = bundle
+        .pointer("/counts/values")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let actions = bundle
+        .get("actions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some((
+                row.get("id")?.as_str()?.to_string(),
+                row.get("label")?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
     CompilerView::Ready {
         procedures,
         values,
@@ -719,34 +197,6 @@ fn ready(imported: &Value) -> CompilerView {
     }
 }
 
-fn faults_from(message: &str) -> Vec<Fault> {
-    if let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(message) {
-        let faults: Vec<Fault> = rows
-            .iter()
-            .filter_map(|row| {
-                let code = row.get("code").and_then(Value::as_str)?.to_string();
-                let path = row.get("path").and_then(Value::as_str).unwrap_or("");
-                let text = row
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or(message);
-                Some(Fault {
-                    code,
-                    path: String::new(),
-                    message: format!("{path} {text}"),
-                })
-            })
-            .collect();
-        if !faults.is_empty() {
-            return faults;
-        }
-    }
-    vec![Fault {
-        code: "error".into(),
-        path: String::new(),
-        message: message.to_string(),
-    }]
-}
 
 #[cfg(test)]
 mod tests {
@@ -895,39 +345,28 @@ mod tests {
                 source["book"]["advice"][0]["text"],
                 "This sentence is not a rule."
             );
-            let imported =
-                migration::import_checks(&source).expect("the procedure section still imports");
-            assert_eq!(imported["scope"], "procedures_only");
-            let outside: Vec<&str> = imported["outside_scope"]
+            let compiled = compile_bundle(&source);
+            assert_eq!(compiled["ok"], json!(false));
+            let fields = compiled["draft"]["rules"]["fields"].as_array().expect("fields");
+            assert!(fields.iter().any(|field| field["owner"] == "ada" && field["id"] == "nerve" && field["initial"]["number"] == 2));
+            assert!(fields.iter().any(|field| field["owner"] == "lamp" && field["id"] == "light" && field["initial"]["number"] == 2));
+            assert!(fields.iter().any(|field| field["owner"] == "fog" && field["id"] == "severity"));
+            assert!(compiled["draft"]["rules"]["places"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter_map(Value::as_str)
-                .collect();
-            for key in ["character", "characters", "kit", "world", "book"] {
-                assert!(outside.contains(&key), "{key} was dropped: {outside:?}");
-            }
+                .any(|place| place["id"] == "room"));
+            assert!(compiled["draft"]["rules"]["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|procedure| procedure["id"] == "gift-send"));
         }
 
         let CompilerView::Faults(faults) = view(&studio) else {
-            panic!("unexecuted fields should refuse the plan");
+            panic!("a table gap should refuse the plan");
         };
-        let paths: Vec<&str> = faults
-            .iter()
-            .filter(|fault| fault.code == "NOT_EXECUTABLE")
-            .map(|fault| fault.path.as_str())
-            .collect();
-        for path in [
-            "characters.ada.nerve",
-            "kit.items.lamp.light",
-            "definitions.templates.gift",
-            "world.climates.fog.severity",
-            "world.conditions.wet.modifier",
-            "definitions.places.room",
-            "definitions.tables.omen",
-        ] {
-            assert!(paths.contains(&path), "missing {path} in {paths:?}");
-        }
+        assert!(faults.iter().all(|fault| fault.code != "NOT_EXECUTABLE"), "{faults:?}");
         assert!(faults.iter().any(|fault| fault.code == "COVERAGE" && fault.message.contains("missing coverage")));
 
         book_mut(&mut studio).kit.items.insert(
@@ -949,10 +388,16 @@ mod tests {
             "lamp".into(),
             json!({"id": "lamp", "name": "Lamp", "light": 2}),
         );
-        let CompilerView::Faults(faults) = view(&studio) else {
-            panic!("an unexecuted light should not be dropped");
+        let CompilerView::Ready {
+            procedures,
+            values,
+            ..
+        } = view(&studio)
+        else {
+            panic!("a lamp with no procedure is still a definition");
         };
-        assert!(faults.iter().any(|fault| fault.code == "NOT_EXECUTABLE" && fault.path == "kit.items.lamp.light"));
+        assert_eq!(procedures, 0);
+        assert!(values >= 1, "the lamp's light was dropped");
     }
 
     #[test]

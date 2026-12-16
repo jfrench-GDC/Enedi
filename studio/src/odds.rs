@@ -127,12 +127,19 @@ impl CheckStudy {
         } else {
             self.sides - need + 1
         };
-        let percent = if self.sides == 0 { 0 } else { faces * 100 / self.sides };
+        let percent = if self.sides == 0 {
+            0
+        } else {
+            faces * 100 / self.sides
+        };
         CheckReading {
             need,
             faces,
             percent,
-            explanation: format!("Needs {need} or better. {faces} of {} faces. {percent}%.", self.sides),
+            explanation: format!(
+                "Needs {need} or better. {faces} of {} faces. {percent}%.",
+                self.sides
+            ),
             trace: format!(
                 "d{} + Insight {} − fog {} against {}.",
                 self.sides, self.ability, self.penalty, self.target
@@ -155,7 +162,10 @@ impl CheckStudy {
     }
 
     pub fn reroll_line(&self) -> String {
-        format!("Reroll, apart from the first roll: {}%.", self.reroll_percent())
+        format!(
+            "Reroll, apart from the first roll: {}%.",
+            self.reroll_percent()
+        )
     }
 
     /// Remember the page's dirty flag with the target, then mark the study edited.
@@ -163,7 +173,11 @@ impl CheckStudy {
         if target == self.target {
             return studio_dirty;
         }
-        self.undo.push(CheckSnap { target: self.target, dirty: self.dirty, studio_dirty });
+        self.undo.push(CheckSnap {
+            target: self.target,
+            dirty: self.dirty,
+            studio_dirty,
+        });
         self.redo.clear();
         self.target = target;
         self.dirty = true;
@@ -198,11 +212,19 @@ impl CheckStudy {
 
 fn pct(p: f64) -> String {
     let n = (p * 100.0).round() as i64;
-    if p > 0.0 && n == 0 { "<1%".into() } else { format!("{n}%") }
+    if p > 0.0 && n == 0 {
+        "<1%".into()
+    } else {
+        format!("{n}%")
+    }
 }
 
 fn signed(n: i64) -> String {
-    if n >= 0 { format!("+{n}") } else { n.to_string() }
+    if n >= 0 {
+        format!("+{n}")
+    } else {
+        n.to_string()
+    }
 }
 
 pub fn blocks(book: &Book) -> Vec<Block> {
@@ -227,7 +249,10 @@ pub fn blocks(book: &Book) -> Vec<Block> {
                 .collect();
             lines.push(format!("Proficiency {bonus}: {}", chances.join(" · ")));
         }
-        out.push(Block { title: "A d20 check by proficiency".into(), lines });
+        out.push(Block {
+            title: "A d20 check by proficiency".into(),
+            lines,
+        });
     } else if has(book, "dc_easy") && has(book, "dc_medium") && has(book, "dc_hard") {
         let (count, sides, add) = die_of(book, "die", (1, 20, 0));
         let dcs = [
@@ -239,11 +264,20 @@ pub fn blocks(book: &Book) -> Vec<Block> {
         for bonus in [0, 2, 4, 6] {
             let chances: Vec<String> = dcs
                 .iter()
-                .map(|(name, dc)| format!("{name} {}", pct(at_least(count, sides, bonus + add, *dc))))
+                .map(|(name, dc)| {
+                    format!("{name} {}", pct(at_least(count, sides, bonus + add, *dc)))
+                })
                 .collect();
-            lines.push(format!("Ability {}: {}", signed(bonus), chances.join(" · ")));
+            lines.push(format!(
+                "Ability {}: {}",
+                signed(bonus),
+                chances.join(" · ")
+            ));
         }
-        out.push(Block { title: "Chance to meet the number".into(), lines });
+        out.push(Block {
+            title: "Chance to meet the number".into(),
+            lines,
+        });
     }
 
     if has(book, "hard_divisor") && has(book, "extreme_divisor") {
@@ -260,7 +294,10 @@ pub fn blocks(book: &Book) -> Vec<Block> {
                 )
             })
             .collect();
-        out.push(Block { title: "Roll d100 at or under the rating".into(), lines });
+        out.push(Block {
+            title: "Roll d100 at or under the rating".into(),
+            lines,
+        });
     }
 
     if has(book, "chance_die") {
@@ -292,7 +329,10 @@ pub fn blocks(book: &Book) -> Vec<Block> {
                 )
             })
             .collect();
-        out.push(Block { title: "Chance to meet the target".into(), lines });
+        out.push(Block {
+            title: "Chance to meet the target".into(),
+            lines,
+        });
     }
 
     if has(book, "dice") && !has(book, "success_on") && !has(book, "pool_cap") {
@@ -301,7 +341,10 @@ pub fn blocks(book: &Book) -> Vec<Block> {
             .iter()
             .map(|skill| format!("Skill {skill}: {}", pct(at_most(count, sides, *skill))))
             .collect();
-        out.push(Block { title: format!("Roll {count}d{sides} at or under the skill"), lines });
+        out.push(Block {
+            title: format!("Roll {count}d{sides} at or under the skill"),
+            lines,
+        });
     }
 
     if has(book, "success_on") {
@@ -337,11 +380,18 @@ pub fn blocks(book: &Book) -> Vec<Block> {
                     pct(six),
                     pct(four_five),
                     pct(low),
-                    if n >= 2 { format!(" · critical {}", pct(crit)) } else { String::new() },
+                    if n >= 2 {
+                        format!(" · critical {}", pct(crit))
+                    } else {
+                        String::new()
+                    },
                 )
             })
             .collect();
-        out.push(Block { title: "Keep the highest die".into(), lines });
+        out.push(Block {
+            title: "Keep the highest die".into(),
+            lines,
+        });
     }
 
     if has(book, "default_difficulty") && has(book, "die") {
@@ -421,17 +471,27 @@ pub fn sample(book: &Book, seed: u64) -> Option<String> {
         .map(|_| (next(&mut state) % sides.max(1) as u64) as i64 + 1)
         .collect();
     let total: i64 = rolls.iter().sum();
-    let shown = rolls.iter().map(i64::to_string).collect::<Vec<_>>().join(" + ");
+    let shown = rolls
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(" + ");
     let mut line = format!("Rolled {count}d{sides} for {what}: {shown}");
     if count > 1 {
         line.push_str(&format!(" = {total}"));
     }
     if let (Some(medium), 1) = (int(book, "dc_medium"), count) {
-        line.push_str(&format!(" · {} the medium DC {medium}", if total >= medium { "meets" } else { "misses" }));
+        line.push_str(&format!(
+            " · {} the medium DC {medium}",
+            if total >= medium { "meets" } else { "misses" }
+        ));
     }
     if let (Some(on), true) = (int(book, "success_on"), has(book, "success_on")) {
         let hits = rolls.iter().filter(|face| **face >= on).count();
-        line.push_str(&format!(" · {hits} success{}", if hits == 1 { "" } else { "es" }));
+        line.push_str(&format!(
+            " · {hits} success{}",
+            if hits == 1 { "" } else { "es" }
+        ));
     }
     if has(book, "stress_max") {
         let best = rolls.iter().max().copied().unwrap_or(0);
@@ -468,7 +528,15 @@ fn storyteller_knobs(book: &Book) -> Option<(i64, bool, bool, i64, i64, i64)> {
 }
 
 /// Exact chance of each band for a non-exploding d10 pool.
-fn pool_bands(n: i64, diff: i64, cancel: bool, botch_on: bool, marginal: i64, complete: i64, exceptional: i64) -> (f64, f64, f64, f64, f64) {
+fn pool_bands(
+    n: i64,
+    diff: i64,
+    cancel: bool,
+    botch_on: bool,
+    marginal: i64,
+    complete: i64,
+    exceptional: i64,
+) -> (f64, f64, f64, f64, f64) {
     let n = n.clamp(0, 12) as usize;
     let p_hit = ((11 - diff).max(0) as f64) / 10.0;
     let p_one = if cancel { 0.1 } else { 0.0 };
@@ -483,8 +551,15 @@ fn pool_bands(n: i64, diff: i64, cancel: bool, botch_on: bool, marginal: i64, co
         for ones in 0..=(n - hits) {
             let blanks = n - hits - ones;
             let ways = multinomial(n, hits, ones, blanks);
-            let p = ways * p_hit.powi(hits as i32) * p_one.powi(ones as i32) * p_blank.powi(blanks as i32);
-            let net = if cancel { hits as i64 - ones as i64 } else { hits as i64 };
+            let p = ways
+                * p_hit.powi(hits as i32)
+                * p_one.powi(ones as i32)
+                * p_blank.powi(blanks as i32);
+            let net = if cancel {
+                hits as i64 - ones as i64
+            } else {
+                hits as i64
+            };
             let net = net.max(0);
             let is_botch = botch_on && net == 0 && ones > 0;
             if is_botch {
@@ -562,7 +637,11 @@ fn storyteller_sample(book: &Book, seed: u64) -> String {
     } else {
         "fail"
     };
-    let shown = rolls.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let shown = rolls
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
     format!("Rolled 5d10: {shown} · {net} successes · {band}")
 }
 

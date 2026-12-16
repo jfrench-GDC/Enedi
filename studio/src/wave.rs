@@ -36,7 +36,11 @@ fn lengths() -> &'static Mutex<HashMap<String, f64>> {
 
 /// Length in seconds, once [`peaks`] has decoded the file.
 pub fn seconds(path: &Path) -> Option<f64> {
-    lengths().lock().ok()?.get(path.to_string_lossy().as_ref()).copied()
+    lengths()
+        .lock()
+        .ok()?
+        .get(path.to_string_lossy().as_ref())
+        .copied()
 }
 
 fn remember_length(key: &str, seconds: f64) {
@@ -169,7 +173,11 @@ fn decode(path: &Path) -> (Vec<f32>, f64) {
     if count > 0 {
         chunks.push(acc);
     }
-    let length = if rate > 0 { total_frames as f64 / f64::from(rate) } else { 0.0 };
+    let length = if rate > 0 {
+        total_frames as f64 / f64::from(rate)
+    } else {
+        0.0
+    };
     (resample(&chunks), length)
 }
 
@@ -238,13 +246,7 @@ pub fn shape(peaks: &[f32], size: [f32; 2], head: f32, start: f32, end: f32) -> 
     let orange = crate::shell::color("#f08a3c");
     for fraction in [start, end] {
         let x = mark_x(fraction, size[0]);
-        drawn = drawn.line(
-            [x, 1.0],
-            [x, size[1] - 1.0],
-            2.0,
-            LineCap::Round,
-            orange,
-        );
+        drawn = drawn.line([x, 1.0], [x, size[1] - 1.0], 2.0, LineCap::Round, orange);
         drawn = drawn.rounded_rect([x - 4.0, 0.0, 8.0, 4.0], 1.0, orange);
     }
     if head > 0.0 && size[0] > 1.0 {
