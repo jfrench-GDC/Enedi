@@ -123,7 +123,12 @@ def test_seat_automation_and_symbol_limits():
     case["commands"][0]["seat"] = "ada.seat.player"
     proc = draft["rules"]["procedures"][0]
     proc["automation_level"] = "assisted"
-    assert rehearse_authoring(draft, case)["receipts"][0]["reason"] == "External decision required"
+    pending = rehearse_authoring(draft, case)["receipts"][0]
+    assert pending["accepted"] and pending["pending"]["prompt"] == "Confirm this action before it runs."
+    assert pending["pending"]["options"] == [{"id": "proceed", "label": "Continue"}]
+    case["commands"].insert(1, {
+        "kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "proceed",
+    })
     proc["steps"][-2]["die"] = "ada.die.signal"
     with pytest.raises(ProcedureError, match="NON_NUMERIC_DIE"):
         rehearse_authoring(draft, case)

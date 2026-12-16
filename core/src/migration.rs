@@ -36,7 +36,9 @@ fn optional_rows<'a>(body: &'a Value, key: &str) -> Result<Option<&'a Vec<Value>
 }
 
 fn ident<'a>(v: &'a Value, path: &str) -> Result<&'a str, String> {
-    let id = v.as_str().ok_or_else(|| format!("{path}: expected a name"))?;
+    let id = v
+        .as_str()
+        .ok_or_else(|| format!("{path}: expected a name"))?;
     if !atom(id) {
         return Err(format!("{path}: expected a short name"));
     }
@@ -57,7 +59,10 @@ fn face_value(v: &Value, path: &str) -> Result<FaceValue, String> {
         .ok_or_else(|| format!("{path}: expected a number, a symbol or blank"))?;
     let keys: Vec<_> = obj.keys().map(String::as_str).collect();
     if keys == ["number"] {
-        return Ok(FaceValue::Number(whole(&obj["number"], &format!("{path}/number"))?));
+        return Ok(FaceValue::Number(whole(
+            &obj["number"],
+            &format!("{path}/number"),
+        )?));
     }
     if keys == ["symbol"] {
         let symbol = obj["symbol"]
@@ -99,7 +104,13 @@ struct Owned {
     dice: BTreeMap<String, String>,
 }
 
-fn balance(row: &Value, path: &str, kind: &str, doc: &mut Ruleset, owned: &mut Owned) -> Result<(), String> {
+fn balance(
+    row: &Value,
+    path: &str,
+    kind: &str,
+    doc: &mut Ruleset,
+    owned: &mut Owned,
+) -> Result<(), String> {
     let allowed: &[&str] = if kind == "resource" {
         &["id", "label", "min", "max", "initial", "owner"]
     } else {
@@ -143,7 +154,9 @@ fn balance(row: &Value, path: &str, kind: &str, doc: &mut Ruleset, owned: &mut O
 }
 
 fn effects(rows: &Value, path: &str, owned: &Owned) -> Result<Vec<Effect>, String> {
-    let rows = rows.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
+    let rows = rows
+        .as_array()
+        .ok_or_else(|| format!("{path}: expected a list"))?;
     let mut out = Vec::new();
     for (i, step) in rows.iter().enumerate() {
         let at = format!("{path}/{i}");
@@ -182,8 +195,11 @@ fn effects(rows: &Value, path: &str, owned: &Owned) -> Result<Vec<Effect>, Strin
                 return Err(format!("{at}/target: expected the acting character"));
             }
             keys(&step["duration"], &["turns"], &format!("{at}/duration"))?;
-            let turns = u32::try_from(whole(&step["duration"]["turns"], &format!("{at}/duration/turns"))?)
-                .map_err(|_| format!("{at}/duration/turns: expected a positive duration"))?;
+            let turns = u32::try_from(whole(
+                &step["duration"]["turns"],
+                &format!("{at}/duration/turns"),
+            )?)
+            .map_err(|_| format!("{at}/duration/turns: expected a positive duration"))?;
             if turns == 0 {
                 return Err(format!("{at}/duration/turns: expected a positive duration"));
             }
@@ -258,7 +274,13 @@ fn against(roll: &Value, at: &str, id: &str, doc: &mut Ruleset) -> Result<Amount
     Ok(Amount::Read(format!("actor.value.{id}")))
 }
 
-fn die_for(roll: &Value, at: &str, procedure: &str, doc: &mut Ruleset, owned: &mut Owned) -> Result<String, String> {
+fn die_for(
+    roll: &Value,
+    at: &str,
+    procedure: &str,
+    doc: &mut Ruleset,
+    owned: &mut Owned,
+) -> Result<String, String> {
     if let Some(name) = roll.get("instrument").and_then(Value::as_str) {
         if !atom(name) {
             return Err(format!("{at}/instrument: unsupported instrument"));
@@ -309,7 +331,10 @@ fn is_margin_set(step: &Value, capture: &str, output: &str) -> bool {
 fn option_draft(row: &Value, path: &str, owned: &Owned) -> Result<OptionDraft, String> {
     keys(row, &["id", "label", "value", "effects"], path)?;
     let id = ident(&row["id"], &format!("{path}/id"))?;
-    let label = row["label"].as_str().filter(|s| !s.is_empty()).unwrap_or(id);
+    let label = row["label"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(id);
     let value = if row.get("value").is_none() {
         None
     } else if row["value"].is_boolean() {
@@ -376,7 +401,15 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "roll" => {
                 keys(
                     step,
-                    &["op", "as", "count", "sides", "against", "source", "instrument"],
+                    &[
+                        "op",
+                        "as",
+                        "count",
+                        "sides",
+                        "against",
+                        "source",
+                        "instrument",
+                    ],
                     &path,
                 )?;
                 let capture = ident(&step["as"], &format!("{path}/as"))?;
@@ -409,7 +442,9 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                     ));
                 }
                 if row["outputs"] != json!([{"name": output, "type": "boolean"}]) {
-                    return Err(format!("{at}/outputs: expected the boolean result {output}"));
+                    return Err(format!(
+                        "{at}/outputs: expected the boolean result {output}"
+                    ));
                 }
                 pieces.push(Piece::Check {
                     die,
@@ -422,11 +457,21 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "choice" => {
                 keys(
                     step,
-                    &["op", "as", "type", "prompt", "options", "participant", "label"],
+                    &[
+                        "op",
+                        "as",
+                        "type",
+                        "prompt",
+                        "options",
+                        "participant",
+                        "label",
+                    ],
                     &path,
                 )?;
                 if step.get("participant").is_some_and(|p| p != "player") {
-                    return Err(format!("{path}/participant: a GM ruling stays on the live desk"));
+                    return Err(format!(
+                        "{path}/participant: a GM ruling stays on the live desk"
+                    ));
                 }
                 if step.get("type").is_some_and(|t| t != "boolean") {
                     return Err(format!("{path}/type: expected a boolean choice"));
@@ -562,9 +607,9 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 });
             }
             Piece::Branch { gate, then, fail } => {
-                let known = typed.iter().any(|step| {
-                    matches!(step, Step::Check { output, .. } if output == gate)
-                });
+                let known = typed
+                    .iter()
+                    .any(|step| matches!(step, Step::Check { output, .. } if output == gate));
                 if !known {
                     return Err(format!("{at}/steps: unsupported condition {gate}"));
                 }
@@ -750,7 +795,11 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
         translate(row, &path, &mut draft, &mut owned)?;
         let id = row["id"].as_str().unwrap();
         if let Some(steps) = row["steps"].as_array() {
-            if let Some((n, roll)) = steps.iter().enumerate().find(|(_, step)| step["op"] == "roll") {
+            if let Some((n, roll)) = steps
+                .iter()
+                .enumerate()
+                .find(|(_, step)| step["op"] == "roll")
+            {
                 if roll["against"].get("lit").is_some() {
                     sources.insert(
                         format!("actor.value.{id}"),

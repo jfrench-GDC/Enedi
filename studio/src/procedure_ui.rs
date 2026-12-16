@@ -1106,7 +1106,7 @@ fn automation_editor(k: &Kit, proc: &Value) -> El {
         .gap(6.0)
         .key("engine-automation")
         .child(shell::kicker(k, "Automation"))
-        .child(shell::prose(k, "Automated runs at the table. The other settings wait for a person."))
+        .child(shell::prose(k, "Automated runs at the table. Assisted and Manual wait for the acting player. Adjudicated waits for the GM. The procedure runs after they continue."))
         .child(choices)
 }
 

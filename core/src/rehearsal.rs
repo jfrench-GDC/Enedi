@@ -49,26 +49,49 @@ enum Task<'a> {
     Step(&'a str, usize, u32),
     Effect(&'a Effect, u32),
 }
-struct Wait<'a> {
-    ticket: usize,
-    seat: &'a str,
-    prompt: &'a str,
-    options: &'a [ChoiceOption],
-    depth: u32,
+enum Pending<'a> {
+    Choice {
+        ticket: usize,
+        seat: &'a str,
+        prompt: &'a str,
+        options: &'a [ChoiceOption],
+        depth: u32,
+    },
+    Release {
+        ticket: usize,
+        seat: String,
+        prompt: &'static str,
+    },
 }
-impl Wait<'_> {
+impl Pending<'_> {
     fn view(&self) -> Value {
-        let choices: Vec<_> = self
-            .options
-            .iter()
-            .map(|o| json!({"id":o.id,"label":o.label}))
-            .collect();
-        json!({"seat":self.seat,"ticket":self.ticket,"prompt":self.prompt,"options":choices})
+        match self {
+            Pending::Choice {
+                seat,
+                ticket,
+                prompt,
+                options,
+                ..
+            } => {
+                let choices: Vec<_> = options
+                    .iter()
+                    .map(|o| json!({"id":o.id,"label":o.label}))
+                    .collect();
+                json!({"seat":seat,"ticket":ticket,"prompt":prompt,"options":choices})
+            }
+            Pending::Release {
+                seat,
+                ticket,
+                prompt,
+            } => {
+                json!({"seat":seat,"ticket":ticket,"prompt":prompt,"options":[{"id":"proceed","label":"Continue"}]})
+            }
+        }
     }
 }
 struct Trial<'a> {
     stack: Vec<Task<'a>>,
-    waiting: Option<Wait<'a>>,
+    waiting: Option<Pending<'a>>,
     r: &'a Rules,
     state: State,
     modifiers: Vec<&'a Modifier>,
@@ -78,6 +101,8 @@ struct Trial<'a> {
     captures: BTreeMap<String, Value>,
     budget: usize,
     actor: String,
+    seat: String,
+    gate: Option<Automation>,
 }
 type Result<T> = std::result::Result<T, String>;
 macro_rules! find {
@@ -245,7 +270,10 @@ impl<'a> Trial<'a> {
             return Err("Only helpers may be called in a rehearsal".into());
         }
         if p.automation_level != Automation::Automated {
-            return Err("External decision required".into());
+            if depth > 0 {
+                return Err("External decision required".into());
+            }
+            self.gate = Some(p.automation_level);
         }
         let step_count = p.steps.len();
         self.stack
@@ -253,6 +281,20 @@ impl<'a> Trial<'a> {
         Ok(())
     }
     fn advance(&mut self, ticket: usize) -> Result<()> {
+        if let Some(level) = self.gate.take() {
+            let prompt = match level {
+                Automation::Assisted => "Confirm this action before it runs.",
+                Automation::Manual => "This action waits for you before it runs.",
+                Automation::Adjudicated => "Approve this action before it runs.",
+                Automation::Automated => "Wait for a person.",
+            };
+            self.waiting = Some(Pending::Release {
+                ticket,
+                seat: self.seat.clone(),
+                prompt,
+            });
+            return Ok(());
+        }
         let r = self.r;
         while let Some(task) = self.stack.pop() {
             self.count()?;
@@ -272,7 +314,7 @@ impl<'a> Trial<'a> {
                     prompt,
                     options,
                 } => {
-                    self.waiting = Some(Wait {
+                    self.waiting = Some(Pending::Choice {
                         ticket,
                         seat,
                         prompt,
@@ -397,6 +439,7 @@ impl<'a> Trial<'a> {
                     return Err("Wrong seat".into());
                 }
                 self.actor = find!(self.r.seats, "seat", &seat).owner.clone();
+                self.seat = seat.clone();
                 self.positions = positions.into();
                 self.procedure(&a.procedure, 0)?;
             }
@@ -404,30 +447,59 @@ impl<'a> Trial<'a> {
         self.advance(ticket)
     }
     fn answer(&mut self, cmd: &Command) -> Result<()> {
-        let w = self.waiting.as_ref().ok_or("No pending choice")?;
+        let Some(pending) = self.waiting.take() else {
+            return Err("No pending choice".into());
+        };
         let (seat, ticket) = match cmd {
             Command::Answer { seat, ticket, .. } | Command::Cancel { seat, ticket } => {
                 (seat, ticket)
             }
-            _ => return Err("Choice pending".into()),
+            _ => {
+                self.waiting = Some(pending);
+                return Err("Choice pending".into());
+            }
         };
-        if *ticket != w.ticket {
+        let pending_ticket = match &pending {
+            Pending::Choice { ticket, .. } | Pending::Release { ticket, .. } => *ticket,
+        };
+        let pending_seat = match &pending {
+            Pending::Choice { seat, .. } => *seat,
+            Pending::Release { seat, .. } => seat.as_str(),
+        };
+        if *ticket != pending_ticket {
+            self.waiting = Some(pending);
             return Err("Stale choice".into());
         }
-        if seat != w.seat {
+        if seat != pending_seat {
+            self.waiting = Some(pending);
             return Err("Wrong seat".into());
         }
-        if let Command::Answer { option, .. } = cmd {
-            let picked = w
-                .options
-                .iter()
-                .find(|o| o.id == *option)
-                .ok_or("Unknown option")?;
-            self.events
-                .push(json!({"seat":seat,"option":option,"ticket":ticket}));
-            self.effects(&picked.effects, w.depth);
+        let Command::Answer { option, .. } = cmd else {
+            return Ok(());
+        };
+        match pending {
+            Pending::Release { seat, .. } => {
+                if option != "proceed" {
+                    return Err("Unknown option".into());
+                }
+                self.events
+                    .push(json!({"seat":seat,"option":option,"ticket":ticket}));
+            }
+            Pending::Choice {
+                options,
+                depth,
+                seat,
+                ..
+            } => {
+                let picked = options
+                    .iter()
+                    .find(|o| o.id == *option)
+                    .ok_or("Unknown option")?;
+                self.events
+                    .push(json!({"seat":seat,"option":option,"ticket":ticket}));
+                self.effects(&picked.effects, depth);
+            }
         }
-        self.waiting = None;
         Ok(())
     }
 }
@@ -477,7 +549,7 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
         let ticket = index + 1;
         let (run, result) = if let Some(mut trial) = pending.take() {
             if let Err(reason) = trial.answer(&command) {
-                receipts.push(json!({"accepted":false,"reason":reason,"state":state,"pending":trial.waiting.as_ref().map(Wait::view),"outputs":{},"captures":{},"trace":[]}));
+                receipts.push(json!({"accepted":false,"reason":reason,"state":state,"pending":trial.waiting.as_ref().map(Pending::view),"outputs":{},"captures":{},"trace":[]}));
                 pending = Some(trial);
                 continue;
             }
@@ -500,6 +572,8 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
                 captures: Default::default(),
                 budget: 4096,
                 actor: String::new(),
+                seat: String::new(),
+                gate: None,
             };
             let result = trial.execute(command, ticket);
             (trial, result)

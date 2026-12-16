@@ -92,6 +92,16 @@ class RustMatchesPythonTests(unittest.TestCase):
             self.assertEqual(rust["status"], python["status"], level)
             self.assertEqual(rust["reason"], python["reason"], level)
             self.assertEqual(rust["outputs"], python["outputs"], level)
+            if level == "automated":
+                continue
+            self.assertTrue(str(python["status"]).startswith("waiting"), level)
+            for key in ("kind", "prompt", "automation", "options", "participant"):
+                self.assertEqual(rust["waiting"][key], python["waiting"][key], (level, key))
+            python_done = core_bridge.resume(core_bridge.PYTHON, python, {"option": "proceed"})
+            rust_done = core_bridge.resume(core_bridge.RUST, rust, {"option": "proceed"})
+            self.assertEqual(rust_done["status"], "completed", level)
+            self.assertEqual(rust_done["status"], python_done["status"], level)
+            self.assertEqual(rust_done["outputs"], python_done["outputs"], level)
         del body["automation_level"]
         doc = document([body], revision="auto")
         python = core_bridge.run(core_bridge.PYTHON, doc, "wait")

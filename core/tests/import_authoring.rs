@@ -38,9 +38,12 @@ fn draft(body: Value) -> Value {
 }
 
 fn play(body: Value, position: usize, answer: Option<&str>) -> Value {
-    let mut commands = vec![json!({"kind":"play","seat":"actor.seat.player","action":"actor.action.check-1","positions":[position]})];
+    let mut commands = vec![
+        json!({"kind":"play","seat":"actor.seat.player","action":"actor.action.check-1","positions":[position]}),
+    ];
     if let Some(option) = answer {
-        commands.push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
+        commands
+            .push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
     }
     let case = json!({"seed":1,"commands":commands});
     let rules = serde_json::from_value(draft(body)).unwrap();
@@ -64,7 +67,15 @@ fn custom_faces_are_read_by_position_and_a_symbol_cannot_be_a_check() {
     let low = play(body.clone(), 1, None)["receipts"][0].clone();
     let high = play(body.clone(), 3, None)["receipts"][0].clone();
     assert_eq!(low["outputs"]["success"], false);
-    assert_eq!(low["trace"].as_array().unwrap().iter().find(|row| row.get("value").is_some()).unwrap()["value"], 10);
+    assert_eq!(
+        low["trace"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row.get("value").is_some())
+            .unwrap()["value"],
+        10
+    );
     assert_eq!(high["outputs"]["success"], true);
     assert_eq!(high["captures"]["roll"]["faces"], json!([30]));
     body["instruments"][0]["faces"][1]["value"] = json!({"symbol": "omen"});
@@ -82,7 +93,8 @@ fn a_choice_answer_changes_only_its_branch_and_waits_until_answered() {
          "else":[{"op":"adjust","resource":"hope","amount":{"lit":-1}}]}
     ]));
     let mut body = body;
-    body["resources"] = json!([{"id":"hope","label":"Hope","min":0,"max":6,"initial":1,"owner":"personal"}]);
+    body["resources"] =
+        json!([{"id":"hope","label":"Hope","min":0,"max":6,"initial":1,"owner":"personal"}]);
     let waiting = play(body.clone(), 10, None)["receipts"][0].clone();
     assert_eq!(waiting["pending"]["prompt"], "Accept or refuse?");
     assert_eq!(waiting["state"]["balances"]["actor.resource.hope"], 1);
@@ -107,10 +119,20 @@ fn success_applies_a_condition_and_a_miss_does_not() {
         {"kind":"end_turn"},
         {"kind":"end_turn"}
     ]});
-    let receipts = rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap()["receipts"].clone();
-    assert_eq!(receipts[0]["state"]["conditions"]["actor.condition.marked"], 2);
-    assert_eq!(receipts[1]["state"]["conditions"]["actor.condition.marked"], 1);
-    assert!(receipts[2]["state"]["conditions"].as_object().unwrap().is_empty());
+    let receipts =
+        rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap()["receipts"].clone();
+    assert_eq!(
+        receipts[0]["state"]["conditions"]["actor.condition.marked"],
+        2
+    );
+    assert_eq!(
+        receipts[1]["state"]["conditions"]["actor.condition.marked"],
+        1
+    );
+    assert!(receipts[2]["state"]["conditions"]
+        .as_object()
+        .unwrap()
+        .is_empty());
     let miss = play(body, 13, None)["receipts"][0].clone();
     assert!(miss["state"]["conditions"].as_object().unwrap().is_empty());
     assert_eq!(miss["outputs"]["success"], false);
@@ -123,7 +145,13 @@ fn null_optional_lists_are_absent() {
         body[key] = Value::Null;
     }
     let imported = import_checks(&profile(body)).expect("null lists are the same as missing lists");
-    assert_eq!(imported["draft"]["rules"]["procedures"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        imported["draft"]["rules"]["procedures"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

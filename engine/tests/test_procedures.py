@@ -36,12 +36,25 @@ class TestDocument(unittest.TestCase):
             [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
             outputs=[{"name": "n", "type": "number"}],
         )
+        prompts = {
+            "assisted": "Confirm this action before it runs.",
+            "manual": "This action waits for you before it runs.",
+            "adjudicated": "Approve this action before it runs.",
+        }
         for level in ("manual", "assisted", "adjudicated"):
             body["automation_level"] = level
-            refused = run(document([body], revision="auto"), "wait")
-            self.assertEqual(refused["status"], "refused", level)
-            self.assertEqual(refused["reason"], "External decision required", level)
-            self.assertEqual(refused["outputs"], {}, level)
+            waiting = run(document([body], revision="auto"), "wait")
+            self.assertTrue(str(waiting["status"]).startswith("waiting"), level)
+            self.assertEqual(waiting["outputs"], {}, level)
+            self.assertEqual(waiting["spent"], 0, level)
+            self.assertEqual(waiting["waiting"]["automation"], level)
+            self.assertEqual(waiting["waiting"]["prompt"], prompts[level])
+            self.assertEqual(waiting["waiting"]["options"], [{"id": "proceed", "label": "Continue"}])
+            done = resume(waiting, {"option": "proceed"})
+            self.assertEqual(done["status"], "completed", level)
+            self.assertEqual(done["outputs"]["n"], 1, level)
+        declined = run(document([body], revision="auto"), "wait")
+        self.assertEqual(resume(declined, {"option": "no"})["status"], "cancelled")
         body["automation_level"] = "automated"
         done = run(document([body], revision="auto"), "wait")
         self.assertEqual(done["status"], "completed")

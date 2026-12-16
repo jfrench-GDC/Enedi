@@ -63,6 +63,53 @@ class ProcedurePlay(unittest.TestCase):
     def play(self, engine, name):
         return execute_action({"type": "kernel_action", "actor": "pc", "action": name}, engine)
 
+    def test_automation_waits_for_a_person_then_resolves(self):
+        from dmcore import gm_desk, procedure_play
+        prompts = {
+            "assisted": "Confirm this action before it runs.",
+            "manual": "This action waits for you before it runs.",
+            "adjudicated": "Waiting for the GM",
+        }
+        for level, prompt in prompts.items():
+            doc = search_book(4)
+            doc["procedures"][0]["automation_level"] = level
+            systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                                  "procedures": doc, "procedures_intent": "replace"})
+            campaign = self.scenario.build_campaign("auto-" + level)
+            engine = Engine(campaign, store=self.store)
+            engine.roller = Mock()
+            engine.roller.roll.return_value.total = 3
+            pc = engine.campaign.entities["pc"]
+            offered = next(row for row in panel(engine, pc)["actions"] if row["id"] == "search")
+            self.assertFalse(offered["blocked"], level)
+            started = self.play(engine, "search")
+            self.assertEqual(started["outcome"]["id"], "waiting", level)
+            self.assertEqual(started["outcome"]["label"], prompt, level)
+            engine.roller.roll.assert_not_called()
+            self.assertEqual(self._resource(engine, "light"), 1, level)
+            held = panel(engine, pc)
+            self.assertTrue(next(row["blocked"] for row in held["actions"] if row["id"] == "search"), level)
+            if level == "assisted":
+                engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+                engine.roller = Mock()
+                engine.roller.roll.return_value.total = 3
+                held = panel(engine, engine.campaign.entities["pc"])
+            if level == "adjudicated":
+                ask = procedure_play.gm_prompt(engine.campaign)
+                self.assertEqual(ask["allowed"], ["Approve"])
+                done = gm_desk.act(Mock(engine=engine), {"op": "procedure_answer",
+                    "decision": ask["decision"], "value": "Approve"})["result"]
+            else:
+                key = next(row["id"] for row in held["actions"] if str(row["id"]).startswith("answer-"))
+                done = self.play(engine, key)
+            self.assertTrue(done["hit"], level)
+            self.assertEqual(self._resource(engine, "light"), 0, level)
+            engine.roller.roll.assert_called_once_with("1d6")
+
+    def _resource(self, engine, rid):
+        rows = panel(engine, engine.campaign.entities["pc"])["resources"]
+        return next(row["current"] for row in rows if row["id"] == rid)
+
     def test_cost_outcome_and_next_offer_survive_reload(self):
         for dc in (4, 5):
             engine = self.build(dc)

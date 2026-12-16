@@ -3,7 +3,8 @@ use serde_json::{json, Value};
 
 #[test]
 fn plain_procedure_tapes_match_the_python_runner() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/golden/procedure_tapes.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine/tests/golden/procedure_tapes.json");
     let data: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let documents = data["documents"].as_object().unwrap();
     let mut matched = 0;
@@ -15,7 +16,11 @@ fn plain_procedure_tapes_match_the_python_runner() {
         session["document"] = doc.clone();
         let break_after = tape["break_after_pay"].as_bool().unwrap_or(false);
         let result = if tape["kind"] == "start" {
-            let listeners = tape.get("listeners").and_then(Value::as_array).cloned().unwrap_or_default();
+            let listeners = tape
+                .get("listeners")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             replay_start(
                 session,
                 procedure,
@@ -25,7 +30,11 @@ fn plain_procedure_tapes_match_the_python_runner() {
                 break_after,
             )
         } else {
-            resume_value(session, tape.get("choice").unwrap_or(&Value::Null), break_after)
+            resume_value(
+                session,
+                tape.get("choice").unwrap_or(&Value::Null),
+                break_after,
+            )
         };
         match result {
             Ok(value) => {
@@ -33,7 +42,10 @@ fn plain_procedure_tapes_match_the_python_runner() {
                 if got == tape["expect"] {
                     matched += 1;
                 } else if failed.len() < 6 {
-                    failed.push(format!("tape {index} {} {procedure}\n expect {}\n got    {got}", tape["kind"], tape["expect"]));
+                    failed.push(format!(
+                        "tape {index} {} {procedure}\n expect {}\n got    {got}",
+                        tape["kind"], tape["expect"]
+                    ));
                 } else {
                     failed.push(format!("tape {index}"));
                 }
@@ -52,5 +64,8 @@ fn plain_procedure_tapes_match_the_python_runner() {
         "{matched} tapes matched\n{}",
         failed.join("\n")
     );
-    assert_eq!(matched, 461, "every golden procedure tape matches the Python runner");
+    assert_eq!(
+        matched, 461,
+        "every golden procedure tape matches the Python runner"
+    );
 }

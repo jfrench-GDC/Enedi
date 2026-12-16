@@ -14,14 +14,21 @@ struct Rng {
 
 impl Rng {
     fn from_seed(seed: i64) -> Self {
-        Self { state: (seed & 0x7fff_ffff).max_or_one() }
+        Self {
+            state: (seed & 0x7fff_ffff).max_or_one(),
+        }
     }
     fn from_value(value: &Value) -> Self {
         let state = value.get("state").and_then(i64_of).unwrap_or(1);
-        Self { state: if state == 0 { 1 } else { state } }
+        Self {
+            state: if state == 0 { 1 } else { state },
+        }
     }
     fn face(&mut self, sides: i64) -> i64 {
-        self.state = (1_103_515_245i64.wrapping_mul(self.state).wrapping_add(12_345)) & 0x7fff_ffff;
+        self.state = (1_103_515_245i64
+            .wrapping_mul(self.state)
+            .wrapping_add(12_345))
+            & 0x7fff_ffff;
         (self.state % sides.max(1)) + 1
     }
     fn index(&mut self, count: i64) -> i64 {
@@ -41,7 +48,11 @@ trait OrOne {
 }
 impl OrOne for i64 {
     fn max_or_one(self) -> i64 {
-        if self == 0 { 1 } else { self }
+        if self == 0 {
+            1
+        } else {
+            self
+        }
     }
 }
 
@@ -93,7 +104,12 @@ struct Runner {
 }
 
 pub fn start(
-    session: &str, procedure: &str, inputs: &str, actor: &str, listeners: &str, break_after_pay: bool,
+    session: &str,
+    procedure: &str,
+    inputs: &str,
+    actor: &str,
+    listeners: &str,
+    break_after_pay: bool,
 ) -> Result<String, String> {
     let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
     let inputs: Value = serde_json::from_str(inputs).map_err(|e| e.to_string())?;
@@ -101,7 +117,9 @@ pub fn start(
     let mut runner = Runner::from_session(session)?;
     runner.listeners = listeners.as_array().cloned().unwrap_or_default();
     runner.break_after_pay = break_after_pay;
-    runner.begin(procedure, &inputs, actor).map(|v| v.to_string())
+    runner
+        .begin(procedure, &inputs, actor)
+        .map(|v| v.to_string())
 }
 
 pub fn resume(session: &str, choice: &str, break_after_pay: bool) -> Result<String, String> {
@@ -110,7 +128,11 @@ pub fn resume(session: &str, choice: &str, break_after_pay: bool) -> Result<Stri
     resume_value(session, &choice, break_after_pay).map(|v| v.to_string())
 }
 
-pub fn resume_value(session: Value, choice: &Value, break_after_pay: bool) -> Result<Value, String> {
+pub fn resume_value(
+    session: Value,
+    choice: &Value,
+    break_after_pay: bool,
+) -> Result<Value, String> {
     let data = if session.get("document").is_none() && session.get("session").is_some() {
         session["session"].clone()
     } else {
@@ -121,18 +143,39 @@ pub fn resume_value(session: Value, choice: &Value, break_after_pay: bool) -> Re
         "{}:{}:{}",
         json_str(data.get("revision").unwrap_or(&Value::Null)),
         json_str(pause.get("key").unwrap_or(&Value::Null)),
-        data.get("mutations").and_then(Value::as_array).map(Vec::len).unwrap_or(0)
+        data.get("mutations")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
     );
-    if let Some(prior) = data.get("applied").and_then(Value::as_object).and_then(|m| m.get(&token)) {
+    if let Some(prior) = data
+        .get("applied")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(&token))
+    {
         return Ok(prior.clone());
     }
     let mut runner = Runner::from_session(data)?;
     runner.break_after_pay = break_after_pay;
     if !runner.stack.is_empty() && !choice.is_null() {
-        let key = runner.stack.last().and_then(|f| f.map.get("waiting_key")).cloned();
+        let key = runner
+            .stack
+            .last()
+            .and_then(|f| f.map.get("waiting_key"))
+            .cloned();
         if let Some(key) = key.as_ref().and_then(Value::as_str) {
-            let mem = runner.stack.last_mut().unwrap().map.entry("mem").or_insert_with(|| json!({}));
-            let slot = mem.as_object_mut().unwrap().entry(key).or_insert_with(|| json!({"phase": "ready"}));
+            let mem = runner
+                .stack
+                .last_mut()
+                .unwrap()
+                .map
+                .entry("mem")
+                .or_insert_with(|| json!({}));
+            let slot = mem
+                .as_object_mut()
+                .unwrap()
+                .entry(key)
+                .or_insert_with(|| json!({"phase": "ready"}));
             slot["value"] = choice.clone();
         }
         if choice.get("step").and_then(Value::as_str) == Some("finish") {
@@ -144,7 +187,11 @@ pub fn resume_value(session: Value, choice: &Value, break_after_pay: bool) -> Re
 }
 
 pub fn replay_start(
-    mut session: Value, procedure: &str, inputs: &Value, actor: &str, listeners: &[Value],
+    mut session: Value,
+    procedure: &str,
+    inputs: &Value,
+    actor: &str,
+    listeners: &[Value],
     break_after_pay: bool,
 ) -> Result<Value, String> {
     let mut runner = Runner::from_session(session.split_off_document())?;
@@ -165,42 +212,135 @@ impl SplitDoc for Value {
 
 impl Runner {
     fn from_session(data: Value) -> Result<Self, String> {
-        let doc = data.get("document").cloned().ok_or("missing reference document")?;
+        let doc = data
+            .get("document")
+            .cloned()
+            .ok_or("missing reference document")?;
         let mut runner = Self::new(doc, 1)?;
         runner.rng = Rng::from_value(data.get("seed_state").unwrap_or(&json!({"state": 1})));
-        runner.force = data.get("force").and_then(Value::as_object).cloned().unwrap_or_default();
-        runner.queue = data.get("queue").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.stepping = data.get("stepping").and_then(Value::as_bool).unwrap_or(false);
-        runner.values = data.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-        runner.facts = data.get("facts").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.zones = data.get("zones").and_then(Value::as_object).cloned().unwrap_or_default();
-        runner.effects = data.get("effects").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.conditions = data.get("conditions").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.mutations = data.get("mutations").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.events = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.fired = data.get("fired").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.trace = data.get("trace").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.explanation = data.get("explanation").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.done_procs = data.get("done_procs").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.unlocked = data.get("unlocked").and_then(Value::as_object).cloned().unwrap_or_default();
+        runner.force = data
+            .get("force")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        runner.queue = data
+            .get("queue")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.stepping = data
+            .get("stepping")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        runner.values = data
+            .get("values")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        runner.facts = data
+            .get("facts")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.zones = data
+            .get("zones")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        runner.effects = data
+            .get("effects")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.conditions = data
+            .get("conditions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.mutations = data
+            .get("mutations")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.events = data
+            .get("events")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.fired = data
+            .get("fired")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.trace = data
+            .get("trace")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.explanation = data
+            .get("explanation")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.done_procs = data
+            .get("done_procs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.unlocked = data
+            .get("unlocked")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         runner.ended = data.get("ended").cloned().unwrap_or(Value::Null);
         runner.spent = data.get("spent").and_then(i64_of).unwrap_or(0);
-        runner.applied = data.get("applied").and_then(Value::as_object).cloned().unwrap_or_default();
+        runner.applied = data
+            .get("applied")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         runner.pause = data.get("pause").cloned().unwrap_or(Value::Null);
-        runner.revealed = data.get("revealed").and_then(Value::as_bool).unwrap_or(false);
-        runner.snapshots = data.get("snapshots").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.projection = data.get("projection").and_then(Value::as_array).cloned().unwrap_or_default();
-        runner.tape = data.get("tape").and_then(Value::as_array).cloned().unwrap_or_default();
+        runner.revealed = data
+            .get("revealed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        runner.snapshots = data
+            .get("snapshots")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.projection = data
+            .get("projection")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        runner.tape = data
+            .get("tape")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         runner.prompt_epoch = data.get("prompt_epoch").and_then(i64_of).unwrap_or(0);
         runner.revision = data.get("revision").cloned().unwrap_or(Value::Null);
-        let frames = data.get("frames").and_then(Value::as_array).cloned().unwrap_or_default();
+        let frames = data
+            .get("frames")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         for (index, item) in frames.iter().enumerate() {
             let id = item.get("procedure").and_then(Value::as_str).unwrap_or("");
-            let proc = runner.procedures.get(id).cloned().ok_or_else(|| format!("missing reference {id}"))?;
+            let proc = runner
+                .procedures
+                .get(id)
+                .cloned()
+                .ok_or_else(|| format!("missing reference {id}"))?;
             let mut map = item.as_object().cloned().unwrap_or_default();
             map.insert("procedure".into(), proc);
             map.insert("id".into(), json!(id));
-            let parent = if index > 0 && truthy(item.get("parent")) { Some(index - 1) } else { None };
+            let parent = if index > 0 && truthy(item.get("parent")) {
+                Some(index - 1)
+            } else {
+                None
+            };
             runner.stack.push(Frame { map, parent });
         }
         Ok(runner)
@@ -228,7 +368,10 @@ impl Runner {
         let mut profile = Obj::new();
         for row in arr(&doc, "values") {
             if let Some(id) = row.get("id").and_then(Value::as_str) {
-                profile.insert(id.into(), row.get("initial").cloned().unwrap_or(Value::Null));
+                profile.insert(
+                    id.into(),
+                    row.get("initial").cloned().unwrap_or(Value::Null),
+                );
             }
         }
         let mut zones = Obj::new();
@@ -238,15 +381,44 @@ impl Runner {
             }
         }
         let mut runner = Self {
-            doc, rng: Rng::from_seed(seed), force: Obj::new(), queue: vec![], stepping: false,
-            listeners: vec![], break_after_pay: false, settled: None, originals: Obj::new(),
-            stack: vec![], values: Obj::new(), facts: arr_owned(&Value::Null, "facts"),
-            zones, tokens: vec![], effects: vec![], conditions: vec![], mutations: vec![],
-            events: vec![], fired: vec![], trace: vec![], explanation: vec![], done_procs: vec![],
-            unlocked: Obj::new(), ended: Value::Null, spent: 0, applied: Obj::new(),
-            snapshots: vec![], projection: vec![], tape: vec![], prompt_epoch: 0,
-            pause: Value::Null, revealed: false, resources, profile, tracks, procedures,
-            in_listen: false, revision: Value::Null,
+            doc,
+            rng: Rng::from_seed(seed),
+            force: Obj::new(),
+            queue: vec![],
+            stepping: false,
+            listeners: vec![],
+            break_after_pay: false,
+            settled: None,
+            originals: Obj::new(),
+            stack: vec![],
+            values: Obj::new(),
+            facts: arr_owned(&Value::Null, "facts"),
+            zones,
+            tokens: vec![],
+            effects: vec![],
+            conditions: vec![],
+            mutations: vec![],
+            events: vec![],
+            fired: vec![],
+            trace: vec![],
+            explanation: vec![],
+            done_procs: vec![],
+            unlocked: Obj::new(),
+            ended: Value::Null,
+            spent: 0,
+            applied: Obj::new(),
+            snapshots: vec![],
+            projection: vec![],
+            tape: vec![],
+            prompt_epoch: 0,
+            pause: Value::Null,
+            revealed: false,
+            resources,
+            profile,
+            tracks,
+            procedures,
+            in_listen: false,
+            revision: Value::Null,
         };
         runner.facts = arr(&runner.doc, "facts").into_iter().cloned().collect();
         runner.revision = runner.doc.get("revision").cloned().unwrap_or(Value::Null);
@@ -257,16 +429,21 @@ impl Runner {
     fn seed_shared(&mut self) {
         let resources = self.resources.clone();
         for (rid, meta) in resources {
-            let owner = meta.get("owner").and_then(Value::as_str).unwrap_or("personal");
+            let owner = meta
+                .get("owner")
+                .and_then(Value::as_str)
+                .unwrap_or("personal");
             if owner != "personal" {
                 let key = py_key(&[json!(owner), json!(rid)]);
-                self.values.insert(key, json!(as_i64(meta.get("initial")).unwrap_or(0)));
+                self.values
+                    .insert(key, json!(as_i64(meta.get("initial")).unwrap_or(0)));
             }
         }
         let tracks = self.tracks.clone();
         for (tid, meta) in tracks {
             let key = py_key(&[json!("track"), json!(tid)]);
-            self.values.insert(key, json!(as_i64(meta.get("initial")).unwrap_or(0)));
+            self.values
+                .insert(key, json!(as_i64(meta.get("initial")).unwrap_or(0)));
         }
     }
 
@@ -280,8 +457,18 @@ impl Runner {
         self.drive()
     }
 
-    fn open(&mut self, procedure_id: &str, inputs: &Value, actor: &str, parent: Option<usize>) -> Result<Frame, String> {
-        let proc = self.procedures.get(procedure_id).cloned().ok_or_else(|| format!("missing reference {procedure_id}"))?;
+    fn open(
+        &mut self,
+        procedure_id: &str,
+        inputs: &Value,
+        actor: &str,
+        parent: Option<usize>,
+    ) -> Result<Frame, String> {
+        let proc = self
+            .procedures
+            .get(procedure_id)
+            .cloned()
+            .ok_or_else(|| format!("missing reference {procedure_id}"))?;
         let input_actor = inputs.get("actor").map(json_str).unwrap_or_default();
         let proc_actor = proc.get("actor").map(json_str).unwrap_or_default();
         let mut who = if !input_actor.is_empty() {
@@ -313,24 +500,40 @@ impl Runner {
         map.insert("waiting_key".into(), Value::Null);
         map.insert("waiting_call".into(), Value::Null);
         let mut frame = Frame { map, parent };
-        let level = proc.get("automation_level").and_then(Value::as_str).unwrap_or("automated");
+        let level = proc
+            .get("automation_level")
+            .and_then(Value::as_str)
+            .unwrap_or("automated");
         if level != "automated" {
-            frame.map.insert("status".into(), json!("refused"));
-            frame.map.insert("reason".into(), json!("External decision required"));
-            self.line(&frame, "refused", "External decision required");
+            frame.map.insert("hold_for".into(), json!(level));
             return Ok(frame);
         }
+        self.admit(&mut frame)?;
+        Ok(frame)
+    }
+
+    fn admit(&mut self, frame: &mut Frame) -> Result<(), String> {
+        let proc = frame.map.get("procedure").cloned().unwrap_or(json!({}));
         if let Some(available) = proc.get("available") {
-            if !self.truth(&frame, available)? {
+            if !self.truth(frame, available)? {
                 frame.map.insert("status".into(), json!("refused"));
                 frame.map.insert("reason".into(), json!("unavailable"));
-                self.line(&frame, "refused", "unavailable");
-                return Ok(frame);
+                self.line(frame, "refused", "unavailable");
+                return Ok(());
             }
         }
         let mut totals: Obj = Obj::new();
-        for cost in proc.get("cost").and_then(Value::as_array).into_iter().flatten() {
-            let rid = cost.get("resource").and_then(Value::as_str).unwrap_or("").to_string();
+        for cost in proc
+            .get("cost")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let rid = cost
+                .get("resource")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let need = as_i64(cost.get("amount")).unwrap_or(1);
             let sofar = as_i64(totals.get(&rid)).unwrap_or(0);
             totals.insert(rid, json!(sofar + need));
@@ -342,23 +545,148 @@ impl Runner {
             if have - need < min {
                 frame.map.insert("status".into(), json!("refused"));
                 frame.map.insert("reason".into(), json!("illegal"));
-                self.line(&frame, "refused", &format!("cannot pay {need} {rid}"));
-                return Ok(frame);
+                self.line(frame, "refused", &format!("cannot pay {need} {rid}"));
+                return Ok(());
             }
         }
         let mut paid = 0;
         let actor_name = frame.map["actor"].as_str().unwrap_or("table").to_string();
-        let id = frame.map["id"].as_str().unwrap_or("").to_string();
-        for cost in proc.get("cost").and_then(Value::as_array).cloned().unwrap_or_default() {
+        for cost in proc
+            .get("cost")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             let need = as_i64(cost.get("amount")).unwrap_or(1);
             let rid = cost.get("resource").and_then(Value::as_str).unwrap_or("");
-            self.adjust(&frame, rid, &actor_name, -need, "cost", true, None)?;
+            self.adjust(frame, rid, &actor_name, -need, "cost", true, None)?;
             self.spent += need;
             paid += need;
         }
-        let _ = id;
         frame.map.insert("paid".into(), json!(paid));
-        Ok(frame)
+        Ok(())
+    }
+
+    fn clear_hold(&mut self) -> Result<Option<&'static str>, String> {
+        if self.stack.is_empty() {
+            return Ok(None);
+        }
+        let holding = {
+            let frame = self.top();
+            frame.map.get("hold_for").and_then(Value::as_str).is_some()
+                && frame.map.get("released").and_then(Value::as_bool) != Some(true)
+        };
+        if !holding {
+            return Ok(None);
+        }
+        let ready = self
+            .top()
+            .map
+            .get("mem")
+            .and_then(|mem| mem.get("automation"))
+            .and_then(|slot| slot.get("value"))
+            .is_some();
+        if !ready {
+            let queued = self
+                .queue
+                .first()
+                .and_then(|item| item.get("automation"))
+                .and_then(Value::as_str)
+                == Some("proceed");
+            if queued {
+                let item = self.queue.remove(0);
+                self.store_automation(item);
+            } else {
+                self.pause_automation();
+                return Ok(Some("wait"));
+            }
+        }
+        let option = {
+            let value = &self.top().map["mem"]["automation"]["value"];
+            value
+                .get("option")
+                .map(json_str)
+                .unwrap_or_else(|| json_str(value))
+        };
+        if option != "proceed" && option != "continue" {
+            self.top_mut()
+                .map
+                .insert("status".into(), json!("cancelled"));
+            self.top_mut()
+                .map
+                .insert("reason".into(), json!("declined"));
+            self.line_top("cancelled", "declined");
+            return Ok(Some("stop"));
+        }
+        self.top_mut().map.insert("released".into(), json!(true));
+        if let Some(slot) = self
+            .top_mut()
+            .map
+            .get_mut("mem")
+            .and_then(|mem| mem.get_mut("automation"))
+        {
+            slot["phase"] = json!("done");
+        }
+        let mut frame = self.stack.pop().unwrap();
+        let admitted = self.admit(&mut frame);
+        let refused = frame.map.get("status").and_then(Value::as_str) == Some("refused");
+        self.stack.push(frame);
+        admitted?;
+        if refused {
+            return Ok(Some("stop"));
+        }
+        Ok(None)
+    }
+
+    fn store_automation(&mut self, value: Value) {
+        let mem = self.top_mut().map.entry("mem").or_insert_with(|| json!({}));
+        let slot = mem
+            .as_object_mut()
+            .unwrap()
+            .entry("automation")
+            .or_insert_with(|| json!({"phase": "ready"}));
+        slot["value"] = value;
+    }
+
+    fn pause_automation(&mut self) {
+        let level = self
+            .top()
+            .map
+            .get("hold_for")
+            .map(json_str)
+            .unwrap_or_default();
+        let participant = if level == "adjudicated" {
+            Some("gm")
+        } else {
+            None
+        };
+        let prompt = match level.as_str() {
+            "assisted" => "Confirm this action before it runs.",
+            "manual" => "This action waits for you before it runs.",
+            "adjudicated" => "Approve this action before it runs.",
+            _ => "Wait for a person.",
+        };
+        let options = json!([{"id": "proceed", "label": "Continue"}]);
+        let step = json!({"options": options, "participant": participant});
+        let kind = if participant.is_some() {
+            "waiting_participant"
+        } else {
+            "waiting_choice"
+        };
+        let id = self.top().map.get("id").cloned().unwrap_or(json!(""));
+        let pause = json!({
+            "kind": kind,
+            "options": options,
+            "prompt": prompt,
+            "procedure": id,
+            "participant": participant,
+            "key": "automation",
+            "automation": level,
+        });
+        self.pause = self.offer(&step, pause);
+        self.top_mut()
+            .map
+            .insert("waiting_key".into(), json!("automation"));
     }
 
     fn drive(&mut self) -> Result<Value, String> {
@@ -366,7 +694,14 @@ impl Runner {
         let mut last: Option<Frame> = None;
         while !self.stack.is_empty() && guard < 10000 {
             guard += 1;
-            let status = self.stack.last().unwrap().map.get("status").and_then(Value::as_str).unwrap_or("");
+            let status = self
+                .stack
+                .last()
+                .unwrap()
+                .map
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             if matches!(status, "completed" | "refused" | "cancelled") {
                 last = Some(self.close_top());
                 continue;
@@ -387,16 +722,34 @@ impl Runner {
             }
         }
         if guard >= 10000 {
-            let id = self.stack.last().map(|f| json_str(f.map.get("id").unwrap_or(&json!("?")))).unwrap_or_else(|| "?".into());
-            self.trace.push(json!({"procedure": id, "kind": "halt", "text": "bounded repetition", "step": ""}));
+            let id = self
+                .stack
+                .last()
+                .map(|f| json_str(f.map.get("id").unwrap_or(&json!("?"))))
+                .unwrap_or_else(|| "?".into());
+            self.trace.push(
+                json!({"procedure": id, "kind": "halt", "text": "bounded repetition", "step": ""}),
+            );
             if let Some(frame) = self.stack.last_mut() {
                 frame.map.insert("status".into(), json!("cancelled"));
                 frame.map.insert("reason".into(), json!("bounded"));
             }
         }
         while !self.stack.is_empty() {
-            if self.stack.last().unwrap().map.get("status").and_then(Value::as_str) == Some("running") {
-                self.stack.last_mut().unwrap().map.insert("status".into(), json!("cancelled"));
+            if self
+                .stack
+                .last()
+                .unwrap()
+                .map
+                .get("status")
+                .and_then(Value::as_str)
+                == Some("running")
+            {
+                self.stack
+                    .last_mut()
+                    .unwrap()
+                    .map
+                    .insert("status".into(), json!("cancelled"));
             }
             last = Some(self.close_top());
         }
@@ -414,7 +767,16 @@ impl Runner {
             if self.stack.is_empty() {
                 return Ok("stop");
             }
-            let seq_empty = self.top().map.get("seq").and_then(Value::as_array).map(|s| s.is_empty()).unwrap_or(true);
+            if let Some(signal) = self.clear_hold()? {
+                return Ok(signal);
+            }
+            let seq_empty = self
+                .top()
+                .map
+                .get("seq")
+                .and_then(Value::as_array)
+                .map(|s| s.is_empty())
+                .unwrap_or(true);
             if seq_empty {
                 self.finish_frame()?;
                 return Ok("stop");
@@ -423,8 +785,16 @@ impl Runner {
                 let seq = self.top().map.get("seq").and_then(Value::as_array).unwrap();
                 let last = seq.last().unwrap();
                 let ip = as_i64(last.get("ip")).unwrap_or(0) as usize;
-                let len = last.get("steps").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
-                let kind = last.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+                let len = last
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(0);
+                let kind = last
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 (ip, len, kind)
             };
             if ip >= len {
@@ -435,19 +805,32 @@ impl Runner {
                 self.bump_ip();
                 continue;
             }
-            let step = self.top().map["seq"].as_array().unwrap().last().unwrap()["steps"][ip].clone();
+            let step =
+                self.top().map["seq"].as_array().unwrap().last().unwrap()["steps"][ip].clone();
             let signal = self.exec(step)?;
             if signal == "wait" {
                 return Ok("wait");
             }
             if signal == "call" {
                 let child_paid = as_i64(self.top().map.get("paid")).unwrap_or(0);
-                let child_status = self.top().map.get("status").and_then(Value::as_str).unwrap_or("");
-                let past = self.top().map.get("past_pay_boundary").and_then(Value::as_bool).unwrap_or(false);
+                let child_status = self
+                    .top()
+                    .map
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let past = self
+                    .top()
+                    .map
+                    .get("past_pay_boundary")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 if self.break_after_pay && child_status == "running" && child_paid > 0 && !past {
                     let id = json_str(self.top().map.get("id").unwrap_or(&Value::Null));
                     let depth = self.stack.len();
-                    self.top_mut().map.insert("past_pay_boundary".into(), json!(true));
+                    self.top_mut()
+                        .map
+                        .insert("past_pay_boundary".into(), json!(true));
                     self.pause = json!({"kind": "waiting_return", "procedure": id, "key": format!("after-pay:{id}:{depth}")});
                     return Ok("paid");
                 }
@@ -475,14 +858,23 @@ impl Runner {
         self.bind_outputs();
         let id = self.top().map["id"].clone();
         self.done_procs.push(id);
-        self.top_mut().map.insert("status".into(), json!("completed"));
+        self.top_mut()
+            .map
+            .insert("status".into(), json!("completed"));
         self.check_events();
         Ok(())
     }
 
     fn exec(&mut self, step: Value) -> Result<&'static str, String> {
-        let op = step.get("op").and_then(Value::as_str).unwrap_or("").to_string();
-        let text = step.get("as").filter(|v| truthy(Some(v))).or_else(|| step.get("name").filter(|v| truthy(Some(v))));
+        let op = step
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let text = step
+            .get("as")
+            .filter(|v| truthy(Some(v)))
+            .or_else(|| step.get("name").filter(|v| truthy(Some(v))));
         let label = text.map(json_str).unwrap_or_else(|| op.clone());
         self.line_top(&op, &label);
         match op.as_str() {
@@ -523,27 +915,42 @@ impl Runner {
     }
 
     fn op_roll(&mut self, step: &Value) -> Result<&'static str, String> {
-        let name = step.get("as").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| "roll".into());
+        let name = step
+            .get("as")
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "roll".into());
         let count = int_or_zero(&self.eval(step.get("count").unwrap_or(&json!({"lit": 1})))?);
         let sides = as_i64(step.get("sides")).filter(|n| *n != 0).unwrap_or(10);
         let mut faces = self.faces_for(&name, count, sides);
         let again = step.get("again").cloned().unwrap_or(Value::Null);
         let explode = truthy(step.get("explode"))
-            || (!matches!(again, Value::Null | Value::Bool(false)) && again != json!(0) && step.get("instrument").and_then(Value::as_str) != Some("storyteller"));
+            || (!matches!(again, Value::Null | Value::Bool(false))
+                && again != json!(0)
+                && step.get("instrument").and_then(Value::as_str) != Some("storyteller"));
         if explode {
-            let threshold = if truthy(Some(&again)) { int_or_zero(&self.eval(&again)?) } else { sides };
+            let threshold = if truthy(Some(&again)) {
+                int_or_zero(&self.eval(&again)?)
+            } else {
+                sides
+            };
             let mut guard = 0;
             let mut index = 0;
             while index < faces.len() && guard < 80 {
                 if faces[index] >= threshold {
-                    let extra = self.force_pop(&format!("{name}.explode")).unwrap_or_else(|| self.rng.face(sides));
+                    let extra = self
+                        .force_pop(&format!("{name}.explode"))
+                        .unwrap_or_else(|| self.rng.face(sides));
                     faces.push(extra);
                 }
                 index += 1;
                 guard += 1;
             }
         }
-        if matches!(step.get("keep").and_then(Value::as_str), Some("highest" | "lowest")) {
+        if matches!(
+            step.get("keep").and_then(Value::as_str),
+            Some("highest" | "lowest")
+        ) {
             let keep_n = as_i64(step.get("keep_n")).unwrap_or(1).max(0) as usize;
             let highest = step.get("keep").and_then(Value::as_str) == Some("highest");
             faces.sort_by(|a, b| if highest { b.cmp(a) } else { a.cmp(b) });
@@ -556,14 +963,26 @@ impl Runner {
         }
         let mode = step.get("mode").and_then(Value::as_str).unwrap_or("sum");
         let (base, successes) = if mode == "successes" {
-            let threshold = if step.get("success_at").map(|v| v.is_object()).unwrap_or(false) {
+            let threshold = if step
+                .get("success_at")
+                .map(|v| v.is_object())
+                .unwrap_or(false)
+            {
                 int_or_zero(&self.eval(step.get("success_at").unwrap())?)
             } else {
                 as_i64(step.get("success_at")).unwrap_or(0)
             };
-            let ones = if truthy(step.get("cancel_ones")) { faces.iter().filter(|f| **f == 1).count() as i64 } else { 0 };
+            let ones = if truthy(step.get("cancel_ones")) {
+                faces.iter().filter(|f| **f == 1).count() as i64
+            } else {
+                0
+            };
             let raw = faces.iter().filter(|f| **f >= threshold).count() as i64;
-            let base = if truthy(step.get("cancel_ones")) { (raw - ones).max(0) } else { raw };
+            let base = if truthy(step.get("cancel_ones")) {
+                (raw - ones).max(0)
+            } else {
+                raw
+            };
             (base, Some(base))
         } else {
             let base = match mode {
@@ -573,13 +992,29 @@ impl Runner {
             };
             (base, None)
         };
-        let mut parts = vec![("base".into(), base, step.get("source").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| name.clone()))];
+        let mut parts = vec![(
+            "base".into(),
+            base,
+            step.get("source")
+                .map(json_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| name.clone()),
+        )];
         let mut bonus = 0;
-        for modifier in step.get("modifiers").and_then(Value::as_array).into_iter().flatten() {
+        for modifier in step
+            .get("modifiers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let value = int_or_zero(&self.eval(modifier.get("value").unwrap_or(&Value::Null))?);
             bonus += value;
             parts.push((
-                modifier.get("label").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| "modifier".into()),
+                modifier
+                    .get("label")
+                    .map(json_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "modifier".into()),
                 value,
                 modifier.get("source").map(json_str).unwrap_or_default(),
             ));
@@ -597,7 +1032,12 @@ impl Runner {
         self.store_roll(step, &faces, successes_n, margin.unwrap_or(0));
         let idx = self.stack.len() - 1;
         let cap_name = name.clone();
-        if let Some(cap) = self.stack[idx].map.get_mut("captures").and_then(Value::as_object_mut).and_then(|m| m.get_mut(&cap_name)) {
+        if let Some(cap) = self.stack[idx]
+            .map
+            .get_mut("captures")
+            .and_then(Value::as_object_mut)
+            .and_then(|m| m.get_mut(&cap_name))
+        {
             cap["readings"]["sum"] = json!(faces.iter().sum::<i64>());
             cap["bonus"] = json!(bonus);
             cap["against"] = against.map(|n| json!(n)).unwrap_or(Value::Null);
@@ -617,7 +1057,11 @@ impl Runner {
 
     fn op_read(&mut self, step: &Value) -> Result<&'static str, String> {
         let cap = self.capture(step.get("roll").map(json_str).unwrap_or_default())?;
-        let value = reading(&cap, step.get("reading").and_then(Value::as_str).unwrap_or("sum"), step.get("at"));
+        let value = reading(
+            &cap,
+            step.get("reading").and_then(Value::as_str).unwrap_or("sum"),
+            step.get("at"),
+        );
         if let Some(name) = step.get("as").and_then(Value::as_str) {
             self.bind(name, value, "number", "procedure", "temporary", "public");
         }
@@ -632,8 +1076,16 @@ impl Runner {
         } else {
             int_or_zero(&left) - int_or_zero(&right)
         };
-        let name = step.get("as").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| "compare".into());
-        let source = format!("{}:{}", self.top().map["id"].as_str().unwrap_or(""), self.key_of(self.stack.len() - 1));
+        let name = step
+            .get("as")
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "compare".into());
+        let source = format!(
+            "{}:{}",
+            self.top().map["id"].as_str().unwrap_or(""),
+            self.key_of(self.stack.len() - 1)
+        );
         let cap = json!({
             "type": "number", "value": margin, "faces": [], "original": [left, right],
             "revisions": [], "readings": {"margin": margin, "sum": margin, "highest": margin, "successes": margin, "left": left, "right": right},
@@ -642,26 +1094,54 @@ impl Runner {
             "owner": self.top().map["actor"].clone(), "source": source, "level": "compare"
         });
         self.top_mut().map.get_mut("captures").unwrap()[&name] = cap;
-        self.bind(&name, json!(margin), "number", "procedure", "retained", step.get("visibility").and_then(Value::as_str).unwrap_or("public"));
+        self.bind(
+            &name,
+            json!(margin),
+            "number",
+            "procedure",
+            "retained",
+            step.get("visibility")
+                .and_then(Value::as_str)
+                .unwrap_or("public"),
+        );
         self.line_top("compare", &format!("margin {margin}"));
         Ok("next")
     }
 
     fn op_set(&mut self, step: &Value) -> Result<&'static str, String> {
         let mut value = self.eval(step.get("value").unwrap_or(&Value::Null))?;
-        let name = step.get("name").or_else(|| step.get("as")).map(json_str).unwrap_or_default();
+        let name = step
+            .get("name")
+            .or_else(|| step.get("as"))
+            .map(json_str)
+            .unwrap_or_default();
         if !self.listeners.is_empty() && is_int(&value) && self.settled.is_none() {
             let proposed = as_i64(Some(&value)).unwrap_or(0);
             self.settled = Some(settle(proposed, &self.listeners, &name));
             self.originals.insert(name.clone(), json!(proposed));
             value = self.settled.as_ref().unwrap()["value"].clone();
         }
-        let kind = step.get("type").and_then(Value::as_str).unwrap_or(if value.is_boolean() { "boolean" } else { "number" });
+        let kind = step
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or(if value.is_boolean() {
+                "boolean"
+            } else {
+                "number"
+            });
         self.bind(
-            &name, value, kind,
-            step.get("scope").and_then(Value::as_str).unwrap_or("procedure"),
-            step.get("lifetime").and_then(Value::as_str).unwrap_or("temporary"),
-            step.get("visibility").and_then(Value::as_str).unwrap_or("public"),
+            &name,
+            value,
+            kind,
+            step.get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or("procedure"),
+            step.get("lifetime")
+                .and_then(Value::as_str)
+                .unwrap_or("temporary"),
+            step.get("visibility")
+                .and_then(Value::as_str)
+                .unwrap_or("public"),
         );
         if let Some(original) = self.originals.get(&name).cloned() {
             self.top_mut().map["locals_meta"][&name]["original"] = original;
@@ -676,21 +1156,40 @@ impl Runner {
             let before = as_i64(self.values.get(&key)).unwrap_or(0);
             let after_raw = if step.get("set").is_some() {
                 let raw = &step["set"];
-                if raw.is_object() { int_or_zero(&self.eval(raw)?) } else { as_i64(Some(raw)).unwrap_or(0) }
+                if raw.is_object() {
+                    int_or_zero(&self.eval(raw)?)
+                } else {
+                    as_i64(Some(raw)).unwrap_or(0)
+                }
             } else {
                 before + int_or_zero(&self.eval(step.get("amount").unwrap_or(&Value::Null))?)
             };
             let meta = self.tracks.get(tid).cloned().unwrap_or(Value::Null);
-            let after = clamp(after_raw, as_i64(meta.get("min")).unwrap_or(0), meta.get("max").and_then(i64_of));
+            let after = clamp(
+                after_raw,
+                as_i64(meta.get("min")).unwrap_or(0),
+                meta.get("max").and_then(i64_of),
+            );
             self.values.insert(key.clone(), json!(after));
-            self.record("track", "staged", false, json!([ "track", tid ]), before, after);
+            self.record(
+                "track",
+                "staged",
+                false,
+                json!(["track", tid]),
+                before,
+                after,
+            );
             self.check_events();
             return Ok("next");
         }
         let resource = step.get("resource").and_then(Value::as_str).unwrap_or("");
         if step.get("set").is_some() {
             let raw = &step["set"];
-            let value = if raw.is_object() { int_or_zero(&self.eval(raw)?) } else { as_i64(Some(raw)).unwrap_or(0) };
+            let value = if raw.is_object() {
+                int_or_zero(&self.eval(raw)?)
+            } else {
+                as_i64(Some(raw)).unwrap_or(0)
+            };
             let current = self.amount(resource, &actor);
             self.adjust_top(resource, &actor, value - current, "staged", false, None)?;
         } else {
@@ -702,12 +1201,22 @@ impl Runner {
 
     fn op_condition(&mut self, step: &Value) -> Result<&'static str, String> {
         let actor = self.target_actor(step.get("target"))?;
-        let cid = step.get("id").or_else(|| step.get("as")).map(json_str).unwrap_or_default();
+        let cid = step
+            .get("id")
+            .or_else(|| step.get("as"))
+            .map(json_str)
+            .unwrap_or_default();
         if truthy(step.get("remove")) {
-            self.conditions.retain(|row| !(row.get("id").and_then(Value::as_str) == Some(cid.as_str()) && row.get("owner").and_then(Value::as_str) == Some(actor.as_str())));
+            self.conditions.retain(|row| {
+                !(row.get("id").and_then(Value::as_str) == Some(cid.as_str())
+                    && row.get("owner").and_then(Value::as_str) == Some(actor.as_str()))
+            });
             return Ok("next");
         }
-        let duration = step.get("duration").cloned().unwrap_or(json!({"until": "removed"}));
+        let duration = step
+            .get("duration")
+            .cloned()
+            .unwrap_or(json!({"until": "removed"}));
         let source = self.top().map["id"].as_str().unwrap_or("").to_string();
         self.conditions.push(json!({"id": cid, "owner": actor, "duration": duration, "source": source, "type": "condition"}));
         self.line_top("condition", &cid);
@@ -742,8 +1251,17 @@ impl Runner {
             choice_value(step, &raw)
         };
         if let Some(name) = step.get("as").and_then(Value::as_str) {
-            let visibility = step.get("visibility").and_then(Value::as_str).unwrap_or(if step.get("participant").is_some() { "owner" } else { "public" });
-            let kind = step.get("type").and_then(Value::as_str).unwrap_or("boolean");
+            let visibility = step.get("visibility").and_then(Value::as_str).unwrap_or(
+                if step.get("participant").is_some() {
+                    "owner"
+                } else {
+                    "public"
+                },
+            );
+            let kind = step
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("boolean");
             self.bind(name, value, kind, "procedure", "temporary", visibility);
             if let Some(participant) = step.get("participant") {
                 self.top_mut().map["locals_meta"][name]["owner"] = participant.clone();
@@ -768,7 +1286,11 @@ impl Runner {
                 let value = self.queue.remove(0);
                 self.mem_set(&key, "value", value);
             } else {
-                let kind = if step.get("kind").and_then(Value::as_str) == Some("reaction") { "waiting_reaction" } else { "waiting_participant" };
+                let kind = if step.get("kind").and_then(Value::as_str) == Some("reaction") {
+                    "waiting_reaction"
+                } else {
+                    "waiting_participant"
+                };
                 self.pause = self.offer(step, json!({
                     "kind": kind, "procedure": step.get("procedure").cloned().unwrap_or(Value::Null),
                     "prompt": step.get("prompt").cloned().unwrap_or(json!("")), "key": key,
@@ -789,11 +1311,18 @@ impl Runner {
             self.line_top("halt", "bounded repetition");
             return Ok("next");
         }
-        let actor = self.top().map["actor"].as_str().unwrap_or("table").to_string();
+        let actor = self.top().map["actor"]
+            .as_str()
+            .unwrap_or("table")
+            .to_string();
         let parent = Some(self.stack.len() - 1);
         let child = self.open(&name, &json!({}), &actor, parent)?;
         if child.map.get("status").and_then(Value::as_str) == Some("refused") {
-            let reason = child.map.get("reason").map(json_str).unwrap_or_else(|| "refused".into());
+            let reason = child
+                .map
+                .get("reason")
+                .map(json_str)
+                .unwrap_or_else(|| "refused".into());
             self.mem_set(&key, "phase", json!("done"));
             self.line_top("reaction", &reason);
             return Ok("next");
@@ -827,18 +1356,35 @@ impl Runner {
             self.mem_set(&key, "phase", json!("done"));
             self.line_top("halt", "bounded repetition");
             if let Some(name) = step.get("as").and_then(Value::as_str) {
-                self.bind(name, json!(false), "boolean", "procedure", "temporary", "public");
+                self.bind(
+                    name,
+                    json!(false),
+                    "boolean",
+                    "procedure",
+                    "temporary",
+                    "public",
+                );
             }
             return Ok("next");
         }
         let proc = step.get("procedure").map(json_str).unwrap_or_default();
-        let actor = self.top().map["actor"].as_str().unwrap_or("table").to_string();
+        let actor = self.top().map["actor"]
+            .as_str()
+            .unwrap_or("table")
+            .to_string();
         let parent = Some(self.stack.len() - 1);
         let child = self.open(&proc, &Value::Object(inputs), &actor, parent)?;
         if child.map.get("status").and_then(Value::as_str) == Some("refused") {
             self.mem_set(&key, "phase", json!("done"));
             if let Some(name) = step.get("as").and_then(Value::as_str) {
-                self.bind(name, json!(false), "boolean", "procedure", "temporary", "public");
+                self.bind(
+                    name,
+                    json!(false),
+                    "boolean",
+                    "procedure",
+                    "temporary",
+                    "public",
+                );
             }
             return Ok("next");
         }
@@ -870,14 +1416,24 @@ impl Runner {
                 return Ok("next");
             }
             if let Some(name) = step.get("as").and_then(Value::as_str) {
-                self.bind(name, list[iter as usize].clone(), "entity", "procedure", "temporary", "public");
+                self.bind(
+                    name,
+                    list[iter as usize].clone(),
+                    "entity",
+                    "procedure",
+                    "temporary",
+                    "public",
+                );
             }
         }
         let next = iter + 1;
         self.mem_set(&key, "iter", json!(next));
         self.mem_set(&key, "phase", json!("running"));
         let steps = step.get("steps").cloned().unwrap_or(json!([]));
-        self.top_mut().map["seq"].as_array_mut().unwrap().push(json!({"steps": steps, "ip": 0, "kind": "repeat-body", "iter": next}));
+        self.top_mut().map["seq"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"steps": steps, "ip": 0, "kind": "repeat-body", "iter": next}));
         Ok("push")
     }
 
@@ -890,13 +1446,18 @@ impl Runner {
         if taken.as_array().map(|a| a.is_empty()).unwrap_or(true) {
             return Ok("next");
         }
-        self.top_mut().map["seq"].as_array_mut().unwrap().push(json!({"steps": taken, "ip": 0, "kind": "nested"}));
+        self.top_mut().map["seq"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"steps": taken, "ip": 0, "kind": "nested"}));
         Ok("push")
     }
 
     fn op_commit(&mut self) -> Result<&'static str, String> {
         for mutation in &mut self.mutations {
-            if mutation.get("committed") != Some(&json!(true)) && mutation.get("refunded") != Some(&json!(true)) {
+            if mutation.get("committed") != Some(&json!(true))
+                && mutation.get("refunded") != Some(&json!(true))
+            {
                 mutation["committed"] = json!(true);
             }
         }
@@ -905,16 +1466,31 @@ impl Runner {
     }
 
     fn op_cancel(&mut self, step: &Value) -> Result<&'static str, String> {
-        let groups: Vec<String> = step.get("refund").and_then(Value::as_array).into_iter().flatten().map(json_str).collect();
+        let groups: Vec<String> = step
+            .get("refund")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(json_str)
+            .collect();
         let group_set: Vec<String> = unique(groups.clone());
         for index in (0..self.mutations.len()).rev() {
-            let group = self.mutations[index].get("group").map(json_str).unwrap_or_default();
+            let group = self.mutations[index]
+                .get("group")
+                .map(json_str)
+                .unwrap_or_default();
             let refunded = self.mutations[index].get("refunded") == Some(&json!(true));
             if refunded || !group_set.iter().any(|g| g == &group) {
                 continue;
             }
-            let key = self.mutations[index].get("key").cloned().unwrap_or(json!([]));
-            let before = self.mutations[index].get("before").cloned().unwrap_or(Value::Null);
+            let key = self.mutations[index]
+                .get("key")
+                .cloned()
+                .unwrap_or(json!([]));
+            let before = self.mutations[index]
+                .get("before")
+                .cloned()
+                .unwrap_or(Value::Null);
             if let Some(items) = key.as_array() {
                 self.values.insert(py_key(items), before);
             }
@@ -922,38 +1498,84 @@ impl Runner {
         }
         self.line_top("cancel", &format!("refund {}", group_set.join(",")));
         if step.get("stop").and_then(Value::as_bool).unwrap_or(true) {
-            self.top_mut().map.insert("status".into(), json!("cancelled"));
-            self.top_mut().map.insert("reason".into(), json!("cancelled"));
+            self.top_mut()
+                .map
+                .insert("status".into(), json!("cancelled"));
+            self.top_mut()
+                .map
+                .insert("reason".into(), json!("cancelled"));
             return Ok("stop");
         }
         Ok("next")
     }
 
     fn op_draw(&mut self, step: &Value) -> Result<&'static str, String> {
-        let source = step.get("from").and_then(Value::as_str).unwrap_or("draw").to_string();
-        let dest = step.get("to").and_then(Value::as_str).unwrap_or("hand").to_string();
+        let source = step
+            .get("from")
+            .and_then(Value::as_str)
+            .unwrap_or("draw")
+            .to_string();
+        let dest = step
+            .get("to")
+            .and_then(Value::as_str)
+            .unwrap_or("hand")
+            .to_string();
         let mut count = self.draw_bonus(as_i64(step.get("count")).unwrap_or(1));
         count = count.max(0);
         let mut drawn = vec![];
         for _ in 0..count {
-            if self.zones.get(&source).and_then(Value::as_array).map(|a| a.is_empty()).unwrap_or(true) {
+            if self
+                .zones
+                .get(&source)
+                .and_then(Value::as_array)
+                .map(|a| a.is_empty())
+                .unwrap_or(true)
+            {
                 if let Some(reshuffle) = step.get("reshuffle_from").and_then(Value::as_str) {
-                    if self.zones.get(reshuffle).and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false) {
+                    if self
+                        .zones
+                        .get(reshuffle)
+                        .and_then(Value::as_array)
+                        .map(|a| !a.is_empty())
+                        .unwrap_or(false)
+                    {
                         self.shuffle_into(reshuffle, &source);
                     }
                 }
-                if self.zones.get(&source).and_then(Value::as_array).map(|a| a.is_empty()).unwrap_or(true) {
-                    self.events.push(json!({"id": "empty_supply", "for": "table", "payload": {"zone": source}}));
+                if self
+                    .zones
+                    .get(&source)
+                    .and_then(Value::as_array)
+                    .map(|a| a.is_empty())
+                    .unwrap_or(true)
+                {
+                    self.events.push(
+                        json!({"id": "empty_supply", "for": "table", "payload": {"zone": source}}),
+                    );
                     break;
                 }
             }
-            let card = self.zones.get_mut(&source).and_then(Value::as_array_mut).unwrap().remove(0);
+            let card = self
+                .zones
+                .get_mut(&source)
+                .and_then(Value::as_array_mut)
+                .unwrap()
+                .remove(0);
             self.record_zone(&source, &dest, &card);
-            self.zones.entry(dest.clone()).or_insert_with(|| json!([])).as_array_mut().unwrap().push(card.clone());
+            self.zones
+                .entry(dest.clone())
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .unwrap()
+                .push(card.clone());
             drawn.push(card);
         }
         if let Some(name) = step.get("as").and_then(Value::as_str) {
-            let value = if drawn.len() == 1 { drawn[0].clone() } else { Value::Array(drawn.clone()) };
+            let value = if drawn.len() == 1 {
+                drawn[0].clone()
+            } else {
+                Value::Array(drawn.clone())
+            };
             let source_path = format!("{}:draw", self.top().map["id"].as_str().unwrap_or(""));
             let owner = self.top().map["actor"].clone();
             self.top_mut().map["captures"][name] = json!({
@@ -961,25 +1583,72 @@ impl Runner {
                 "readings": {"count": drawn.len()}, "visibility": "owner", "owner": owner,
                 "empty": drawn.is_empty(), "source": source_path
             });
-            let kind = if drawn.len() == 1 { "card" } else { "collection" };
-            self.bind(name, if drawn.len() == 1 { drawn[0].clone() } else { Value::Array(drawn.clone()) }, kind, "procedure", "temporary", "owner");
+            let kind = if drawn.len() == 1 {
+                "card"
+            } else {
+                "collection"
+            };
+            self.bind(
+                name,
+                if drawn.len() == 1 {
+                    drawn[0].clone()
+                } else {
+                    Value::Array(drawn.clone())
+                },
+                kind,
+                "procedure",
+                "temporary",
+                "owner",
+            );
         }
         self.line_top("draw", &format!("{} from {source}", drawn.len()));
         Ok("next")
     }
 
     fn op_shuffle(&mut self, step: &Value) -> Result<&'static str, String> {
-        let zone = step.get("zone").and_then(Value::as_str).unwrap_or("discard");
-        let into = step.get("into").and_then(Value::as_str).unwrap_or("draw").to_string();
+        let zone = step
+            .get("zone")
+            .and_then(Value::as_str)
+            .unwrap_or("discard");
+        let into = step
+            .get("into")
+            .and_then(Value::as_str)
+            .unwrap_or("draw")
+            .to_string();
         self.shuffle_into(zone, &into);
-        self.line_top("shuffle", step.get("into").and_then(Value::as_str).unwrap_or("draw"));
+        self.line_top(
+            "shuffle",
+            step.get("into").and_then(Value::as_str).unwrap_or("draw"),
+        );
         Ok("next")
     }
 
     fn op_move(&mut self, step: &Value) -> Result<&'static str, String> {
-        let card = if step.get("card").map(|v| v.is_object()).unwrap_or(false) && step["card"].get("lit").is_some() || step.get("card").map(|v| v.as_object().map(|o| o.contains_key("ref") || o.contains_key("calc") || o.contains_key("read")).unwrap_or(false)).unwrap_or(false) {
+        let card = if step.get("card").map(|v| v.is_object()).unwrap_or(false)
+            && step["card"].get("lit").is_some()
+            || step
+                .get("card")
+                .map(|v| {
+                    v.as_object()
+                        .map(|o| {
+                            o.contains_key("ref")
+                                || o.contains_key("calc")
+                                || o.contains_key("read")
+                        })
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        {
             self.eval(step.get("card").unwrap_or(&Value::Null))?
-        } else if step.get("card").map(|v| v.is_object() && v.get("op").is_none() && (v.get("lit").is_some() || v.get("ref").is_some())).unwrap_or(false) {
+        } else if step
+            .get("card")
+            .map(|v| {
+                v.is_object()
+                    && v.get("op").is_none()
+                    && (v.get("lit").is_some() || v.get("ref").is_some())
+            })
+            .unwrap_or(false)
+        {
             self.eval(&step["card"])?
         } else {
             self.eval_maybe(step.get("card"))?
@@ -988,20 +1657,28 @@ impl Runner {
         let source = step.get("from").and_then(Value::as_str);
         let moved = take_card(&mut self.zones, &card, source);
         if moved.is_none() {
-            self.events.push(json!({"id": "invalid_target", "for": "table", "payload": {"card": card}}));
+            self.events
+                .push(json!({"id": "invalid_target", "for": "table", "payload": {"card": card}}));
             return Ok("next");
         }
         let moved = moved.unwrap();
         let frame_source = source.unwrap_or("");
         self.record_zone(frame_source, &dest, &moved);
-        self.zones.entry(dest).or_insert_with(|| json!([])).as_array_mut().unwrap().push(moved);
+        self.zones
+            .entry(dest)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap()
+            .push(moved);
         Ok("next")
     }
 
     fn op_reveal(&mut self, step: &Value) -> Result<&'static str, String> {
         self.revealed = true;
         let card = self.eval_maybe(step.get("card"))?;
-        self.events.push(json!({"id": "card_revealed", "for": "audio", "payload": {"card": card_id(&card)}}));
+        self.events.push(
+            json!({"id": "card_revealed", "for": "audio", "payload": {"card": card_id(&card)}}),
+        );
         self.check_events();
         Ok("next")
     }
@@ -1009,7 +1686,13 @@ impl Runner {
     fn op_search(&mut self, step: &Value) -> Result<&'static str, String> {
         let zone = step.get("zone").and_then(Value::as_str).unwrap_or("");
         let want = step.get("card").map(json_str).unwrap_or_default();
-        let found = self.zones.get(zone).and_then(Value::as_array).and_then(|pile| pile.iter().find(|item| card_id(item) == want)).cloned().unwrap_or(Value::Null);
+        let found = self
+            .zones
+            .get(zone)
+            .and_then(Value::as_array)
+            .and_then(|pile| pile.iter().find(|item| card_id(item) == want))
+            .cloned()
+            .unwrap_or(Value::Null);
         if let Some(name) = step.get("as").and_then(Value::as_str) {
             self.bind(name, found, "card", "procedure", "temporary", "public");
         }
@@ -1030,14 +1713,30 @@ impl Runner {
     }
 
     fn op_token_draw(&mut self, step: &Value) -> Result<&'static str, String> {
-        let source = step.get("from").and_then(Value::as_str).unwrap_or("bag").to_string();
-        let len = self.zones.get(&source).and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+        let source = step
+            .get("from")
+            .and_then(Value::as_str)
+            .unwrap_or("bag")
+            .to_string();
+        let len = self
+            .zones
+            .get(&source)
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
         if len == 0 {
-            self.events.push(json!({"id": "empty_supply", "for": "table", "payload": {"zone": source}}));
+            self.events
+                .push(json!({"id": "empty_supply", "for": "table", "payload": {"zone": source}}));
             return Ok("next");
         }
         let index = self.rng.index(len as i64) as usize;
-        let mut token = self.zones.get_mut(&source).unwrap().as_array_mut().unwrap().remove(index);
+        let mut token = self
+            .zones
+            .get_mut(&source)
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .remove(index);
         let reveal = step.get("reveal").and_then(Value::as_bool).unwrap_or(true);
         if token.is_object() {
             token["hidden"] = json!(!reveal);
@@ -1053,15 +1752,32 @@ impl Runner {
                 "faces": if token.is_object() { json!([face]) } else { json!([]) },
                 "readings": {}, "visibility": visibility, "owner": owner, "source": source_path
             });
-            self.bind(name, token.clone(), "token", "procedure", "temporary", visibility);
+            self.bind(
+                name,
+                token.clone(),
+                "token",
+                "procedure",
+                "temporary",
+                visibility,
+            );
         }
-        self.zones.entry(dest.to_string()).or_insert_with(|| json!([])).as_array_mut().unwrap().push(token.clone());
+        self.zones
+            .entry(dest.to_string())
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap()
+            .push(token.clone());
         Ok("next")
     }
 
     fn op_token_transfer(&mut self, step: &Value) -> Result<&'static str, String> {
         let token = self.eval_maybe(step.get("token"))?;
-        let owner = step.get("to").map(json_str).unwrap_or_else(|| self.top().map["actor"].as_str().unwrap_or("table").to_string());
+        let owner = step.get("to").map(json_str).unwrap_or_else(|| {
+            self.top().map["actor"]
+                .as_str()
+                .unwrap_or("table")
+                .to_string()
+        });
         if token.is_object() {
             self.touch_token(&token, |item| item["owner"] = json!(owner));
         }
@@ -1075,7 +1791,13 @@ impl Runner {
             self.touch_token(&token, |item| {
                 let before = item.get("face").cloned().unwrap_or(Value::Null);
                 item["face"] = face.clone();
-                item.as_object_mut().unwrap().entry("revisions").or_insert_with(|| json!([])).as_array_mut().unwrap().push(before);
+                item.as_object_mut()
+                    .unwrap()
+                    .entry("revisions")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(before);
             });
         }
         Ok("next")
@@ -1083,16 +1805,36 @@ impl Runner {
 
     fn op_token_return(&mut self, step: &Value) -> Result<&'static str, String> {
         let token = self.eval_maybe(step.get("token"))?;
-        let dest = step.get("to").and_then(Value::as_str).unwrap_or("bag").to_string();
+        let dest = step
+            .get("to")
+            .and_then(Value::as_str)
+            .unwrap_or("bag")
+            .to_string();
         take_token(&mut self.zones, &token);
-        self.zones.entry(dest).or_insert_with(|| json!([])).as_array_mut().unwrap().push(token);
+        self.zones
+            .entry(dest)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap()
+            .push(token);
         Ok("next")
     }
 
     fn op_effect(&mut self, step: &Value) -> Result<&'static str, String> {
-        let rounds = step.get("duration").and_then(|d| d.get("rounds")).and_then(i64_of);
-        let id = step.get("id").or_else(|| step.get("as")).map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| "effect".into());
-        let owner = step.get("owner").cloned().unwrap_or_else(|| self.top().map["actor"].clone());
+        let rounds = step
+            .get("duration")
+            .and_then(|d| d.get("rounds"))
+            .and_then(i64_of);
+        let id = step
+            .get("id")
+            .or_else(|| step.get("as"))
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "effect".into());
+        let owner = step
+            .get("owner")
+            .cloned()
+            .unwrap_or_else(|| self.top().map["actor"].clone());
         let source = self.top().map["id"].clone();
         self.effects.push(json!({
             "id": id, "priority": as_i64(step.get("priority")).unwrap_or(0),
@@ -1106,8 +1848,13 @@ impl Runner {
             "expired": false, "source": source
         }));
         self.effects.sort_by(|a, b| {
-            as_i64(a.get("priority")).unwrap_or(0).cmp(&as_i64(b.get("priority")).unwrap_or(0))
-                .then(json_str(a.get("id").unwrap_or(&Value::Null)).cmp(&json_str(b.get("id").unwrap_or(&Value::Null))))
+            as_i64(a.get("priority"))
+                .unwrap_or(0)
+                .cmp(&as_i64(b.get("priority")).unwrap_or(0))
+                .then(
+                    json_str(a.get("id").unwrap_or(&Value::Null))
+                        .cmp(&json_str(b.get("id").unwrap_or(&Value::Null))),
+                )
         });
         Ok("next")
     }
@@ -1124,8 +1871,13 @@ impl Runner {
     }
 
     fn op_end(&mut self, step: &Value) -> Result<&'static str, String> {
-        self.ended = step.get("outcome").cloned().filter(|v| !v.is_null()).unwrap_or(json!("ended"));
-        self.events.push(json!({"id": self.ended, "for": "scenario", "payload": {}}));
+        self.ended = step
+            .get("outcome")
+            .cloned()
+            .filter(|v| !v.is_null())
+            .unwrap_or(json!("ended"));
+        self.events
+            .push(json!({"id": self.ended, "for": "scenario", "payload": {}}));
         Ok("next")
     }
 
@@ -1139,10 +1891,21 @@ impl Runner {
             as_i64(step.get("amount")).unwrap_or(1)
         };
         let meta = self.tracks.get(&tid).cloned().unwrap_or(Value::Null);
-        let after = clamp(before + amount, as_i64(meta.get("min")).unwrap_or(0), meta.get("max").and_then(i64_of));
+        let after = clamp(
+            before + amount,
+            as_i64(meta.get("min")).unwrap_or(0),
+            meta.get("max").and_then(i64_of),
+        );
         self.values.insert(key, json!(after));
         let source = format!("{}:advance", self.top().map["id"].as_str().unwrap_or(""));
-        self.record(&source, "staged", true, json!(["track", tid]), before, after);
+        self.record(
+            &source,
+            "staged",
+            true,
+            json!(["track", tid]),
+            before,
+            after,
+        );
         self.check_events();
         Ok("next")
     }
@@ -1151,7 +1914,12 @@ impl Runner {
         let actor = self.target_actor(step.get("target"))?;
         let ability = step.get("ability").map(json_str).unwrap_or_default();
         let list = self.unlocked.entry(actor).or_insert_with(|| json!([]));
-        if !list.as_array().unwrap().iter().any(|item| item.as_str() == Some(ability.as_str())) {
+        if !list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item.as_str() == Some(ability.as_str()))
+        {
             list.as_array_mut().unwrap().push(json!(ability));
         }
         self.line_top("unlock", &ability);
@@ -1159,12 +1927,18 @@ impl Runner {
     }
 
     fn op_target(&mut self, step: &Value) -> Result<&'static str, String> {
-        let items = self.eval(step.get("of").unwrap_or(&Value::Null))?.as_array().cloned().unwrap_or_default();
+        let items = self
+            .eval(step.get("of").unwrap_or(&Value::Null))?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let who = step.get("who").and_then(Value::as_str).unwrap_or("");
         let (chosen, kind) = match who {
             "everyone" => (Value::Array(items), "collection"),
             "random" => {
-                if items.is_empty() { (Value::Null, "entity") } else {
+                if items.is_empty() {
+                    (Value::Null, "entity")
+                } else {
                     let index = self.rng.index(items.len() as i64) as usize;
                     (items[index].clone(), "entity")
                 }
@@ -1182,16 +1956,31 @@ impl Runner {
         let roll = step.get("roll").map(json_str).unwrap_or_default();
         let mut cap = self.capture(roll.clone())?;
         let count = as_i64(step.get("count")).unwrap_or(1) as usize;
-        let faces_len = cap.get("faces").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
-        let indices: Vec<usize> = if let Some(list) = step.get("indices").and_then(Value::as_array) {
+        let faces_len = cap
+            .get("faces")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        let indices: Vec<usize> = if let Some(list) = step.get("indices").and_then(Value::as_array)
+        {
             list.iter().filter_map(i64_of).map(|n| n as usize).collect()
         } else {
             (0..count.min(faces_len)).collect()
         };
-        let name = step.get("as").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{roll}.reroll"));
+        let name = step
+            .get("as")
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("{roll}.reroll"));
         let sides = as_i64(step.get("sides")).unwrap_or(10);
         let replacement = self.faces_for(&name, indices.len() as i64, sides);
-        let mut faces: Vec<i64> = cap.get("faces").and_then(Value::as_array).into_iter().flatten().filter_map(i64_of).collect();
+        let mut faces: Vec<i64> = cap
+            .get("faces")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(i64_of)
+            .collect();
         for (offset, index) in indices.iter().enumerate() {
             if *index < faces.len() && offset < replacement.len() {
                 faces[*index] = replacement[offset];
@@ -1201,17 +1990,33 @@ impl Runner {
         cap["faces"] = json!(faces);
         cap["readings"] = readings_of(&faces, None, None, None);
         recount(&mut cap, step);
-        let shown = faces.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+        let shown = faces
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
         self.write_capture(&roll, cap)?;
         self.line_top("reroll", &format!("{roll} [{shown}]"));
         Ok("next")
     }
 
     fn store_roll(&mut self, step: &Value, faces: &[i64], successes: i64, margin: i64) {
-        let name = step.get("as").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| "roll".into());
+        let name = step
+            .get("as")
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "roll".into());
         let readings = readings_of(faces, Some(successes), Some(margin), None);
-        let local = readings.get("successes").cloned().or_else(|| readings.get("sum").cloned()).unwrap_or(json!(0));
-        let source = format!("{}:{}", self.top().map["id"].as_str().unwrap_or(""), self.key_of(self.stack.len() - 1));
+        let local = readings
+            .get("successes")
+            .cloned()
+            .or_else(|| readings.get("sum").cloned())
+            .unwrap_or(json!(0));
+        let source = format!(
+            "{}:{}",
+            self.top().map["id"].as_str().unwrap_or(""),
+            self.key_of(self.stack.len() - 1)
+        );
         let owner = self.top().map["actor"].clone();
         let cap = json!({
             "type": "roll", "faces": faces, "original": faces, "revisions": [],
@@ -1226,7 +2031,12 @@ impl Runner {
 
     fn faces_for(&mut self, name: &str, count: i64, sides: i64) -> Vec<i64> {
         let count = count.max(0) as usize;
-        let forced = self.force.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
+        let forced = self
+            .force
+            .get(name)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let taken = if !forced.is_empty() {
             let mut nums: Vec<i64> = forced.iter().take(count).filter_map(i64_of).collect();
             let rest = forced.into_iter().skip(count).collect::<Vec<_>>();
@@ -1234,11 +2044,13 @@ impl Runner {
             while nums.len() < count {
                 nums.push(self.rng.face(sides));
             }
-            self.tape.push(json!({"name": name, "faces": nums, "forced": true}));
+            self.tape
+                .push(json!({"name": name, "faces": nums, "forced": true}));
             nums
         } else {
             let nums: Vec<i64> = (0..count).map(|_| self.rng.face(sides)).collect();
-            self.tape.push(json!({"name": name, "faces": nums, "forced": false}));
+            self.tape
+                .push(json!({"name": name, "faces": nums, "forced": false}));
             nums
         };
         taken
@@ -1246,7 +2058,9 @@ impl Runner {
 
     fn force_pop(&mut self, name: &str) -> Option<i64> {
         let list = self.force.get_mut(name)?.as_array_mut()?;
-        if list.is_empty() { return None; }
+        if list.is_empty() {
+            return None;
+        }
         as_i64(Some(&list.remove(0)))
     }
 
@@ -1269,12 +2083,32 @@ impl Runner {
         let family = step.get("family").and_then(Value::as_str).unwrap_or("");
         let call = step.get("call").and_then(Value::as_str).unwrap_or("");
         let outcome = crate::catalogues::resolve(family, call, faces, &params)?;
-        let hit = if outcome.level == "partial" || !outcome.success { 0 } else { 1 };
+        let hit = if outcome.level == "partial" || !outcome.success {
+            0
+        } else {
+            1
+        };
         let total = outcome.total;
         let margin = outcome.margin;
         let source_name = if call.is_empty() { "family" } else { call };
-        self.store_catalog(step, faces, total, margin, &outcome.level, json!(hit), "hit", "family", None, None);
-        self.explain(&[("base".into(), total, source_name.into())], total, None, Some(margin));
+        self.store_catalog(
+            step,
+            faces,
+            total,
+            margin,
+            &outcome.level,
+            json!(hit),
+            "hit",
+            "family",
+            None,
+            None,
+        );
+        self.explain(
+            &[("base".into(), total, source_name.into())],
+            total,
+            None,
+            Some(margin),
+        );
         Ok("next")
     }
 
@@ -1288,37 +2122,89 @@ impl Runner {
         let ones = step.get("cancel_ones").cloned().unwrap_or(Value::Null);
         let botch = step.get("botch").cloned().unwrap_or(Value::Null);
         let (outcome, detail) = crate::catalogues::storyteller_roll(
-            faces, difficulty, again, optional_bool(&ones), optional_bool(&botch),
-            marginal, complete, exceptional, extra,
+            faces,
+            difficulty,
+            again,
+            optional_bool(&ones),
+            optional_bool(&botch),
+            marginal,
+            complete,
+            exceptional,
+            extra,
         );
-        let shown = detail.get("dice").and_then(Value::as_array).map(|rows| {
-            rows.iter().filter_map(i64_of).collect::<Vec<_>>()
-        }).unwrap_or_else(|| faces.to_vec());
-        let mark = if outcome.level == "botch" { -1 } else { outcome.total };
+        let shown = detail
+            .get("dice")
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().filter_map(i64_of).collect::<Vec<_>>())
+            .unwrap_or_else(|| faces.to_vec());
+        let mark = if outcome.level == "botch" {
+            -1
+        } else {
+            outcome.total
+        };
         let rules = json!({
             "difficulty": difficulty, "again": again, "ones_cancel": ones, "botch_on_ones": botch,
             "marginal_at": marginal, "complete_at": complete, "exceptional_at": exceptional,
             "instrument": "storyteller"
         });
         self.store_catalog(
-            step, &shown, outcome.total, mark, &outcome.level, json!(outcome.success), "success",
-            "successes", Some(rules), Some(detail),
+            step,
+            &shown,
+            outcome.total,
+            mark,
+            &outcome.level,
+            json!(outcome.success),
+            "success",
+            "successes",
+            Some(rules),
+            Some(detail),
         );
         Ok("next")
     }
 
     fn storyteller_number(&mut self, node: Option<&Value>, default: i64) -> Result<i64, String> {
-        let Some(node) = node else { return Ok(default); };
-        let value = if node.is_object() { self.eval(node)? } else { node.clone() };
+        let Some(node) = node else {
+            return Ok(default);
+        };
+        let value = if node.is_object() {
+            self.eval(node)?
+        } else {
+            node.clone()
+        };
         Ok(storyteller_or(Some(&value), default))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn store_catalog(&mut self, step: &Value, faces: &[i64], total: i64, margin: i64, level: &str, extra: Value, extra_key: &str, mode: &str, rules: Option<Value>, detail: Option<Value>) {
-        let name = step.get("as").map(json_str).filter(|s| !s.is_empty()).unwrap_or_else(|| "roll".into());
-        let mut readings = readings_of(faces, Some(total), Some(margin), if level.is_empty() { None } else { Some(level) });
+    fn store_catalog(
+        &mut self,
+        step: &Value,
+        faces: &[i64],
+        total: i64,
+        margin: i64,
+        level: &str,
+        extra: Value,
+        extra_key: &str,
+        mode: &str,
+        rules: Option<Value>,
+        detail: Option<Value>,
+    ) {
+        let name = step
+            .get("as")
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "roll".into());
+        let mut readings = readings_of(
+            faces,
+            Some(total),
+            Some(margin),
+            if level.is_empty() { None } else { Some(level) },
+        );
         readings[extra_key] = extra;
-        let source = format!("{}:{}", self.top().map["id"].as_str().unwrap_or(""), self.key_of(self.stack.len() - 1));
+        let source = format!(
+            "{}:{}",
+            self.top().map["id"].as_str().unwrap_or(""),
+            self.key_of(self.stack.len() - 1)
+        );
         let owner = self.top().map["actor"].clone();
         let mut cap = json!({
             "type": "roll", "faces": faces, "original": faces, "revisions": [],
@@ -1329,13 +2215,23 @@ impl Runner {
             "value": readings_of(faces, None, None, None).get("sum").cloned().unwrap_or(json!(0)),
             "bonus": 0, "mode": mode
         });
-        if let Some(rules) = rules { cap["rules"] = rules; }
-        if let Some(detail) = detail { cap["detail"] = detail; }
+        if let Some(rules) = rules {
+            cap["rules"] = rules;
+        }
+        if let Some(detail) = detail {
+            cap["detail"] = detail;
+        }
         self.top_mut().map["captures"][&name] = cap;
         self.top_mut().map["locals"][&name] = json!(total);
     }
 
-    fn explain(&mut self, parts: &[(String, i64, String)], final_total: i64, against: Option<i64>, margin: Option<i64>) {
+    fn explain(
+        &mut self,
+        parts: &[(String, i64, String)],
+        final_total: i64,
+        against: Option<i64>,
+        margin: Option<i64>,
+    ) {
         let procedure = self.top().map["id"].as_str().unwrap_or("").to_string();
         let step = self.key_of(self.stack.len() - 1);
         let mut path = vec![];
@@ -1356,7 +2252,11 @@ impl Runner {
             }));
         }
         if let (Some(_against), Some(margin)) = (against, margin) {
-            let text = if margin >= 0 { format!("succeeded by {margin}") } else { format!("failed by {}", margin.abs()) };
+            let text = if margin >= 0 {
+                format!("succeeded by {margin}")
+            } else {
+                format!("failed by {}", margin.abs())
+            };
             self.explanation.push(json!({
                 "text": format!("final {final_total}, {text}"), "value": final_total,
                 "source": path.join(" > "), "procedure": procedure, "step": step
@@ -1364,7 +2264,15 @@ impl Runner {
         }
     }
 
-    fn bind(&mut self, name: &str, value: Value, kind: &str, scope: &str, lifetime: &str, visibility: &str) {
+    fn bind(
+        &mut self,
+        name: &str,
+        value: Value,
+        kind: &str,
+        scope: &str,
+        lifetime: &str,
+        visibility: &str,
+    ) {
         let owner = self.top().map["actor"].clone();
         self.top_mut().map["locals"][name] = value.clone();
         self.top_mut().map["locals_meta"][name] = json!({
@@ -1373,33 +2281,70 @@ impl Runner {
     }
 
     fn bind_outputs(&mut self) {
-        let outputs_spec = self.top().map.get("procedure").and_then(|p| p.get("outputs")).and_then(Value::as_array).cloned().unwrap_or_default();
+        let outputs_spec = self
+            .top()
+            .map
+            .get("procedure")
+            .and_then(|p| p.get("outputs"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let mut outputs = Obj::new();
         for out in outputs_spec {
-            let Some(name) = out.get("name").and_then(Value::as_str) else { continue };
+            let Some(name) = out.get("name").and_then(Value::as_str) else {
+                continue;
+            };
             if let Some(original) = self.originals.get(name) {
                 outputs.insert(name.into(), original.clone());
             } else if let Some(local) = self.top().map.get("locals").and_then(|m| m.get(name)) {
                 outputs.insert(name.into(), local.clone());
             }
         }
-        self.top_mut().map.insert("outputs".into(), Value::Object(outputs));
+        self.top_mut()
+            .map
+            .insert("outputs".into(), Value::Object(outputs));
     }
 
     fn take_outputs(&mut self, step: &Value, outputs: &Value) {
-        let pairs: Vec<(String, Value)> = outputs.as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        let pairs: Vec<(String, Value)> = outputs
+            .as_object()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
         if let Some(prefix) = step.get("as").and_then(Value::as_str) {
             for (key, value) in &pairs {
-                self.bind(&format!("{prefix}.{key}"), value.clone(), "number", "procedure", "temporary", "public");
+                self.bind(
+                    &format!("{prefix}.{key}"),
+                    value.clone(),
+                    "number",
+                    "procedure",
+                    "temporary",
+                    "public",
+                );
             }
             if pairs.len() == 1 {
-                self.bind(prefix, pairs[0].1.clone(), "number", "procedure", "temporary", "public");
+                self.bind(
+                    prefix,
+                    pairs[0].1.clone(),
+                    "number",
+                    "procedure",
+                    "temporary",
+                    "public",
+                );
             }
         }
         for (key, value) in &pairs {
-            let exists = self.top().map.get("locals").and_then(|m| m.get(key)).is_some();
+            let exists = self
+                .top()
+                .map
+                .get("locals")
+                .and_then(|m| m.get(key))
+                .is_some();
             if !exists {
-                let kind = if value.is_boolean() { "boolean" } else { "number" };
+                let kind = if value.is_boolean() {
+                    "boolean"
+                } else {
+                    "number"
+                };
                 self.bind(key, value.clone(), kind, "procedure", "temporary", "public");
             }
         }
@@ -1409,8 +2354,14 @@ impl Runner {
         if node.is_null() {
             return Ok(Value::Null);
         }
-        let Some(object) = node.as_object() else { return Ok(node.clone()) };
-        if object.contains_key("lit") && !object.contains_key("calc") && !object.contains_key("ref") && !object.contains_key("read") {
+        let Some(object) = node.as_object() else {
+            return Ok(node.clone());
+        };
+        if object.contains_key("lit")
+            && !object.contains_key("calc")
+            && !object.contains_key("ref")
+            && !object.contains_key("read")
+        {
             return Ok(object["lit"].clone());
         }
         if let Some(refer) = object.get("ref").and_then(Value::as_str) {
@@ -1418,14 +2369,29 @@ impl Runner {
         }
         if let Some(name) = object.get("read").and_then(Value::as_str) {
             let cap = self.capture(name.to_string())?;
-            return Ok(reading(&cap, object.get("reading").and_then(Value::as_str).unwrap_or("sum"), object.get("at")));
+            return Ok(reading(
+                &cap,
+                object
+                    .get("reading")
+                    .and_then(Value::as_str)
+                    .unwrap_or("sum"),
+                object.get("at"),
+            ));
         }
         if let Some(op) = object.get("calc").and_then(Value::as_str) {
             let mut args = vec![];
-            for arg in object.get("of").and_then(Value::as_array).into_iter().flatten() {
+            for arg in object
+                .get("of")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 args.push(self.eval(arg)?);
             }
-            let round = object.get("round").and_then(Value::as_str).unwrap_or("floor");
+            let round = object
+                .get("round")
+                .and_then(Value::as_str)
+                .unwrap_or("floor");
             return calc(op, &args, round);
         }
         if let Some(inner) = object.get("not") {
@@ -1433,13 +2399,17 @@ impl Runner {
         }
         if let Some(parts) = object.get("all").and_then(Value::as_array) {
             for part in parts {
-                if !self.truth_top(part)? { return Ok(json!(false)); }
+                if !self.truth_top(part)? {
+                    return Ok(json!(false));
+                }
             }
             return Ok(json!(true));
         }
         if let Some(parts) = object.get("any").and_then(Value::as_array) {
             for part in parts {
-                if self.truth_top(part)? { return Ok(json!(true)); }
+                if self.truth_top(part)? {
+                    return Ok(json!(true));
+                }
             }
             return Ok(json!(false));
         }
@@ -1451,7 +2421,16 @@ impl Runner {
 
     fn eval_maybe(&mut self, node: Option<&Value>) -> Result<Value, String> {
         match node {
-            Some(value) if value.is_object() && (value.get("lit").is_some() || value.get("ref").is_some() || value.get("read").is_some() || value.get("calc").is_some() || value.get("not").is_some()) => self.eval(value),
+            Some(value)
+                if value.is_object()
+                    && (value.get("lit").is_some()
+                        || value.get("ref").is_some()
+                        || value.get("read").is_some()
+                        || value.get("calc").is_some()
+                        || value.get("not").is_some()) =>
+            {
+                self.eval(value)
+            }
             Some(value) => Ok(value.clone()),
             None => Ok(Value::Null),
         }
@@ -1474,12 +2453,21 @@ impl Runner {
             if let Some(below) = object.get("below").and_then(Value::as_object) {
                 let track = below.get("track").map(json_str).unwrap_or_default();
                 let than = if let Some(node) = below.get("than") {
-                    if node.is_object() { int_or_zero(&self.eval(node)?) } else { as_i64(Some(node)).unwrap_or(0) }
-                } else { 0 };
+                    if node.is_object() {
+                        int_or_zero(&self.eval(node)?)
+                    } else {
+                        as_i64(Some(node)).unwrap_or(0)
+                    }
+                } else {
+                    0
+                };
                 let key = py_key(&[json!("track"), json!(track)]);
                 return Ok(as_i64(self.values.get(&key)).unwrap_or(0) < than);
             }
-            if object.contains_key("fact") && !object.contains_key("lit") && !object.contains_key("ref") {
+            if object.contains_key("fact")
+                && !object.contains_key("lit")
+                && !object.contains_key("ref")
+            {
                 return Ok(self.facts.iter().any(|item| item == &object["fact"]));
             }
             if object.contains_key("not") && !object.contains_key("lit") {
@@ -1487,18 +2475,25 @@ impl Runner {
             }
             if let Some(parts) = object.get("all").and_then(Value::as_array) {
                 for part in parts.clone() {
-                    if !self.truth_at(&part)? { return Ok(false); }
+                    if !self.truth_at(&part)? {
+                        return Ok(false);
+                    }
                 }
                 return Ok(true);
             }
             if let Some(parts) = object.get("any").and_then(Value::as_array) {
                 for part in parts.clone() {
-                    if self.truth_at(&part)? { return Ok(true); }
+                    if self.truth_at(&part)? {
+                        return Ok(true);
+                    }
                 }
                 return Ok(false);
             }
             if let Some(name) = object.get("after").and_then(Value::as_str) {
-                return Ok(self.done_procs.iter().any(|item| item.as_str() == Some(name)));
+                return Ok(self
+                    .done_procs
+                    .iter()
+                    .any(|item| item.as_str() == Some(name)));
             }
         }
         let value = self.eval(node)?;
@@ -1508,22 +2503,44 @@ impl Runner {
     fn resolve(&mut self, refer: &str) -> Result<Value, String> {
         let frame = self.top();
         if let Some(name) = refer.strip_prefix("input.") {
-            return Ok(frame.map.get("inputs").and_then(|m| m.get(name)).cloned().unwrap_or(Value::Null));
+            return Ok(frame
+                .map
+                .get("inputs")
+                .and_then(|m| m.get(name))
+                .cloned()
+                .unwrap_or(Value::Null));
         }
         if let Some(name) = refer.strip_prefix("parent.") {
-            let parent = frame.parent.and_then(|i| self.stack.get(i)).ok_or_else(|| format!("missing reference {refer}"))?;
+            let parent = frame
+                .parent
+                .and_then(|i| self.stack.get(i))
+                .ok_or_else(|| format!("missing reference {refer}"))?;
             if let Some(value) = parent.map.get("captures").and_then(|m| m.get(name)) {
                 return Ok(value.clone());
             }
-            return Ok(parent.map.get("locals").and_then(|m| m.get(name)).cloned().unwrap_or(Value::Null));
+            return Ok(parent
+                .map
+                .get("locals")
+                .and_then(|m| m.get(name))
+                .cloned()
+                .unwrap_or(Value::Null));
         }
         if let Some(name) = refer.strip_prefix("resource.") {
-            let actor = frame.map.get("actor").and_then(Value::as_str).unwrap_or("table").to_string();
+            let actor = frame
+                .map
+                .get("actor")
+                .and_then(Value::as_str)
+                .unwrap_or("table")
+                .to_string();
             let name = name.to_string();
             return Ok(json!(self.amount(&name, &actor)));
         }
         if let Some(name) = refer.strip_prefix("value.") {
-            return self.profile.get(name).cloned().ok_or_else(|| format!("missing reference {refer}"));
+            return self
+                .profile
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("missing reference {refer}"));
         }
         if let Some(name) = refer.strip_prefix("track.") {
             let key = py_key(&[json!("track"), json!(name)]);
@@ -1533,7 +2550,12 @@ impl Runner {
             return Ok(value.clone());
         }
         if let Some(cap) = frame.map.get("captures").and_then(|m| m.get(refer)) {
-            return Ok(cap.get("readings").and_then(|r| r.get("sum")).or_else(|| cap.get("value")).cloned().unwrap_or(Value::Null));
+            return Ok(cap
+                .get("readings")
+                .and_then(|r| r.get("sum"))
+                .or_else(|| cap.get("value"))
+                .cloned()
+                .unwrap_or(Value::Null));
         }
         if let Some(parent) = frame.parent.and_then(|i| self.stack.get(i)) {
             if let Some(value) = parent.map.get("captures").and_then(|m| m.get(refer)) {
@@ -1549,7 +2571,12 @@ impl Runner {
     fn write_capture(&mut self, name: &str, cap: Value) -> Result<(), String> {
         let mut index = Some(self.stack.len() - 1);
         while let Some(i) = index {
-            if self.stack[i].map.get("captures").and_then(|m| m.get(name)).is_some() {
+            if self.stack[i]
+                .map
+                .get("captures")
+                .and_then(|m| m.get(name))
+                .is_some()
+            {
                 self.stack[i].map["captures"][name] = cap;
                 return Ok(());
             }
@@ -1577,15 +2604,27 @@ impl Runner {
     fn ensure_actor(&mut self, actor: &str) {
         let resources = self.resources.clone();
         for (rid, meta) in resources {
-            if meta.get("owner").and_then(Value::as_str).unwrap_or("personal") == "personal" {
+            if meta
+                .get("owner")
+                .and_then(Value::as_str)
+                .unwrap_or("personal")
+                == "personal"
+            {
                 let key = py_key(&[json!(actor), json!(rid)]);
-                self.values.entry(key).or_insert_with(|| json!(as_i64(meta.get("initial")).unwrap_or(0)));
+                self.values
+                    .entry(key)
+                    .or_insert_with(|| json!(as_i64(meta.get("initial")).unwrap_or(0)));
             }
         }
     }
 
     fn slot(&self, resource: &str, actor: &str) -> String {
-        let owner = self.resources.get(resource).and_then(|m| m.get("owner")).and_then(Value::as_str).unwrap_or("personal");
+        let owner = self
+            .resources
+            .get(resource)
+            .and_then(|m| m.get("owner"))
+            .and_then(Value::as_str)
+            .unwrap_or("personal");
         if owner == "personal" {
             py_key(&[json!(actor), json!(resource)])
         } else {
@@ -1593,21 +2632,79 @@ impl Runner {
         }
     }
 
-    fn adjust_top(&mut self, resource: &str, actor: &str, delta: i64, group: &str, committed: bool, source: Option<&str>) -> Result<(), String> {
+    fn adjust_top(
+        &mut self,
+        resource: &str,
+        actor: &str,
+        delta: i64,
+        group: &str,
+        committed: bool,
+        source: Option<&str>,
+    ) -> Result<(), String> {
         let frame_id = self.top().map["id"].as_str().unwrap_or("").to_string();
-        let frame_actor = self.top().map["actor"].as_str().unwrap_or("table").to_string();
-        self.adjust_with(resource, actor, delta, group, committed, source, &frame_id, &frame_actor)
+        let frame_actor = self.top().map["actor"]
+            .as_str()
+            .unwrap_or("table")
+            .to_string();
+        self.adjust_with(
+            resource,
+            actor,
+            delta,
+            group,
+            committed,
+            source,
+            &frame_id,
+            &frame_actor,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn adjust(&mut self, frame: &Frame, resource: &str, actor: &str, delta: i64, group: &str, committed: bool, source: Option<&str>) -> Result<(), String> {
-        let frame_id = frame.map.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-        let frame_actor = frame.map.get("actor").and_then(Value::as_str).unwrap_or("table").to_string();
-        self.adjust_with(resource, actor, delta, group, committed, source, &frame_id, &frame_actor)
+    fn adjust(
+        &mut self,
+        frame: &Frame,
+        resource: &str,
+        actor: &str,
+        delta: i64,
+        group: &str,
+        committed: bool,
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        let frame_id = frame
+            .map
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let frame_actor = frame
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table")
+            .to_string();
+        self.adjust_with(
+            resource,
+            actor,
+            delta,
+            group,
+            committed,
+            source,
+            &frame_id,
+            &frame_actor,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn adjust_with(&mut self, resource: &str, actor: &str, mut delta: i64, group: &str, committed: bool, source: Option<&str>, frame_id: &str, frame_actor: &str) -> Result<(), String> {
+    fn adjust_with(
+        &mut self,
+        resource: &str,
+        actor: &str,
+        mut delta: i64,
+        group: &str,
+        committed: bool,
+        source: Option<&str>,
+        frame_id: &str,
+        frame_actor: &str,
+    ) -> Result<(), String> {
         if !self.resources.contains_key(resource) {
             return Err(format!("missing reference {resource}"));
         }
@@ -1615,33 +2712,72 @@ impl Runner {
         if !self.in_listen {
             let effects = self.effects.clone();
             for effect in effects {
-                if effect.get("listen").and_then(Value::as_str) != Some("adjust") { continue; }
-                if let Some(watched) = effect.get("resource").and_then(Value::as_str) {
-                    if watched != resource { continue; }
+                if effect.get("listen").and_then(Value::as_str) != Some("adjust") {
+                    continue;
                 }
-                if !self.effect_live(&effect) { continue; }
+                if let Some(watched) = effect.get("resource").and_then(Value::as_str) {
+                    if watched != resource {
+                        continue;
+                    }
+                }
+                if !self.effect_live(&effect) {
+                    continue;
+                }
                 delta += as_i64(effect.get("add")).unwrap_or(0);
             }
         }
         let key = self.slot(resource, actor);
         let before = as_i64(self.values.get(&key)).unwrap_or(0);
         let meta = self.resources.get(resource).cloned().unwrap_or(Value::Null);
-        let after = clamp(before + delta, as_i64(meta.get("min")).unwrap_or(0), meta.get("max").and_then(i64_of).or(Some(before + delta)));
+        let after = clamp(
+            before + delta,
+            as_i64(meta.get("min")).unwrap_or(0),
+            meta.get("max").and_then(i64_of).or(Some(before + delta)),
+        );
         self.values.insert(key.clone(), json!(after));
         let label = source.unwrap_or(&format!("{frame_id}:adjust")).to_string();
-        self.record(&label, group, committed, Value::Array(vec![json!(self.slot_parts(resource, actor).0), json!(self.slot_parts(resource, actor).1)]), before, after);
+        self.record(
+            &label,
+            group,
+            committed,
+            Value::Array(vec![
+                json!(self.slot_parts(resource, actor).0),
+                json!(self.slot_parts(resource, actor).1),
+            ]),
+            before,
+            after,
+        );
         self.listen_gain(resource, actor, after - before, frame_actor);
         self.check_events();
         Ok(())
     }
 
     fn slot_parts(&self, resource: &str, actor: &str) -> (String, String) {
-        let owner = self.resources.get(resource).and_then(|m| m.get("owner")).and_then(Value::as_str).unwrap_or("personal");
-        if owner == "personal" { (actor.into(), resource.into()) } else { (owner.into(), resource.into()) }
+        let owner = self
+            .resources
+            .get(resource)
+            .and_then(|m| m.get("owner"))
+            .and_then(Value::as_str)
+            .unwrap_or("personal");
+        if owner == "personal" {
+            (actor.into(), resource.into())
+        } else {
+            (owner.into(), resource.into())
+        }
     }
 
-    fn record(&mut self, source: &str, group: &str, committed: bool, key: Value, before: i64, after: i64) {
-        if before == after { return; }
+    fn record(
+        &mut self,
+        source: &str,
+        group: &str,
+        committed: bool,
+        key: Value,
+        before: i64,
+        after: i64,
+    ) {
+        if before == after {
+            return;
+        }
         self.mutations.push(json!({
             "source": source, "group": group, "committed": committed, "key": key,
             "before": before, "after": after, "refunded": false
@@ -1649,20 +2785,49 @@ impl Runner {
     }
 
     fn listen_gain(&mut self, resource: &str, actor: &str, delta: i64, frame_actor: &str) {
-        if delta <= 0 || self.in_listen { return; }
+        if delta <= 0 || self.in_listen {
+            return;
+        }
         self.in_listen = true;
         let effects = self.effects.clone();
         for effect in effects {
-            if effect.get("listen").and_then(Value::as_str) != Some("gain") || !truthy(effect.get("when_other")) { continue; }
-            if let Some(watched) = effect.get("resource").and_then(Value::as_str) {
-                if watched != resource { continue; }
+            if effect.get("listen").and_then(Value::as_str) != Some("gain")
+                || !truthy(effect.get("when_other"))
+            {
+                continue;
             }
-            let owner = effect.get("owner").and_then(Value::as_str).unwrap_or(frame_actor).to_string();
-            if owner == actor { continue; }
-            if !self.effect_live(&effect) { continue; }
+            if let Some(watched) = effect.get("resource").and_then(Value::as_str) {
+                if watched != resource {
+                    continue;
+                }
+            }
+            let owner = effect
+                .get("owner")
+                .and_then(Value::as_str)
+                .unwrap_or(frame_actor)
+                .to_string();
+            if owner == actor {
+                continue;
+            }
+            if !self.effect_live(&effect) {
+                continue;
+            }
             let add = as_i64(effect.get("add")).unwrap_or(1);
-            let source = effect.get("id").and_then(Value::as_str).unwrap_or("effect").to_string();
-            let _ = self.adjust_with(resource, &owner, add, "effect", true, Some(&source), frame_actor, frame_actor);
+            let source = effect
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("effect")
+                .to_string();
+            let _ = self.adjust_with(
+                resource,
+                &owner,
+                add,
+                "effect",
+                true,
+                Some(&source),
+                frame_actor,
+                frame_actor,
+            );
         }
         self.in_listen = false;
     }
@@ -1679,37 +2844,59 @@ impl Runner {
             }
         }
         if let Some(rounds) = effect.get("rounds").and_then(i64_of) {
-            if rounds <= 0 { return false; }
+            if rounds <= 0 {
+                return false;
+            }
         }
         !truthy(effect.get("expired"))
     }
 
     fn check_events(&mut self) {
-        let events = arr(&self.doc, "events").into_iter().cloned().collect::<Vec<_>>();
+        let events = arr(&self.doc, "events")
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
         for event in events {
             let id = event.get("id").cloned().unwrap_or(Value::Null);
-            if self.fired.iter().any(|item| item == &id) { continue; }
+            if self.fired.iter().any(|item| item == &id) {
+                continue;
+            }
             if self.event_on(event.get("when").unwrap_or(&json!({}))) {
                 self.fired.push(id.clone());
                 self.events.push(json!({"id": id, "for": event.get("for").cloned().unwrap_or(json!("narrative")), "payload": {}, "source": "event"}));
             }
         }
         if self.ended.is_null() {
-            let ends = arr(&self.doc, "ends").into_iter().cloned().collect::<Vec<_>>();
+            let ends = arr(&self.doc, "ends")
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
             for ending in ends {
-                if !self.ended.is_null() { break; }
+                if !self.ended.is_null() {
+                    break;
+                }
                 if self.event_on(ending.get("when").unwrap_or(&json!({}))) {
-                    self.ended = ending.get("outcome").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| ending.get("id").cloned().unwrap_or(Value::Null));
-                    self.events.push(json!({"id": self.ended, "for": "scenario", "payload": {}}));
+                    self.ended = ending
+                        .get("outcome")
+                        .cloned()
+                        .filter(|v| !v.is_null())
+                        .unwrap_or_else(|| ending.get("id").cloned().unwrap_or(Value::Null));
+                    self.events
+                        .push(json!({"id": self.ended, "for": "scenario", "payload": {}}));
                 }
             }
         }
     }
 
     fn event_on(&self, when: &Value) -> bool {
-        let Some(when) = when.as_object() else { return false };
-        if when.is_empty() { return false; }
-        if let (Some(track), Some(at)) = (when.get("track").and_then(Value::as_str), when.get("at")) {
+        let Some(when) = when.as_object() else {
+            return false;
+        };
+        if when.is_empty() {
+            return false;
+        }
+        if let (Some(track), Some(at)) = (when.get("track").and_then(Value::as_str), when.get("at"))
+        {
             if !at.is_boolean() {
                 if let Some(mark) = as_i64(Some(at)) {
                     let key = py_key(&[json!("track"), json!(track)]);
@@ -1717,7 +2904,10 @@ impl Runner {
                 }
             }
         }
-        if let (Some(track), Some(below)) = (when.get("track").and_then(Value::as_str), when.get("below").and_then(i64_of)) {
+        if let (Some(track), Some(below)) = (
+            when.get("track").and_then(Value::as_str),
+            when.get("below").and_then(i64_of),
+        ) {
             let key = py_key(&[json!("track"), json!(track)]);
             return as_i64(self.values.get(&key)).unwrap_or(0) < below;
         }
@@ -1728,12 +2918,18 @@ impl Runner {
                 return as_i64(self.values.get(&key)).unwrap_or(0) >= max;
             }
         }
-        if truthy(when.get("reveal")) { return self.revealed; }
+        if truthy(when.get("reveal")) {
+            return self.revealed;
+        }
         if let Some(resource) = when.get("resource").and_then(Value::as_str) {
             if truthy(when.get("at_min")) {
-                let minimum = as_i64(self.resources.get(resource).and_then(|m| m.get("min"))).unwrap_or(0);
+                let minimum =
+                    as_i64(self.resources.get(resource).and_then(|m| m.get("min"))).unwrap_or(0);
                 return self.values.iter().any(|(key, value)| {
-                    serde_json::from_str::<Vec<Value>>(key).ok().filter(|parts| parts.len() == 2 && parts[1].as_str() == Some(resource)).is_some()
+                    serde_json::from_str::<Vec<Value>>(key)
+                        .ok()
+                        .filter(|parts| parts.len() == 2 && parts[1].as_str() == Some(resource))
+                        .is_some()
                         && as_i64(Some(value)).unwrap_or(0) <= minimum
                 });
             }
@@ -1743,15 +2939,25 @@ impl Runner {
 
     fn target_actor(&mut self, target: Option<&Value>) -> Result<String, String> {
         match target {
-            None | Some(Value::Null) => Ok(self.top().map["actor"].as_str().unwrap_or("table").to_string()),
-            Some(value) if value.as_str() == Some("self") => Ok(self.top().map["actor"].as_str().unwrap_or("table").to_string()),
+            None | Some(Value::Null) => Ok(self.top().map["actor"]
+                .as_str()
+                .unwrap_or("table")
+                .to_string()),
+            Some(value) if value.as_str() == Some("self") => Ok(self.top().map["actor"]
+                .as_str()
+                .unwrap_or("table")
+                .to_string()),
             Some(value) if value.is_object() => Ok(json_str(&self.eval(value)?)),
             Some(value) => Ok(json_str(value)),
         }
     }
 
     fn pause_choice(&mut self, step: &Value, key: &str) {
-        let kind = if step.get("participant").is_some() { "waiting_participant" } else { "waiting_choice" };
+        let kind = if step.get("participant").is_some() {
+            "waiting_participant"
+        } else {
+            "waiting_choice"
+        };
         let mut pause = json!({
             "kind": kind, "options": step.get("options").cloned().unwrap_or(json!([])),
             "prompt": step.get("prompt").cloned().unwrap_or(json!("")),
@@ -1770,7 +2976,12 @@ impl Runner {
     fn offer(&mut self, step: &Value, mut pause: Value) -> Value {
         self.prompt_epoch += 1;
         let mut handles = vec![];
-        for option in step.get("options").and_then(Value::as_array).into_iter().flatten() {
+        for option in step
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             if let Some(id) = option.get("id").filter(|v| truthy(Some(v))) {
                 handles.push(json_str(id));
             } else if truthy(Some(option)) {
@@ -1783,10 +2994,22 @@ impl Runner {
         if truthy(step.get("optional")) {
             handles.push("pass".into());
         }
-        pause["decision_id"] = json!(format!("d-{}", pause.get("key").map(json_str).unwrap_or_default()));
+        pause["decision_id"] = json!(format!(
+            "d-{}",
+            pause.get("key").map(json_str).unwrap_or_default()
+        ));
         pause["prompt_epoch"] = json!(self.prompt_epoch);
-        let actor = self.top().map.get("actor").map(json_str).unwrap_or_default();
-        pause["recipient"] = json!(step.get("participant").map(json_str).filter(|s| !s.is_empty()).unwrap_or(actor));
+        let actor = self
+            .top()
+            .map
+            .get("actor")
+            .map(json_str)
+            .unwrap_or_default();
+        pause["recipient"] = json!(step
+            .get("participant")
+            .map(json_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(actor));
         pause["handles"] = json!(handles);
         pause
     }
@@ -1807,9 +3030,15 @@ impl Runner {
         let Some(updated) = updated else { return };
         for frame in &mut self.stack {
             for key in ["locals", "locals_meta", "captures"] {
-                let Some(map) = frame.map.get_mut(key).and_then(Value::as_object_mut) else { continue };
+                let Some(map) = frame.map.get_mut(key).and_then(Value::as_object_mut) else {
+                    continue;
+                };
                 for value in map.values_mut() {
-                    let target = if key == "locals" { Some(value) } else { value.get_mut("value") };
+                    let target = if key == "locals" {
+                        Some(value)
+                    } else {
+                        value.get_mut("value")
+                    };
                     if let Some(target) = target {
                         if target.is_object() && card_id(target) == want {
                             *target = updated.clone();
@@ -1821,18 +3050,36 @@ impl Runner {
     }
 
     fn draw_bonus(&self, count: i64) -> i64 {
-        let extra: i64 = self.effects.iter().filter(|effect| effect.get("listen").and_then(Value::as_str) == Some("draw") && self.effect_live(effect)).map(|effect| as_i64(effect.get("add")).unwrap_or(0)).sum();
+        let extra: i64 = self
+            .effects
+            .iter()
+            .filter(|effect| {
+                effect.get("listen").and_then(Value::as_str) == Some("draw")
+                    && self.effect_live(effect)
+            })
+            .map(|effect| as_i64(effect.get("add")).unwrap_or(0))
+            .sum();
         (count + extra).max(0)
     }
 
     fn shuffle_into(&mut self, source: &str, dest: &str) {
-        let mut pile = self.zones.get(source).and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut pile = self
+            .zones
+            .get(source)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         self.zones.insert(source.into(), json!([]));
         for index in (1..pile.len()).rev() {
             let swap = self.rng.index(index as i64 + 1) as usize;
             pile.swap(index, swap);
         }
-        self.zones.entry(dest.to_string()).or_insert_with(|| json!([])).as_array_mut().unwrap().extend(pile);
+        self.zones
+            .entry(dest.to_string())
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap()
+            .extend(pile);
     }
 
     fn record_zone(&mut self, source: &str, dest: &str, card: &Value) {
@@ -1856,7 +3103,8 @@ impl Runner {
     fn line_top(&mut self, kind: &str, text: &str) {
         let step = self.key_of(self.stack.len() - 1);
         let procedure = self.top().map.get("id").cloned().unwrap_or(Value::Null);
-        self.trace.push(json!({"procedure": procedure, "kind": kind, "text": text, "step": step}));
+        self.trace
+            .push(json!({"procedure": procedure, "kind": kind, "text": text, "step": step}));
     }
 
     fn key_of(&self, index: usize) -> String {
@@ -1865,30 +3113,51 @@ impl Runner {
 
     fn mem_phase(&mut self, key: &str) -> String {
         self.mem_slot(key);
-        self.top().map["mem"][key].get("phase").and_then(Value::as_str).unwrap_or("ready").to_string()
+        self.top().map["mem"][key]
+            .get("phase")
+            .and_then(Value::as_str)
+            .unwrap_or("ready")
+            .to_string()
     }
     fn mem_get(&self, key: &str, field: &str) -> Option<&Value> {
-        self.top().map.get("mem").and_then(|m| m.get(key)).and_then(|slot| slot.get(field))
+        self.top()
+            .map
+            .get("mem")
+            .and_then(|m| m.get(key))
+            .and_then(|slot| slot.get(field))
     }
     fn mem_set(&mut self, key: &str, field: &str, value: Value) {
         self.mem_slot(key);
         self.top_mut().map["mem"][key][field] = value;
     }
     fn mem_remove(&mut self, key: &str, field: &str) {
-        if let Some(slot) = self.top_mut().map.get_mut("mem").and_then(|m| m.get_mut(key)).and_then(Value::as_object_mut) {
+        if let Some(slot) = self
+            .top_mut()
+            .map
+            .get_mut("mem")
+            .and_then(|m| m.get_mut(key))
+            .and_then(Value::as_object_mut)
+        {
             slot.remove(field);
         }
     }
     fn mem_slot(&mut self, key: &str) {
         let mem = self.top_mut().map.entry("mem").or_insert_with(|| json!({}));
-        mem.as_object_mut().unwrap().entry(key.to_string()).or_insert_with(|| json!({"phase": "ready"}));
+        mem.as_object_mut()
+            .unwrap()
+            .entry(key.to_string())
+            .or_insert_with(|| json!({"phase": "ready"}));
     }
 
     fn pop_seq(&mut self) {
         self.top_mut().map["seq"].as_array_mut().unwrap().pop();
     }
     fn bump_ip(&mut self) {
-        let seq = self.top_mut().map.get_mut("seq").and_then(Value::as_array_mut);
+        let seq = self
+            .top_mut()
+            .map
+            .get_mut("seq")
+            .and_then(Value::as_array_mut);
         if let Some(seq) = seq {
             if let Some(last) = seq.last_mut() {
                 let ip = as_i64(last.get("ip")).unwrap_or(0) + 1;
@@ -1905,12 +3174,22 @@ impl Runner {
         }));
         if let Some(parent) = frame.parent.and_then(|i| self.stack.get_mut(i)) {
             if let Some(captures) = frame.map.get("captures").and_then(Value::as_object) {
-                let dest = parent.map.entry("captures").or_insert_with(|| json!({})).as_object_mut().unwrap();
+                let dest = parent
+                    .map
+                    .entry("captures")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .unwrap();
                 for (name, cap) in captures {
                     dest.entry(name.clone()).or_insert_with(|| cap.clone());
                 }
             }
-            if let Some(key) = parent.map.get("waiting_call").and_then(Value::as_str).map(str::to_string) {
+            if let Some(key) = parent
+                .map
+                .get("waiting_call")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            {
                 if parent.map.get("mem").and_then(|m| m.get(&key)).is_some() {
                     let outputs = frame.map.get("outputs").cloned().unwrap_or(json!({}));
                     parent.map["mem"][&key]["outputs"] = outputs;
@@ -1927,11 +3206,21 @@ impl Runner {
 
     fn result(&self, frame: &Frame) -> Value {
         let mut status = if self.pause.is_object() {
-            self.pause.get("kind").map(json_str).unwrap_or_else(|| "completed".into())
+            self.pause
+                .get("kind")
+                .map(json_str)
+                .unwrap_or_else(|| "completed".into())
         } else {
-            frame.map.get("status").and_then(Value::as_str).unwrap_or("completed").to_string()
+            frame
+                .map
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("completed")
+                .to_string()
         };
-        if status == "running" { status = "completed".into(); }
+        if status == "running" {
+            status = "completed".into();
+        }
         let mut result = json!({
             "status": status,
             "reason": frame.map.get("reason").cloned().unwrap_or(json!("")),
@@ -1963,7 +3252,12 @@ impl Runner {
         let mut frames = vec![];
         for frame in &self.stack {
             let mut item = frame.map.clone();
-            if let Some(id) = frame.map.get("procedure").and_then(|p| p.get("id")).cloned() {
+            if let Some(id) = frame
+                .map
+                .get("procedure")
+                .and_then(|p| p.get("id"))
+                .cloned()
+            {
                 item.insert("procedure".into(), id);
             }
             item.insert("parent".into(), json!(frame.parent.is_some()));
@@ -2001,13 +3295,20 @@ impl Runner {
         })
     }
 
-    fn top(&self) -> &Frame { self.stack.last().unwrap() }
-    fn top_mut(&mut self) -> &mut Frame { self.stack.last_mut().unwrap() }
+    fn top(&self) -> &Frame {
+        self.stack.last().unwrap()
+    }
+    fn top_mut(&mut self) -> &mut Frame {
+        self.stack.last_mut().unwrap()
+    }
 }
 
 impl Frame {
     fn clone_frame(&self) -> Frame {
-        Frame { map: self.map.clone(), parent: self.parent }
+        Frame {
+            map: self.map.clone(),
+            parent: self.parent,
+        }
     }
 }
 
@@ -2025,27 +3326,31 @@ fn public_captures(runner: &Runner, frame: &Frame) -> Value {
         };
         if let Some(found) = map.get("captures").and_then(Value::as_object) {
             for (name, cap) in found {
-                captures.entry(name.clone()).or_insert_with(|| json!({
-                    "type": cap.get("type").cloned().unwrap_or(Value::Null),
-                    "faces": cap.get("faces").cloned().unwrap_or(json!([])),
-                    "original": cap.get("original").cloned().unwrap_or(Value::Null),
-                    "revisions": cap.get("revisions").cloned().unwrap_or(json!([])),
-                    "readings": cap.get("readings").cloned().unwrap_or(json!({})),
-                    "level": cap.get("level").cloned().unwrap_or(Value::Null),
-                    "scope": cap.get("scope").cloned().unwrap_or(Value::Null),
-                    "lifetime": cap.get("lifetime").cloned().unwrap_or(Value::Null),
-                    "visibility": cap.get("visibility").cloned().unwrap_or(Value::Null),
-                    "owner": cap.get("owner").cloned().unwrap_or(Value::Null),
-                    "source": cap.get("source").cloned().unwrap_or(Value::Null),
-                    "detail": cap.get("detail").cloned().unwrap_or(Value::Null),
-                    "rules": cap.get("rules").cloned().unwrap_or(Value::Null)
-                }));
+                captures.entry(name.clone()).or_insert_with(|| {
+                    json!({
+                        "type": cap.get("type").cloned().unwrap_or(Value::Null),
+                        "faces": cap.get("faces").cloned().unwrap_or(json!([])),
+                        "original": cap.get("original").cloned().unwrap_or(Value::Null),
+                        "revisions": cap.get("revisions").cloned().unwrap_or(json!([])),
+                        "readings": cap.get("readings").cloned().unwrap_or(json!({})),
+                        "level": cap.get("level").cloned().unwrap_or(Value::Null),
+                        "scope": cap.get("scope").cloned().unwrap_or(Value::Null),
+                        "lifetime": cap.get("lifetime").cloned().unwrap_or(Value::Null),
+                        "visibility": cap.get("visibility").cloned().unwrap_or(Value::Null),
+                        "owner": cap.get("owner").cloned().unwrap_or(Value::Null),
+                        "source": cap.get("source").cloned().unwrap_or(Value::Null),
+                        "detail": cap.get("detail").cloned().unwrap_or(Value::Null),
+                        "rules": cap.get("rules").cloned().unwrap_or(Value::Null)
+                    })
+                });
             }
         }
         if current.is_some() {
             via_stack = frame.parent.filter(|index| *index < runner.stack.len());
             current = None;
-            if via_stack.is_none() { break; }
+            if via_stack.is_none() {
+                break;
+            }
         } else {
             via_stack = via_stack.and_then(|index| runner.stack.get(index).and_then(|f| f.parent));
         }
@@ -2092,7 +3397,12 @@ fn optional_bool(value: &Value) -> Option<bool> {
     }
 }
 
-fn readings_of(faces: &[i64], successes: Option<i64>, margin: Option<i64>, level: Option<&str>) -> Value {
+fn readings_of(
+    faces: &[i64],
+    successes: Option<i64>,
+    margin: Option<i64>,
+    level: Option<&str>,
+) -> Value {
     let mut base = if faces.is_empty() {
         json!({"highest": 0, "lowest": 0, "sum": 0, "difference": 0, "count": 0, "faces": []})
     } else {
@@ -2100,16 +3410,27 @@ fn readings_of(faces: &[i64], successes: Option<i64>, margin: Option<i64>, level
         let min = faces.iter().copied().min().unwrap();
         json!({"highest": max, "lowest": min, "sum": faces.iter().sum::<i64>(), "difference": max - min, "count": faces.len(), "faces": faces})
     };
-    if let Some(n) = successes { base["successes"] = json!(n); }
-    if let Some(n) = margin { base["margin"] = json!(n); }
-    if let Some(level) = level { base["level"] = json!(level); }
+    if let Some(n) = successes {
+        base["successes"] = json!(n);
+    }
+    if let Some(n) = margin {
+        base["margin"] = json!(n);
+    }
+    if let Some(level) = level {
+        base["level"] = json!(level);
+    }
     base
 }
 
 fn reading(cap: &Value, kind: &str, at: Option<&Value>) -> Value {
     if kind == "count" {
         if let Some(at) = at.and_then(i64_of) {
-            let faces = cap.get("faces").and_then(Value::as_array).into_iter().flatten().filter_map(i64_of);
+            let faces = cap
+                .get("faces")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(i64_of);
             return json!(faces.filter(|face| *face >= at).count());
         }
     }
@@ -2119,18 +3440,36 @@ fn reading(cap: &Value, kind: &str, at: Option<&Value>) -> Value {
     if let Some(value) = cap.get("readings").and_then(|r| r.get(kind)) {
         return value.clone();
     }
-    let faces: Vec<i64> = cap.get("faces").and_then(Value::as_array).into_iter().flatten().filter_map(i64_of).collect();
-    readings_of(&faces, None, None, None).get(kind).cloned().unwrap_or(json!(0))
+    let faces: Vec<i64> = cap
+        .get("faces")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(i64_of)
+        .collect();
+    readings_of(&faces, None, None, None)
+        .get(kind)
+        .cloned()
+        .unwrap_or(json!(0))
 }
 
 fn recount(cap: &mut Value, step: &Value) {
     let mode = cap.get("mode").and_then(Value::as_str).unwrap_or("sum");
     let bonus = as_i64(cap.get("bonus")).unwrap_or(0);
-    let faces: Vec<i64> = cap.get("faces").and_then(Value::as_array).into_iter().flatten().filter_map(i64_of).collect();
+    let faces: Vec<i64> = cap
+        .get("faces")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(i64_of)
+        .collect();
     let base = match mode {
         "highest" => faces.iter().copied().max().unwrap_or(0),
         "lowest" => faces.iter().copied().min().unwrap_or(0),
-        "successes" if step.get("success_at").is_some() => faces.iter().filter(|f| **f >= as_i64(step.get("success_at")).unwrap_or(0)).count() as i64,
+        "successes" if step.get("success_at").is_some() => faces
+            .iter()
+            .filter(|f| **f >= as_i64(step.get("success_at")).unwrap_or(0))
+            .count() as i64,
         _ => faces.iter().sum(),
     };
     let final_total = base + bonus;
@@ -2147,7 +3486,10 @@ fn settle(proposed: i64, listeners: &[Value], lineage: &str) -> Value {
     let mut used: Vec<(String, String, String, String)> = vec![];
     let mut trace = vec![];
     for stage in stages {
-        let mut rows: Vec<&Value> = listeners.iter().filter(|row| row.get("stage").and_then(Value::as_str).unwrap_or("before") == stage).collect();
+        let mut rows: Vec<&Value> = listeners
+            .iter()
+            .filter(|row| row.get("stage").and_then(Value::as_str).unwrap_or("before") == stage)
+            .collect();
         if stage == "propose" {
             trace.push(json!({"stage": stage, "delta": delta}));
             continue;
@@ -2166,25 +3508,61 @@ fn settle(proposed: i64, listeners: &[Value], lineage: &str) -> Value {
         }
         if stage == "before" {
             rows.sort_by(|a, b| {
-                let mandatory = |row: &Value| if row.get("mandatory").and_then(Value::as_bool).unwrap_or(true) { 0 } else { 1 };
-                mandatory(a).cmp(&mandatory(b))
-                    .then(as_i64(b.get("priority")).unwrap_or(0).cmp(&as_i64(a.get("priority")).unwrap_or(0)))
-                    .then(json_str(a.get("source").unwrap_or(&json!(""))).cmp(&json_str(b.get("source").unwrap_or(&json!("")))))
-                    .then(json_str(a.get("id").unwrap_or(&json!(""))).cmp(&json_str(b.get("id").unwrap_or(&json!("")))))
+                let mandatory = |row: &Value| {
+                    if row
+                        .get("mandatory")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+                    {
+                        0
+                    } else {
+                        1
+                    }
+                };
+                mandatory(a)
+                    .cmp(&mandatory(b))
+                    .then(
+                        as_i64(b.get("priority"))
+                            .unwrap_or(0)
+                            .cmp(&as_i64(a.get("priority")).unwrap_or(0)),
+                    )
+                    .then(
+                        json_str(a.get("source").unwrap_or(&json!("")))
+                            .cmp(&json_str(b.get("source").unwrap_or(&json!("")))),
+                    )
+                    .then(
+                        json_str(a.get("id").unwrap_or(&json!("")))
+                            .cmp(&json_str(b.get("id").unwrap_or(&json!("")))),
+                    )
             });
         } else {
             rows.sort_by(|a, b| {
-                json_str(a.get("source").unwrap_or(&json!(""))).cmp(&json_str(b.get("source").unwrap_or(&json!(""))))
-                    .then(json_str(a.get("id").unwrap_or(&json!(""))).cmp(&json_str(b.get("id").unwrap_or(&json!("")))))
+                json_str(a.get("source").unwrap_or(&json!("")))
+                    .cmp(&json_str(b.get("source").unwrap_or(&json!(""))))
+                    .then(
+                        json_str(a.get("id").unwrap_or(&json!("")))
+                            .cmp(&json_str(b.get("id").unwrap_or(&json!("")))),
+                    )
             });
         }
         for row in rows {
             let source = json_str(row.get("source").unwrap_or(&json!("")));
             let id = json_str(row.get("id").unwrap_or(&json!("")));
-            let key = (lineage.to_string(), stage.to_string(), source.clone(), id.clone());
-            if used.contains(&key) { continue; }
+            let key = (
+                lineage.to_string(),
+                stage.to_string(),
+                source.clone(),
+                id.clone(),
+            );
+            if used.contains(&key) {
+                continue;
+            }
             let once = row.get("once").and_then(Value::as_bool).unwrap_or(true);
-            if once && used.iter().any(|item| item.0 == lineage && item.2 == source && item.3 == id) {
+            if once
+                && used
+                    .iter()
+                    .any(|item| item.0 == lineage && item.2 == source && item.3 == id)
+            {
                 continue;
             }
             if truthy(row.get("pass")) {
@@ -2192,7 +3570,8 @@ fn settle(proposed: i64, listeners: &[Value], lineage: &str) -> Value {
                 continue;
             }
             used.push(key);
-            if matches!(stage, "after" | "close") && committed.is_some() && row.get("set").is_some() {
+            if matches!(stage, "after" | "close") && committed.is_some() && row.get("set").is_some()
+            {
                 trace.push(json!({"stage": stage, "id": row.get("id").cloned().unwrap_or(Value::Null), "refused": "committed"}));
                 continue;
             }
@@ -2211,12 +3590,23 @@ fn settle(proposed: i64, listeners: &[Value], lineage: &str) -> Value {
 }
 
 fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
-    let numbers: Vec<Value> = args.iter().map(|arg| {
-        if arg.is_boolean() { arg.clone() }
-        else if let Some(object) = arg.as_object() {
-            object.get("readings").and_then(|r| r.get("margin")).or_else(|| object.get("value")).cloned().unwrap_or(json!(0))
-        } else { arg.clone() }
-    }).collect();
+    let numbers: Vec<Value> = args
+        .iter()
+        .map(|arg| {
+            if arg.is_boolean() {
+                arg.clone()
+            } else if let Some(object) = arg.as_object() {
+                object
+                    .get("readings")
+                    .and_then(|r| r.get("margin"))
+                    .or_else(|| object.get("value"))
+                    .cloned()
+                    .unwrap_or(json!(0))
+            } else {
+                arg.clone()
+            }
+        })
+        .collect();
     if matches!(op, "eq" | "gt" | "lt" | "gte" | "lte") {
         let left = numbers.first().cloned().unwrap_or(Value::Null);
         let right = numbers.get(1).cloned().unwrap_or(Value::Null);
@@ -2232,20 +3622,30 @@ fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
     if numbers.iter().any(Value::is_boolean) {
         return Err("a boolean is not a number".into());
     }
-    let vals: Vec<i64> = numbers.iter().map(|n| as_i64(Some(n)).unwrap_or(0)).collect();
-    let fit = |value: i64| -> Result<Value, String> {
-        Ok(json!(value))
-    };
+    let vals: Vec<i64> = numbers
+        .iter()
+        .map(|n| as_i64(Some(n)).unwrap_or(0))
+        .collect();
+    let fit = |value: i64| -> Result<Value, String> { Ok(json!(value)) };
     match op {
         "add" => fit(vals.iter().sum()),
         "sub" => fit(vals.first().copied().unwrap_or(0) - vals.iter().skip(1).sum::<i64>()),
         "mul" => fit(vals.iter().product()),
         "div" => {
-            if vals.len() < 2 || vals[1] == 0 { return Err("division by zero".into()); }
+            if vals.len() < 2 || vals[1] == 0 {
+                return Err("division by zero".into());
+            }
             fit(round_mode(vals[0] as f64 / vals[1] as f64, rounding))
         }
-        "half" => fit(round_mode(vals.first().copied().unwrap_or(0) as f64 / 2.0, rounding)),
-        "cap" => fit(vals.first().copied().unwrap_or(0).min(*vals.get(1).unwrap_or(&0))),
+        "half" => fit(round_mode(
+            vals.first().copied().unwrap_or(0) as f64 / 2.0,
+            rounding,
+        )),
+        "cap" => fit(vals
+            .first()
+            .copied()
+            .unwrap_or(0)
+            .min(*vals.get(1).unwrap_or(&0))),
         "min" => fit(vals.iter().copied().min().unwrap_or(0)),
         "max" => fit(vals.iter().copied().max().unwrap_or(0)),
         _ => Err(format!("unknown arithmetic {op}")),
@@ -2257,7 +3657,11 @@ fn round_mode(value: f64, mode: &str) -> i64 {
         "ceil" => value.ceil() as i64,
         "zero" => value as i64,
         "nearest" => {
-            if value >= 0.0 { (value + 0.5).floor() as i64 } else { (value - 0.5).ceil() as i64 }
+            if value >= 0.0 {
+                (value + 0.5).floor() as i64
+            } else {
+                (value - 0.5).ceil() as i64
+            }
         }
         _ => value.floor() as i64,
     }
@@ -2266,13 +3670,25 @@ fn round_mode(value: f64, mode: &str) -> i64 {
 fn choice_value(step: &Value, raw: &Value) -> Value {
     let mut raw = raw.clone();
     if let Some(object) = raw.as_object() {
-        raw = object.get("option").or_else(|| object.get("value")).or_else(|| object.get("reaction")).cloned().unwrap_or(Value::Null);
+        raw = object
+            .get("option")
+            .or_else(|| object.get("value"))
+            .or_else(|| object.get("reaction"))
+            .cloned()
+            .unwrap_or(Value::Null);
     }
-    for option in step.get("options").and_then(Value::as_array).into_iter().flatten() {
+    for option in step
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         if option.get("id") == Some(&raw) {
             return option.get("value").cloned().unwrap_or(raw);
         }
-        if option == &raw { return raw; }
+        if option == &raw {
+            return raw;
+        }
     }
     raw
 }
@@ -2280,27 +3696,40 @@ fn choice_value(step: &Value, raw: &Value) -> Value {
 fn external_value(step: &Value, raw: &Value) -> Option<Value> {
     let mut raw = raw.clone();
     if let Some(object) = raw.as_object() {
-        raw = if object.contains_key("value") { object["value"].clone() }
-            else if object.contains_key("option") { object["option"].clone() }
-            else { object.get("reaction").cloned().unwrap_or(Value::Null) };
+        raw = if object.contains_key("value") {
+            object["value"].clone()
+        } else if object.contains_key("option") {
+            object["option"].clone()
+        } else {
+            object.get("reaction").cloned().unwrap_or(Value::Null)
+        };
     }
     let spec = step.get("external").and_then(Value::as_object);
-    if let Some(allowed) = spec.and_then(|s| s.get("allowed")).and_then(Value::as_array) {
+    if let Some(allowed) = spec
+        .and_then(|s| s.get("allowed"))
+        .and_then(Value::as_array)
+    {
         if !allowed.is_empty() {
             raw = match_allowed(allowed, &raw)?;
         }
     }
     let domain = spec.and_then(|s| s.get("domain"));
     let kind = step.get("type").and_then(Value::as_str).unwrap_or("number");
-    let integer = kind == "number" || domain.and_then(Value::as_str) == Some("integer") || domain.and_then(|d| d.get("type")).and_then(Value::as_str) == Some("integer");
+    let integer = kind == "number"
+        || domain.and_then(Value::as_str) == Some("integer")
+        || domain.and_then(|d| d.get("type")).and_then(Value::as_str) == Some("integer");
     if integer {
         let number = as_i64(Some(&raw))?;
         if let Some(domain) = domain.and_then(Value::as_object) {
             if let Some(min) = domain.get("min").and_then(i64_of) {
-                if number < min { return None; }
+                if number < min {
+                    return None;
+                }
             }
             if let Some(max) = domain.get("max").and_then(i64_of) {
-                if number > max { return None; }
+                if number > max {
+                    return None;
+                }
             }
         }
         return Some(json!(number));
@@ -2313,29 +3742,46 @@ fn external_value(step: &Value, raw: &Value) -> Option<Value> {
 
 fn match_allowed(allowed: &[Value], raw: &Value) -> Option<Value> {
     for item in allowed {
-        if item.get("id") == Some(raw) { return Some(item.get("value").cloned().unwrap_or_else(|| raw.clone())); }
-        if item == raw { return Some(raw.clone()); }
+        if item.get("id") == Some(raw) {
+            return Some(item.get("value").cloned().unwrap_or_else(|| raw.clone()));
+        }
+        if item == raw {
+            return Some(raw.clone());
+        }
     }
     None
 }
 
 fn reaction_name(raw: &Value) -> String {
     if let Some(object) = raw.as_object() {
-        return object.get("reaction").or_else(|| object.get("option")).or_else(|| object.get("procedure")).map(json_str).unwrap_or_default();
+        return object
+            .get("reaction")
+            .or_else(|| object.get("option"))
+            .or_else(|| object.get("procedure"))
+            .map(json_str)
+            .unwrap_or_default();
     }
     json_str(raw)
 }
 
 fn card_id(card: &Value) -> String {
-    if let Some(id) = card.get("id") { return json_str(id); }
+    if let Some(id) = card.get("id") {
+        return json_str(id);
+    }
     json_str(card)
 }
 
 fn take_card(zones: &mut Obj, card: &Value, source: Option<&str>) -> Option<Value> {
     let want = card_id(card);
-    let names: Vec<String> = if let Some(source) = source { vec![source.into()] } else { zones.keys().cloned().collect() };
+    let names: Vec<String> = if let Some(source) = source {
+        vec![source.into()]
+    } else {
+        zones.keys().cloned().collect()
+    };
     for name in names {
-        let Some(pile) = zones.get_mut(&name).and_then(Value::as_array_mut) else { continue };
+        let Some(pile) = zones.get_mut(&name).and_then(Value::as_array_mut) else {
+            continue;
+        };
         if let Some(index) = pile.iter().position(|item| card_id(item) == want) {
             return Some(pile.remove(index));
         }
@@ -2397,7 +3843,13 @@ fn take_token(zones: &mut Obj, token: &Value) {
 
 fn key_from(frame: &Frame) -> String {
     let mut bits = vec![];
-    for seq in frame.map.get("seq").and_then(Value::as_array).into_iter().flatten() {
+    for seq in frame
+        .map
+        .get("seq")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         bits.push(as_i64(seq.get("ip")).unwrap_or(0).to_string());
         if seq.get("kind").and_then(Value::as_str) == Some("repeat-body") {
             bits.push(format!("i{}", as_i64(seq.get("iter")).unwrap_or(0)));
@@ -2409,7 +3861,9 @@ fn key_from(frame: &Frame) -> String {
 fn py_key(parts: &[Value]) -> String {
     let mut out = String::from("[");
     for (index, part) in parts.iter().enumerate() {
-        if index > 0 { out.push_str(", "); }
+        if index > 0 {
+            out.push_str(", ");
+        }
         out.push_str(&match part {
             Value::String(text) => serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()),
             Value::Number(number) => number.to_string(),
@@ -2424,13 +3878,22 @@ fn py_key(parts: &[Value]) -> String {
 }
 
 fn arr<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
-    value.get(key).and_then(Value::as_array).map(|rows| rows.iter().collect()).unwrap_or_default()
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().collect())
+        .unwrap_or_default()
 }
-fn arr_owned(_value: &Value, _key: &str) -> Vec<Value> { vec![] }
+fn arr_owned(_value: &Value, _key: &str) -> Vec<Value> {
+    vec![]
+}
 
 fn i64_of(value: &Value) -> Option<i64> {
     match value {
-        Value::Number(number) => number.as_i64().or_else(|| number.as_u64().and_then(|n| i64::try_from(n).ok())).or_else(|| number.as_f64().map(|n| n as i64)),
+        Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_u64().and_then(|n| i64::try_from(n).ok()))
+            .or_else(|| number.as_f64().map(|n| n as i64)),
         Value::Bool(true) => Some(1),
         Value::Bool(false) => Some(0),
         _ => None,
@@ -2439,20 +3902,30 @@ fn i64_of(value: &Value) -> Option<i64> {
 fn as_i64(value: Option<&Value>) -> Option<i64> {
     value.and_then(i64_of)
 }
-fn is_int(value: &Value) -> bool { matches!(value, Value::Number(_)) }
-fn truthy(value: Option<&Value>) -> bool { value.map(truthy_value).unwrap_or(false) }
+fn is_int(value: &Value) -> bool {
+    matches!(value, Value::Number(_))
+}
+fn truthy(value: Option<&Value>) -> bool {
+    value.map(truthy_value).unwrap_or(false)
+}
 fn truthy_value(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
-        Value::Number(number) => as_i64(Some(value)).unwrap_or(0) != 0 || number.as_f64().unwrap_or(0.0) != 0.0,
+        Value::Number(number) => {
+            as_i64(Some(value)).unwrap_or(0) != 0 || number.as_f64().unwrap_or(0.0) != 0.0
+        }
         Value::String(text) => !text.is_empty(),
         Value::Array(items) => !items.is_empty(),
         Value::Object(map) => !map.is_empty(),
     }
 }
 fn int_or_zero(value: &Value) -> i64 {
-    if !truthy_value(value) { 0 } else { as_i64(Some(value)).unwrap_or(0) }
+    if !truthy_value(value) {
+        0
+    } else {
+        as_i64(Some(value)).unwrap_or(0)
+    }
 }
 fn json_str(value: &Value) -> String {
     match value {
@@ -2468,33 +3941,55 @@ fn clamp(value: i64, min: i64, max: Option<i64>) -> i64 {
 fn unique(items: Vec<String>) -> Vec<String> {
     let mut out = vec![];
     for item in items {
-        if !out.contains(&item) { out.push(item); }
+        if !out.contains(&item) {
+            out.push(item);
+        }
     }
     out
 }
-fn num(value: &Value) -> f64 { as_i64(Some(value)).unwrap_or(0) as f64 }
+fn num(value: &Value) -> f64 {
+    as_i64(Some(value)).unwrap_or(0) as f64
+}
 
 const OUTCOME: &[&str] = &[
-    "status", "reason", "outputs", "events", "mutations", "captures", "spent", "ended",
-    "unlocked", "conditions", "zones", "waiting", "values", "settled", "originals",
+    "status",
+    "reason",
+    "outputs",
+    "events",
+    "mutations",
+    "captures",
+    "spent",
+    "ended",
+    "unlocked",
+    "conditions",
+    "zones",
+    "waiting",
+    "values",
+    "settled",
+    "originals",
 ];
 
 pub fn tape_digests(result: &Value) -> Value {
     let mut outcome = Obj::new();
     for key in OUTCOME {
-        if let Some(value) = result.get(*key) { outcome.insert((*key).into(), value.clone()); }
+        if let Some(value) = result.get(*key) {
+            outcome.insert((*key).into(), value.clone());
+        }
     }
     let text = json!({"trace": result.get("trace").cloned().unwrap_or(Value::Null), "explanation": result.get("explanation").cloned().unwrap_or(Value::Null)});
-    let state = result.get("session").and_then(Value::as_object).map(|session| {
-        let mut copy = session.clone();
-        for key in ["facts", "fired"] {
-            if let Some(list) = copy.get_mut(key).and_then(Value::as_array_mut) {
-                list.sort_by_key(canonical);
+    let state = result
+        .get("session")
+        .and_then(Value::as_object)
+        .map(|session| {
+            let mut copy = session.clone();
+            for key in ["facts", "fired"] {
+                if let Some(list) = copy.get_mut(key).and_then(Value::as_array_mut) {
+                    list.sort_by_key(canonical);
+                }
             }
-        }
-        copy.remove("document");
-        digest(&Value::Object(copy))
-    });
+            copy.remove("document");
+            digest(&Value::Object(copy))
+        });
     json!({"outcome": digest(&Value::Object(outcome)), "text": digest(&text), "state": state, "status": result.get("status").cloned().unwrap_or(Value::Null)})
 }
 
@@ -2510,15 +4005,21 @@ fn canonical(value: &Value) -> String {
         Value::Bool(true) => "true".into(),
         Value::Bool(false) => "false".into(),
         Value::Number(number) => {
-            if let Some(n) = number.as_i64() { n.to_string() }
-            else if let Some(n) = number.as_u64() { n.to_string() }
-            else { number.as_f64().unwrap_or(0.0).to_string() }
+            if let Some(n) = number.as_i64() {
+                n.to_string()
+            } else if let Some(n) = number.as_u64() {
+                n.to_string()
+            } else {
+                number.as_f64().unwrap_or(0.0).to_string()
+            }
         }
         Value::String(text) => serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()),
         Value::Array(items) => {
             let mut out = String::from("[");
             for (index, item) in items.iter().enumerate() {
-                if index > 0 { out.push(','); }
+                if index > 0 {
+                    out.push(',');
+                }
                 out.push_str(&canonical(item));
             }
             out.push(']');
@@ -2529,7 +4030,9 @@ fn canonical(value: &Value) -> String {
             keys.sort();
             let mut out = String::from("{");
             for (index, key) in keys.iter().enumerate() {
-                if index > 0 { out.push(','); }
+                if index > 0 {
+                    out.push(',');
+                }
                 out.push_str(&serde_json::to_string(key).unwrap());
                 out.push(':');
                 out.push_str(&canonical(&map[*key]));

@@ -230,6 +230,10 @@ def gm_prompt(campaign):
     if not pending:
         return None
     pause = pending["session"]["pause"]
+    if pause.get("automation") and pause.get("participant") == "gm":
+        return {"decision": pending["decision"], "prompt": pause.get("prompt") or "Approve this action before it runs.",
+                "actor": pending["actor"], "automation": pause["automation"],
+                "allowed": ["Approve"], "min": None, "max": None}
     if pause.get("participant") != "gm":
         return None
     domain = pause["external"].get("domain")
@@ -246,6 +250,12 @@ def answer(engine, decision, value):
     if not pending or pending["decision"] != decision:
         raise EngineError("That decision is no longer open")
     pause = pending["session"]["pause"]
+    if pause.get("automation"):
+        if pause.get("participant") != "gm":
+            raise EngineError("The acting player resolves this")
+        if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
+            raise EngineError("Approve the action to continue")
+        return _resume(engine, pending, {"option": "proceed"})
     if pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
         raise EngineError("Choose an integer within the requested range")
     return _resume(engine, pending, {"value": value})

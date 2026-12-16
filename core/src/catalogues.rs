@@ -13,30 +13,80 @@ pub struct Outcome {
 
 impl Outcome {
     fn new(success: bool, total: i64, margin: i64, level: impl Into<String>) -> Self {
-        Self { success, total, margin, level: level.into() }
+        Self {
+            success,
+            total,
+            margin,
+            level: level.into(),
+        }
     }
 }
 
-pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Value>) -> Result<Outcome, String> {
+pub fn resolve(
+    family: &str,
+    call: &str,
+    faces: &[i64],
+    params: &Map<String, Value>,
+) -> Result<Outcome, String> {
     let out = match (family, call) {
         ("dicebound", "gate") => dicebound_gate(faces, params),
         ("dicebound" | "ember", "check") => plain_check(faces, params),
-        ("dicebound", "attack") => attack_outcome(face(faces, 0, 1), num(params, "to_hit", 0), num(params, "ac", 10), params),
-        ("dicebound", "boss") => attack_outcome(faces.iter().copied().max().unwrap_or(1), num(params, "to_hit", 0), num(params, "ac", 10), params),
-        ("ember", "attack") => attack_outcome(face(faces, 0, 1), num(params, "to_hit", 0), num(params, "ac", 10), &Map::new()),
-        ("d20", "check") => d20_check(face(faces, 0, 1), num(params, "modifier", 0), num(params, "dc", 15)),
-        ("d20", "save") => d20_check(face(faces, 0, 1), num(params, "modifier", 0), num(params, "dc", 15)),
+        ("dicebound", "attack") => attack_outcome(
+            face(faces, 0, 1),
+            num(params, "to_hit", 0),
+            num(params, "ac", 10),
+            params,
+        ),
+        ("dicebound", "boss") => attack_outcome(
+            faces.iter().copied().max().unwrap_or(1),
+            num(params, "to_hit", 0),
+            num(params, "ac", 10),
+            params,
+        ),
+        ("ember", "attack") => attack_outcome(
+            face(faces, 0, 1),
+            num(params, "to_hit", 0),
+            num(params, "ac", 10),
+            &Map::new(),
+        ),
+        ("d20", "check") => d20_check(
+            face(faces, 0, 1),
+            num(params, "modifier", 0),
+            num(params, "dc", 15),
+        ),
+        ("d20", "save") => d20_check(
+            face(faces, 0, 1),
+            num(params, "modifier", 0),
+            num(params, "dc", 15),
+        ),
         ("d20", "attack") => d20_attack(faces, params),
-        ("d20", "confirm") => d20_confirm(face(faces, 0, 1), num(params, "modifier", 0), num(params, "ac", 15)),
-        ("d20", "confirm_hit") => d20_confirm(num(params, "natural", 1), num(params, "to_hit", 1), num(params, "ac", 1)),
+        ("d20", "confirm") => d20_confirm(
+            face(faces, 0, 1),
+            num(params, "modifier", 0),
+            num(params, "ac", 15),
+        ),
+        ("d20", "confirm_hit") => d20_confirm(
+            num(params, "natural", 1),
+            num(params, "to_hit", 1),
+            num(params, "ac", 1),
+        ),
         ("d20", "take10") => d20_check(10, num(params, "modifier", 0), num(params, "dc", 15)),
         ("d20", "take20") => d20_check(20, num(params, "modifier", 0), num(params, "dc", 15)),
-        ("d20", "take") => d20_check(num(params, "n", face(faces, 0, 1)), num(params, "modifier", 0), num(params, "dc", 15)),
+        ("d20", "take") => d20_check(
+            num(params, "n", face(faces, 0, 1)),
+            num(params, "modifier", 0),
+            num(params, "dc", 15),
+        ),
         ("d20", "damage") => {
             let dice = num(params, "dice", face(faces, 0, 1));
             let modifier = num(params, "modifier", 0);
             let multiply = num(params, "multiply", 1).max(1);
-            Outcome::new(true, dice * multiply + modifier, dice * multiply + modifier, "damage")
+            Outcome::new(
+                true,
+                dice * multiply + modifier,
+                dice * multiply + modifier,
+                "damage",
+            )
         }
         ("d20", "initiative") => {
             let total = face(faces, 0, 1) + num(params, "modifier", 0);
@@ -44,7 +94,16 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         }
         ("d20", "opportunity") => {
             let draws = flag(params, "leaving") || flag(params, "casting");
-            Outcome::new(draws, 0, 0, if draws { "attack-of-opportunity" } else { "none" })
+            Outcome::new(
+                draws,
+                0,
+                0,
+                if draws {
+                    "attack-of-opportunity"
+                } else {
+                    "none"
+                },
+            )
         }
         ("d20", "hit_points") => d20_hp(num(params, "current", 0)),
         ("d20" | "fifth", "ability_mod") => {
@@ -61,43 +120,102 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
             let dice = num(params, "dice", faces.iter().sum());
             let modifier = num(params, "modifier", 0);
             let critical = flag(params, "critical");
-            let rolled = if critical { dice.max(0) * 2 } else { dice.max(0) };
-            Outcome::new(true, rolled + modifier, rolled + modifier, if critical { "critical" } else { "hit" })
+            let rolled = if critical {
+                dice.max(0) * 2
+            } else {
+                dice.max(0)
+            };
+            Outcome::new(
+                true,
+                rolled + modifier,
+                rolled + modifier,
+                if critical { "critical" } else { "hit" },
+            )
         }
         ("fifth", "death") => fifth_death(face(faces, 0, 1)),
         ("fifth", "concentration") => fifth_concentration(faces, params),
-        ("fifth", "proficiency") => Outcome::new(true, fifth_proficiency(num(params, "level", 1)), 0, ""),
+        ("fifth", "proficiency") => {
+            Outcome::new(true, fifth_proficiency(num(params, "level", 1)), 0, "")
+        }
         ("fifth", "proficiency_bonus") => as_int(fifth_proficiency(num(params, "level", 1))),
-        ("osr", "attack") => osr_attack(face(faces, 0, 1), num(params, "bonus", 0), num(params, "target", 10)),
+        ("osr", "attack") => osr_attack(
+            face(faces, 0, 1),
+            num(params, "bonus", 0),
+            num(params, "target", 10),
+        ),
         ("osr", "save") => {
             let natural = face(faces, 0, 1);
             let target = num(params, "target", 15);
             let success = natural >= target;
-            Outcome::new(success, natural, natural - target, if success { "success" } else { "fail" })
+            Outcome::new(
+                success,
+                natural,
+                natural - target,
+                if success { "success" } else { "fail" },
+            )
         }
         ("osr", "chance") => osr_chance(face(faces, 0, 1), num(params, "succeed_on", 1).max(1)),
         ("osr", "thief") => {
             let roll = face(faces, 0, 1);
             let percent = num(params, "percent", 0);
             let success = roll <= percent;
-            Outcome::new(success, roll, percent - roll, if success { "success" } else { "fail" })
+            Outcome::new(
+                success,
+                roll,
+                percent - roll,
+                if success { "success" } else { "fail" },
+            )
         }
-        ("osr", "reaction") => osr_reaction(if faces.is_empty() { face(faces, 0, 1) } else { faces.iter().sum() }),
+        ("osr", "reaction") => osr_reaction(if faces.is_empty() {
+            face(faces, 0, 1)
+        } else {
+            faces.iter().sum()
+        }),
         ("osr", "morale") => {
-            let total = if faces.is_empty() { face(faces, 0, 1) } else { faces.iter().sum() };
+            let total = if faces.is_empty() {
+                face(faces, 0, 1)
+            } else {
+                faces.iter().sum()
+            };
             let score = num(params, "score", 7);
             let breaks = total > score;
-            Outcome::new(!breaks, total, score - total, if breaks { "flee" } else { "stand" })
+            Outcome::new(
+                !breaks,
+                total,
+                score - total,
+                if breaks { "flee" } else { "stand" },
+            )
         }
         ("osr", "initiative") => osr_initiative(face(faces, 0, 1), face(faces, 1, 1)),
         ("osr", "exploration") => osr_explore(num(params, "turn", 0), 6),
-        ("osr", "exploration_turn") => osr_explore(num(params, "turn", 1), if params.contains_key("rest_every") { num(params, "rest_every", 6).max(1) } else { 6 }),
-        ("osr", "torch") => osr_torch(num(params, "burned", 0), nonzero(num(params, "capacity", 6), 6).max(1)),
-        ("osr", "torch_clock") => osr_torch(num(params, "turns_burned", 1), if params.contains_key("capacity") { num(params, "capacity", 6).max(1) } else { 6 }),
+        ("osr", "exploration_turn") => osr_explore(
+            num(params, "turn", 1),
+            if params.contains_key("rest_every") {
+                num(params, "rest_every", 6).max(1)
+            } else {
+                6
+            },
+        ),
+        ("osr", "torch") => osr_torch(
+            num(params, "burned", 0),
+            nonzero(num(params, "capacity", 6), 6).max(1),
+        ),
+        ("osr", "torch_clock") => osr_torch(
+            num(params, "turns_burned", 1),
+            if params.contains_key("capacity") {
+                num(params, "capacity", 6).max(1)
+            } else {
+                6
+            },
+        ),
         ("osr", "reaction_label") => as_text(osr_label(num(params, "total", 1))),
         ("osr", "wandering_due") => {
             let turn = num(params, "turn", 1);
-            let every = if params.contains_key("every") { num(params, "every", 2).max(1) } else { 2 };
+            let every = if params.contains_key("every") {
+                num(params, "every", 2).max(1)
+            } else {
+                2
+            };
             as_bool(turn > 0 && turn % every == 0)
         }
         ("osr", "wandering") => osr_wandering(face(faces, 0, 1), num(params, "turn", 0)),
@@ -105,17 +223,33 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         ("tiny", "focus") => tiny_test(faces, true, "focus"),
         ("tiny", "advantage") => tiny_test(faces, flag(params, "focus"), "advantage"),
         ("tiny", "disadvantage") => {
-            let one = if faces.is_empty() { vec![1] } else { vec![faces[0].clamp(1, 6)] };
+            let one = if faces.is_empty() {
+                vec![1]
+            } else {
+                vec![faces[0].clamp(1, 6)]
+            };
             tiny_test(&one, flag(params, "focus"), "disadvantage")
         }
         ("tiny", "evade") => tiny_test(faces, flag(params, "focus"), "evade"),
-        ("tiny", "dice_count") => as_int(tiny_count(flag(params, "advantage"), flag(params, "disadvantage"))),
+        ("tiny", "dice_count") => as_int(tiny_count(
+            flag(params, "advantage"),
+            flag(params, "disadvantage"),
+        )),
         ("pool", "roll") => pool_roll(faces, params),
-        ("pool", "pool_size") => as_int((num(params, "left", 1) + if params.contains_key("right") { num(params, "right", 0) } else { 0 }).max(0)),
+        ("pool", "pool_size") => as_int(
+            (num(params, "left", 1)
+                + if params.contains_key("right") {
+                    num(params, "right", 0)
+                } else {
+                    0
+                })
+            .max(0),
+        ),
         ("pool", "push") => {
             let need = nonzero(num(params, "need", 1), 1);
             let on = nonzero(num(params, "success_on", 6), 6);
-            let hits = num(params, "kept", 0) + faces.iter().filter(|face| **face >= on).count() as i64;
+            let hits =
+                num(params, "kept", 0) + faces.iter().filter(|face| **face >= on).count() as i64;
             Outcome::new(hits >= need, hits, 0, "")
         }
         ("icrpg", "attempt") => icrpg_attempt(face(faces, 0, 1), params),
@@ -124,7 +258,12 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
             let bonus = num(params, "bonus", 0);
             let ultimate = flag(params, "ultimate");
             let extra = if ultimate { face(faces, 1, 0) } else { 0 };
-            Outcome::new(true, die + bonus + extra, die + bonus + extra, if ultimate { "ultimate" } else { "effort" })
+            Outcome::new(
+                true,
+                die + bonus + extra,
+                die + bonus + extra,
+                if ultimate { "ultimate" } else { "effort" },
+            )
         }
         ("icrpg", "wear") => icrpg_wear(num(params, "hp", 0), num(params, "amount", 0)),
         ("icrpg", "dying") => {
@@ -138,14 +277,22 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         ("icrpg", "tick") => {
             let remaining = (num(params, "remaining", 0) - 1).max(0);
             let happens = remaining <= 0;
-            Outcome::new(!happens, remaining, remaining, if happens { "happens" } else { "tick" })
+            Outcome::new(
+                !happens,
+                remaining,
+                remaining,
+                if happens { "happens" } else { "tick" },
+            )
         }
         ("icrpg", "distance") => {
             let key = match text(params, "band", "near").to_lowercase().as_str() {
                 "close" | "near" | "far" => text(params, "band", "near").to_lowercase(),
                 _ => "near".into(),
             };
-            let index = ["close", "near", "far"].iter().position(|band| *band == key).unwrap_or(1) as i64;
+            let index = ["close", "near", "far"]
+                .iter()
+                .position(|band| *band == key)
+                .unwrap_or(1) as i64;
             Outcome::new(true, index, 0, key)
         }
         ("icrpg", "turn") | ("icrpg", "turn_move") => icrpg_turn(params),
@@ -156,25 +303,106 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         }
         ("ore", "resolve") => ore_resolve(faces, num(params, "difficulty", 0).max(0), false),
         ("ore", "strike") => ore_resolve(faces, num(params, "difficulty", 0).max(0), true),
-        ("ore", "pool") => Outcome::new(true, ore_pool(num(params, "stat", 0), num(params, "skill", 0), num(params, "penalty", 0), 10), 0, ""),
-        ("ore", "pool_size") => as_int(ore_pool(num(params, "stat", 1), if params.contains_key("skill") { num(params, "skill", 0) } else { 0 }, if params.contains_key("penalty") { num(params, "penalty", 0) } else { 0 }, if params.contains_key("cap") { num(params, "cap", 10) } else { 10 })),
-        ("ore", "apply_penalty") => as_int(ore_pool(num(params, "pool", 1), 0, if params.contains_key("penalty") { num(params, "penalty", 0) } else { 0 }, if params.contains_key("cap") { num(params, "cap", 10) } else { 10 })),
+        ("ore", "pool") => Outcome::new(
+            true,
+            ore_pool(
+                num(params, "stat", 0),
+                num(params, "skill", 0),
+                num(params, "penalty", 0),
+                10,
+            ),
+            0,
+            "",
+        ),
+        ("ore", "pool_size") => as_int(ore_pool(
+            num(params, "stat", 1),
+            if params.contains_key("skill") {
+                num(params, "skill", 0)
+            } else {
+                0
+            },
+            if params.contains_key("penalty") {
+                num(params, "penalty", 0)
+            } else {
+                0
+            },
+            if params.contains_key("cap") {
+                num(params, "cap", 10)
+            } else {
+                10
+            },
+        )),
+        ("ore", "apply_penalty") => as_int(ore_pool(
+            num(params, "pool", 1),
+            0,
+            if params.contains_key("penalty") {
+                num(params, "penalty", 0)
+            } else {
+                0
+            },
+            if params.contains_key("cap") {
+                num(params, "cap", 10)
+            } else {
+                10
+            },
+        )),
         ("ore", "location") => {
-            let height = if params.contains_key("height") { num(params, "height", 0) } else { face(faces, 0, 1) };
+            let height = if params.contains_key("height") {
+                num(params, "height", 0)
+            } else {
+                face(faces, 0, 1)
+            };
             Outcome::new(true, height, 0, ore_location(height))
         }
         ("ore", "hit_location") => as_text(ore_location(num(params, "height", 1))),
         ("ore", "sets_from") => as_len(ore_sets(faces).len() as i64),
         ("ore", "shock") => ore_wound(params, false),
         ("ore", "killing") => ore_wound(params, true),
-        ("ore", "empty_locations") | ("ore", "apply_shock") | ("ore", "apply_killing") => Outcome::new(true, 0, 0, ""),
+        ("ore", "empty_locations") | ("ore", "apply_shock") | ("ore", "apply_killing") => {
+            Outcome::new(true, 0, 0, "")
+        }
         ("ore", "location_full") => as_bool(true),
         ("ore", "declare_order") | ("ore", "resolve_order") | ("ore", "knock_die") => as_len(0),
-        ("brp", "check") => brp_check(face(faces, 0, 1), num(params, "value", 0), &text(params, "difficulty", "regular"), num(params, "critical_roll", 1), num(params, "fumble_roll", 100), num(params, "fumble_from", 96), num(params, "fumble_below", 50), num(params, "hard_div", 2), num(params, "extreme_div", 5)),
-        ("brp", "resolve") => brp_check(num(params, "roll", 1), num(params, "value", 1), &text(params, "difficulty", "regular"), 1, 100, 96, 50, 2, 5),
-        ("brp", "percentile") => Outcome::new(true, coc_percentile(num(params, "tens", 0), num(params, "units", 0)), 0, ""),
-        ("brp", "bonus") => Outcome::new(true, coc_tens(&[num(params, "tens", 0), num(params, "extra", 0)], 1), 0, ""),
-        ("brp", "penalty") => Outcome::new(true, coc_tens(&[num(params, "tens", 0), num(params, "extra", 0)], -1), 0, ""),
+        ("brp", "check") => brp_check(
+            face(faces, 0, 1),
+            num(params, "value", 0),
+            &text(params, "difficulty", "regular"),
+            num(params, "critical_roll", 1),
+            num(params, "fumble_roll", 100),
+            num(params, "fumble_from", 96),
+            num(params, "fumble_below", 50),
+            num(params, "hard_div", 2),
+            num(params, "extreme_div", 5),
+        ),
+        ("brp", "resolve") => brp_check(
+            num(params, "roll", 1),
+            num(params, "value", 1),
+            &text(params, "difficulty", "regular"),
+            1,
+            100,
+            96,
+            50,
+            2,
+            5,
+        ),
+        ("brp", "percentile") => Outcome::new(
+            true,
+            coc_percentile(num(params, "tens", 0), num(params, "units", 0)),
+            0,
+            "",
+        ),
+        ("brp", "bonus") => Outcome::new(
+            true,
+            coc_tens(&[num(params, "tens", 0), num(params, "extra", 0)], 1),
+            0,
+            "",
+        ),
+        ("brp", "penalty") => Outcome::new(
+            true,
+            coc_tens(&[num(params, "tens", 0), num(params, "extra", 0)], -1),
+            0,
+            "",
+        ),
         ("brp", "opposed") => brp_opposed(params),
         ("brp", "damage_bonus") => {
             let (formula, build) = coc_damage(num(params, "strength", 0) + num(params, "size", 0));
@@ -187,7 +415,11 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         ("brp", "indefinite_insanity") => {
             let current = num(params, "current", 0);
             let day = num(params, "day_loss", 0);
-            let hit = if current <= 0 { day > 0 } else { day * 5 >= current };
+            let hit = if current <= 0 {
+                day > 0
+            } else {
+                day * 5 >= current
+            };
             Outcome::new(hit, current, 0, "")
         }
         ("brp", "skill_tick") => {
@@ -196,24 +428,53 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         }
         ("brp", "skill_gain") => Outcome::new(true, face(faces, 0, 1).clamp(1, 10), 0, ""),
         ("brp", "defence") => brp_defence(params),
-        ("quorum", "retrieve") => quorum_retrieve(face(faces, 0, 1), nonzero(num(params, "opacity", 4), 4), num(params, "bonus", 0)),
+        ("quorum", "retrieve") => quorum_retrieve(
+            face(faces, 0, 1),
+            nonzero(num(params, "opacity", 4), 4),
+            num(params, "bonus", 0),
+        ),
         ("quorum", "normalize_role") => as_text(quorum_role(&text(params, "role", "ada"))),
-        ("quorum", "retrieve_bonus") => as_int(if quorum_role(&text(params, "role", "ada")) == "scout" { 2 } else { 0 }),
-        ("quorum", "attention_discount") => as_int(quorum_discount(&text(params, "role", "ada"), &text(params, "move", "ada"))),
-        ("quorum", "attention_cost") => as_int(quorum_cost(&text(params, "role", "ada"), &text(params, "move", "ada"))),
+        ("quorum", "retrieve_bonus") => {
+            as_int(if quorum_role(&text(params, "role", "ada")) == "scout" {
+                2
+            } else {
+                0
+            })
+        }
+        ("quorum", "attention_discount") => as_int(quorum_discount(
+            &text(params, "role", "ada"),
+            &text(params, "move", "ada"),
+        )),
+        ("quorum", "attention_cost") => as_int(quorum_cost(
+            &text(params, "role", "ada"),
+            &text(params, "move", "ada"),
+        )),
         ("quorum", "recount_drift") => as_int(0),
         ("quorum", "frame_digest") => as_text("4f53cda18c2b"),
         ("quorum", "lose_reason") => as_text("no quorum state"),
         ("quorum", "validate_protocol") => Outcome::new(false, 0, 0, ""),
-        ("quorum", "warrant_grounded") | ("quorum", "frame_valid") | ("quorum", "consensus_sealed") | ("quorum", "win_predicate") => as_bool(false),
-        ("quorum", "default_protocol") | ("quorum", "protocol_vocabulary") | ("quorum", "empty_state") | ("quorum", "desk_find_cues") => Outcome::new(true, 0, 0, ""),
+        ("quorum", "warrant_grounded")
+        | ("quorum", "frame_valid")
+        | ("quorum", "consensus_sealed")
+        | ("quorum", "win_predicate") => as_bool(false),
+        ("quorum", "default_protocol")
+        | ("quorum", "protocol_vocabulary")
+        | ("quorum", "empty_state")
+        | ("quorum", "desk_find_cues") => Outcome::new(true, 0, 0, ""),
         ("quorum", "sort_moves") => as_len(0),
-        ("amber", "compare") => amber_compare(num(params, "left", 0), num(params, "right", 0), &text(params, "attribute", "Warfare"), flag(params, "footing")),
+        ("amber", "compare") => amber_compare(
+            num(params, "left", 0),
+            num(params, "right", 0),
+            &text(params, "attribute", "Warfare"),
+            flag(params, "footing"),
+        ),
         ("amber", "footing") => amber_footing(params),
         ("amber", "endurance") => amber_endurance(num(params, "left", 0), num(params, "right", 0)),
         ("amber", "stuff") => amber_stuff(num(params, "stuff", 0)),
         ("amber", "stuff_note") => amber_stuff(num(params, "stuff", 1)),
-        ("amber", "endurance_duration") => amber_endurance(num(params, "a_rank", 1), num(params, "b_rank", 1)),
+        ("amber", "endurance_duration") => {
+            amber_endurance(num(params, "a_rank", 1), num(params, "b_rank", 1))
+        }
         ("storyteller", "health") => storyteller_health(num(params, "marked", 0)),
         ("storyteller", "initiative") => {
             let natural = face(faces, 0, 1);
@@ -221,20 +482,53 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
             let total = natural.clamp(1, 10) + bonus;
             Outcome::new(true, total, total, "initiative")
         }
-        ("storyteller", "soak") => storyteller_roll(faces, num(params, "difficulty", 6), None, None, None, 1, 3, 5, 0).0,
-        ("storyteller", "pool") => Outcome::new(true, (num(params, "attribute", 0) + num(params, "ability", 0)).max(0), 0, ""),
+        ("storyteller", "soak") => {
+            storyteller_roll(
+                faces,
+                num(params, "difficulty", 6),
+                None,
+                None,
+                None,
+                1,
+                3,
+                5,
+                0,
+            )
+            .0
+        }
+        ("storyteller", "pool") => Outcome::new(
+            true,
+            (num(params, "attribute", 0) + num(params, "ability", 0)).max(0),
+            0,
+            "",
+        ),
         ("storyteller", "willpower_spend") => {
             let spent = num(params, "spent", 1).max(1);
             storyteller_band((num(params, "successes", 0)).max(0) + spent, 1, 3, 5)
         }
         ("storyteller", "roll") => storyteller_from_params(faces, params),
-        ("storyteller", "botch") => as_bool(storyteller_from_params(faces, params).level == "botch"),
+        ("storyteller", "botch") => {
+            as_bool(storyteller_from_params(faces, params).level == "botch")
+        }
         ("storyteller", "health_penalty") => storyteller_penalty(num(params, "levels_marked", 1)),
-        ("storyteller", "health_level_name") => as_text(storyteller_name(num(params, "levels_marked", 1))),
-        ("storyteller", "pool_size") => as_int((num(params, "attribute", 1) + num(params, "ability", 1)).max(0)),
+        ("storyteller", "health_level_name") => {
+            as_text(storyteller_name(num(params, "levels_marked", 1)))
+        }
+        ("storyteller", "pool_size") => {
+            as_int((num(params, "attribute", 1) + num(params, "ability", 1)).max(0))
+        }
         ("storyteller", "willpower_success") => {
-            let spent = if params.contains_key("spent") { num(params, "spent", 1).max(0) } else { 1 };
-            storyteller_band(num(params, "successes", 0).max(0) + spent, band_at(params, "marginal_at", 1), band_at(params, "complete_at", 3), band_at(params, "exceptional_at", 5))
+            let spent = if params.contains_key("spent") {
+                num(params, "spent", 1).max(0)
+            } else {
+                1
+            };
+            storyteller_band(
+                num(params, "successes", 0).max(0) + spent,
+                band_at(params, "marginal_at", 1),
+                band_at(params, "complete_at", 3),
+                band_at(params, "exceptional_at", 5),
+            )
         }
         ("storyteller", "initiative_result") => {
             let face = num(params, "face", 1);
@@ -243,23 +537,74 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
             Outcome::new(true, total, total, "initiative")
         }
         ("storyteller", "apply_willpower") => {
-            let spent = if params.contains_key("spent") { num(params, "spent", 1).max(0) } else { 1 };
+            let spent = if params.contains_key("spent") {
+                num(params, "spent", 1).max(0)
+            } else {
+                1
+            };
             if spent <= 0 {
                 Outcome::new(true, 1, 0, "")
             } else {
-                storyteller_band(1 + spent, band_at(params, "marginal_at", 1), band_at(params, "complete_at", 3), band_at(params, "exceptional_at", 5))
+                storyteller_band(
+                    1 + spent,
+                    band_at(params, "marginal_at", 1),
+                    band_at(params, "complete_at", 3),
+                    band_at(params, "exceptional_at", 5),
+                )
             }
         }
-        ("fourth", "attack") => fourth_attack(face(faces, 0, 1), num(params, "bonus", 0), num(params, "defence", 15), flag(params, "degrees"), false),
-        ("fourth", "skill") => fourth_attack(face(faces, 0, 1), num(params, "bonus", 0), num(params, "dc", 15), flag(params, "degrees"), true),
-        ("fourth", "draw_steel") => fourth_steel(if faces.is_empty() { num(params, "total", 0) } else { let sum: i64 = faces.iter().sum(); if sum == 0 { num(params, "total", 0) } else { sum } }),
+        ("fourth", "attack") => fourth_attack(
+            face(faces, 0, 1),
+            num(params, "bonus", 0),
+            num(params, "defence", 15),
+            flag(params, "degrees"),
+            false,
+        ),
+        ("fourth", "skill") => fourth_attack(
+            face(faces, 0, 1),
+            num(params, "bonus", 0),
+            num(params, "dc", 15),
+            flag(params, "degrees"),
+            true,
+        ),
+        ("fourth", "draw_steel") => fourth_steel(if faces.is_empty() {
+            num(params, "total", 0)
+        } else {
+            let sum: i64 = faces.iter().sum();
+            if sum == 0 {
+                num(params, "total", 0)
+            } else {
+                sum
+            }
+        }),
         ("fourth", "trespasser") => fourth_trespasser(num(params, "margin", 0)),
-        ("fourth", "spend_surge") => fourth_surge(num(params, "hp", 0), nonzero(num(params, "max_hp", 1), 1), num(params, "surges", 0)),
-        ("fourth", "bloodied") => Outcome::new(fourth_bloodied(num(params, "hp", 0), nonzero(num(params, "max_hp", 1), 1)), num(params, "hp", 0), 0, ""),
-        ("fourth", "surge_heal") => Outcome::new(true, fourth_heal(num(params, "max_hp", 0)), 0, ""),
+        ("fourth", "spend_surge") => fourth_surge(
+            num(params, "hp", 0),
+            nonzero(num(params, "max_hp", 1), 1),
+            num(params, "surges", 0),
+        ),
+        ("fourth", "bloodied") => Outcome::new(
+            fourth_bloodied(num(params, "hp", 0), nonzero(num(params, "max_hp", 1), 1)),
+            num(params, "hp", 0),
+            0,
+            "",
+        ),
+        ("fourth", "surge_heal") => {
+            Outcome::new(true, fourth_heal(num(params, "max_hp", 0)), 0, "")
+        }
         ("fourth", "half_level") => Outcome::new(true, num(params, "level", 1).max(0) / 2, 0, ""),
-        ("fourth", "attack_bonus") => Outcome::new(true, num(params, "modifier", 0) + num(params, "level", 1).max(0) / 2, 0, ""),
-        ("fourth", "skill_challenge") => fourth_challenge(num(params, "successes", 0), num(params, "failures", 0), num(params, "need", 0), nonzero(num(params, "fail_at", 3), 3)),
+        ("fourth", "attack_bonus") => Outcome::new(
+            true,
+            num(params, "modifier", 0) + num(params, "level", 1).max(0) / 2,
+            0,
+            "",
+        ),
+        ("fourth", "skill_challenge") => fourth_challenge(
+            num(params, "successes", 0),
+            num(params, "failures", 0),
+            num(params, "need", 0),
+            nonzero(num(params, "fail_at", 3), 3),
+        ),
         ("fourth", "turn") => fourth_turn(&text(params, "style", "4e")),
         ("fourth", "degree") => as_text(fourth_degree(num(params, "margin", 1))),
         ("fourth", "hit_miss_effect") => {
@@ -269,56 +614,162 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
         }
         ("fourth", "turn_budget") => Outcome::new(true, 0, 0, ""),
         ("gumshoe", "clue") => gumshoe_clue(num(params, "rating", 0), num(params, "spend", 0)),
-        ("gumshoe", "test") => gumshoe_test(face(faces, 0, 1), num(params, "spend", 0), nonzero(num(params, "difficulty", 4), 4)),
+        ("gumshoe", "test") => gumshoe_test(
+            face(faces, 0, 1),
+            num(params, "spend", 0),
+            nonzero(num(params, "difficulty", 4), 4),
+        ),
         ("gumshoe", "damage") => {
             let die = face(faces, 0, 1).clamp(1, 6);
             let modifier = num(params, "modifier", 0);
             let total = die + modifier;
             Outcome::new(true, total, total, "hit")
         }
-        ("gumshoe", "health") | ("gumshoe", "health_ladder") => gumshoe_health(num(params, "current", 0)),
-        ("gumshoe", "stability") | ("gumshoe", "stability_ladder") => gumshoe_stability(num(params, "current", 0)),
-        ("gumshoe", "contest") => gumshoe_contest(face(faces, 0, 1), num(params, "spend", 0), face(faces, 1, 1), num(params, "other_spend", 0), nonzero(num(params, "difficulty", 4), 4)),
+        ("gumshoe", "health") | ("gumshoe", "health_ladder") => {
+            gumshoe_health(num(params, "current", 0))
+        }
+        ("gumshoe", "stability") | ("gumshoe", "stability_ladder") => {
+            gumshoe_stability(num(params, "current", 0))
+        }
+        ("gumshoe", "contest") => gumshoe_contest(
+            face(faces, 0, 1),
+            num(params, "spend", 0),
+            face(faces, 1, 1),
+            num(params, "other_spend", 0),
+            nonzero(num(params, "difficulty", 4), 4),
+        ),
         ("gumshoe", "clamp_difficulty") => as_int(num(params, "difficulty", 4).clamp(2, 8)),
-        ("gumshoe", "fight_order") => as_len(if faces.is_empty() { 1 } else { faces.len() as i64 }),
-        ("fitd", "action") => fitd_action(faces, num(params, "rating", 0), num(params, "extra", 0), &text(params, "position", "risky"), &text(params, "effect", "standard")),
-        ("fitd", "action_roll") => fitd_action(faces, num(params, "rating", 0), num(params, "extra_dice", 0), &text(params, "position", "risky"), &text(params, "effect", "standard")),
-        ("fitd", "resist") | ("fitd", "resistance_roll") => fitd_resist(faces, num(params, "rating", 0)),
+        ("gumshoe", "fight_order") => as_len(if faces.is_empty() {
+            1
+        } else {
+            faces.len() as i64
+        }),
+        ("fitd", "action") => fitd_action(
+            faces,
+            num(params, "rating", 0),
+            num(params, "extra", 0),
+            &text(params, "position", "risky"),
+            &text(params, "effect", "standard"),
+        ),
+        ("fitd", "action_roll") => fitd_action(
+            faces,
+            num(params, "rating", 0),
+            num(params, "extra_dice", 0),
+            &text(params, "position", "risky"),
+            &text(params, "effect", "standard"),
+        ),
+        ("fitd", "resist") | ("fitd", "resistance_roll") => {
+            fitd_resist(faces, num(params, "rating", 0))
+        }
         ("fitd", "fortune") => fitd_fortune(faces, Some(flag(params, "zero"))),
         ("fitd", "fortune_roll") => fitd_fortune(faces, opt_flag(params, "zero_dice")),
-        ("fitd", "stress") => fitd_stress_outcome(num(params, "current", 0), num(params, "amount", 0), true),
+        ("fitd", "stress") => {
+            fitd_stress_outcome(num(params, "current", 0), num(params, "amount", 0), true)
+        }
         ("fitd", "push") => fitd_stress_outcome(num(params, "current", 0), 2, true),
         ("fitd", "assist") => fitd_stress_outcome(num(params, "current", 0), 1, true),
-        ("fitd", "apply_stress") => fitd_stress_outcome(num(params, "current", 1), num(params, "amount", 1), false),
+        ("fitd", "apply_stress") => {
+            fitd_stress_outcome(num(params, "current", 1), num(params, "amount", 1), false)
+        }
         ("fitd", "harm") => fitd_harm(num(params, "level", 0)),
         ("fitd", "harm_level") => fitd_harm_parts(num(params, "level", 1)),
-        ("fitd", "clock") => Outcome::new(true, fitd_ticks(&text(params, "effect", "standard"), flag(params, "critical")), 0, ""),
-        ("fitd", "clock_ticks") => as_int(fitd_ticks(&text(params, "effect", "standard"), flag(params, "critical"))),
+        ("fitd", "clock") => Outcome::new(
+            true,
+            fitd_ticks(
+                &text(params, "effect", "standard"),
+                flag(params, "critical"),
+            ),
+            0,
+            "",
+        ),
+        ("fitd", "clock_ticks") => as_int(fitd_ticks(
+            &text(params, "effect", "standard"),
+            flag(params, "critical"),
+        )),
         ("fitd", "heat") => {
             let (heat, wanted) = fitd_heat(num(params, "current", 0), num(params, "amount", 1));
             Outcome::new(true, heat, wanted, "")
         }
-        ("fitd", "heat_track") | ("fitd", "tick_clock") | ("fitd", "devils_bargain") => Outcome::new(true, 0, 0, ""),
+        ("fitd", "heat_track") | ("fitd", "tick_clock") | ("fitd", "devils_bargain") => {
+            Outcome::new(true, 0, 0, "")
+        }
         ("fitd", "bargain") => Outcome::new(true, 1, 0, ""),
-        ("fitd", "xp") => Outcome::new(true, fitd_xp(&text(params, "position", "risky"), flag(params, "trigger")), 0, ""),
-        ("fitd", "xp_mark") => as_int(fitd_xp(&text(params, "position", "risky"), flag(params, "session_trigger"))),
+        ("fitd", "xp") => Outcome::new(
+            true,
+            fitd_xp(&text(params, "position", "risky"), flag(params, "trigger")),
+            0,
+            "",
+        ),
+        ("fitd", "xp_mark") => as_int(fitd_xp(
+            &text(params, "position", "risky"),
+            flag(params, "session_trigger"),
+        )),
         ("fitd", "stress_cost") => as_int(fitd_cost(&text(params, "kind", "ada"))),
         ("fitd", "attribute_from_actions") => as_int(0),
         ("gurps", "success") => gurps_success(faces, num(params, "skill", 10)),
         ("gurps", "success_roll") => gurps_success(faces, num(params, "skill", 1)),
-        ("gurps", "contest") => gurps_contest(faces, num(params, "a_skill", 10), num(params, "b_skill", 10)),
+        ("gurps", "contest") => gurps_contest(
+            faces,
+            num(params, "a_skill", 10),
+            num(params, "b_skill", 10),
+        ),
         ("gurps", "defense") => gurps_success(faces, num(params, "score", 10)),
-        ("gurps", "damage") => gurps_injury(if params.contains_key("damage") { num(params, "damage", 0) } else { face(faces, 0, 1) }, num(params, "dr", 0), &text(params, "wound", "cr")),
-        ("gurps", "damage_after_dr") => gurps_injury(num(params, "damage", 1), num(params, "dr", 0), &text(params, "wound", "cr")),
+        ("gurps", "damage") => gurps_injury(
+            if params.contains_key("damage") {
+                num(params, "damage", 0)
+            } else {
+                face(faces, 0, 1)
+            },
+            num(params, "dr", 0),
+            &text(params, "wound", "cr"),
+        ),
+        ("gurps", "damage_after_dr") => gurps_injury(
+            num(params, "damage", 1),
+            num(params, "dr", 0),
+            &text(params, "wound", "cr"),
+        ),
         ("gurps", "hit_points") => gurps_hp(num(params, "hp", 0), num(params, "max_hp", 10).max(1)),
-        ("gurps", "hp_effects") | ("gurps", "spend_fp") | ("gurps", "turn_order") => Outcome::new(true, 0, 0, ""),
-        ("gurps", "fatigue") => Outcome::new(true, gurps_fp(num(params, "fp", 0), num(params, "cost", 0)), 0, ""),
-        ("gurps", "grade") | ("gurps", "critical") => as_text(gurps_grade(num(params, "roll", 1), num(params, "skill", 1))),
+        ("gurps", "hp_effects") | ("gurps", "spend_fp") | ("gurps", "turn_order") => {
+            Outcome::new(true, 0, 0, "")
+        }
+        ("gurps", "fatigue") => Outcome::new(
+            true,
+            gurps_fp(num(params, "fp", 0), num(params, "cost", 0)),
+            0,
+            "",
+        ),
+        ("gurps", "grade") | ("gurps", "critical") => {
+            as_text(gurps_grade(num(params, "roll", 1), num(params, "skill", 1)))
+        }
         ("gurps", "margin") => as_int(num(params, "skill", 1) - num(params, "roll", 1)),
-        ("fate", "roll") => fate_resolve(&fudge(faces), num(params, "skill", 0), num(params, "opposition", 0), num(params, "invokes", 0)),
-        ("fate", "resolve") => fate_resolve(faces, num(params, "skill", 1), num(params, "opposition", 1), if params.contains_key("invokes") { num(params, "invokes", 0).max(0) } else { 0 }),
-        ("fate", "invoke") => fate_resolve(&fudge(faces), num(params, "skill", 0), num(params, "opposition", 0), 1),
-        ("fate", "reroll") => fate_resolve(&fudge(faces), num(params, "skill", 0), num(params, "opposition", 0), 0),
+        ("fate", "roll") => fate_resolve(
+            &fudge(faces),
+            num(params, "skill", 0),
+            num(params, "opposition", 0),
+            num(params, "invokes", 0),
+        ),
+        ("fate", "resolve") => fate_resolve(
+            faces,
+            num(params, "skill", 1),
+            num(params, "opposition", 1),
+            if params.contains_key("invokes") {
+                num(params, "invokes", 0).max(0)
+            } else {
+                0
+            },
+        ),
+        ("fate", "invoke") => fate_resolve(
+            &fudge(faces),
+            num(params, "skill", 0),
+            num(params, "opposition", 0),
+            1,
+        ),
+        ("fate", "reroll") => fate_resolve(
+            &fudge(faces),
+            num(params, "skill", 0),
+            num(params, "opposition", 0),
+            0,
+        ),
         ("fate", "roll_total") => as_int(faces.iter().copied().map(|face| face.clamp(-1, 1)).sum()),
         ("fate", "shifts_level") => {
             let (level, success) = fate_shifts(num(params, "shifts", 1));
@@ -343,8 +794,22 @@ pub fn resolve(family: &str, call: &str, faces: &[i64], params: &Map<String, Val
 /// Classic pool, then optional Willpower. `extra` is applied after the roll,
 /// the same way the instrument runner calls `apply_willpower`.
 #[allow(clippy::too_many_arguments)]
-pub fn storyteller_roll(faces: &[i64], difficulty: i64, again: Option<i64>, ones_cancel: Option<bool>, botch_on_ones: Option<bool>, marginal: i64, complete: i64, exceptional: i64, extra: i64) -> (Outcome, Value) {
-    let faces: Vec<i64> = faces.iter().copied().map(|face| face.clamp(1, 10)).collect();
+pub fn storyteller_roll(
+    faces: &[i64],
+    difficulty: i64,
+    again: Option<i64>,
+    ones_cancel: Option<bool>,
+    botch_on_ones: Option<bool>,
+    marginal: i64,
+    complete: i64,
+    exceptional: i64,
+    extra: i64,
+) -> (Outcome, Value) {
+    let faces: Vec<i64> = faces
+        .iter()
+        .copied()
+        .map(|face| face.clamp(1, 10))
+        .collect();
     let difficulty = difficulty.clamp(2, 10);
     let again_n = again.map(|n| n.clamp(2, 10));
     let cancel = ones_cancel.unwrap_or(again_n.is_none());
@@ -414,25 +879,51 @@ fn storyteller_band(net: i64, marginal: i64, complete: i64, exceptional: i64) ->
 }
 
 fn storyteller_health(marked: i64) -> Outcome {
-    let names = ["uninjured", "bruised", "hurt", "injured", "wounded", "mauled", "crippled", "incapacitated"];
+    let names = [
+        "uninjured",
+        "bruised",
+        "hurt",
+        "injured",
+        "wounded",
+        "mauled",
+        "crippled",
+        "incapacitated",
+    ];
     let penalties = [0, 0, -1, -1, -2, -2, -5];
     let n = marked.clamp(0, 7);
     if n >= 7 {
         return Outcome::new(false, 0, -1, "incapacitated");
     }
-    Outcome::new(true, penalties[n as usize], penalties[n as usize], names[n as usize])
+    Outcome::new(
+        true,
+        penalties[n as usize],
+        penalties[n as usize],
+        names[n as usize],
+    )
 }
 
 fn dicebound_gate(faces: &[i64], params: &Map<String, Value>) -> Outcome {
     let natural = face(faces, 0, 1);
     let tag = {
         let tag = text(params, "tag", "cut");
-        if tag.is_empty() { "cut".into() } else { tag }
+        if tag.is_empty() {
+            "cut".into()
+        } else {
+            tag
+        }
     };
     let env_n = num(params, "environment", 0);
     let resist_n = num(params, "resist", 0);
-    let env = if env_n != 0 && !tag.is_empty() { env_n } else { 0 };
-    let target = if resist_n != 0 && !tag.is_empty() { resist_n } else { 0 };
+    let env = if env_n != 0 && !tag.is_empty() {
+        env_n
+    } else {
+        0
+    };
+    let target = if resist_n != 0 && !tag.is_empty() {
+        resist_n
+    } else {
+        0
+    };
     let base = num(params, "dc", 10);
     let choice = num(params, "choice", 0);
     let spent_mod = -num(params, "per_point", 0) * num(params, "spent", 0);
@@ -452,7 +943,12 @@ fn dicebound_gate(faces: &[i64], params: &Map<String, Value>) -> Outcome {
     } else {
         "fail"
     };
-    Outcome::new(matches!(level, "crit" | "success" | "partial"), total, total - dc, level)
+    Outcome::new(
+        matches!(level, "crit" | "success" | "partial"),
+        total,
+        total - dc,
+        level,
+    )
 }
 
 fn plain_check(faces: &[i64], params: &Map<String, Value>) -> Outcome {
@@ -461,36 +957,93 @@ fn plain_check(faces: &[i64], params: &Map<String, Value>) -> Outcome {
     let dc = num(params, "dc", 10);
     let total = natural + modifier;
     let success = total >= dc;
-    Outcome::new(success, total, total - dc, if success { "success" } else { "fail" })
+    Outcome::new(
+        success,
+        total,
+        total - dc,
+        if success { "success" } else { "fail" },
+    )
 }
 
 fn attack_outcome(natural: i64, to_hit: i64, ac: i64, params: &Map<String, Value>) -> Outcome {
-    let crit_on = if params.contains_key("crit_natural") { num(params, "crit_natural", 20) } else { 20 };
-    let fumble_on = if params.contains_key("fumble_natural") { num(params, "fumble_natural", 1) } else { 1 };
-    let multiplier = if params.contains_key("crit_multiplier") { num(params, "crit_multiplier", 2) } else { 2 };
+    let crit_on = if params.contains_key("crit_natural") {
+        num(params, "crit_natural", 20)
+    } else {
+        20
+    };
+    let fumble_on = if params.contains_key("fumble_natural") {
+        num(params, "fumble_natural", 1)
+    } else {
+        1
+    };
+    let multiplier = if params.contains_key("crit_multiplier") {
+        num(params, "crit_multiplier", 2)
+    } else {
+        2
+    };
     let total = natural + to_hit;
     let critical = natural == crit_on;
     let fumble = natural == fumble_on;
-    let hit = if critical { true } else if fumble { false } else { total >= ac };
+    let hit = if critical {
+        true
+    } else if fumble {
+        false
+    } else {
+        total >= ac
+    };
     let damage = if hit {
-        let rolled = if params.contains_key("damage") { num(params, "damage", 0) } else { 0 };
+        let rolled = if params.contains_key("damage") {
+            num(params, "damage", 0)
+        } else {
+            0
+        };
         rolled * if critical { multiplier } else { 1 }
-    } else { 0 };
-    let level = if critical { "critical" } else if fumble { "fumble" } else if hit { "hit" } else { "miss" };
-    let margin = if params.contains_key("damage") { damage } else { total - ac };
+    } else {
+        0
+    };
+    let level = if critical {
+        "critical"
+    } else if fumble {
+        "fumble"
+    } else if hit {
+        "hit"
+    } else {
+        "miss"
+    };
+    let margin = if params.contains_key("damage") {
+        damage
+    } else {
+        total - ac
+    };
     Outcome::new(hit, total, margin, level)
 }
 
 fn d20_check(natural: i64, modifier: i64, dc: i64) -> Outcome {
     let total = natural + modifier;
     let success = total >= dc;
-    Outcome::new(success, total, total - dc, if success { "success" } else { "fail" })
+    Outcome::new(
+        success,
+        total,
+        total - dc,
+        if success { "success" } else { "fail" },
+    )
 }
 
 fn d20_confirm(natural: i64, to_hit: i64, ac: i64) -> Outcome {
     let total = natural + to_hit;
-    let ok = if natural <= 1 { false } else if natural >= 20 { true } else { total >= ac };
-    Outcome::new(ok, total, total - ac, if ok { "critical" } else { "unconfirmed" })
+    let ok = if natural <= 1 {
+        false
+    } else if natural >= 20 {
+        true
+    } else {
+        total >= ac
+    };
+    Outcome::new(
+        ok,
+        total,
+        total - ac,
+        if ok { "critical" } else { "unconfirmed" },
+    )
 }
 
 fn d20_attack(faces: &[i64], params: &Map<String, Value>) -> Outcome {
@@ -515,11 +1068,24 @@ fn d20_attack(faces: &[i64], params: &Map<String, Value>) -> Outcome {
         return Outcome::new(true, total, total - ac, "threat");
     }
     let confirmed = d20_confirm(confirm, to_hit, ac);
-    Outcome::new(true, total, total - ac, if confirmed.success { "critical" } else { "hit" })
+    Outcome::new(
+        true,
+        total,
+        total - ac,
+        if confirmed.success { "critical" } else { "hit" },
+    )
 }
 
 fn d20_hp(current: i64) -> Outcome {
-    let level = if current <= -10 { "dead" } else if current < 0 { "dying" } else if current == 0 { "disabled" } else { "up" };
+    let level = if current <= -10 {
+        "dead"
+    } else if current < 0 {
+        "dying"
+    } else if current == 0 {
+        "disabled"
+    } else {
+        "up"
+    };
     Outcome::new(current > 0, current, current, level)
 }
 
@@ -533,18 +1099,32 @@ fn fifth_pick(faces: &[i64], advantage: bool, disadvantage: bool) -> i64 {
     let first = face(faces, 0, 1);
     if (advantage || disadvantage) && faces.len() > 1 {
         let other = faces[1];
-        if advantage { first.max(other) } else { first.min(other) }
+        if advantage {
+            first.max(other)
+        } else {
+            first.min(other)
+        }
     } else {
         first
     }
 }
 
-fn fifth_check(faces: &[i64], params: &Map<String, Value>, advantage: bool, disadvantage: bool) -> Outcome {
+fn fifth_check(
+    faces: &[i64],
+    params: &Map<String, Value>,
+    advantage: bool,
+    disadvantage: bool,
+) -> Outcome {
     let natural = fifth_pick(faces, advantage, disadvantage);
     d20_check(natural, num(params, "modifier", 0), num(params, "dc", 10))
 }
 
-fn fifth_attack(faces: &[i64], params: &Map<String, Value>, advantage: bool, disadvantage: bool) -> Outcome {
+fn fifth_attack(
+    faces: &[i64],
+    params: &Map<String, Value>,
+    advantage: bool,
+    disadvantage: bool,
+) -> Outcome {
     let natural = fifth_pick(faces, advantage, disadvantage);
     let modifier = num(params, "modifier", 0);
     let ac = num(params, "ac", 10);
@@ -560,7 +1140,15 @@ fn fifth_attack(faces: &[i64], params: &Map<String, Value>, advantage: bool, dis
 }
 
 fn fifth_death(natural: i64) -> Outcome {
-    let (level, success) = if natural >= 20 { ("revive", true) } else if natural >= 10 { ("success", true) } else if natural <= 1 { ("critical-fail", false) } else { ("fail", false) };
+    let (level, success) = if natural >= 20 {
+        ("revive", true)
+    } else if natural >= 10 {
+        ("success", true)
+    } else if natural <= 1 {
+        ("critical-fail", false)
+    } else {
+        ("fail", false)
+    };
     Outcome::new(success, natural, natural - 10, level)
 }
 
@@ -570,14 +1158,21 @@ fn fifth_concentration(faces: &[i64], params: &Map<String, Value>) -> Outcome {
     let natural = fifth_pick(faces, false, false);
     let total = natural + num(params, "modifier", 0);
     let success = total >= dc;
-    Outcome::new(success, total, total - dc, if success { "hold" } else { "break" })
+    Outcome::new(
+        success,
+        total,
+        total - dc,
+        if success { "hold" } else { "break" },
+    )
 }
 
 fn fifth_proficiency(level: i64) -> i64 {
     let level = level.max(1);
     let mut bonus = 2;
     for (threshold, value) in [(1, 2), (5, 3), (9, 4), (13, 5), (17, 6)] {
-        if level >= threshold { bonus = value; }
+        if level >= threshold {
+            bonus = value;
+        }
     }
     bonus
 }
@@ -591,7 +1186,12 @@ fn osr_attack(natural: i64, bonus: i64, target: i64) -> Outcome {
 fn osr_chance(die: i64, succeed_on: i64) -> Outcome {
     let die = die.clamp(1, 6);
     let success = die <= succeed_on;
-    Outcome::new(success, die, succeed_on - die, if success { "success" } else { "fail" })
+    Outcome::new(
+        success,
+        die,
+        succeed_on - die,
+        if success { "success" } else { "fail" },
+    )
 }
 
 fn osr_label(total: i64) -> &'static str {
@@ -614,7 +1214,13 @@ fn osr_reaction(total: i64) -> Outcome {
 fn osr_initiative(side_a: i64, side_b: i64) -> Outcome {
     let a = side_a.clamp(1, 6);
     let b = side_b.clamp(1, 6);
-    let (level, success) = if a > b { ("side_a", true) } else if b > a { ("side_b", false) } else { ("tie", true) };
+    let (level, success) = if a > b {
+        ("side_a", true)
+    } else if b > a {
+        ("side_b", false)
+    } else {
+        ("tie", true)
+    };
     Outcome::new(success, a, a - b, level)
 }
 
@@ -622,13 +1228,23 @@ fn osr_explore(turn: i64, every: i64) -> Outcome {
     let turn = turn.max(0);
     let every = every.max(1);
     let rest_due = turn > 0 && turn % every == 0;
-    Outcome::new(!rest_due, turn, if rest_due { 0 } else { every - (turn % every) }, if rest_due { "rest" } else { "explore" })
+    Outcome::new(
+        !rest_due,
+        turn,
+        if rest_due { 0 } else { every - (turn % every) },
+        if rest_due { "rest" } else { "explore" },
+    )
 }
 
 fn osr_torch(burned: i64, capacity: i64) -> Outcome {
     let burned = burned.max(0);
     let remaining = (capacity - burned).max(0);
-    Outcome::new(remaining > 0, remaining, remaining, if remaining > 0 { "lit" } else { "out" })
+    Outcome::new(
+        remaining > 0,
+        remaining,
+        remaining,
+        if remaining > 0 { "lit" } else { "out" },
+    )
 }
 
 fn osr_wandering(die: i64, turn: i64) -> Outcome {
@@ -636,14 +1252,28 @@ fn osr_wandering(die: i64, turn: i64) -> Outcome {
         return Outcome::new(false, 0, 0, "skip");
     }
     let out = osr_chance(die, 1);
-    Outcome::new(out.success, out.total, out.margin, if out.success { "appear" } else { "quiet" })
+    Outcome::new(
+        out.success,
+        out.total,
+        out.margin,
+        if out.success { "appear" } else { "quiet" },
+    )
 }
 
 fn tiny_test(faces: &[i64], focus: bool, _kind: &str) -> Outcome {
-    let faces: Vec<i64> = if faces.is_empty() { vec![1, 1] } else { faces.iter().copied().map(|face| face.clamp(1, 6)).collect() };
+    let faces: Vec<i64> = if faces.is_empty() {
+        vec![1, 1]
+    } else {
+        faces.iter().copied().map(|face| face.clamp(1, 6)).collect()
+    };
     let need = if focus { 4 } else { 5 };
     let hits = faces.iter().filter(|face| **face >= need).count() as i64;
-    Outcome::new(hits > 0, hits, hits, if hits > 0 { "success" } else { "fail" })
+    Outcome::new(
+        hits > 0,
+        hits,
+        hits,
+        if hits > 0 { "success" } else { "fail" },
+    )
 }
 
 fn pool_roll(faces: &[i64], params: &Map<String, Value>) -> Outcome {
@@ -651,38 +1281,76 @@ fn pool_roll(faces: &[i64], params: &Map<String, Value>) -> Outcome {
     let success_on = nonzero(num(params, "success_on", 6), 6).clamp(1, sides);
     let mut need = nonzero(num(params, "need", 1), 1).max(1);
     let mut mode = text(params, "read", "count").to_lowercase();
-    if !matches!(mode.as_str(), "count" | "any" | "highest") { mode = "count".into(); }
-    if mode == "any" { need = 1; }
-    let faces: Vec<i64> = faces.iter().copied().map(|face| face.clamp(1, sides)).collect();
+    if !matches!(mode.as_str(), "count" | "any" | "highest") {
+        mode = "count".into();
+    }
+    if mode == "any" {
+        need = 1;
+    }
+    let faces: Vec<i64> = faces
+        .iter()
+        .copied()
+        .map(|face| face.clamp(1, sides))
+        .collect();
     if faces.is_empty() {
         return Outcome::new(false, 0, 0, "fail");
     }
     if mode == "highest" {
         let top = faces.iter().copied().max().unwrap();
         let success = top >= success_on;
-        return Outcome::new(success, top, if success { top - success_on } else { 0 }, if success { "success" } else { "fail" });
+        return Outcome::new(
+            success,
+            top,
+            if success { top - success_on } else { 0 },
+            if success { "success" } else { "fail" },
+        );
     }
     let hits = faces.iter().filter(|face| **face >= success_on).count() as i64;
     let success = hits >= need;
-    let level = if !success { "fail" } else if hits >= need + 2 { "exceptional" } else { "success" };
+    let level = if !success {
+        "fail"
+    } else if hits >= need + 2 {
+        "exceptional"
+    } else {
+        "success"
+    };
     Outcome::new(success, hits, if success { hits - need } else { 0 }, level)
 }
 
 fn icrpg_attempt(natural: i64, params: &Map<String, Value>) -> Outcome {
     let mut target = num(params, "target", 12);
-    if flag(params, "hard") { target += 3; }
-    else if flag(params, "easy") { target -= 3; }
+    if flag(params, "hard") {
+        target += 3;
+    } else if flag(params, "easy") {
+        target -= 3;
+    }
     let total = natural + num(params, "stat", 0);
     let success = total >= target;
     let crit = natural >= 20;
-    Outcome::new(success || crit, total, total - target, if crit { "critical" } else if success { "success" } else { "fail" })
+    Outcome::new(
+        success || crit,
+        total,
+        total - target,
+        if crit {
+            "critical"
+        } else if success {
+            "success"
+        } else {
+            "fail"
+        },
+    )
 }
 
 fn icrpg_wear(hp: i64, amount: i64) -> Outcome {
     let before = hp.max(0);
     let amount = amount.max(0);
     let remaining = (before - amount).max(0);
-    Outcome::new(remaining > 0, remaining, remaining, if remaining <= 0 { "dying" } else { "hurt" })
+    Outcome::new(
+        remaining > 0,
+        remaining,
+        remaining,
+        if remaining <= 0 { "dying" } else { "hurt" },
+    )
 }
 
 fn icrpg_turn(params: &Map<String, Value>) -> Outcome {
@@ -698,7 +1366,10 @@ fn icrpg_turn(params: &Map<String, Value>) -> Outcome {
     } else {
         true
     };
-    let index = ["close", "near", "far"].iter().position(|band| *band == key).unwrap_or(1) as i64;
+    let index = ["close", "near", "far"]
+        .iter()
+        .position(|band| *band == key)
+        .unwrap_or(1) as i64;
     Outcome::new(legal, index, 0, if act { "act" } else { "move" })
 }
 
@@ -722,7 +1393,11 @@ fn amber_compare(a_rank: i64, b_rank: i64, _attribute: &str, footing_changed: bo
 
 fn amber_footing(params: &Map<String, Value>) -> Outcome {
     let tactic = text(params, "tactic", "attribute").to_lowercase();
-    let tactic = if matches!(tactic.as_str(), "attribute" | "help" | "cheat" | "leave") { tactic } else { "attribute".into() };
+    let tactic = if matches!(tactic.as_str(), "attribute" | "help" | "cheat" | "leave") {
+        tactic
+    } else {
+        "attribute".into()
+    };
     let left = num(params, "left", 0);
     let right = num(params, "right", 0);
     if tactic == "leave" {
@@ -738,12 +1413,24 @@ fn amber_footing(params: &Map<String, Value>) -> Outcome {
 fn amber_endurance(left: i64, right: i64) -> Outcome {
     let out = amber_compare(left, right, "Endurance", false);
     let tie = left == right || (left <= 0 && right <= 0);
-    let level = if tie { "matched" } else if out.success { "lasts" } else { "falters" };
+    let level = if tie {
+        "matched"
+    } else if out.success {
+        "lasts"
+    } else {
+        "falters"
+    };
     Outcome::new(out.success, out.total, out.margin, level)
 }
 
 fn amber_stuff(stuff: i64) -> Outcome {
-    let lean = if stuff > 0 { "good" } else if stuff < 0 { "bad" } else { "neutral" };
+    let lean = if stuff > 0 {
+        "good"
+    } else if stuff < 0 {
+        "bad"
+    } else {
+        "neutral"
+    };
     Outcome::new(true, stuff, stuff, lean)
 }
 
@@ -760,7 +1447,11 @@ fn num(params: &Map<String, Value>, name: &str, default: i64) -> i64 {
 }
 
 fn nonzero(value: i64, default: i64) -> i64 {
-    if value == 0 { default } else { value }
+    if value == 0 {
+        default
+    } else {
+        value
+    }
 }
 
 fn as_int(value: i64) -> Outcome {
@@ -785,11 +1476,21 @@ fn as_len(len: i64) -> Outcome {
 }
 
 fn tiny_count(advantage: bool, disadvantage: bool) -> i64 {
-    if disadvantage { 1 } else if advantage { 3 } else { 2 }
+    if disadvantage {
+        1
+    } else if advantage {
+        3
+    } else {
+        2
+    }
 }
 
 fn band_at(params: &Map<String, Value>, name: &str, default: i64) -> i64 {
-    if params.contains_key(name) { num(params, name, default) } else { default }
+    if params.contains_key(name) {
+        num(params, name, default)
+    } else {
+        default
+    }
 }
 
 fn storyteller_from_params(faces: &[i64], params: &Map<String, Value>) -> Outcome {
@@ -801,15 +1502,24 @@ fn storyteller_from_params(faces: &[i64], params: &Map<String, Value>) -> Outcom
     };
     storyteller_roll(
         faces,
-        if params.contains_key("difficulty") { num(params, "difficulty", 6) } else { 6 },
+        if params.contains_key("difficulty") {
+            num(params, "difficulty", 6)
+        } else {
+            6
+        },
         again,
         opt_flag(params, "ones_cancel"),
         opt_flag(params, "botch_on_ones"),
         band_at(params, "marginal_at", 1),
         band_at(params, "complete_at", 3),
         band_at(params, "exceptional_at", 5),
-        if params.contains_key("extra_successes") { num(params, "extra_successes", 0).max(0) } else { 0 },
-    ).0
+        if params.contains_key("extra_successes") {
+            num(params, "extra_successes", 0).max(0)
+        } else {
+            0
+        },
+    )
+    .0
 }
 
 fn opt_flag(params: &Map<String, Value>, name: &str) -> Option<bool> {
@@ -833,7 +1543,16 @@ fn storyteller_penalty(marked: i64) -> Outcome {
 }
 
 fn storyteller_name(marked: i64) -> &'static str {
-    let names = ["uninjured", "bruised", "hurt", "injured", "wounded", "mauled", "crippled", "incapacitated"];
+    let names = [
+        "uninjured",
+        "bruised",
+        "hurt",
+        "injured",
+        "wounded",
+        "mauled",
+        "crippled",
+        "incapacitated",
+    ];
     names[marked.clamp(0, 7) as usize]
 }
 
@@ -859,7 +1578,11 @@ fn ore_sets(dice: &[i64]) -> Vec<(i64, i64)> {
             *counts.entry(*die).or_insert(0) += 1;
         }
     }
-    let mut found: Vec<(i64, i64)> = counts.into_iter().filter(|(_, width)| *width >= 2).map(|(height, width)| (width, height)).collect();
+    let mut found: Vec<(i64, i64)> = counts
+        .into_iter()
+        .filter(|(_, width)| *width >= 2)
+        .map(|(height, width)| (width, height))
+        .collect();
     found.sort_by(|left, right| right.0.cmp(&left.0).then(right.1.cmp(&left.1)));
     found
 }
@@ -869,7 +1592,12 @@ fn ore_resolve(dice: &[i64], difficulty: i64, strike: bool) -> Outcome {
     let Some((width, height)) = sets.into_iter().find(|(_, height)| *height >= difficulty) else {
         return Outcome::new(false, 0, -difficulty, if strike { "miss" } else { "fail" });
     };
-    Outcome::new(true, width, height - difficulty, if strike { "hit" } else { "set" })
+    Outcome::new(
+        true,
+        width,
+        height - difficulty,
+        if strike { "hit" } else { "set" },
+    )
 }
 
 fn ore_wound(params: &Map<String, Value>, killing_blow: bool) -> Outcome {
@@ -881,14 +1609,24 @@ fn ore_wound(params: &Map<String, Value>, killing_blow: bool) -> Outcome {
     };
     let boxes = {
         let given = num(params, "boxes", 0);
-        if given == 0 { fallback } else { given }
+        if given == 0 {
+            fallback
+        } else {
+            given
+        }
     };
     let mut killing = num(params, "killing", 0).clamp(0, boxes);
     let mut shock = num(params, "shock", 0).clamp(0, boxes - killing);
-    let amount = if num(params, "amount", 1) == 0 { 1 } else { num(params, "amount", 1).max(0) };
+    let amount = if num(params, "amount", 1) == 0 {
+        1
+    } else {
+        num(params, "amount", 1).max(0)
+    };
     for _ in 0..amount {
         if killing_blow {
-            if killing >= boxes { break; }
+            if killing >= boxes {
+                break;
+            }
             if shock > 0 {
                 shock -= 1;
                 killing += 1;
@@ -902,7 +1640,9 @@ fn ore_wound(params: &Map<String, Value>, killing_blow: bool) -> Outcome {
             if free > 0 {
                 shock += 1;
             } else if killing < boxes {
-                if shock > 0 { shock -= 1; }
+                if shock > 0 {
+                    shock -= 1;
+                }
                 killing += 1;
             }
         }
@@ -911,7 +1651,17 @@ fn ore_wound(params: &Map<String, Value>, killing_blow: bool) -> Outcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn brp_check(roll: i64, value: i64, difficulty: &str, critical: i64, fumble: i64, fumble_from: i64, fumble_below: i64, hard: i64, extreme: i64) -> Outcome {
+fn brp_check(
+    roll: i64,
+    value: i64,
+    difficulty: &str,
+    critical: i64,
+    fumble: i64,
+    fumble_from: i64,
+    fumble_below: i64,
+    hard: i64,
+    extreme: i64,
+) -> Outcome {
     let level = if roll == critical {
         "critical"
     } else if roll == fumble || (value < fumble_below && roll >= fumble_from) {
@@ -931,23 +1681,45 @@ fn brp_check(roll: i64, value: i64, difficulty: &str, critical: i64, fumble: i64
         _ => value,
     };
     let rank = |name: &str| match name {
-        "fumble" => 0, "fail" => 1, "regular" => 2, "hard" => 3, "extreme" => 4, "critical" => 5, _ => -1,
+        "fumble" => 0,
+        "fail" => 1,
+        "regular" => 2,
+        "hard" => 3,
+        "extreme" => 4,
+        "critical" => 5,
+        _ => -1,
     };
-    let asked = if matches!(difficulty, "hard" | "extreme") { difficulty } else { "regular" };
+    let asked = if matches!(difficulty, "hard" | "extreme") {
+        difficulty
+    } else {
+        "regular"
+    };
     Outcome::new(rank(level) >= rank(asked), roll, dc - roll, level)
 }
 
 fn coc_percentile(tens: i64, units: i64) -> i64 {
     let tens = tens.rem_euclid(10);
     let units = units.rem_euclid(10);
-    if tens == 0 && units == 0 { 100 } else { tens * 10 + units }
+    if tens == 0 && units == 0 {
+        100
+    } else {
+        tens * 10 + units
+    }
 }
 
 fn coc_tens(digits: &[i64], net: i64) -> i64 {
     if net > 0 {
-        digits.iter().map(|digit| digit.rem_euclid(10)).min().unwrap_or(0)
+        digits
+            .iter()
+            .map(|digit| digit.rem_euclid(10))
+            .min()
+            .unwrap_or(0)
     } else if net < 0 {
-        digits.iter().map(|digit| digit.rem_euclid(10)).max().unwrap_or(0)
+        digits
+            .iter()
+            .map(|digit| digit.rem_euclid(10))
+            .max()
+            .unwrap_or(0)
     } else {
         digits.first().copied().unwrap_or(0).rem_euclid(10)
     }
@@ -955,17 +1727,42 @@ fn coc_tens(digits: &[i64], net: i64) -> i64 {
 
 fn coc_rank(level: &str) -> i64 {
     match level {
-        "fumble" => 0, "fail" => 1, "regular" => 2, "hard" => 3, "extreme" => 4, "critical" => 5, _ => -1,
+        "fumble" => 0,
+        "fail" => 1,
+        "regular" => 2,
+        "hard" => 3,
+        "extreme" => 4,
+        "critical" => 5,
+        _ => -1,
     }
 }
 
-fn coc_opposed(a_level: &str, a_value: i64, a_roll: i64, b_level: &str, b_value: i64, b_roll: i64) -> &'static str {
+fn coc_opposed(
+    a_level: &str,
+    a_value: i64,
+    a_roll: i64,
+    b_level: &str,
+    b_value: i64,
+    b_roll: i64,
+) -> &'static str {
     if coc_rank(a_level) != coc_rank(b_level) {
-        if coc_rank(a_level) > coc_rank(b_level) { "a" } else { "b" }
+        if coc_rank(a_level) > coc_rank(b_level) {
+            "a"
+        } else {
+            "b"
+        }
     } else if a_value != b_value {
-        if a_value > b_value { "a" } else { "b" }
+        if a_value > b_value {
+            "a"
+        } else {
+            "b"
+        }
     } else if a_roll != b_roll {
-        if a_roll < b_roll { "a" } else { "b" }
+        if a_roll < b_roll {
+            "a"
+        } else {
+            "b"
+        }
     } else {
         "tie"
     }
@@ -973,25 +1770,43 @@ fn coc_opposed(a_level: &str, a_value: i64, a_roll: i64, b_level: &str, b_value:
 
 fn brp_opposed(params: &Map<String, Value>) -> Outcome {
     let winner = coc_opposed(
-        &text(params, "a_level", "regular"), num(params, "a_value", 0), num(params, "a_roll", 0),
-        &text(params, "b_level", "regular"), num(params, "b_value", 0), num(params, "b_roll", 0),
+        &text(params, "a_level", "regular"),
+        num(params, "a_value", 0),
+        num(params, "a_roll", 0),
+        &text(params, "b_level", "regular"),
+        num(params, "b_value", 0),
+        num(params, "b_roll", 0),
     );
     Outcome::new(winner == "a", 0, 0, winner)
 }
 
 fn brp_defence(params: &Map<String, Value>) -> Outcome {
     let winner = coc_opposed(
-        &text(params, "a_level", "regular"), num(params, "a_value", 0), num(params, "a_roll", 0),
-        &text(params, "b_level", "regular"), num(params, "b_value", 0), num(params, "b_roll", 0),
+        &text(params, "a_level", "regular"),
+        num(params, "a_value", 0),
+        num(params, "a_roll", 0),
+        &text(params, "b_level", "regular"),
+        num(params, "b_value", 0),
+        num(params, "b_roll", 0),
     );
-    let who = match winner { "a" => "attacker", "b" => "defender", _ => "tie" };
+    let who = match winner {
+        "a" => "attacker",
+        "b" => "defender",
+        _ => "tie",
+    };
     Outcome::new(who == "defender", 0, 0, who)
 }
 
 fn coc_damage(total: i64) -> (String, i64) {
     const BANDS: &[(i64, i64, &str, i64)] = &[
-        (2, 64, "-2", -2), (65, 84, "-1", -1), (85, 124, "0", 0), (125, 164, "1d4", 1),
-        (165, 204, "1d6", 2), (205, 284, "2d6", 3), (285, 364, "3d6", 4), (365, 444, "4d6", 5),
+        (2, 64, "-2", -2),
+        (65, 84, "-1", -1),
+        (85, 124, "0", 0),
+        (125, 164, "1d4", 1),
+        (165, 204, "1d6", 2),
+        (205, 284, "2d6", 3),
+        (285, 364, "3d6", 4),
+        (365, 444, "4d6", 5),
     ];
     for (lo, hi, formula, build) in BANDS {
         if *lo <= total && total <= *hi {
@@ -1029,7 +1844,11 @@ fn quorum_cost(role: &str, move_name: &str) -> i64 {
         _ => return 0,
     };
     let used = move_name != "challenge";
-    let discount = if used { 0 } else { quorum_discount(role, &move_name) };
+    let discount = if used {
+        0
+    } else {
+        quorum_discount(role, &move_name)
+    };
     attention - discount
 }
 
@@ -1039,7 +1858,13 @@ fn quorum_retrieve(die: i64, opacity: i64, bonus: i64) -> Outcome {
     let total = face + bonus;
     let success = total >= opacity;
     let margin = total - opacity;
-    let level = if success && margin >= 3 { "style" } else if success { "success" } else { "fail" };
+    let level = if success && margin >= 3 {
+        "style"
+    } else if success {
+        "success"
+    } else {
+        "fail"
+    };
     Outcome::new(success, total, margin, level)
 }
 
@@ -1047,11 +1872,19 @@ fn fitd_action(faces: &[i64], rating: i64, extra: i64, position: &str, effect: &
     let _ = (position, effect);
     let zero = rating.max(0) + extra.max(0) <= 0;
     let faces: Vec<i64> = if faces.is_empty() {
-        if zero { vec![1, 1] } else { vec![1] }
+        if zero {
+            vec![1, 1]
+        } else {
+            vec![1]
+        }
     } else {
         faces.iter().copied().map(|die| die.clamp(1, 6)).collect()
     };
-    let highest = if zero { faces.iter().copied().min().unwrap_or(1) } else { faces.iter().copied().max().unwrap_or(1) };
+    let highest = if zero {
+        faces.iter().copied().min().unwrap_or(1)
+    } else {
+        faces.iter().copied().max().unwrap_or(1)
+    };
     let sixes = faces.iter().filter(|die| **die == 6).count();
     let (level, success) = if !zero && sixes >= 2 {
         ("critical", true)
@@ -1068,15 +1901,28 @@ fn fitd_action(faces: &[i64], rating: i64, extra: i64, position: &str, effect: &
 fn fitd_resist(faces: &[i64], rating: i64) -> Outcome {
     let zero = rating.max(0) <= 0;
     let faces: Vec<i64> = if faces.is_empty() {
-        if zero { vec![1, 1] } else { vec![1] }
+        if zero {
+            vec![1, 1]
+        } else {
+            vec![1]
+        }
     } else {
         faces.iter().copied().map(|die| die.clamp(1, 6)).collect()
     };
-    let highest = if zero { faces.iter().copied().min().unwrap_or(1) } else { faces.iter().copied().max().unwrap_or(1) };
+    let highest = if zero {
+        faces.iter().copied().min().unwrap_or(1)
+    } else {
+        faces.iter().copied().max().unwrap_or(1)
+    };
     let sixes = faces.iter().filter(|die| **die == 6).count();
     let critical = !zero && sixes >= 2;
     let stress = if critical { 0 } else { (6 - highest).max(0) };
-    Outcome::new(true, highest, if critical { 1 } else { -stress }, if critical { "critical" } else { "resist" })
+    Outcome::new(
+        true,
+        highest,
+        if critical { 1 } else { -stress },
+        if critical { "critical" } else { "resist" },
+    )
 }
 
 fn fitd_fortune(faces: &[i64], zero: Option<bool>) -> Outcome {
@@ -1100,7 +1946,9 @@ fn fitd_stress_outcome(current: i64, amount: i64, wrapped: bool) -> Outcome {
             stress = 0;
             trauma += 1;
             taken_out = true;
-            if trauma >= 4 { break; }
+            if trauma >= 4 {
+                break;
+            }
         }
     }
     Outcome::new(if wrapped { !taken_out } else { true }, stress, trauma, "")
@@ -1123,7 +1971,16 @@ fn fitd_harm(level: i64) -> Outcome {
 
 fn fitd_harm_parts(level: i64) -> Outcome {
     let shown = if level <= 0 { 0 } else { level.min(4) };
-    Outcome::new(true, 0, 0, if shown == 0 { String::new() } else { shown.to_string() })
+    Outcome::new(
+        true,
+        0,
+        0,
+        if shown == 0 {
+            String::new()
+        } else {
+            shown.to_string()
+        },
+    )
 }
 
 fn fitd_ticks(effect: &str, critical: bool) -> i64 {
@@ -1132,9 +1989,18 @@ fn fitd_ticks(effect: &str, critical: bool) -> i64 {
         "great" => "great",
         _ => "standard",
     };
-    let mut index = ["limited", "standard", "great"].iter().position(|name| *name == effect).unwrap_or(1);
-    if critical { index += 1; }
-    if index >= 3 { 4 } else { [1, 2, 3][index] }
+    let mut index = ["limited", "standard", "great"]
+        .iter()
+        .position(|name| *name == effect)
+        .unwrap_or(1);
+    if critical {
+        index += 1;
+    }
+    if index >= 3 {
+        4
+    } else {
+        [1, 2, 3][index]
+    }
 }
 
 fn fitd_heat(current: i64, amount: i64) -> (i64, i64) {
@@ -1148,8 +2014,14 @@ fn fitd_heat(current: i64, amount: i64) -> (i64, i64) {
 }
 
 fn fitd_xp(position: &str, trigger: bool) -> i64 {
-    let mut marks = if position.to_lowercase() == "desperate" { 1 } else { 0 };
-    if trigger { marks += 1; }
+    let mut marks = if position.to_lowercase() == "desperate" {
+        1
+    } else {
+        0
+    };
+    if trigger {
+        marks += 1;
+    }
     marks
 }
 
@@ -1163,21 +2035,35 @@ fn fitd_cost(kind: &str) -> i64 {
 }
 
 fn gurps_grade(roll: i64, skill: i64) -> &'static str {
-    if roll <= 4 { "critical" }
-    else if roll == 18 || (roll == 17 && skill <= 15) { "critical-fail" }
-    else if skill >= 16 && roll <= 6 || skill >= 15 && roll <= 5 { "critical" }
-    else if roll <= skill { "success" }
-    else if roll - skill >= 10 { "critical-fail" }
-    else { "fail" }
+    if roll <= 4 {
+        "critical"
+    } else if roll == 18 || (roll == 17 && skill <= 15) {
+        "critical-fail"
+    } else if skill >= 16 && roll <= 6 || skill >= 15 && roll <= 5 {
+        "critical"
+    } else if roll <= skill {
+        "success"
+    } else if roll - skill >= 10 {
+        "critical-fail"
+    } else {
+        "fail"
+    }
 }
 
 fn gurps_success(dice: &[i64], skill: i64) -> Outcome {
     let mut faces: Vec<i64> = dice.iter().copied().map(|die| die.clamp(1, 6)).collect();
-    while faces.len() < 3 { faces.push(1); }
+    while faces.len() < 3 {
+        faces.push(1);
+    }
     faces.truncate(3);
     let roll: i64 = faces.iter().sum();
     let level = gurps_grade(roll, skill);
-    Outcome::new(level == "success" || level == "critical", roll, skill - roll, level)
+    Outcome::new(
+        level == "success" || level == "critical",
+        roll,
+        skill - roll,
+        level,
+    )
 }
 
 fn gurps_contest(faces: &[i64], a_skill: i64, b_skill: i64) -> Outcome {
@@ -1189,7 +2075,11 @@ fn gurps_contest(faces: &[i64], a_skill: i64, b_skill: i64) -> Outcome {
     } else if b.success && !a.success {
         "b"
     } else if a.margin != b.margin {
-        if a.margin > b.margin { "a" } else { "b" }
+        if a.margin > b.margin {
+            "a"
+        } else {
+            "b"
+        }
     } else {
         "tie"
     };
@@ -1206,9 +2096,20 @@ fn gurps_injury(damage: i64, dr: i64, wound: &str) -> Outcome {
         "imp" | "impaling" | "pi++" | "huge piercing" => 4,
         _ => 2,
     };
-    let mut injury = if penetrating <= 0 { 0 } else { penetrating * mult / 2 };
-    if penetrating > 0 && injury < 1 { injury = 1; }
-    Outcome::new(injury > 0, injury, injury, if injury > 0 { "injury" } else { "stopped" })
+    let mut injury = if penetrating <= 0 {
+        0
+    } else {
+        penetrating * mult / 2
+    };
+    if penetrating > 0 && injury < 1 {
+        injury = 1;
+    }
+    Outcome::new(
+        injury > 0,
+        injury,
+        injury,
+        if injury > 0 { "injury" } else { "stopped" },
+    )
 }
 
 fn gurps_hp(hp: i64, max_hp: i64) -> Outcome {
@@ -1235,7 +2136,15 @@ fn gurps_fp(fp: i64, cost: i64) -> i64 {
 }
 
 fn fourth_degree(margin: i64) -> &'static str {
-    if margin >= 10 { "critical" } else if margin >= 0 { "success" } else if margin <= -10 { "critical-fail" } else { "fail" }
+    if margin >= 10 {
+        "critical"
+    } else if margin >= 0 {
+        "success"
+    } else if margin <= -10 {
+        "critical-fail"
+    } else {
+        "fail"
+    }
 }
 
 fn fourth_attack(natural: i64, bonus: i64, defence: i64, degrees: bool, skill: bool) -> Outcome {
@@ -1245,20 +2154,45 @@ fn fourth_attack(natural: i64, bonus: i64, defence: i64, degrees: bool, skill: b
         let level = fourth_degree(margin);
         (level == "critical" || level == "success", level)
     } else if skill {
-        let success = if natural <= 1 { false } else { total >= defence };
-        let level = if natural >= 20 && success { "critical" } else if natural <= 1 || !success { "fail" } else { "success" };
+        let success = if natural <= 1 {
+            false
+        } else {
+            total >= defence
+        };
+        let level = if natural >= 20 && success {
+            "critical"
+        } else if natural <= 1 || !success {
+            "fail"
+        } else {
+            "success"
+        };
         (success, level)
     } else if natural <= 1 {
         (false, "miss")
     } else {
         let success = total >= defence;
-        (success, if natural >= 20 && success { "critical" } else if success { "hit" } else { "miss" })
+        (
+            success,
+            if natural >= 20 && success {
+                "critical"
+            } else if success {
+                "hit"
+            } else {
+                "miss"
+            },
+        )
     };
     Outcome::new(success, total, margin, level)
 }
 
 fn fourth_steel(total: i64) -> Outcome {
-    let (level, success) = if total >= 17 { ("high", true) } else if total >= 12 { ("mid", true) } else { ("low", false) };
+    let (level, success) = if total >= 17 {
+        ("high", true)
+    } else if total >= 12 {
+        ("mid", true)
+    } else {
+        ("low", false)
+    };
     Outcome::new(success, total, total - 12, level)
 }
 
@@ -1266,7 +2200,15 @@ fn fourth_trespasser(margin: i64) -> Outcome {
     let sparks = margin.max(0) / 5;
     let shadows = (-margin).max(0) / 5;
     let success = margin >= 0;
-    let level = if sparks > 0 { "spark" } else if shadows > 0 { "shadow" } else if success { "success" } else { "fail" };
+    let level = if sparks > 0 {
+        "spark"
+    } else if shadows > 0 {
+        "shadow"
+    } else if success {
+        "success"
+    } else {
+        "fail"
+    };
     Outcome::new(success, margin, margin, level)
 }
 
@@ -1276,7 +2218,11 @@ fn fourth_bloodied(hp: i64, max_hp: i64) -> bool {
 
 fn fourth_heal(max_hp: i64) -> i64 {
     let max_hp = max_hp.max(0);
-    if max_hp == 0 { 0 } else { (max_hp / 4).max(1) }
+    if max_hp == 0 {
+        0
+    } else {
+        (max_hp / 4).max(1)
+    }
 }
 
 fn fourth_surge(hp: i64, max_hp: i64, surges: i64) -> Outcome {
@@ -1321,7 +2267,12 @@ fn gumshoe_clue(rating: i64, spend: i64) -> Outcome {
     if rating <= 0 {
         Outcome::new(false, 0, -1, "untrained")
     } else {
-        Outcome::new(true, rating + spend, spend, if spend > 0 { "extra" } else { "core" })
+        Outcome::new(
+            true,
+            rating + spend,
+            spend,
+            if spend > 0 { "extra" } else { "core" },
+        )
     }
 }
 
@@ -1331,7 +2282,12 @@ fn gumshoe_test(die: i64, spend: i64, difficulty: i64) -> Outcome {
     let difficulty = difficulty.clamp(2, 8);
     let total = die + spend;
     let success = total >= difficulty;
-    Outcome::new(success, total, total - difficulty, if success { "success" } else { "fail" })
+    Outcome::new(
+        success,
+        total,
+        total - difficulty,
+        if success { "success" } else { "fail" },
+    )
 }
 
 fn gumshoe_contest(die_a: i64, spend_a: i64, die_b: i64, spend_b: i64, difficulty: i64) -> Outcome {
@@ -1396,7 +2352,15 @@ fn fate_resolve(dice: &[i64], skill: i64, opposition: i64, invokes: i64) -> Outc
 }
 
 fn fate_shifts(shifts: i64) -> (&'static str, bool) {
-    if shifts < 0 { ("fail", false) } else if shifts == 0 { ("tie", true) } else if shifts >= 3 { ("style", true) } else { ("success", true) }
+    if shifts < 0 {
+        ("fail", false)
+    } else if shifts == 0 {
+        ("tie", true)
+    } else if shifts >= 3 {
+        ("style", true)
+    } else {
+        ("success", true)
+    }
 }
 
 fn fate_stress(amount: i64) -> Outcome {
@@ -1414,7 +2378,12 @@ fn fate_stress(amount: i64) -> Outcome {
 
 fn fate_absorb(shifts: i64) -> Outcome {
     let info_ok = fate_hit(shifts);
-    Outcome::new(info_ok.0, info_ok.1, info_ok.2, if info_ok.3 { "taken_out" } else { "absorbed" })
+    Outcome::new(
+        info_ok.0,
+        info_ok.1,
+        info_ok.2,
+        if info_ok.3 { "taken_out" } else { "absorbed" },
+    )
 }
 
 fn fate_absorb_parts(shifts: i64) -> Outcome {
@@ -1428,7 +2397,11 @@ fn fate_hit(shifts: i64) -> (bool, i64, i64, bool) {
     let mut stress_box = 0;
     if remaining > 0 && !boxes.is_empty() {
         let cover = boxes.iter().any(|box_value| *box_value >= remaining);
-        let amount = if cover { remaining } else { *boxes.iter().max().unwrap() };
+        let amount = if cover {
+            remaining
+        } else {
+            *boxes.iter().max().unwrap()
+        };
         if let Some(chosen) = boxes.iter().copied().find(|box_value| *box_value >= amount) {
             remaining = (remaining - chosen).max(0);
             stress_box = chosen;
@@ -1436,7 +2409,9 @@ fn fate_hit(shifts: i64) -> (bool, i64, i64, bool) {
         }
     }
     for absorb in [2, 4, 6] {
-        if remaining <= 0 { break; }
+        if remaining <= 0 {
+            break;
+        }
         remaining = (remaining - absorb).max(0);
     }
     let taken_out = remaining > 0;
@@ -1471,5 +2446,7 @@ fn text(params: &Map<String, Value>, name: &str, default: &str) -> String {
 }
 
 fn i64_of(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_u64().and_then(|n| i64::try_from(n).ok()))
+    value
+        .as_i64()
+        .or_else(|| value.as_u64().and_then(|n| i64::try_from(n).ok()))
 }

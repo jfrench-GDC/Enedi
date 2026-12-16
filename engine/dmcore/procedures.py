@@ -1262,16 +1262,21 @@ class Runner:
             "mem": {}, "waiting_key": None, "waiting_call": None,
         }
         if proc.get("automation_level", "automated") != "automated":
-            frame["status"] = "refused"
-            frame["reason"] = "External decision required"
-            self._line(frame, "refused", "External decision required")
+            frame["hold_for"] = proc["automation_level"]
             return frame
+        self._admit(frame)
+        return frame
+
+    def _admit(self, frame: dict) -> None:
+        """Check availability and pay costs once a person has released the procedure."""
+        proc = frame["procedure"]
+        who = frame["actor"]
         available = proc.get("available")
         if available is not None and not self._truth(frame, available):
             frame["status"] = "refused"
             frame["reason"] = "unavailable"
             self._line(frame, "refused", "unavailable")
-            return frame
+            return
         totals = {}
         for cost in proc.get("cost") or []:
             rid = cost["resource"]
@@ -1282,7 +1287,7 @@ class Runner:
                 frame["status"] = "refused"
                 frame["reason"] = "illegal"
                 self._line(frame, "refused", f"cannot pay {need} {rid}")
-                return frame
+                return
         paid = 0
         for cost in proc.get("cost") or []:
             need = int(cost.get("amount", 1))
@@ -1290,7 +1295,55 @@ class Runner:
             self.spent += need
             paid += need
         frame["paid"] = paid
-        return frame
+
+    def _release(self, frame: dict) -> str | None:
+        """Assisted, manual and adjudicated procedures wait for a person, then run."""
+        if not frame.get("hold_for") or frame.get("released"):
+            return None
+        key = "automation"
+        state = frame["mem"].setdefault(key, {"phase": "ready"})
+        if "value" not in state:
+            queued = self.queue[0] if self.queue else None
+            if isinstance(queued, dict) and queued.get("automation") == "proceed":
+                state["value"] = self.queue.pop(0)
+            else:
+                self._pause_automation(frame)
+                return "wait"
+        choice = state["value"]
+        option = choice.get("option") if isinstance(choice, dict) else choice
+        if option not in ("proceed", "continue"):
+            frame["status"] = "cancelled"
+            frame["reason"] = "declined"
+            self._line(frame, "cancelled", "declined")
+            return "stop"
+        frame["released"] = True
+        state["phase"] = "done"
+        self._admit(frame)
+        if frame["status"] == "refused":
+            return "stop"
+        return None
+
+    def _pause_automation(self, frame: dict) -> None:
+        level = str(frame.get("hold_for") or "")
+        participant = "gm" if level == "adjudicated" else None
+        prompts = {
+            "assisted": "Confirm this action before it runs.",
+            "manual": "This action waits for you before it runs.",
+            "adjudicated": "Approve this action before it runs.",
+        }
+        key = "automation"
+        options = [{"id": "proceed", "label": "Continue"}]
+        pause = {
+            "kind": "waiting_participant" if participant else "waiting_choice",
+            "options": options,
+            "prompt": prompts.get(level, "Wait for a person."),
+            "procedure": frame["id"],
+            "participant": participant,
+            "key": key,
+            "automation": level,
+        }
+        self.pause = self._offer(frame, {"participant": participant, "options": options}, pause)
+        frame["waiting_key"] = key
 
     def _drive(self) -> dict:
         guard = 0
@@ -1328,6 +1381,9 @@ class Runner:
         return self._result(last or {"status": "completed", "outputs": {}, "id": ""})
 
     def _advance(self, frame: dict) -> str:
+        held = self._release(frame)
+        if held:
+            return held
         while frame["seq"]:
             seq = frame["seq"][-1]
             steps = seq["steps"]

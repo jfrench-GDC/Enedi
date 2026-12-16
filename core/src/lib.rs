@@ -82,11 +82,22 @@ mod python {
     }
     #[pyfunction]
     fn start(
-        session: &str, procedure: &str, inputs: &str, actor: &str, listeners: &str,
+        session: &str,
+        procedure: &str,
+        inputs: &str,
+        actor: &str,
+        listeners: &str,
         break_after_pay: bool,
     ) -> PyResult<String> {
-        executor::start(session, procedure, inputs, actor, listeners, break_after_pay)
-            .map_err(PyValueError::new_err)
+        executor::start(
+            session,
+            procedure,
+            inputs,
+            actor,
+            listeners,
+            break_after_pay,
+        )
+        .map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn resume(session: &str, choice: &str, break_after_pay: bool) -> PyResult<String> {
