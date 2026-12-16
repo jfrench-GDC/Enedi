@@ -24,12 +24,17 @@ from .contract import _require_public
 from .procedures import ProcedureError, Runner, view
 
 def _ensure_executor(conn) -> None:
-    """A save records its executor. Older files stay on Python."""
+    """A save records its executor. Older files, and blank cells, stay on Python."""
     names = {row[1] for row in conn.execute("PRAGMA table_info(procedure_sessions)")}
-    if names and "executor" not in names:
+    if not names:
+        return
+    if "executor" not in names:
         conn.execute(
             "ALTER TABLE procedure_sessions ADD COLUMN executor TEXT NOT NULL DEFAULT 'python'"
         )
+    conn.execute(
+        "UPDATE procedure_sessions SET executor = 'python' WHERE executor IS NULL OR executor = ''"
+    )
 
 
 LIMITS = {"frames": 32, "iterations": 256, "events": 1024, "instructions": 10000}
