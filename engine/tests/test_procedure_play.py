@@ -342,13 +342,11 @@ class ProcedurePlay(unittest.TestCase):
         self.assertEqual(list(draw.dice), [3])
         engine.roller.roll.assert_called_with("1d6")
 
-    @unittest.expectedFailure
     def test_a_new_procedure_campaign_rolls_on_the_pinned_executor_with_the_campaign_roller(self):
         """The seated roll uses the campaign roller, and a new campaign pins an executor.
 
-        TableRunner records engine.roller faces and does not hand those faces to
-        the pinned executor. procedure_state therefore has no executor. This
-        stays open until that executor can take the roller's exact faces.
+        The pinned executor asks for each draw. The table answers with the
+        campaign roller's exact faces, and the save keeps that executor.
         """
         from dmcore import core_bridge
         engine = self.build(4)

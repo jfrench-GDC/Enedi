@@ -67,6 +67,7 @@ struct Runner {
     force: Obj,
     queue: Vec<Value>,
     stepping: bool,
+    external_roller: bool,
     listeners: Vec<Value>,
     break_after_pay: bool,
     settled: Option<Value>,
@@ -232,6 +233,10 @@ impl Runner {
             .get("stepping")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        runner.external_roller = data
+            .get("external_roller")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         runner.values = data
             .get("values")
             .and_then(Value::as_object)
@@ -386,6 +391,7 @@ impl Runner {
             force: Obj::new(),
             queue: vec![],
             stepping: false,
+            external_roller: false,
             listeners: vec![],
             break_after_pay: false,
             settled: None,
@@ -922,7 +928,9 @@ impl Runner {
             .unwrap_or_else(|| "roll".into());
         let count = int_or_zero(&self.eval(step.get("count").unwrap_or(&json!({"lit": 1})))?);
         let sides = as_i64(step.get("sides")).filter(|n| *n != 0).unwrap_or(10);
-        let mut faces = self.faces_for(&name, count, sides);
+        let Some(mut faces) = self.draw_faces(&name, count, sides)? else {
+            return Ok("wait");
+        };
         let again = step.get("again").cloned().unwrap_or(Value::Null);
         let explode = truthy(step.get("explode"))
             || (!matches!(again, Value::Null | Value::Bool(false))
@@ -1973,7 +1981,9 @@ impl Runner {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("{roll}.reroll"));
         let sides = as_i64(step.get("sides")).unwrap_or(10);
-        let replacement = self.faces_for(&name, indices.len() as i64, sides);
+        let Some(replacement) = self.draw_faces(&name, indices.len() as i64, sides)? else {
+            return Ok("wait");
+        };
         let mut faces: Vec<i64> = cap
             .get("faces")
             .and_then(Value::as_array)
@@ -2027,6 +2037,68 @@ impl Runner {
         });
         self.top_mut().map["captures"][&name] = cap;
         self.top_mut().map["locals"][&name] = local;
+    }
+
+    fn draw_faces(
+        &mut self,
+        name: &str,
+        count: i64,
+        sides: i64,
+    ) -> Result<Option<Vec<i64>>, String> {
+        let forced = self
+            .force
+            .get(name)
+            .and_then(Value::as_array)
+            .is_some_and(|faces| !faces.is_empty());
+        if !self.external_roller || forced {
+            return Ok(Some(self.faces_for(name, count, sides)));
+        }
+        let key = self.key_of(self.stack.len() - 1);
+        let supplied = self
+            .top()
+            .map
+            .get("mem")
+            .and_then(|mem| mem.get(&key))
+            .and_then(|slot| slot.get("value"))
+            .cloned();
+        if let Some(value) = supplied {
+            let nums: Vec<i64> = value
+                .get("faces")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(i64_of)
+                .collect();
+            let need = count.max(0) as usize;
+            if nums.len() != need || nums.iter().any(|face| *face < 1 || *face > sides) {
+                return Err("roll face count".into());
+            }
+            if let Some(slot) = self
+                .top_mut()
+                .map
+                .get_mut("mem")
+                .and_then(|mem| mem.get_mut(&key))
+            {
+                slot["phase"] = json!("done");
+                if let Some(map) = slot.as_object_mut() {
+                    map.remove("value");
+                }
+            }
+            self.tape
+                .push(json!({"name": name, "faces": nums, "forced": false}));
+            return Ok(Some(nums));
+        }
+        let procedure = self.top().map.get("id").cloned().unwrap_or(json!(""));
+        self.pause = json!({
+            "kind": "waiting_roll",
+            "name": name,
+            "count": count.max(0),
+            "sides": sides,
+            "key": key,
+            "procedure": procedure,
+        });
+        self.top_mut().map.insert("waiting_key".into(), json!(key));
+        Ok(None)
     }
 
     fn faces_for(&mut self, name: &str, count: i64, sides: i64) -> Vec<i64> {
@@ -3263,7 +3335,7 @@ impl Runner {
             item.insert("parent".into(), json!(frame.parent.is_some()));
             frames.push(Value::Object(item));
         }
-        json!({
+        let mut session = json!({
             "revision": self.revision,
             "document": self.doc,
             "seed_state": self.rng.to_value(),
@@ -3292,7 +3364,11 @@ impl Runner {
             "tape": self.tape,
             "prompt_epoch": self.prompt_epoch,
             "snapshots": self.snapshots
-        })
+        });
+        if self.external_roller {
+            session["external_roller"] = json!(true);
+        }
+        session
     }
 
     fn top(&self) -> &Frame {

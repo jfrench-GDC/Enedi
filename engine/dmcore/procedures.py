@@ -30,7 +30,7 @@ OWNERS = ("personal", "shared", "party", "opponent", "location", "global")
 TARGETS = ("self", "ally", "opponent", "object", "everyone", "random")
 STATUSES = (
     "running", "waiting_choice", "waiting_participant", "waiting_reaction",
-    "waiting_step", "completed", "cancelled", "refused",
+    "waiting_step", "waiting_roll", "completed", "cancelled", "refused",
 )
 OPS = (
     "roll", "read", "compare", "set", "adjust", "condition", "choice", "wait",
@@ -1187,6 +1187,7 @@ class Runner:
         self.tape = []
         self.prompt_epoch = 0
         self.pause = None
+        self.external_roller = False
         self.revealed = False
         self.resources = {row["id"]: row for row in doc.get("resources") or []}
         self.profile = {
@@ -2577,6 +2578,7 @@ class Runner:
             "tape": self.tape,
             "prompt_epoch": self.prompt_epoch,
             "snapshots": self.snapshots,
+            **({"external_roller": True} if self.external_roller else {}),
         }
 
     @classmethod
@@ -2587,6 +2589,7 @@ class Runner:
         runner.force = data.get("force") or {}
         runner.queue = list(data.get("queue") or [])
         runner.stepping = bool(data.get("stepping"))
+        runner.external_roller = bool(data.get("external_roller"))
         runner.values = {tuple(json.loads(key)): value for key, value in (data.get("values") or {}).items()}
         runner.facts = set(data.get("facts") or [])
         runner.zones = data.get("zones") or {}

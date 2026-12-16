@@ -1,8 +1,9 @@
 """Live actions for a procedure-backed book, using the existing seated action channel."""
 from copy import deepcopy
 
-from . import procedures
+from . import core_bridge, procedures
 from .contract import digest_of
+from .procedures import ProcedureError
 
 
 def pin(document, revision):
@@ -16,9 +17,9 @@ def pin(document, revision):
 class TableRunner(procedures.Runner):
     """The seated table rolls with the campaign roller.
 
-    The Rust executor can force faces on an isolated host. It cannot take
-    these draws, and the draws are the campaign roll log. This runner stays
-    on Python until the executor accepts those exact faces.
+    A new campaign pins the Rust executor when it is installed. That executor
+    stops at each roll and takes the faces this roller just drew. An older
+    save with no executor stays on Python, which draws in ``_faces_for``.
     """
 
     def __init__(self, engine):
@@ -202,6 +203,36 @@ def panel(engine, pc):
     }
 
 
+_PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
+
+
+def _campaign_executor(engine) -> str:
+    """The executor pinned by the first seated action. Older plays stay on Python."""
+    state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
+    current = state.get("executor")
+    if current in core_bridge.EXECUTORS:
+        return current
+    if any(state.get(key) for key in _PLAYED):
+        return core_bridge.PYTHON
+    return core_bridge.for_new_campaign()
+
+
+def _feed_rolls(engine, executor, runner, result):
+    """Give the pinned executor the campaign roller's exact faces."""
+    for _ in range(100):
+        if result.get("status") != "waiting_roll":
+            return result
+        pause = result.get("waiting") or {}
+        count = int(pause.get("count") or 0)
+        sides = int(pause.get("sides") or 0)
+        if not 1 <= count <= 100 or not 2 <= sides <= 1000:
+            raise ProcedureError("Invalid action dice")
+        faces = [engine.roller.roll(f"1d{sides}").total for _ in range(count)]
+        runner.draws.append((sides, faces))
+        result = core_bridge.resume(executor, result, {"faces": faces})
+    raise ProcedureError("Invalid action dice")
+
+
 def perform(engine, actor, name):
     from .engine import EngineError
 
@@ -218,11 +249,21 @@ def perform(engine, actor, name):
     reason = _blocked(engine, runner, actor, row)
     if reason:
         raise EngineError(reason)
+    executor = _campaign_executor(engine)
     try:
-        result = runner.start(name, _inputs(runner, row, actor), actor=actor)
+        if executor == core_bridge.RUST:
+            runner.external_roller = True
+            result = core_bridge.start_runner(
+                executor, runner, name, _inputs(runner, row, actor), actor=actor,
+            )
+            result = _feed_rolls(engine, executor, runner, result)
+        else:
+            result = runner.start(name, _inputs(runner, row, actor), actor=actor)
+    except ProcedureError as exc:
+        raise EngineError(str(exc)) from exc
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         raise EngineError("Check the action bindings in Studio") from exc
-    return _settle(engine, runner, row, actor, result)
+    return _settle(engine, runner, row, actor, result, executor)
 
 
 def gm_prompt(campaign):
@@ -264,16 +305,22 @@ def answer(engine, decision, value):
 def _resume(engine, pending, choice):
     session = deepcopy(pending["session"])
     session["document"] = engine.procedure_doc
+    executor = _campaign_executor(engine)
+    if executor == core_bridge.RUST:
+        runner = TableRunner(engine)
+        runner.draws = list(pending.get("draws") or [])
+        result = _feed_rolls(engine, executor, runner, core_bridge.resume(executor, session, choice))
+        return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
     runner.draws = list(pending["draws"])
     frame = runner.stack[-1]
     frame["mem"].setdefault(frame["waiting_key"], {"phase": "ready"})["value"] = choice
     runner.pause = None
-    return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive())
+    return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive(), executor)
 
 
-def _settle(engine, runner, row, actor, result):
+def _settle(engine, runner, row, actor, result, executor):
     from .engine import EngineError
     from .state import EventRecord, RollRecord, new_id, now
 
@@ -283,6 +330,7 @@ def _settle(engine, runner, row, actor, result):
     state = {key: session[key] for key in ("values", "fired", "unlocked", "ended", "zones",
                                             "conditions", "effects", "revealed")}
     state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
+    state["executor"] = executor
     if result["status"] in ("waiting_choice", "waiting_participant"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
                             "draws": runner.draws,
