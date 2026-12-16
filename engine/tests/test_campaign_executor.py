@@ -86,6 +86,19 @@ class _Files:
                 continue
             store.close()
 
+    def _open(self, path):
+        """An archive whose file is released before the temporary folder goes away."""
+        archive = Archive(path)
+        self.addCleanup(self._close_conn, archive.conn)
+        return archive
+
+    @staticmethod
+    def _close_conn(conn):
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
     def _path(self, name):
         return str(Path(self.folder.name) / name)
 
@@ -94,13 +107,13 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
 
     def _host(self, name, executor=None):
         published = _published(name)
-        archive = Archive(self._path(name + ".sqlite"))
+        archive = self._open(self._path(name + ".sqlite"))
         kwargs = {} if executor is None else {"executor": executor}
         host = Host(archive, published, campaign_id=name, **kwargs)
         return host, published
 
     def _reopen(self, path, published, name, executor=None):
-        archive = Archive(path)
+        archive = self._open(path)
         kwargs = {} if executor is None else {"executor": executor}
         return Host(archive, published, campaign_id=name, **kwargs)
 
@@ -183,7 +196,7 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
         conn.commit()
         conn.close()
 
-        archive = Archive(path)
+        archive = self._open(path)
         self.assertEqual(archive.session("old")["executor"], core_bridge.PYTHON)
         self.assertEqual(
             archive.conn.execute("SELECT executor FROM procedure_sessions").fetchone()[0],
@@ -226,7 +239,7 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
         conn.commit()
         conn.close()
 
-        archive = Archive(path)
+        archive = self._open(path)
         self.assertEqual(
             archive.conn.execute("SELECT executor FROM procedure_sessions").fetchone()[0],
             "python",
@@ -316,7 +329,7 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
     def test_a_rust_campaign_errors_when_the_core_is_missing(self):
         published = _published("pinned")
         path = self._path("pinned.sqlite")
-        archive = Archive(path)
+        archive = self._open(path)
         archive.conn.execute(
             """
             INSERT INTO procedure_sessions

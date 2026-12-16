@@ -56,7 +56,7 @@ def _mechanic_map() -> dict:
     if _MAP is not None and _MAP[0] == stamp:
         return _MAP[1]
     try:
-        raw = json.loads(_DATA.read_text())
+        raw = json.loads(_DATA.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raw = {}
     if not isinstance(raw, dict):
@@ -112,7 +112,7 @@ def _def_lines(path: Path) -> dict[str, int]:
         return cached
     found: dict[str, int] = {}
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         _DEF_LINES[key] = found
         return found

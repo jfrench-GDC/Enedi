@@ -3437,6 +3437,7 @@ def _sample_profile(payload: dict, doc: dict) -> dict:
 
 def _try_authored(payload: dict) -> dict:
     """Try the selected procedure. An unfinished sibling stays out of the plan."""
+    import sqlite3
     import tempfile
     from pathlib import Path
 
@@ -3476,35 +3477,41 @@ def _try_authored(payload: dict) -> dict:
         }
     with tempfile.TemporaryDirectory() as directory:
         archive = Archive(str(Path(directory) / "try.sqlite"))
-        tried = bench.try_it(archive, {
-            "command_id": "sample-1",
-            "kind": "start",
-            "procedure": procedure,
-            "seat": payload.get("seat") or "table",
-            "inputs": inputs,
-            "seed": int(payload.get("seed") or 1),
-            "force": payload.get("force"),
-        }, campaign_id="sample")
-        if not tried.get("ok"):
-            return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
-        stored = archive.command("sample", "sample-1")
-        pause = (((stored or {}).get("result") or {}).get("full") or {}).get("session", {}).get("pause") or {}
-        if pause and not pause.get("participant") and payload.get("player_option") in (pause.get("handles") or []):
-            tried["result"] = tried["host"].command({
-                "command_id": "sample-player", "kind": "answer", "seat": payload.get("seat") or "table",
-                "choice": {"option": payload["player_option"]},
-            })
-            stored = archive.command("sample", "sample-player")
-            pause = stored["result"]["full"]["session"].get("pause") or {}
-        if pause.get("participant") == "gm" and pause.get("external") and "gm_value" in payload:
-            number = payload["gm_value"]
-            if type(number) is not int or _external_value(pause, number) is None:
-                return {"diagnostics": [_diag(procedure, "Choose a valid GM value")],
-                        "result": None, "procedure": procedure}
-            tried["result"] = tried["host"].command({
-                "command_id": "sample-gm", "kind": "answer", "seat": "gm", "choice": {"value": number},
-            })
-            stored = archive.command("sample", "sample-gm")
+        try:
+            tried = bench.try_it(archive, {
+                "command_id": "sample-1",
+                "kind": "start",
+                "procedure": procedure,
+                "seat": payload.get("seat") or "table",
+                "inputs": inputs,
+                "seed": int(payload.get("seed") or 1),
+                "force": payload.get("force"),
+            }, campaign_id="sample")
+            if not tried.get("ok"):
+                return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
+            stored = archive.command("sample", "sample-1")
+            pause = (((stored or {}).get("result") or {}).get("full") or {}).get("session", {}).get("pause") or {}
+            if pause and not pause.get("participant") and payload.get("player_option") in (pause.get("handles") or []):
+                tried["result"] = tried["host"].command({
+                    "command_id": "sample-player", "kind": "answer", "seat": payload.get("seat") or "table",
+                    "choice": {"option": payload["player_option"]},
+                })
+                stored = archive.command("sample", "sample-player")
+                pause = stored["result"]["full"]["session"].get("pause") or {}
+            if pause.get("participant") == "gm" and pause.get("external") and "gm_value" in payload:
+                number = payload["gm_value"]
+                if type(number) is not int or _external_value(pause, number) is None:
+                    return {"diagnostics": [_diag(procedure, "Choose a valid GM value")],
+                            "result": None, "procedure": procedure}
+                tried["result"] = tried["host"].command({
+                    "command_id": "sample-gm", "kind": "answer", "seat": "gm", "choice": {"value": number},
+                })
+                stored = archive.command("sample", "sample-gm")
+        finally:
+            try:
+                archive.conn.close()
+            except sqlite3.Error:
+                pass
     full = ((stored or {}).get("result") or {}).get("full") or {}
     session = full.get("session") or {}
     changes = []
