@@ -1,0 +1,27 @@
+---
+description: Lifecycle evidence required before a feature is called done
+alwaysApply: true
+---
+
+# Definition of done
+
+Verify the feature across its lifecycle. Record evidence for each stage. Mark a stage inapplicable only with a specific reason.
+
+| Stage | Evidence |
+| --- | --- |
+| Discoverable | The user can find it |
+| Authorable | The user configures it in the UI |
+| Validated | Invalid configurations are explained, with a repair |
+| Persistent | Save and reopen keep the configuration |
+| Compiled | The engine accepts it |
+| Executable | Gameplay changes as intended |
+| Connected | Dependents respond; unaffected systems stay put |
+| Testable | The behaviour can be reproduced |
+| Recoverable | Failure, undo, and retry work |
+| Accessible | Keyboard and the supported inputs work |
+| Documented | Docs match the behaviour |
+| Verified | Automated tests, plus visual evidence when the change is visible |
+
+These do not, by themselves, mean the feature is done: it compiles, existing tests pass, a control is on screen, a field serialises, a schema accepts a property, a digest changes, a component exists, a mock works, a checklist was edited, the happy path works.
+
+Ship the authoring control, the runtime consumer, and the tests in the same change. Do not leave an Apply-only or temporary path as the only way to persist a field when save can fold the draft.

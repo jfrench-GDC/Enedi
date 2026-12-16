@@ -1,0 +1,13 @@
+---
+description: Docs match shipped behaviour and name the design source of truth
+globs: "**/*.md"
+alwaysApply: false
+---
+
+# Documentation
+
+- Describe the behaviour that ships. Update the doc in the same change as the behaviour.
+- Point design questions at `design/DESIGN.md`. Do not revive the navy, brass, Fraunces, and Outfit instructions in `brand/enedi/README.md` or `engine/dmcore/web/DESIGN.md`.
+- Ownership changes update `docs/ownership.md`, including the regression and the removal criteria.
+- A README command must be one you could run from a clean checkout. Say which working directory and which toolchain.
+- Do not document an internal trace, force flag, or rehearsal API as a campaign feature.

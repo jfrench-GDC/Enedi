@@ -1,0 +1,17 @@
+---
+description: Product principles and the requirement-preservation rule
+alwaysApply: true
+---
+
+# Project principles
+
+Preserve the original product requirement. You may improve the implementation. You may not silently shrink the acceptance criteria to match what you built. Completion requires observable evidence of the intended user outcome.
+
+- The engine decides gameplay. Narration does not own state. A refused action leaves state unchanged.
+- Rust owns migrated gameplay semantics. Python hosts persistence, transport, and legacy execution. Studio consumes engine results.
+- Creators finish supported work in Studio, without JSON, internal ids, or hand-written expressions.
+- New UI follows `design/DESIGN.md`. The marketing light press and `site/assets/enedi/` are the brand. The navy, brass, and Outfit kit is retired.
+- Rehearsal and live play agree on mechanical outcomes for a migrated mechanic.
+- Saved campaigns stay reproducible. Do not re-pin an old save.
+
+Detail: `AGENTS.md`, `docs/ownership.md`, `.cursor/rules/01-definition-of-done.mdc`.

@@ -1,0 +1,15 @@
+---
+description: Review a change against the original requirement and the lifecycle evidence
+alwaysApply: false
+---
+
+# Code review
+
+Read `docs/quality/review.md` for a substantial change.
+
+- The requirement is intact. Acceptance criteria were not quietly narrowed.
+- Authoring, compiler, runtime, persistence, and desks that should move did move. Neighbours were checked.
+- Tests fail if the new behaviour is removed. A digest-only assertion is a weak signal.
+- UI changes include a looked-at screenshot or a browser pass. Native and web are separate.
+- Locked catalog content, command idempotency, and refusal rollback still hold.
+- Limitations are listed, not implied by silence.

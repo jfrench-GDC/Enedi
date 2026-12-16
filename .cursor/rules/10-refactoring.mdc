@@ -1,0 +1,12 @@
+---
+description: Refactors keep behaviour, ownership, and the public requirement
+alwaysApply: false
+---
+
+# Refactoring
+
+- A refactor preserves observable behaviour. Characterise it with a test before moving code when coverage is thin.
+- Do not change a saved document shape, command schema, or digest input as a side effect of a cleanup.
+- Leave Python callers in place until `docs/ownership.md` says the row can go.
+- Delete the duplicate you just created. Do not add a parallel `* 2.rs` or a second theme path.
+- Keep credits, command ids, and diagnostics as structured fields while you move the code that carries them.

@@ -1,0 +1,34 @@
+# Rust core
+
+`core/` compiles authoring documents and executes migrated gameplay. Studio links this crate. Python loads it as the `enedi-core` extension.
+
+## Boundaries
+
+- A successful authoring report is not permission to launch a campaign.
+- The plan retains typed rules and excludes presentation. The digest is canonical UTF-8 JSON with sorted keys, over rules and the format version only.
+- Semantic errors keep the index and diagnostics and suppress the plan, digest, and actions.
+- `apply_command` (`core/src/executor.rs`) is the campaign mutation path for a Rust pin. Commands require schema 1. A receipt carries `schema`, `digest`, and `id`.
+- The same command id and payload returns the stored success or the stored refusal. A different payload conflicts. A refusal does not reopen because the table later changes.
+- A refusal discards tentative writes. Do not expose rehearsal `attempted_trace` as a campaign endpoint.
+- The host may draw the faces Rust requests. Rust names count and sides and refuses an illegal die. The host draw is not a second rules engine.
+- Rehearsal (`rehearse`) and the live executor must agree on mechanical outcomes for mechanics this crate claims.
+
+## When you add a mechanic
+
+1. Give it a structured field on the authoring model, not a string the UI will parse later.
+2. Name the runtime consumer (procedure step, offer, receipt, character state).
+3. Refuse unsupported shapes with a diagnostic that names the path and what to change.
+4. Cover a pass, a miss, a boundary, a refusal that leaves state unchanged, and a save/reload or replay where the mechanic persists.
+5. Replay golden tapes when procedure resolution changes: `python engine/tools/record_procedure_tapes.py --check --executor rust`.
+
+Regenerate `core/ruleset.schema.json` with `cargo run --locked --manifest-path core/Cargo.toml --bin export_schema` when the saved shape changes, and update the fixture the coverage check walks.
+
+## Checks
+
+```sh
+cargo fmt --manifest-path core/Cargo.toml --check
+cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --features python -- -D warnings
+cargo test --locked --manifest-path core/Cargo.toml
+```
+
+Python bridge tests and the tape check are listed in `core/README.md`. Mutation testing (`cargo-mutants`) is not a CI gate yet. Run it on the module you changed when the tests only assert a digest or a happy path.

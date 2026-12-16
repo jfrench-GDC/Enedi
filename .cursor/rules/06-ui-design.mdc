@@ -1,0 +1,23 @@
+---
+description: Enedi visual identity — light press brand, Studio tokens
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.css"
+  - "site/**/*.html"
+  - "engine/dmcore/web/**/*.css"
+  - "engine/dmcore/web/**/*.html"
+  - "engine/dmcore/web/**/*.js"
+alwaysApply: false
+---
+
+# UI design
+
+Follow `design/DESIGN.md`. The marketing page (`body.press`) and `site/assets/enedi/` are the brand.
+
+- Light surfaces: bone `#F5E8D0`, ink text `#181511`, oxblood `#851F1B`, paper speckle, square illustrated controls.
+- Dark surfaces: ink ground, bone type, the same oxblood. Studio `brass()` is oxblood.
+- Wordmarks are the SVGs. Ink lockup on bone, `lockup-dark.svg` on ink.
+- Marketing `h2` and the hero duty line are Fraunces 600. Other headings and all Studio headlines are IM Fell English. Labels are IM Fell English SC. Body, buttons, and figures are Alegreya.
+- Do not uppercase a small-caps string. Do not set die results or money in Fell.
+- Do not use Outfit, navy `#1B2838`, or gold as a call-to-action. `studio/assets/brand/` is the retired die kit.
+- Keep neighbouring panels aligned. Hug chips to their text. Put errors on the control they describe.

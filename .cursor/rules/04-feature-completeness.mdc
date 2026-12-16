@@ -1,0 +1,19 @@
+---
+description: Authoring, runtime consumer, and content must ship together
+globs:
+  - "core/**"
+  - "engine/**"
+  - "studio/src/**"
+alwaysApply: false
+---
+
+# Feature completeness
+
+Wire the feature through authoring, content, and play in one change.
+
+- Bound Studio controls (catalog selects, asset pickers, typed params). A free-text box is not a structured field.
+- If players run catalog or scenario files, put the behaviour there, and make Studio emit that same shape.
+- Every executable field has a runtime consumer you can name. A field that only serialises is unfinished.
+- Every supported mechanic has a no-code authoring route. Example of the right shape: **When** [Acting character] [has at least] [1] [Vision], plus the consequence. An expression such as `actor.resources.vision >= 1` is an implementation detail.
+- Try It and the live command path agree. A native preview that cannot be saved is not the feature.
+- State which dependents you updated and which you checked and left unchanged.
