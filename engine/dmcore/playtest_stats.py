@@ -686,14 +686,18 @@ def _cohort_routes(store: StateStore, scope: _RunFilter, doc: dict) -> list[dict
 # --------------------------------------------------------------------------- #
 # Replay
 # --------------------------------------------------------------------------- #
-def seated_spec(engine: Engine, spec: dict) -> dict:
+def seated_spec(engine: Engine, spec: dict, *, expect_ok: bool = True) -> dict:
     """Replay a seated answer against the decision this reconstruction just opened.
 
     The live ticket is random. The option index in the logged action is the choice.
+    A rejected answer keeps the ticket it named, so a stale ticket is not applied
+    to the decision that is open now.
     """
     spec = dict(spec or {})
     action = spec.get("action")
     if spec.get("type") != "kernel_action" or not isinstance(action, str) or not action.startswith("answer-"):
+        return spec
+    if not expect_ok:
         return spec
     pending = {}
     state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
@@ -993,7 +997,7 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
 
     divergences = []
     for entry in actions:
-        spec = seated_spec(engine, entry.get("spec") or {})
+        spec = seated_spec(engine, entry.get("spec") or {}, expect_ok=bool(entry.get("ok", True)))
         expect_ok = bool(entry.get("ok", True))
         error = None
         unexpected = False

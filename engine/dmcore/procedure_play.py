@@ -663,17 +663,13 @@ def answer(engine, decision, value, command_id=None, *, record=True):
 
 
 def _keep_refusal(engine, spec, command_id, exc, *, record) -> None:
-    """A delivered rules refusal keeps the id. A conflict is not a new outcome."""
+    """A delivered rules refusal and its replay entry commit together."""
     if not record or not command_id or str(exc) == "command payload conflict":
         return
-    from .session import _command_identity, _log_action, _remember_refusal
+    from .session import _command_identity, _commit_refusal
 
     _, digest = _command_identity(spec)
-    _remember_refusal(engine, command_id, spec.get("type") or "", digest, str(exc))
-    try:
-        _log_action(engine, spec, ok=False, error=str(exc), chooser="gm")
-    except Exception:
-        return
+    _commit_refusal(engine, spec, command_id, digest, str(exc), "gm")
 
 
 def _note_gm_answer(engine, pending, value, command_id=None) -> None:

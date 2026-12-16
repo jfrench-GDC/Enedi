@@ -54,7 +54,7 @@ This is the highest priority after P0.
 - [x] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result, including a rules refusal. A different payload is a conflict. A later change to the campaign does not reopen a stored refusal. Any other schema is refused.
 - [x] **R3** — A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`, `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A Python pin still uses that legacy path.
 - [x] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE` instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
-- [x] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. The host still walks the action log so the saved roller stream stays intact.
+- [x] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host still walks the action log so the saved roller stream stays intact.
 - [x] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign requires the Rust core. A save already pinned to Python, including played progress that never recorded an executor, stays on Python. An unknown pin is refused.
 
 ## Compiler and runtime architecture
@@ -63,7 +63,7 @@ This is the highest priority after P0.
 - [ ] **10** — Compile the complete editable Studio document.
 - [ ] **11** — Reconcile the v1 executor and v2 rehearsal engine.
 - [ ] **12** — Prove that every executable authoring field has a functioning runtime consumer.
-- [ ] **22** — Establish atomic command execution, persistence and retry handling. A seated command that carries an id is stored once, including a rules refusal, and the player desk, GM desk, and browser reuse that id. A save that fails after the roll restores the campaign stream and leaves the id free. A command that still arrives with no id is not idempotent.
+- [x] **22** — A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent.
 - [ ] **24** — Audit remaining native dependencies in Dicebound and other game families.
 
 ### Target architecture
@@ -88,7 +88,7 @@ This is the highest priority after P0.
 | AI and voice integrations | Python host |
 | Authoring interface | Studio |
 
-**Exit requirement:** Not met for the whole of P1A. The supported procedure lifecycle — project, refuse, play, end the turn, retry the same command, and replay — runs with Python gameplay evaluation disabled in `engine/tests/test_rust_authority.py`, which the rules-core job runs. Authoring, compilation, rehearsal, and items 09–12, 22, and 24 are still open. Do not start P1B on the strength of R1–R6 alone.
+**Exit requirement:** Not met for the whole of P1A. The supported procedure lifecycle — project, refuse, play, end the turn, retry the same command, and replay — runs with Python gameplay evaluation disabled in `engine/tests/test_rust_authority.py`, which the rules-core job runs. A failed save, a stale decision, and a refusal's log entry are covered there too. Authoring, compilation, rehearsal, and items 09–12 and 24 are still open. Do not start P1B on the strength of R1–R6 alone.
 
 A rules-core pull request publishes that run as a **Rules core** artifact: the installed-bridge pytest output and the reference-tape result, tied to the commit. Enable Pull Request Artifacts in GitHub Feature Preview to see the Artifacts tab.
 
@@ -475,4 +475,4 @@ I'd apply these throughout development.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**The current instruction is to keep P1A open through item 22.** Desks and the browser now keep a command id, and a stored refusal stays refused. Submissions that still arrive with no id are the remainder of item 22. The authoring schema is next. P1B stays parked until a pinned campaign no longer needs the Python rules path.
+**The current instruction is to keep P1A open through the authoring schema.** Item 22's failure recovery is in the authority tests. A command that arrives with no id is a separate submission. The authoring schema is next. P1B stays parked until a pinned campaign no longer needs the Python rules path.

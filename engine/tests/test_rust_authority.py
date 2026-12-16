@@ -3,7 +3,9 @@
 The host may assemble the seat snapshot and keep the action log. It may not
 decide eligibility, affordability, or whether a repeated command ticks again.
 """
+import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -370,6 +372,11 @@ class RustAuthority(unittest.TestCase):
                 "command_id": "cast-2",
             }, engine)
             self.assertEqual(nxt["roll"], second)
+            log = self.store.load_action_log(engine.campaign.id)
+            self.assertEqual([row["spec"].get("command_id") for row in log], ["cast-1", "cast-2"])
+            self.assertTrue(all(row["ok"] for row in log))
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
     def test_a_helper_result_advances_the_callers_track(self):
         engine = self._open(_nested_book(), "nested")
@@ -481,9 +488,221 @@ class RustAuthority(unittest.TestCase):
             execute_action({"type": "kernel_action", "actor": "pc", "action": "use"}, engine)
             self.assertTrue(replay_playthrough(self.store, engine.campaign.id)["ok"])
 
+    def test_a_failed_save_is_absent_from_replay_until_the_retry(self):
+        engine = self.engine
+        with core_bridge.python_gameplay_disabled():
+            execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+                "command_id": "mark-1",
+            }, engine)
+            self.assertEqual(_turns(engine), 2)
+            with patch.object(self.store, "save", side_effect=OSError("no space")):
+                with self.assertRaises(OSError):
+                    execute_action({"type": "advance_turn", "command_id": "turn-1"}, engine)
+            self.assertEqual(_turns(engine), 2)
+            self.assertIsNone(self.store.seated_command(engine.campaign.id, "turn-1"))
+            self.assertEqual(len(self.store.load_action_log(engine.campaign.id)), 1)
+            execute_action({"type": "advance_turn", "command_id": "turn-1"}, engine)
+            self.assertEqual(_turns(engine), 1)
+            log = self.store.load_action_log(engine.campaign.id)
+            self.assertEqual([row["ok"] for row in log], [True, True])
+            self.assertEqual([row["spec"].get("command_id") for row in log], ["mark-1", "turn-1"])
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+    def test_a_stale_gm_decision_is_rejected_again_on_replay(self):
+        engine = self._open(_held("adjudicated"), "stale-decision")
+        with core_bridge.python_gameplay_disabled():
+            started = execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "mark"}, engine,
+            )
+            self.assertEqual(started["outcome"]["id"], "waiting")
+            first = gm_prompt(engine.campaign)
+            first_answer = next(
+                (row["id"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]
+                 if str(row["id"]).startswith("answer-")),
+                f"answer-{first['decision']}-0",
+            )
+            gm_desk.act(Mock(engine=engine), {
+                "op": "procedure_cancel", "decision": first["decision"],
+                "command_id": "cancel-1",
+            })
+            self.assertIsNone(engine.campaign.procedure_state.get("pending"))
+            execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "mark"}, engine,
+            )
+            second = gm_prompt(engine.campaign)
+            self.assertNotEqual(first["decision"], second["decision"])
+            with self.assertRaises(EngineError) as stale_player:
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": first_answer,
+                    "command_id": "stale-player",
+                }, engine)
+            self.assertNotIn("payload conflict", str(stale_player.exception))
+            with self.assertRaises(EngineError):
+                gm_desk.act(Mock(engine=engine), {
+                    "op": "procedure_cancel", "decision": first["decision"],
+                    "command_id": "stale-cancel",
+                })
+            with self.assertRaises(EngineError) as stale:
+                gm_desk.act(Mock(engine=engine), {
+                    "op": "procedure_answer", "decision": first["decision"],
+                    "value": "Approve", "command_id": "stale-answer",
+                })
+            self.assertIn("no longer open", str(stale.exception))
+            self.assertEqual(gm_prompt(engine.campaign)["decision"], second["decision"])
+            self.assertIsNone(_turns(engine))
+            gm_desk.act(Mock(engine=engine), {
+                "op": "procedure_answer", "decision": second["decision"],
+                "value": "Approve", "command_id": "fresh-answer",
+            })
+            self.assertEqual(_turns(engine), 2)
+            log = self.store.load_action_log(engine.campaign.id)
+            stale_rows = [row for row in log if row["spec"].get("command_id") in {
+                "stale-player", "stale-cancel", "stale-answer",
+            }]
+            self.assertEqual([row["ok"] for row in stale_rows], [False, False, False])
+            self.assertEqual(stale_rows[1]["spec"].get("decision"), first["decision"])
+            self.assertEqual(stale_rows[2]["spec"].get("decision"), first["decision"])
+            approved = next(row for row in log if row["spec"].get("command_id") == "fresh-answer")
+            self.assertTrue(approved["ok"])
+            self.assertNotIn("decision", approved["spec"])
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+    def test_a_refused_command_and_its_replay_entry_commit_together(self):
+        engine = self._open(_light_book(), "atomic-refusal")
+        with core_bridge.python_gameplay_disabled():
+
+            def boom(*_args, **_kwargs):
+                raise sqlite3.OperationalError("log failed")
+
+            with patch.object(engine.store, "append_action", side_effect=boom):
+                with self.assertRaises(sqlite3.OperationalError):
+                    execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "spend",
+                        "command_id": "try",
+                    }, engine)
+            self.assertIsNone(self.store.seated_command(engine.campaign.id, "try"))
+            self.assertEqual(self.store.load_action_log(engine.campaign.id), [])
+            self.assertEqual(_resource(engine, "light"), 0)
+            with self.assertRaises(EngineError) as refused:
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "spend",
+                    "command_id": "try",
+                }, engine)
+            self.assertIn("Insufficient Light", str(refused.exception))
+            stored = self.store.seated_command(engine.campaign.id, "try")
+            self.assertIsNotNone(stored)
+            self.assertFalse(stored["result"]["ok"])
+            log = self.store.load_action_log(engine.campaign.id)
+            self.assertEqual(len(log), 1)
+            self.assertFalse(log[0]["ok"])
+            self.assertEqual(log[0]["spec"].get("command_id"), "try")
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+            desk = self._open(_held("adjudicated"), "atomic-gm")
+            execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "mark"}, desk,
+            )
+            ask = gm_prompt(desk.campaign)
+            with patch.object(desk.store, "append_action", side_effect=boom):
+                with self.assertRaises(sqlite3.OperationalError):
+                    gm_desk.act(Mock(engine=desk), {
+                        "op": "procedure_answer", "decision": ask["decision"],
+                        "value": "nope", "command_id": "gm-1",
+                    })
+            self.assertIsNone(self.store.seated_command(desk.campaign.id, "gm-1"))
+            self.assertEqual(
+                [row["spec"].get("type") for row in self.store.load_action_log(desk.campaign.id)],
+                ["kernel_action"],
+            )
+            self.assertIsNotNone(desk.campaign.procedure_state.get("pending"))
+
+    def test_a_command_without_an_id_replays_as_its_own_submission(self):
+        engine = self.engine
+        with core_bridge.python_gameplay_disabled():
+            execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+            execute_action({"type": "advance_turn"}, engine)
+            self.assertEqual(_turns(engine), 1)
+            before = len(self.store.load_action_log(engine.campaign.id))
+            with patch.object(self.store, "save", side_effect=OSError("no space")):
+                with self.assertRaises(OSError):
+                    execute_action({"type": "advance_turn"}, engine)
+            self.assertEqual(_turns(engine), 1)
+            self.assertEqual(len(self.store.load_action_log(engine.campaign.id)), before)
+            execute_action({"type": "advance_turn"}, engine)
+            log = self.store.load_action_log(engine.campaign.id)
+            self.assertEqual(len(log), before + 1)
+            self.assertTrue(all(row["spec"].get("command_id") is None for row in log))
+            self.assertTrue(all(row["ok"] for row in log))
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+    def test_two_seats_keep_their_command_ids_across_a_reconnect(self):
+        engine = self._open(
+            _light_book(), "two-seats",
+            party=[
+                {"id": "ada", "name": "Ada", "hp": 10},
+                {"id": "bo", "name": "Bo", "hp": 10},
+            ],
+        )
+        errors = []
+        lock = threading.Lock()
+        ready = threading.Barrier(2)
+
+        def submit(actor, command_id):
+            try:
+                ready.wait(timeout=5)
+                with lock:
+                    execute_action({
+                        "type": "kernel_action", "actor": actor, "action": "gain",
+                        "command_id": command_id,
+                    }, engine)
+            except Exception as exc:
+                errors.append(exc)
+
+        with core_bridge.python_gameplay_disabled():
+            panel(engine, engine.campaign.entities["ada"])
+            threads = [
+                threading.Thread(target=submit, args=("ada", "ada-1")),
+                threading.Thread(target=submit, args=("bo", "bo-1")),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(errors, [])
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
+            self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+                "command_id": "ada-2",
+            }, engine)
+            engine = self._reload(engine)
+            again_ada = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+                "command_id": "ada-1",
+            }, engine)
+            again_bo = execute_action({
+                "type": "kernel_action", "actor": "bo", "action": "gain",
+                "command_id": "bo-1",
+            }, engine)
+            self.assertTrue(again_ada.get("duplicate"))
+            self.assertTrue(again_bo.get("duplicate"))
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
+            self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
 
 def _resource(engine, rid):
-    rows = panel(engine, engine.campaign.entities["pc"])["resources"]
+    return _seat_resource(engine, "pc", rid)
+
+
+def _seat_resource(engine, actor, rid):
+    rows = panel(engine, engine.campaign.entities[actor])["resources"]
     return next(row["current"] for row in rows if row["id"] == rid)
 
 

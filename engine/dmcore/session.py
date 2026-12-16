@@ -785,7 +785,9 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     A repeated ``command_id`` returns the stored outcome. That includes a rules
     refusal: the same payload raises the same error and does not run again, even
     if the campaign has changed since. A different payload is a conflict. A crash
-    before that outcome is stored leaves the id free so the retry can run.
+    before that outcome is stored leaves the id free so the retry can run, and
+    it leaves no replay entry. A rules refusal and its replay entry commit
+    together.
     """
     command_id, digest = _command_identity(spec)
     prior = replay_seated(engine, spec)
@@ -799,18 +801,8 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
                 _remember_command(engine, command_id, spec.get("type") or "", digest, result)
         return result
     except EngineError as exc:
-        if command_id and str(exc) != "command payload conflict":
-            _remember_refusal(engine, command_id, spec.get("type") or "", digest, str(exc))
-        try:
-            _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
-        except Exception:
-            raise exc
-        raise
-    except Exception as exc:
-        try:
-            _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
-        except Exception:
-            raise exc
+        if str(exc) != "command payload conflict":
+            _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
         raise
 
 
@@ -866,14 +858,26 @@ def _remember_command(engine: Engine, command_id: str, kind: str, digest: str, r
         raise EngineError("command payload conflict") from exc
 
 
-def _remember_refusal(engine: Engine, command_id: str, kind: str, digest: str, message: str) -> None:
-    """Bind a command id to a rules refusal. A store crash leaves the id free."""
-    try:
-        _remember_command(engine, command_id, kind, digest, {"ok": False, "error": message})
-    except EngineError:
-        raise
-    except Exception:
+def _commit_refusal(
+    engine: Engine, spec: dict, command_id: str | None, digest: str | None,
+    message: str, chooser: str | None,
+) -> None:
+    """Store a rules refusal and its replay entry together.
+
+    An infrastructure failure is not recorded here. If this write fails, the
+    transaction rolls both back and the command id stays free.
+    """
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "transaction"):
         return
+    with store.transaction():
+        if command_id and digest:
+            _remember_command(
+                engine, command_id, spec.get("type") or "", digest,
+                {"ok": False, "error": message},
+            )
+        _log_action(engine, spec, ok=False, error=message, chooser=chooser)
 
 
 def _fingerprint(campaign) -> dict | None:
@@ -896,6 +900,22 @@ def _log_action(
     )
 
 
+def _open_decision(engine: Engine, spec: dict) -> dict:
+    """The pending decision this answer names.
+
+    A ticket from an earlier decision is rejected. Replay keeps that rejection
+    instead of applying the answer to whichever decision is open now.
+    """
+    pending = engine.campaign.procedure_state.get("pending") if isinstance(
+        engine.campaign.procedure_state, dict) else None
+    if not isinstance(pending, dict):
+        raise EngineError("That decision is no longer open")
+    named = spec.get("decision") if isinstance(spec, dict) else None
+    if named is not None and named != pending.get("decision"):
+        raise EngineError("That decision is no longer open")
+    return pending
+
+
 def _execute_action_body(spec: dict, engine: Engine) -> dict:
     """Dispatch one action spec. Raises EngineError on rejection."""
     t = spec.get("type")
@@ -906,20 +926,14 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         )}
     if t == "procedure_answer":
         from .procedure_play import answer
-        pending = engine.campaign.procedure_state.get("pending") if isinstance(
-            engine.campaign.procedure_state, dict) else None
-        if not isinstance(pending, dict):
-            raise EngineError("That decision is no longer open")
+        pending = _open_decision(engine, spec)
         return {"ok": True, **answer(
             engine, pending.get("decision"), spec.get("value"),
             command_id=spec.get("command_id"), record=False,
         )}
     if t == "procedure_cancel":
         from .procedure_play import cancel
-        pending = engine.campaign.procedure_state.get("pending") if isinstance(
-            engine.campaign.procedure_state, dict) else None
-        if not isinstance(pending, dict):
-            raise EngineError("That decision is no longer open")
+        pending = _open_decision(engine, spec)
         return {"ok": True, **cancel(
             engine, pending.get("decision"),
             command_id=spec.get("command_id"), record=False,
