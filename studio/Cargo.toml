@@ -7,7 +7,7 @@ name = "studio"
 version = "0.1.0"
 edition = "2024"
 description = "Authoring studio for scenarios and rules, with the player and GM desks."
-license = "MIT"
+license-file = "../LICENSE"
 publish = false
 
 [dependencies]
