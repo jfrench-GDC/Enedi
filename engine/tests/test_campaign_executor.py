@@ -427,6 +427,26 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
         self.assertEqual(saved.procedure_state.get("executor"), core_bridge.RUST)
         self.assertFalse(saved.procedure_state.get("done_procs"))
 
+    def test_an_unknown_executor_is_rejected_and_its_pin_stays(self):
+        engine, store = self._engine({"executor": "rust-9", "done_procs": ["mark"]})
+        with self.assertRaises(EngineError) as caught:
+            procedure_play.perform(engine, "pc", "mark")
+        self.assertIn("EXECUTOR_INCOMPATIBLE", str(caught.exception))
+        saved = store.load_campaign("seated")
+        self.assertEqual(saved.procedure_state["executor"], "rust-9")
+        self.assertEqual(saved.procedure_state["done_procs"], ["mark"])
+
+    def test_replay_keeps_python_when_rust_becomes_the_default(self):
+        engine, _store = self._engine({"executor": core_bridge.PYTHON, "done_procs": ["mark"]})
+        fresh = Engine(Campaign(
+            id="replay", scenario_id="room", ruleset="p0-executor",
+            runtime=engine.campaign.runtime,
+        ), store=None)
+        with patch.object(core_bridge, "for_new_campaign", return_value=core_bridge.RUST):
+            procedure_play.seed_replay_executor(fresh, engine.campaign)
+            self.assertEqual(procedure_play._campaign_executor(fresh), core_bridge.PYTHON)
+            self.assertEqual(fresh.campaign.procedure_state["executor"], core_bridge.PYTHON)
+
 
 if __name__ == "__main__":
     unittest.main()

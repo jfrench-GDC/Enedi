@@ -13,6 +13,8 @@ commit-button on a phone (decision D-010): "say your action, commit it."
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .dice import DiceError
@@ -722,23 +724,79 @@ def procedure_view(host, *, seat: str, role: str = "player") -> dict:
     return shown
 
 
+def _restore_campaign(live, snapshot) -> None:
+    """Put the snapshot back without replacing the campaign or its entities.
+
+    Callers often keep the entity they just read. A new campaign object would
+    leave those references pointing at the attempt.
+    """
+    for key, value in snapshot.__dict__.items():
+        if key == "entities":
+            continue
+        setattr(live, key, deepcopy(value))
+    for key in list(live.entities):
+        if key not in snapshot.entities:
+            del live.entities[key]
+    for key, saved in snapshot.entities.items():
+        current = live.entities.get(key)
+        if current is None:
+            live.entities[key] = deepcopy(saved)
+            continue
+        current.id = saved.id
+        current.kind = saved.kind
+        current.name = saved.name
+        current.data = deepcopy(saved.data)
+
+
+@contextmanager
+def atomic_play(engine: Engine):
+    """Commit the resulting campaign and its action log together, or neither.
+
+    A nested call joins the transaction already opened for this action.
+    """
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or getattr(store, "_tx_depth", 0):
+        yield
+        return
+    snapshot = deepcopy(campaign)
+    roller = getattr(engine, "roller", None)
+    roller_state = roller.capture() if hasattr(roller, "capture") else None
+    try:
+        with store.transaction():
+            yield
+    except Exception:
+        _restore_campaign(campaign, snapshot)
+        if roller_state is not None and hasattr(roller, "restore"):
+            roller.restore(roller_state)
+        raise
+
+
 def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
     """Run one action spec through the engine. Returns a result dict.
 
     A spec that breaks the rules raises an :class:`EngineError` (caught by the
     caller), which is how a rejected action is surfaced *without* changing state.
-    When ``engine.store`` is set, every attempt is appended to ``action_log``.
+    When ``engine.store`` is set, the resulting state and the action log commit
+    in one transaction. A log failure rolls the state back and is not a success.
     """
     try:
-        result = _execute_action_body(spec, engine)
-    except EngineError as exc:
-        _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
-        raise
+        with atomic_play(engine):
+            result = _execute_action_body(spec, engine)
+            _log_action(engine, spec, ok=True, chooser=chooser)
+        return result
     except Exception as exc:
-        _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
+        try:
+            _log_action(engine, spec, ok=False, error=str(exc), chooser=chooser)
+        except Exception:
+            raise exc
         raise
-    _log_action(engine, spec, ok=True, chooser=chooser)
-    return result
+
+
+def _fingerprint(campaign) -> dict | None:
+    from .playtest_stats import seated_fingerprint
+
+    return seated_fingerprint(campaign)
 
 
 def _log_action(
@@ -749,10 +807,10 @@ def _log_action(
     campaign = getattr(engine, "campaign", None)
     if store is None or campaign is None:
         return
-    try:
-        store.append_action(campaign.id, spec, ok=ok, error=error, chooser=chooser)
-    except Exception:
-        pass
+    store.append_action(
+        campaign.id, spec, ok=ok, error=error, chooser=chooser,
+        state=_fingerprint(campaign),
+    )
 
 
 def _execute_action_body(spec: dict, engine: Engine) -> dict:

@@ -4,7 +4,7 @@ use crate::{compile, model::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +14,9 @@ pub struct Case {
     pub locations: BTreeMap<String, String>,
     #[serde(default)]
     pub climates: Vec<String>,
+    /// Facts already known when the rehearsal opens. Empty when none are.
+    #[serde(default)]
+    pub facts: Vec<String>,
     pub commands: Vec<Command>,
 }
 #[derive(Deserialize)]
@@ -42,12 +45,27 @@ struct State {
     locations: BTreeMap<String, String>,
     clocks: BTreeMap<String, u32>,
     conditions: BTreeMap<String, u32>,
+    /// Procedures that have finished. An `after` guard reads this set.
+    #[serde(default)]
+    done: BTreeSet<String>,
+    /// Facts known to the rehearsal. A fact guard reads this set.
+    #[serde(default)]
+    facts: BTreeSet<String>,
     seed: u64,
+}
+#[derive(Clone, Serialize, Default)]
+struct Scope {
+    outputs: BTreeMap<String, bool>,
+    captures: BTreeMap<String, Value>,
 }
 #[derive(Serialize)]
 enum Task<'a> {
     Step(&'a str, usize, u32),
     Effect(&'a Effect, u32),
+    /// Check the guard and pay, or wait for a person, before the steps run.
+    Open(&'a str),
+    /// The procedure's steps and nested calls have finished.
+    Finish(&'a str),
 }
 enum Pending<'a> {
     Choice {
@@ -97,12 +115,16 @@ struct Trial<'a> {
     modifiers: Vec<&'a Modifier>,
     positions: std::collections::VecDeque<usize>,
     events: Vec<Value>,
+    /// The root procedure's outputs, including helper captures that the caller keeps.
     outputs: BTreeMap<String, bool>,
     captures: BTreeMap<String, Value>,
+    /// One scope per open procedure. A nested check writes here, not into its caller.
+    scopes: Vec<Scope>,
+    /// Paid after a person releases the procedure, before its steps run.
+    owe: Option<&'a str>,
     budget: usize,
     actor: String,
     seat: String,
-    gate: Option<Automation>,
 }
 type Result<T> = std::result::Result<T, String>;
 macro_rules! find {
@@ -124,8 +146,10 @@ impl<'a> Trial<'a> {
             &self.stack,
             &self.positions,
             &self.events,
+            &self.scopes,
             &self.outputs,
             &self.captures,
+            self.owe,
             self.budget,
             &self.actor,
             &self.modifiers,
@@ -260,40 +284,90 @@ impl<'a> Trial<'a> {
             .push(json!({"die":key,"position":index+1,"face":v,"forced":forced.is_some()}));
         Ok(v)
     }
+    fn holds(&self, op: Rel, left: i64, right: i64) -> bool {
+        match op {
+            Rel::Eq => left == right,
+            Rel::Gt => left > right,
+            Rel::Lt => left < right,
+            Rel::Gte => left >= right,
+            Rel::Lte => left <= right,
+        }
+    }
+    fn ensure_guard(&self, guard: &Guard) -> Result<()> {
+        let ok = match guard {
+            Guard::Compare { op, left, right } => {
+                self.holds(*op, self.amount(left)?, self.amount(right)?)
+            }
+            Guard::Fact { fact } => self.state.facts.contains(fact),
+            Guard::After { procedure } => self.state.done.contains(procedure),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err("Requirement not met".into())
+        }
+    }
+    /// The seat that may release a held procedure. Adjudicated actions belong to the GM.
+    fn release_seat(&self, level: Automation) -> Result<String> {
+        if level == Automation::Adjudicated {
+            let seat = self
+                .r
+                .seats
+                .iter()
+                .find(|seat| seat.role == Access::Gm)
+                .ok_or("The GM approves this action")?;
+            return Ok(format!("{}.seat.{}", seat.owner, seat.id));
+        }
+        Ok(self.seat.clone())
+    }
+    fn admit(&mut self, id: &str) -> Result<()> {
+        let guard = find!(self.r.procedures, "procedure", id).available.clone();
+        if let Some(guard) = guard {
+            self.ensure_guard(&guard)?;
+        }
+        let costs = find!(self.r.procedures, "procedure", id).costs.clone();
+        self.pay(&costs)?;
+        self.scopes.push(Scope::default());
+        Ok(())
+    }
+    fn finish_scope(&mut self) {
+        let Some(done) = self.scopes.pop() else {
+            return;
+        };
+        if self.scopes.is_empty() {
+            self.outputs = done.outputs;
+            self.captures = done.captures;
+            return;
+        }
+        if let Some(parent) = self.scopes.last_mut() {
+            for (name, capture) in done.captures {
+                parent.captures.entry(name).or_insert(capture);
+            }
+        }
+        if let Some(root) = self.scopes.first() {
+            self.outputs = root.outputs.clone();
+            self.captures = root.captures.clone();
+        }
+    }
     fn procedure(&mut self, id: &'a str, depth: u32) -> Result<()> {
         if depth > 32 {
             return Err("Call depth exceeded".into());
         }
-        let r = self.r;
-        let p = find!(r.procedures, "procedure", id);
+        let p = find!(self.r.procedures, "procedure", id);
         if depth > 0 && p.access != Access::Helper {
             return Err("Only helpers may be called in a rehearsal".into());
         }
-        if p.automation_level != Automation::Automated {
-            if depth > 0 {
-                return Err("External decision required".into());
-            }
-            self.gate = Some(p.automation_level);
-        }
         let step_count = p.steps.len();
+        // Finish runs last. Open runs first, so a person approves before the cost is paid.
+        self.stack.push(Task::Finish(id));
         self.stack
             .extend((0..step_count).rev().map(|i| Task::Step(id, i, depth)));
+        self.stack.push(Task::Open(id));
         Ok(())
     }
     fn advance(&mut self, ticket: usize) -> Result<()> {
-        if let Some(level) = self.gate.take() {
-            let prompt = match level {
-                Automation::Assisted => "Confirm this action before it runs.",
-                Automation::Manual => "This action waits for you before it runs.",
-                Automation::Adjudicated => "Approve this action before it runs.",
-                Automation::Automated => "Wait for a person.",
-            };
-            self.waiting = Some(Pending::Release {
-                ticket,
-                seat: self.seat.clone(),
-                prompt,
-            });
-            return Ok(());
+        if let Some(id) = self.owe.take() {
+            self.admit(id)?;
         }
         let r = self.r;
         while let Some(task) = self.stack.pop() {
@@ -301,6 +375,32 @@ impl<'a> Trial<'a> {
             let (id, i, depth) = match task {
                 Task::Effect(e, d) => {
                     self.effect(e, d)?;
+                    continue;
+                }
+                Task::Open(id) => {
+                    let level = find!(r.procedures, "procedure", id).automation_level;
+                    if level != Automation::Automated {
+                        let prompt = match level {
+                            Automation::Assisted => "Confirm this action before it runs.",
+                            Automation::Manual => "This action waits for you before it runs.",
+                            Automation::Adjudicated => "Approve this action before it runs.",
+                            Automation::Automated => "Wait for a person.",
+                        };
+                        let seat = self.release_seat(level)?;
+                        self.owe = Some(id);
+                        self.waiting = Some(Pending::Release {
+                            ticket,
+                            seat,
+                            prompt,
+                        });
+                        return Ok(());
+                    }
+                    self.admit(id)?;
+                    continue;
+                }
+                Task::Finish(id) => {
+                    self.finish_scope();
+                    self.state.done.insert(id.to_string());
                     continue;
                 }
                 Task::Step(id, i, d) => (id, i, d),
@@ -337,13 +437,12 @@ impl<'a> Trial<'a> {
                     };
                     let dc = self.amount(against)?;
                     let margin = n.checked_sub(dc).ok_or("Margin overflow")?;
-                    if depth == 0 {
-                        self.outputs.insert(output.clone(), margin >= 0);
-                        self.captures.insert(
-                            capture.clone(),
-                            json!({"faces":[n],"readings":{"margin":margin}}),
-                        );
-                    }
+                    let scope = self.scopes.last_mut().ok_or("Missing result")?;
+                    scope.outputs.insert(output.clone(), margin >= 0);
+                    scope.captures.insert(
+                        capture.clone(),
+                        json!({"faces":[n],"readings":{"margin":margin}}),
+                    );
                     self.events.push(json!({"capture":capture,"value":n,"threshold":dc,"margin":margin,"outputs":{(output):margin>=0}}));
                 }
                 Step::Pay { cost } => self.pay(std::slice::from_ref(cost))?,
@@ -359,7 +458,11 @@ impl<'a> Trial<'a> {
                     self.effects(if a >= b { pass } else { fail }, depth);
                 }
                 Step::When { output, pass, fail } => {
-                    let ok = *self.outputs.get(output).ok_or("Missing result")?;
+                    let ok = *self
+                        .scopes
+                        .last()
+                        .and_then(|scope| scope.outputs.get(output))
+                        .ok_or("Missing result")?;
                     self.events.push(json!({"output":output,"pass":ok}));
                     self.effects(if ok { pass } else { fail }, depth);
                 }
@@ -447,41 +550,47 @@ impl<'a> Trial<'a> {
         self.advance(ticket)
     }
     fn answer(&mut self, cmd: &Command) -> Result<()> {
-        let Some(pending) = self.waiting.take() else {
-            return Err("No pending choice".into());
-        };
-        let (seat, ticket) = match cmd {
-            Command::Answer { seat, ticket, .. } | Command::Cancel { seat, ticket } => {
-                (seat, ticket)
-            }
-            _ => {
-                self.waiting = Some(pending);
-                return Err("Choice pending".into());
+        // The interaction stays put until this answer is valid or the cancel is accepted.
+        let (pending_ticket, pending_seat) = {
+            let Some(pending) = self.waiting.as_ref() else {
+                return Err("No pending choice".into());
+            };
+            match pending {
+                Pending::Choice { ticket, seat, .. } => (*ticket, (*seat).to_string()),
+                Pending::Release { ticket, seat, .. } => (*ticket, seat.clone()),
             }
         };
-        let pending_ticket = match &pending {
-            Pending::Choice { ticket, .. } | Pending::Release { ticket, .. } => *ticket,
+        let (seat, ticket, option) = match cmd {
+            Command::Answer {
+                seat,
+                ticket,
+                option,
+            } => (seat.as_str(), *ticket, Some(option.as_str())),
+            Command::Cancel { seat, ticket } => (seat.as_str(), *ticket, None),
+            _ => return Err("Choice pending".into()),
         };
-        let pending_seat = match &pending {
-            Pending::Choice { seat, .. } => *seat,
-            Pending::Release { seat, .. } => seat.as_str(),
-        };
-        if *ticket != pending_ticket {
-            self.waiting = Some(pending);
+        if ticket != pending_ticket {
             return Err("Stale choice".into());
         }
         if seat != pending_seat {
-            self.waiting = Some(pending);
             return Err("Wrong seat".into());
         }
-        let Command::Answer { option, .. } = cmd else {
+        let Some(option) = option else {
+            self.waiting = None;
+            self.owe = None;
             return Ok(());
         };
+        let known = match self.waiting.as_ref() {
+            Some(Pending::Release { .. }) => option == "proceed",
+            Some(Pending::Choice { options, .. }) => options.iter().any(|o| o.id == option),
+            None => false,
+        };
+        if !known {
+            return Err("Unknown option".into());
+        }
+        let pending = self.waiting.take().expect("pending choice");
         match pending {
             Pending::Release { seat, .. } => {
-                if option != "proceed" {
-                    return Err("Unknown option".into());
-                }
                 self.events
                     .push(json!({"seat":seat,"option":option,"ticket":ticket}));
             }
@@ -493,8 +602,8 @@ impl<'a> Trial<'a> {
             } => {
                 let picked = options
                     .iter()
-                    .find(|o| o.id == *option)
-                    .ok_or("Unknown option")?;
+                    .find(|o| o.id == option)
+                    .expect("known option");
                 self.events
                     .push(json!({"seat":seat,"option":option,"ticket":ticket}));
                 self.effects(&picked.effects, depth);
@@ -543,6 +652,12 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
         }
         modifiers.extend(&find!(r.climates, "climate", id).modifiers)
     }
+    for id in &case.facts {
+        if !state.facts.insert(id.clone()) {
+            return Err("Duplicate fact".into());
+        }
+        let _ = find!(r.facts, "fact", id);
+    }
     let mut receipts = vec![];
     let mut pending: Option<Trial> = None;
     for (index, command) in case.commands.into_iter().enumerate() {
@@ -570,10 +685,11 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
                 events: vec![],
                 outputs: Default::default(),
                 captures: Default::default(),
+                scopes: vec![],
+                owe: None,
                 budget: 4096,
                 actor: String::new(),
                 seat: String::new(),
-                gate: None,
             };
             let result = trial.execute(command, ticket);
             (trial, result)

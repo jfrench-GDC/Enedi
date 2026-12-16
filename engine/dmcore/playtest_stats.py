@@ -707,6 +707,25 @@ def seated_spec(engine: Engine, spec: dict) -> dict:
     return spec
 
 
+def _pending_view(pending) -> dict | None:
+    """The open interaction, without the random decision ticket."""
+    if not isinstance(pending, dict):
+        return None
+    session = pending.get("session") if isinstance(pending.get("session"), dict) else {}
+    pause = session.get("pause") if isinstance(session.get("pause"), dict) else {}
+    return {
+        "actor": pending.get("actor"),
+        "name": pending.get("name"),
+        "draws": pending.get("draws") or [],
+        "kind": pause.get("kind"),
+        "prompt": pause.get("prompt"),
+        "participant": pause.get("participant"),
+        "automation": pause.get("automation"),
+        "options": pause.get("options"),
+        "projection": session.get("projection") or [],
+    }
+
+
 def seated_fingerprint(campaign) -> dict:
     """The seated result a replay must reproduce. Tickets and timestamps stay out."""
     state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
@@ -721,20 +740,36 @@ def seated_fingerprint(campaign) -> dict:
         }
         for record in campaign.roll_log
     ]
-    facts = sorted(
-        (fact.id, tuple(sorted(fact.known_by or [])))
-        for fact in campaign.facts
-    )
+    facts = [
+        [fact.id, sorted(fact.known_by or [])]
+        for fact in sorted(campaign.facts, key=lambda fact: fact.id)
+    ]
+    inventories = {
+        entity.id: list(entity.inventory or [])
+        for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id)
+    }
     return {
         "values": state.get("values") or {},
         "done_procs": list(state.get("done_procs") or []),
         "conditions": state.get("conditions") or [],
         "effects": state.get("effects") or [],
+        "zones": state.get("zones") or {},
+        "fired": state.get("fired") or [],
+        "unlocked": state.get("unlocked") or [],
+        "ended": state.get("ended") or [],
+        "revealed": state.get("revealed") or {},
         "executor": state.get("executor"),
-        "pending": bool(state.get("pending")),
+        "pending": _pending_view(state.get("pending")),
+        "inventories": inventories,
         "rolls": rolls,
         "facts": facts,
     }
+
+
+def _same_fingerprint(left, right) -> bool:
+    return json.dumps(left, sort_keys=True, default=str) == json.dumps(
+        right, sort_keys=True, default=str,
+    )
 
 
 def open_replay(store: StateStore, campaign, *, persist: bool = False) -> Engine:
@@ -771,6 +806,22 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "message": "No action log to replay"}
     # Do not pollute playthrough list: persist=False during replay.
     engine = open_replay(store, c, persist=False)
+    seated = (c.runtime or {}).get("kind") == "procedures" or bool(c.procedure_state)
+    if seated:
+        from . import procedure_play
+
+        try:
+            procedure_play.seed_replay_executor(engine, c)
+        except EngineError as exc:
+            return {
+                "ok": False,
+                "reason": "executor_incompatible",
+                "message": str(exc),
+                "final_location": engine.campaign.current_location,
+                "expected_location": c.current_location,
+                "status": engine.campaign.status,
+                "divergences": [{"note": str(exc)}],
+            }
     divergences = []
     for entry in actions:
         spec = seated_spec(engine, entry.get("spec") or {})
@@ -790,6 +841,14 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                     "note": f"expected success but failed: {exc}",
                     "spec": spec,
                 })
+        recorded = entry.get("state")
+        if seated and recorded is not None and not _same_fingerprint(
+            seated_fingerprint(engine.campaign), recorded,
+        ):
+            divergences.append({
+                "seq": entry.get("seq"),
+                "note": "seated state diverged after this command",
+            })
     final_loc = engine.campaign.current_location
     ok = final_loc == c.current_location and not divergences
     if final_loc != c.current_location:

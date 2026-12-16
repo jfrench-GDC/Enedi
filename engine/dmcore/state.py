@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from typing import Optional
@@ -400,6 +401,8 @@ class StateStore:
         # thread without tripping sqlite3's creator-thread check.
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self._tx_depth = 0
+        self._pending_mirrors = []
         try:
             if path != ":memory:":
                 self.conn.execute("PRAGMA journal_mode=WAL")
@@ -445,6 +448,7 @@ class StateStore:
             self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self.conn.commit()
         self._migrate_procedure_tables()
+        self._ensure_action_state()
 
     def _migrate_procedure_tables(self) -> None:
         """Procedure runtime records on the campaign connection. Schema stays 3."""
@@ -519,6 +523,39 @@ class StateStore:
             self.conn.execute("ALTER TABLE campaigns ADD COLUMN roller_state TEXT")
         self.conn.commit()
 
+    def _ensure_action_state(self) -> None:
+        """Each logged action can carry the gameplay state that followed it."""
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(action_log)")}
+        if cols and "state" not in cols:
+            self.conn.execute("ALTER TABLE action_log ADD COLUMN state TEXT")
+            self.conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """Several writes commit together. A nested call joins the open transaction."""
+        outer = self._tx_depth == 0
+        if outer:
+            self.conn.execute("BEGIN")
+        self._tx_depth += 1
+        try:
+            yield
+            if outer:
+                self.conn.commit()
+                mirrors = self._pending_mirrors
+                self._pending_mirrors = []
+                for campaign in mirrors:
+                    self._mirror(campaign)
+        except Exception:
+            if outer:
+                try:
+                    self.conn.rollback()
+                except sqlite3.Error:
+                    pass
+                self._pending_mirrors = []
+            raise
+        finally:
+            self._tx_depth -= 1
+
     def _migrate_to_v2(self) -> None:
         """Playtest Stats: campaign provenance, scenario_versions, action_log."""
         cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(campaigns)")}
@@ -551,6 +588,7 @@ class StateStore:
                 ok          INTEGER NOT NULL DEFAULT 1,
                 error       TEXT,
                 chooser     TEXT,
+                state       TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -672,6 +710,7 @@ class StateStore:
                 ok          INTEGER NOT NULL DEFAULT 1,
                 error       TEXT,
                 chooser     TEXT,
+                state       TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -736,9 +775,10 @@ class StateStore:
     def create_campaign(
         self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
     ) -> str:
-        with self.conn:
+        updated_at = now()
+
+        def write() -> None:
             runtime = json.dumps(c.runtime, sort_keys=True) if c.runtime is not None else None
-            updated_at = now()
             play_source = str(getattr(c, "play_source", None) or "unknown")
             scenario_revision = getattr(c, "scenario_revision", None)
             seed = getattr(c, "seed", None)
@@ -774,8 +814,15 @@ class StateStore:
                 self._write_transcript(c.id, transcript)
             if head_slot is not None:
                 self._write_campaign_head(head_slot, c.scenario_id, c.id)
+
+        if self._tx_depth:
+            write()
+            self._pending_mirrors.append(c)
+        else:
+            with self.conn:
+                write()
+            self._mirror(c)
         c.updated_at = updated_at
-        self._mirror(c)
         return c.id
 
     def _mirror(self, c: Campaign) -> None:
@@ -1020,29 +1067,38 @@ class StateStore:
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
+        state: dict | None = None,
     ) -> int:
-        with self.conn:
+        payload = None if state is None else json.dumps(state, sort_keys=True, default=str)
+
+        def write() -> int:
             row = self.conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) AS m FROM action_log WHERE campaign_id=?",
                 (campaign_id,),
             ).fetchone()
             seq = int(row["m"] or 0) + 1
             self.conn.execute(
-                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser)
-                   VALUES (?,?,?,?,?,?,?)""",
+                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser, state)
+                   VALUES (?,?,?,?,?,?,?,?)""",
                 (campaign_id, seq, now(), json.dumps(spec, sort_keys=True, default=str),
-                 1 if ok else 0, error, chooser),
+                 1 if ok else 0, error, chooser, payload),
             )
-        return seq
+            return seq
+
+        if self._tx_depth:
+            return write()
+        with self.conn:
+            return write()
 
     def load_action_log(self, campaign_id: str) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT seq, ts, spec, ok, error, chooser FROM action_log
+            """SELECT seq, ts, spec, ok, error, chooser, state FROM action_log
                WHERE campaign_id=? ORDER BY seq""",
             (campaign_id,),
         ).fetchall()
         out = []
         for r in rows:
+            raw = r["state"]
             out.append({
                 "seq": r["seq"],
                 "ts": r["ts"],
@@ -1050,6 +1106,7 @@ class StateStore:
                 "ok": bool(r["ok"]),
                 "error": r["error"],
                 "chooser": r["chooser"],
+                "state": json.loads(raw) if raw else None,
             })
         return out
 

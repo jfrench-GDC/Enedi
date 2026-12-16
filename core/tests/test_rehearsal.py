@@ -74,7 +74,7 @@ def test_ability_edit_changes_cost_and_refusal_is_atomic():
     draft["rules"]["values"][0]["initial"]["number"] = 2
     blocked = rehearse_authoring(draft, case)["receipts"][0]
     assert not blocked["accepted"] and "oil" in blocked["reason"]
-    assert blocked["state"]["balances"] == {"ada.resource.oil": 2, "ada.track.light": 1}
+    assert blocked["state"]["balances"] == {"ada.resource.oil": 3, "ada.track.light": 1}
     assert blocked["state"]["locations"] == case["locations"]
 
 
@@ -89,7 +89,7 @@ def test_rejection_after_random_draw_restores_stream_and_balances():
     assert first == retry
     assert not first["accepted"] and "departure" in first["reason"]
     assert first["state"]["seed"] == case["seed"]
-    assert first["state"]["balances"]["ada.resource.oil"] == 2
+    assert first["state"]["balances"]["ada.resource.oil"] == 3
     assert any("die" in row and not row["forced"] for row in first["attempted_trace"])
 
 
@@ -99,7 +99,7 @@ def test_condition_modifies_a_later_action_then_expires_and_clock_fires_once():
     rules = draft["rules"]
     rules["clocks"][0]["segments"] = 2
     proc = rules["procedures"][0]
-    rules["procedures"].append({**proc, "id": "observe", "steps": [
+    rules["procedures"].append({**proc, "id": "observe", "costs": [], "steps": [
         {"op": "lookup", "table": "port.table.sight", "input": {"read": "lamp.field.light"}},
         proc["steps"][-1],
     ]})
@@ -169,3 +169,119 @@ def test_two_checks_share_one_engine_value_and_agree_with_python():
     doc["values"].clear()
     with pytest.raises(ProcedureError, match="missing number value.target"):
         import_checks(profile)
+
+
+def _harbour():
+    return load(HERE / "harbour.json"), load(HERE / "harbour-case.json")
+
+
+def test_procedure_cost_is_paid_and_a_failed_guard_keeps_the_opening_state():
+    doc, case = _harbour()
+    board = doc["rules"]["procedures"][0]
+    board["available"]["right"]["literal"] = 9
+    refused = rehearse_authoring(doc, case)["receipts"][0]
+    assert refused["reason"] == "Requirement not met" and not refused["accepted"]
+    assert refused["state"]["balances"]["ada.resource.oil"] == 3
+    assert refused["state"]["balances"]["ada.track.light"] == 1
+    board["available"]["right"]["literal"] = 0
+    paid = rehearse_authoring(doc, case)["receipts"][0]
+    assert paid["accepted"] and paid["state"]["balances"]["ada.resource.oil"] == 0
+    board["costs"] = []
+    spared = rehearse_authoring(doc, case)["receipts"][0]
+    assert spared["accepted"] and spared["state"]["balances"]["ada.resource.oil"] == 1
+
+
+def test_signal_stays_closed_until_warn_has_finished():
+    doc, _case = _harbour()
+    case = {"seed": 3, "commands": [
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.signal", "positions": [2]},
+    ]}
+    refused = rehearse_authoring(doc, case)["receipts"][0]
+    assert refused["reason"] == "Requirement not met" and not refused["accepted"]
+    assert refused["state"]["balances"]["ada.resource.oil"] == 3
+    doc["rules"]["procedures"].append({
+        "owner": "ada", "id": "notice", "access": "player", "automation_level": "automated",
+        "steps": [{"op": "effect", "effect": {"op": "call", "procedure": "port.procedure.warn"}}],
+    })
+    doc["rules"]["actions"].append({
+        "owner": "ada", "id": "notice", "procedure": "ada.procedure.notice", "seat": "ada.seat.player",
+    })
+    case["commands"].insert(0, {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.notice"})
+    opened, ready = rehearse_authoring(doc, case)["receipts"]
+    assert opened["accepted"] and "port.procedure.warn" in opened["state"]["done"]
+    assert ready["accepted"] and ready["pending"]["seat"] == "bo.seat.player"
+
+
+def test_a_nested_check_feeds_its_own_branch_and_a_manual_helper_can_pause():
+    doc, case = _harbour()
+    rules = doc["rules"]
+    rules["procedures"].append({
+        "owner": "port", "id": "branch", "access": "helper", "automation_level": "manual",
+        "steps": [
+            {"op": "check", "die": "ada.die.toss", "against": {"literal": 2},
+             "capture": "inner", "output": "lit"},
+            {"op": "when", "output": "lit",
+             "pass": [{"op": "adjust", "account": "ada.track.light", "delta": {"literal": 1}}],
+             "fail": [{"op": "adjust", "account": "ada.track.light", "delta": {"literal": -1}}]},
+        ],
+    })
+    board = rules["procedures"][0]
+    board["costs"] = []
+    board.pop("available", None)
+    board["automation_level"] = "assisted"
+    board["steps"] = [
+        {"op": "check", "die": "ada.die.toss", "against": {"literal": 2},
+         "capture": "outer", "output": "lit"},
+        {"op": "effect", "effect": {"op": "call", "procedure": "port.procedure.branch"}},
+    ]
+    case["commands"] = [
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.board", "positions": [1, 2]},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "proceed"},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 2, "option": "proceed"},
+    ]
+    root, helper, done = rehearse_authoring(doc, case)["receipts"]
+    assert root["pending"]["prompt"] == "Confirm this action before it runs."
+    assert helper["pending"]["seat"] == "ada.seat.player"
+    assert helper["pending"]["prompt"] == "This action waits for you before it runs."
+    assert done["accepted"]
+    # Face 1 misses at the root. Face 2 hits inside the helper, so the branch adds light.
+    assert done["state"]["balances"]["ada.track.light"] == 2
+    assert done["outputs"] == {"lit": False}
+    assert set(done["captures"]) == {"outer", "inner"}
+
+
+def test_adjudicated_release_belongs_to_the_gm_and_cancel_spends_nothing():
+    doc, case = _harbour()
+    doc["rules"]["seats"].append({"owner": "port", "id": "gm", "role": "gm"})
+    board = doc["rules"]["procedures"][0]
+    board["automation_level"] = "adjudicated"
+    case["commands"] = [case["commands"][0]]
+    pending = rehearse_authoring(doc, case)["receipts"][0]
+    assert pending["pending"]["seat"] == "port.seat.gm"
+    assert pending["pending"]["prompt"] == "Approve this action before it runs."
+    case["commands"].append({
+        "kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "proceed",
+    })
+    refused = rehearse_authoring(doc, case)["receipts"][1]
+    assert refused["reason"] == "Wrong seat" and refused["pending"]["seat"] == "port.seat.gm"
+    case["commands"][-1] = {"kind": "cancel", "seat": "port.seat.gm", "ticket": 1}
+    cancelled = rehearse_authoring(doc, case)["receipts"][1]
+    assert cancelled["reason"] == "Cancelled" and not cancelled["accepted"]
+    assert cancelled["state"]["balances"]["ada.resource.oil"] == 3
+    assert "pending" not in cancelled
+
+
+def test_a_condition_survives_a_replay_and_expires_on_the_next_turn():
+    doc, case = _harbour()
+    held = rehearse_authoring(doc, case)
+    again = rehearse_authoring(doc, case)
+    assert again == held
+    wet = held["receipts"][0]["state"]["conditions"]["port.condition.wet"]
+    assert wet == 1
+    case["commands"] = [case["commands"][0]]
+    still = rehearse_authoring(doc, case)["receipts"][0]
+    assert still["accepted"] and still["state"]["conditions"]["port.condition.wet"] == 1
+    case["commands"].append({"kind": "end_turn"})
+    expired = rehearse_authoring(doc, case)["receipts"][1]
+    assert expired["accepted"] and expired["state"]["conditions"] == {}
+    assert any(row.get("expired") == "port.condition.wet" for row in expired["trace"])

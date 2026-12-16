@@ -36,7 +36,7 @@ fn invalid_forced_draws_leave_the_character_at_the_pier() {
         let r = harbour(pos);
         assert_eq!(r["reason"], "Invalid face position");
         assert_eq!(r["state"]["locations"]["ada"], "port.place.pier");
-        assert_eq!(r["state"]["balances"]["ada.resource.oil"], 2);
+        assert_eq!(r["state"]["balances"]["ada.resource.oil"], 3);
         assert_eq!(r["outputs"], json!({}));
     }
 }

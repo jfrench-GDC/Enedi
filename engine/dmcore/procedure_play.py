@@ -218,15 +218,30 @@ def panel(engine, pc):
 _PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
 
 
+def _executor_pin(state) -> str:
+    """The executor this state must keep. An unknown pin is an error, not a fallback."""
+    from .engine import EngineError
+
+    current = state.get("executor") if isinstance(state, dict) else None
+    if isinstance(current, str) and current:
+        if current not in core_bridge.EXECUTORS:
+            raise EngineError(f"EXECUTOR_INCOMPATIBLE: {current}")
+        return current
+    if isinstance(state, dict) and any(state.get(key) for key in _PLAYED):
+        return core_bridge.PYTHON
+    return core_bridge.for_new_campaign()
+
+
 def _campaign_executor(engine) -> str:
     """The executor pinned by the first seated action. Older plays stay on Python."""
     state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
-    current = state.get("executor")
-    if current in core_bridge.EXECUTORS:
-        return current
-    if any(state.get(key) for key in _PLAYED):
-        return core_bridge.PYTHON
-    return core_bridge.for_new_campaign()
+    return _executor_pin(state)
+
+
+def seed_replay_executor(engine, original) -> None:
+    """Replay starts on the executor the saved campaign finished with."""
+    state = original.procedure_state if isinstance(original.procedure_state, dict) else {}
+    engine.campaign.procedure_state = {"executor": _executor_pin(state)}
 
 
 def _feed_rolls(engine, executor, runner, result):
@@ -306,23 +321,26 @@ def gm_prompt(campaign):
 def answer(engine, decision, value):
     """Called only by the GM action handler, under the table mutation lock."""
     from .engine import EngineError
+    from .session import atomic_play
+
     pending = engine.campaign.procedure_state.get("pending")
     if not pending or pending["decision"] != decision:
         raise EngineError("That decision is no longer open")
     pause = pending["session"]["pause"]
-    if pause.get("automation"):
-        if pause.get("participant") != "gm":
-            raise EngineError("The acting player resolves this")
-        if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
-            raise EngineError("Approve the action to continue")
-        result = _resume(engine, pending, {"option": "proceed"})
+    with atomic_play(engine):
+        if pause.get("automation"):
+            if pause.get("participant") != "gm":
+                raise EngineError("The acting player resolves this")
+            if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
+                raise EngineError("Approve the action to continue")
+            result = _resume(engine, pending, {"option": "proceed"})
+            _note_gm_answer(engine, pending, value)
+            return result
+        if pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
+            raise EngineError("Choose an integer within the requested range")
+        result = _resume(engine, pending, {"value": value})
         _note_gm_answer(engine, pending, value)
         return result
-    if pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
-        raise EngineError("Choose an integer within the requested range")
-    result = _resume(engine, pending, {"value": value})
-    _note_gm_answer(engine, pending, value)
-    return result
 
 
 def _note_gm_answer(engine, pending, value) -> None:

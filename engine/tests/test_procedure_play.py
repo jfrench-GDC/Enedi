@@ -1,5 +1,7 @@
 """A blank Studio book, two checks, a campaign and a restart."""
 from pathlib import Path
+import json
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch, Mock
@@ -487,3 +489,58 @@ class ProcedurePlay(unittest.TestCase):
         for entry in log[2:]:
             execute_action(seated_spec(replay, entry["spec"]), replay)
         self.assertEqual(seated_fingerprint(replay.campaign), played)
+        from dmcore import core_bridge
+        other = core_bridge.PYTHON if played["executor"] == core_bridge.RUST else core_bridge.RUST
+        with patch.object(core_bridge, "for_new_campaign", return_value=other):
+            pinned = replay_playthrough(self.store, campaign.id)
+        self.assertTrue(pinned["ok"], pinned["divergences"])
+        self.assertEqual(
+            self.store.load_campaign(campaign.id).procedure_state["executor"],
+            played["executor"],
+        )
+
+        log = self.store.load_action_log(campaign.id)
+        self.assertTrue(all(row["state"] for row in log))
+        self.store.conn.execute(
+            "UPDATE action_log SET state=? WHERE campaign_id=? AND seq=?",
+            (json.dumps({"zones": {"hand": ["unearned"]}}), campaign.id, log[0]["seq"]),
+        )
+        self.store.conn.commit()
+        stepped = replay_playthrough(self.store, campaign.id)
+        self.assertFalse(stepped["ok"])
+        self.assertTrue(any(row.get("seq") == log[0]["seq"] for row in stepped["divergences"]))
+
+        honest = json.dumps(log[0]["state"], sort_keys=True)
+        self.store.conn.execute(
+            "UPDATE action_log SET state=? WHERE campaign_id=? AND seq=?",
+            (honest, campaign.id, log[0]["seq"]),
+        )
+        saved = self.store.load_campaign(campaign.id)
+        saved.procedure_state.setdefault("zones", {})
+        saved.procedure_state["zones"]["hand"] = ["unearned"]
+        self.store.save(saved)
+        tampered = replay_playthrough(self.store, campaign.id)
+        self.assertFalse(tampered["ok"], tampered)
+        self.assertTrue(any("diverged" in row.get("note", "") for row in tampered["divergences"]))
+
+    def test_a_failed_action_log_does_not_keep_the_roll_or_report_success(self):
+        engine = self.build(4)
+        calls = {"n": 0}
+
+        def boom(*_args, **_kwargs):
+            calls["n"] += 1
+            raise sqlite3.OperationalError("log failed")
+
+        with patch.object(engine.store, "append_action", side_effect=boom):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.play(engine, "search")
+        self.assertGreaterEqual(calls["n"], 1)
+        self.assertEqual(engine.campaign.roll_log, [])
+        self.assertEqual(self.store.load_action_log(engine.campaign.id), [])
+        try:
+            saved = self.store.load_campaign(engine.campaign.id)
+        except KeyError:
+            saved = None
+        if saved is not None:
+            self.assertEqual(saved.roll_log, [])
+            self.assertFalse((saved.procedure_state or {}).get("done_procs"))

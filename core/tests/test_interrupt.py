@@ -15,7 +15,10 @@ from dmcore.procedures import ProcedureError
 def signal():
     def load(name):
         return json.loads(Path(__file__).with_name(name).read_text(encoding="utf-8"))
-    return load("harbour.json"), load("signal-case.json")
+    doc, case = load("harbour.json"), load("signal-case.json")
+    # These cases answer the nested choice. The availability guard is tested separately.
+    doc["rules"]["procedures"][2].pop("available", None)
+    return doc, case
 
 
 def test_nested_reply_commits_once(signal):
@@ -30,12 +33,12 @@ def test_nested_reply_commits_once(signal):
                                     {"id": "cover", "label": "Cover the lantern"}]}
     assert [r["reason"] for r in bad] == ["Wrong seat", "Stale choice", "Unknown option", "Choice pending"]
     for row in [first, *bad]:
-        assert row["state"]["balances"]["ada.resource.oil"] == 2
+        assert row["state"]["balances"]["ada.resource.oil"] == 3
         assert row["state"]["clocks"]["port.clock.tide"] == 0
         assert row["pending"] == first["pending"]
         assert not row["captures"] and not row["outputs"] and not row["trace"]
     assert done["accepted"] and done["outputs"] == {"lit": True}
-    assert done["state"]["balances"] == {"ada.resource.oil": 1, "ada.track.light": 2}
+    assert done["state"]["balances"] == {"ada.resource.oil": 2, "ada.track.light": 2}
     assert done["state"]["clocks"]["port.clock.tide"] == 1
     assert sum("die" in e for e in done["trace"]) == 1
     assert duplicate["reason"] == "No pending choice" and duplicate["state"] == done["state"]
