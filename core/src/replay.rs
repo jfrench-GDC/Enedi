@@ -37,7 +37,10 @@ pub fn replay_step(step: &str) -> Result<String, String> {
     let mut divergences = Vec::new();
     let seq = step.get("seq").cloned().unwrap_or(Value::Null);
     let spec = step.get("spec").cloned().unwrap_or(Value::Null);
-    let expect_ok = step.get("expect_ok").and_then(Value::as_bool).unwrap_or(true);
+    let expect_ok = step
+        .get("expect_ok")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     if let Some(error) = step.get("error").and_then(Value::as_str) {
         if expect_ok {
             divergences.push(json!({
@@ -72,7 +75,10 @@ pub fn replay_close(body: &str) -> Result<String, String> {
         .cloned()
         .unwrap_or_default();
     let final_location = body.get("final_location").cloned().unwrap_or(Value::Null);
-    let expected_location = body.get("expected_location").cloned().unwrap_or(Value::Null);
+    let expected_location = body
+        .get("expected_location")
+        .cloned()
+        .unwrap_or(Value::Null);
     let mut ok = final_location == expected_location && divergences.is_empty();
     if final_location != expected_location {
         divergences.push(json!({
@@ -153,7 +159,10 @@ fn offer_id(action_id: &str) -> String {
     let Some((head, index)) = action_id.rsplit_once('-') else {
         return action_id.to_string();
     };
-    if action_id.starts_with("answer-") && !index.is_empty() && index.chars().all(|ch| ch.is_ascii_digit()) {
+    if action_id.starts_with("answer-")
+        && !index.is_empty()
+        && index.chars().all(|ch| ch.is_ascii_digit())
+    {
         return format!("answer-{index}");
     }
     let _ = head;
@@ -217,7 +226,10 @@ fn seat_view(result: &Value, who: &str) -> Value {
     let mut visible = Map::new();
     for (name, meta) in &current {
         if can_see(meta, who) {
-            visible.insert(name.clone(), meta.get("value").cloned().unwrap_or(Value::Null));
+            visible.insert(
+                name.clone(),
+                meta.get("value").cloned().unwrap_or(Value::Null),
+            );
         } else {
             hidden.push(json!(name));
         }
@@ -270,7 +282,11 @@ fn can_see(meta: &Value, who: &str) -> bool {
     if who == "gm" {
         return true;
     }
-    match meta.get("visibility").and_then(Value::as_str).unwrap_or("public") {
+    match meta
+        .get("visibility")
+        .and_then(Value::as_str)
+        .unwrap_or("public")
+    {
         "public" => true,
         "gm" => false,
         "owner" => meta.get("owner").and_then(Value::as_str) == Some(who),
@@ -286,7 +302,10 @@ fn entities_of(entities: Option<&Value>) -> Value {
     let Some(rows) = entities.and_then(Value::as_array) else {
         return json!({});
     };
-    let mut ordered = rows.iter().filter(|row| row.get("id").and_then(Value::as_str).is_some()).collect::<Vec<_>>();
+    let mut ordered = rows
+        .iter()
+        .filter(|row| row.get("id").and_then(Value::as_str).is_some())
+        .collect::<Vec<_>>();
     ordered.sort_by_key(|row| row.get("id").and_then(Value::as_str).unwrap_or(""));
     let mut map = Map::new();
     for row in ordered {
@@ -307,7 +326,10 @@ fn named_lists(rows: Option<&Value>, field: &str) -> Value {
     let Some(rows) = rows.and_then(Value::as_array) else {
         return json!({});
     };
-    let mut ordered = rows.iter().filter(|row| row.get("id").and_then(Value::as_str).is_some()).collect::<Vec<_>>();
+    let mut ordered = rows
+        .iter()
+        .filter(|row| row.get("id").and_then(Value::as_str).is_some())
+        .collect::<Vec<_>>();
     ordered.sort_by_key(|row| row.get("id").and_then(Value::as_str).unwrap_or(""));
     let mut map = Map::new();
     for row in ordered {
@@ -330,12 +352,17 @@ fn facts_of(facts: Option<&Value>) -> Value {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            known.sort_by(|left, right| left.to_string().cmp(&right.to_string()));
+            known.sort_by_key(|left| left.to_string());
             Some((id.to_string(), known))
         })
         .collect::<Vec<_>>();
     pairs.sort_by(|left, right| left.0.cmp(&right.0));
-    Value::Array(pairs.into_iter().map(|(id, known)| json!([id, known])).collect())
+    Value::Array(
+        pairs
+            .into_iter()
+            .map(|(id, known)| json!([id, known]))
+            .collect(),
+    )
 }
 
 fn or_empty_object(value: Option<&Value>) -> Value {

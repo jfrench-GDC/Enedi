@@ -194,7 +194,10 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .unwrap_or("table");
-    let listeners = command.get("listeners").cloned().unwrap_or_else(|| json!([]));
+    let listeners = command
+        .get("listeners")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
     let break_after_pay = command
         .get("break_after_pay")
         .and_then(Value::as_bool)
@@ -271,7 +274,10 @@ fn resolution_of(body: &Value) -> Value {
             "label": waiting_label(body),
         }),
         "cancelled" => json!({"id": "cancelled", "label": "Cancelled"}),
-        "completed" => match body.get("outputs").and_then(|outputs| outputs.get("success")) {
+        "completed" => match body
+            .get("outputs")
+            .and_then(|outputs| outputs.get("success"))
+        {
             Some(Value::Bool(true)) => json!({"id": "success", "label": "Success", "hit": true}),
             Some(Value::Bool(false)) => json!({"id": "failure", "label": "Failure", "hit": false}),
             _ => json!({"id": "resolved", "label": "Resolved"}),
@@ -285,7 +291,8 @@ fn waiting_label(body: &Value) -> String {
     if pause.get("participant").and_then(Value::as_str) == Some("gm") {
         return "Waiting for the GM".into();
     }
-    pause.get("prompt")
+    pause
+        .get("prompt")
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .unwrap_or("Choose how to continue")
@@ -294,7 +301,12 @@ fn waiting_label(body: &Value) -> String {
 
 fn state_patch(body: &Value) -> Value {
     let session = body.get("session");
-    let take = |key: &str| session.and_then(|row| row.get(key)).cloned().unwrap_or(Value::Null);
+    let take = |key: &str| {
+        session
+            .and_then(|row| row.get(key))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
     let done = session
         .and_then(|row| row.get("done_procs"))
         .and_then(Value::as_array)

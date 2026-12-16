@@ -13,7 +13,7 @@ pub fn offers(view: &str) -> Result<String, String> {
         "resources": resource_rows(&view),
         "tracks": track_rows(&view),
     });
-    Ok(serde_json::to_string(&body).map_err(|err| err.to_string())?)
+    serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
 fn resource_rows(view: &Value) -> Vec<Value> {
@@ -65,7 +65,12 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
     if let Some(pending) = pending {
         if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
-            if pause.get("participant").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if pause
+                .get("participant")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
                 let decision = text(pending.get("decision"));
                 for (index, item) in pause
                     .get("options")
@@ -75,8 +80,17 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     .enumerate()
                 {
                     let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-                    let label = item.get("label").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(id);
-                    actions.push(chip(&format!("answer-{decision}-{index}"), label, json!({}), ""));
+                    let label = item
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id);
+                    actions.push(chip(
+                        &format!("answer-{decision}-{index}"),
+                        label,
+                        json!({}),
+                        "",
+                    ));
                 }
             }
         }
@@ -86,7 +100,10 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    for row in procedures.iter().filter(|row| row.get("player_action") == Some(&json!(true))) {
+    for row in procedures
+        .iter()
+        .filter(|row| row.get("player_action") == Some(&json!(true)))
+    {
         let id = text(row.get("id"));
         actions.push(chip(
             &id,
@@ -95,7 +112,10 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             &blocked(view, &actor, row)?,
         ));
     }
-    if !actions.iter().any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN)) {
+    if !actions
+        .iter()
+        .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
+    {
         let blocked = if pending.is_some() { TURN_BLOCKED } else { "" };
         actions.push(chip(END_TURN, "End turn", json!({}), blocked));
     }
@@ -119,7 +139,9 @@ fn cancel_row(pending: Option<&Value>, actor: &str) -> Option<Value> {
         return None;
     }
     let pause = pending.get("pause")?;
-    if pause.get("participant").and_then(Value::as_str) == Some("gm") || !truthy(pause.get("automation")) {
+    if pause.get("participant").and_then(Value::as_str) == Some("gm")
+        || !truthy(pause.get("automation"))
+    {
         return None;
     }
     Some(chip("cancel", "Cancel", json!({}), ""))
@@ -135,11 +157,17 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
-    if let Err(_) = check_path(view, row, &[], &json!({})) {
+    if check_path(view, row, &[], &json!({})).is_err() {
         return Ok("Check the action bindings in Studio".into());
     }
-    let steps = row.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
-    let has_work = steps.iter().any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
+    let steps = row
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let has_work = steps
+        .iter()
+        .any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
     if !has_work && cost_of(row).as_object().is_none_or(|map| map.is_empty()) {
         return Ok("Add a step in Studio".into());
     }
@@ -217,11 +245,20 @@ fn check_path(view: &Value, row: &Value, path: &[String], bindings: &Value) -> R
         return Err("Recursive action".into());
     }
     if row.get("actor").and_then(Value::as_str).unwrap_or("self") != "self"
-        || row.get("visibility").and_then(Value::as_str).unwrap_or("public") != "public"
+        || row
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("public")
+            != "public"
     {
         return Err("Action needs a different provider".into());
     }
-    for slot in row.get("inputs").and_then(Value::as_array).into_iter().flatten() {
+    for slot in row
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let name = text(slot.get("name"));
         if name == "actor" {
             continue;
@@ -230,7 +267,10 @@ fn check_path(view: &Value, row: &Value, path: &[String], bindings: &Value) -> R
             continue;
         }
         let number = slot.get("type").and_then(Value::as_str) == Some("number");
-        let known_resource = view.get("resources").and_then(|rows| rows.get(&name)).is_some();
+        let known_resource = view
+            .get("resources")
+            .and_then(|rows| rows.get(&name))
+            .is_some();
         let profile_int = view
             .get("profile")
             .and_then(|profile| profile.get(&name))
@@ -244,16 +284,28 @@ fn check_path(view: &Value, row: &Value, path: &[String], bindings: &Value) -> R
 }
 
 fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> Result<(), String> {
-    let steps = row.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+    let steps = row
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     for step in &steps {
         let op = step.get("op").and_then(Value::as_str).unwrap_or("");
-        if step.get("visibility").and_then(Value::as_str).unwrap_or("public") != "public" {
+        if step
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("public")
+            != "public"
+        {
             return Err("Private action".into());
         }
         if op == "roll"
             && (truthy(step.get("again"))
                 || truthy(step.get("explode"))
-                || matches!(step.get("instrument").and_then(Value::as_str), Some("family" | "storyteller")))
+                || matches!(
+                    step.get("instrument").and_then(Value::as_str),
+                    Some("family" | "storyteller")
+                ))
         {
             return Err("Unsupported roll instrument".into());
         }
@@ -269,7 +321,9 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
         } else if op == "call" {
             let inputs = step.get("inputs").cloned().unwrap_or(json!({}));
             let procedure = text(step.get("procedure"));
-            let known = procedures(view).iter().any(|item| text(item.get("id")) == procedure);
+            let known = procedures(view)
+                .iter()
+                .any(|item| text(item.get("id")) == procedure);
             if inputs.get("actor").is_some() || !known {
                 return Err("Call needs safe input bindings".into());
             }
@@ -281,15 +335,23 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 .ok_or_else(|| "Call needs safe input bindings".to_string())?;
             check_path(view, &called, &next, &inputs)?;
         } else if op == "adjust" || op == "advance" {
-            if !matches!(step.get("target").and_then(Value::as_str), None | Some("self"))
-                && !step.get("target").is_some_and(Value::is_null)
+            if !matches!(
+                step.get("target").and_then(Value::as_str),
+                None | Some("self")
+            ) && !step.get("target").is_some_and(Value::is_null)
             {
                 return Err("Choose a self action".into());
             }
-            if let Some(track) = step.get("track").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(track) = step
+                .get("track")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
                 let known = match view.get("tracks") {
                     Some(Value::Object(map)) => map.contains_key(track),
-                    Some(Value::Array(rows)) => rows.iter().any(|item| item.as_str() == Some(track)),
+                    Some(Value::Array(rows)) => {
+                        rows.iter().any(|item| item.as_str() == Some(track))
+                    }
                     _ => false,
                 };
                 if !known {
@@ -306,11 +368,18 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             let external = step.get("external").cloned().unwrap_or(json!({}));
             let options = step.get("options").and_then(Value::as_array);
             let local = !truthy(step.get("external"))
-                && step.get("participant").and_then(Value::as_str).unwrap_or("").is_empty()
+                && step
+                    .get("participant")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .is_empty()
                 && options.is_some_and(|rows| {
                     !rows.is_empty()
                         && rows.iter().all(|option| {
-                            option.get("id").and_then(Value::as_str).is_some_and(|id| !id.is_empty())
+                            option
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .is_some_and(|id| !id.is_empty())
                         })
                 });
             if local {
@@ -326,7 +395,11 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
         } else if op == "draw" || op == "move" {
             for key in ["from", "to"] {
                 let zone = text(step.get(key));
-                if view.get("zones").and_then(|zones| zones.get(&zone)).is_none() {
+                if view
+                    .get("zones")
+                    .and_then(|zones| zones.get(&zone))
+                    .is_none()
+                {
                     return Err("Missing card zone".into());
                 }
             }
@@ -385,7 +458,12 @@ fn truth(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<bool, S
     if let Some(map) = node.as_object() {
         if let Some(below) = map.get("below") {
             let track = text(below.get("track"));
-            let than = eval(view, actor, row, below.get("than").unwrap_or(&json!({"lit": 0})))?;
+            let than = eval(
+                view,
+                actor,
+                row,
+                below.get("than").unwrap_or(&json!({"lit": 0})),
+            )?;
             return Ok(track_value(view, &track) < i64_of(&than).unwrap_or(0));
         }
         if map.contains_key("fact") && !map.contains_key("lit") && !map.contains_key("ref") {
@@ -420,7 +498,9 @@ fn truth(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<bool, S
     let value = eval(view, actor, row, node)?;
     Ok(match value {
         Value::Bool(flag) => flag,
-        Value::Number(number) => number.as_i64().unwrap_or(0) != 0 || number.as_f64().unwrap_or(0.0) != 0.0,
+        Value::Number(number) => {
+            number.as_i64().unwrap_or(0) != 0 || number.as_f64().unwrap_or(0.0) != 0.0
+        }
         Value::String(text) => !text.is_empty(),
         Value::Null => false,
         Value::Array(rows) => !rows.is_empty(),
@@ -432,7 +512,11 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     let Some(map) = node.as_object() else {
         return Ok(node.clone());
     };
-    if map.contains_key("lit") && !map.contains_key("calc") && !map.contains_key("ref") && !map.contains_key("read") {
+    if map.contains_key("lit")
+        && !map.contains_key("calc")
+        && !map.contains_key("ref")
+        && !map.contains_key("read")
+    {
         return Ok(map["lit"].clone());
     }
     if let Some(reference) = map.get("ref").and_then(Value::as_str) {
@@ -440,7 +524,12 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     }
     if map.contains_key("calc") {
         let mut args = Vec::new();
-        for arg in map.get("of").and_then(Value::as_array).into_iter().flatten() {
+        for arg in map
+            .get("of")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             args.push(eval(view, actor, row, arg)?);
         }
         return calc(text(map.get("calc")).as_str(), &args);
@@ -453,7 +542,10 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
 
 fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Value, String> {
     if let Some(name) = reference.strip_prefix("input.") {
-        return Ok(inputs(view, actor, row).get(name).cloned().unwrap_or(Value::Null));
+        return Ok(inputs(view, actor, row)
+            .get(name)
+            .cloned()
+            .unwrap_or(Value::Null));
     }
     if let Some(name) = reference.strip_prefix("resource.") {
         return Ok(json!(amount(view, name, actor)));
@@ -509,12 +601,21 @@ fn number_arg(value: &Value) -> Result<i64, String> {
 fn inputs(view: &Value, actor: &str, row: &Value) -> serde_json::Map<String, Value> {
     let mut values = serde_json::Map::new();
     values.insert("actor".into(), json!(actor));
-    for slot in row.get("inputs").and_then(Value::as_array).into_iter().flatten() {
+    for slot in row
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let name = text(slot.get("name"));
         if name == "actor" {
             continue;
         }
-        if view.get("resources").and_then(|rows| rows.get(&name)).is_some() {
+        if view
+            .get("resources")
+            .and_then(|rows| rows.get(&name))
+            .is_some()
+        {
             values.insert(name.clone(), json!(amount(view, &name, actor)));
         } else if let Some(value) = view.get("profile").and_then(|profile| profile.get(&name)) {
             values.insert(name, value.clone());
@@ -572,7 +673,12 @@ fn cost_of(row: &Value) -> Value {
 
 fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
     let mut totals: Vec<(String, i64)> = Vec::new();
-    for entry in row.get("cost").and_then(Value::as_array).into_iter().flatten() {
+    for entry in row
+        .get("cost")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let rid = text(entry.get("resource"));
         let amount = entry.get("amount").and_then(i64_of).unwrap_or(1);
         if let Some(found) = totals.iter_mut().find(|(id, _)| id == &rid) {
@@ -617,5 +723,7 @@ fn i64_of(value: &Value) -> Option<i64> {
     if value.is_boolean() {
         return None;
     }
-    value.as_i64().or_else(|| value.as_f64().map(|number| number as i64))
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|number| number as i64))
 }

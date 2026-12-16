@@ -106,8 +106,11 @@ fn play_refuses_a_fact_the_scenario_does_not_hold() {
             }]
         }
     }));
-    let err = apply_command(&session, r#"{"type":"play","procedure":"learn","actor":"pc","inputs":{},"facts":[]}"#)
-        .expect_err("unknown fact");
+    let err = apply_command(
+        &session,
+        r#"{"type":"play","procedure":"learn","actor":"pc","inputs":{},"facts":[]}"#,
+    )
+    .expect_err("unknown fact");
     assert!(err.contains("Missing scenario fact"), "{err}");
     let out = apply_command(
         &session,
@@ -167,6 +170,9 @@ fn a_finished_roll_keeps_its_faces_on_the_receipt() {
     .expect("stamp");
     let body: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(body["status"], "completed");
-    assert_eq!(body["receipt"]["rolls"], json!([{"sides": 6, "faces": [4]}]));
+    assert_eq!(
+        body["receipt"]["rolls"],
+        json!([{"sides": 6, "faces": [4]}])
+    );
     assert_eq!(body["receipt"]["resolution"]["id"], "resolved");
 }

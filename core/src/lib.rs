@@ -2,9 +2,9 @@
 mod catalogues;
 mod compiler;
 pub mod executor;
-pub mod offers;
 pub mod migration;
 pub mod model;
+pub mod offers;
 pub mod rehearsal;
 pub mod replay;
 pub use compiler::{compile, Report};
