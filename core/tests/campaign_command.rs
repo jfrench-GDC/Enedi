@@ -39,6 +39,32 @@ fn end_turn_refuses_an_open_pause() {
 }
 
 #[test]
+fn play_runs_the_named_procedure_and_names_the_command() {
+    let out = apply_command(
+        &session(json!({
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "steps": [{
+                        "op": "set",
+                        "name": "note",
+                        "type": "boolean",
+                        "value": {"lit": true}
+                    }]
+                }]
+            }
+        })),
+        r#"{"type":"play","procedure":"mark","actor":"pc","inputs":{}}"#,
+    )
+    .expect("play");
+    let body: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(body["command"], "play");
+    assert_eq!(body["status"], "completed");
+    assert_eq!(body["receipt"]["command"], "play");
+    assert_eq!(body["receipt"]["status"], "completed");
+}
+
+#[test]
 fn an_unknown_command_is_refused() {
     let err = apply_command(&session(json!({})), r#"{"type":"invent"}"#).expect_err("unknown");
     assert!(err.contains("unknown command"), "{err}");

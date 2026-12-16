@@ -260,8 +260,15 @@ def seed_replay_executor(engine, original) -> None:
 
 def _feed_rolls(engine, executor, runner, result):
     """Give the pinned executor the campaign roller's exact faces."""
+    command = result.get("command")
     for _ in range(100):
         if result.get("status") != "waiting_roll":
+            if command:
+                result["command"] = command
+                receipt = dict(result.get("receipt") or {})
+                receipt["command"] = command
+                receipt["status"] = result.get("status")
+                result["receipt"] = receipt
             return result
         pause = result.get("waiting") or {}
         count = int(pause.get("count") or 0)
@@ -358,9 +365,14 @@ def perform(engine, actor, name):
     try:
         if executor == core_bridge.RUST:
             runner.external_roller = True
-            result = core_bridge.start_runner(
-                executor, runner, name, _inputs(runner, row, actor), actor=actor,
-            )
+            result = core_bridge.apply_command(executor, runner.to_dict(), {
+                "type": "play",
+                "procedure": name,
+                "inputs": _inputs(runner, row, actor),
+                "actor": actor,
+                "listeners": runner.listeners,
+                "break_after_pay": bool(runner.break_after_pay),
+            })
             result = _feed_rolls(engine, executor, runner, result)
         else:
             result = runner.start(name, _inputs(runner, row, actor), actor=actor)
@@ -457,7 +469,10 @@ def _resume(engine, pending, choice):
     if executor == core_bridge.RUST:
         runner = TableRunner(engine)
         runner.draws = list(pending.get("draws") or [])
-        result = _feed_rolls(engine, executor, runner, core_bridge.resume(executor, session, choice))
+        kind = "cancel" if (choice or {}).get("option") == "cancel" else "answer"
+        result = _feed_rolls(engine, executor, runner, core_bridge.apply_command(
+            executor, session, {"type": kind, "choice": choice},
+        ))
         return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)

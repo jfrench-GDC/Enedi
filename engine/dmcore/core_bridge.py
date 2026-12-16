@@ -135,22 +135,39 @@ def tick(executor: str, session: dict) -> dict:
 
 
 def apply_command(executor: str, session: dict, command: dict) -> dict:
-    """Submit one campaign command. End turn is the first command on this interface."""
+    """Submit one campaign command: play, answer, cancel, or end_turn."""
     kind = str((command or {}).get("type") or "")
-    if kind != "end_turn":
+    if kind not in ("play", "answer", "cancel", "end_turn"):
         raise ProcedureError(f"unknown command {kind or 'missing'}")
     data = _session_body(session)
-    if isinstance(data.get("pause"), dict):
+    if kind == "end_turn" and isinstance(data.get("pause"), dict):
         raise ProcedureError("Resolve the open choice before the turn ends")
     if check(executor) == PYTHON:
-        ticked = tick(executor, data)
+        result = _python_command(data, command, kind)
     else:
-        ticked = _call(_core().apply_command, json.dumps(data), json.dumps({"type": kind}))
-    expired = [event.get("expired") for event in ticked.get("events") or [] if event.get("expired")]
-    ticked["command"] = kind
-    ticked["ok"] = True
-    ticked["receipt"] = ticked.get("receipt") or {"command": kind, "expired": expired}
-    return ticked
+        result = _call(_core().apply_command, json.dumps(data), json.dumps(command))
+    result["command"] = kind
+    result["ok"] = True
+    result["receipt"] = result.get("receipt") or {
+        "command": kind,
+        "status": result.get("status"),
+    }
+    return result
+
+
+def _python_command(session: dict, command: dict, kind: str) -> dict:
+    """The legacy executor, behind the same four commands."""
+    if kind == "end_turn":
+        return tick(PYTHON, session)
+    if kind == "play":
+        runner = Runner.from_dict(session)
+        return runner.start(
+            str(command.get("procedure") or ""),
+            command.get("inputs") or {},
+            actor=str(command.get("actor") or "table"),
+        )
+    choice = {"option": "cancel"} if kind == "cancel" else (command.get("choice") or {})
+    return python_resume(session, choice, break_after_pay=bool(command.get("break_after_pay")))
 
 
 def _session_body(session: dict) -> dict:

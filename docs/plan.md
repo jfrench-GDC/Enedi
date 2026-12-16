@@ -11,7 +11,7 @@ Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/DungeonMa
 | Phase | Focus | Status |
 |---|---|---|
 | P0 | Correctness and stability | Complete at 49a7a88. Rules core CI is green. |
-| P1A | Rust engine migration | R1 recorded. R2 has only `end_turn`, uncommitted. |
+| P1A | Rust engine migration | R1 recorded. R2 accepts play, answer, cancel, and end_turn. The host still supplies faces and settles the campaign. |
 | P1B | Architecture and refactoring | Next |
 | P1C | Complete executable rules systems | Partially implemented |
 | P2 | Rules editor and v1.3 parity | Outstanding pass |
@@ -51,7 +51,7 @@ This is the highest priority after P0.
 ## Engine authority
 
 - [x] **R1** — Audit every remaining Python-owned gameplay responsibility. Six host decisions remain: offers, seating, faces, settle, the command log, and replay comparison.
-- [ ] **R2** — Establish a single versioned Rust command and result interface.
+- [ ] **R2** — Establish a single versioned Rust command and result interface. Play, answer, cancel, and end_turn now return one receipt. Faces and campaign settle are still the host.
 - [ ] **R3** — Transfer all gameplay evaluation and resolution into Rust.
 - [ ] **R4** — Transfer legal actions, visibility and seat projections into Rust.
 - [ ] **R5** — Transfer deterministic replay and canonical state comparison into Rust.

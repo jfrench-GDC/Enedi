@@ -134,27 +134,74 @@ pub fn tick(session: &str) -> Result<String, String> {
     completed_tick(session).map(|body| body.to_string())
 }
 
-/// One campaign command. The live table and replay both submit these.
-/// `end_turn` is the first. Play, answer, and cancel stay on their current calls
-/// until they move onto this same receipt.
+/// One campaign command. The live table submits play, answer, cancel, and end_turn.
 pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
     let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
     let kind = command
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| "a command type is required".to_string())?;
-    match kind {
-        "end_turn" => end_turn(session),
-        other => Err(format!("unknown command {other}")),
-    }
+    let body = match kind {
+        "end_turn" => end_turn_body(session)?,
+        "play" => play_body(session, &command)?,
+        "answer" => resume_body(session, &command, "answer")?,
+        "cancel" => resume_body(session, &command, "cancel")?,
+        other => return Err(format!("unknown command {other}")),
+    };
+    Ok(with_receipt(body, kind).to_string())
 }
 
-fn end_turn(session: &str) -> Result<String, String> {
+fn end_turn_body(session: &str) -> Result<Value, String> {
     let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
     if session.get("pause").is_some_and(Value::is_object) {
         return Err("Resolve the open choice before the turn ends".into());
     }
-    let mut body = completed_tick(session)?;
+    completed_tick(session)
+}
+
+fn play_body(session: &str, command: &Value) -> Result<Value, String> {
+    let procedure = command
+        .get("procedure")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "a play command needs a procedure".to_string())?;
+    let inputs = command.get("inputs").cloned().unwrap_or_else(|| json!({}));
+    let actor = command
+        .get("actor")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("table");
+    let listeners = command.get("listeners").cloned().unwrap_or_else(|| json!([]));
+    let break_after_pay = command
+        .get("break_after_pay")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let started = start(
+        session,
+        procedure,
+        &inputs.to_string(),
+        actor,
+        &listeners.to_string(),
+        break_after_pay,
+    )?;
+    serde_json::from_str(&started).map_err(|e| e.to_string())
+}
+
+fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
+    let choice = if kind == "cancel" {
+        json!({"option": "cancel"})
+    } else {
+        command.get("choice").cloned().unwrap_or(Value::Null)
+    };
+    let break_after_pay = command
+        .get("break_after_pay")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let resumed = resume(session, &choice.to_string(), break_after_pay)?;
+    serde_json::from_str(&resumed).map_err(|e| e.to_string())
+}
+
+fn with_receipt(mut body: Value, command: &str) -> Value {
     let expired: Vec<Value> = body
         .get("events")
         .and_then(Value::as_array)
@@ -165,15 +212,19 @@ fn end_turn(session: &str) -> Result<String, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(map) = body.as_object_mut() {
-        map.insert("command".into(), json!("end_turn"));
-        map.insert("ok".into(), json!(true));
-        map.insert(
-            "receipt".into(),
-            json!({"command": "end_turn", "expired": expired}),
-        );
+    let mut receipt = json!({
+        "command": command,
+        "status": body.get("status").cloned().unwrap_or(Value::Null),
+    });
+    if command == "end_turn" {
+        receipt["expired"] = json!(expired);
     }
-    Ok(body.to_string())
+    if let Some(map) = body.as_object_mut() {
+        map.insert("command".into(), json!(command));
+        map.insert("ok".into(), json!(true));
+        map.insert("receipt".into(), receipt);
+    }
+    body
 }
 
 fn completed_tick(session: Value) -> Result<Value, String> {
