@@ -10,7 +10,7 @@ Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/DungeonMa
 
 | Phase | Focus | Status |
 |---|---|---|
-| P0 | Correctness and stability | Complete at 49a7a88. Rules core CI is green. |
+| P0 | Correctness and stability | Complete at 3fc9fdf. Rules core is green on macOS and Windows. |
 | P1A | Rust engine migration | R2 through R6 are in. A new campaign requires Rust. An older pin stays where it was saved. |
 | P1B | Architecture and refactoring | Next |
 | P1C | Complete executable rules systems | Partially implemented |
@@ -31,16 +31,16 @@ Some items below already have partial implementations. They should be assessed a
 
 ## Existing regression requirements
 
-- [ ] **01** — Cross-platform builds, CI and installed Rust verification.
-- [ ] **02** — Live seated Rust execution and resumption.
-- [ ] **03** — Executor pinning, save compatibility and content versioning.
-- [ ] **04** — Custom dice, conditions, modifiers and expiry.
-- [ ] **05** — Automated, Assisted, Manual and Adjudicated interaction modes.
-- [ ] **06** — Compilation of authored rules, costs, guards and helpers.
-- [ ] **07** — Nested procedures, scoped results and suspended execution.
-- [ ] **08** — Deterministic multiplayer replay and complete state verification.
+- [x] **01** — Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf is green on macOS and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched.
+- [x] **02** — Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and a paused procedure resumes.
+- [x] **03** — Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin is refused, and replay uses the pinned runtime when the authoring profile is gone.
+- [x] **04** — Custom dice, conditions, modifiers and expiry. Custom faces, a condition modifier, and one-turn expiry survive a reload.
+- [x] **05** — Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the installed bridge.
+- [x] **06** — Compilation of authored rules, costs, guards and helpers. Valid costs, guards, and helpers compile, and the installed job runs that suite.
+- [x] **07** — Nested procedures, scoped results and suspended execution. A helper returns its own result, and a manual helper stays suspended until continue.
+- [x] **08** — Deterministic multiplayer replay and complete state verification. Seated replay keeps both players, the GM, and a reload, and a changed hit-point total is rejected.
 
-**Exit requirement:** Both confirmed defects resolved, existing regressions preserved and installed builds green.
+**Exit requirement:** Met at 3fc9fdf. Both confirmed defects are resolved, the regressions above passed on the installed wheel, and the macOS and Windows rules-core builds are green.
 
 ---
 
