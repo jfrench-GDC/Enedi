@@ -1,8 +1,5 @@
 <p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/enedi/lockup-balanced.png">
-    <img src="brand/enedi/lockup.svg" alt="Enedi Engine" width="360">
-  </picture>
+  <img src="site/assets/enedi/wordmark.svg" alt="Enedi" width="420">
 </p>
 
 Enedi is a no-code engine for tabletop play. An author builds the rules and the scenario in Studio, playtests them automatically, and then runs the same work with an AI dungeon master or a human GM. Creators sell rules, scenarios, and assets on the marketplace. Players add that work to a library and play it.
@@ -17,19 +14,16 @@ The source is public so it can be read. It is not open source. Do not copy it, f
 
 ## Brand
 
-The mark is three wedges, a four-sided die. The word people read is **Enedi**. **ENGINE** sits under it, smaller and right-aligned. The cuneiform 𒂊𒉈𒁲 is the name's origin (play, game, dance). It is not used as chrome.
+The mark is two standing stones. The name is cut in the same ink, with a red rule under the word. Studio and the site use this folk palette.
 
 | | | |
 | --- | --- | --- |
-| Ink | `#1B2838` | Field, chrome, the mark on a light ground |
-| Ink deep | `#121A24` | Raised panels |
-| Ink raise | `#243447` | Borders, selected plates |
-| Bone | `#E8DCC8` | Type and the mark on a dark ground |
-| Bone 2 | `#F4EBDD` | Soft bone |
-| Brass | `#C6A15A` | Accent |
-| Muted | `#C4B7A4` | Secondary type |
+| Ink | `#181511` | The ground, the wordmark, the mark |
+| Bone | `#F5E8D0` | Type on ink |
+| Red | `#851F1B` | The rule under the name, and the accent |
+| Muted | `#5C5348` | Secondary type |
 
-Display type is Fraunces. Interface type is Outfit. The kit, the spacing, and the lockup files are in [brand/enedi](brand/enedi).
+Headlines are IM Fell English. Labels are IM Fell English SC. Body type is Alegreya. The wordmark and the stones are in [site/assets/enedi](site/assets/enedi).
 
 ## Author
 
