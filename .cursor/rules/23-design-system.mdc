@@ -1,0 +1,21 @@
+---
+description: Apply the Enedi pattern catalogue and verify the affected workflow
+globs:
+  - "design/**/*"
+  - "site/**/*.html"
+  - "site/**/*.css"
+  - "site/**/*.js"
+  - "studio/src/**/*.rs"
+  - "engine/dmcore/web/**/*.html"
+  - "engine/dmcore/web/**/*.js"
+  - "engine/dmcore/web/**/*.css"
+alwaysApply: false
+---
+
+For visible work, read `design/DESIGN.md` and `design/system/README.md`. Find the affected screen and component in `design/system/system.json`. Use its anatomy, behaviour and check in the review. Inspect the matching v1.3 PNG for authoring tasks and the current running surface for regressions. Existing quality and acceptance rules still apply.
+
+`tokens.proposal` (spacing, motion, touch size, component review checks, marketplace) is a starting point, not a shipped requirement. A pattern check reviews the interface. It does not add or replace a row in `docs/acceptance/requirements.yaml`.
+
+Reuse `studio/src/shell.rs`, `studio/src/paper.rs` or the site frames. Search for existing consumers before changing a shared token. Regenerate exports after source changes. Do not import the example lab into production.
+
+For a binding, demonstrate authoring, save, reopen, execution and the visible consequence. Include one unrelated control and one refusal or invalid path. Check the real Rust path against `docs/acceptance/requirements.yaml`. Never count an HTML example as native evidence. List the captures, checks run and any remaining gap.

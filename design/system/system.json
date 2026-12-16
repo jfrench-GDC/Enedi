@@ -1,0 +1,467 @@
+{
+  "tokens": {
+    "version": "1.0.0-rc.1",
+    "palette": {
+      "ink-deep": "#100E0C",
+      "ink-raise": "#2A2622",
+      "bone-2": "#FBF3E4",
+      "reading": "#2B2119",
+      "reading-soft": "#715F4D",
+      "kicker": "#C4AA88",
+      "paper": "#F5E8D0",
+      "ink": "#181511",
+      "oxblood": "#851F1B"
+    },
+    "spacingPx": [
+      4,
+      6,
+      8,
+      12,
+      16,
+      24,
+      32,
+      48,
+      64
+    ],
+    "layoutPx": {
+      "rail": 220,
+      "inspector-min": 315,
+      "inspector-max": 388,
+      "compact-at": 1200,
+      "compact-rail": 183,
+      "compact-inspector": 296,
+      "menu-at": 1020,
+      "menu-inspector": 314,
+      "drawer-at": 780,
+      "drawer-max": 360,
+      "single-at": 550,
+      "page": 23,
+      "narrow-y": 19,
+      "narrow-x": 17,
+      "inspector-y": 29,
+      "inspector-x": 25,
+      "control": 36,
+      "touch": 44,
+      "public": 48,
+      "public-primary": 52,
+      "gap": 7,
+      "focus": 2,
+      "offset": 3,
+      "radius": 0
+    },
+    "layoutFluid": {
+      "inspector": "25vw",
+      "drawer": "93vw",
+      "title": "clamp(30px, 3vw, 44px)"
+    },
+    "type": {
+      "title": "IM Fell English",
+      "label": "IM Fell English SC",
+      "body": "Alegreya",
+      "diagnostic": "ui-monospace",
+      "marketing": "Fraunces"
+    },
+    "typePx": {
+      "body": 17,
+      "wide": 18,
+      "row": 21
+    },
+    "motionMs": {
+      "feedback": 120,
+      "drawer": 180,
+      "reduced": 0
+    },
+    "proposal": [
+      "spacingPx",
+      "motionMs",
+      "layoutPx.touch",
+      "component review checks",
+      "marketplace"
+    ],
+    "pairs": {
+      "text.success.on-paper": {
+        "fg": "#146B30",
+        "bg": "#F5E8D0",
+        "ratio": 5.46
+      },
+      "text.success.on-ink": {
+        "fg": "#7DDBA0",
+        "bg": "#181511",
+        "ratio": 10.84
+      },
+      "text.warning.on-paper": {
+        "fg": "#6B4A1E",
+        "bg": "#F5E8D0",
+        "ratio": 6.61
+      },
+      "text.warning.on-ink": {
+        "fg": "#E6C27A",
+        "bg": "#181511",
+        "ratio": 10.71
+      },
+      "text.danger.on-paper": {
+        "fg": "#8E241C",
+        "bg": "#F5E8D0",
+        "ratio": 7.17
+      },
+      "text.danger.on-ink": {
+        "fg": "#F0A090",
+        "bg": "#181511",
+        "ratio": 8.78
+      },
+      "focus.on-paper": {
+        "fg": "#851F1B",
+        "bg": "#F5E8D0",
+        "ratio": 7.85
+      },
+      "focus.on-ink": {
+        "fg": "#F5E8D0",
+        "bg": "#181511",
+        "ratio": 15.02
+      },
+      "action.primary": {
+        "fg": "#F5E8D0",
+        "bg": "#851F1B",
+        "ratio": 7.85
+      },
+      "text.muted.on-paper": {
+        "fg": "#5C5348",
+        "bg": "#F5E8D0",
+        "ratio": 6.22
+      },
+      "text.muted.on-ink": {
+        "fg": "#C9BBA8",
+        "bg": "#181511",
+        "ratio": 9.67
+      }
+    }
+  },
+  "components": [
+    {
+      "family": "Navigation",
+      "name": "Workspace rail",
+      "anatomy": "Group label, icon, destination, current marker",
+      "behavior": "Use four groups in v1.3 order. On ink, mark the selection with a raised plate, a leading rule and current semantics.",
+      "check": "Collapse to Menu. Choose Book, reopen and check the same item is current."
+    },
+    {
+      "family": "Navigation",
+      "name": "Project bar",
+      "anatomy": "Project, location, save state, action",
+      "behavior": "Keep the draft name readable. Move secondary commands to overflow before the main action wraps.",
+      "check": "Use a long ruleset name at 360px. Save and Try It remain reachable."
+    },
+    {
+      "family": "Navigation",
+      "name": "Inspector",
+      "anatomy": "Selection, labelled fields, close action",
+      "behavior": "Show one object on ink. On narrow screens open a labelled modal drawer with an explicit close control.",
+      "check": "Close with Escape. Focus returns to the exact row and its edit survives."
+    },
+    {
+      "family": "Navigation",
+      "name": "Return link",
+      "anatomy": "Source title, destination, return anchor",
+      "behavior": "Capture the selected object and scroll position. Use an underlined link on paper or bone link on ink.",
+      "check": "Follow a passage to Compare and return to the same paragraph."
+    },
+    {
+      "family": "Controls",
+      "name": "Primary button",
+      "anatomy": "Verb, optional icon, pending label",
+      "behavior": "Use the illustrated primary frame in public pages and a square oxblood fill in Studio. Lock during submission.",
+      "check": "Press Enter twice during a save. Only one write occurs and focus remains visible."
+    },
+    {
+      "family": "Controls",
+      "name": "Secondary action",
+      "anatomy": "Verb, outline, visible focus",
+      "behavior": "Use button-outline.svg on paper and a contrasting keyline on ink. Give Cancel a predictable position.",
+      "check": "Tab through both actions. Cancel leaves the stored value unchanged."
+    },
+    {
+      "family": "Controls",
+      "name": "Choice group",
+      "anatomy": "Legend, labelled options, selected mark",
+      "behavior": "Use radio semantics for one choice and checks for many. Pair the filled selection with a tick or explicit text.",
+      "check": "Arrow between radio choices. Space toggles an independent checkbox."
+    },
+    {
+      "family": "Controls",
+      "name": "Icon action",
+      "anatomy": "Metaphor, name, hit area",
+      "behavior": "Use the gear for Engine and tome for Book. A hidden label is acceptable only for a familiar repeated action.",
+      "check": "Check its accessible name without hovering and activate by keyboard."
+    },
+    {
+      "family": "Fields",
+      "name": "Name field",
+      "anatomy": "Persistent label, draft, inline message",
+      "behavior": "Use a light field on paper or deep ink in an inspector. Preserve text on validation failure.",
+      "check": "Submit whitespace. Identify the field, suggest a name and keep focus nearby."
+    },
+    {
+      "family": "Fields",
+      "name": "Engine value",
+      "anatomy": "Name, type, unit, bounds, consumers",
+      "behavior": "Show the defined value and any local override separately. Accept intermediate input before validating.",
+      "check": "Enter an out-of-range value. Explain the range and keep the last valid run intact."
+    },
+    {
+      "family": "Fields",
+      "name": "Reference picker",
+      "anatomy": "Search, type, matched name, source",
+      "behavior": "Offer compatible targets. Save the stable key while showing a human name. Keep broken links visible.",
+      "check": "Rename a target, then remove it. The first resolves and the second offers repair."
+    },
+    {
+      "family": "Fields",
+      "name": "Filter and search",
+      "anatomy": "Label, query, clear, result count",
+      "behavior": "Keep the query on return. Announce the settled count. Make Clear available on both surfaces.",
+      "check": "A query with no matches offers Clear filters without suggesting project creation."
+    },
+    {
+      "family": "Feedback",
+      "name": "Save status",
+      "anatomy": "State, scope, recovery",
+      "behavior": "Use a single location for Unsaved, Saving, Saved or Save failed. Acknowledge only a durable write.",
+      "check": "Simulate a failed save. Retry uses the same draft and never reports early success."
+    },
+    {
+      "family": "Feedback",
+      "name": "Validation issue",
+      "anatomy": "Severity word, cause, target, repair",
+      "behavior": "Pair an on-surface danger colour with precise text. Link the summary to the offending control.",
+      "check": "Choose the issue. Open its parent step and move focus to the missing reference."
+    },
+    {
+      "family": "Feedback",
+      "name": "Confirmation",
+      "anatomy": "Named object, effect, safe exit",
+      "behavior": "Reserve interruption for irreversible changes. List dependencies and offer reassignment where possible.",
+      "check": "Escape cancels deletion. Restore focus without changing any references."
+    },
+    {
+      "family": "Feedback",
+      "name": "Empty collection",
+      "anatomy": "Object name, next step, help",
+      "behavior": "Give a new collection one creation action. Distinguish loading, unavailable data and filtered results.",
+      "check": "Open offline. Keep existing work and provide Retry instead of showing an empty draft."
+    },
+    {
+      "family": "Authoring",
+      "name": "Procedure row",
+      "anatomy": "Name, purpose, operation count, open",
+      "behavior": "Use an ink title on paper, thin separators and one destination. Count executable operations separately.",
+      "check": "Open a procedure from Engine and verify the same identity in Try It."
+    },
+    {
+      "family": "Authoring",
+      "name": "Ordered step",
+      "anatomy": "Order, verb, input, output, state",
+      "behavior": "Distinguish a reference from an operation. Offer Move up and Move down alongside drag.",
+      "check": "Move a reader ahead of its producer. Flag the dependency and offer a way back."
+    },
+    {
+      "family": "Authoring",
+      "name": "Book binding",
+      "anatomy": "Passage, linked object, action",
+      "behavior": "Show a live title and the destination type. Preserve prose when a target is unlinked.",
+      "check": "Change the title once. Check the passage and inspector agree after reload."
+    },
+    {
+      "family": "Authoring",
+      "name": "Run trace",
+      "anatomy": "Inputs, branch, changes, reset",
+      "behavior": "Show resolved values and their sources in reading order. Keep unchanged controls available for comparison.",
+      "check": "Reset a run. Restore the fixture while retaining the authored draft."
+    },
+    {
+      "family": "Tabletop",
+      "name": "Spend choice",
+      "anatomy": "Resource, cost, balance, consequence",
+      "behavior": "Write the cost before the choice. Identify insufficient resources without relying on a disabled tint.",
+      "check": "Try at zero, then at one. A refusal spends nothing and a committed attempt spends once."
+    },
+    {
+      "family": "Tabletop",
+      "name": "Roll result",
+      "anatomy": "Die, modifier, target, outcome",
+      "behavior": "Use lining figures with a text equation. Keep the final result readable when motion is off.",
+      "check": "Skip animation and check the equation, outcome and history agree."
+    },
+    {
+      "family": "Tabletop",
+      "name": "Knowledge entry",
+      "anatomy": "Subject, discovery, audience, source",
+      "behavior": "Record what this character knows. Protect hidden detail in previews and accessible descriptions.",
+      "check": "Compare two player views before and after a reveal. Only the intended audience gains the clue."
+    },
+    {
+      "family": "Tabletop",
+      "name": "Scene object",
+      "anatomy": "Name, state, available actions",
+      "behavior": "Lead with what can be attempted. Keep discovery distinct from a physical change to the object.",
+      "check": "Study the wax. The journal can change while the barrel remains sealed."
+    }
+  ],
+  "screens": [
+    {
+      "id": "overview",
+      "name": "Overview",
+      "intent": "Where can I begin?",
+      "action": "Name the draft in the inspector. Give each count a clear noun and lead with the five starting tasks.",
+      "proof": "A blank project can create its first procedure. Returning updates the count and preserves the project."
+    },
+    {
+      "id": "engine",
+      "name": "Engine",
+      "intent": "What can this ruleset do?",
+      "action": "Group procedures by purpose. Show the number with operations separately from the whole catalogue.",
+      "proof": "Search by a human title and open the same object after a rename. Filtered counts must match the list."
+    },
+    {
+      "id": "procedure",
+      "name": "Look harder",
+      "intent": "Which decision changes the result?",
+      "action": "Select Compare in the ordered steps. Show its source, target and branches in the inspector.",
+      "proof": "A change to the referenced difficulty affects the next run. A local override is clearly labelled."
+    },
+    {
+      "id": "nested-step",
+      "name": "Nested reference",
+      "intent": "What does this passage invoke?",
+      "action": "Keep the parent visible. Label explanatory references separately from executable calls and provide a path to the target.",
+      "proof": "Opening Bind a character preserves the parent selection. A broken target offers repair and cannot silently pass as a run."
+    },
+    {
+      "id": "engine-values",
+      "name": "Engine values",
+      "intent": "Who reads this number?",
+      "action": "Show the type, allowed domain, default and linked readers. Open a reader directly from the inspector.",
+      "proof": "Edit the source once. Re-run a linked check and an independent control. Only the linked check follows the change."
+    },
+    {
+      "id": "character",
+      "name": "Characters",
+      "intent": "How does the sheet affect play?",
+      "action": "Bind a track or die face to a named rule. Show its current availability beside the definition.",
+      "proof": "Change a face and verify both the displayed proficiency and spend eligibility."
+    },
+    {
+      "id": "kit",
+      "name": "Kit",
+      "intent": "What can this instrument do?",
+      "action": "Associate a die, token or card with a procedure. Describe when the instrument can be chosen.",
+      "proof": "Remove the item in a test fixture. Dependent choices explain why they are unavailable."
+    },
+    {
+      "id": "world",
+      "name": "World",
+      "intent": "Where can an action take place?",
+      "action": "Give a location a stable identity. Connect exits and relevant objects through named pickers.",
+      "proof": "Rename a location. Verify the board, scenario and movement target still agree."
+    },
+    {
+      "id": "table",
+      "name": "Table Designer",
+      "intent": "How is the scene arranged?",
+      "action": "Select a placed object on the board and expose its linked source in the inspector. Offer a list route too.",
+      "proof": "Move it by keyboard. Reopen the table and verify placement and identity survive."
+    },
+    {
+      "id": "book",
+      "name": "Book",
+      "intent": "Which rule supports this passage?",
+      "action": "Write the instruction first. Bind the selected passage to a value or procedure and offer Open in Engine.",
+      "proof": "Follow the link, edit the target and return. Keep the passage and restore the reading position."
+    },
+    {
+      "id": "scenario",
+      "name": "Scenario",
+      "intent": "What is true at the outset?",
+      "action": "Place the sealed barrel and its clue here. Keep authored starting conditions distinct from campaign discoveries.",
+      "proof": "Start two fresh campaigns. Learning the clue in one leaves the other untouched."
+    },
+    {
+      "id": "gm-desk",
+      "name": "GM desk",
+      "intent": "What can I reveal now?",
+      "action": "Separate private context from the player preview. Name the audience and consequence before revealing.",
+      "proof": "Inspect the player view and its history before and after the reveal. No hidden detail travels early."
+    },
+    {
+      "id": "try-it",
+      "name": "Try It",
+      "intent": "What happens with these inputs?",
+      "action": "Choose a runnable procedure. Show the fixture, cost, comparison and resulting changes in order.",
+      "proof": "Run twice from the same fixture. Results agree and no live campaign resources change."
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "intent": "What still needs attention?",
+      "action": "Group findings by consequence. Link each one to its exact object and provide a route back.",
+      "proof": "Repair a missing input, rerun review and remove only the resolved finding."
+    }
+  ],
+  "chapters": [
+    {
+      "title": "A rule you can play",
+      "intro": "Make your own tabletop RPG and play it with friends.",
+      "a": "A designer writes what happens when someone studies a seal. A GM hides a clue in the wax. A player sees a sigil and remembers an old case. Each person meets the same rule in a different form.",
+      "b": "Use the designer’s words throughout. A rule named Look harder should keep that name in the Book, the editor, the test trace and the table history.",
+      "c": "Separate the ruleset, the scenario and the campaign in copy. The first defines what can happen. The second places the clue. The third remembers who found it.",
+      "art": "hero-woodcut"
+    },
+    {
+      "title": "Voice at the table",
+      "intro": "Start with the thing a person wants to do.",
+      "a": "For the designer, say “Choose the value this check reads.” For the GM, say “Place a clue on the barrel.” For the player, say “Study the wax.”",
+      "b": "Write consequences before commitment. “Spend 1 Vision to study the wax. A miss still costs 1 Vision.” Give the decision a short label such as “Spend 1 Vision”.",
+      "c": "Explain a refusal where the action would be. “Charles has no Vision left. Choose another approach.” Keep the action discoverable and the player’s place intact.",
+      "art": "spoken-door"
+    },
+    {
+      "title": "The illustrated page",
+      "intro": "Let the picture establish the place. Let the text carry the decision.",
+      "a": "Use the standing stones for arrival, the cloister for making and the church for play. Give a woodcut room to keep its broken edges. Keep the moon and silhouette in frame.",
+      "b": "Set type beside the drawing. A wide crop may sit behind a title if a solid ink area protects every letter. Keep grain away from small numerals, focus rings and form fields.",
+      "c": "Describe a meaningful image once, for example “Two standing stones beneath a red moon.” Hide ornamental repeats from assistive technology. Pair action icons with verbs.",
+      "art": "studio-cloister"
+    },
+    {
+      "title": "Public pages",
+      "intro": "Show a decision a visitor could make in a game.",
+      "a": "Open on bone with the drawn lockup, a plain promise and one invitation. Follow it with a playable example or a short walkthrough. Keep the navigation on paper.",
+      "b": "Explain the wax, the cost and the consequence in that order. Give the visitor an honest route back from the example. Label recordings and prototypes clearly.",
+      "c": "On a phone, keep the promise and action together. Move the illustration below them when space runs out. Check that the caption and link survive text enlargement.",
+      "art": "closing-stones"
+    },
+    {
+      "title": "Enedi Studio",
+      "intro": "Keep the author’s work on the page and the tools at its edges.",
+      "a": "A designer arriving from the Book should find the linked procedure selected, with its name and source visible. Returning restores the passage and insertion point.",
+      "b": "Keep one inspector tied to the current selection. A dirty field must survive a drawer closing or present an explicit decision before losing work.",
+      "c": "Use a blank project as the first test. Name a ruleset, add a value, create a procedure, connect a passage and run it. Reopen the saved draft and verify the link.",
+      "art": "resolved-book"
+    },
+    {
+      "title": "Play and the GM desk",
+      "intro": "Tell each person what they can do and what has changed.",
+      "a": "Frame the scene in ink. Present the subject, cost and available choices close together. Give a roll a stable textual result even if the animation is skipped.",
+      "b": "A GM can inspect a hidden clue. A player sees only authorised knowledge. Remove secrets from player payloads, accessible names, logs and history as well as the screen.",
+      "c": "Reconnect after a spend. The player should recover the same result and balance. The designer’s test run must leave the live campaign untouched.",
+      "art": "table-church"
+    },
+    {
+      "title": "Library and marketplace",
+      "intro": "Help people recognise their work and understand what they will acquire.",
+      "a": "In a library, lead with title, kind, creator and last change. Separate opening a campaign from editing its ruleset. Show a useful first action when the shelf is empty.",
+      "b": "For a future listing, include authorship, edition, dependencies, licence and compatibility before the action. Distinguish an owned edition from an available update.",
+      "c": "This is a proposed pattern. Only expose a transaction when purchasing, entitlement and recovery work. Preserve the previous installed edition on failure.",
+      "art": "recorded-letter"
+    }
+  ]
+}

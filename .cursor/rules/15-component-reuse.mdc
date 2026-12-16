@@ -9,6 +9,6 @@ alwaysApply: false
 
 # Component reuse
 
-Use the shared control that already has the role: `paper.rs` for a Book column, `shell` tokens for chrome, `site/assets/enedi/ui/` frames for light controls, `design/tokens.yaml` for status text.
+Use the shared control that already has the role: `paper.rs` for a Book column, `shell` tokens for chrome, `site/assets/enedi/ui/` frames for light controls, `design/tokens.yaml` for status text. Search `design/system/system.json` for the role before adding a widget.
 
 A new widget needs a reason the shared one cannot carry the behaviour. Record that control in `design/components/` when it becomes shared. Do not invent a second button, chip, or inspector style for one screen.
