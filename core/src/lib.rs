@@ -1,4 +1,5 @@
-//! In-process authoring compiler. Typed rehearsal stays separate from live execution.
+//! In-process authoring compiler. Rehearsal walks an authoring case and the
+//! executor walks a campaign procedure. A check's margin is [`resolution`].
 mod catalogues;
 mod compiler;
 pub mod executor;
@@ -7,8 +8,10 @@ pub mod model;
 pub mod offers;
 pub mod rehearsal;
 pub mod replay;
+mod resolution;
 pub use compiler::{compile, Report};
 use model::Ruleset;
+pub use model::AUTHORING_FORMAT;
 use serde_json::{json, Value};
 
 /// Every field is classified by its owning subdocument. Only rules and the
@@ -43,8 +46,31 @@ pub fn schema() -> Value {
     s
 }
 
+/// Missing or non-`authoring_v2` format is a compile diagnostic. Other parse
+/// failures stay serde errors. The diagnostic object is `{path, code, message}`.
+fn unknown_format(value: &Value) -> Option<Report> {
+    if value.get("format").and_then(Value::as_str) == Some(AUTHORING_FORMAT) {
+        return None;
+    }
+    let message = match value.get("format") {
+        None => format!("missing format; expected {AUTHORING_FORMAT}"),
+        Some(found) => format!("unknown format {found}; expected {AUTHORING_FORMAT}"),
+    };
+    let mut report = Report::default();
+    report.diagnostics.push(compiler::Diagnostic {
+        path: "/format".into(),
+        code: "UNKNOWN_FORMAT",
+        message,
+    });
+    Some(report)
+}
+
 pub fn compile_json(source: &str) -> Result<String, serde_json::Error> {
-    let doc: Ruleset = serde_json::from_str(source)?;
+    let value: Value = serde_json::from_str(source)?;
+    if let Some(report) = unknown_format(&value) {
+        return serde_json::to_string(&report);
+    }
+    let doc: Ruleset = serde_json::from_value(value)?;
     serde_json::to_string(&compile(&doc))
 }
 
@@ -139,6 +165,7 @@ mod python {
     }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
@@ -155,5 +182,68 @@ mod python {
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;
         m.add_function(wrap_pyfunction!(replay_close, m)?)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn minimal(format: Option<&str>) -> String {
+        let mut doc = json!({
+            "rules": {
+                "owners": [], "fields": [], "facts": [], "tracks": [], "resources": [],
+                "dice": [], "zones": [], "decks": [], "object_types": [], "templates": [],
+                "places": [], "connections": [], "climates": [], "conditions": [],
+                "clocks": [], "tables": [], "values": [], "procedures": [], "actions": [],
+                "seats": [], "book_entries": [], "book_links": []
+            },
+            "presentation": {"title": "", "labels": {}, "advice": [], "panels": []}
+        });
+        if let Some(format) = format {
+            doc["format"] = json!(format);
+        }
+        doc.to_string()
+    }
+
+    fn compiled(source: &str) -> Value {
+        serde_json::from_str(&compile_json(source).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn format_constant_is_the_only_schema_value() {
+        assert_eq!(
+            serde_json::to_value(model::Version::AuthoringV2).unwrap(),
+            json!(AUTHORING_FORMAT)
+        );
+        assert_eq!(
+            schema()["$defs"]["Version"]["enum"],
+            json!([AUTHORING_FORMAT])
+        );
+    }
+
+    #[test]
+    fn unknown_or_missing_format_is_a_diagnostic() {
+        let ok = compiled(&minimal(Some(AUTHORING_FORMAT)));
+        assert_eq!(ok["diagnostics"], json!([]));
+        assert_eq!(ok["plan"]["format"], json!(AUTHORING_FORMAT));
+
+        let missing = compiled(&minimal(None));
+        let unknown = compiled(&minimal(Some("authoring_v1")));
+        for report in [&missing, &unknown] {
+            assert_eq!(report["plan"], Value::Null);
+            assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+            assert_eq!(report["diagnostics"][0]["path"], "/format");
+            assert_eq!(report["diagnostics"][0]["code"], "UNKNOWN_FORMAT");
+        }
+        assert_eq!(
+            missing["diagnostics"][0]["message"],
+            "missing format; expected authoring_v2"
+        );
+        assert_eq!(
+            unknown["diagnostics"][0]["message"],
+            "unknown format \"authoring_v1\"; expected authoring_v2"
+        );
     }
 }

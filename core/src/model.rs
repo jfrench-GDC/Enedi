@@ -18,6 +18,8 @@ macro_rules! choices {
         pub enum $name { $($key),* }
     };
 }
+/// The only saved authoring document format.
+pub const AUTHORING_FORMAT: &str = "authoring_v2";
 choices!(Version { AuthoringV2 });
 choices!(Scope {
     Character,

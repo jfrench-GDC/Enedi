@@ -436,14 +436,17 @@ impl<'a> Trial<'a> {
                         return Err("Expected a number".into());
                     };
                     let dc = self.amount(against)?;
-                    let margin = n.checked_sub(dc).ok_or("Margin overflow")?;
+                    let margin = crate::resolution::margin(n, dc)?;
                     let scope = self.scopes.last_mut().ok_or("Missing result")?;
-                    scope.outputs.insert(output.clone(), margin >= 0);
+                    scope
+                        .outputs
+                        .insert(output.clone(), crate::resolution::succeeds(margin));
                     scope.captures.insert(
                         capture.clone(),
                         json!({"faces":[n],"readings":{"margin":margin}}),
                     );
-                    self.events.push(json!({"capture":capture,"value":n,"threshold":dc,"margin":margin,"outputs":{(output):margin>=0}}));
+                    let passed = crate::resolution::succeeds(margin);
+                    self.events.push(json!({"capture":capture,"value":n,"threshold":dc,"margin":margin,"outputs":{(output):passed}}));
                 }
                 Step::Pay { cost } => self.pay(std::slice::from_ref(cost))?,
                 Step::Effect { effect } => self.effects(std::slice::from_ref(effect), depth),

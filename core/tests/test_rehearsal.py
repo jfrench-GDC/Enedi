@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dmcore.core_bridge import compile_authoring, import_checks, rehearse_authoring
+from dmcore.core_bridge import RUST, compile_authoring, import_checks, rehearse_authoring, run as execute
 from dmcore.procedures import ProcedureError, run
 
 HERE = Path(__file__).parent
@@ -31,13 +31,16 @@ def test_real_profile_preserved_and_twenty_faces_match_then_change_only_the_boun
     assert first["plan_digest"] == compile_authoring(draft)["digest"]
     for pos, receipt in enumerate(first["receipts"], 1):
         legacy = run(profile["procedures"], "check-1", {"actor": "ada"}, force={"roll": [pos]})
+        played = execute(RUST, profile["procedures"], "check-1", {"actor": "ada"}, force={"roll": [pos]})
         result = receipt["trace"][-1]
         assert receipt["accepted"]
-        assert receipt["outputs"] == result["outputs"] == legacy["outputs"]
-        assert receipt["captures"]["roll"]["faces"] == legacy["captures"]["roll"]["faces"]
-        assert receipt["captures"]["roll"]["readings"]["margin"] == result["margin"]
+        assert receipt["outputs"] == result["outputs"] == legacy["outputs"] == played["outputs"]
+        assert receipt["captures"]["roll"]["faces"] == legacy["captures"]["roll"]["faces"] == played["captures"]["roll"]["faces"]
+        margin = legacy["captures"]["roll"]["readings"]["margin"]
+        assert receipt["captures"]["roll"]["readings"]["margin"] == result["margin"] == margin
+        assert played["captures"]["roll"]["readings"]["margin"] == margin
         assert result["value"] == legacy["captures"]["roll"]["faces"][0]
-        assert result["margin"] == legacy["captures"]["roll"]["readings"]["margin"]
+        assert result["margin"] == margin
     draft["rules"]["values"][0]["initial"]["number"] = 14
     second = rehearse_authoring(draft, case)
     assert second["plan_digest"] != first["plan_digest"]

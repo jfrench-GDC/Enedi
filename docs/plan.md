@@ -11,8 +11,8 @@ Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/DungeonMa
 | Phase | Focus | Status |
 |---|---|---|
 | P0 | Correctness and stability | Complete at 3fc9fdf. Rules core is green on macOS and Windows. |
-| P1A | Rust engine migration | R1–R6 cover the supported procedure lifecycle. `engine/tests/test_rust_authority.py` runs that lifecycle with Python gameplay evaluation disabled. Items 09–12, 22, and 24 are still open. |
-| P1B | Architecture and refactoring | After 22. Not while Python still has to be able to run a pinned campaign alone. |
+| P1A | Rust engine migration | Complete. R1–R6 and items 09–12, 22, and 24. |
+| P1B | Architecture and refactoring | Next. Parked while a saved Python pin still has to run a campaign. |
 | P1C | Complete executable rules systems | Partially implemented |
 | P2 | Rules editor and v1.3 parity | Outstanding pass |
 | P3 | Wider Studio UI and usability | Outstanding pass |
@@ -59,12 +59,12 @@ This is the highest priority after P0.
 
 ## Compiler and runtime architecture
 
-- [ ] **09** — Establish one canonical, versioned authoring schema.
-- [ ] **10** — Compile the complete editable Studio document.
-- [ ] **11** — Reconcile the v1 executor and v2 rehearsal engine.
-- [ ] **12** — Prove that every executable authoring field has a functioning runtime consumer.
+- [x] **09** — The authoring document format is `authoring_v2`. `compile_authoring` refuses a missing or other format with `UNKNOWN_FORMAT` at `/format`. Procedure documents of version 1 and 2 remain the play-plan IR.
+- [x] **10** — A blank Studio book compiles its procedures together with character, kit, world, and book advice. A field the procedure importer does not execute is a `NOT_EXECUTABLE` fault with a path. Built-in and non-blank families stay on their existing compiler.
+- [x] **11** — A check's margin is the total minus the target, and it succeeds when that margin is at least zero. Rehearsal and the live executor both call `resolution::margin`. Rehearsal still walks an authoring case. The executor still walks a campaign procedure. `core/tests/test_rehearsal.py` holds them to the same check.
+- [x] **12** — Every rules collection and all 11 procedure steps are indexed by the compiler, including owner scope, zone visibility, and book links. A presentation edit does not change the plan digest. An executable edit does. `engine/tests/test_field_consumers.py`.
 - [x] **22** — A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent.
-- [ ] **24** — Audit remaining native dependencies in Dicebound and other game families.
+- [x] **24** — Audit remaining native dependencies in Dicebound and other game families. The ledger is [docs/native-dependencies.md](native-dependencies.md). A new catalog campaign stays on its Python kernel. The Rust executor is recorded only for a procedures pin.
 
 ### Target architecture
 
@@ -88,7 +88,9 @@ This is the highest priority after P0.
 | AI and voice integrations | Python host |
 | Authoring interface | Studio |
 
-**Exit requirement:** Not met for the whole of P1A. The supported procedure lifecycle — project, refuse, play, end the turn, retry the same command, and replay — runs with Python gameplay evaluation disabled in `engine/tests/test_rust_authority.py`, which the rules-core job runs. A failed save, a stale decision, and a refusal's log entry are covered there too. Authoring, compilation, rehearsal, and items 09–12 and 24 are still open. Do not start P1B on the strength of R1–R6 alone.
+**Exit requirement:** Met. A new procedure campaign projects, refuses, plays, ends the turn, retries the same command, and replays with Python gameplay evaluation disabled in `engine/tests/test_rust_authority.py`, which the rules-core job runs. A failed save, a stale decision, and a refusal's log entry are covered there. The authoring format is `authoring_v2`. A blank Studio book compiles. A check's margin is `resolution::margin` for rehearsal and the live executor. The compiler indexes every rules collection. The family audit is [docs/native-dependencies.md](native-dependencies.md).
+
+The table above is that campaign's ownership. The host persists the campaign, draws the faces Rust names, and walks the replay log. A save already pinned to Python stays on Python. A catalog family stays on its Python kernel. P1B is the phase that removes the second walk and the Python gameplay path, once a pinned campaign no longer needs them.
 
 A rules-core pull request publishes that run as a **Rules core** artifact: the installed-bridge pytest output and the reference-tape result, tied to the commit. Enable Pull Request Artifacts in GitHub Feature Preview to see the Artifacts tab.
 
@@ -475,4 +477,4 @@ I'd apply these throughout development.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**The current instruction is to keep P1A open through the authoring schema.** Item 22's failure recovery is in the authority tests. A command that arrives with no id is a separate submission. The authoring schema is next. P1B stays parked until a pinned campaign no longer needs the Python rules path.
+**The current instruction is to leave P1B parked.** P1A is complete. A saved Python pin still has to be able to run, so the Python rules path stays until that compatibility is proven and removed.

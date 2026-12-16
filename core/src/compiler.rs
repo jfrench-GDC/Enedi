@@ -32,6 +32,22 @@ fn atom(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
+fn scope_name(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Character => "character",
+        Scope::Party => "party",
+        Scope::Object => "object",
+        Scope::Location => "location",
+        Scope::Global => "global",
+    }
+}
+fn visibility_name(visibility: Visibility) -> &'static str {
+    match visibility {
+        Visibility::Owner => "owner",
+        Visibility::Gm => "gm",
+        Visibility::Public => "public",
+    }
+}
 impl Checks {
     fn error(&mut self, path: &str, code: &'static str, message: impl Into<String>) {
         self.report.diagnostics.push(Diagnostic {
@@ -151,9 +167,17 @@ pub fn compile(doc: &Ruleset) -> Report {
     let r = &doc.rules;
     let mut owners = BTreeSet::new();
     for (i, o) in r.owners.iter().enumerate() {
+        let path = format!("/rules/owners/{i}");
         if !atom(&o.id) || !owners.insert(&o.id) {
-            c.error(&format!("/rules/owners/{i}/id"), "INVALID_OWNER", &o.id);
+            c.error(&format!("{path}/id"), "INVALID_OWNER", &o.id);
+            continue;
         }
+        // Scope is part of the saved owner. The index key reads it.
+        c.register(
+            format!("{}.owner.{}", o.id, scope_name(o.scope)),
+            "owner",
+            path,
+        );
     }
     let mut windows = BTreeMap::new();
     macro_rules! register {
@@ -266,6 +290,11 @@ pub fn compile(doc: &Ruleset) -> Report {
         }
     });
     each!(zones, "zone", |x, key, path| {
+        c.register(
+            format!("{key}.visibility.{}", visibility_name(x.visibility)),
+            "visibility",
+            format!("{path}/visibility"),
+        );
         if usage.get(key.as_str()).copied().unwrap_or(0) > x.capacity as usize {
             c.error(path, "ZONE_FULL", key)
         }
@@ -484,6 +513,15 @@ pub fn compile(doc: &Ruleset) -> Report {
     }
     for (i, link) in r.book_links.iter().enumerate() {
         let path = format!("/rules/book_links/{i}");
+        // Reference checks alone leave no index entry when the link is valid.
+        c.register(
+            format!(
+                "link.{i}.{}.{}.{}",
+                link.procedure, link.chapter, link.entry
+            ),
+            "link",
+            path.clone(),
+        );
         // The procedure reads the entry. Its own reference is checked separately.
         if c.kinds.get(&link.procedure) != Some(&"procedure") {
             c.error(

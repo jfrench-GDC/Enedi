@@ -1414,7 +1414,10 @@ impl Runner {
         } else {
             None
         };
-        let margin = against.map(|n| final_total - n);
+        let margin = match against {
+            Some(n) => Some(crate::resolution::margin(final_total, n)?),
+            None => None,
+        };
         let successes_n = successes.unwrap_or(final_total);
         self.store_roll(step, &faces, successes_n, margin.unwrap_or(0));
         let idx = self.stack.len() - 1;
@@ -2563,7 +2566,10 @@ impl Runner {
         } else {
             None
         };
-        let margin = against.map(|n| final_total - n);
+        let margin = match against {
+            Some(n) => Some(crate::resolution::margin(final_total, n)?),
+            None => None,
+        };
         let successes_n = successes.unwrap_or(final_total);
         self.store_mixed(step, &faces, &numbers, successes_n, margin.unwrap_or(0));
         let cap_name = name.to_string();
@@ -3028,7 +3034,7 @@ impl Runner {
             }));
         }
         if let (Some(_against), Some(margin)) = (against, margin) {
-            let text = if margin >= 0 {
+            let text = if crate::resolution::succeeds(margin) {
                 format!("succeeded by {margin}")
             } else {
                 format!("failed by {}", margin.abs())
@@ -4426,7 +4432,12 @@ fn recount(cap: &mut Value, step: &Value) {
     let final_total = base + bonus;
     let against = cap.get("against").and_then(i64_of);
     cap["readings"]["successes"] = json!(final_total);
-    cap["readings"]["margin"] = json!(against.map(|n| final_total - n).unwrap_or(final_total));
+    let scored = match against {
+        Some(n) => crate::resolution::margin(final_total, n)
+            .unwrap_or_else(|_| final_total.wrapping_sub(n)),
+        None => final_total,
+    };
+    cap["readings"]["margin"] = json!(scored);
     cap["value"] = json!(final_total);
 }
 

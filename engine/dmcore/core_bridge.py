@@ -24,6 +24,8 @@ RUST = "rust"
 EXECUTORS = (PYTHON, RUST)
 COMMAND_SCHEMA = 1
 RECEIPT_SCHEMA = 1
+# Same string Rust publishes as `AUTHORING_FORMAT` / `authoring_v2`.
+AUTHORING_FORMAT = "authoring_v2"
 
 _python_gameplay_enabled = True
 
@@ -62,7 +64,12 @@ def rust_available() -> bool:
 
 
 def compile_authoring(document: dict) -> dict:
-    """Compile the explicit authoring_v2 format. No runtime substitution."""
+    """Compile a document in ``AUTHORING_FORMAT``.
+
+    A missing format, or any other format string, comes back as a report
+    diagnostic ``UNKNOWN_FORMAT`` (``path``, ``code``, ``message``). No
+    runtime substitution.
+    """
     try:
         from enedi_core import compile_authoring as compile_json
     except ImportError as exc:
