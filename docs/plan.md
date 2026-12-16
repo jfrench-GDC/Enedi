@@ -51,9 +51,9 @@ This is the highest priority after P0.
 ## Engine authority
 
 - [x] **R1** — The ownership ledger is [docs/ownership.md](ownership.md). Each row names the Python caller, the Rust owner, the regression, and the condition for deleting the Python path.
-- [x] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result. A different payload is a conflict. Any other schema is refused.
+- [x] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result, including a rules refusal. A different payload is a conflict. A later change to the campaign does not reopen a stored refusal. Any other schema is refused.
 - [x] **R3** — A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`, `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A Python pin still uses that legacy path.
-- [x] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. Legacy pins and the GM desk prompt stay on the host.
+- [x] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE` instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
 - [x] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. The host still walks the action log so the saved roller stream stays intact.
 - [x] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign requires the Rust core. A save already pinned to Python, including played progress that never recorded an executor, stays on Python. An unknown pin is refused.
 
@@ -63,7 +63,7 @@ This is the highest priority after P0.
 - [ ] **10** — Compile the complete editable Studio document.
 - [ ] **11** — Reconcile the v1 executor and v2 rehearsal engine.
 - [ ] **12** — Prove that every executable authoring field has a functioning runtime consumer.
-- [ ] **22** — Establish atomic command execution, persistence and retry handling. A seated command that carries an id is stored once, and repeating that id does not tick again. A command with no id, and a crash between the roll and the commit, are still open.
+- [ ] **22** — Establish atomic command execution, persistence and retry handling. A seated command that carries an id is stored once, including a rules refusal, and the player desk, GM desk, and browser reuse that id. A save that fails after the roll restores the campaign stream and leaves the id free. A command that still arrives with no id is not idempotent.
 - [ ] **24** — Audit remaining native dependencies in Dicebound and other game families.
 
 ### Target architecture
@@ -475,4 +475,4 @@ I'd apply these throughout development.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**The current instruction is to keep P1A open through item 22.** R1–R6 now have the independent lifecycle test. The next engine work is atomic commands for submissions that carry no id, then the authoring schema. P1B stays parked until a pinned campaign no longer needs the Python rules path.
+**The current instruction is to keep P1A open through item 22.** Desks and the browser now keep a command id, and a stored refusal stays refused. Submissions that still arrive with no id are the remainder of item 22. The authoring schema is next. P1B stays parked until a pinned campaign no longer needs the Python rules path.

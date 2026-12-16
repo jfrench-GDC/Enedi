@@ -206,7 +206,10 @@ _PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
 def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict:
     """Actions, resources, and clocks. Rust owns them once the campaign is pinned."""
     pinned = executor or (engine.campaign.procedure_state or {}).get("executor")
-    if pinned == core_bridge.RUST and core_bridge.rust_available():
+    if pinned == core_bridge.RUST:
+        if not core_bridge.rust_available():
+            from .engine import EngineError
+            raise EngineError("EXECUTOR_UNAVAILABLE: this campaign is pinned to the Rust core")
         projected = core_bridge.offers(_offer_view(engine, runner, pc.id, pending))
         return {
             "waiting": projected["waiting"],
@@ -569,65 +572,118 @@ def gm_prompt(campaign):
             "allowed": pause["external"].get("allowed")}
 
 
-def cancel(engine, decision):
+def _command_id(value) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def cancel(engine, decision, command_id=None, *, record=True):
     """Decline an open hold. A choice that already started stays until it is answered."""
     from .engine import EngineError
-    from .session import atomic_play
+    from .session import atomic_play, replay_seated
 
-    pending = engine.campaign.procedure_state.get("pending")
-    if not pending or pending["decision"] != decision:
-        raise EngineError("That decision is no longer open")
-    pause = pending["session"]["pause"]
-    if not pause.get("automation"):
-        raise EngineError("This choice stays open until it is answered")
-    with atomic_play(engine):
-        result = _resume(engine, pending, {"option": "cancel"})
-        from .session import _log_action
+    command_id = _command_id(command_id)
+    spec = {"type": "procedure_cancel", "decision": decision}
+    if command_id:
+        spec["command_id"] = command_id
+    if record:
+        prior = replay_seated(engine, spec)
+        if prior is not None:
+            return prior
+    try:
+        pending = engine.campaign.procedure_state.get("pending")
+        if not pending or pending["decision"] != decision:
+            raise EngineError("That decision is no longer open")
+        pause = pending["session"]["pause"]
+        if not pause.get("automation"):
+            raise EngineError("This choice stays open until it is answered")
+        with atomic_play(engine):
+            result = _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
+            if record:
+                from .session import _command_identity, _log_action, _remember_command
 
-        _log_action(
-            engine,
-            {"type": "procedure_cancel", "actor": pending.get("actor")},
-            ok=True,
-            chooser="gm",
-        )
-        return result
-
-
-def answer(engine, decision, value):
-    """Called only by the GM action handler, under the table mutation lock."""
-    from .engine import EngineError
-    from .session import atomic_play
-
-    pending = engine.campaign.procedure_state.get("pending")
-    if not pending or pending["decision"] != decision:
-        raise EngineError("That decision is no longer open")
-    pause = pending["session"]["pause"]
-    with atomic_play(engine):
-        if pause.get("automation"):
-            if pause.get("participant") != "gm":
-                raise EngineError("The acting player resolves this")
-            if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
-                raise EngineError("Approve the action to continue")
-            result = _resume(engine, pending, {"option": "proceed"})
-            _note_gm_answer(engine, pending, value)
+                logged = {"type": "procedure_cancel", "actor": pending.get("actor")}
+                if command_id:
+                    logged["command_id"] = command_id
+                _log_action(engine, logged, ok=True, chooser="gm")
+                if command_id:
+                    _, digest = _command_identity(spec)
+                    _remember_command(engine, command_id, "procedure_cancel", digest, result)
             return result
-        if pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
-            raise EngineError("Choose an integer within the requested range")
-        result = _resume(engine, pending, {"value": value})
-        _note_gm_answer(engine, pending, value)
-        return result
+    except EngineError as exc:
+        _keep_refusal(engine, spec, command_id, exc, record=record)
+        raise
 
 
-def _note_gm_answer(engine, pending, value) -> None:
+def answer(engine, decision, value, command_id=None, *, record=True):
+    """Called by the GM action handler, under the table mutation lock.
+
+    ``record`` is false when ``execute_action`` already owns the command id, so
+    the same answer is not stored twice.
+    """
+    from .engine import EngineError
+    from .session import atomic_play, replay_seated
+
+    command_id = _command_id(command_id)
+    spec = {"type": "procedure_answer", "decision": decision, "value": value}
+    if command_id:
+        spec["command_id"] = command_id
+    if record:
+        prior = replay_seated(engine, spec)
+        if prior is not None:
+            return prior
+    try:
+        pending = engine.campaign.procedure_state.get("pending")
+        if not pending or pending["decision"] != decision:
+            raise EngineError("That decision is no longer open")
+        pause = pending["session"]["pause"]
+        with atomic_play(engine):
+            if pause.get("automation"):
+                if pause.get("participant") != "gm":
+                    raise EngineError("The acting player resolves this")
+                if str(value).strip().lower() not in {"proceed", "approve", "continue"}:
+                    raise EngineError("Approve the action to continue")
+                result = _resume(engine, pending, {"option": "proceed"}, command_id=command_id)
+            elif pause.get("participant") != "gm" or type(value) is not int or procedures._external_value(pause, value) is None:
+                raise EngineError("Choose an integer within the requested range")
+            else:
+                result = _resume(engine, pending, {"value": value}, command_id=command_id)
+            if record:
+                _note_gm_answer(engine, pending, value, command_id=command_id)
+                if command_id:
+                    from .session import _command_identity, _remember_command
+
+                    _, digest = _command_identity(spec)
+                    _remember_command(engine, command_id, "procedure_answer", digest, result)
+            return result
+    except EngineError as exc:
+        _keep_refusal(engine, spec, command_id, exc, record=record)
+        raise
+
+
+def _keep_refusal(engine, spec, command_id, exc, *, record) -> None:
+    """A delivered rules refusal keeps the id. A conflict is not a new outcome."""
+    if not record or not command_id or str(exc) == "command payload conflict":
+        return
+    from .session import _command_identity, _log_action, _remember_refusal
+
+    _, digest = _command_identity(spec)
+    _remember_refusal(engine, command_id, spec.get("type") or "", digest, str(exc))
+    try:
+        _log_action(engine, spec, ok=False, error=str(exc), chooser="gm")
+    except Exception:
+        return
+
+
+def _note_gm_answer(engine, pending, value, command_id=None) -> None:
     """The GM's decision is part of the action log, without the ephemeral ticket."""
     from .session import _log_action
 
-    _log_action(
-        engine,
-        {"type": "procedure_answer", "value": value, "actor": pending.get("actor")},
-        ok=True,
-        chooser="gm",
-    )
+    spec = {"type": "procedure_answer", "value": value, "actor": pending.get("actor")}
+    if command_id:
+        spec["command_id"] = command_id
+    _log_action(engine, spec, ok=True, chooser="gm")
 
 
 def _resume(engine, pending, choice, command_id=None):

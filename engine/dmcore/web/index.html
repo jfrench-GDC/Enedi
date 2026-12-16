@@ -2377,6 +2377,7 @@
 
 <script src="/dice.js"></script>
 <script src="/ui.js"></script>
+<script src="/commands.js"></script>
 <script src="/panels.js"></script>
 <script src="/chargen.js"></script>
 <script src="/panels/dicebound.js"></script>
@@ -2733,14 +2734,22 @@
   }
 
   async function api(path, body) {
-    const opts = body === undefined ? {} : {
+    const stamped = window.DMCommands && body !== undefined
+      ? DMCommands.stamp(path, body) : body;
+    const opts = stamped === undefined ? {} : {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(stamped),
     };
-    const res = await fetch(path, opts);
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (err) {
+      throw err;
+    }
     let data = null;
     try { data = await res.json(); } catch (_) { /* non-JSON */ }
+    if (window.DMCommands && res.status < 500) DMCommands.settle(path, stamped);
     if (!res.ok) {
       const err = new Error((data && data.error) || res.statusText || "request failed");
       err.data = data;

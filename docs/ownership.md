@@ -7,13 +7,13 @@ The host may assemble a snapshot, draw the faces Rust requests, and persist the 
 | Responsibility | Python today | Rust today | Remaining Python callers | Status | Regression | Removal criteria |
 |---|---|---|---|---|---|---|
 | Executor pin | `ensure_executor` records `procedure_state.executor` before the first projection | New campaigns resolve to `rust` | `procedure_play.ensure_executor` | Rust for new campaigns. Played progress with no pin stays `python` | `test_a_new_seat_is_pinned_before_its_first_projection` | No save still needs the legacy pin |
-| Seat projection | `_panel_actions` for a Python pin | `offers::offers` for a Rust pin | `procedure_play.panel` | Rust once the pin is rust | `test_rust_authority.py` | Delete `_panel_actions` when no Python pin remains |
+| Seat projection | `_panel_actions` for a Python pin | `offers::offers` for a Rust pin | `procedure_play.panel` | Rust once the pin is rust. A rust pin with no Rust core raises `EXECUTOR_UNAVAILABLE` | `test_a_rust_pin_does_not_project_through_python_when_rust_is_missing` | Delete `_panel_actions` when no Python pin remains |
 | Actor eligibility, guards, affordability, targeting | `_blocked` and `Runner._truth` for a Python pin | `offers::action_blocked` before `play` runs | `procedure_play._blocked`, `Runner.start` | Rust refuses a pinned action. Python is not called | `test_python_evaluation_stays_out_of_the_supported_lifecycle` | Delete `_blocked` when no Python pin remains |
 | Procedure resolution | `Runner.start` / `resume` | `executor::apply_command` `play`, `answer`, `cancel` | `core_bridge._python_command` | Rust for a rust pin. Python for a python pin | `test_procedure_play.py`, golden tapes | Tapes and legacy saves run on Rust |
 | Turn progression | `Runner.tick` | `end_turn` | `core_bridge.tick` for a Python pin | Rust for a rust pin | `test_a_logged_turn_replays_after_a_condition_expires` | Same as procedure resolution |
 | Dice faces | Host draws when Rust returns `waiting_roll` | Rust names the count and sides and refuses an illegal die | `core_bridge._supply_faces` | Host supplies faces. Rust interprets them | `a_finished_roll_keeps_its_faces_on_the_receipt` | Keep the host draw. It is not a second rules engine |
 | Command schema | Bridge sends schema 1 | Receipt carries `schema`, `digest`, and `id` | `core_bridge.apply_command` | Schema 1 is required. Any other schema is refused | `command_schema_is_required_and_unknown_versions_are_refused` | A new schema is an explicit version, not a silent field |
-| Command identity | `procedure_commands` stores the seated spec | `command_log` on the session refuses a second tick | `session.execute_action` when `command_id` is set | Same id and payload returns the stored result. A different payload conflicts | `a_repeated_command_does_not_tick_again_and_a_changed_payload_conflicts` | P1A-22 still owns commands that carry no id, and a crash between the roll and the commit |
+| Command identity | `procedure_commands` stores the seated outcome, including a rules refusal | `command_log` on the session refuses a second tick | Player desk `run_act`, GM desk `act`, and `session.execute_action` when `command_id` is set. The browser mints the id in `commands.js` and reuses it until the server answers | Same id and payload returns the stored success or the stored refusal. A different payload conflicts. A later change to the campaign does not reopen a stored refusal. A crash before the outcome is stored leaves the id free | `test_player_and_gm_desks_keep_a_repeated_command_id`, `test_a_refused_command_keeps_its_id_when_the_table_changes` | Commands that still arrive with no id are not idempotent |
 | Replay comparison | Host walks the action log | `replay::fingerprint`, `replay_step`, `replay_close` | `playtest_stats.replay_playthrough` | Rust returns the verdict. The lifecycle replay runs with Python evaluation disabled | `test_python_evaluation_stays_out_of_the_supported_lifecycle` | The host loop can stay. Python must not evaluate the rules inside it |
 | GM prompt | `gm_prompt` reads the pending pause | Rust reports the waiting label on the receipt | `procedure_play.gm_prompt`, `gm_desk` | Host presentation | `test_automation_waits_for_a_person_then_resolves` | Move only if the prompt becomes a rules decision |
 | Campaign persistence | `StateStore` | None | `engine._save`, `session.execute_action` | Host | `test_no_partial_writes_on_store_failure` | Stays on the host |
@@ -24,9 +24,16 @@ The host may assemble a snapshot, draw the faces Rust requests, and persist the 
 `engine/tests/test_rust_authority.py` is on the rules-core job. With Python gameplay evaluation disabled it:
 
 1. Pins the executor before the first projection and reads offers from Rust.
-2. Refuses an unaffordable action in Rust.
-3. Plays a condition, ends the turn, and ignores a second submit of the same command id.
-4. Rejects the same id with a different payload.
+2. Refuses an unaffordable action in Rust, and keeps that refusal when the same command id is submitted again after the table can afford it.
+3. Plays a condition, ends the turn, and ignores a second submit of the same command id from the session, the player desk, and the GM desk.
+4. Rejects the same id with a different payload, including a refused id reused for a legal action.
 5. Replays the log successfully.
+6. Rolls on the campaign's stream, restores that stream when a save fails, and continues it after a reload.
+7. Uses a helper's returned number, suspends a manual action across a restart, and answers a GM decision with a stable id.
+8. Keeps a learned fact on the seat that learned it.
+9. Moves a card and then offers the action that card grants.
+10. Raises `EXECUTOR_UNAVAILABLE` for a Rust pin when the Rust core is missing, instead of listing Python actions.
 
 `Runner.start`, `Runner.tick`, and `Runner._truth` raise `PYTHON_GAMEPLAY_DISABLED` while that block is active. A Python-pinned save does not enter that block and still uses the legacy executor.
+
+A command that arrives without an id is still applied once per submission. The player and GM browsers attach an id before the request and reuse it if the connection drops.
