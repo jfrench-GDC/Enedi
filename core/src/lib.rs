@@ -103,6 +103,10 @@ mod python {
     fn resume(session: &str, choice: &str, break_after_pay: bool) -> PyResult<String> {
         executor::resume(session, choice, break_after_pay).map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn tick(session: &str) -> PyResult<String> {
+        executor::tick(session).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
@@ -112,6 +116,7 @@ mod python {
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;
+        m.add_function(wrap_pyfunction!(tick, m)?)?;
         Ok(())
     }
 }

@@ -190,6 +190,7 @@ def _options(pending, actor):
 def panel(engine, pc):
     runner = TableRunner(engine)
     pending = engine.campaign.procedure_state.get("pending")
+    cancel = _cancel_row(pending, pc.id)
     return {
         "waiting": _waiting(pending, pc.id),
         "zones": [{"id": key, "count": len(cards)} for key, cards in runner.zones.items()],
@@ -203,7 +204,7 @@ def panel(engine, pc):
              "filled": runner.values["track", tid] == meta.get("max")}
             for tid, meta in runner.tracks_meta.items()
         ],
-        "actions": [
+        "actions": ([cancel] if cancel else []) + [
             {"id": key, "label": item.get("label") or item["id"], "target": "self",
              "cost": {}, "targets": [], "blocked": ""}
             for key, item in _options(pending, pc.id).items()
@@ -267,10 +268,55 @@ def _feed_rolls(engine, executor, runner, result):
     raise ProcedureError("Invalid action dice")
 
 
+def advance_turn(engine) -> dict:
+    """Count down timed effects and conditions, then save what remains."""
+    from .engine import EngineError
+
+    if engine.campaign.procedure_state.get("pending"):
+        raise EngineError("Resolve the open choice before the turn ends")
+    executor = _campaign_executor(engine)
+    runner = TableRunner(engine)
+    if executor == core_bridge.RUST:
+        runner.external_roller = True
+    ticked = core_bridge.tick(executor, runner.to_dict())
+    session = ticked.get("session") if isinstance(ticked.get("session"), dict) else {}
+    state = dict(engine.campaign.procedure_state or {})
+    for key in ("conditions", "effects"):
+        state[key] = deepcopy(session.get(key) if key in session else ticked.get(key) or [])
+    state["executor"] = executor
+    previous = engine.campaign.procedure_state
+    engine.campaign.procedure_state = state
+    try:
+        engine._save()
+    except Exception:
+        engine.campaign.procedure_state = previous
+        raise
+    return {
+        "conditions": state.get("conditions") or [],
+        "effects": state.get("effects") or [],
+        "events": list(ticked.get("events") or []),
+    }
+
+
+def _cancel_row(pending, actor):
+    """A hold that has not started can be declined by the seat that must release it."""
+    if not pending or pending.get("actor") != actor:
+        return None
+    pause = (pending.get("session") or {}).get("pause") or {}
+    if pause.get("participant") == "gm" or not pause.get("automation"):
+        return None
+    return {"id": "cancel", "label": "Cancel", "target": "self", "cost": {}, "targets": [], "blocked": ""}
+
+
 def perform(engine, actor, name):
     from .engine import EngineError
 
     pending = engine.campaign.procedure_state.get("pending")
+    if pending and name == "cancel":
+        row = _cancel_row(pending, actor)
+        if not row:
+            raise EngineError(_waiting(pending, actor))
+        return _resume(engine, pending, {"option": "cancel"})
     if pending:
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:
@@ -316,6 +362,30 @@ def gm_prompt(campaign):
     return {"decision": pending["decision"], "prompt": pause["prompt"],
             "actor": pending["actor"], "min": limits.get("min"), "max": limits.get("max"),
             "allowed": pause["external"].get("allowed")}
+
+
+def cancel(engine, decision):
+    """Decline an open hold. A choice that already started stays until it is answered."""
+    from .engine import EngineError
+    from .session import atomic_play
+
+    pending = engine.campaign.procedure_state.get("pending")
+    if not pending or pending["decision"] != decision:
+        raise EngineError("That decision is no longer open")
+    pause = pending["session"]["pause"]
+    if not pause.get("automation"):
+        raise EngineError("This choice stays open until it is answered")
+    with atomic_play(engine):
+        result = _resume(engine, pending, {"option": "cancel"})
+        from .session import _log_action
+
+        _log_action(
+            engine,
+            {"type": "procedure_cancel", "actor": pending.get("actor")},
+            ok=True,
+            chooser="gm",
+        )
+        return result
 
 
 def answer(engine, decision, value):
@@ -397,6 +467,16 @@ def _settle(engine, runner, row, actor, result, executor):
             raise
         return {"kind": "kernel_action", "actor": actor, "action": name, "label": row["label"],
                 "outcome": {"id": "waiting", "label": _waiting(state["pending"], actor)}}
+    if result["status"] == "cancelled":
+        previous = campaign.procedure_state
+        campaign.procedure_state = state
+        try:
+            engine._save()
+        except Exception:
+            campaign.procedure_state = previous
+            raise
+        return {"kind": "kernel_action", "actor": actor, "action": name, "label": row["label"],
+                "outcome": {"id": "cancelled", "label": "Cancelled"}}
     if result["status"] != "completed":
         raise EngineError("Action did not resolve")
     campaign = engine.campaign

@@ -138,3 +138,110 @@ class TestLiveDice(unittest.TestCase):
             [call.args[0] for call in engine.roller.roll.call_args_list],
             ["1d6", "1d6"],
         )
+
+    def _frightened(self, turns, ruleset):
+        search = _check("search", "Search")
+        mark = construct(
+            "mark", "Mark",
+            [{"op": "condition", "id": "frightened", "target": "self", "duration": {"turns": turns}}],
+        )
+        mark["player_action"] = True
+        search["player_action"] = True
+        body = document(
+            [search, mark],
+            revision="frightened-" + str(turns),
+            conditions=[{
+                "id": "frightened",
+                "label": "Frightened",
+                "modifiers": [{"target": "search", "delta": -2}],
+            }],
+        )
+        engine = _seat(body, ruleset)
+        self.addCleanup(engine._overlay.cleanup)
+        engine.roller.roll.return_value.total = 4
+        return engine
+
+    def _bonus(self, engine):
+        from dmcore.procedure_play import TableRunner
+
+        runner = TableRunner(engine)
+        return sum(part[1] for part in runner._condition_bonus({"actor": "pc", "id": "search"}))
+
+    def _reload(self, engine):
+        restored = Engine(engine.store.load_campaign(engine.campaign.id), store=engine.store)
+        restored.roller = Mock()
+        restored.roller.roll.return_value.total = 4
+        restored._overlay = engine._overlay
+        return restored
+
+    def test_a_one_turn_condition_expires_across_save_and_reload(self):
+        from dmcore import core_bridge
+        from dmcore.procedure_play import TableRunner, advance_turn
+
+        engine = self._frightened(1, "frightened-expire")
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+        engine = self._reload(engine)
+        self.assertEqual(self._bonus(engine), -2)
+        self.assertEqual(engine.campaign.procedure_state["conditions"][0]["duration"]["turns"], 1)
+        counted = TableRunner(engine)
+        counted.tick()
+        counted.tick()
+        self.assertEqual(
+            sum(part[1] for part in counted._condition_bonus({"actor": "pc", "id": "search"})),
+            0,
+        )
+        if core_bridge.rust_available():
+            rusted = core_bridge.tick(core_bridge.RUST, TableRunner(engine).to_dict())
+            self.assertEqual(rusted["conditions"], [])
+            self.assertTrue(any(event.get("expired") == "frightened" for event in rusted["events"]))
+        turned = advance_turn(engine)
+        self.assertTrue(any(event.get("expired") == "frightened" for event in turned["events"]))
+        engine = self._reload(engine)
+        self.assertEqual(engine.campaign.procedure_state.get("conditions") or [], [])
+        self.assertEqual(self._bonus(engine), 0)
+        searched = execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "search"}, engine,
+        )
+        self.assertTrue(searched["hit"])
+
+    def test_a_saved_condition_counts_down_one_turn_at_a_time(self):
+        from dmcore.procedure_play import advance_turn
+
+        engine = self._frightened(2, "frightened-two")
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+        engine = self._reload(engine)
+        advance_turn(engine)
+        engine = self._reload(engine)
+        self.assertEqual(self._bonus(engine), -2)
+        self.assertEqual(engine.campaign.procedure_state["conditions"][0]["duration"]["turns"], 1)
+        advance_turn(engine)
+        engine = self._reload(engine)
+        self.assertEqual(self._bonus(engine), 0)
+        self.assertEqual(engine.campaign.procedure_state.get("conditions") or [], [])
+
+    def test_a_condition_held_until_removed_survives_ticks_and_reload(self):
+        from dmcore import core_bridge
+        from dmcore.procedures import Runner, run
+
+        mark = construct(
+            "mark", "Mark",
+            [{"op": "condition", "id": "frightened", "target": "self",
+              "duration": {"until": "removed"}}],
+        )
+        body = document([mark], revision="until", conditions=[{
+            "id": "frightened", "label": "Frightened",
+            "modifiers": [{"target": "search", "delta": -2}],
+        }])
+        saved = json_session(run(body, "mark", {"actor": "pc"}))
+        restored = Runner.from_dict(saved)
+        restored.tick()
+        restored.tick()
+        self.assertEqual(restored.conditions[0]["id"], "frightened")
+        if core_bridge.rust_available():
+            rusted = core_bridge.tick(core_bridge.RUST, saved)
+            self.assertEqual(rusted["conditions"][0]["duration"], {"until": "removed"})
+
+
+def json_session(result):
+    import json
+    return json.loads(json.dumps(result["session"]))

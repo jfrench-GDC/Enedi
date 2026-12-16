@@ -826,6 +826,13 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         if not isinstance(pending, dict):
             raise EngineError("That decision is no longer open")
         return {"ok": True, **answer(engine, pending.get("decision"), spec.get("value"))}
+    if t == "procedure_cancel":
+        from .procedure_play import cancel
+        pending = engine.campaign.procedure_state.get("pending") if isinstance(
+            engine.campaign.procedure_state, dict) else None
+        if not isinstance(pending, dict):
+            raise EngineError("That decision is no longer open")
+        return {"ok": True, **cancel(engine, pending.get("decision"))}
     if t == "roll":
         r = engine.roll(spec.get("formula", "1d20"), actor=spec.get("actor", "gm"),
                         purpose=spec.get("purpose"))

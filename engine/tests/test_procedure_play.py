@@ -523,6 +523,141 @@ class ProcedurePlay(unittest.TestCase):
         self.assertFalse(tampered["ok"], tampered)
         self.assertTrue(any("diverged" in row.get("note", "") for row in tampered["divergences"]))
 
+    def test_replay_rejects_a_changed_hit_point_total(self):
+        from dmcore.dice import Roller
+        from dmcore.playtest_stats import replay_playthrough
+
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": search_book(1), "procedures_intent": "replace"})
+        document = {
+            "id": "room", "title": "Room", "ruleset": "my-test", "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "ada", "name": "Ada", "hp": 10}],
+            "facts": [{"id": "map", "text": "A map", "known_by": []}],
+        }
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign("hp-replay", seed=7)
+        campaign.seed = 7
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = self.store.upsert_scenario_version("room", document, source="play")
+        self.store.create_campaign(campaign)
+        engine = Engine(campaign, store=self.store, roller=Roller(seed=7))
+        execute_action({"type": "kernel_action", "actor": "ada", "action": "search"}, engine)
+        honest = replay_playthrough(self.store, campaign.id)
+        self.assertTrue(honest["ok"], honest.get("divergences"))
+        saved = self.store.load_campaign(campaign.id)
+        self.assertEqual(saved.entities["ada"].hp, 10)
+        saved.entities["ada"].data["hp"] = 0
+        self.store.save(saved)
+        self.assertEqual(self.store.load_campaign(campaign.id).entities["ada"].hp, 0)
+        hurt = replay_playthrough(self.store, campaign.id)
+        self.assertFalse(hurt["ok"], hurt)
+        self.assertTrue(any("diverged" in row.get("note", "") for row in hurt["divergences"]))
+
+    def test_cancelling_a_seated_hold_spends_nothing(self):
+        self.scenario.party.append({"id": "bob", "name": "Bob", "hp": 10})
+        for level in ("assisted", "manual"):
+            doc = search_book(4)
+            doc["procedures"][0]["automation_level"] = level
+            systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                                  "procedures": doc, "procedures_intent": "replace"})
+            engine = Engine(self.scenario.build_campaign("cancel-" + level), store=self.store)
+            engine.roller = Mock()
+            engine.roller.roll.return_value.total = 3
+            started = execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "search"}, engine,
+            )
+            self.assertEqual(started["outcome"]["id"], "waiting", level)
+            engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+            people = engine.campaign.entities
+            self.assertIn("cancel", [row["id"] for row in panel(engine, people["pc"])["actions"]])
+            self.assertNotIn("cancel", [row["id"] for row in panel(engine, people["bob"])["actions"]])
+            with self.assertRaises(EngineError):
+                execute_action({"type": "kernel_action", "actor": "bob", "action": "cancel"}, engine)
+            self.assertEqual(self._resource(engine, "light"), 1, level)
+            cancelled = execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "cancel"}, engine,
+            )
+            self.assertEqual(cancelled["outcome"]["id"], "cancelled", level)
+            self.assertEqual(self._resource(engine, "light"), 1, level)
+            self.assertEqual(engine.campaign.roll_log, [], level)
+            self.assertNotIn("pending", engine.campaign.procedure_state, level)
+            engine.roller = Mock()
+            engine.roller.roll.return_value.total = 3
+            again = execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "search"}, engine,
+            )
+            self.assertEqual(again["outcome"]["id"], "waiting", level)
+
+    def test_the_gm_cancels_an_adjudicated_hold_and_the_player_cannot(self):
+        from dmcore import gm_desk, procedure_play
+
+        doc = search_book(4)
+        doc["procedures"][0]["automation_level"] = "adjudicated"
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": doc, "procedures_intent": "replace"})
+        engine = Engine(self.scenario.build_campaign("cancel-gm"), store=self.store)
+        engine.roller = Mock()
+        self.play(engine, "search")
+        engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+        with self.assertRaises(EngineError):
+            self.play(engine, "cancel")
+        self.assertEqual(self._resource(engine, "light"), 1)
+        self.assertIn("pending", engine.campaign.procedure_state)
+        ask = procedure_play.gm_prompt(engine.campaign)
+        cancelled = gm_desk.act(Mock(engine=engine), {
+            "op": "procedure_cancel", "decision": ask["decision"],
+        })["result"]
+        self.assertEqual(cancelled["outcome"]["id"], "cancelled")
+        self.assertEqual(self._resource(engine, "light"), 1)
+        self.assertEqual(engine.campaign.roll_log, [])
+        self.assertNotIn("pending", engine.campaign.procedure_state)
+
+    def test_a_held_timeout_stays_open_across_reload(self):
+        from dmcore import blank_play, procedure_play
+
+        engine = self.compile_book(blank_play.search_book(), "timeout-hold")
+        self.play(engine, "search")
+        engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+        pending = engine.campaign.procedure_state["pending"]
+        external = pending["session"]["pause"]["external"]
+        self.assertEqual(external["timeout"], "hold")
+        self.assertEqual(external["continuation"], "resume")
+        self.assertEqual(engine.campaign.roll_log, [])
+        self.assertEqual(len(pending.get("draws") or []), 1)
+        prompt = procedure_play.gm_prompt(engine.campaign)
+        self.assertIsNotNone(prompt)
+        self.assertNotIn("value", prompt)
+        engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+        again = procedure_play.gm_prompt(engine.campaign)
+        self.assertEqual(again["decision"], prompt["decision"])
+        self.assertEqual(engine.campaign.roll_log, [])
+        from dmcore import gm_desk
+        resolved = gm_desk.act(Mock(engine=engine), {
+            "op": "procedure_answer", "decision": again["decision"], "value": 4,
+        })["result"]
+        self.assertTrue(resolved["hit"])
+        self.assertEqual(len(engine.campaign.roll_log), 1)
+
+    def test_a_timeout_other_than_hold_is_not_a_player_action(self):
+        doc = search_book(4)
+        doc["procedures"][0]["steps"].insert(0, {
+            "op": "choice", "as": "difficulty", "type": "number", "participant": "gm",
+            "prompt": "Set the difficulty.",
+            "external": {
+                "domain": "integer", "audience": "gm", "timeout": "pass", "continuation": "resume",
+            },
+        })
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": doc, "procedures_intent": "replace"})
+        engine = Engine(self.scenario.build_campaign("timeout-pass"), store=self.store)
+        blocked = next(row["blocked"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]
+                       if row["id"] == "search")
+        self.assertTrue(blocked)
+        with self.assertRaises(EngineError):
+            self.play(engine, "search")
+
     def test_a_failed_action_log_does_not_keep_the_roll_or_report_success(self):
         engine = self.build(4)
         calls = {"n": 0}

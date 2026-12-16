@@ -25,7 +25,7 @@ jobs:
       - name: Require the installed compiler and compare all fields
         env:
           PYTHONPATH: engine
-        run: python -m pytest -q core/tests engine/tests/test_core_bridge.py engine/tests/test_procedure_play.py engine/tests/test_campaign_executor.py
+        run: python -m pytest -q core/tests engine/tests/test_core_bridge.py engine/tests/test_procedure_play.py engine/tests/test_campaign_executor.py engine/tests/test_live_dice.py engine/tests/test_nested_procedures.py
       - name: Replay the reference tapes
         working-directory: engine
         run: python tools/record_procedure_tapes.py --check

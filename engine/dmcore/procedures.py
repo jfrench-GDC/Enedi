@@ -1183,6 +1183,17 @@ def roll_supply(roller, faces: list, count: int) -> list:
     return drawn
 
 
+def _duration_span(duration) -> str | None:
+    """The countdown a tick spends. A condition held until removal has none."""
+    if not isinstance(duration, dict):
+        return None
+    for key in ("turns", "rounds"):
+        value = duration.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return key
+    return None
+
+
 def _delta(value) -> int:
     if isinstance(value, bool) or value is None:
         return 0
@@ -2113,7 +2124,7 @@ class Runner:
         if step.get("remove"):
             self.conditions = [row for row in self.conditions if not (row["id"] == cid and row["owner"] == actor)]
             return "next"
-        duration = step.get("duration") or {"until": "removed"}
+        duration = copy.deepcopy(step.get("duration") or {"until": "removed"})
         self.conditions.append({
             "id": cid, "owner": actor, "duration": duration,
             "source": frame["id"], "type": "condition",
@@ -2673,6 +2684,7 @@ class Runner:
         return False
 
     def tick(self) -> None:
+        """End one turn. Timed effects and conditions count down together."""
         surviving = []
         for effect in self.effects:
             if effect.get("rounds") is None:
@@ -2691,6 +2703,29 @@ class Runner:
             else:
                 surviving.append(effect)
         self.effects = surviving
+        kept = []
+        for row in self.conditions:
+            if not isinstance(row, dict):
+                continue
+            span = _duration_span(row.get("duration"))
+            if span is None:
+                kept.append(row)
+                continue
+            duration = dict(row["duration"])
+            left = int(duration[span]) - 1
+            duration[span] = left
+            if left <= 0:
+                cid = row.get("id")
+                self.events.append({
+                    "id": "condition_expired",
+                    "for": "world",
+                    "payload": {"id": cid, "owner": row.get("owner")},
+                    "source": cid,
+                    "expired": cid,
+                })
+                continue
+            kept.append({**row, "duration": duration})
+        self.conditions = kept
 
     def _line(self, frame, kind, text) -> None:
         self.trace.append({

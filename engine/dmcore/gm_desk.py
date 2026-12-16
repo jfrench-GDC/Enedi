@@ -946,6 +946,10 @@ def act(app, body: dict) -> dict:
         from .procedure_play import answer
         result = answer(eng, body.get("decision"), body.get("value"))
         return {"message": result["label"] + " · " + result.get("outcome", {}).get("label", "Resolved"), "result": result}
+    if op == "procedure_cancel":
+        from .procedure_play import cancel
+        result = cancel(eng, body.get("decision"))
+        return {"message": result["label"] + " · Cancelled", "result": result}
     c = eng.campaign
     desk = app.gm_desk()
     d = desk.data

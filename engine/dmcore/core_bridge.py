@@ -122,3 +122,15 @@ def resume(executor: str, session: dict, choice: dict | None = None, *,
         isinstance(session, dict) and "document" not in session and "session" in session
     ) else session
     return _call(_core().resume, json.dumps(data), json.dumps(choice), bool(break_after_pay))
+
+
+def tick(executor: str, session: dict) -> dict:
+    """End one turn on the chosen executor. The session keeps the remaining duration."""
+    data = session["session"] if (
+        isinstance(session, dict) and "document" not in session and "session" in session
+    ) else session
+    if check(executor) == PYTHON:
+        runner = Runner.from_dict(data)
+        runner.tick()
+        return runner._result({"status": "completed", "outputs": {}, "id": ""})
+    return _call(_core().tick, json.dumps(data))

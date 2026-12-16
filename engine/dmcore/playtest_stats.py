@@ -726,6 +726,80 @@ def _pending_view(pending) -> dict | None:
     }
 
 
+def _offer_id(action_id) -> str:
+    """Drop the random decision ticket. The option index is the choice."""
+    text = str(action_id or "")
+    index = text.rsplit("-", 1)[-1]
+    if text.startswith("answer-") and index.isdigit():
+        return f"answer-{index}"
+    return text
+
+
+def _entity_view(campaign) -> dict:
+    """Mutable character state. Hit points and the rest of the sheet live here."""
+    return {
+        entity.id: {
+            "kind": entity.kind,
+            "name": entity.name,
+            "data": entity.data,
+        }
+        for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id)
+    }
+
+
+def _offers(campaign) -> dict:
+    """What each player can do, including actions the table is currently withholding."""
+    runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
+    document = runtime.get("document") if runtime.get("kind") == "procedures" else None
+    if not isinstance(document, dict):
+        return {}
+    from .procedure_play import panel
+
+    host = type("Host", (), {})()
+    host.procedure_doc = document
+    host.campaign = campaign
+    host.roller = None
+    offers = {}
+    for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id):
+        if entity.kind != "pc":
+            continue
+        view = panel(host, entity)
+        offers[entity.id] = {
+            "waiting": view.get("waiting") or "",
+            "actions": [
+                {"id": _offer_id(row.get("id")), "blocked": row.get("blocked") or ""}
+                for row in view.get("actions") or []
+            ],
+            "resources": view.get("resources") or [],
+            "tracks": view.get("tracks") or [],
+        }
+    return offers
+
+
+def _seat_views(campaign) -> dict:
+    """Each seat's procedure projection. A hidden value is absent, not blanked."""
+    state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+    pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
+    session = pending.get("session") if isinstance(pending.get("session"), dict) else {}
+    if not session:
+        return {}
+    frames = session.get("frames") or []
+    top = frames[-1] if frames else {}
+    result = {
+        "session": session,
+        "events": session.get("events") or [],
+        "outputs": top.get("outputs") or {},
+    }
+    from .procedures import view
+
+    people = [
+        entity.id
+        for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id)
+        if entity.kind == "pc"
+    ]
+    return {who: view(result, who) for who in [*people, "gm"]}
+
+
 def seated_fingerprint(campaign) -> dict:
     """The seated result a replay must reproduce. Tickets and timestamps stay out."""
     state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
@@ -761,6 +835,9 @@ def seated_fingerprint(campaign) -> dict:
         "executor": state.get("executor"),
         "pending": _pending_view(state.get("pending")),
         "inventories": inventories,
+        "entities": _entity_view(campaign),
+        "offers": _offers(campaign),
+        "seats": _seat_views(campaign),
         "rolls": rolls,
         "facts": facts,
     }

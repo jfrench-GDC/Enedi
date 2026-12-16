@@ -129,6 +129,20 @@ pub fn resume(session: &str, choice: &str, break_after_pay: bool) -> Result<Stri
     resume_value(session, &choice, break_after_pay).map(|v| v.to_string())
 }
 
+pub fn tick(session: &str) -> Result<String, String> {
+    let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    let mut runner = Runner::from_session(session)?;
+    runner.tick();
+    let frame = Frame {
+        map: json!({"status": "completed", "outputs": {}, "id": ""})
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+        parent: None,
+    };
+    Ok(runner.result(&frame).to_string())
+}
+
 pub fn resume_value(
     session: Value,
     choice: &Value,
@@ -3236,6 +3250,66 @@ impl Runner {
         self.in_listen = false;
     }
 
+    fn tick(&mut self) {
+        let mut effects = Vec::new();
+        for mut effect in std::mem::take(&mut self.effects) {
+            if effect.get("rounds").is_none_or(Value::is_null) {
+                effects.push(effect);
+                continue;
+            }
+            let left = as_i64(effect.get("rounds")).unwrap_or(0) - 1;
+            if let Some(map) = effect.as_object_mut() {
+                map.insert("rounds".into(), json!(left));
+            }
+            if left <= 0 {
+                if let Some(map) = effect.as_object_mut() {
+                    map.insert("expired".into(), json!(true));
+                }
+                let expire = effect.get("on_expire").cloned().unwrap_or(Value::Null);
+                if let Some(clock) = expire.get("clock").filter(|clock| {
+                    !clock.is_null() && clock.as_str().is_none_or(|text| !text.is_empty())
+                }) {
+                    self.events.push(json!({
+                        "id": "clock",
+                        "for": "world",
+                        "payload": {
+                            "clock": clock,
+                            "advance": as_i64(expire.get("advance")).unwrap_or(1),
+                        },
+                        "source": effect.get("id").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            } else {
+                effects.push(effect);
+            }
+        }
+        self.effects = effects;
+        let mut conditions = Vec::new();
+        for mut row in std::mem::take(&mut self.conditions) {
+            let Some(span) = duration_span(&row) else {
+                conditions.push(row);
+                continue;
+            };
+            let left = as_i64(row.get("duration").and_then(|d| d.get(&span))).unwrap_or(0) - 1;
+            if let Some(duration) = row.get_mut("duration").and_then(Value::as_object_mut) {
+                duration.insert(span, json!(left));
+            }
+            if left <= 0 {
+                let cid = row.get("id").cloned().unwrap_or(Value::Null);
+                self.events.push(json!({
+                    "id": "condition_expired",
+                    "for": "world",
+                    "payload": {"id": cid, "owner": row.get("owner").cloned().unwrap_or(Value::Null)},
+                    "source": cid,
+                    "expired": cid,
+                }));
+            } else {
+                conditions.push(row);
+            }
+        }
+        self.conditions = conditions;
+    }
+
     fn effect_live(&self, effect: &Value) -> bool {
         if let Some(guard) = effect.get("while").and_then(Value::as_object) {
             if let Some(zone) = guard.get("zone").and_then(Value::as_str) {
@@ -4403,6 +4477,16 @@ fn arr<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
 }
 fn arr_owned(_value: &Value, _key: &str) -> Vec<Value> {
     vec![]
+}
+
+fn duration_span(row: &Value) -> Option<String> {
+    let duration = row.get("duration")?.as_object()?;
+    for key in ["turns", "rounds"] {
+        if duration.get(key).is_some_and(is_int) {
+            return Some(key.to_string());
+        }
+    }
+    None
 }
 
 fn i64_of(value: &Value) -> Option<i64> {
