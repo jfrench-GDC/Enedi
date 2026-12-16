@@ -69,6 +69,7 @@ KNOWN_ACTION_TYPES = frozenset({
     "depart", "remain", "look", "glance", "study", "recall", "examine", "read", "talk", "take", "set_dice",
     "accept_dice", "react", "resolve", "transfer", "objective", "move", "force_exit",
     "condition", "fact", "spend_face", "quilp_bargain", "extinguish", "relight",
+    "advance_turn",
     # Quorum protocol moves
     "propose", "challenge", "cite", "revise", "retrieve", "seal", "pass",
 })

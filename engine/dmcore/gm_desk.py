@@ -950,6 +950,10 @@ def act(app, body: dict) -> dict:
         from .procedure_play import cancel
         result = cancel(eng, body.get("decision"))
         return {"message": result["label"] + " · Cancelled", "result": result}
+    if op == "end_turn":
+        from .session import execute_action
+        result = execute_action({"type": "advance_turn"}, eng, chooser="gm")
+        return {"message": "Turn ended", "result": result}
     c = eng.campaign
     desk = app.gm_desk()
     d = desk.data

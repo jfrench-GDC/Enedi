@@ -822,17 +822,30 @@ class Scenario:
         return issues
 
     # -- build a starting Campaign from this scenario --
-    def build_campaign(self, campaign_id: str, *, seed: int | None = None) -> Campaign:
+    def build_campaign(
+        self, campaign_id: str, *, seed: int | None = None,
+        pinned_runtime: dict | None = None,
+    ) -> Campaign:
         from . import kernels
         from .state import Campaign, Entity, Edge, Fact, KERNEL_ACTOR_KINDS, pin_declarative_runtime
 
-        runtime = _resolve_runtime(self.ruleset)
-        snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
-                    if runtime["kind"] == "declarative" else None)
+        if pinned_runtime is not None:
+            if not isinstance(pinned_runtime, dict) or not pinned_runtime.get("kind"):
+                raise ValueError("Pinned runtime is missing")
+            # Replay already holds the executable rules. Do not consult the live profile.
+            runtime = pinned_runtime
+            snapshot = deepcopy(runtime) if runtime.get("kind") == "declarative" else None
+        else:
+            runtime = _resolve_runtime(self.ruleset)
+            snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
+                        if runtime["kind"] == "declarative" else None)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
-        if runtime["kind"] == "procedures":
-            from .procedure_play import pin
-            snapshot = pin(runtime["document"], runtime["revision"])
+        if runtime.get("kind") == "procedures":
+            if pinned_runtime is not None:
+                snapshot = deepcopy(pinned_runtime)
+            else:
+                from .procedure_play import pin
+                snapshot = pin(runtime["document"], runtime["revision"])
 
         c = Campaign(
             id=campaign_id,

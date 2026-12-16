@@ -850,14 +850,15 @@ def _same_fingerprint(left, right) -> bool:
 
 
 def open_replay(store: StateStore, campaign, *, persist: bool = False) -> Engine:
-    """A fresh table on the pinned book and seed, ready to re-apply the action log."""
+    """A fresh table on the pinned scenario, pinned runtime, and seed."""
     pin = store.load_scenario_version(campaign.scenario_revision) if campaign.scenario_revision else None
     if not pin:
         raise ValueError("Pinned scenario version is missing")
     scenario = Scenario.from_dict(pin["document"])
-    rebuilt = scenario.build_campaign(new_id("replay"), seed=campaign.seed)
-    if (campaign.runtime or {}).get("kind") == "procedures":
-        rebuilt.runtime = deepcopy(campaign.runtime)
+    pinned_runtime = deepcopy(campaign.runtime) if isinstance(campaign.runtime, dict) else None
+    rebuilt = scenario.build_campaign(
+        new_id("replay"), seed=campaign.seed, pinned_runtime=pinned_runtime,
+    )
     rebuilt.seed = campaign.seed
     rebuilt.deterministic = True
     rebuilt.scenario_revision = campaign.scenario_revision

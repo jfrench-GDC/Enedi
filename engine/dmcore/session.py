@@ -833,6 +833,9 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         if not isinstance(pending, dict):
             raise EngineError("That decision is no longer open")
         return {"ok": True, **cancel(engine, pending.get("decision"))}
+    if t == "advance_turn":
+        from .procedure_play import _apply_turn
+        return {"ok": True, **_apply_turn(engine)}
     if t == "roll":
         r = engine.roll(spec.get("formula", "1d20"), actor=spec.get("actor", "gm"),
                         purpose=spec.get("purpose"))

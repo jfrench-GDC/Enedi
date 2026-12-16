@@ -204,19 +204,32 @@ def panel(engine, pc):
              "filled": runner.values["track", tid] == meta.get("max")}
             for tid, meta in runner.tracks_meta.items()
         ],
-        "actions": ([cancel] if cancel else []) + [
-            {"id": key, "label": item.get("label") or item["id"], "target": "self",
-             "cost": {}, "targets": [], "blocked": ""}
-            for key, item in _options(pending, pc.id).items()
-        ] + [
-            {"id": row["id"], "label": row["label"], "cost": _cost(row), "target": "self",
-             "targets": [], "blocked": _blocked(engine, runner, pc.id, row)}
-            for row in runner.procedures.values() if row.get("player_action") is True
-        ],
+        "actions": _panel_actions(engine, runner, pc, pending, cancel),
     }
 
 
+END_TURN_ACTION = "end-turn"
+_TURN_BLOCKED = "Resolve the open choice before the turn ends"
 _PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
+
+
+def _panel_actions(engine, runner, pc, pending, cancel):
+    """Player actions, then End turn. A procedure named end-turn keeps its own row."""
+    actions = ([cancel] if cancel else []) + [
+        {"id": key, "label": item.get("label") or item["id"], "target": "self",
+         "cost": {}, "targets": [], "blocked": ""}
+        for key, item in _options(pending, pc.id).items()
+    ] + [
+        {"id": row["id"], "label": row["label"], "cost": _cost(row), "target": "self",
+         "targets": [], "blocked": _blocked(engine, runner, pc.id, row)}
+        for row in runner.procedures.values() if row.get("player_action") is True
+    ]
+    if not any(row["id"] == END_TURN_ACTION for row in actions):
+        actions.append({
+            "id": END_TURN_ACTION, "label": "End turn", "target": "self",
+            "cost": {}, "targets": [], "blocked": _TURN_BLOCKED if pending else "",
+        })
+    return actions
 
 
 def _executor_pin(state) -> str:
@@ -269,11 +282,18 @@ def _feed_rolls(engine, executor, runner, result):
 
 
 def advance_turn(engine) -> dict:
-    """Count down timed effects and conditions, then save what remains."""
+    """End the turn through the action log so replay expires the same conditions."""
+    from .session import execute_action
+
+    return execute_action({"type": "advance_turn"}, engine)
+
+
+def _apply_turn(engine) -> dict:
+    """Count down timed effects and conditions. The caller records the command."""
     from .engine import EngineError
 
     if engine.campaign.procedure_state.get("pending"):
-        raise EngineError("Resolve the open choice before the turn ends")
+        raise EngineError(_TURN_BLOCKED)
     executor = _campaign_executor(engine)
     runner = TableRunner(engine)
     if executor == core_bridge.RUST:
@@ -292,6 +312,9 @@ def advance_turn(engine) -> dict:
         engine.campaign.procedure_state = previous
         raise
     return {
+        "kind": "advance_turn",
+        "label": "End turn",
+        "outcome": {"id": "turn", "label": "Turn ended"},
         "conditions": state.get("conditions") or [],
         "effects": state.get("effects") or [],
         "events": list(ticked.get("events") or []),
@@ -311,6 +334,8 @@ def _cancel_row(pending, actor):
 def perform(engine, actor, name):
     from .engine import EngineError
 
+    if name == END_TURN_ACTION:
+        return _apply_turn(engine)
     pending = engine.campaign.procedure_state.get("pending")
     if pending and name == "cancel":
         row = _cancel_row(pending, actor)

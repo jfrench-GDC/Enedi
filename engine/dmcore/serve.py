@@ -382,6 +382,8 @@ def describe_result(r: dict) -> str:
         return "A third die unlocks — blank faces waiting for face-points."
     if kind == "quilp_bargain":
         return r.get("text") or "Quilp keeps his bargain."
+    if kind == "advance_turn":
+        return "Turn ended."
     if kind == "kernel_action":
         label = r.get("label") or "Action"
         face = r.get("roll")
@@ -2294,6 +2296,18 @@ class App:
         act_type = str(spec.get("type") or "").strip()
         if not act_type:
             return False, "an act type is required", self.state_payload()
+        if act_type == "advance_turn" or (
+            act_type == "kernel_action" and spec.get("action") == "end-turn"
+        ):
+            if getattr(self.engine, "procedure_doc", None) is None:
+                return False, "Use an action from this ruleset", self.state_payload()
+            try:
+                result = execute_action({"type": "advance_turn"}, self.engine)
+            except EngineError as exc:
+                return False, str(exc), self.state_payload()
+            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
+            return True, None, self.state_payload()
         if act_type == "kernel_action":
             # Never accept an actor or result supplied by the client.
             try:

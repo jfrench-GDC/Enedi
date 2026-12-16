@@ -555,6 +555,189 @@ class ProcedurePlay(unittest.TestCase):
         self.assertFalse(hurt["ok"], hurt)
         self.assertTrue(any("diverged" in row.get("note", "") for row in hurt["divergences"]))
 
+    def _frightened_book(self, turns=1):
+        search = procedures.construct("search", "Search", [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 6, "against": {"lit": 4}},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"calc": "gte", "of": [{"read": "roll", "reading": "margin"}, {"lit": 0}]}},
+        ], outputs=[{"name": "success", "type": "boolean"}])
+        search["player_action"] = True
+        mark = procedures.construct("mark", "Mark", [
+            {"op": "condition", "id": "frightened", "target": "self", "duration": {"turns": turns}},
+        ])
+        mark["player_action"] = True
+        return procedures.document(
+            [search, mark], revision="frightened",
+            conditions=[{
+                "id": "frightened", "label": "Frightened",
+                "modifiers": [{"target": "search", "delta": -2}],
+            }],
+        )
+
+    def _seat_book(self, book, campaign_id):
+        from dmcore.dice import Roller
+
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": book, "procedures_intent": "replace"})
+        document = {
+            "id": "room", "title": "Room", "ruleset": "my-test", "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+            "facts": [{"id": "map", "text": "A map", "known_by": []}],
+        }
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign(campaign_id, seed=7)
+        campaign.seed = 7
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = self.store.upsert_scenario_version("room", document, source="play")
+        self.store.create_campaign(campaign)
+        return Engine(campaign, store=self.store, roller=Roller(seed=7))
+
+    def _search_bonus(self, engine):
+        from dmcore.procedure_play import TableRunner
+
+        runner = TableRunner(engine)
+        return sum(part[1] for part in runner._condition_bonus({"actor": "pc", "id": "search"}))
+
+    def test_a_logged_turn_replays_after_a_condition_expires(self):
+        from dmcore.playtest_stats import replay_playthrough
+        from dmcore.procedure_play import advance_turn
+
+        engine = self._seat_book(self._frightened_book(), "turn-replay")
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+        self.assertEqual(self._search_bonus(engine), -2)
+        self.assertEqual(len(self.store.load_action_log(engine.campaign.id)), 1)
+        marked = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(marked["ok"], marked.get("divergences"))
+
+        saved = self.store.load_campaign(engine.campaign.id)
+        saved.entities["pc"].data["hp"] = 0
+        self.store.save(saved)
+        hurt = replay_playthrough(self.store, engine.campaign.id)
+        self.assertFalse(hurt["ok"], hurt)
+        saved.entities["pc"].data["hp"] = 10
+        self.store.save(saved)
+        restored = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(restored["ok"], restored.get("divergences"))
+
+        def boom(*_args, **_kwargs):
+            raise sqlite3.OperationalError("log failed")
+
+        with patch.object(engine.store, "append_action", side_effect=boom):
+            with self.assertRaises(sqlite3.OperationalError):
+                advance_turn(engine)
+        self.assertEqual(self._search_bonus(engine), -2)
+        self.assertEqual(len(self.store.load_action_log(engine.campaign.id)), 1)
+        kept = self.store.load_campaign(engine.campaign.id)
+        self.assertEqual(kept.procedure_state["conditions"][0]["id"], "frightened")
+
+        turned = advance_turn(engine)
+        self.assertTrue(any(event.get("expired") == "frightened" for event in turned["events"]))
+        self.assertEqual(self._search_bonus(engine), 0)
+        log = self.store.load_action_log(engine.campaign.id)
+        self.assertEqual(len(log), 2)
+        self.assertEqual(log[1]["spec"]["type"], "advance_turn")
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        self.assertEqual(self._search_bonus(
+            Engine(self.store.load_campaign(engine.campaign.id), store=self.store)), 0)
+
+    def test_the_table_ends_a_turn_through_the_logged_command(self):
+        from dmcore import gm_desk
+        from dmcore.playtest_stats import replay_playthrough
+        from dmcore.procedure_play import advance_turn
+        from dmcore.serve import App
+
+        engine = self._seat_book(self._frightened_book(), "turn-live")
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+        offered = panel(engine, engine.campaign.entities["pc"])
+        end = next(row for row in offered["actions"] if row["id"] == "end-turn")
+        self.assertEqual(end["label"], "End turn")
+        self.assertFalse(end["blocked"])
+        self.assertEqual(offered["actions"][0]["id"], "search")
+        desk = object.__new__(App)
+        desk.engine = engine
+        desk.transcript = []
+        desk._actor = lambda: "pc"
+        desk.state_payload = lambda: desk._kernel_panel(desk.engine.campaign.entities["pc"])
+        ok, error, _state = desk.run_act({"type": "kernel_action", "action": "end-turn"})
+        self.assertTrue(ok, error)
+        self.assertEqual(desk.transcript[-1]["text"], "Turn ended.")
+        log = self.store.load_action_log(engine.campaign.id)
+        self.assertEqual(log[-1]["spec"]["type"], "advance_turn")
+        self.assertEqual(self._search_bonus(engine), 0)
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        doc = search_book(4)
+        doc["procedures"][0]["automation_level"] = "assisted"
+        held = self._seat_book(doc, "turn-held")
+        held.roller = Mock()
+        held.roller.roll.return_value.total = 3
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "search"}, held)
+        blocked = next(row for row in panel(held, held.campaign.entities["pc"])["actions"]
+                       if row["id"] == "end-turn")
+        self.assertEqual(blocked["blocked"], "Resolve the open choice before the turn ends")
+        desk.engine = held
+        self.assertFalse(desk.run_act({"type": "advance_turn"})[0])
+        self.assertIn("pending", held.campaign.procedure_state)
+        with self.assertRaises(EngineError):
+            gm_desk.act(Mock(engine=held), {"op": "end_turn"})
+
+        quiet = self._seat_book(self._frightened_book(2), "turn-gm")
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, quiet)
+        ended = gm_desk.act(Mock(engine=quiet), {"op": "end_turn"})["result"]
+        self.assertEqual(ended["outcome"]["id"], "turn")
+        self.assertEqual(self._search_bonus(quiet), -2)
+        self.assertEqual(
+            self.store.load_action_log(quiet.campaign.id)[-1]["spec"]["type"], "advance_turn",
+        )
+        advance_turn(quiet)
+        self.assertEqual(self._search_bonus(quiet), 0)
+        again = replay_playthrough(self.store, quiet.campaign.id)
+        self.assertTrue(again["ok"], again.get("divergences"))
+
+    def test_replay_uses_the_pinned_runtime_when_the_profile_is_gone(self):
+        from dmcore.playtest_stats import replay_playthrough
+
+        engine = self._seat_book(self._frightened_book(), "pin-replay")
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+        self.assertTrue(replay_playthrough(self.store, engine.campaign.id)["ok"])
+
+        rewritten = procedures.construct("mark", "Mark", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ])
+        rewritten["player_action"] = True
+        systems.save_profile({
+            "id": "my-test", "name": "My test", "family": "blank",
+            "procedures": procedures.document([rewritten], revision="rewritten"),
+            "procedures_intent": "replace",
+        })
+        fresh = self.scenario.build_campaign("rewritten-profile")
+        self.assertNotIn("frightened", json.dumps(fresh.runtime))
+        saved = self.store.load_campaign(engine.campaign.id)
+        self.assertIn("frightened", json.dumps(saved.runtime))
+        modified = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(modified["ok"], modified.get("divergences"))
+
+        profile = json.loads((systems.OVERLAY_DIR / "my-test.json").read_text())
+        profile["id"] = "my-test-renamed"
+        (systems.OVERLAY_DIR / "my-test-renamed.json").write_text(json.dumps(profile))
+        systems.delete_profile("my-test")
+        self.assertFalse((systems.OVERLAY_DIR / "my-test.json").is_file())
+        with self.assertRaises(ValueError):
+            self.scenario.build_campaign("missing-profile")
+        renamed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(renamed["ok"], renamed.get("divergences"))
+
+        systems.delete_profile("my-test-renamed")
+        self.assertFalse((systems.OVERLAY_DIR / "my-test-renamed.json").is_file())
+        deleted = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(deleted["ok"], deleted.get("divergences"))
+        self.assertEqual(self._search_bonus(
+            Engine(self.store.load_campaign(engine.campaign.id), store=self.store)), -2)
+
     def test_cancelling_a_seated_hold_spends_nothing(self):
         self.scenario.party.append({"id": "bob", "name": "Bob", "hp": 10})
         for level in ("assisted", "manual"):
