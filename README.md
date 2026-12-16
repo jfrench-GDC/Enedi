@@ -1,95 +1,86 @@
-# Enedi Engine
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/enedi/lockup-balanced.png">
+    <img src="brand/enedi/lockup.svg" alt="Enedi Engine" width="360">
+  </picture>
+</p>
 
-**Status:**
-Studio and engine; architecture and commercial bets are still being proven in the build.
+Enedi is a no-code engine for tabletop play. An author builds the rules and the scenario in Studio, playtests them automatically, and then runs the same work with an AI dungeon master or a human GM. Creators sell rules, scenarios, and assets on the marketplace. Players add that work to a library and play it.
 
-> **Where we are now:** `engine/` is the rules engine (authoritative state, scenarios, text-out AI DM, phone
-> client) with a large automated test suite. `studio/` is the native authoring and play shell (scenario board,
-> doors, desks, rules). Docs hold the concept, decisions, and open questions.
+Nothing in authoring asks for code, JSON, or a terminal. Rules, characters, the kit, the world, and the scenario are edited with the controls in Studio. The engine keeps the campaign: rolls, costs, damage, inventory, and every other change go through it. An AI may ask for an action and narrate what happened. It does not change the table on its own.
 
-A tabletop role-play platform that can run adventures with a **fully AI Dungeon Master** or a **human GM**,
-for play in the same room or solo, using phones as private game spaces. The point of departure is a real
-experience: a holiday D&D session on ChatGPT that lost continuity, forced players to re-roll reminders, and
-felt mechanically thin.
+## This repository is not open
 
-## The core promise to test
+Copyright (c) 2026 Justin French. All rights reserved.
 
-> **Play solo or together without a human DM — and without having to remind the system what happened or how the
-> game works.**
+The source is public so it can be read. It is not open source. Do not copy it, fork it, or build on it. Do not open a pull request or send a contribution. [CONTRIBUTING.md](CONTRIBUTING.md) says the same thing. The terms are in [LICENSE](LICENSE).
 
-Differentiation is a hypothesis: *reliable game state and mechanics make the game playable; expressive voice,
-character performance, and adaptive storytelling could make it memorable.* These are unproven.
+## Brand
 
-## How this repo is organised
+The mark is three wedges, a four-sided die. The word people read is **Enedi**. **ENGINE** sits under it, smaller and right-aligned. The cuneiform 𒂊𒉈𒁲 is the name's origin (play, game, dance). It is not used as chrome.
+
+| | | |
+| --- | --- | --- |
+| Ink | `#1B2838` | Field, chrome, the mark on a light ground |
+| Ink deep | `#121A24` | Raised panels |
+| Ink raise | `#243447` | Borders, selected plates |
+| Bone | `#E8DCC8` | Type and the mark on a dark ground |
+| Bone 2 | `#F4EBDD` | Soft bone |
+| Brass | `#C6A15A` | Accent |
+| Muted | `#C4B7A4` | Secondary type |
+
+Display type is Fraunces. Interface type is Outfit. The kit, the spacing, and the lockup files are in [brand/enedi](brand/enedi).
+
+## Author
+
+Write a ruleset and a scenario in the same place.
+
+- **Rules.** Dice, checks, resources, conditions, clocks, procedures, and the character sheet, without leaving Studio.
+- **Scenario.** Places, people, items, facts, and the beats of a session, bound to that ruleset.
+- **Playtest.** Run the authored rules and the scenario through the engine before anyone sits down. A check can be forced to a face, a scene can be rehearsed, and a campaign can be replayed from its log.
+- **Play.** The same scenario runs with an AI GM or a human GM, solo or with other people at the table. Phones on the same network can join as seats.
+
+## Marketplace
+
+The marketplace lists rules, scenarios, and assets. A creator submits work for review and sells it from there. A player adds a ruleset, a scenario, or an asset to the library and plays it. Catalog work that ships with Enedi stays read-only. A copy is how that work becomes editable.
+
+## Repository
 
 | Path | What it is |
 | --- | --- |
-| `docs/concept.md` | The canonical concept (the full brief). Read this first. |
-| `docs/experiment-a.md` | The first, decisive test (the **gate**): the **hybrid capture** model — a *commit button* for actions + on-device ambient signals for adaptation. |
-| `docs/decision-log.md` | Decisions taken / deferred, with rationale and owners (D-001…D-014). |
-| `docs/open-questions.md` | Open decisions, with status, owner, and the answer needed by (O-001…O-019). |
-| `engine/` | Engine + state + scenarios + text-out DM + phone client. **See `engine/README.md`.** |
-| `studio/` | Native Studio shell: scenario board, inspector, desks, rules authoring. |
+| `studio/` | The app: authoring, playtesting, the player desk, the GM desk, and the marketplace. |
+| `core/` | The Rust rules core. It compiles an `authoring_v2` document and runs a procedure campaign. |
+| `engine/` | The host: saved campaigns, accounts, the table server, voice, and catalog rulesets that still play in Python. |
+| `docs/` | The concept, the decisions, and the ownership ledger. |
 
-## The one principle that governs everything
+A new procedure campaign requires the Rust core. A save already pinned to Python stays on Python. Dicebound, Ember-Lite, and the other catalog families in [docs/native-dependencies.md](docs/native-dependencies.md) still decide play in Python. Who owns each decision is [docs/ownership.md](docs/ownership.md).
 
-**The game engine is the source of truth; the AI narrates but never owns state.**
-State-changing actions (rolls, damage, item transfer, objective changes) must pass through the engine, which
-validates and records them, rather than relying on the language model's conversational memory. The AI requests
-actions and narrates the result; it does not silently mutate the world.
+## Run Studio
 
-## What the engine does
+```bash
+cargo run --manifest-path studio/Cargo.toml
+```
 
-`engine/` provides:
+Studio needs a current Rust toolchain. The interface crate is fetched from Git during the build.
 
-- a **rules engine + authoritative state** (SQLite) that owns rolls, health, inventory, and consequences, with
-  save/resume;
-- **scenarios** (the original Ember Hollow mystery plus the bundled library), solo or with a table;
-- an **AI DM** that interprets player intent, queries state, requests game actions through the engine, and
-  produces **text** narration for a participant to read aloud (voices are deferred);
-- **acceptance tests** for rolls, combat, and save/resume — defined before building, per the concept.
+## Run a table from the terminal
 
-The AI DM responds in **text** that a participant reads aloud. Generated GM/NPC voices and vocal-expression
-analysis are later work. The engine is built to be **testable without a live model** (a deterministic scripted
-provider), so the verifiable core (engine, state, scenario, save/resume) never depends on a model being up.
-
-## What we deliberately do *not* build yet
-
-Generated voices, a marketplace, subscriptions, licensed multi-system rules, remote play, and non-RPG
-formats — still deferred. Scenario authoring in Studio is in progress (board, doors, desks), not finished.
-See `docs/decision-log.md`.
-
-## Grounding: the existing GameDataCore technology we might reuse
-
-The "adaptive experience" idea leans on GameDataCore's existing analysis. The actual asset in this workspace
-(`../GameDataCore/GDC_Repos/`) is a **batch, offline, written-text** pipeline
-(`Reviews → Snippets → Categorized → Topics → Sentiment → Emotions`) built on a **VAD emotion taxonomy**
-(valence/arousal/dominance, 67 gaming-specific emotions, motivational signatures). That taxonomy and the
-*idea* of motivational signatures are the reusable intellectual property; the **pipeline is not** — live roleplay
-is streaming, spoken, and in-character, where "I'm terrified" may be a performance. See `docs/decision-log.md`
-D-004.
-
-## Run the engine
+The host targets Python 3.13.
 
 ```bash
 cd engine
-pip install -r requirements.txt                       # PyYAML (optional; JSON works without it)
-
-python3 -m pytest -q                                  # ~600 tests (deterministic, no model needed)
-python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --validate   # check the scenario is play-ready
-python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --demo       # scripted end-to-end demo
-python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml --manual     # run a session with a human as DM
-python3 -m dmcore.cli --scenario scenarios/ember_hollow.yaml             # run with the local AI DM (Ollama)
-
-# Dicebound: the Dock + the situational D20 gate
-python3 -m dmcore.cli --scenario scenarios/nightmare_dicebound.yaml --demo
-python3 -m scripts.play_the_dock                      # narrated, deterministic gate demo
-
-# Solo phone + PC (PC hosts the engine + AI GM; phone plays over the LAN)
-python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
+python3 -m pip install -r requirements.txt
+python3 -m pip install "maturin>=1.7,<2"
+maturin build --manifest-path ../core/Cargo.toml --features python -o ../wheels
+python3 -m pip install --no-index --find-links=../wheels enedi-core
+PYTHONPATH=. python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
 ```
 
-The `serve` command prints a tokenised URL such as `http://192.168.1.23:8000/?k=…`; open it on a phone on
-the same Wi-Fi. See `engine/README.md` for details, including how the typed `@`-commands stand in for the
-phone *commit button* (D-010), how the demo demonstrates "the engine is the source of truth" live, and what
-the solo phone client deliberately leaves out (private multi-phone views, streaming, remote play).
+`serve` prints a tokenised URL on the local network. Open it on a phone on the same Wi-Fi. `--provider scripted` runs that table with no model.
+
+## Read next
+
+- [docs/concept.md](docs/concept.md) — the product concept.
+- [docs/ownership.md](docs/ownership.md) — who decides each part of a campaign.
+- [engine/README.md](engine/README.md) — the host and the phone table.
+- [core/README.md](core/README.md) — the authoring compiler and rehearsal.

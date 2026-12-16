@@ -6,7 +6,7 @@ The document includes individual acceptance criteria for every task.
 
 # Enedi Studio — Full development roadmap
 
-Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/DungeonMaster/tree/2b9a4b9).
+Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/Enedi/tree/2b9a4b9).
 
 | Phase | Focus | Status |
 |---|---|---|
