@@ -47,17 +47,15 @@ pub(super) fn place_clocks(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .unwrap_or("note")
             .to_string();
         let prefix = format!("clock.{index}");
-        column = column.child(
-            beat_editor(s, k, layer, &prefix, &verb, true).child(
-                row().w_full().justify_end().child(shell::icon_action_ghost(
-                    k,
-                    &icons::TRASH,
-                    "Remove beat",
-                    format!("remove-clock-{index}"),
-                    move |s: &mut Studio| keep_tab(s, |s| s.remove_clock(index)),
-                )),
-            ),
-        );
+        column = column.child(beat_editor(s, k, layer, &prefix, &verb, true).child(
+            row().w_full().justify_end().child(shell::icon_action_ghost(
+                k,
+                &icons::TRASH,
+                "Remove beat",
+                format!("remove-clock-{index}"),
+                move |s: &mut Studio| keep_tab(s, |s| s.remove_clock(index)),
+            )),
+        ));
     }
     column
 }
@@ -192,15 +190,13 @@ pub(super) fn item_clocks(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 format!("{prefix}.on_fill_text"),
             ))
             .child(area_owned(k, s, "Miss text", format!("{prefix}.miss_text")))
-            .child(
-                row().w_full().justify_end().child(shell::icon_action_ghost(
-                    k,
-                    &icons::TRASH,
-                    "Remove clock",
-                    format!("remove-eclock-{index}"),
-                    move |s: &mut Studio| keep_tab(s, |s| s.remove_item_clock(index)),
-                )),
-            );
+            .child(row().w_full().justify_end().child(shell::icon_action_ghost(
+                k,
+                &icons::TRASH,
+                "Remove clock",
+                format!("remove-eclock-{index}"),
+                move |s: &mut Studio| keep_tab(s, |s| s.remove_item_clock(index)),
+            )));
         column = column.child(card);
     }
     column
@@ -273,13 +269,7 @@ fn beat_editor(
     .child(area_owned(k, s, "Text", format!("{prefix}.text")))
 }
 
-fn op_param_fields(
-    s: &Studio,
-    k: &Kit,
-    layer: &mut Vec<El>,
-    verb: &str,
-    keys: ParamKeys,
-) -> El {
+fn op_param_fields(s: &Studio, k: &Kit, layer: &mut Vec<El>, verb: &str, keys: ParamKeys) -> El {
     let mut needed = s.world_clock_op_params(verb);
     if needed.is_empty() {
         needed = match verb {
@@ -337,19 +327,62 @@ fn when_params(s: &Studio, k: &Kit, layer: &mut Vec<El>, prefix: &str, kind: &st
     for param in params {
         let key = format!("{prefix}.when_{param}");
         column = match param.as_str() {
-            "status" => column.child(draft_select(k, s, layer, "Status", &key, s.status_choices())),
-            "from" | "leave" => {
-                column.child(draft_select(k, s, layer, "From place", &key, s.place_id_choices()))
-            }
-            "to" | "arrive" => {
-                column.child(draft_select(k, s, layer, "To place", &key, s.place_id_choices()))
-            }
-            "stat" => column.child(draft_select(k, s, layer, "Stat", &key, Studio::stat_choices())),
-            "who" => column.child(draft_select(k, s, layer, "Watch", &key, Studio::who_choices())),
-            "role" => column.child(draft_select(k, s, layer, "Role", &key, Studio::role_choices())),
-            "compare" => {
-                column.child(draft_select(k, s, layer, "Compare", &key, Studio::compare_choices()))
-            }
+            "status" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "Status",
+                &key,
+                s.status_choices(),
+            )),
+            "from" | "leave" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "From place",
+                &key,
+                s.place_id_choices(),
+            )),
+            "to" | "arrive" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "To place",
+                &key,
+                s.place_id_choices(),
+            )),
+            "stat" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "Stat",
+                &key,
+                Studio::stat_choices(),
+            )),
+            "who" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "Watch",
+                &key,
+                Studio::who_choices(),
+            )),
+            "role" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "Role",
+                &key,
+                Studio::role_choices(),
+            )),
+            "compare" => column.child(draft_select(
+                k,
+                s,
+                layer,
+                "Compare",
+                &key,
+                Studio::compare_choices(),
+            )),
             "value" => column.child(line_owned(k, s, "Threshold", key)),
             "n" => column.child(line_owned(k, s, "Count", key)),
             "ability" => column.child(line_owned(k, s, "Ability name", key)),
@@ -514,7 +547,11 @@ pub(super) fn enemy_clock_editor(
             .padding(8.0)
             .radius(4.0)
             .border(1.0, shell::cream().alpha(0.10))
-            .child(text(label.to_string()).font(k.ty.small).color(shell::cream()))
+            .child(
+                text(label.to_string())
+                    .font(k.ty.small)
+                    .color(shell::cream()),
+            )
             .child(draft_select(
                 k,
                 s,
@@ -562,7 +599,13 @@ pub(super) fn enemy_clock_editor(
                 &format!("{prefix}.stinger"),
             ))
             .child(area_owned(k, s, "Text", format!("{prefix}.text")))
-            .child(apply_enemy_clock_button(k, root, enemy_index, ci, prefix.clone()))
+            .child(apply_enemy_clock_button(
+                k,
+                root,
+                enemy_index,
+                ci,
+                prefix.clone(),
+            ))
             .child(remove_enemy_clock_button(k, root, enemy_index, ci));
         column = column.child(card);
     }
@@ -690,7 +733,15 @@ fn apply_enemy_clock_button(
             let mut beat = serde_json::Map::new();
             beat.insert("after".into(), serde_json::json!(1));
             beat.insert("op".into(), serde_json::Value::String(op));
-            for key in ["climate", "encounter", "status", "event", "ability", "text", "stinger"] {
+            for key in [
+                "climate",
+                "encounter",
+                "status",
+                "event",
+                "ability",
+                "text",
+                "stinger",
+            ] {
                 let value = get(key);
                 if !value.is_empty() {
                     beat.insert(key.into(), serde_json::Value::String(value));
@@ -704,7 +755,10 @@ fn apply_enemy_clock_button(
                 clock.insert("on_fill".into(), serde_json::Value::Object(beat));
                 clock.remove("beats");
             } else {
-                clock.insert("beats".into(), serde_json::json!([serde_json::Value::Object(beat)]));
+                clock.insert(
+                    "beats".into(),
+                    serde_json::json!([serde_json::Value::Object(beat)]),
+                );
                 clock.remove("on_fill");
             }
             s.set_draft(&root, &doc.to_string());

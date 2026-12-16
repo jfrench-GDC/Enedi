@@ -1,0 +1,15 @@
+---
+description: User-facing words stay consistent and human-readable
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.html"
+  - "engine/dmcore/web/**/*.html"
+  - "engine/dmcore/web/**/*.js"
+alwaysApply: false
+---
+
+# Product language
+
+The product is Enedi. Studio is where a creator authors. The table is where a group plays. A procedure is the executable rule. An engine value is a shared number or definition. Try It is the rehearsal control.
+
+People see names, not `actor.resources.vision`, procedure ids, or schema keys. The same object uses one name in the catalogue, the inspector, the Book, and the desk. Errors say what to change in those words.

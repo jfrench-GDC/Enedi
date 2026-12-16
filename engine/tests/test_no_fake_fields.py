@@ -85,15 +85,17 @@ class TestNoFakeFields(unittest.TestCase):
             "kit": {"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 2}}},
             "world": {"climates": {"fog": {"label": "Fog", "severity": 1, "vision": 0, "sanity": 0}}},
         })
-        self.assertFalse(refused["ok"])
-        self.assertIsNone(refused.get("plan"))
-        paths = [row["path"] for row in refused["diagnostics"]]
-        self.assertIn("kit.items.lamp.light", paths)
-        self.assertIn("world.climates.fog.severity", paths)
-        self.assertIn("world.climates.fog.vision", paths)
-        self.assertIn("world.climates.fog.sanity", paths)
+        self.assertTrue(refused["ok"], refused.get("diagnostics"))
+        resources = refused["plan"]["document"]["resources"]
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "lamp.light"), 2)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.severity"), 1)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.vision"), 0)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.sanity"), 0)
+        for ident in ("ada", "lamp", "fog"):
+            self.assertEqual(next(row["initial"] for row in resources if row["id"] == ident), 0)
         for ident in ("ada", "bea", "lamp", "fog"):
-            self.assertNotIn(ident, refused.get("sources") or {})
+            self.assertNotIn(ident, refused["sources"])
+        self.assertEqual(refused["sources"]["lamp.light"], "kit.items.lamp.light")
 
         collided = compile_profile({
             "id": "field-book",
@@ -107,15 +109,32 @@ class TestNoFakeFields(unittest.TestCase):
                 {"id": "ada", "nerve": 2},
                 {"id": "bea", "nerve": 5},
             ],
-            "procedures": _search(),
+            "procedures": _search("ada.nerve"),
         })
-        self.assertFalse(collided["ok"])
-        self.assertIsNone(collided.get("plan"))
-        collision = [row["path"] for row in collided["diagnostics"] if row["code"] == "OWNER_COLLISION"]
-        self.assertIn("characters.ada.nerve", collision)
-        self.assertIn("characters.bea.nerve", collision)
-        resources = ((collided.get("plan") or {}).get("document") or {}).get("resources") or []
+        self.assertTrue(collided["ok"], collided.get("diagnostics"))
+        resources = collided["plan"]["document"]["resources"]
         self.assertFalse(any(row.get("id") == "nerve" for row in resources))
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "ada.nerve"), 2)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "bea.nerve"), 5)
+        self.assertEqual(run(collided["plan"]["document"], "search")["outputs"]["total"], 2)
+        collapsed = compile_profile({
+            "id": "field-book",
+            "character": {
+                "fields": [{
+                    "id": "nerve", "type": "number", "owner": "personal",
+                    "min": 0, "max": 6, "initial": 1,
+                }],
+            },
+            "characters": [
+                {"id": "ada", "nerve": 2},
+                {"id": "bea", "nerve": 5},
+            ],
+            "procedures": _search("nerve"),
+        })
+        self.assertFalse(collapsed["ok"])
+        self.assertTrue(any(
+            "resource.nerve" in row["message"] for row in collapsed["diagnostics"]
+        ))
 
         owned = compile_profile({
             "id": "field-book",
@@ -164,10 +183,10 @@ class TestNoFakeFields(unittest.TestCase):
                 for key in ("name", "art", "credit", "says", "layout", "rail", "wait"):
                     self.assertIn(key, saved["presentation"])
                 live = compile_profile(systems.profile_for(saved["id"], book=True))
-                self.assertFalse(live["ok"])
-                self.assertIsNone(live.get("plan"))
+                self.assertTrue(live["ok"], live.get("diagnostics"))
                 for ident in ("ada", "lamp", "fog"):
-                    self.assertNotIn(ident, live.get("sources") or {})
+                    self.assertNotIn(ident, live["sources"])
+                self.assertEqual(live["sources"]["lamp.light"], "kit.items.lamp.light")
 
                 prose = dict(saved)
                 prose["art"] = "other-cover"
@@ -187,8 +206,10 @@ class TestNoFakeFields(unittest.TestCase):
                 played["procedures_intent"] = "keep"
                 changed = save_studio_book(played, {})
                 moved = compile_profile(systems.profile_for(changed["id"], book=True))
-                self.assertFalse(moved["ok"])
-                self.assertIsNone(moved.get("plan"))
+                self.assertTrue(moved["ok"], moved.get("diagnostics"))
+                resources = moved["plan"]["document"]["resources"]
+                self.assertEqual(next(row["initial"] for row in resources if row["id"] == "lamp.light"), 0)
+                self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.severity"), 3)
                 self.assertEqual(
                     systems.profile_for(changed["id"], book=True)["procedures"]["resources"],
                     kept["procedures"]["resources"],

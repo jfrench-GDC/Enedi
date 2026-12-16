@@ -1,0 +1,14 @@
+---
+description: Editor measurements and the layouts that must stay usable
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.css"
+  - "engine/dmcore/web/**/*.css"
+alwaysApply: false
+---
+
+# Responsive layout
+
+Follow the workbench measurements in `design/DESIGN.md`. Desktop is a 220px rail and an inspector from 315px to 388px. Below 1200px the rail is 183px. Below 1020px the rail is the menu. Check 1440×900, 1200px, and 390×844.
+
+Text and controls stay inside their region when the window shrinks and when text is larger. A panel does not grow a second scrollbar when one region can scroll. Names are not clipped by a stretched chip.

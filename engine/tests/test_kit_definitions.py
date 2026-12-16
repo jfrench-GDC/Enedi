@@ -61,19 +61,15 @@ class TestKitDefinitions(unittest.TestCase):
             "procedures": PROCEDURES,
             "kit": _kit(),
         })
-        self.assertFalse(compiled["ok"])
-        self.assertIsNone(compiled.get("plan"))
-        paths = [row["path"] for row in compiled["diagnostics"]]
-        self.assertIn("kit.items.lamp.light", paths)
-        for ident in ("lamp", "gift", "mark", "d6", "rat"):
-            self.assertIn(f"definitions.templates.{ident}", paths)
-        self.assertTrue(all(
-            row["code"] == "NOT_EXECUTABLE"
-            for row in compiled["diagnostics"]
-            if str(row["path"]).startswith("definitions.templates.")
-            or row["path"] == "kit.items.lamp.light"
-        ))
-        self.assertNotIn("lamp", compiled.get("sources") or {})
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        resources = compiled["plan"]["document"]["resources"]
+        self.assertTrue(any(row["id"] == "lamp.light" and row["initial"] == 1 for row in resources))
+        self.assertTrue(any(row["id"] == "d6.sides" and row["initial"] == 6 for row in resources))
+        procedures = compiled["plan"]["document"]["procedures"]
+        for ident in ("items-lamp-shine", "cards-gift-send", "tokens-mark-stamp", "enemies-rat-bite"):
+            self.assertTrue(any(row["id"] == ident for row in procedures), ident)
+        self.assertNotIn("lamp", compiled["sources"])
+        self.assertEqual(compiled["sources"]["lamp.light"], "kit.items.lamp.light")
 
     def test_reopening_twice_keeps_the_amount_when_the_target_changes(self):
         with TemporaryDirectory() as directory:
@@ -112,12 +108,12 @@ class TestKitDefinitions(unittest.TestCase):
                 self.assertEqual(again["effect"]["parameters"], {"what": "counters"})
                 live = systems.profile_for(saved["id"], book=True)
                 compiled = compile_profile(live)
-                self.assertFalse(compiled["ok"])
-                self.assertIsNone(compiled.get("plan"))
-                self.assertTrue(any(
-                    row["path"] == "definitions.templates.gift" and row["code"] == "NOT_EXECUTABLE"
-                    for row in compiled["diagnostics"]
-                ))
+                self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+                play = next(
+                    row for row in compiled["plan"]["document"]["procedures"]
+                    if row["id"] == "cards-gift-send"
+                )
+                self.assertEqual(play["steps"][0]["amount"]["lit"], 2)
                 self.assertEqual(again["effect"]["amount"], 2)
 
     def test_an_unsupported_effect_is_refused(self):

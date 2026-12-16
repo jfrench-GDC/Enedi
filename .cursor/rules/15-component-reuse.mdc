@@ -1,0 +1,14 @@
+---
+description: Reuse shared controls instead of one-off widgets
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.css"
+  - "engine/dmcore/web/**/*.css"
+alwaysApply: false
+---
+
+# Component reuse
+
+Use the shared control that already has the role: `paper.rs` for a Book column, `shell` tokens for chrome, `site/assets/enedi/ui/` frames for light controls, `design/tokens.yaml` for status text.
+
+A new widget needs a reason the shared one cannot carry the behaviour. Record that control in `design/components/` when it becomes shared. Do not invent a second button, chip, or inspector style for one screen.

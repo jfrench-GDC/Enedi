@@ -4,7 +4,7 @@
 use rune::El;
 use serde_json::Value;
 
-use super::geometry::{reading_offset, Family};
+use super::geometry::{Family, reading_offset};
 
 /// The result a face carries.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +22,10 @@ impl FaceContent {
     /// of attribute counts.
     pub fn from_value(face: &Value) -> FaceContent {
         match face {
-            Value::Number(n) => n.as_i64().map(FaceContent::Number).unwrap_or(FaceContent::Blank),
+            Value::Number(n) => n
+                .as_i64()
+                .map(FaceContent::Number)
+                .unwrap_or(FaceContent::Blank),
             Value::String(text) => match text.trim() {
                 "+" => FaceContent::Fate(1),
                 "-" | "\u{2212}" => FaceContent::Fate(-1),
@@ -32,9 +35,15 @@ impl FaceContent {
                 let marks: Vec<(String, i64)> = map
                     .iter()
                     .filter(|(attr, _)| attr.as_str() != "raw")
-                    .filter_map(|(attr, n)| n.as_i64().filter(|n| *n > 0).map(|n| (attr.clone(), n)))
+                    .filter_map(|(attr, n)| {
+                        n.as_i64().filter(|n| *n > 0).map(|n| (attr.clone(), n))
+                    })
                     .collect();
-                if marks.is_empty() { FaceContent::Blank } else { FaceContent::Marks(marks) }
+                if marks.is_empty() {
+                    FaceContent::Blank
+                } else {
+                    FaceContent::Marks(marks)
+                }
             }
             _ => FaceContent::Blank,
         }
@@ -77,7 +86,6 @@ pub fn reading_scale(sides: usize) -> f32 {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -91,7 +99,10 @@ mod tests {
         assert_eq!(FaceContent::from_value(&json!("-")), FaceContent::Fate(-1));
         assert_eq!(FaceContent::from_value(&json!("blank")), FaceContent::Blank);
         assert_eq!(FaceContent::from_value(&json!({})), FaceContent::Blank);
-        assert_eq!(FaceContent::from_value(&json!({"Brawn": 0, "raw": 3})), FaceContent::Blank);
+        assert_eq!(
+            FaceContent::from_value(&json!({"Brawn": 0, "raw": 3})),
+            FaceContent::Blank
+        );
         assert_eq!(
             FaceContent::from_value(&json!({"Brawn": 2})),
             FaceContent::Marks(vec![("Brawn".into(), 2)])
@@ -103,7 +114,11 @@ mod tests {
         assert_eq!(FaceContent::Number(20).text().as_deref(), Some("20"));
         assert_eq!(FaceContent::Fate(1).text().as_deref(), Some("+"));
         assert_eq!(FaceContent::Fate(-1).text().as_deref(), Some("\u{2212}"));
-        assert!(FaceContent::Marks(vec![("Vision".into(), 1)]).text().is_none());
+        assert!(
+            FaceContent::Marks(vec![("Vision".into(), 1)])
+                .text()
+                .is_none()
+        );
         assert!(FaceContent::Blank.text().is_none());
     }
 

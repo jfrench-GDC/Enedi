@@ -59,9 +59,27 @@ fn store(s: &mut Studio) {
         vec![listing],
         Vec::new(),
         vec![
-            submission("demo-a", "Ember Hollow Redux", "pending", "high", "quickseller"),
-            submission("demo-b", "The Lamplighter's Debt", "pending", "low", "Mira Holt"),
-            submission("demo-c", "Salt and Iron", "changes_requested", "medium", "Ade"),
+            submission(
+                "demo-a",
+                "Ember Hollow Redux",
+                "pending",
+                "high",
+                "quickseller",
+            ),
+            submission(
+                "demo-b",
+                "The Lamplighter's Debt",
+                "pending",
+                "low",
+                "Mira Holt",
+            ),
+            submission(
+                "demo-c",
+                "Salt and Iron",
+                "changes_requested",
+                "medium",
+                "Ade",
+            ),
         ],
         vec![Report {
             id: "demo-r1".into(),
@@ -83,23 +101,33 @@ pub fn login(s: &mut Studio) {
 pub fn users(s: &mut Studio) {
     sign_in(s, true);
     store(s);
-    let row = |id: &str, name: &str, email: &str, role: &str, banned: bool, verified: bool| UserRow {
-        id: id.into(),
-        name: name.into(),
-        email: email.into(),
-        email_verified: verified,
-        role: role.into(),
-        banned,
-        ban_reason: banned.then(|| "Uploaded a copied module.".into()),
-        created_at: "2026-12-01T09:00:00+00:00".into(),
-        last_active: Some("2026-12-10T09:30:00+00:00".into()),
-        sessions: if banned { 0 } else { 2 },
-        submissions: 1,
-        total: 4,
-        ..UserRow::default()
-    };
+    let row =
+        |id: &str, name: &str, email: &str, role: &str, banned: bool, verified: bool| UserRow {
+            id: id.into(),
+            name: name.into(),
+            email: email.into(),
+            email_verified: verified,
+            role: role.into(),
+            banned,
+            ban_reason: banned.then(|| "Uploaded a copied module.".into()),
+            created_at: "2026-12-01T09:00:00+00:00".into(),
+            last_active: Some("2026-12-10T09:30:00+00:00".into()),
+            sessions: if banned { 0 } else { 2 },
+            submissions: 1,
+            total: 4,
+            ..UserRow::default()
+        };
     s.seed_users(
-        Stats { users: 4, verified: 3, admins: 1, banned: 1, new_this_week: 2, active_today: 3, pending_reviews: 2, open_reports: 1 },
+        Stats {
+            users: 4,
+            verified: 3,
+            admins: 1,
+            banned: 1,
+            new_this_week: 2,
+            active_today: 3,
+            pending_reviews: 2,
+            open_reports: 1,
+        },
         vec![
             row("u1", "Justin", "admin@enedi.app", "admin", false, true),
             row("u2", "Mira Holt", "mira@example.com", "user", false, true),
@@ -120,10 +148,26 @@ pub fn review(s: &mut Studio) {
     store.checks = Some(Checks {
         submission_id: "demo-a".into(),
         flags: vec![
-            Flag { level: "high".into(), code: "copied_text".into(), message: "Text closely matches the built-in catalog (Ember Hollow) (92%).".into() },
-            Flag { level: "high".into(), code: "same_images".into(), message: "3 image(s) look like the built-in catalog (Ember Hollow).".into() },
-            Flag { level: "info".into(), code: "ai_unavailable".into(), message: "AI review notes unavailable; review by hand.".into() },
-            Flag { level: "medium".into(), code: "new_account".into(), message: "Account is 1 day old.".into() },
+            Flag {
+                level: "high".into(),
+                code: "copied_text".into(),
+                message: "Text closely matches the built-in catalog (Ember Hollow) (92%).".into(),
+            },
+            Flag {
+                level: "high".into(),
+                code: "same_images".into(),
+                message: "3 image(s) look like the built-in catalog (Ember Hollow).".into(),
+            },
+            Flag {
+                level: "info".into(),
+                code: "ai_unavailable".into(),
+                message: "AI review notes unavailable; review by hand.".into(),
+            },
+            Flag {
+                level: "medium".into(),
+                code: "new_account".into(),
+                message: "Account is 1 day old.".into(),
+            },
         ],
         duplicates: vec![Duplicate {
             source: "catalog".into(),
@@ -138,7 +182,12 @@ pub fn review(s: &mut Studio) {
         fingerprint: json!({ "preview": "The mill wheel has not turned since the fever came. Smoke hangs over Ember Hollow..." }),
         ran_at: "2026-12-10T10:01:00+00:00".into(),
     });
-    store.events = vec![Event { id: 1, action: "submitted".into(), at: "2026-12-10T10:00:00+00:00".into(), ..Event::default() }];
+    store.events = vec![Event {
+        id: 1,
+        action: "submitted".into(),
+        at: "2026-12-10T10:00:00+00:00".into(),
+        ..Event::default()
+    }];
 }
 
 fn kit_card(s: &mut Studio, book: &str, kind: &str, id: &str) {
@@ -232,7 +281,8 @@ pub fn chargen(s: &mut Studio) {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str(&text).ok());
     s.table_state = Some(dumped.unwrap_or_else(|| {
-        serde_json::from_str(include_str!("../assets/demo/chargen-coc7.json")).expect("chargen fixture")
+        serde_json::from_str(include_str!("../assets/demo/chargen-coc7.json"))
+            .expect("chargen fixture")
     }));
     crate::chargen::sync(s);
     s.inspector.set_open(true);
@@ -292,7 +342,12 @@ pub fn gm(s: &mut Studio) {
 pub fn gm_foe(s: &mut Studio) {
     gm_on(s, "combat");
     let foe = s.gm_world.as_ref().and_then(|world| {
-        world["enemies"].as_array()?.iter().find(|row| row["alive"].as_bool().unwrap_or(true))?["id"].as_str().map(str::to_string)
+        world["enemies"]
+            .as_array()?
+            .iter()
+            .find(|row| row["alive"].as_bool().unwrap_or(true))?["id"]
+            .as_str()
+            .map(str::to_string)
     });
     if let Some(foe) = foe {
         s.gm_pick("enemies", &foe);
@@ -301,7 +356,11 @@ pub fn gm_foe(s: &mut Studio) {
 
 pub fn gm_place(s: &mut Studio) {
     gm_on(s, "map");
-    let here = s.gm_world.as_ref().and_then(|world| world["here"].as_str().map(str::to_string)).unwrap_or_default();
+    let here = s
+        .gm_world
+        .as_ref()
+        .and_then(|world| world["here"].as_str().map(str::to_string))
+        .unwrap_or_default();
     s.gm_pick("locations", &here);
 }
 
@@ -315,7 +374,10 @@ pub fn gm_battle(s: &mut Studio) {
 
 pub fn gm_notes(s: &mut Studio) {
     gm_on(s, "notes");
-    let note = s.gm_world.as_ref().and_then(|world| world["desk"]["notes"][0]["id"].as_str().map(str::to_string));
+    let note = s
+        .gm_world
+        .as_ref()
+        .and_then(|world| world["desk"]["notes"][0]["id"].as_str().map(str::to_string));
     s.gm_open_note(note.as_deref());
 }
 
@@ -348,6 +410,16 @@ pub fn submit(s: &mut Studio) {
     sign_in(s, false);
     store(s);
     s.show_custom();
-    let credits = Credits { designer: "Mira Holt".into(), author: "M. Holt".into(), ..Credits::default() };
-    s.open_submit("scenario", "lamplighter", "The Lamplighter's Debt", "A lamplighter owes a debt to the river spirits.", &credits);
+    let credits = Credits {
+        designer: "Mira Holt".into(),
+        author: "M. Holt".into(),
+        ..Credits::default()
+    };
+    s.open_submit(
+        "scenario",
+        "lamplighter",
+        "The Lamplighter's Debt",
+        "A lamplighter owes a debt to the river spirits.",
+        &credits,
+    );
 }

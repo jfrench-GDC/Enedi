@@ -79,13 +79,16 @@ class TestBookReading(unittest.TestCase):
             kit={"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 2}}},
             world={"climates": {"fog": {"label": "Fog", "severity": 1}}},
         ))
-        self.assertFalse(refused["ok"])
-        self.assertIsNone(refused.get("plan"))
-        self.assertNotIn("reading", refused)
+        self.assertTrue(refused["ok"], refused.get("diagnostics"))
         for ident in ("ada", "lamp", "fog"):
-            self.assertNotIn(ident, refused.get("sources") or {})
-        self.assertIn("kit.items.lamp.light", [row["path"] for row in refused["diagnostics"]])
-        self.assertIn("world.climates.fog.severity", [row["path"] for row in refused["diagnostics"]])
+            self.assertNotIn(ident, refused["sources"])
+        self.assertEqual(refused["sources"]["lamp.light"], "kit.items.lamp.light")
+        self.assertEqual(refused["sources"]["fog.severity"], "world.climates.fog.severity")
+        dimmer = compile_profile(_profile(
+            kit={"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 0}}},
+            world={"climates": {"fog": {"label": "Fog", "severity": 1}}},
+        ))
+        self.assertNotEqual(dimmer["digest"], refused["digest"])
 
     def test_a_changed_rule_marks_the_sentence_stale_and_keeps_it(self):
         first = book_plan.compile(deck_book(cost=2))

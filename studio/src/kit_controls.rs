@@ -45,13 +45,24 @@ pub fn num(
     range: std::ops::RangeInclusive<i64>,
     set: Set,
 ) -> El {
-    let Some(raw) = draft(s, key) else { return missing(k, label) };
+    let Some(raw) = draft(s, key) else {
+        return missing(k, label);
+    };
     let value = raw.trim().parse::<i64>().ok();
     let draft_key = key.to_string();
-    pickers::number_opt(k, s, &format!("kit:{key}"), label, value, range, true, move |s, picked| {
-        let text = picked.map(|n| n.to_string()).unwrap_or_default();
-        write(s, &draft_key, &text, &set);
-    })
+    pickers::number_opt(
+        k,
+        s,
+        &format!("kit:{key}"),
+        label,
+        value,
+        range,
+        true,
+        move |s, picked| {
+            let text = picked.map(|n| n.to_string()).unwrap_or_default();
+            write(s, &draft_key, &text, &set);
+        },
+    )
 }
 
 pub fn choice(
@@ -63,7 +74,9 @@ pub fn choice(
     options: &[(String, String)],
     set: Set,
 ) -> El {
-    let Some(raw) = draft(s, key) else { return missing(k, label) };
+    let Some(raw) = draft(s, key) else {
+        return missing(k, label);
+    };
     let draft_key = key.to_string();
     pickers::select(
         k,
@@ -78,7 +91,9 @@ pub fn choice(
 }
 
 pub fn flag(k: &Kit, s: &Studio, label: &str, key: &str, set: Set) -> El {
-    let Some(raw) = draft(s, key) else { return missing(k, label) };
+    let Some(raw) = draft(s, key) else {
+        return missing(k, label);
+    };
     let on = matches!(raw.trim(), "true" | "1" | "yes" | "on");
     let draft_key = key.to_string();
     pickers::switch(k, label, &format!("kit-flag-{key}"), on, move |s| {
@@ -90,7 +105,11 @@ pub fn flag(k: &Kit, s: &Studio, label: &str, key: &str, set: Set) -> El {
 pub fn parse_dice(text: &str) -> Option<(i64, i64, i64)> {
     let text = text.trim().to_lowercase().replace(' ', "");
     let (count, rest) = text.split_once('d')?;
-    let count: i64 = if count.is_empty() { 1 } else { count.parse().ok()? };
+    let count: i64 = if count.is_empty() {
+        1
+    } else {
+        count.parse().ok()?
+    };
     let (sides, bonus) = match rest.find(['+', '-']) {
         Some(at) => (&rest[..at], rest[at..].parse::<i64>().ok()?),
         None => (rest, 0),
@@ -109,7 +128,9 @@ pub fn dice_text(count: i64, sides: i64, bonus: i64) -> String {
 /// A damage expression: how many dice, what sort, and a flat bonus. An expression that is not
 /// a plain dice roll (a fixed number, say) is shown as it is, with a way to replace it.
 pub fn dice(k: &Kit, layer: &mut Vec<El>, s: &Studio, label: &str, key: &str, set: Set) -> El {
-    let Some(raw) = draft(s, key) else { return missing(k, label) };
+    let Some(raw) = draft(s, key) else {
+        return missing(k, label);
+    };
     let draft_key = key.to_string();
     let persist: Set = Rc::new(move |s, value| write(s, &draft_key, value, &set));
     dice_value(k, layer, s, label, key, &raw, persist)
@@ -141,7 +162,9 @@ pub fn dice_value(
                     .key(format!("kit-dice-reset-{key}")),
             );
     }
-    let (count, sides, bonus) = parsed.map(|(c, d, b)| (Some(c), d, b)).unwrap_or((None, 6, 0));
+    let (count, sides, bonus) = parsed
+        .map(|(c, d, b)| (Some(c), d, b))
+        .unwrap_or((None, 6, 0));
     let sides_options: Vec<(String, String)> = [2, 3, 4, 6, 8, 10, 12, 20, 100]
         .iter()
         .map(|n| (n.to_string(), format!("d{n}")))
@@ -152,21 +175,44 @@ pub fn dice_value(
         .gap(8.0)
         .flex_wrap()
         .child(pickers::number_opt(
-            k, s, &format!("kit:{key}.n"), "Dice", count, 1..=20, true,
+            k,
+            s,
+            &format!("kit:{key}.n"),
+            "Dice",
+            count,
+            1..=20,
+            true,
             move |s, picked| {
-                let text = picked.map(|n| dice_text(n, sides, bonus)).unwrap_or_default();
+                let text = picked
+                    .map(|n| dice_text(n, sides, bonus))
+                    .unwrap_or_default();
                 set_count(s, &text);
             },
         ))
-        .child(pickers::select(
-            k, layer, s, &format!("kit-sides-{key}"), "Sides", &sides_options, &sides.to_string(),
-            move |s, value| {
-                let n = value.parse().unwrap_or(6);
-                set_sides(s, &dice_text(count.unwrap_or(1), n, bonus));
-            },
-        ).w(128.0))
+        .child(
+            pickers::select(
+                k,
+                layer,
+                s,
+                &format!("kit-sides-{key}"),
+                "Sides",
+                &sides_options,
+                &sides.to_string(),
+                move |s, value| {
+                    let n = value.parse().unwrap_or(6);
+                    set_sides(s, &dice_text(count.unwrap_or(1), n, bonus));
+                },
+            )
+            .w(128.0),
+        )
         .child(pickers::number_opt(
-            k, s, &format!("kit:{key}.b"), "Bonus", Some(bonus), -20..=20, false,
+            k,
+            s,
+            &format!("kit:{key}.b"),
+            "Bonus",
+            Some(bonus),
+            -20..=20,
+            false,
             move |s, picked| {
                 let b = picked.unwrap_or(0);
                 set_bonus(s, &dice_text(count.unwrap_or(1), sides, b));
@@ -205,7 +251,9 @@ pub fn pairs(
     range: std::ops::RangeInclusive<i64>,
     set: Set,
 ) -> El {
-    let Some(raw) = draft(s, key) else { return missing(k, label) };
+    let Some(raw) = draft(s, key) else {
+        return missing(k, label);
+    };
     let current = parse_pairs(&raw);
     let mut body = col().w_full().gap(6.0);
     if fixed {
@@ -215,10 +263,19 @@ pub fn pairs(
             let (draft_key, name_key, set) = (key.to_string(), name.clone(), set.clone());
             let cur = current.clone();
             line = line.child(pickers::number_opt(
-                k, s, &format!("kit:{key}.{name}"), shown, have, range.clone(), true,
+                k,
+                s,
+                &format!("kit:{key}.{name}"),
+                shown,
+                have,
+                range.clone(),
+                true,
                 move |s, picked| {
-                    let mut next: Vec<(String, i64)> =
-                        cur.iter().filter(|(n, _)| *n != name_key).cloned().collect();
+                    let mut next: Vec<(String, i64)> = cur
+                        .iter()
+                        .filter(|(n, _)| *n != name_key)
+                        .cloned()
+                        .collect();
                     if let Some(n) = picked.filter(|n| *n != 0) {
                         next.push((name_key.clone(), n));
                     }
@@ -247,7 +304,13 @@ pub fn pairs(
                 .gap(8.0)
                 .items_end()
                 .child(pickers::number_opt(
-                    k, s, &format!("kit:{key}.{name}"), &shown, Some(*value), range.clone(), false,
+                    k,
+                    s,
+                    &format!("kit:{key}.{name}"),
+                    &shown,
+                    Some(*value),
+                    range.clone(),
+                    false,
                     move |s, picked| {
                         let n = picked.unwrap_or(1);
                         let next: Vec<(String, i64)> = cur_set
@@ -263,8 +326,11 @@ pub fn pairs(
                     "Remove",
                     format!("kit-pair-remove-{key}-{at}"),
                     move |s: &mut Studio| {
-                        let next: Vec<(String, i64)> =
-                            cur_del.iter().filter(|(id, _)| *id != name_del).cloned().collect();
+                        let next: Vec<(String, i64)> = cur_del
+                            .iter()
+                            .filter(|(id, _)| *id != name_del)
+                            .cloned()
+                            .collect();
                         write(s, &draft_del, &join_pairs(&next), &set_del);
                     },
                 )),
@@ -279,7 +345,13 @@ pub fn pairs(
         let draft_key = key.to_string();
         let cur = current.clone();
         body = body.child(pickers::select(
-            k, layer, s, &format!("kit-pairadd-{key}"), "Add", &free, "",
+            k,
+            layer,
+            s,
+            &format!("kit-pairadd-{key}"),
+            "Add",
+            &free,
+            "",
             move |s, value| {
                 let mut next = cur.clone();
                 next.push((value.to_string(), 1));
@@ -304,7 +376,9 @@ pub fn list(
     sep: &'static str,
     set: Set,
 ) -> El {
-    let Some(raw) = draft(s, key) else { return missing(k, label) };
+    let Some(raw) = draft(s, key) else {
+        return missing(k, label);
+    };
     let items: Vec<String> = raw
         .split(|c| c == '\n' || sep.contains(c))
         .map(str::trim)
@@ -342,7 +416,13 @@ pub fn list(
                 None
             } else {
                 Some(pickers::select(
-                    k, layer, s, &format!("kit-listadd-{key}"), "Add", &free, "",
+                    k,
+                    layer,
+                    s,
+                    &format!("kit-listadd-{key}"),
+                    "Add",
+                    &free,
+                    "",
                     move |s, value| {
                         let mut next = add_items.clone();
                         next.push(value.to_string());
@@ -352,7 +432,11 @@ pub fn list(
             }
         }
         None => Some(pickers::add_row(
-            k, s, &format!("_add.{key}"), "Add", move |s, value| {
+            k,
+            s,
+            &format!("_add.{key}"),
+            "Add",
+            move |s, value| {
                 let mut next = add_items.clone();
                 next.push(value);
                 write(s, &draft_key, &join(&next), &set);
@@ -376,13 +460,22 @@ mod tests {
         let mut s = Studio::sample();
         s.duplicate_ruleset("dicebound");
         s.show_kit();
-        s.selection = Selection::KitEntry { kind: kind.into(), id: id.into() };
+        s.selection = Selection::KitEntry {
+            kind: kind.into(),
+            id: id.into(),
+        };
         s.load_fields();
         s
     }
 
     fn row(s: &Studio, kind: &str, id: &str) -> serde_json::Value {
-        s.open_book_doc().unwrap().kit.table(kind).get(id).cloned().unwrap()
+        s.open_book_doc()
+            .unwrap()
+            .kit
+            .table(kind)
+            .get(id)
+            .cloned()
+            .unwrap()
     }
 
     #[test]
@@ -420,12 +513,17 @@ mod tests {
         s.add_kit_play();
         s.add_kit_play();
         s.set_kit_play_field(1, "cost", "Brawn: 1");
-        let Selection::KitEntry { kind, id } = s.selection.clone() else { panic!("no entry") };
+        let Selection::KitEntry { kind, id } = s.selection.clone() else {
+            panic!("no entry")
+        };
         let plays = row(&s, &kind, &id)["plays"].clone();
         assert_eq!(plays.as_array().map(Vec::len), Some(2));
         assert_eq!(plays[1]["cost"], "Brawn: 1");
         s.remove_kit_play(0);
-        assert_eq!(row(&s, &kind, &id)["plays"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            row(&s, &kind, &id)["plays"].as_array().map(Vec::len),
+            Some(1)
+        );
     }
 
     #[test]

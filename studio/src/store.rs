@@ -27,11 +27,17 @@ const MAX_PACKAGE: usize = 100 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 300 * 1024 * 1024;
 const MAX_FILES: usize = 2000;
 /// What the store accepts inside a package. PDFs and web pages stay out.
-pub const ALLOWED: &[&str] =
-    &["yaml", "yml", "json", "md", "txt", "png", "jpg", "jpeg", "webp", "gif", "ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
+pub const ALLOWED: &[&str] = &[
+    "yaml", "yml", "json", "md", "txt", "png", "jpg", "jpeg", "webp", "gif", "ogg", "mp3", "wav",
+    "m4a", "aac", "flac", "webm",
+];
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 
-pub const AI_USES: [(&str, &str); 3] = [("none", "No AI"), ("assisted", "AI-assisted"), ("generated", "AI-generated")];
+pub const AI_USES: [(&str, &str); 3] = [
+    ("none", "No AI"),
+    ("assisted", "AI-assisted"),
+    ("generated", "AI-generated"),
+];
 pub const REASONS: [(&str, &str); 6] = [
     ("copyright", "Copyrighted work"),
     ("stolen", "Stolen from another creator"),
@@ -94,7 +100,13 @@ impl Submission {
     pub fn declared(&self, key: &str) -> String {
         match self.declarations.get(key) {
             Some(Value::String(text)) => text.clone(),
-            Some(Value::Bool(flag)) => if *flag { "Yes".into() } else { "No".into() },
+            Some(Value::Bool(flag)) => {
+                if *flag {
+                    "Yes".into()
+                } else {
+                    "No".into()
+                }
+            }
             _ => String::new(),
         }
     }
@@ -146,7 +158,11 @@ pub struct Checks {
 
 impl Checks {
     pub fn preview(&self) -> String {
-        self.fingerprint.get("preview").and_then(Value::as_str).unwrap_or_default().to_string()
+        self.fingerprint
+            .get("preview")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
     }
 }
 
@@ -199,7 +215,13 @@ pub enum ReviewTab {
 }
 
 impl ReviewTab {
-    pub const ALL: [ReviewTab; 5] = [ReviewTab::Pending, ReviewTab::Changes, ReviewTab::Reports, ReviewTab::Approved, ReviewTab::Closed];
+    pub const ALL: [ReviewTab; 5] = [
+        ReviewTab::Pending,
+        ReviewTab::Changes,
+        ReviewTab::Reports,
+        ReviewTab::Approved,
+        ReviewTab::Closed,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -352,7 +374,11 @@ impl Store {
         self.mine
             .iter()
             .filter(|row| row.kind == kind && row.item_id == item_id && row.status != "draft")
-            .max_by(|a, b| a.version.cmp(&b.version).then_with(|| a.created_at.cmp(&b.created_at)))
+            .max_by(|a, b| {
+                a.version
+                    .cmp(&b.version)
+                    .then_with(|| a.created_at.cmp(&b.created_at))
+            })
     }
 
     pub fn listing(&self, id: &str) -> Option<&Listing> {
@@ -360,7 +386,9 @@ impl Store {
     }
 
     pub fn installed_for(&self, listing: &Listing) -> Option<&Installed> {
-        self.installed.iter().find(|row| row.listing_key == listing.listing_key)
+        self.installed
+            .iter()
+            .find(|row| row.listing_key == listing.listing_key)
     }
 
     pub fn reviewing(&self) -> Option<&Submission> {
@@ -369,11 +397,17 @@ impl Store {
     }
 
     pub fn pending_count(&self) -> usize {
-        self.queue.iter().filter(|row| row.status == "pending").count()
+        self.queue
+            .iter()
+            .filter(|row| row.status == "pending")
+            .count()
     }
 
     pub fn open_reports(&self) -> usize {
-        self.reports.iter().filter(|row| row.status == "open").count()
+        self.reports
+            .iter()
+            .filter(|row| row.status == "open")
+            .count()
     }
 }
 
@@ -393,7 +427,10 @@ fn load_installed() -> Vec<Installed> {
     if cfg!(test) {
         return Vec::new();
     }
-    std::fs::read_to_string(installed_path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    std::fs::read_to_string(installed_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 fn save_installed(rows: &[Installed]) {
@@ -411,10 +448,18 @@ fn save_installed(rows: &[Installed]) {
 
 /// Cached cover for a submission, downloaded from its signed link.
 pub fn cover_path(submission_id: &str) -> Option<PathBuf> {
-    if submission_id.is_empty() || !submission_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+    if submission_id.is_empty()
+        || !submission_id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
         return None;
     }
-    Some(crate::hold::data_root().join("platform-images").join(format!("cover-{submission_id}.img")))
+    Some(
+        crate::hold::data_root()
+            .join("platform-images")
+            .join(format!("cover-{submission_id}.img")),
+    )
 }
 
 pub fn cover(submission_id: &str, width: f32) -> Option<rune::Pixels> {
@@ -422,11 +467,18 @@ pub fn cover(submission_id: &str, width: f32) -> Option<rune::Pixels> {
 }
 
 fn ext(path: &str) -> String {
-    Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 // ---- Packages -------------------------------------------------------------------
@@ -446,7 +498,11 @@ struct Packer {
 
 impl Packer {
     fn new() -> Self {
-        Self { files: Vec::new(), skipped: Vec::new(), names: BTreeSet::new() }
+        Self {
+            files: Vec::new(),
+            skipped: Vec::new(),
+            names: BTreeSet::new(),
+        }
     }
 
     fn add(&mut self, name: String, bytes: Vec<u8>) {
@@ -467,7 +523,9 @@ impl Packer {
 
     /// Every file under `dir`, named `prefix/relative/path`.
     fn add_dir(&mut self, dir: &Path, prefix: &str) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
@@ -486,19 +544,30 @@ impl Packer {
 
     fn finish(self, manifest: Value) -> Result<Package, String> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         let fail = |err: &dyn std::fmt::Display| format!("Could not build the package: {err}");
-        zip.start_file("enedi.json", options).map_err(|e| fail(&e))?;
-        zip.write_all(manifest.to_string().as_bytes()).map_err(|e| fail(&e))?;
+        zip.start_file("enedi.json", options)
+            .map_err(|e| fail(&e))?;
+        zip.write_all(manifest.to_string().as_bytes())
+            .map_err(|e| fail(&e))?;
         for (name, bytes) in &self.files {
-            zip.start_file(name.as_str(), options).map_err(|e| fail(&e))?;
+            zip.start_file(name.as_str(), options)
+                .map_err(|e| fail(&e))?;
             zip.write_all(bytes).map_err(|e| fail(&e))?;
         }
         let bytes = zip.finish().map_err(|e| fail(&e))?.into_inner();
         if bytes.len() > MAX_PACKAGE {
-            return Err("The package is over 100 MB. Remove large audio or art and try again.".into());
+            return Err(
+                "The package is over 100 MB. Remove large audio or art and try again.".into(),
+            );
         }
-        Ok(Package { sha256: sha256_hex(&bytes), files: self.files.len(), skipped: self.skipped, bytes })
+        Ok(Package {
+            sha256: sha256_hex(&bytes),
+            files: self.files.len(),
+            skipped: self.skipped,
+            bytes,
+        })
     }
 }
 
@@ -507,7 +576,9 @@ pub fn picture_refs(text: &str) -> Vec<(usize, usize, String, String)> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
     let owner_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.');
-    let name_char = |c: u8| !c.is_ascii_whitespace() && !matches!(c, b'"' | b'\'' | b'|' | b',' | b']' | b'}' | b'\\');
+    let name_char = |c: u8| {
+        !c.is_ascii_whitespace() && !matches!(c, b'"' | b'\'' | b'|' | b',' | b']' | b'}' | b'\\')
+    };
     let mut at = 0;
     while let Some(found) = text[at..].find('|') {
         let bar = at + found;
@@ -540,8 +611,13 @@ pub fn package_scenario(scene: &Scenario) -> Result<Package, String> {
     }
     let dir = crate::hold::scenarios_dir();
     let path = dir.join(&scene.file);
-    let mut yaml = std::fs::read_to_string(&path).map_err(|_| "Save the scenario before submitting it.".to_string())?;
-    let stem = Path::new(&scene.file).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+    let mut yaml = std::fs::read_to_string(&path)
+        .map_err(|_| "Save the scenario before submitting it.".to_string())?;
+    let stem = Path::new(&scene.file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_string();
     let mut packer = Packer::new();
     let mut cover = None;
     for (start, end, owner, name) in picture_refs(&yaml).into_iter().rev() {
@@ -589,7 +665,8 @@ pub fn package_scenario(scene: &Scenario) -> Result<Package, String> {
 pub fn package_ruleset(book: &Book) -> Result<Package, String> {
     let file = format!("{}.json", book.id);
     let path = crate::hold::rulesets_dir().join(&file);
-    let text = std::fs::read_to_string(&path).map_err(|_| "Save the rule set before submitting it.".to_string())?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| "Save the rule set before submitting it.".to_string())?;
     let mut packer = Packer::new();
     let mut cover = None;
     for (_, _, owner, name) in picture_refs(&text) {
@@ -622,7 +699,8 @@ pub struct Unpacked {
 
 /// Open a downloaded package, refusing anything unsafe.
 pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "The download is not a readable package.".to_string())?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| "The download is not a readable package.".to_string())?;
     if archive.len() > MAX_FILES + 1 {
         return Err("The package holds too many files.".into());
     }
@@ -630,12 +708,17 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
     let mut manifest = None;
     let mut files = Vec::new();
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|_| "The package is damaged.".to_string())?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|_| "The package is damaged.".to_string())?;
         if entry.is_dir() {
             continue;
         }
         let name = entry.name().to_string();
-        if name.starts_with('/') || name.contains('\\') || name.split('/').any(|part| part.is_empty() || part == "..") {
+        if name.starts_with('/')
+            || name.contains('\\')
+            || name.split('/').any(|part| part.is_empty() || part == "..")
+        {
             return Err(format!("The package has an unsafe path ({name})."));
         }
         total += entry.size();
@@ -643,7 +726,9 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
             return Err("The package is too large once unpacked.".into());
         }
         let mut data = Vec::with_capacity(entry.size() as usize);
-        entry.read_to_end(&mut data).map_err(|_| "The package is damaged.".to_string())?;
+        entry
+            .read_to_end(&mut data)
+            .map_err(|_| "The package is damaged.".to_string())?;
         if name == "enedi.json" {
             manifest = serde_json::from_slice::<Value>(&data).ok();
         } else if ALLOWED.contains(&ext(&name).as_str()) {
@@ -651,7 +736,11 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
         }
     }
     let manifest = manifest
-        .filter(|m| m.get("main").and_then(Value::as_str).is_some_and(|main| !main.is_empty()))
+        .filter(|m| {
+            m.get("main")
+                .and_then(Value::as_str)
+                .is_some_and(|main| !main.is_empty())
+        })
         .ok_or("The package has no manifest.")?;
     Ok(Unpacked { manifest, files })
 }
@@ -659,18 +748,29 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
 fn safe_stem(raw: &str) -> String {
     let stem: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .trim_matches('-')
         .chars()
         .take(60)
         .collect();
-    if stem.is_empty() { "community".into() } else { stem }
+    if stem.is_empty() {
+        "community".into()
+    } else {
+        stem
+    }
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|err| format!("Could not write to your library: {err}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|err| format!("Could not write to your library: {err}"))?;
     }
     std::fs::write(path, bytes).map_err(|err| format!("Could not write to your library: {err}"))
 }
@@ -706,10 +806,22 @@ pub struct Placement {
 }
 
 /// Pick a file stem and id that don't collide with anything on this machine.
-pub fn place(wanted: &str, previous: Option<&Installed>, taken_ids: &BTreeSet<String>, taken_files: &BTreeSet<String>) -> Placement {
+pub fn place(
+    wanted: &str,
+    previous: Option<&Installed>,
+    taken_ids: &BTreeSet<String>,
+    taken_files: &BTreeSet<String>,
+) -> Placement {
     if let Some(previous) = previous {
-        let stem = Path::new(&previous.file).file_stem().and_then(|s| s.to_str()).unwrap_or(&previous.local_id).to_string();
-        return Placement { stem, id: previous.local_id.clone() };
+        let stem = Path::new(&previous.file)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&previous.local_id)
+            .to_string();
+        return Placement {
+            stem,
+            id: previous.local_id.clone(),
+        };
     }
     let base = safe_stem(wanted);
     let mut n = 1;
@@ -720,17 +832,35 @@ pub fn place(wanted: &str, previous: Option<&Installed>, taken_ids: &BTreeSet<St
             _ => format!("{base}-community-{}", n - 1),
         };
         if !taken_ids.contains(&candidate) && !taken_files.contains(&candidate) {
-            return Placement { stem: candidate.clone(), id: candidate };
+            return Placement {
+                stem: candidate.clone(),
+                id: candidate,
+            };
         }
         n += 1;
     }
 }
 
 /// Write a scenario package into the scenarios folder. Returns the YAML file name.
-pub fn install_scenario(package: &Unpacked, placement: &Placement, dir: &Path) -> Result<String, String> {
-    let main = package.manifest.get("main").and_then(Value::as_str).ok_or("The package names no scenario file.")?;
-    let old_stem = Path::new(main).file_stem().and_then(|s| s.to_str()).ok_or("The package names no scenario file.")?;
-    let (_, yaml) = package.files.iter().find(|(name, _)| name == main).ok_or("The scenario file is missing from the package.")?;
+pub fn install_scenario(
+    package: &Unpacked,
+    placement: &Placement,
+    dir: &Path,
+) -> Result<String, String> {
+    let main = package
+        .manifest
+        .get("main")
+        .and_then(Value::as_str)
+        .ok_or("The package names no scenario file.")?;
+    let old_stem = Path::new(main)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("The package names no scenario file.")?;
+    let (_, yaml) = package
+        .files
+        .iter()
+        .find(|(name, _)| name == main)
+        .ok_or("The scenario file is missing from the package.")?;
     let yaml = String::from_utf8_lossy(yaml).into_owned();
     let file = format!("{}.yaml", placement.stem);
     let mut text = yaml.replace(&format!("{main}|"), &format!("{file}|"));
@@ -741,12 +871,19 @@ pub fn install_scenario(package: &Unpacked, placement: &Placement, dir: &Path) -
         if name == main {
             continue;
         }
-        let Some((folder, rest)) = name.split_once('/') else { continue };
-        let Some(kind) = folder.strip_prefix(&format!("{old_stem}.")) else { continue };
+        let Some((folder, rest)) = name.split_once('/') else {
+            continue;
+        };
+        let Some(kind) = folder.strip_prefix(&format!("{old_stem}.")) else {
+            continue;
+        };
         if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_alphanumeric()) {
             continue;
         }
-        write_file(&dir.join(format!("{}.{kind}", placement.stem)).join(rest), data)?;
+        write_file(
+            &dir.join(format!("{}.{kind}", placement.stem)).join(rest),
+            data,
+        )?;
     }
     write_file(&dir.join(&file), text.as_bytes())?;
     Ok(file)
@@ -754,13 +891,31 @@ pub fn install_scenario(package: &Unpacked, placement: &Placement, dir: &Path) -
 
 /// Write a rule set package: its JSON beside the other rule sets and its
 /// pictures on the shared library shelf, renamed so nothing is overwritten.
-pub fn install_ruleset(package: &Unpacked, placement: &Placement, rulesets: &Path, art: &Path) -> Result<String, String> {
-    let main = package.manifest.get("main").and_then(Value::as_str).ok_or("The package names no rule set file.")?;
-    let (_, raw) = package.files.iter().find(|(name, _)| name == main).ok_or("The rule set file is missing from the package.")?;
+pub fn install_ruleset(
+    package: &Unpacked,
+    placement: &Placement,
+    rulesets: &Path,
+    art: &Path,
+) -> Result<String, String> {
+    let main = package
+        .manifest
+        .get("main")
+        .and_then(Value::as_str)
+        .ok_or("The package names no rule set file.")?;
+    let (_, raw) = package
+        .files
+        .iter()
+        .find(|(name, _)| name == main)
+        .ok_or("The rule set file is missing from the package.")?;
     let mut text = String::from_utf8_lossy(raw).into_owned();
-    let old_id = Path::new(main).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let old_id = Path::new(main)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
     for (name, data) in &package.files {
-        let Some(picture) = name.strip_prefix(&format!("{old_id}.art/")) else { continue };
+        let Some(picture) = name.strip_prefix(&format!("{old_id}.art/")) else {
+            continue;
+        };
         if picture.contains('/') || !IMAGES.contains(&ext(picture).as_str()) {
             continue;
         }
@@ -772,13 +927,19 @@ pub fn install_ruleset(package: &Unpacked, placement: &Placement, rulesets: &Pat
             }
         }
     }
-    let mut value: Value = serde_json::from_str(&text).map_err(|_| "The rule set file is not valid JSON.".to_string())?;
+    let mut value: Value = serde_json::from_str(&text)
+        .map_err(|_| "The rule set file is not valid JSON.".to_string())?;
     if let Some(map) = value.as_object_mut() {
         map.insert("id".into(), json!(placement.id));
         map.remove("built_in");
     }
     let file = format!("{}.json", placement.id);
-    write_file(&rulesets.join(&file), serde_json::to_string_pretty(&value).unwrap_or_default().as_bytes())?;
+    write_file(
+        &rulesets.join(&file),
+        serde_json::to_string_pretty(&value)
+            .unwrap_or_default()
+            .as_bytes(),
+    )?;
     Ok(file)
 }
 
@@ -786,9 +947,15 @@ pub fn install_ruleset(package: &Unpacked, placement: &Placement, rulesets: &Pat
 
 fn shop_post(session: &Session, route: &str, body: &Value, slow: bool) -> Result<Value, String> {
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
-    let agent = if slow { platform::slow_agent() } else { platform::agent() };
+    let agent = if slow {
+        platform::slow_agent()
+    } else {
+        platform::agent()
+    };
     let reply = platform::send(
-        agent.post(&format!("{}{route}", platform::shop_url())).set("Authorization", &format!("Bearer {token}")),
+        agent
+            .post(&format!("{}{route}", platform::shop_url()))
+            .set("Authorization", &format!("Bearer {token}")),
         Some(body),
     )
     .map_err(Fail::text)?;
@@ -825,10 +992,17 @@ struct Loaded {
 
 fn load(session: &Session, admin: bool) -> Result<Loaded, String> {
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
-    let listings = platform::rows(&token, "shop_listings?select=*&order=approved_at.desc&limit=200").map_err(Fail::text)?;
+    let listings = platform::rows(
+        &token,
+        "shop_listings?select=*&order=approved_at.desc&limit=200",
+    )
+    .map_err(Fail::text)?;
     let mine = platform::rows(
         &token,
-        &format!("shop_submissions?select=*&owner_id=eq.{}&order=created_at.desc&limit=200", platform::encode(&session.user_id)),
+        &format!(
+            "shop_submissions?select=*&owner_id=eq.{}&order=created_at.desc&limit=200",
+            platform::encode(&session.user_id)
+        ),
     )
     .map_err(Fail::text)?;
     let (queue, reports) = if admin {
@@ -839,19 +1013,33 @@ fn load(session: &Session, admin: bool) -> Result<Loaded, String> {
     } else {
         (None, None)
     };
-    Ok(Loaded { listings, mine, queue, reports })
+    Ok(Loaded {
+        listings,
+        mine,
+        queue,
+        reports,
+    })
 }
 
 /// Download covers that aren't cached yet.
 fn fetch_covers(session: &Session, ids: Vec<String>) {
-    let missing: Vec<String> = ids.into_iter().filter(|id| cover_path(id).is_some_and(|path| !path.is_file())).collect();
+    let missing: Vec<String> = ids
+        .into_iter()
+        .filter(|id| cover_path(id).is_some_and(|path| !path.is_file()))
+        .collect();
     if missing.is_empty() {
         return;
     }
-    let Ok(reply) = shop_post(session, "/covers", &json!({ "ids": missing }), false) else { return };
-    let Some(urls) = reply.get("covers").and_then(Value::as_object) else { return };
+    let Ok(reply) = shop_post(session, "/covers", &json!({ "ids": missing }), false) else {
+        return;
+    };
+    let Some(urls) = reply.get("covers").and_then(Value::as_object) else {
+        return;
+    };
     for (id, url) in urls {
-        let (Some(path), Some(url)) = (cover_path(id), url.as_str()) else { continue };
+        let (Some(path), Some(url)) = (cover_path(id), url.as_str()) else {
+            continue;
+        };
         if let Ok(bytes) = fetch_bytes(url, 8 * 1024 * 1024) {
             let tmp = path.with_extension("part");
             if write_file(&tmp, &bytes).is_ok() {
@@ -865,11 +1053,24 @@ fn submit(session: &Session, draft: Value, package: Package) -> Result<String, S
     let mut body = draft;
     body["package"] = json!({ "bytes": package.bytes.len(), "sha256": package.sha256 });
     let started = shop_post(session, "/submit/start", &body, false)?;
-    let id = started.get("id").and_then(Value::as_str).ok_or("The store did not open a submission.")?.to_string();
-    let url = started.get("upload_url").and_then(Value::as_str).ok_or("The store gave no upload link.")?;
-    match platform::slow_agent().put(url).set("Content-Type", "application/zip").send_bytes(&package.bytes) {
+    let id = started
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("The store did not open a submission.")?
+        .to_string();
+    let url = started
+        .get("upload_url")
+        .and_then(Value::as_str)
+        .ok_or("The store gave no upload link.")?;
+    match platform::slow_agent()
+        .put(url)
+        .set("Content-Type", "application/zip")
+        .send_bytes(&package.bytes)
+    {
         Ok(_) => {}
-        Err(ureq::Error::Status(code, _)) => return Err(format!("The upload was refused ({code}).")),
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(format!("The upload was refused ({code})."));
+        }
         Err(ureq::Error::Transport(_)) => return Err(Fail::Offline.text()),
     }
     shop_post(session, "/submit/finish", &json!({ "id": id }), true)?;
@@ -883,20 +1084,37 @@ struct Download {
 
 fn download(session: &Session, id: &str) -> Result<Download, String> {
     let info = shop_post(session, "/download", &json!({ "id": id }), false)?;
-    let url = info.get("url").and_then(Value::as_str).ok_or("The store gave no download link.")?;
+    let url = info
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or("The store gave no download link.")?;
     let bytes = fetch_bytes(url, MAX_PACKAGE)?;
-    let expected = info.get("sha256").and_then(Value::as_str).unwrap_or_default();
+    let expected = info
+        .get("sha256")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if sha256_hex(&bytes) != expected {
         return Err("The download didn't match its checksum. Try again.".into());
     }
-    Ok(Download { bytes, version: info.get("version").and_then(Value::as_i64).unwrap_or(1) })
+    Ok(Download {
+        bytes,
+        version: info.get("version").and_then(Value::as_i64).unwrap_or(1),
+    })
 }
 
 fn review_detail(session: &Session, id: &str) -> Result<(Option<Checks>, Vec<Event>), String> {
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
     let id = platform::encode(id);
-    let checks: Vec<Checks> = platform::rows(&token, &format!("shop_checks?select=*&submission_id=eq.{id}")).map_err(Fail::text)?;
-    let events: Vec<Event> = platform::rows(&token, &format!("shop_events?select=*&submission_id=eq.{id}&order=at.asc")).map_err(Fail::text)?;
+    let checks: Vec<Checks> = platform::rows(
+        &token,
+        &format!("shop_checks?select=*&submission_id=eq.{id}"),
+    )
+    .map_err(Fail::text)?;
+    let events: Vec<Event> = platform::rows(
+        &token,
+        &format!("shop_events?select=*&submission_id=eq.{id}&order=at.asc"),
+    )
+    .map_err(Fail::text)?;
     Ok((checks.into_iter().next(), events))
 }
 
@@ -906,7 +1124,9 @@ impl Studio {
     /// Read listings, your submissions and (for admins) the review queue.
     pub fn refresh_store(&mut self, force: bool) {
         let p = &mut self.platform;
-        let Some(session) = p.session.clone() else { return };
+        let Some(session) = p.session.clone() else {
+            return;
+        };
         let store = &mut p.store;
         if store.loading || (!force && store.fetched.is_some_and(|at| at.elapsed() < FRESH)) {
             return;
@@ -916,10 +1136,26 @@ impl Studio {
         p.run(move || {
             let result = load(&session, admin);
             if let Ok(loaded) = &result {
-                let mut ids: Vec<String> = loaded.listings.iter().filter(|row| row.has_cover).map(|row| row.id.clone()).collect();
-                ids.extend(loaded.mine.iter().filter(|row| !row.cover_key.is_empty()).map(|row| row.id.clone()));
+                let mut ids: Vec<String> = loaded
+                    .listings
+                    .iter()
+                    .filter(|row| row.has_cover)
+                    .map(|row| row.id.clone())
+                    .collect();
+                ids.extend(
+                    loaded
+                        .mine
+                        .iter()
+                        .filter(|row| !row.cover_key.is_empty())
+                        .map(|row| row.id.clone()),
+                );
                 if let Some(queue) = &loaded.queue {
-                    ids.extend(queue.iter().filter(|row| !row.cover_key.is_empty()).map(|row| row.id.clone()));
+                    ids.extend(
+                        queue
+                            .iter()
+                            .filter(|row| !row.cover_key.is_empty())
+                            .map(|row| row.id.clone()),
+                    );
                 }
                 ids.sort();
                 ids.dedup();
@@ -950,29 +1186,70 @@ impl Studio {
     // -- Selling --
 
     pub fn open_submit_scenario(&mut self, id: &str) {
-        let Some(scene) = self.scenarios.iter().find(|scene| scene.id == id).cloned() else { return };
+        let Some(scene) = self.scenarios.iter().find(|scene| scene.id == id).cloned() else {
+            return;
+        };
         if scene.built_in {
             self.show_flash("Catalog scenarios can't be sold. Make a copy and make it your own.");
             return;
         }
-        self.open_submit("scenario", &scene.id, &scene.title, &crate::platform::first_paragraph(&scene.description), &scene.credit);
+        self.open_submit(
+            "scenario",
+            &scene.id,
+            &scene.title,
+            &crate::platform::first_paragraph(&scene.description),
+            &scene.credit,
+        );
     }
 
     pub fn open_submit_ruleset(&mut self, id: &str) {
-        let Some(book) = self.books.iter().find(|book| book.id == id).cloned() else { return };
+        let Some(book) = self.books.iter().find(|book| book.id == id).cloned() else {
+            return;
+        };
         if book.built_in {
             self.show_flash("Catalog rule sets can't be sold. Make a copy and make it your own.");
             return;
         }
-        self.open_submit("ruleset", &book.id, &book.name, book.says.trim(), &book.credit);
+        self.open_submit(
+            "ruleset",
+            &book.id,
+            &book.name,
+            book.says.trim(),
+            &book.credit,
+        );
     }
 
-    pub(crate) fn open_submit(&mut self, kind: &str, item_id: &str, title: &str, summary: &str, credit: &Credits) {
+    pub(crate) fn open_submit(
+        &mut self,
+        kind: &str,
+        item_id: &str,
+        title: &str,
+        summary: &str,
+        credit: &Credits,
+    ) {
         let me = self.account.name.trim().to_string();
-        let credits = if credit.is_empty() { Credits::owned_by(&me) } else { credit.clone() };
-        let previous = self.platform.store.latest_mine(kind, item_id).map(|row| row.declarations.clone());
-        let declared = |key: &str| previous.as_ref().and_then(|d| d.get(key)).and_then(Value::as_str).unwrap_or_default().to_string();
-        let ai_use = AI_USES.iter().position(|(id, _)| *id == declared("ai_use")).unwrap_or(0);
+        let credits = if credit.is_empty() {
+            Credits::owned_by(&me)
+        } else {
+            credit.clone()
+        };
+        let previous = self
+            .platform
+            .store
+            .latest_mine(kind, item_id)
+            .map(|row| row.declarations.clone());
+        let declared = |key: &str| {
+            previous
+                .as_ref()
+                .and_then(|d| d.get(key))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let ai_use = AI_USES
+            .iter()
+            .position(|(id, _)| *id == declared("ai_use"))
+            .unwrap_or(0);
         self.platform.store.submit = Some(SubmitDraft {
             kind: kind.into(),
             item_id: item_id.into(),
@@ -996,7 +1273,13 @@ impl Studio {
     }
 
     pub fn close_submit(&mut self) {
-        if self.platform.store.submit.as_ref().is_some_and(|draft| draft.sending) {
+        if self
+            .platform
+            .store
+            .submit
+            .as_ref()
+            .is_some_and(|draft| draft.sending)
+        {
             return;
         }
         self.platform.store.submit = None;
@@ -1007,7 +1290,9 @@ impl Studio {
             self.show_flash("Sign in to submit to the store.");
             return;
         };
-        let Some(draft) = self.platform.store.submit.as_ref() else { return };
+        let Some(draft) = self.platform.store.submit.as_ref() else {
+            return;
+        };
         if draft.sending {
             return;
         }
@@ -1029,11 +1314,21 @@ impl Studio {
         let packaged = if dirty_here {
             Err("Save your changes first, then submit.".to_string())
         } else if kind == "scenario" {
-            self.scenarios.iter().find(|scene| scene.id == item_id).ok_or("Scenario not found.".to_string()).and_then(package_scenario)
+            self.scenarios
+                .iter()
+                .find(|scene| scene.id == item_id)
+                .ok_or("Scenario not found.".to_string())
+                .and_then(package_scenario)
         } else {
-            self.books.iter().find(|book| book.id == item_id).ok_or("Rule set not found.".to_string()).and_then(package_ruleset)
+            self.books
+                .iter()
+                .find(|book| book.id == item_id)
+                .ok_or("Rule set not found.".to_string())
+                .and_then(package_ruleset)
         };
-        let Some(draft) = self.platform.store.submit.as_mut() else { return };
+        let Some(draft) = self.platform.store.submit.as_mut() else {
+            return;
+        };
         let package = match packaged {
             Ok(package) => package,
             Err(err) => {
@@ -1052,9 +1347,16 @@ impl Studio {
         draft.error.clear();
         draft.sending = true;
         draft.stage = if package.skipped.is_empty() {
-            format!("Uploading {} files and running the store checks…", package.files)
+            format!(
+                "Uploading {} files and running the store checks…",
+                package.files
+            )
         } else {
-            format!("Uploading {} files (left out {}: not allowed in the store)…", package.files, package.skipped.join(", "))
+            format!(
+                "Uploading {} files (left out {}: not allowed in the store)…",
+                package.files,
+                package.skipped.join(", ")
+            )
         };
         self.platform.run(move || {
             let result = submit(&session, body, package);
@@ -1080,7 +1382,9 @@ impl Studio {
     }
 
     pub fn withdraw_submission(&mut self, id: &str) {
-        let Some(session) = self.platform.session.clone() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
         let id = id.to_string();
         self.platform.store.working = true;
         self.platform.run(move || {
@@ -1108,25 +1412,50 @@ impl Studio {
 
     /// Add an approved community item (or try one under review, for admins).
     pub fn install_community(&mut self, submission_id: &str) {
-        let Some(session) = self.platform.session.clone() else { return };
-        let store = &self.platform.store;
-        let (kind, item_id, title, listing_key) = if let Some(listing) = store.listing(submission_id) {
-            (listing.kind.clone(), listing.item_id.clone(), listing.title.clone(), listing.listing_key.clone())
-        } else if let Some(row) = store.queue.iter().find(|row| row.id == submission_id) {
-            (row.kind.clone(), row.item_id.clone(), row.title.clone(), format!("review:{}", row.id))
-        } else {
+        let Some(session) = self.platform.session.clone() else {
             return;
         };
+        let store = &self.platform.store;
+        let (kind, item_id, title, listing_key) =
+            if let Some(listing) = store.listing(submission_id) {
+                (
+                    listing.kind.clone(),
+                    listing.item_id.clone(),
+                    listing.title.clone(),
+                    listing.listing_key.clone(),
+                )
+            } else if let Some(row) = store.queue.iter().find(|row| row.id == submission_id) {
+                (
+                    row.kind.clone(),
+                    row.item_id.clone(),
+                    row.title.clone(),
+                    format!("review:{}", row.id),
+                )
+            } else {
+                return;
+            };
         if store.working {
             return;
         }
-        let previous = store.installed.iter().find(|row| row.listing_key == listing_key).cloned();
+        let previous = store
+            .installed
+            .iter()
+            .find(|row| row.listing_key == listing_key)
+            .cloned();
         let taken_ids: BTreeSet<String> = match kind.as_str() {
-            "scenario" => self.scenarios.iter().map(|scene| scene.id.clone()).collect(),
+            "scenario" => self
+                .scenarios
+                .iter()
+                .map(|scene| scene.id.clone())
+                .collect(),
             _ => self.books.iter().map(|book| book.id.clone()).collect(),
         };
         let mut taken_files: BTreeSet<String> = BTreeSet::new();
-        let folder = if kind == "scenario" { crate::hold::scenarios_dir() } else { crate::hold::rulesets_dir() };
+        let folder = if kind == "scenario" {
+            crate::hold::scenarios_dir()
+        } else {
+            crate::hold::rulesets_dir()
+        };
         if let Ok(entries) = std::fs::read_dir(&folder) {
             for entry in entries.flatten() {
                 if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
@@ -1196,7 +1525,16 @@ impl Studio {
 
     /// Open what an installed community item became on this machine.
     pub fn open_installed(&mut self, listing_key: &str) {
-        let Some(row) = self.platform.store.installed.iter().find(|row| row.listing_key == listing_key).cloned() else { return };
+        let Some(row) = self
+            .platform
+            .store
+            .installed
+            .iter()
+            .find(|row| row.listing_key == listing_key)
+            .cloned()
+        else {
+            return;
+        };
         if row.kind == "scenario" {
             self.pick_table_scenario(&row.local_id);
             self.show_play();
@@ -1209,7 +1547,9 @@ impl Studio {
     // -- Reports --
 
     pub fn open_report(&mut self, submission_id: &str) {
-        let Some(listing) = self.platform.store.listing(submission_id) else { return };
+        let Some(listing) = self.platform.store.listing(submission_id) else {
+            return;
+        };
         self.platform.store.report = Some(ReportDraft {
             submission_id: listing.id.clone(),
             title: listing.title.clone(),
@@ -1225,12 +1565,20 @@ impl Studio {
     }
 
     pub fn send_report(&mut self) {
-        let Some(session) = self.platform.session.clone() else { return };
-        let Some(draft) = self.platform.store.report.as_mut() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
+        let Some(draft) = self.platform.store.report.as_mut() else {
+            return;
+        };
         if draft.sending {
             return;
         }
-        let Some(reason) = draft.reason.and_then(|at| REASONS.get(at)).map(|(id, _)| *id) else {
+        let Some(reason) = draft
+            .reason
+            .and_then(|at| REASONS.get(at))
+            .map(|(id, _)| *id)
+        else {
             draft.error = "Choose what's wrong.".into();
             return;
         };
@@ -1241,18 +1589,22 @@ impl Studio {
         }
         draft.error.clear();
         draft.sending = true;
-        let body = json!({ "submission_id": draft.submission_id, "reason": reason, "details": details });
+        let body =
+            json!({ "submission_id": draft.submission_id, "reason": reason, "details": details });
         self.platform.run(move || {
-            let result = platform::bearer(Some(&session)).map_err(Fail::text).and_then(|token| {
-                let reply = platform::rest("POST", "shop_reports", &token, Some(&body)).map_err(Fail::text)?;
-                if reply.ok() {
-                    Ok(())
-                } else if reply.code() == "23505" {
-                    Err("You've already reported this. An admin will look at it.".into())
-                } else {
-                    Err(reply.refusal("Enedi could not send the report").text())
-                }
-            });
+            let result = platform::bearer(Some(&session))
+                .map_err(Fail::text)
+                .and_then(|token| {
+                    let reply = platform::rest("POST", "shop_reports", &token, Some(&body))
+                        .map_err(Fail::text)?;
+                    if reply.ok() {
+                        Ok(())
+                    } else if reply.code() == "23505" {
+                        Err("You've already reported this. An admin will look at it.".into())
+                    } else {
+                        Err(reply.refusal("Enedi could not send the report").text())
+                    }
+                });
             Box::new(move |s: &mut Studio| match result {
                 Ok(()) => {
                     s.platform.store.report = None;
@@ -1304,7 +1656,9 @@ impl Studio {
                     .unwrap_or(store.review_tab);
             }
         }
-        let Some(session) = self.platform.session.clone() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
         let id = id.to_string();
         self.platform.run(move || {
             let result = review_detail(&session, &id);
@@ -1326,15 +1680,20 @@ impl Studio {
 
     /// Approve, request changes, reject or remove the open submission.
     pub fn review_action(&mut self, action: &str) {
-        let Some(session) = self.platform.session.clone() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
         let store = &mut self.platform.store;
-        let Some(id) = store.review_pick.clone() else { return };
+        let Some(id) = store.review_pick.clone() else {
+            return;
+        };
         if store.working {
             return;
         }
         let note = store.review_note.text.trim().to_string();
         if action != "approve" && note.chars().count() < 5 {
-            store.review_message = "Write a note for the seller first. They see it with the result.".into();
+            store.review_message =
+                "Write a note for the seller first. They see it with the result.".into();
             return;
         }
         if matches!(action, "reject" | "remove") && store.confirm.as_deref() != Some(action) {
@@ -1346,13 +1705,22 @@ impl Studio {
         store.review_message = "Saving…".into();
         let action = action.to_string();
         self.platform.run(move || {
-            let result = shop_post(&session, "/admin/review", &json!({ "id": id, "action": action, "note": note }), false);
+            let result = shop_post(
+                &session,
+                "/admin/review",
+                &json!({ "id": id, "action": action, "note": note }),
+                false,
+            );
             Box::new(move |s: &mut Studio| {
                 let store = &mut s.platform.store;
                 store.working = false;
                 match result {
                     Ok(reply) => {
-                        let status = reply.get("status").and_then(Value::as_str).unwrap_or_default().to_string();
+                        let status = reply
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
                         store.review_message.clear();
                         store.review_note = TextEdit::new("");
                         if let Some(row) = store.queue.iter_mut().find(|row| row.id == id) {
@@ -1373,9 +1741,13 @@ impl Studio {
     }
 
     pub fn recheck_submission(&mut self) {
-        let Some(session) = self.platform.session.clone() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
         let store = &mut self.platform.store;
-        let Some(id) = store.review_pick.clone() else { return };
+        let Some(id) = store.review_pick.clone() else {
+            return;
+        };
         if store.working {
             return;
         }
@@ -1399,8 +1771,12 @@ impl Studio {
 
     /// Hand the package's signed link to the browser for a manual look.
     pub fn download_submission(&mut self) {
-        let Some(session) = self.platform.session.clone() else { return };
-        let Some(id) = self.platform.store.review_pick.clone() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
+        let Some(id) = self.platform.store.review_pick.clone() else {
+            return;
+        };
         self.platform.run(move || {
             let result = shop_post(&session, "/download", &json!({ "id": id }), false);
             Box::new(move |s: &mut Studio| match result {
@@ -1415,7 +1791,9 @@ impl Studio {
 
     /// Close a report: `resolved` (acted on) or `dismissed` (nothing wrong).
     pub fn resolve_report(&mut self, report_id: &str, status: &str) {
-        let Some(session) = self.platform.session.clone() else { return };
+        let Some(session) = self.platform.session.clone() else {
+            return;
+        };
         let note = self.platform.store.review_note.text.trim().to_string();
         let body = json!({
             "status": status,
@@ -1426,10 +1804,17 @@ impl Studio {
         let path = format!("shop_reports?id=eq.{}", platform::encode(report_id));
         self.platform.store.working = true;
         self.platform.run(move || {
-            let result = platform::bearer(Some(&session)).map_err(Fail::text).and_then(|token| {
-                let reply = platform::rest("PATCH", &path, &token, Some(&body)).map_err(Fail::text)?;
-                if reply.ok() { Ok(()) } else { Err(reply.refusal("Enedi could not update the report").text()) }
-            });
+            let result = platform::bearer(Some(&session))
+                .map_err(Fail::text)
+                .and_then(|token| {
+                    let reply =
+                        platform::rest("PATCH", &path, &token, Some(&body)).map_err(Fail::text)?;
+                    if reply.ok() {
+                        Ok(())
+                    } else {
+                        Err(reply.refusal("Enedi could not update the report").text())
+                    }
+                });
             Box::new(move |s: &mut Studio| {
                 s.platform.store.working = false;
                 match result {
@@ -1444,7 +1829,13 @@ impl Studio {
     }
 
     /// Deliver store data as if it had just loaded (tests and snapshot scenes).
-    pub fn seed_store(&mut self, listings: Vec<Listing>, mine: Vec<Submission>, queue: Vec<Submission>, reports: Vec<Report>) {
+    pub fn seed_store(
+        &mut self,
+        listings: Vec<Listing>,
+        mine: Vec<Submission>,
+        queue: Vec<Submission>,
+        reports: Vec<Report>,
+    ) {
         let store = &mut self.platform.store;
         store.listings = listings;
         store.mine = mine;
@@ -1483,7 +1874,10 @@ mod tests {
     fn picture_references_are_found_in_yaml_and_json() {
         let text = "art: scene.yaml|cover.png\nicon: \"library.yaml|wolf.jpg\"\nnote: a|b and x.yaml|notes.txt";
         let refs = picture_refs(text);
-        let names: Vec<_> = refs.iter().map(|(_, _, owner, name)| format!("{owner}|{name}")).collect();
+        let names: Vec<_> = refs
+            .iter()
+            .map(|(_, _, owner, name)| format!("{owner}|{name}"))
+            .collect();
         assert_eq!(names, vec!["scene.yaml|cover.png", "library.yaml|wolf.jpg"]);
         let (start, end, ..) = &refs[1];
         assert_eq!(&text[*start..*end], "library.yaml|wolf.jpg");
@@ -1495,9 +1889,16 @@ mod tests {
         let files: BTreeSet<String> = ["fog-chapel-community".to_string()].into();
         let fresh = place("Fog Chapel!", None, &ids, &files);
         assert_eq!(fresh.id, "fog-chapel-community-2");
-        let previous = Installed { local_id: "fog-chapel-x".into(), file: "fog-chapel-x.yaml".into(), ..Installed::default() };
+        let previous = Installed {
+            local_id: "fog-chapel-x".into(),
+            file: "fog-chapel-x.yaml".into(),
+            ..Installed::default()
+        };
         let again = place("fog-chapel", Some(&previous), &ids, &files);
-        assert_eq!((again.stem.as_str(), again.id.as_str()), ("fog-chapel-x", "fog-chapel-x"));
+        assert_eq!(
+            (again.stem.as_str(), again.id.as_str()),
+            ("fog-chapel-x", "fog-chapel-x")
+        );
         assert_eq!(safe_stem("../../etc"), "etc");
     }
 
@@ -1506,12 +1907,29 @@ mod tests {
         let dir = temp("scenario");
         let manifest = br#"{"kind":"scenario","item_id":"fog","main":"fog.yaml"}"#;
         let yaml = b"id: fog\ntitle: Fog\nart: fog.yaml|cover.png\n";
-        let bytes = zip_of(&[("enedi.json", manifest), ("fog.yaml", yaml), ("fog.art/cover.png", b"png"), ("other/x.png", b"no")]);
+        let bytes = zip_of(&[
+            ("enedi.json", manifest),
+            ("fog.yaml", yaml),
+            ("fog.art/cover.png", b"png"),
+            ("other/x.png", b"no"),
+        ]);
         let package = unpack(&bytes).unwrap();
-        let file = install_scenario(&package, &Placement { stem: "fog-community".into(), id: "fog-community".into() }, &dir).unwrap();
+        let file = install_scenario(
+            &package,
+            &Placement {
+                stem: "fog-community".into(),
+                id: "fog-community".into(),
+            },
+            &dir,
+        )
+        .unwrap();
         assert_eq!(file, "fog-community.yaml");
         let text = std::fs::read_to_string(dir.join(&file)).unwrap();
-        assert!(text.contains("id: fog-community") && text.contains("art: fog-community.yaml|cover.png"), "{text}");
+        assert!(
+            text.contains("id: fog-community")
+                && text.contains("art: fog-community.yaml|cover.png"),
+            "{text}"
+        );
         assert!(dir.join("fog-community.art/cover.png").is_file());
         assert!(!dir.join("other").exists());
         let _ = std::fs::remove_dir_all(dir);
@@ -1523,13 +1941,24 @@ mod tests {
         let art = dir.join("library.art");
         let manifest = br#"{"kind":"ruleset","item_id":"dicebound","main":"dicebound.json"}"#;
         let json = br#"{"id":"dicebound","built_in":true,"art":"library.yaml|cover.png"}"#;
-        let bytes = zip_of(&[("enedi.json", manifest), ("dicebound.json", json), ("dicebound.art/cover.png", b"png")]);
+        let bytes = zip_of(&[
+            ("enedi.json", manifest),
+            ("dicebound.json", json),
+            ("dicebound.art/cover.png", b"png"),
+        ]);
         let package = unpack(&bytes).unwrap();
-        let placement = Placement { stem: "dicebound-community".into(), id: "dicebound-community".into() };
+        let placement = Placement {
+            stem: "dicebound-community".into(),
+            id: "dicebound-community".into(),
+        };
         let file = install_ruleset(&package, &placement, &dir, &art).unwrap();
-        let value: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
         assert_eq!(value["id"], "dicebound-community");
-        assert!(value.get("built_in").is_none(), "an install never claims to be catalog content");
+        assert!(
+            value.get("built_in").is_none(),
+            "an install never claims to be catalog content"
+        );
         assert_eq!(value["art"], "library.yaml|dicebound-community-cover.png");
         assert!(art.join("dicebound-community-cover.png").is_file());
         let _ = std::fs::remove_dir_all(dir);
@@ -1543,7 +1972,12 @@ mod tests {
         assert!(unpack(&evil).unwrap_err().contains("unsafe path"));
         let no_manifest = zip_of(&[("a.yaml", b"x")]);
         assert!(unpack(&no_manifest).is_err());
-        let skipped = unpack(&zip_of(&[("enedi.json", manifest), ("run.sh", b"rm"), ("a.yaml", b"x")])).unwrap();
+        let skipped = unpack(&zip_of(&[
+            ("enedi.json", manifest),
+            ("run.sh", b"rm"),
+            ("a.yaml", b"x"),
+        ]))
+        .unwrap();
         assert_eq!(skipped.files.len(), 1);
     }
 
@@ -1568,7 +2002,12 @@ mod tests {
             error: String::new(),
             sending: false,
         };
-        assert!(draft.declarations().unwrap_err().contains("hold the rights"));
+        assert!(
+            draft
+                .declarations()
+                .unwrap_err()
+                .contains("hold the rights")
+        );
         draft.owns_rights = true;
         assert!(draft.declarations().unwrap_err().contains("AI tools"));
         draft.ai_details = TextEdit::new("Cover painted over an AI sketch");
@@ -1587,13 +2026,23 @@ mod tests {
     #[ignore]
     fn live_submit_review_and_install() {
         let email = std::env::var("DM_LIVE_EMAIL").expect("DM_LIVE_EMAIL");
-        let password = std::fs::read_to_string(std::env::var("DM_LIVE_PASSWORD_FILE").expect("DM_LIVE_PASSWORD_FILE")).unwrap();
-        assert!(std::env::var("DM_CONTENT").is_ok_and(|dir| dir.starts_with("/tmp/")), "run against scratch content only");
+        let password = std::fs::read_to_string(
+            std::env::var("DM_LIVE_PASSWORD_FILE").expect("DM_LIVE_PASSWORD_FILE"),
+        )
+        .unwrap();
+        assert!(
+            std::env::var("DM_CONTENT").is_ok_and(|dir| dir.starts_with("/tmp/")),
+            "run against scratch content only"
+        );
         let session = platform::live_sign_in(&email, password.trim()).expect("sign in");
-        assert!(session.is_admin_role(), "the test account reviews its own submission");
+        assert!(
+            session.is_admin_role(),
+            "the test account reviews its own submission"
+        );
 
         let dir = crate::hold::scenarios_dir();
-        let library_art = crate::audio::beside_kind(crate::assets::LIBRARY, "art").expect("library art shelf");
+        let library_art =
+            crate::audio::beside_kind(crate::assets::LIBRARY, "art").expect("library art shelf");
         let picture = std::fs::read_dir(&library_art)
             .unwrap()
             .flatten()
@@ -1608,14 +2057,33 @@ mod tests {
              description: Lanterns sway over black water while the ferrymen wait for payment.\n"
         );
         std::fs::write(dir.join("store-probe.yaml"), yaml).unwrap();
-        let scene = crate::catalog::read_scenario(&dir.join("store-probe.yaml")).expect("probe scenario reads");
+        let scene = crate::catalog::read_scenario(&dir.join("store-probe.yaml"))
+            .expect("probe scenario reads");
 
         let package = package_scenario(&scene).expect("package");
         let unpacked = unpack(&package.bytes).unwrap();
-        let names: Vec<&str> = unpacked.files.iter().map(|(name, _)| name.as_str()).collect();
-        assert!(names.contains(&format!("store-probe.art/{picture}").as_str()), "borrowed art travels: {names:?}");
-        let main = String::from_utf8_lossy(&unpacked.files.iter().find(|(name, _)| name == "store-probe.yaml").unwrap().1).into_owned();
-        assert!(main.contains(&format!("store-probe.yaml|{picture}")), "{main}");
+        let names: Vec<&str> = unpacked
+            .files
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert!(
+            names.contains(&format!("store-probe.art/{picture}").as_str()),
+            "borrowed art travels: {names:?}"
+        );
+        let main = String::from_utf8_lossy(
+            &unpacked
+                .files
+                .iter()
+                .find(|(name, _)| name == "store-probe.yaml")
+                .unwrap()
+                .1,
+        )
+        .into_owned();
+        assert!(
+            main.contains(&format!("store-probe.yaml|{picture}")),
+            "{main}"
+        );
 
         let body = json!({
             "kind": "scenario",
@@ -1630,35 +2098,85 @@ mod tests {
         });
         let id = submit(&session, body, package).expect("submit");
         let loaded = load(&session, true).expect("load");
-        let mine = loaded.mine.iter().find(|row| row.id == id).expect("listed under mine");
+        let mine = loaded
+            .mine
+            .iter()
+            .find(|row| row.id == id)
+            .expect("listed under mine");
         assert_eq!(mine.status, "pending");
-        assert!(loaded.queue.as_ref().unwrap().iter().any(|row| row.id == id), "admins see it in the queue");
+        assert!(
+            loaded
+                .queue
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|row| row.id == id),
+            "admins see it in the queue"
+        );
         let (checks, _) = review_detail(&session, &id).expect("checks");
         let checks = checks.expect("checks ran");
-        assert!(!checks.flags.is_empty(), "at least the seller and AI notes are flagged");
-        eprintln!("risk {} · flags {:?}", mine.risk, checks.flags.iter().map(|f| f.code.as_str()).collect::<Vec<_>>());
+        assert!(
+            !checks.flags.is_empty(),
+            "at least the seller and AI notes are flagged"
+        );
+        eprintln!(
+            "risk {} · flags {:?}",
+            mine.risk,
+            checks
+                .flags
+                .iter()
+                .map(|f| f.code.as_str())
+                .collect::<Vec<_>>()
+        );
 
-        shop_post(&session, "/admin/review", &json!({ "id": id, "action": "approve", "note": "" }), false).expect("approve");
+        shop_post(
+            &session,
+            "/admin/review",
+            &json!({ "id": id, "action": "approve", "note": "" }),
+            false,
+        )
+        .expect("approve");
         let loaded = load(&session, true).expect("load");
-        let listing = loaded.listings.iter().find(|row| row.id == id).expect("approved work is listed");
+        let listing = loaded
+            .listings
+            .iter()
+            .find(|row| row.id == id)
+            .expect("approved work is listed");
         assert!(!listing.listing_key.is_empty());
         assert!(listing.has_cover, "the cover was stored");
 
         let got = download(&session, &id).expect("download");
         let package = unpack(&got.bytes).unwrap();
-        let installs = std::env::temp_dir().join(format!("enedi-live-install-{}", std::process::id()));
+        let installs =
+            std::env::temp_dir().join(format!("enedi-live-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&installs);
-        let placement = Placement { stem: "store-probe-community".into(), id: "store-probe-community".into() };
+        let placement = Placement {
+            stem: "store-probe-community".into(),
+            id: "store-probe-community".into(),
+        };
         let file = install_scenario(&package, &placement, &installs).expect("install");
-        let installed = crate::catalog::read_scenario(&installs.join(&file)).expect("installed scenario reads");
+        let installed =
+            crate::catalog::read_scenario(&installs.join(&file)).expect("installed scenario reads");
         assert_eq!(installed.id, "store-probe-community");
         assert_eq!(installed.title, "The Lamplighter's Debt");
-        assert!(installs.join(format!("store-probe-community.art/{picture}")).is_file());
+        assert!(
+            installs
+                .join(format!("store-probe-community.art/{picture}"))
+                .is_file()
+        );
 
-        shop_post(&session, "/admin/review", &json!({ "id": id, "action": "remove", "note": "Live test cleanup." }), false)
-            .expect("remove");
+        shop_post(
+            &session,
+            "/admin/review",
+            &json!({ "id": id, "action": "remove", "note": "Live test cleanup." }),
+            false,
+        )
+        .expect("remove");
         let loaded = load(&session, true).expect("load");
-        assert!(!loaded.listings.iter().any(|row| row.id == id), "removed work leaves the Shop");
+        assert!(
+            !loaded.listings.iter().any(|row| row.id == id),
+            "removed work leaves the Shop"
+        );
         let _ = std::fs::remove_dir_all(&installs);
         let _ = std::fs::remove_file(dir.join("store-probe.yaml"));
     }

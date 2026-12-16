@@ -138,31 +138,18 @@ class TestWorldDefinitions(unittest.TestCase):
         })
         self.assertEqual(run(higher["plan"]["document"], "search")["outputs"]["total"], 3)
 
-        refused = compile_profile(_profile())
-        self.assertFalse(refused["ok"])
-        self.assertIsNone(refused.get("plan"))
-        paths = [row["path"] for row in refused["diagnostics"]]
-        for path in (
-            "world.climates.fog.severity",
-            "world.climates.fog.vision",
-            "world.climates.fog.sanity",
-            "world.conditions.wet.modifier",
-            "definitions.places.room",
-            "definitions.places.hall",
-            "definitions.tables.omen",
-        ):
-            self.assertIn(path, paths)
-        self.assertTrue(all(
-            row["code"] == "NOT_EXECUTABLE"
-            for row in refused["diagnostics"]
-            if row["path"] in (
-                "world.climates.fog.severity",
-                "definitions.places.room",
-                "definitions.tables.omen",
-            )
-        ))
+        compiled = compile_profile(_profile())
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        resources = compiled["plan"]["document"]["resources"]
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.severity"), 1)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.vision"), 2)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "fog.sanity"), -1)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "wet.modifier"), 1)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "room.links"), 1)
+        self.assertEqual(next(row["initial"] for row in resources if row["id"] == "omen.span"), 5)
         for ident in ("fog", "fog-vision", "fog-sanity", "wet"):
-            self.assertNotIn(ident, refused.get("sources") or {})
+            self.assertNotIn(ident, compiled["sources"])
+        self.assertIn("fog.severity", compiled["sources"])
 
     def test_a_saved_world_reopens_with_the_same_connection(self):
         with TemporaryDirectory() as directory:
@@ -175,13 +162,13 @@ class TestWorldDefinitions(unittest.TestCase):
                 self.assertEqual(second["world"]["conditions"]["wet"]["modifier"], 1)
                 self.assertEqual(second["world"]["tables"][0]["id"], "omen")
                 live = compile_profile(systems.profile_for(second["id"], book=True))
-                self.assertFalse(live["ok"])
-                self.assertIsNone(live.get("plan"))
-                self.assertTrue(any(
-                    row["path"] == "definitions.places.room" and row["code"] == "NOT_EXECUTABLE"
-                    for row in live["diagnostics"]
-                ))
+                self.assertTrue(live["ok"], live.get("diagnostics"))
+                self.assertEqual(
+                    next(row["initial"] for row in live["plan"]["document"]["resources"] if row["id"] == "room.links"),
+                    1,
+                )
                 self.assertNotIn("fog", live.get("sources") or {})
+                self.assertIn("fog.severity", live["sources"])
 
     def test_a_gap_or_an_overlap_is_refused_on_save(self):
         gap = {

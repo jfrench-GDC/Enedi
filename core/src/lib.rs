@@ -2,6 +2,7 @@
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 mod catalogues;
 mod compiler;
+pub mod document;
 pub mod executor;
 pub mod migration;
 pub mod model;
@@ -103,6 +104,27 @@ mod python {
             .map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn compile_bundle(source: &str) -> PyResult<String> {
+        let value: Value = decode(source)?;
+        Ok(document::compile_bundle(&value).to_string())
+    }
+    #[pyfunction]
+    fn margin(total: i64, against: i64) -> PyResult<i64> {
+        resolution::margin(total, against).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn succeeds(margin: i64) -> bool {
+        resolution::succeeds(margin)
+    }
+    #[pyfunction]
+    fn can_afford(have: i64, need: i64, low: i64) -> bool {
+        resolution::can_afford(have, need, low)
+    }
+    #[pyfunction]
+    fn checked_add(left: i64, right: i64) -> Option<i64> {
+        resolution::checked_add(left, right)
+    }
+    #[pyfunction]
     fn import_checks(source: &str) -> PyResult<String> {
         migration::import_checks(&decode(source)?)
             .map(|v| v.to_string())
@@ -167,6 +189,11 @@ mod python {
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
+        m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
+        m.add_function(wrap_pyfunction!(margin, m)?)?;
+        m.add_function(wrap_pyfunction!(succeeds, m)?)?;
+        m.add_function(wrap_pyfunction!(can_afford, m)?)?;
+        m.add_function(wrap_pyfunction!(checked_add, m)?)?;
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;

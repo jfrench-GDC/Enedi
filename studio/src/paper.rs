@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use rune::{Color, El, col, el, row, text, SurfaceFit};
+use rune::{Color, El, SurfaceFit, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::model::Studio;
@@ -48,7 +48,9 @@ fn art() -> Option<rune::Pixels> {
             let dir = std::env::temp_dir().join("enedi-studio");
             std::fs::create_dir_all(&dir).ok()?;
             let path = dir.join("slipway.jpg");
-            let fresh = std::fs::metadata(&path).map(|m| m.len() as usize == SLIPWAY.len()).unwrap_or(false);
+            let fresh = std::fs::metadata(&path)
+                .map(|m| m.len() as usize == SLIPWAY.len())
+                .unwrap_or(false);
             if !fresh {
                 std::fs::write(&path, SLIPWAY).ok()?;
             }
@@ -102,14 +104,21 @@ pub fn hero(k: &Kit, kicker: &str, title: &str) -> El {
                 )
                 .child(
                     text(title.to_owned())
-                        .font(rune::TextStyle { line_height: 50.0, ..serif(k, 43.0) })
+                        .font(rune::TextStyle {
+                            line_height: 50.0,
+                            ..serif(k, 43.0)
+                        })
                         .color(shell::bone())
                         .w_full()
                         .min_w(0.0)
                         .truncate_fade(),
                 ),
         )
-        .child(el().pin(Some(0.0), None, Some(0.0), Some(0.0)).h(3.0).fill(brass()))
+        .child(
+            el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(3.0)
+                .fill(brass()),
+        )
         .key("paper-hero")
 }
 
@@ -185,7 +194,12 @@ pub struct Figure {
 
 impl Figure {
     pub fn new(key: &str, value: impl ToString, name: &str) -> Self {
-        Figure { key: key.into(), value: value.to_string(), name: name.into(), open: None }
+        Figure {
+            key: key.into(),
+            value: value.to_string(),
+            name: name.into(),
+            open: None,
+        }
     }
 
     pub fn opens(mut self, f: impl Fn(&mut Studio) + 'static) -> Self {
@@ -222,7 +236,11 @@ pub fn summary(k: &Kit, figures: Vec<Figure>) -> El {
         }
         line = line.child(cell);
     }
-    col().w_full().child(hairline()).child(line).child(hairline())
+    col()
+        .w_full()
+        .child(hairline())
+        .child(line)
+        .child(hairline())
 }
 
 /// A list row: a medal, a serif title, one supporting line, a red tag, and a chevron.
@@ -258,11 +276,11 @@ pub fn entry(
             .fill(if on { brass() } else { Color::TRANSPARENT })
             .center_y()
             .justify_center()
-            .child(
-                text(medal.to_owned())
-                    .font(serif(k, 18.0))
-                    .color(if on { shell::bone() } else { ink() }),
-            ),
+            .child(text(medal.to_owned()).font(serif(k, 18.0)).color(if on {
+                shell::bone()
+            } else {
+                ink()
+            })),
     );
     line = line.child(body);
     if !tag.is_empty() {
@@ -273,7 +291,12 @@ pub fn entry(
                 .shrink(),
         );
     }
-    line = line.child(text("›".to_owned()).font(serif(k, 22.0)).color(soft()).shrink());
+    line = line.child(
+        text("›".to_owned())
+            .font(serif(k, 22.0))
+            .color(soft())
+            .shrink(),
+    );
     let mut cell = col()
         .w_full()
         .child(
@@ -285,7 +308,9 @@ pub fn entry(
         )
         .child(hairline());
     if on {
-        cell = cell.fill(shell::color("#FFF6E4")).border_sides([0.0, 0.0, 0.0, 3.0], brass());
+        cell = cell
+            .fill(shell::color("#FFF6E4"))
+            .border_sides([0.0, 0.0, 0.0, 3.0], brass());
     }
     cell
 }
@@ -324,7 +349,11 @@ pub fn underline_tabs(
                         .font(shell::sans(k, 16.0))
                         .color(if on { brass() } else { soft() }),
                 )
-                .child(el().h(3.0).w_full().fill(if on { brass() } else { Color::TRANSPARENT })),
+                .child(
+                    el().h(3.0)
+                        .w_full()
+                        .fill(if on { brass() } else { Color::TRANSPARENT }),
+                ),
         );
     }
     rail
@@ -349,9 +378,17 @@ pub fn command(
     wide: bool,
     on_press: impl Fn(&mut Studio) + 'static,
 ) -> El {
-    let fill = if red { brass() } else { shell::color("#FFF5E4") };
+    let fill = if red {
+        brass()
+    } else {
+        shell::color("#FFF5E4")
+    };
     let fg = if red { shell::bone() } else { ink() };
-    let edge = if red { brass() } else { shell::color("#CBB498") };
+    let edge = if red {
+        brass()
+    } else {
+        shell::color("#CBB498")
+    };
     let mut button = row()
         .h(36.0)
         .min_h(36.0)
@@ -365,7 +402,11 @@ pub fn command(
         .role("button")
         .label(label.to_owned())
         .key(key.into())
-        .hover_fill(if red { shell::color("#6E1916") } else { shell::color("#FFF6E5") })
+        .hover_fill(if red {
+            shell::color("#6E1916")
+        } else {
+            shell::color("#FFF6E5")
+        })
         .on_press(move |studio: &mut Studio| on_press(studio));
     if wide {
         button = button.w_full();
@@ -393,23 +434,40 @@ pub fn side_button(
         .fill(fill)
         .border(1.0, edge)
         .radius(2.0)
-        .child(text(label.to_owned()).font(shell::sans(k, 15.0)).color(shell::bone()))
+        .child(
+            text(label.to_owned())
+                .font(shell::sans(k, 15.0))
+                .color(shell::bone()),
+        )
         .role("button")
         .label(label.to_owned())
         .key(key.into())
-        .hover_fill(if on { shell::color("#6E1916") } else { shell::color("#372A21") })
+        .hover_fill(if on {
+            shell::color("#6E1916")
+        } else {
+            shell::color("#372A21")
+        })
         .on_press(move |studio: &mut Studio| on_press(studio))
 }
 
 /// A link line, like an entry without a medal: for the inspector's follow lists on paper.
-pub fn option_pills(k: &Kit, key: &str, options: Vec<(String, String, bool)>, pick: impl Fn(&mut Studio, &str) + Clone + 'static) -> El {
+pub fn option_pills(
+    k: &Kit,
+    key: &str,
+    options: Vec<(String, String, bool)>,
+    pick: impl Fn(&mut Studio, &str) + Clone + 'static,
+) -> El {
     let mut rail = row().w_full().gap(6.0).flex_wrap().role("tablist");
     for (id, name, on) in options {
         let chosen = id.clone();
         let action = pick.clone();
         rail = rail.child(
             Button::new(name.clone())
-                .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if on {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .on_press(move |studio: &mut Studio| action(studio, &chosen))
                 .build(k)
                 .key(format!("{key}-{id}"))

@@ -10,13 +10,34 @@ use crate::model::Studio;
 
 /// Trigger kinds the engine always has; they cannot be removed from a catalog.
 pub const BUILT_IN_TRIGGERS: &[&str] = &[
-    "place_round", "combat_round", "world_round", "status_tick", "item_use", "move", "attack",
-    "attack_count", "stat_below", "stat_above", "stat_equals", "event", "manual", "threat",
+    "place_round",
+    "combat_round",
+    "world_round",
+    "status_tick",
+    "item_use",
+    "move",
+    "attack",
+    "attack_count",
+    "stat_below",
+    "stat_above",
+    "stat_equals",
+    "event",
+    "manual",
+    "threat",
 ];
 /// Clock ops the engine runs; they cannot be removed from a catalog.
 pub const BUILT_IN_OPS: &[&str] = &[
-    "note", "cast_off", "close_in", "draw", "wake", "climate", "status", "break_item",
-    "unlock_ability", "emit_event", "effect",
+    "note",
+    "cast_off",
+    "close_in",
+    "draw",
+    "wake",
+    "climate",
+    "status",
+    "break_item",
+    "unlock_ability",
+    "emit_event",
+    "effect",
 ];
 /// Clock types the engine always has.
 pub const BUILT_IN_CLOCK_TYPES: &[&str] = &["place", "battle", "narrative", "status", "item"];
@@ -167,14 +188,20 @@ impl Studio {
     /// engine will actually use. Saved with the ruleset.
     pub fn world_seed_defaults(&mut self) {
         let id = self.book.clone();
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == id.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == id.as_ref())
+        else {
             return;
         };
         if book.built_in {
             return;
         }
         let defaults = default_world();
-        let Some(defaults) = defaults.as_object() else { return };
+        let Some(defaults) = defaults.as_object() else {
+            return;
+        };
         if !book.world.is_object() {
             book.world = Value::Object(Map::new());
         }
@@ -193,7 +220,10 @@ impl Studio {
         if !self.book_editable() {
             return None;
         }
-        let book = self.books.iter_mut().find(|book| Some(&book.id) == id.as_ref())?;
+        let book = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == id.as_ref())?;
         if !book.world.is_object() {
             book.world = Value::Object(Map::new());
         }
@@ -207,7 +237,9 @@ impl Studio {
     /// The effective catalog for display: the open ruleset's, over the defaults.
     pub fn world_view(&self) -> Value {
         let mut out = default_world();
-        if let (Some(base), Some(world)) = (out.as_object_mut(), self.bound_world().as_object().cloned()) {
+        if let (Some(base), Some(world)) =
+            (out.as_object_mut(), self.bound_world().as_object().cloned())
+        {
             for (key, value) in world {
                 if !is_empty(&value) {
                     base.insert(key, value);
@@ -221,7 +253,11 @@ impl Studio {
         self.world_view()
             .get(section)
             .and_then(Value::as_array)
-            .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -244,7 +280,9 @@ impl Studio {
                 }
             }
         }
-        tags.into_iter().map(|tag| (tag.clone(), tag.replace('_', " "))).collect()
+        tags.into_iter()
+            .map(|tag| (tag.clone(), tag.replace('_', " ")))
+            .collect()
     }
 
     /// The open ruleset's kit items, as (id, name) for pickers.
@@ -270,13 +308,30 @@ impl Studio {
         }
         let lower = matches!(section, "surfaces" | "unlock_triggers" | "damage_tags");
         let value = if lower { value.to_lowercase() } else { value };
-        let value = if section == "damage_tags" { value.replace(' ', "_") } else { value };
-        let cap = if section == "npc_line_keys" { 40 } else if section == "statuses" { 32 } else { 24 };
+        let value = if section == "damage_tags" {
+            value.replace(' ', "_")
+        } else {
+            value
+        };
+        let cap = if section == "npc_line_keys" {
+            40
+        } else if section == "statuses" {
+            32
+        } else {
+            24
+        };
         let value: String = value.chars().take(cap).collect();
-        let Some(world) = self.world_map() else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
         let list = world.entry(section).or_insert_with(|| json!([]));
-        let Some(items) = list.as_array_mut() else { return };
-        if items.iter().any(|v| v.as_str().is_some_and(|have| have.eq_ignore_ascii_case(&value))) {
+        let Some(items) = list.as_array_mut() else {
+            return;
+        };
+        if items.iter().any(|v| {
+            v.as_str()
+                .is_some_and(|have| have.eq_ignore_ascii_case(&value))
+        }) {
             return;
         }
         items.push(json!(value));
@@ -284,8 +339,12 @@ impl Studio {
     }
 
     pub fn world_list_remove(&mut self, section: &str, index: usize) {
-        let Some(world) = self.world_map() else { return };
-        let Some(items) = world.get_mut(section).and_then(Value::as_array_mut) else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
+        let Some(items) = world.get_mut(section).and_then(Value::as_array_mut) else {
+            return;
+        };
         if index < items.len() && items.len() > 1 {
             items.remove(index);
             self.dirty = true;
@@ -295,10 +354,18 @@ impl Studio {
     /// A room in the climate the page is showing. The second room connects from the first.
     pub fn add_world_place(&mut self) {
         let (status, _, _) = self.world_test();
-        let climate = if status.is_empty() { "fog".to_string() } else { status };
-        let Some(world) = self.world_map() else { return };
+        let climate = if status.is_empty() {
+            "fog".to_string()
+        } else {
+            status
+        };
+        let Some(world) = self.world_map() else {
+            return;
+        };
         let places = world.entry("places").or_insert_with(|| json!({}));
-        let Some(places) = places.as_object_mut() else { return };
+        let Some(places) = places.as_object_mut() else {
+            return;
+        };
         let (id, name) = if !places.contains_key("room") {
             ("room", "The room")
         } else if !places.contains_key("hall") {
@@ -309,7 +376,10 @@ impl Studio {
         places.insert(id.into(), json!({ "name": name, "climate": climate }));
         if id == "hall" {
             if let Some(room) = places.get_mut("room").and_then(Value::as_object_mut) {
-                let open = room.get("connections").and_then(Value::as_array).is_none_or(|rows| rows.is_empty());
+                let open = room
+                    .get("connections")
+                    .and_then(Value::as_array)
+                    .is_none_or(|rows| rows.is_empty());
                 if open {
                     room.insert("connections".into(), json!([{ "to": "hall" }]));
                 }
@@ -324,9 +394,11 @@ impl Studio {
         if from.is_empty() || to.is_empty() || from == to {
             return;
         }
-        let known = self.world_view().get("places").and_then(Value::as_object).is_some_and(|places| {
-            places.contains_key(from) && places.contains_key(to)
-        });
+        let known = self
+            .world_view()
+            .get("places")
+            .and_then(Value::as_object)
+            .is_some_and(|places| places.contains_key(from) && places.contains_key(to));
         if !known {
             return;
         }
@@ -343,7 +415,11 @@ impl Studio {
             .iter()
             .filter(|(_, row)| row.get("climate").and_then(Value::as_str) == Some(climate))
             .map(|(id, row)| {
-                let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
+                let name = row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(id);
                 (id.clone(), name.to_string())
             })
             .collect();
@@ -357,11 +433,20 @@ impl Studio {
             .into_iter()
             .filter(|row| reads_world(row, key))
             .filter_map(|row| {
-                let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let id = row
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if id.is_empty() {
                     return None;
                 }
-                let label = row.get("label").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(&id).to_string();
+                let label = row
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or(&id)
+                    .to_string();
                 Some((id, label))
             })
             .collect()
@@ -374,13 +459,21 @@ impl Studio {
         }
         let label: String = name.trim().chars().take(40).collect();
         let row = match section {
-            "climates" => json!({"label": label, "severity": 0, "vision": 0, "sanity": 0, "entry_heal": 0}),
-            "clock_types" => json!({"label": label, "attach": ["place"], "default_when": {"kind": "event"}}),
+            "climates" => {
+                json!({"label": label, "severity": 0, "vision": 0, "sanity": 0, "entry_heal": 0})
+            }
+            "clock_types" => {
+                json!({"label": label, "attach": ["place"], "default_when": {"kind": "event"}})
+            }
             _ => json!({"label": label, "params": []}),
         };
-        let Some(world) = self.world_map() else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
         let map = world.entry(section).or_insert_with(|| json!({}));
-        let Some(map) = map.as_object_mut() else { return };
+        let Some(map) = map.as_object_mut() else {
+            return;
+        };
         if map.contains_key(&id) {
             return;
         }
@@ -390,17 +483,24 @@ impl Studio {
     }
 
     pub fn world_row_remove(&mut self, section: &str, id: &str) {
-        let Some(world) = self.world_map() else { return };
-        let Some(map) = world.get_mut(section).and_then(Value::as_object_mut) else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
+        let Some(map) = world.get_mut(section).and_then(Value::as_object_mut) else {
+            return;
+        };
         if map.len() > 1 && map.remove(id).is_some() {
             self.dirty = true;
         }
-        self.rules_numbers.retain(|key, _| !key.starts_with(&format!("world.{section}.{id}.")));
+        self.rules_numbers
+            .retain(|key, _| !key.starts_with(&format!("world.{section}.{id}.")));
         self.world_test_refresh();
     }
 
     pub fn world_row_set(&mut self, section: &str, id: &str, field: &str, value: Value) {
-        let Some(world) = self.world_map() else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
         let Some(row) = world
             .get_mut(section)
             .and_then(Value::as_object_mut)
@@ -421,7 +521,9 @@ impl Studio {
 
     /// Turn one item in a row's list (`params`, `attach`) on or off.
     pub fn world_row_toggle(&mut self, section: &str, id: &str, field: &str, item: &str) {
-        let Some(world) = self.world_map() else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
         let Some(row) = world
             .get_mut(section)
             .and_then(Value::as_object_mut)
@@ -431,7 +533,9 @@ impl Studio {
             return;
         };
         let list = row.entry(field).or_insert_with(|| json!([]));
-        let Some(items) = list.as_array_mut() else { return };
+        let Some(items) = list.as_array_mut() else {
+            return;
+        };
         if let Some(at) = items.iter().position(|v| v.as_str() == Some(item)) {
             items.remove(at);
         } else {
@@ -442,7 +546,9 @@ impl Studio {
 
     /// What a clock type starts on, as a trigger kind id.
     pub fn world_default_when(&mut self, id: &str, kind: &str) {
-        let Some(world) = self.world_map() else { return };
+        let Some(world) = self.world_map() else {
+            return;
+        };
         let Some(row) = world
             .get_mut("clock_types")
             .and_then(Value::as_object_mut)
@@ -474,24 +580,34 @@ impl Studio {
     pub fn world_seed_label_drafts(&mut self) {
         let world = self.world_view();
         for section in ["climates", "trigger_kinds", "clock_types", "clock_ops"] {
-            let Some(map) = world.get(section).and_then(Value::as_object) else { continue };
+            let Some(map) = world.get(section).and_then(Value::as_object) else {
+                continue;
+            };
             for (id, row) in map {
                 let label = row.get("label").and_then(Value::as_str).unwrap_or(id);
-                self.drafts
-                    .insert(format!("world.{section}.{id}.label"), rune::TextEdit::new(label));
+                self.drafts.insert(
+                    format!("world.{section}.{id}.label"),
+                    rune::TextEdit::new(label),
+                );
             }
         }
         if let Some(map) = world.get("places").and_then(Value::as_object) {
             for (id, row) in map {
-                let name = row.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(id);
-                self.drafts.insert(format!("world.places.{id}.name"), rune::TextEdit::new(name));
+                let name = row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(id);
+                self.drafts
+                    .insert(format!("world.places.{id}.name"), rune::TextEdit::new(name));
             }
         }
     }
 
     /// Entering the World screen: show the effective catalog, with fresh boxes.
     pub fn world_enter(&mut self) {
-        self.rules_numbers.retain(|key, _| !key.starts_with("world."));
+        self.rules_numbers
+            .retain(|key, _| !key.starts_with("world."));
         self.world_seed_defaults();
         self.world_seed_label_drafts();
         self.world_test_refresh();
@@ -499,7 +615,11 @@ impl Studio {
 
     /// The data family the World page shows.
     pub fn world_family(&self) -> String {
-        let chosen = self.drafts.get(WORLD_FAMILY).map(|edit| edit.text.as_str()).unwrap_or("");
+        let chosen = self
+            .drafts
+            .get(WORLD_FAMILY)
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("");
         WORLD_FAMILIES
             .iter()
             .find(|(id, _)| *id == chosen)
@@ -510,17 +630,35 @@ impl Studio {
     /// The place being tried: its own climate, a weather layer over it, and a held light.
     /// Never mutates the ruleset or a scenario.
     pub fn world_test(&self) -> (String, String, i64) {
-        let text = |key: &str| self.drafts.get(key).map(|edit| edit.text.clone()).unwrap_or_default();
+        let text = |key: &str| {
+            self.drafts
+                .get(key)
+                .map(|edit| edit.text.clone())
+                .unwrap_or_default()
+        };
         let world = self.world_view();
         let climates = world.get("climates").and_then(Value::as_object);
         let mut status = text(TEST_STATUS);
         if climates.is_none_or(|map| !map.contains_key(&status)) {
             status = climates
-                .map(|map| if map.contains_key("darkness") { "darkness".to_string() } else { map.keys().next().cloned().unwrap_or_default() })
+                .map(|map| {
+                    if map.contains_key("darkness") {
+                        "darkness".to_string()
+                    } else {
+                        map.keys().next().cloned().unwrap_or_default()
+                    }
+                })
                 .unwrap_or_default();
         }
         let weather = text(TEST_WEATHER);
-        let weather = if climates.and_then(|map| map.get(&weather)).is_some_and(is_weather) { weather } else { String::new() };
+        let weather = if climates
+            .and_then(|map| map.get(&weather))
+            .is_some_and(is_weather)
+        {
+            weather
+        } else {
+            String::new()
+        };
         let held = text(TEST_HELD).parse::<i64>().unwrap_or(0).clamp(0, 9);
         (status, weather, held)
     }
@@ -548,7 +686,10 @@ impl Studio {
 
     /// The held kit item the test is using, when the author picked one by name.
     pub fn world_test_item(&self) -> String {
-        self.drafts.get(TEST_ITEM).map(|edit| edit.text.clone()).unwrap_or_default()
+        self.drafts
+            .get(TEST_ITEM)
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default()
     }
 
     fn kit_item_light(&self, id: &str) -> Option<i64> {
@@ -580,18 +721,24 @@ impl Studio {
             "weather": if weather.is_empty() { json!([]) } else { json!([weather]) },
             "held": held,
         });
-        self.world_light.request(request, |request| crate::catalog::light_reading(&request));
+        self.world_light
+            .request(request, |request| crate::catalog::light_reading(&request));
     }
 
     /// Take the engine's answer when it lands (called from the app's poll). True when the
     /// page has something new to draw.
     pub fn world_test_poll(&mut self) -> bool {
-        let Some(answer) = self.world_light.take() else { return false };
+        let Some(answer) = self.world_light.take() else {
+            return false;
+        };
         let stored = match answer {
             Ok(reading) => json!({ "ok": reading }),
             Err(error) => json!({ "error": error }),
         };
-        self.drafts.insert(TEST_READING.into(), rune::TextEdit::new(&stored.to_string()));
+        self.drafts.insert(
+            TEST_READING.into(),
+            rune::TextEdit::new(&stored.to_string()),
+        );
         true
     }
 
@@ -612,23 +759,40 @@ impl Studio {
         let stored: Value = serde_json::from_str(&self.drafts.get(TEST_READING)?.text).ok()?;
         match stored.get("ok") {
             Some(reading) => Some(Ok(reading.clone())),
-            None => Some(Err(stored.get("error").and_then(Value::as_str).unwrap_or("The engine could not read this place.").to_string())),
+            None => Some(Err(stored
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("The engine could not read this place.")
+                .to_string())),
         }
     }
 
     /// Where a climate is used: each scenario on this ruleset, with the places that sit in it.
     pub fn climate_uses(&self, climate: &str) -> Vec<(String, String, Vec<String>)> {
-        let Some(book) = self.book.as_deref() else { return Vec::new() };
-        let forked = self.open_book_doc().map(|book| book.forked_from.clone()).unwrap_or_default();
+        let Some(book) = self.book.as_deref() else {
+            return Vec::new();
+        };
+        let forked = self
+            .open_book_doc()
+            .map(|book| book.forked_from.clone())
+            .unwrap_or_default();
         self.scenarios
             .iter()
-            .filter(|scene| scene.ruleset == book || (!forked.is_empty() && scene.ruleset == forked))
+            .filter(|scene| {
+                scene.ruleset == book || (!forked.is_empty() && scene.ruleset == forked)
+            })
             .filter_map(|scene| {
                 let places: Vec<String> = scene
                     .places
                     .iter()
                     .filter(|place| place.climate == climate)
-                    .map(|place| if place.name.is_empty() { place.id.clone() } else { place.name.clone() })
+                    .map(|place| {
+                        if place.name.is_empty() {
+                            place.id.clone()
+                        } else {
+                            place.name.clone()
+                        }
+                    })
                     .collect();
                 (!places.is_empty()).then(|| (scene.id.clone(), scene.title.clone(), places))
             })
@@ -637,8 +801,13 @@ impl Studio {
 
     /// Clock beats that set this climate, including a place whose own climate is different.
     pub fn climate_beats(&self, climate: &str) -> Vec<ClimateBeat> {
-        let Some(book) = self.book.as_deref() else { return Vec::new() };
-        let forked = self.open_book_doc().map(|book| book.forked_from.clone()).unwrap_or_default();
+        let Some(book) = self.book.as_deref() else {
+            return Vec::new();
+        };
+        let forked = self
+            .open_book_doc()
+            .map(|book| book.forked_from.clone())
+            .unwrap_or_default();
         let mut beats = Vec::new();
         for scene in &self.scenarios {
             if scene.ruleset != book && (forked.is_empty() || scene.ruleset != forked) {
@@ -652,7 +821,11 @@ impl Studio {
                     beats.push(ClimateBeat {
                         scenario: scene.id.clone(),
                         place: place.id.clone(),
-                        place_name: if place.name.is_empty() { place.id.clone() } else { place.name.clone() },
+                        place_name: if place.name.is_empty() {
+                            place.id.clone()
+                        } else {
+                            place.name.clone()
+                        },
                         index,
                         after_round: beat.after_round.clone(),
                         verb: beat.verb.clone(),
@@ -711,7 +884,9 @@ fn reads_world(value: &Value, key: &str) -> bool {
             {
                 return true;
             }
-            if map.get("op").and_then(Value::as_str) == Some("condition") && map.get("id").and_then(Value::as_str) == Some(key) {
+            if map.get("op").and_then(Value::as_str) == Some("condition")
+                && map.get("id").and_then(Value::as_str) == Some(key)
+            {
                 return true;
             }
             map.values().any(|child| reads_world(child, key))
@@ -740,9 +915,17 @@ mod tests {
     fn a_copy_shows_and_keeps_the_effective_catalog() {
         let s = editable();
         let w = world(&s);
-        assert!(w["climates"].as_object().is_some_and(|m| m.contains_key("fog")));
+        assert!(
+            w["climates"]
+                .as_object()
+                .is_some_and(|m| m.contains_key("fog"))
+        );
         assert!(w["statuses"].as_array().is_some_and(|a| !a.is_empty()));
-        assert!(w["trigger_kinds"]["status_tick"]["params"].as_array().is_some());
+        assert!(
+            w["trigger_kinds"]["status_tick"]["params"]
+                .as_array()
+                .is_some()
+        );
     }
 
     #[test]
@@ -759,10 +942,21 @@ mod tests {
         let w = world(&s);
         assert_eq!(w["climates"]["blizzard"]["severity"], 2);
         assert_eq!(w["climates"]["blizzard"]["weather"], true);
-        let frozen = w["statuses"].as_array().unwrap().iter().filter(|v| *v == "Frozen").count();
+        let frozen = w["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| *v == "Frozen")
+            .count();
         assert_eq!(frozen, 1, "a repeat is not added");
         assert_eq!(w["clock_ops"]["note"]["params"], json!([]));
-        assert!(w["clock_types"]["place"]["attach"].as_array().unwrap().iter().any(|v| v == "npc"));
+        assert!(
+            w["clock_types"]["place"]["attach"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "npc")
+        );
         assert_eq!(w["clock_types"]["place"]["default_when"]["kind"], "event");
         assert!(s.status_choices().iter().any(|(id, _)| id == "Frozen"));
         s.world_row_set("climates", "blizzard", "weather", json!(false));

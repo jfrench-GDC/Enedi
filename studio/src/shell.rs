@@ -4,7 +4,9 @@
 //! `#F5E8D0`, red `#851F1B`). Headlines are IM FELL English, labels are IM FELL
 //! English SC, and body type is Alegreya. The app sits on ink; bone is the type.
 
-use rune::{Cx, El, Family, Icon, Pixels, SurfaceFit, TextEdit, TextStyle, col, el, icon, row, text};
+use rune::{
+    Cx, El, Family, Icon, Pixels, SurfaceFit, TextEdit, TextStyle, col, el, icon, row, text,
+};
 use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
 
 use crate::icons;
@@ -24,7 +26,11 @@ pub const PAGE_INSET: f32 = 12.0;
 /// is half the size it has on a retina display. Two times the zoom puts the desk back at
 /// that size and keeps at least a desk-width layout.
 pub fn ui_zoom(prev: f32, reported_scale: f32, reported_size: (f32, f32)) -> f32 {
-    let prev = if prev.is_finite() && prev > 0.1 { prev } else { 1.0 };
+    let prev = if prev.is_finite() && prev > 0.1 {
+        prev
+    } else {
+        1.0
+    };
     let scale = if reported_scale.is_finite() && reported_scale > 0.0 {
         reported_scale
     } else {
@@ -44,8 +50,16 @@ pub fn ui_zoom(prev: f32, reported_scale: f32, reported_size: (f32, f32)) -> f32
 
 /// Display-fit zoom times the user's ⌘+/⌘− preference. Same clamp a page zoom allows.
 pub fn applied_ui_zoom(auto: f32, user: f32) -> f32 {
-    let auto = if auto.is_finite() && auto > 0.0 { auto } else { 1.0 };
-    let user = if user.is_finite() && user > 0.0 { user } else { 1.0 };
+    let auto = if auto.is_finite() && auto > 0.0 {
+        auto
+    } else {
+        1.0
+    };
+    let user = if user.is_finite() && user > 0.0 {
+        user
+    } else {
+        1.0
+    };
     (auto * user).clamp(0.25, 5.0)
 }
 
@@ -56,7 +70,11 @@ pub const UI_ZOOM_USER_MAX: f32 = 3.0;
 
 /// Nudge a user zoom preference one step larger (`direction > 0`) or smaller.
 pub fn nudge_user_zoom(user: f32, direction: i8) -> f32 {
-    let user = if user.is_finite() && user > 0.0 { user } else { 1.0 };
+    let user = if user.is_finite() && user > 0.0 {
+        user
+    } else {
+        1.0
+    };
     let next = if direction >= 0 {
         user * UI_ZOOM_STEP
     } else {
@@ -76,7 +94,13 @@ pub fn paper_kit() -> Kit {
         },
         PaletteFocus::Accent,
     );
-    kit.radius = Radius { xs: 0.0, sm: 0.0, md: 0.0, lg: 2.0, xl: 2.0 };
+    kit.radius = Radius {
+        xs: 0.0,
+        sm: 0.0,
+        md: 0.0,
+        lg: 2.0,
+        xl: 2.0,
+    };
     kit
 }
 
@@ -90,7 +114,13 @@ pub fn theme() -> Kit {
         PaletteFocus::Accent,
     );
     // Square cuts, matching the site's frames. A little radius only on the largest plates.
-    kit.radius = Radius { xs: 0.0, sm: 0.0, md: 0.0, lg: 2.0, xl: 2.0 };
+    kit.radius = Radius {
+        xs: 0.0,
+        sm: 0.0,
+        md: 0.0,
+        lg: 2.0,
+        xl: 2.0,
+    };
     kit
 }
 
@@ -109,14 +139,7 @@ pub fn help_look(k: &Kit) -> rune::HelpLook {
 /// Narrower than this, Studio shows one pane at a time.
 pub const PHONE_W: f32 = 720.0;
 
-pub fn frame(
-    s: &Studio,
-    cx: &mut Cx<Studio>,
-    k: &Kit,
-    sidebar: El,
-    main: El,
-    inspector: El,
-) -> El {
+pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, inspector: El) -> El {
     let phone = cx.window_size().0 < PHONE_W;
     s.phone.set(phone);
     let attach_inspector = matches!(
@@ -148,7 +171,11 @@ pub fn frame(
             let mut leading = row().gap(8.0).center_y().min_w(0.0).child(
                 Button::new("‹")
                     .variant(ButtonVariant::Outline)
-                    .help(back.clone().map(|label| format!("Back to {label}")).unwrap_or_else(|| "Back".into()))
+                    .help(
+                        back.clone()
+                            .map(|label| format!("Back to {label}"))
+                            .unwrap_or_else(|| "Back".into()),
+                    )
                     .on_press(|studio: &mut Studio| {
                         if crate::find::back_label(studio).is_some() {
                             crate::find::back(studio);
@@ -157,7 +184,11 @@ pub fn frame(
                         }
                     })
                     .build(k)
-                    .key(if back.is_some() { "find-back" } else { "toolbar-back" }),
+                    .key(if back.is_some() {
+                        "find-back"
+                    } else {
+                        "toolbar-back"
+                    }),
             );
             leading = leading
                 .child(
@@ -205,7 +236,11 @@ pub fn frame(
     }
     let toolbar = Toolbar::new().leading(title).trailing(trailing);
     let mut split = SplitView::new(page)
-        .sidebar(&s.sidebar, |s: &mut Studio| &mut s.sidebar, system_nav(s, k))
+        .sidebar(
+            &s.sidebar,
+            |s: &mut Studio| &mut s.sidebar,
+            system_nav(s, k),
+        )
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .toolbar_in_panel()
@@ -228,9 +263,17 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
     }
     let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
     let design = s.design_tool();
-    let my_rules = s.surface == Surface::Rules && s.rules_mine && s.book.is_none() && design.is_none();
+    let my_rules =
+        s.surface == Surface::Rules && s.rules_mine && s.book.is_none() && design.is_none();
     let my_assets = s.surface == Surface::Assets && s.assets_mine;
-    let community_count = |kind: &str| s.platform.store.listings.iter().filter(|row| row.kind == kind).count();
+    let community_count = |kind: &str| {
+        s.platform
+            .store
+            .listings
+            .iter()
+            .filter(|row| row.kind == kind)
+            .count()
+    };
     let scenario_count = (crate::model::shop_offer_scenarios().len()
         + s.scenarios
             .iter()
@@ -238,11 +281,11 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
             .count()
         + community_count("scenario"))
     .to_string();
-    let rules_count = (1 + s
-        .books
-        .iter()
-        .filter(|book| s.in_shop_ruleset(book) && !s.book_archived(&book.id))
-        .count()
+    let rules_count = (1
+        + s.books
+            .iter()
+            .filter(|book| s.in_shop_ruleset(book) && !s.book_archived(&book.id))
+            .count()
         + community_count("ruleset"))
     .to_string();
     let mut community = SidebarSection::new("Community")
@@ -366,9 +409,15 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
         }
         sidebar = sidebar.child(nav_divider(k, "nav-divider-admin")).section(
             SidebarSection::new("Admin")
-                .row(nav_row(k, &icons::RAIL_YOU, "Users", "nav-users", 0, s.surface == Surface::Users, |s, _| {
-                    s.show_users()
-                }))
+                .row(nav_row(
+                    k,
+                    &icons::RAIL_YOU,
+                    "Users",
+                    "nav-users",
+                    0,
+                    s.surface == Surface::Users,
+                    |s, _| s.show_users(),
+                ))
                 .row(review.build(k).key("nav-review")),
         );
     }
@@ -394,11 +443,21 @@ fn workbench_nav(s: &Studio, k: &Kit) -> El {
     const GROUPS: &[(&str, &[DesignTool])] = &[
         (
             "Ruleset",
-            &[DesignTool::Overview, DesignTool::Book, DesignTool::Engine, DesignTool::Values],
+            &[
+                DesignTool::Overview,
+                DesignTool::Book,
+                DesignTool::Engine,
+                DesignTool::Values,
+            ],
         ),
         (
             "Design",
-            &[DesignTool::Characters, DesignTool::Kit, DesignTool::World, DesignTool::Table],
+            &[
+                DesignTool::Characters,
+                DesignTool::Kit,
+                DesignTool::World,
+                DesignTool::Table,
+            ],
         ),
         ("GM material", &[DesignTool::Scenario, DesignTool::GmDesk]),
         ("Verification", &[DesignTool::TryIt, DesignTool::Review]),
@@ -420,10 +479,20 @@ fn workbench_nav(s: &Studio, k: &Kit) -> El {
             .gap(8.0)
             .px(8.0)
             .py(10.0)
-            .child(text("Workbench · v1.3".to_owned()).font(k.ty.small).color(muted()))
-            .child(nav_row(k, &icons::TOME, "Project files", "nav-my-rules", 0, false, |s, _| {
-                s.show_rules_book_or_shelf()
-            })),
+            .child(
+                text("Workbench · v1.3".to_owned())
+                    .font(k.ty.small)
+                    .color(muted()),
+            )
+            .child(nav_row(
+                k,
+                &icons::TOME,
+                "Project files",
+                "nav-my-rules",
+                0,
+                false,
+                |s, _| s.show_rules_book_or_shelf(),
+            )),
     )
     .build(k)
     .w(220.0)
@@ -441,7 +510,8 @@ fn design_row(s: &Studio, k: &Kit, tool: crate::model::DesignTool) -> El {
     use crate::model::DesignTool;
     let active = s.design_tool();
     let on = if tool == DesignTool::GmDesk {
-        active == Some(tool) || (s.surface == Surface::Desk && s.desk_face == crate::model::DeskFace::Gm)
+        active == Some(tool)
+            || (s.surface == Surface::Desk && s.desk_face == crate::model::DeskFace::Gm)
     } else {
         active == Some(tool)
     };
@@ -493,8 +563,7 @@ fn nav_row(
 
 /// Hairline between Play / Community / Your Stuff — inset to the label column.
 fn nav_divider(k: &Kit, key: &str) -> El {
-    el()
-        .key(key)
+    el().key(key)
         .w_full()
         .h(17.0)
         .px(8.0)
@@ -616,10 +685,12 @@ pub fn picture(k: &Kit, title: &str, foot: &str, pixels: Option<&Pixels>) -> El 
                 .a11y_hidden(),
         );
     } else {
-        card = card.child(
-            cover_placeholder(k, title, false)
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
-        );
+        card = card.child(cover_placeholder(k, title, false).pin(
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+        ));
     }
     card.child(
         col()
@@ -731,7 +802,15 @@ pub fn icon_action(
     key: impl Into<String>,
     on_press: impl Fn(&mut Studio) + 'static,
 ) -> El {
-    icon_action_variant(k, mark, tip, key, IconButtonVariant::Neutral, false, on_press)
+    icon_action_variant(
+        k,
+        mark,
+        tip,
+        key,
+        IconButtonVariant::Neutral,
+        false,
+        on_press,
+    )
 }
 
 /// Like [`icon_action`], but greyed out when `disabled`.
@@ -953,7 +1032,9 @@ pub fn reflow(value: &str) -> String {
         line.starts_with("- ")
             || line.starts_with("* ")
             || line.starts_with("• ")
-            || line.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            || line
+                .split_once(". ")
+                .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
     };
     let mut out = String::with_capacity(value.len());
     for (index, line) in lines.iter().enumerate() {
@@ -969,7 +1050,11 @@ pub fn reflow(value: &str) -> String {
 pub fn prose(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.body)
-        .color(if k.dark { muted() } else { crate::paper::soft() })
+        .color(if k.dark {
+            muted()
+        } else {
+            crate::paper::soft()
+        })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -1022,9 +1107,7 @@ fn sidebar_brand(k: &Kit) -> El {
 /// Kicker for toolbars and other rows. The block `kicker` is `w_full` and will
 /// shove later siblings (zoom +, Fit, Check/Save) out of the band.
 pub fn kicker_inline(k: &Kit, value: &str) -> El {
-    text(value.to_owned())
-        .font(label_style(k))
-        .color(brass())
+    text(value.to_owned()).font(label_style(k)).color(brass())
 }
 
 pub fn stack_title(k: &Kit, value: &str) -> El {
@@ -1105,10 +1188,7 @@ pub fn ownership_lock_banner(
         .w_full()
         .min_w(0.0)
         .key(format!("ownership-lock-{copy_id}"))
-        .child(prose(
-            k,
-            &format!("Catalog {kind} — make a copy to edit."),
-        ))
+        .child(prose(k, &format!("Catalog {kind} — make a copy to edit.")))
         .child(
             Button::new("Make a copy")
                 .variant(ButtonVariant::Submit)
@@ -1221,11 +1301,7 @@ fn shop_credit_value(k: &Kit, role: &str, name: &str, index: usize) -> El {
         .fill(ink_deep())
         .shrink()
         .key(format!("shop-credit-value-{index}-{role}"))
-        .child(
-            text(name.to_owned())
-                .font(k.ty.small)
-                .color(bone()),
-        )
+        .child(text(name.to_owned()).font(k.ty.small).color(bone()))
 }
 
 /// Site `--ink`
@@ -1235,7 +1311,11 @@ pub fn ink() -> rune::Color {
 
 /// A fine border that suits the surface the Kit is drawn for.
 pub fn edge(k: &Kit) -> rune::Color {
-    if k.dark { cream().alpha(0.10) } else { crate::paper::ink().alpha(0.18) }
+    if k.dark {
+        cream().alpha(0.10)
+    } else {
+        crate::paper::ink().alpha(0.18)
+    }
 }
 
 /// A step under ink, for plates that sit on the page.
@@ -1379,9 +1459,16 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
                 .key("save"),
         );
     }
-    band.child(crate::paper::command(k, "Try It", "toolbar-try", true, false, |studio| {
-        studio.show_try_it();
-    }))
+    band.child(crate::paper::command(
+        k,
+        "Try It",
+        "toolbar-try",
+        true,
+        false,
+        |studio| {
+            studio.show_try_it();
+        },
+    ))
 }
 
 fn actions(s: &Studio, k: &Kit) -> El {
@@ -1429,7 +1516,9 @@ fn actions(s: &Studio, k: &Kit) -> El {
             );
         }
     }
-    if let Some(label) = crate::find::back_label(s).filter(|_| s.surface == Surface::Board || (s.surface == Surface::Rules && s.book.is_none())) {
+    if let Some(label) = crate::find::back_label(s).filter(|_| {
+        s.surface == Surface::Board || (s.surface == Surface::Rules && s.book.is_none())
+    }) {
         let searched = s.find_return.is_some();
         band = band.child(
             Button::new("Back")
@@ -1458,7 +1547,11 @@ fn actions(s: &Studio, k: &Kit) -> El {
         let open = s.editor_open;
         return band.child(
             Button::new("Edit")
-                .variant(if open { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .variant(if open {
+                    ButtonVariant::Submit
+                } else {
+                    ButtonVariant::Outline
+                })
                 .help(if open {
                     "Close the scenario editor"
                 } else {
@@ -1488,7 +1581,9 @@ fn actions(s: &Studio, k: &Kit) -> El {
     // A catalog document is locked for everyone except the signed-in builder, who owns it.
     let locked = match s.surface {
         Surface::Rules => s.open_book_doc().is_some_and(|book| book.built_in) && !s.catalog_owner(),
-        Surface::Board => s.open_scenario().is_some_and(|scene| scene.built_in) && !s.catalog_owner(),
+        Surface::Board => {
+            s.open_scenario().is_some_and(|scene| scene.built_in) && !s.catalog_owner()
+        }
         _ => false,
     };
     let band = band.child(
@@ -1530,9 +1625,16 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .key("save"),
     );
     if s.surface == Surface::Rules && s.book.is_some() {
-        return band.child(crate::paper::command(k, "Try It", "toolbar-try", true, false, |studio| {
-            studio.show_try_it();
-        }));
+        return band.child(crate::paper::command(
+            k,
+            "Try It",
+            "toolbar-try",
+            true,
+            false,
+            |studio| {
+                studio.show_try_it();
+            },
+        ));
     }
     band
 }
@@ -1786,7 +1888,10 @@ fn folk_hex(hex: &str) -> &str {
         "#E8C8C4"
     } else if body.eq_ignore_ascii_case("5A4010") || body.eq_ignore_ascii_case("1a0a00") {
         "#3A1412"
-    } else if body.eq_ignore_ascii_case("C4B7A4") || body.eq_ignore_ascii_case("B8B0A0") || body.eq_ignore_ascii_case("BBB0A0") {
+    } else if body.eq_ignore_ascii_case("C4B7A4")
+        || body.eq_ignore_ascii_case("B8B0A0")
+        || body.eq_ignore_ascii_case("BBB0A0")
+    {
         "#C9BBA8"
     } else {
         hex
@@ -1885,7 +1990,10 @@ mod tests {
         assert_eq!(ui_zoom(1.0, 1.0, (1200.0, 760.0)), 1.0);
         let zoom = ui_zoom(1.0, 1.0, (1600.0, 1000.0));
         assert!((zoom - 1600.0 / 1080.0).abs() < 0.001);
-        assert_eq!(ui_zoom(zoom, 1.0 * zoom, (1600.0 / zoom, 1000.0 / zoom)), zoom);
+        assert_eq!(
+            ui_zoom(zoom, 1.0 * zoom, (1600.0 / zoom, 1000.0 / zoom)),
+            zoom
+        );
     }
 
     #[test]

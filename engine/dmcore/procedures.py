@@ -19,6 +19,8 @@ import copy
 import json
 from typing import Any
 
+from .resolution import can_afford, checked_add, margin as shared_margin
+
 
 VERSION = 1
 
@@ -1376,7 +1378,7 @@ class Runner:
             totals[rid] = totals.get(rid, 0) + int(cost.get("amount", 1))
         for rid, need in totals.items():
             have = self.amount(rid, who)
-            if have - need < self.resources[rid].get("min", 0):
+            if not can_afford(have, need, self.resources[rid].get("min", 0)):
                 frame["status"] = "refused"
                 frame["reason"] = "illegal"
                 self._line(frame, "refused", f"cannot pay {need} {rid}")
@@ -1801,12 +1803,12 @@ class Runner:
         for label, value, source in self._condition_bonus(frame):
             bonus += value
             parts.append((label, value, source))
-        final = base + bonus
+        final = checked_add(base, bonus)
         against = None
         if "against" in step:
             against = int(self._eval(frame, step["against"]) or 0)
             parts.append(("required", against, "difficulty"))
-        margin = None if against is None else final - against
+        margin = None if against is None else shared_margin(final, against)
         cap = self._store_roll(
             frame, step, faces,
             successes=int(successes if successes is not None else final),
@@ -1853,12 +1855,12 @@ class Runner:
         for label, value, source in self._condition_bonus(frame):
             bonus += value
             parts.append((label, value, source))
-        final = base + bonus
+        final = checked_add(base, bonus)
         against = None
         if "against" in step:
             against = int(self._eval(frame, step["against"]) or 0)
             parts.append(("required", against, "difficulty"))
-        margin = None if against is None else final - against
+        margin = None if against is None else shared_margin(final, against)
         cap = self._store_roll(
             frame, step, list(faces),
             successes=int(successes if successes is not None else final),
@@ -2602,10 +2604,10 @@ class Runner:
             base = count_at(faces, int(step["success_at"]))
         else:
             base = sum(faces)
-        final = base + bonus
+        final = checked_add(base, bonus)
         against = cap.get("against")
         cap["readings"]["successes"] = final
-        cap["readings"]["margin"] = final if against is None else final - int(against)
+        cap["readings"]["margin"] = final if against is None else shared_margin(final, int(against))
         cap["value"] = final
 
     def _bind_outputs(self, frame) -> None:

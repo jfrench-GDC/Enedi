@@ -1,0 +1,19 @@
+---
+description: Render, inspect, compare, and correct visible changes
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.css"
+  - "site/**/*.html"
+  - "engine/dmcore/web/**/*.html"
+  - "engine/dmcore/web/**/*.css"
+alwaysApply: false
+---
+
+# Visual verification
+
+For a visible change, capture the screen, look at it, fix what you see, and capture it again.
+
+- Browser: Playwright in `e2e/`. Native Studio: the ignored `shoot_*` tests, then `python -m tools.quality.visual_diff` against the previous PNG.
+- A size or colour change with no image is unfinished.
+- Compare native shots with Studio chrome and browser shots with the light press. Do not cross them.
+- Authoring layout follows `design/references/workbench-v1.3/index.html`. Current Studio is the regression reference.

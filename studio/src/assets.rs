@@ -206,7 +206,10 @@ fn library_files() -> Vec<Filed> {
         }
     }
     if let Some(dir) = audio::beside_kind(LIBRARY, "docs") {
-        for name in audio::list_ext(&dir, &["pdf", "txt", "md", "html", "png", "jpg", "jpeg", "webp"]) {
+        for name in audio::list_ext(
+            &dir,
+            &["pdf", "txt", "md", "html", "png", "jpg", "jpeg", "webp"],
+        ) {
             let mut row = blank("Library", LIBRARY, name, false, false, false);
             row.doc = true;
             filed.push(row);
@@ -270,9 +273,11 @@ fn absorb_playlists(mut filed: Vec<Filed>) -> Vec<Filed> {
                 audio::SoundRole::Music => (false, true, false),
                 audio::SoundRole::Amb => (false, false, true),
                 audio::SoundRole::Inferred => {
-                    if list.takes.iter().any(|take| {
-                        take.starts_with("sfx-") || take.starts_with("footsteps-")
-                    }) {
+                    if list
+                        .takes
+                        .iter()
+                        .any(|take| take.starts_with("sfx-") || take.starts_with("footsteps-"))
+                    {
                         (true, false, false)
                     } else {
                         (false, false, true)
@@ -398,9 +403,9 @@ mod tests {
                 .any(|file| file.name == "dock-drone.mp3" && file.music && !file.amb)
         );
         assert!(
-            filed.iter().any(|file| {
-                file.name == "warehouse-drone.mp3" && file.music && file.amb
-            }),
+            filed
+                .iter()
+                .any(|file| { file.name == "warehouse-drone.mp3" && file.music && file.amb }),
             "a loop used as both stays on both shelves"
         );
         assert!(
@@ -408,7 +413,11 @@ mod tests {
                 .iter()
                 .any(|file| file.name == "sfx-barrel-open.mp3" && file.sfx)
         );
-        assert!(filed.iter().any(|file| file.name == "footsteps-wood.mp3" && file.sfx));
+        assert!(
+            filed
+                .iter()
+                .any(|file| file.name == "footsteps-wood.mp3" && file.sfx)
+        );
         assert!(
             filed
                 .iter()
@@ -433,8 +442,8 @@ mod tests {
 
     #[test]
     fn picture_path_finds_library_art_and_portraits() {
-        let art = crate::audio::picture_path(LIBRARY, "KEYART_Temp_01.jpg")
-            .expect("library.art image");
+        let art =
+            crate::audio::picture_path(LIBRARY, "KEYART_Temp_01.jpg").expect("library.art image");
         assert!(art.is_file());
         assert!(art.to_string_lossy().contains("library.art"));
         let ruleset = crate::audio::picture_path(LIBRARY, "dicebound.png")

@@ -25,10 +25,7 @@ pub static CREST: Icon = Icon::svg(
     include_str!("../assets/icons/compact/dm-crest.svg"),
 );
 
-pub static MAP: Icon = Icon::svg(
-    "dm-map",
-    include_str!("../assets/icons/compact/dm-map.svg"),
-);
+pub static MAP: Icon = Icon::svg("dm-map", include_str!("../assets/icons/compact/dm-map.svg"));
 
 pub static TOME: Icon = Icon::svg(
     "dm-tome",
@@ -127,10 +124,7 @@ pub static SPEAKER_OFF: Icon = Icon::svg(
     include_str!("../assets/icons/compact/speaker-off.svg"),
 );
 
-pub static MIC: Icon = Icon::svg(
-    "mic",
-    include_str!("../assets/icons/compact/mic.svg"),
-);
+pub static MIC: Icon = Icon::svg("mic", include_str!("../assets/icons/compact/mic.svg"));
 
 pub static JOURNAL_SCENARIO: Icon = Icon::svg(
     "journal-scenario",

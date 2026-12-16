@@ -81,8 +81,18 @@ fn where_named(scene: &crate::model::Scenario, id: &str) -> String {
     if id.is_empty() {
         return "Anywhere".into();
     }
-    scene.places.iter().find(|place| place.id == id).map(|place| place.name.clone())
-        .or_else(|| scene.people.iter().find(|person| person.id == id).map(|person| format!("Carried by {}", person.name)))
+    scene
+        .places
+        .iter()
+        .find(|place| place.id == id)
+        .map(|place| place.name.clone())
+        .or_else(|| {
+            scene
+                .people
+                .iter()
+                .find(|person| person.id == id)
+                .map(|person| format!("Carried by {}", person.name))
+        })
         .unwrap_or_else(|| "Unplaced".into())
 }
 
@@ -197,12 +207,16 @@ fn fact_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarS
         let selected = s.selection == Selection::Fact(fact.id.clone());
         let mark = if fact.gm_only { "GM only" } else { "Known" };
         section = section.row(
-            SidebarRow::new(if fact.text.trim().is_empty() { fact.id.clone() } else { brief(&fact.text) })
-                .subtitle(mark)
-                .selected(selected)
-                .on_select(move |s: &mut Studio, _| s.select_fact(&id))
-                .build(k)
-                .key(format!("fact-{}", fact.id)),
+            SidebarRow::new(if fact.text.trim().is_empty() {
+                fact.id.clone()
+            } else {
+                brief(&fact.text)
+            })
+            .subtitle(mark)
+            .selected(selected)
+            .on_select(move |s: &mut Studio, _| s.select_fact(&id))
+            .build(k)
+            .key(format!("fact-{}", fact.id)),
         );
     }
     section
@@ -360,45 +374,44 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .build(k)
             .key("board-view-menu");
-        let view = Menu::new("board-view-menu")
-            .standard()
-            .surface_fill(shell::color("#1a1612"))
-            .inner_border(1.0)
-            .min_width(168.0)
-            .trigger(view_trigger)
-            .open(view_open)
-            .item(
-                MenuItem::new(if s.board_filter_locked {
-                    "Show all places"
-                } else {
-                    "Locked exits only"
-                })
-                .key("board-filter-locked")
-                .checked(s.board_filter_locked)
-                .on_select(|s: &mut Studio| {
-                    s.toggle_board_filter_locked();
-                    s.board_view_menu = false;
-                }),
-            )
-            .separator()
-            .item(
-                MenuItem::new("Save view")
-                    .key("board-save-view")
+        let view =
+            Menu::new("board-view-menu")
+                .standard()
+                .surface_fill(shell::color("#1a1612"))
+                .inner_border(1.0)
+                .min_width(168.0)
+                .trigger(view_trigger)
+                .open(view_open)
+                .item(
+                    MenuItem::new(if s.board_filter_locked {
+                        "Show all places"
+                    } else {
+                        "Locked exits only"
+                    })
+                    .key("board-filter-locked")
+                    .checked(s.board_filter_locked)
                     .on_select(|s: &mut Studio| {
+                        s.toggle_board_filter_locked();
+                        s.board_view_menu = false;
+                    }),
+                )
+                .separator()
+                .item(MenuItem::new("Save view").key("board-save-view").on_select(
+                    |s: &mut Studio| {
                         s.save_board_view();
                         s.board_view_menu = false;
-                    }),
-            )
-            .item(
-                MenuItem::new("Restore view")
-                    .key("board-restore-view")
-                    .disabled(!can_restore)
-                    .on_select(|s: &mut Studio| {
-                        s.restore_board_view();
-                        s.board_view_menu = false;
-                    }),
-            )
-            .on_close(|s: &mut Studio| s.board_view_menu = false);
+                    },
+                ))
+                .item(
+                    MenuItem::new("Restore view")
+                        .key("board-restore-view")
+                        .disabled(!can_restore)
+                        .on_select(|s: &mut Studio| {
+                            s.restore_board_view();
+                            s.board_view_menu = false;
+                        }),
+                )
+                .on_close(|s: &mut Studio| s.board_view_menu = false);
         strip = strip.child(view.build(k, layer));
     }
 
@@ -614,11 +627,9 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
     let bounds = card_bounds(&laid.cards);
     let mut wires = paint_wires(&laid);
     if let Some(connect) = &s.board_connect {
-        if let Some(card) = laid
-            .cards
-            .iter()
-            .find(|card| matches!(&card.press, Press::Place(id) | Press::Keep(id) if id == &connect.from))
-        {
+        if let Some(card) = laid.cards.iter().find(
+            |card| matches!(&card.press, Press::Place(id) | Press::Keep(id) if id == &connect.from),
+        ) {
             let start = [card.x + card.w, card.y + card.h * 0.5];
             let end = [connect.tip.0, connect.tip.1];
             wires = wires.line(start, end, 2.0, LineCap::Round, shell::color("#C6A15A"));
@@ -736,9 +747,7 @@ fn paint_draft(s: &Studio, k: &Kit, x: f32, y: f32) -> El {
                     TextInput::new(edit)
                         .label("Name")
                         .width(None)
-                        .on_edit(|s: &mut Studio| {
-                            s.board_draft_mut().expect("draft")
-                        })
+                        .on_edit(|s: &mut Studio| s.board_draft_mut().expect("draft"))
                         .on_submit(|s: &mut Studio, _| s.commit_place_draft())
                         .build(k),
                 )
@@ -1089,7 +1098,9 @@ fn lay_map(s: &Studio, scene: &Scenario) -> Laid {
     let mut cards = Vec::new();
     let mut index = 0usize;
     for place in &scene.places {
-        if s.board_filter_locked && !locked_ids.contains(place.id.as_str()) && !place_has_lock(place)
+        if s.board_filter_locked
+            && !locked_ids.contains(place.id.as_str())
+            && !place_has_lock(place)
         {
             continue;
         }
@@ -1483,12 +1494,7 @@ fn sheet_nodes(s: &Studio, scene: &crate::model::Scenario) -> Vec<Note> {
         .collect()
 }
 
-fn paint_card(
-    s: &Studio,
-    k: &Kit,
-    card: Card,
-    place_hits: &[(String, f32, f32, f32, f32)],
-) -> El {
+fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, f32, f32)]) -> El {
     let ghost = matches!(
         card.press,
         Press::GhostFeature { .. } | Press::GhostReturn { .. }
@@ -1589,10 +1595,7 @@ fn paint_card(
                             if d.cancelled() || d.escaped() {
                                 s.board_cancel_connect();
                             } else {
-                                let tip = (
-                                    port_origin.0 + d.dx / z,
-                                    port_origin.1 + d.dy / z,
-                                );
+                                let tip = (port_origin.0 + d.dx / z, port_origin.1 + d.dy / z);
                                 if let Some(to) = s.board_hit_place(tip, &hits) {
                                     s.board_try_complete_connect(&to);
                                 } else {
@@ -1667,18 +1670,16 @@ fn paint_card(
             s.select_threat(&id);
             s.open_board_menu(BoardMenuKind::Threat(id.clone()), press);
         }),
-        Press::Feature { place, id } => {
-            node.on_secondary_press(move |s: &mut Studio, press, _| {
-                s.select_feature(&place, &id);
-                s.open_board_menu(
-                    BoardMenuKind::Feature {
-                        place: place.clone(),
-                        id: id.clone(),
-                    },
-                    press,
-                );
-            })
-        }
+        Press::Feature { place, id } => node.on_secondary_press(move |s: &mut Studio, press, _| {
+            s.select_feature(&place, &id);
+            s.open_board_menu(
+                BoardMenuKind::Feature {
+                    place: place.clone(),
+                    id: id.clone(),
+                },
+                press,
+            );
+        }),
         Press::Fact(id) => node.on_secondary_press(move |s: &mut Studio, press, _| {
             s.select_fact(&id);
             s.open_board_menu(BoardMenuKind::Fact(id.clone()), press);
@@ -1714,15 +1715,13 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
                         }),
                 );
             }
-            menu = menu
-                .item(
-                    MenuItem::new("Tidy up")
-                        .key("board-ctx-tidy")
-                        .on_select(|s: &mut Studio| {
-                            s.tidy_board();
-                            s.board_menu = None;
-                        }),
-                )
+            menu =
+                menu.item(MenuItem::new("Tidy up").key("board-ctx-tidy").on_select(
+                    |s: &mut Studio| {
+                        s.tidy_board();
+                        s.board_menu = None;
+                    },
+                ))
                 .item(
                     MenuItem::new("Fit all")
                         .key("board-ctx-fit")
@@ -1752,9 +1751,7 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
                 });
         }
         Some(BoardMenuKind::Place { id }) => {
-            let is_start = s
-                .open_scenario()
-                .is_some_and(|scene| scene.starting == id);
+            let is_start = s.open_scenario().is_some_and(|scene| scene.starting == id);
             let is_end = s.open_scenario().is_some_and(|scene| scene.ending == id);
             let can_remove = s
                 .open_scenario()
@@ -1771,14 +1768,12 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
             let place_doors = id.clone();
             let place_remove = id.clone();
             menu = menu
-                .item(
-                    MenuItem::new(enter_label)
-                        .key("board-ctx-enter")
-                        .on_select(move |s: &mut Studio| {
-                            s.enter_place(&place);
-                            s.board_menu = None;
-                        }),
-                )
+                .item(MenuItem::new(enter_label).key("board-ctx-enter").on_select(
+                    move |s: &mut Studio| {
+                        s.enter_place(&place);
+                        s.board_menu = None;
+                    },
+                ))
                 .item(
                     MenuItem::new("Connect from here")
                         .key("board-ctx-connect")
@@ -1788,10 +1783,7 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
                                 .get(&s.pos_key(&format!("place:{place_connect}")))
                                 .copied()
                                 .unwrap_or((0.0, 0.0));
-                            s.board_begin_connect(
-                                &place_connect,
-                                (tip.0 + 140.0, tip.1 + 40.0),
-                            );
+                            s.board_begin_connect(&place_connect, (tip.0 + 140.0, tip.1 + 40.0));
                             s.board_menu = None;
                         }),
                 )
@@ -1848,17 +1840,13 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
             let cut_to = to.clone();
             menu = menu
                 .item(
-                    MenuItem::new(if locked {
-                        "Unlock exit"
-                    } else {
-                        "Lock exit"
-                    })
-                    .key("board-ctx-edge-lock")
-                    .on_select(move |s: &mut Studio| {
-                        s.graph_edge = Some((lock_from.clone(), lock_to.clone()));
-                        s.toggle_graph_edge_lock();
-                        s.board_menu = None;
-                    }),
+                    MenuItem::new(if locked { "Unlock exit" } else { "Lock exit" })
+                        .key("board-ctx-edge-lock")
+                        .on_select(move |s: &mut Studio| {
+                            s.graph_edge = Some((lock_from.clone(), lock_to.clone()));
+                            s.toggle_graph_edge_lock();
+                            s.board_menu = None;
+                        }),
                 )
                 .item(
                     MenuItem::new("Edit door…")
@@ -1912,17 +1900,15 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
                         }),
                 );
             }
-            menu = menu
-                .separator()
-                .item(
-                    MenuItem::new("Remove")
-                        .key("board-ctx-entity-remove")
-                        .danger(true)
-                        .on_select(|s: &mut Studio| {
-                            s.edit_entity_order(None);
-                            s.board_menu = None;
-                        }),
-                );
+            menu = menu.separator().item(
+                MenuItem::new("Remove")
+                    .key("board-ctx-entity-remove")
+                    .danger(true)
+                    .on_select(|s: &mut Studio| {
+                        s.edit_entity_order(None);
+                        s.board_menu = None;
+                    }),
+            );
         }
         None => {}
     }
@@ -2194,7 +2180,13 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        for key in ["zoom-out", "zoom-in", "zoom-fit", "board-tidy", "board-view-menu"] {
+        for key in [
+            "zoom-out",
+            "zoom-in",
+            "zoom-fit",
+            "board-tidy",
+            "board-view-menu",
+        ] {
             let (x, _) = rt.find(key).unwrap();
             assert!(
                 (0.0..width).contains(&x),
@@ -2233,9 +2225,11 @@ mod tests {
         ]);
         let laid = lay_map(&s, &scene);
         assert!(laid.cards.len() < scene.places.len());
-        assert!(laid.wires.iter().all(|wire| {
-            wire.from < laid.cards.len() && wire.to < laid.cards.len()
-        }));
+        assert!(
+            laid.wires
+                .iter()
+                .all(|wire| { wire.from < laid.cards.len() && wire.to < laid.cards.len() })
+        );
         let _ = paint_wires(&laid);
     }
 

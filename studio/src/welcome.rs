@@ -30,14 +30,21 @@ impl Studio {
         crate::net::background(move || {
             let _ = send.send(ollama_models(&url));
         });
-        self.welcome = Some(Welcome { local: Local::Checking(result), chosen: false });
+        self.welcome = Some(Welcome {
+            local: Local::Checking(result),
+            chosen: false,
+        });
     }
 
     /// Collect the Ollama check. Without the narrator model, Offline is the starting choice;
     /// without the small decider model, the narrator plays alone.
     pub fn take_welcome_check(&mut self) -> bool {
-        let Some(welcome) = self.welcome.as_mut() else { return false };
-        let Local::Checking(result) = &welcome.local else { return false };
+        let Some(welcome) = self.welcome.as_mut() else {
+            return false;
+        };
+        let Local::Checking(result) = &welcome.local else {
+            return false;
+        };
         let found = match result.try_recv() {
             Ok(found) => found.ok(),
             Err(TryRecvError::Empty) => return false,
@@ -45,7 +52,9 @@ impl Studio {
         };
         let narrator = self.narrator.text.trim().to_string();
         let decider = self.decider.text.trim().to_string();
-        let ready = found.as_ref().is_some_and(|names| names.iter().any(|name| *name == narrator));
+        let ready = found
+            .as_ref()
+            .is_some_and(|names| names.iter().any(|name| *name == narrator));
         welcome.local = match found {
             Some(names) if ready => {
                 if !decider.is_empty() && !names.iter().any(|name| *name == decider) {
@@ -56,7 +65,11 @@ impl Studio {
             _ => Local::Missing,
         };
         if !welcome.chosen {
-            let home = if ready { ModelHome::Local } else { ModelHome::Offline };
+            let home = if ready {
+                ModelHome::Local
+            } else {
+                ModelHome::Offline
+            };
             self.pull_account();
             self.account.home = home;
         }
@@ -114,7 +127,10 @@ pub fn sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         .fill(shell::color("#16202c"))
         .border(1.0, shell::cream().alpha(0.14))
         .child(shell::stack_title(k, "Welcome to Enedi"))
-        .child(shell::prose(k, "Two quick choices, then you're at the table with The Bell's Red Requiem."))
+        .child(shell::prose(
+            k,
+            "Two quick choices, then you're at the table with The Bell's Red Requiem.",
+        ))
         .child(crate::account::named_field(
             k,
             "Your name",
@@ -148,7 +164,11 @@ pub fn sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
             Button::new("Start playing")
                 .variant(ButtonVariant::Submit)
                 .disabled(blocked)
-                .help(if blocked { "Choose Offline, or start Ollama first" } else { "Save and open Play" })
+                .help(if blocked {
+                    "Choose Offline, or start Ollama first"
+                } else {
+                    "Save and open Play"
+                })
                 .on_press(|s: &mut Studio| s.finish_welcome())
                 .build(k)
                 .key("welcome-start"),

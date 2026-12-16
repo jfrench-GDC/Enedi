@@ -12,8 +12,18 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
 
 fn shelf(s: &Studio, k: &Kit) -> El {
     let playable = |scene: &&Scenario| !scene.file.is_empty() && !s.scenario_archived(&scene.file);
-    let yours: Vec<&Scenario> = s.scenarios.iter().filter(playable).filter(|scene| !scene.built_in).collect();
-    let included: Vec<&Scenario> = s.scenarios.iter().filter(playable).filter(|scene| scene.built_in).collect();
+    let yours: Vec<&Scenario> = s
+        .scenarios
+        .iter()
+        .filter(playable)
+        .filter(|scene| !scene.built_in)
+        .collect();
+    let included: Vec<&Scenario> = s
+        .scenarios
+        .iter()
+        .filter(playable)
+        .filter(|scene| scene.built_in)
+        .collect();
     let mut list = col()
         .w_full()
         .gap(16.0)
@@ -30,9 +40,12 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         list = list.child(poster_grid(s, k, &yours, true));
     }
     if !included.is_empty() {
-        list = list
-            .child(shell::kicker(k, "Included"))
-            .child(poster_grid(s, k, &included, yours.is_empty()));
+        list = list.child(shell::kicker(k, "Included")).child(poster_grid(
+            s,
+            k,
+            &included,
+            yours.is_empty(),
+        ));
     }
     col()
         .key("play")
@@ -46,10 +59,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
 
 /// Only the first shelf on the page is measured, so the column count stays stable.
 fn poster_grid(s: &Studio, k: &Kit, scenes: &[&Scenario], measured: bool) -> El {
-    let cards = scenes
-        .iter()
-        .map(|scene| poster(s, k, scene))
-        .collect();
+    let cards = scenes.iter().map(|scene| poster(s, k, scene)).collect();
     if measured {
         shell::cover_rows(s, cards)
     } else {
@@ -64,7 +74,11 @@ fn poster(s: &Studio, k: &Kit, scene: &Scenario) -> El {
     let ruleset_name = book
         .map(|book| book.name.clone())
         .unwrap_or_else(|| scene.ruleset.clone());
-    let foot = if s.desk.as_ref().is_some_and(|desk| desk.scenario_id == scene.id) {
+    let foot = if s
+        .desk
+        .as_ref()
+        .is_some_and(|desk| desk.scenario_id == scene.id)
+    {
         format!("{ruleset_name} · On the table")
     } else {
         ruleset_name
@@ -76,9 +90,11 @@ fn poster(s: &Studio, k: &Kit, scene: &Scenario) -> El {
 }
 
 fn setup(s: &Studio, k: &Kit) -> El {
-    let scene = s.table.scenario.as_deref().and_then(|id| {
-        s.scenarios.iter().find(|scene| scene.id == id)
-    });
+    let scene = s
+        .table
+        .scenario
+        .as_deref()
+        .and_then(|id| s.scenarios.iter().find(|scene| scene.id == id));
     let mut head = col()
         .key("play-setup")
         .w_full()
@@ -154,18 +170,22 @@ fn detail(s: &Studio, k: &Kit, scene: Option<&Scenario>) -> El {
 }
 
 fn start_button(s: &Studio, k: &Kit) -> El {
-    let scene = s.table.scenario.as_deref().and_then(|id| {
-        s.scenarios.iter().find(|scene| scene.id == id)
-    });
+    let scene = s
+        .table
+        .scenario
+        .as_deref()
+        .and_then(|id| s.scenarios.iter().find(|scene| scene.id == id));
     let missing_file = scene.is_some_and(|scene| scene.file.is_empty());
     let starting = s.starting_table.is_some();
     let label = if starting {
         "Starting…"
     } else if missing_file {
         "Preview only"
-    } else if s.desk.as_ref().is_some_and(|desk| {
-        Some(desk.scenario_id.as_str()) != s.table.scenario.as_deref()
-    }) {
+    } else if s
+        .desk
+        .as_ref()
+        .is_some_and(|desk| Some(desk.scenario_id.as_str()) != s.table.scenario.as_deref())
+    {
         "Switch table"
     } else if s.desk.is_some() {
         "Continue"
@@ -321,30 +341,25 @@ fn desk_actions(s: &Studio, k: &Kit) -> El {
     let Some(_) = s.desk.as_ref() else {
         return col().key("desk-actions");
     };
-    let actions = row()
-        .key("desk-actions")
-        .w_full()
-        .gap(8.0)
-        .child(
-            Button::new("Player desk")
-                .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.open_player_desk())
-                .build(k)
-                .grow(1.0)
-                .key("open-player"),
-        );
+    let actions = row().key("desk-actions").w_full().gap(8.0).child(
+        Button::new("Player desk")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.open_player_desk())
+            .build(k)
+            .grow(1.0)
+            .key("open-player"),
+    );
     if s.gm_screen_hidden() {
         return actions;
     }
-    actions
-        .child(
-            Button::new("GM desk")
-                .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut Studio| s.open_gm_desk())
-                .build(k)
-                .grow(1.0)
-                .key("open-gm"),
-        )
+    actions.child(
+        Button::new("GM desk")
+            .variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Studio| s.open_gm_desk())
+            .build(k)
+            .grow(1.0)
+            .key("open-gm"),
+    )
 }
 
 fn ruleset<'a>(s: &'a Studio, id: &str) -> Option<&'a Book> {

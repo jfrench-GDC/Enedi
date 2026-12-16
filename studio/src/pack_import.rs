@@ -35,9 +35,7 @@ pub struct PackRow {
     pub issues: Vec<String>,
 }
 
-const REMAP_ACTIONS: &[&str] = &[
-    "asset", "location", "kit", "puzzle", "fact", "pdf", "doc",
-];
+const REMAP_ACTIONS: &[&str] = &["asset", "location", "kit", "puzzle", "fact", "pdf", "doc"];
 
 const REMAP_KINDS: &[&str] = &[
     "art",
@@ -154,7 +152,11 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
                 Button::new("Commit")
                     .variant(ButtonVariant::Submit)
                     .disabled(!ready_to_commit)
-                    .help(if s.pack_session.is_none() { "Scan first" } else { "Keep at least one item and fix any problems" })
+                    .help(if s.pack_session.is_none() {
+                        "Scan first"
+                    } else {
+                        "Keep at least one item and fix any problems"
+                    })
                     .on_press(|s: &mut Studio| s.commit_pack())
                     .build(k)
                     .key("pack-commit"),
@@ -315,11 +317,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         );
     }
 
-    (
-        col().w(0.0),
-        shell::scrolling(body),
-        col().w(0.0),
-    )
+    (col().w(0.0), shell::scrolling(body), col().w(0.0))
 }
 
 fn human_action(action: &str) -> String {
@@ -378,7 +376,12 @@ impl Studio {
 
     pub fn choose_pack_source(&mut self, folder: bool, tx: &mut rune::Tx) {
         let options = rune::FileDialogOptions {
-            title: if folder { "Choose an adventure folder" } else { "Choose an adventure PDF" }.into(),
+            title: if folder {
+                "Choose an adventure folder"
+            } else {
+                "Choose an adventure PDF"
+            }
+            .into(),
             ..Default::default()
         };
         let answer = |s: &mut Studio, result: rune::FileDialogResult, _: &mut rune::Tx| {
@@ -471,7 +474,11 @@ impl Studio {
         if let Some(row) = session.rows.iter_mut().find(|row| row.id == row_id) {
             row.selected = selected;
         }
-        if let Some(rows) = session.raw_queue.get_mut("rows").and_then(|v| v.as_array_mut()) {
+        if let Some(rows) = session
+            .raw_queue
+            .get_mut("rows")
+            .and_then(|v| v.as_array_mut())
+        {
             for row in rows {
                 if row.get("id").and_then(|v| v.as_str()) == Some(row_id) {
                     if let Some(obj) = row.as_object_mut() {
@@ -504,9 +511,7 @@ impl Studio {
             } else {
                 action.to_string()
             };
-            let kind = kind
-                .map(str::to_string)
-                .unwrap_or_else(|| row.kind.clone());
+            let kind = kind.map(str::to_string).unwrap_or_else(|| row.kind.clone());
             (action, kind)
         };
         if let Some(row) = session.rows.iter_mut().find(|row| row.id == row_id) {
@@ -515,7 +520,11 @@ impl Studio {
             row.selected = true;
             row.status = "remapped".into();
         }
-        if let Some(rows) = session.raw_queue.get_mut("rows").and_then(|v| v.as_array_mut()) {
+        if let Some(rows) = session
+            .raw_queue
+            .get_mut("rows")
+            .and_then(|v| v.as_array_mut())
+        {
             for row in rows {
                 if row.get("id").and_then(|v| v.as_str()) == Some(row_id) {
                     if let Some(obj) = row.as_object_mut() {

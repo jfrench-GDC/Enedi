@@ -9,14 +9,15 @@
 | `cargo test` | `core/` on macOS and Windows; `studio/` on the Studio workflow |
 | pytest | Engine suite on Studio workflow; bridge, tapes, and authority tests on Rules core |
 | Golden procedure tapes | `engine/tools/record_procedure_tapes.py --check` |
+| Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
 
 ## Use locally, not a required check yet
 
 | Tool | What it is for |
 | --- | --- |
 | Ignored `shoot_*` tests | Look at native Studio after a UI change |
-| Playwright (`e2e/`) | Light marketing page, then other web surfaces |
-| axe-core | Accessibility of web flows, beside a keyboard pass |
+| Playwright (`e2e/`) | Light marketing page, player and GM desk smoke, axe fixture. The Quality workflow runs them |
+| axe-core | `e2e/tests/axe.spec.ts` fails a nameless button. Full desk pages are not gated yet |
 | `cargo-mutants` | Tests that still pass when the behaviour is broken |
 | `proptest` / Hypothesis | Combinations of rules state the examples miss |
 | cargo-llvm-cov | Untested Rust after a mechanic lands |
@@ -29,4 +30,4 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 ## Agent tools
 
-`.cursor/mcp.json` starts Playwright MCP and Context7 so an agent can drive a browser and read current library docs. GitHub MCP and Figma MCP stay off until this repo has credentials for them. The project does not use Figma as the design source. The marketing site is the reference.
+`.cursor/mcp.json` starts Playwright MCP and Context7 at pinned versions so an agent can drive a browser and read current library docs. GitHub MCP stays off because this environment already has `gh`. Figma stays off. The marketing site is the public visual identity. `design/references/workbench-v1.3/index.html` is the authoring workflow.

@@ -183,7 +183,9 @@ impl Play {
     /// A resource this play spends, when the cost is structured.
     pub fn spend(&self) -> Option<(&str, i64)> {
         match &self.cost {
-            PlayCost::Spend(cost) if !cost.resource.is_empty() && cost.amount > 0 => Some((&cost.resource, cost.amount)),
+            PlayCost::Spend(cost) if !cost.resource.is_empty() && cost.amount > 0 => {
+                Some((&cost.resource, cost.amount))
+            }
             _ => None,
         }
     }
@@ -699,7 +701,9 @@ impl Studio {
 
     /// Store a play effect as one operation the procedure editor already lists.
     pub fn set_play_operation(&mut self, index: usize, operation: &str) {
-        if !self.blank_authoring() || !crate::procedure_ui::catalogued_operations().contains(&operation) {
+        if !self.blank_authoring()
+            || !crate::procedure_ui::catalogued_operations().contains(&operation)
+        {
             return;
         }
         self.edit_rule_entry(|entry| {
@@ -719,7 +723,9 @@ impl Studio {
     }
 
     pub fn write_rule_field(&mut self, field: RuleField) {
-        if self.blank_authoring() && matches!(field, RuleField::PlayCost(_) | RuleField::PlayEffect(_)) {
+        if self.blank_authoring()
+            && matches!(field, RuleField::PlayCost(_) | RuleField::PlayEffect(_))
+        {
             self.status = "A blank ruleset stores a resource and an operation, not prose.".into();
             return;
         }
@@ -809,7 +815,12 @@ impl Studio {
     }
 
     pub fn book_page(&self) -> &'static str {
-        match self.drafts.get("@book.page").map(|edit| edit.text.as_str()).unwrap_or("") {
+        match self
+            .drafts
+            .get("@book.page")
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("")
+        {
             "write" => "write",
             "connections" => "connections",
             "authority" | "decisions" | "rule" => "authority",
@@ -830,7 +841,11 @@ impl Studio {
     }
 
     pub fn book_preview(&self) -> &'static str {
-        if self.drafts.get("@book.preview").is_some_and(|edit| edit.text == "gm") {
+        if self
+            .drafts
+            .get("@book.preview")
+            .is_some_and(|edit| edit.text == "gm")
+        {
             "gm"
         } else {
             "player"
@@ -838,12 +853,16 @@ impl Studio {
     }
 
     pub fn set_book_preview(&mut self, audience: &str) {
-        self.draft_mut("@book.preview").text = if audience == "gm" { "gm" } else { "player" }.into();
+        self.draft_mut("@book.preview").text =
+            if audience == "gm" { "gm" } else { "player" }.into();
     }
 
     pub fn can_undo_book(&self) -> bool {
         !self.book_undo.is_empty()
-            || self.book.as_ref().is_some_and(|id| self.designer.can_undo(id))
+            || self
+                .book
+                .as_ref()
+                .is_some_and(|id| self.designer.can_undo(id))
     }
 
     pub fn can_redo_book(&self) -> bool {
@@ -916,7 +935,13 @@ impl Studio {
     }
 
     fn restore_book(&mut self, snap: BookSnap) {
-        let BookSnap { book_id, chapters, chapter, selection, page } = snap;
+        let BookSnap {
+            book_id,
+            chapters,
+            chapter,
+            selection,
+            page,
+        } = snap;
         if let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) {
             book.chapters = chapters;
         }
@@ -931,7 +956,10 @@ impl Studio {
         self.kit = false;
         self.overview = false;
         self.dirty = true;
-        let title = self.current_chapter().map(|chapter| chapter.title.clone()).unwrap_or_default();
+        let title = self
+            .current_chapter()
+            .map(|chapter| chapter.title.clone())
+            .unwrap_or_default();
         self.draft_mut("@book.chapter-title").text = title;
         self.load_fields();
     }
@@ -945,7 +973,10 @@ impl Studio {
             .get("@book.chapter-title")
             .map(|edit| edit.text.clone())
             .unwrap_or_default();
-        let current = self.current_chapter().map(|chapter| chapter.title.clone()).unwrap_or_default();
+        let current = self
+            .current_chapter()
+            .map(|chapter| chapter.title.clone())
+            .unwrap_or_default();
         if text == current {
             return;
         }
@@ -960,7 +991,10 @@ impl Studio {
         if !self.book_editable() || !matches!(audience, "" | "player" | "gm") {
             return;
         }
-        if self.current_chapter().is_some_and(|chapter| chapter.audience == audience) {
+        if self
+            .current_chapter()
+            .is_some_and(|chapter| chapter.audience == audience)
+        {
             return;
         }
         self.remember_book(Some("chapter-audience"));
@@ -977,7 +1011,12 @@ impl Studio {
         }
         let ids = self
             .open_book_doc()
-            .map(|book| book.chapters.iter().map(|chapter| chapter.id.clone()).collect::<Vec<_>>())
+            .map(|book| {
+                book.chapters
+                    .iter()
+                    .map(|chapter| chapter.id.clone())
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default();
         if ids.is_empty() && self.book.is_none() {
             return;
@@ -1029,7 +1068,10 @@ impl Studio {
         if !self.book_editable() || !matches!(authority, "guidance" | "binding" | "decision") {
             return;
         }
-        if self.selected_rule_entry().is_some_and(|entry| entry.details.authority == authority) {
+        if self
+            .selected_rule_entry()
+            .is_some_and(|entry| entry.details.authority == authority)
+        {
             return;
         }
         self.remember_book(Some("authority"));
@@ -1043,7 +1085,10 @@ impl Studio {
         if !self.book_editable() || !matches!(role, "player" | "gm" | "author") {
             return;
         }
-        if self.selected_rule_entry().is_some_and(|entry| entry.details.job == role) {
+        if self
+            .selected_rule_entry()
+            .is_some_and(|entry| entry.details.job == role)
+        {
             return;
         }
         self.remember_book(Some("decision-role"));
@@ -1058,7 +1103,10 @@ impl Studio {
         if !self.book_editable() {
             return;
         }
-        if self.selected_rule_entry().is_some_and(|entry| entry.details.resolved == resolved) {
+        if self
+            .selected_rule_entry()
+            .is_some_and(|entry| entry.details.resolved == resolved)
+        {
             return;
         }
         self.remember_book(Some("decision-resolved"));
@@ -1072,7 +1120,10 @@ impl Studio {
         if !self.book_editable() || !matches!(audience, "" | "player" | "gm") {
             return;
         }
-        if self.selected_rule_entry().is_some_and(|entry| entry.details.audience == audience) {
+        if self
+            .selected_rule_entry()
+            .is_some_and(|entry| entry.details.audience == audience)
+        {
             return;
         }
         self.remember_book(Some("entry-audience"));
@@ -1127,9 +1178,16 @@ impl Studio {
             .map(|(_, title)| title)
             .unwrap_or_else(|| id.to_string());
         let taken = self.open_book_doc().is_some_and(|book| {
-            book.chapters.iter().flat_map(|chapter| &chapter.entries).any(|entry| entry.id == id)
+            book.chapters
+                .iter()
+                .flat_map(|chapter| &chapter.entries)
+                .any(|entry| entry.id == id)
         });
-        if taken || self.current_chapter().is_none_or(|chapter| chapter.entries.len() >= 60) {
+        if taken
+            || self
+                .current_chapter()
+                .is_none_or(|chapter| chapter.entries.len() >= 60)
+        {
             return;
         }
         self.remember_book(None);
@@ -1246,7 +1304,11 @@ mod tests {
         s.open_entry_in_engine(&id);
         assert_eq!(s.drafts.get("@engine.pane").unwrap().text, "procedures");
         assert!(s.status.contains(&id));
-        assert!(s.drafts.get("@engine.proc").is_none_or(|edit| edit.text.is_empty()));
+        assert!(
+            s.drafts
+                .get("@engine.proc")
+                .is_none_or(|edit| edit.text.is_empty())
+        );
         s.set_mechanic(
             "procedures",
             serde_json::json!({
@@ -1276,7 +1338,8 @@ mod tests {
         }"#;
         let play: Play = serde_json::from_str(raw).unwrap();
         let again: Play = serde_json::from_str(&serde_json::to_string(&play).unwrap()).unwrap();
-        let mut third: Play = serde_json::from_str(&serde_json::to_string(&again).unwrap()).unwrap();
+        let mut third: Play =
+            serde_json::from_str(&serde_json::to_string(&again).unwrap()).unwrap();
         third.set_recipient("opponent");
         assert_eq!(third.amount(), Some(2));
         assert_eq!(third.target, "opponent");

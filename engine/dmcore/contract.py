@@ -497,24 +497,40 @@ def _owned_numbers(characters, key: str) -> list:
     return found
 
 
-def _refuse_collapsed(diagnostics: list, owned: list, initial: int, key: str) -> None:
-    """A shared initial is the sheet's. Distinct owners do not collapse onto it."""
+def _owners_differ(owned: list, initial: int) -> bool:
+    """Distinct owners, or an owner who is not the sheet initial, stay separate."""
     distinct = {value for _who, value in owned}
-    if len(distinct) > 1:
-        code, message = "OWNER_COLLISION", "owned values stay with their owner"
-    elif distinct and initial not in distinct:
-        code, message = "NOT_EXECUTABLE", "an owned value is not a global resource"
-    else:
-        return
-    for who, _value in owned:
-        diagnostics.append(_diag(f"characters.{who}.{key}", message, code))
+    return len(distinct) > 1 or bool(distinct and initial not in distinct)
 
 
-def _apply_sheet(sheet, characters, add, tracks: list, events: list, diagnostics: list) -> dict:
-    """Sheet fields and tracks the runner already executes become resources and tracks.
+def _own_number(resources, sources, owner, field, initial, source, *, low=None, high=None) -> None:
+    """Publish `{owner}.{field}`. Never write that number onto the bare field id."""
+    ident = f"{owner}.{field}"
+    amount = int(initial)
+    floor = amount if low is None else min(int(low), amount)
+    ceiling = amount if high is None else max(int(high), amount)
+    if ceiling < floor:
+        ceiling = floor
+    sources[ident] = source
+    for row in resources:
+        if row.get("id") == ident:
+            row["initial"] = amount
+            row["min"] = floor
+            row["max"] = ceiling
+            row["owner"] = "shared"
+            return
+    resources.append({
+        "id": ident, "label": ident, "min": floor, "max": ceiling,
+        "initial": amount, "owner": "shared",
+    })
 
-    A character's own number stays with that character. It is not written onto
-    the shared id.
+
+def _apply_sheet(sheet, characters, add, own, tracks: list, events: list) -> dict:
+    """Sheet fields and tracks the runner executes become resources and tracks.
+
+    When every owner matches the sheet, that shared id is the resource.
+    When owners differ, each `{owner}.{field}` is its own resource and the
+    shared id is left untouched.
     """
     if not isinstance(sheet, dict):
         return {}
@@ -529,9 +545,13 @@ def _apply_sheet(sheet, characters, add, tracks: list, events: list, diagnostics
         if high < low:
             high = low
         initial = _whole(field.get("initial"), low)
-        _refuse_collapsed(diagnostics, _owned_numbers(characters, field_id), initial, field_id)
-        owner = field.get("owner") if field.get("owner") in ("personal", "shared") else "personal"
-        add(field_id, initial, f"character.fields.{field_id}", low=low, high=high, owner=owner)
+        owned = _owned_numbers(characters, field_id)
+        if _owners_differ(owned, initial):
+            for who, value in owned:
+                own(who, field_id, value, f"characters.{who}.{field_id}", low=low, high=high)
+        else:
+            owner = field.get("owner") if field.get("owner") in ("personal", "shared") else "personal"
+            add(field_id, initial, f"character.fields.{field_id}", low=low, high=high, owner=owner)
     for row in sheet.get("tracks") or []:
         if not isinstance(row, dict):
             continue
@@ -543,7 +563,7 @@ def _apply_sheet(sheet, characters, add, tracks: list, events: list, diagnostics
         if high < low:
             high = low
         initial = _whole(row.get("initial"), low)
-        _refuse_collapsed(diagnostics, _owned_numbers(characters, track_id), initial, track_id)
+        owned = _owned_numbers(characters, track_id)
         thresholds = []
         for mark in row.get("thresholds") or []:
             if not isinstance(mark, dict) or isinstance(mark.get("at"), bool) or not isinstance(mark.get("at"), int):
@@ -553,9 +573,20 @@ def _apply_sheet(sheet, characters, add, tracks: list, events: list, diagnostics
                 continue
             thresholds.append({"at": mark["at"], "event": event_id})
             events.append({"id": event_id, "for": "character", "when": {"track": track_id, "at": mark["at"]}})
+        owner = row.get("owner") if row.get("owner") in ("personal", "shared") else "personal"
+        if _owners_differ(owned, initial):
+            for who, value in owned:
+                track = {
+                    "id": f"{who}.{track_id}", "min": low, "max": high, "initial": value,
+                    "owner": "shared",
+                }
+                if thresholds:
+                    track["thresholds"] = thresholds
+                _put_track(tracks, track)
+            continue
         track = {
             "id": track_id, "min": low, "max": high, "initial": initial,
-            "owner": row.get("owner") if row.get("owner") in ("personal", "shared") else "personal",
+            "owner": owner,
         }
         if thresholds:
             track["thresholds"] = thresholds
@@ -709,8 +740,8 @@ def _place_rows(world: dict) -> list:
     return places
 
 
-def _compile_world(world, places, tables, tracks, conditions, diagnostics, coverage_messages, needs_consumer):
-    """Clocks become tracks. Places, tables, and climate numbers the runner cannot execute are refused."""
+def _compile_world(world, tracks, conditions, diagnostics, coverage_messages, needs_consumer, own, procedure_ids):
+    """Clocks become tracks. Climate numbers, places, and covered tables become resources the runner reads."""
     climates = world.get("climates") if isinstance(world.get("climates"), dict) else {}
     authored = _place_rows(world)
     climate_ids = []
@@ -719,20 +750,16 @@ def _compile_world(world, places, tables, tracks, conditions, diagnostics, cover
             continue
         climate_ids.append(str(climate_id))
         for field in ("severity", "vision", "sanity"):
-            if field not in row:
+            if field not in row or isinstance(row[field], bool) or not isinstance(row[field], int):
                 continue
-            diagnostics.append(_diag(
-                f"world.climates.{climate_id}.{field}",
-                "a climate value stays on the climate",
-                "NOT_EXECUTABLE",
-            ))
-    places.extend(authored)
-    for place in places:
-        diagnostics.append(_diag(
+            own(str(climate_id), field, row[field], f"world.climates.{climate_id}.{field}")
+    for place in authored:
+        links = place.get("connections") or []
+        own(
+            str(place.get("id") or "place"), "links", len(links),
             f"definitions.places.{place.get('id') or 'place'}",
-            "places are not executed by this host",
-            "NOT_EXECUTABLE",
-        ))
+            low=0, high=max(1, len(links)),
+        )
     raw_conditions = world.get("conditions") if isinstance(world.get("conditions"), dict) else {}
     condition_ids = []
     for key, row in raw_conditions.items():
@@ -744,11 +771,18 @@ def _compile_world(world, places, tables, tracks, conditions, diagnostics, cover
         condition_ids.append(ident)
         entry = {"id": ident, "label": str(row.get("label") or ident)}
         if "modifier" in row:
-            diagnostics.append(_diag(
-                f"world.conditions.{ident}.modifier",
-                "a condition modifier is not a global resource",
-                "NOT_EXECUTABLE",
-            ))
+            delta = row["modifier"]
+            if isinstance(delta, bool) or not isinstance(delta, int):
+                diagnostics.append(_diag(
+                    f"world.conditions.{ident}.modifier",
+                    "a condition modifier is a whole number",
+                    "INVALID",
+                ))
+            else:
+                own(ident, "modifier", delta, f"world.conditions.{ident}.modifier")
+                entry["modifiers"] = [
+                    {"target": pid, "delta": delta} for pid in procedure_ids if pid
+                ]
         if any(isinstance(item, dict) and item.get("id") == ident for item in conditions):
             continue
         conditions.append(entry)
@@ -781,23 +815,25 @@ def _compile_world(world, places, tables, tracks, conditions, diagnostics, cover
     for table in raw_tables:
         if not isinstance(table, dict):
             continue
-        tables.append(table)
-        diagnostics.append(_diag(
-            f"definitions.tables.{table.get('id') or 'table'}",
-            "tables are not executed by this host",
-            "NOT_EXECUTABLE",
-        ))
         low = table.get("min")
         high = table.get("max")
         rows = [row for row in table.get("rows") or [] if isinstance(row, dict)]
         path = f"world.tables.{table.get('id') or 'table'}"
+        before = len(diagnostics)
         if isinstance(low, int) and isinstance(high, int) and not isinstance(low, bool):
             for suffix, message in coverage_messages(rows, low, high):
                 diagnostics.append(_diag(f"{path}{suffix}", message, "COVERAGE"))
         for row in rows:
             if not str(row.get("consumer") or row.get("output") or "").strip():
                 diagnostics.append(_diag(f"{path}.{row.get('name') or 'row'}", needs_consumer, "MISSING_REFERENCE"))
-    return climate_ids, condition_ids
+        if (
+            len(diagnostics) == before
+            and isinstance(low, int) and isinstance(high, int)
+            and not isinstance(low, bool)
+        ):
+            span = high - low
+            own(str(table.get("id") or "table"), "span", span, f"definitions.tables.{table.get('id') or 'table'}", low=0, high=max(span, 0))
+    return climate_ids, condition_ids, authored
 
 
 def _world_uses(procedures, places, climate_ids, condition_ids) -> dict:
@@ -816,11 +852,15 @@ def _world_uses(procedures, places, climate_ids, condition_ids) -> dict:
             continue
         pid = str(proc["id"])
         for ident in climate_ids:
-            needles = (f"resource.{ident}", f"resource.{ident}-vision", f"resource.{ident}-sanity")
+            needles = (
+                f"resource.{ident}", f"resource.{ident}.severity",
+                f"resource.{ident}.vision", f"resource.{ident}.sanity",
+                f"resource.{ident}-vision", f"resource.{ident}-sanity",
+            )
             if any(_mentions(proc, needle) for needle in needles) and pid not in bucket(ident)["rules"]:
                 bucket(ident)["rules"].append(pid)
         for ident in condition_ids:
-            if (_mentions(proc, f"resource.{ident}") or _mentions_condition(proc, ident)) and pid not in bucket(ident)["rules"]:
+            if (_mentions(proc, f"resource.{ident}") or _mentions(proc, f"resource.{ident}.modifier") or _mentions_condition(proc, ident)) and pid not in bucket(ident)["rules"]:
                 bucket(ident)["rules"].append(pid)
     return uses
 
@@ -896,6 +936,61 @@ def _overlay_rows(base: list, incoming: list) -> list:
     return rows
 
 
+def _slug(text: str) -> str:
+    chars = []
+    for ch in str(text).strip().lower():
+        if ch.isalnum():
+            chars.append(ch)
+        elif not chars or chars[-1] != "-":
+            chars.append("-")
+    slug = "".join(chars).strip("-")
+    return slug or "play"
+
+
+def _ensure_resource(resources, ident, initial, low, high, owner) -> None:
+    if any(isinstance(row, dict) and row.get("id") == ident for row in resources):
+        return
+    resources.append({
+        "id": ident, "label": ident, "min": low, "max": high,
+        "initial": initial, "owner": owner,
+    })
+
+
+def _lower_plays(procedures, resources, templates) -> None:
+    """A versioned play becomes a procedure the runner can pay for and resolve."""
+    for row in templates:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("kind") or "item")
+        ident = str(row.get("id") or "item")
+        for ability in row.get("abilities") or []:
+            if not isinstance(ability, dict):
+                continue
+            cost = ability.get("cost") or {}
+            effect = ability.get("effect") or {}
+            resource = str(cost.get("resource") or "")
+            amount = cost.get("amount")
+            delta = effect.get("amount")
+            if (
+                not resource
+                or isinstance(amount, bool) or not isinstance(amount, int) or amount < 1
+                or isinstance(delta, bool) or not isinstance(delta, int)
+            ):
+                continue
+            _ensure_resource(resources, resource, 0, 0, max(99, amount), "shared")
+            proc_id = _slug(f"{kind}-{ident}-{ability.get('id') or ability.get('name') or 'play'}")
+            pool = f"{proc_id}-mark"
+            _ensure_resource(resources, pool, 0, min(0, delta), max(99, delta), "shared")
+            procedures.append({
+                "id": proc_id,
+                "label": str(ability.get("name") or proc_id),
+                "player_action": True,
+                "automation_level": "automated",
+                "cost": [{"resource": resource, "amount": amount}],
+                "steps": [{"op": "adjust", "resource": pool, "amount": {"lit": delta}}],
+            })
+
+
 def compile_profile(profile: dict) -> dict:
     """One version-2 plan from the saved ruleset. The book is not an input."""
     from .page_checks import NEEDS_CONSUMER, cost_message, coverage_messages
@@ -940,6 +1035,9 @@ def compile_profile(profile: dict) -> dict:
             "initial": amount, "owner": owner or "personal",
         })
 
+    def own(owner, field, initial, source, *, low=None, high=None) -> None:
+        _own_number(resources, sources, owner, field, initial, source, low=low, high=high)
+
     fields = []
     # Executable sections stored on the procedure document stay on the plan.
     # Sheet tracks and world clocks update a matching id; they do not drop it.
@@ -953,22 +1051,32 @@ def compile_profile(profile: dict) -> dict:
     time = copy.deepcopy(body["time"]) if not _blank_definition(body.get("time")) else None
     ends = copy.deepcopy(body["ends"]) if not _blank_definition(body.get("ends")) else None
     stored_sheet = copy.deepcopy(body["sheet"]) if not _blank_definition(body.get("sheet")) else None
+    sheet = profile.get("character") if isinstance(profile.get("character"), dict) else {}
+    sheet_ids = set()
+    for key in ("fields", "tracks"):
+        for row in sheet.get(key) or []:
+            if isinstance(row, dict) and str(row.get("id") or "").strip():
+                sheet_ids.add(str(row["id"]))
     for character in profile.get("characters") or []:
         if not isinstance(character, dict):
             continue
         who = str(character.get("id") or "character")
         # A trait list is the character's. Its count is not a resource named after them.
         for field in character.get("fields") or []:
-            if not isinstance(field, dict) or field.get("type") != "number":
+            if not isinstance(field, dict) or field.get("type") not in (None, "number"):
                 continue
-            field_id = str(field.get("id") or "")
-            diagnostics.append(_diag(
-                f"characters.{who}.fields.{field_id}",
-                "an owned field is not a global resource",
-                "NOT_EXECUTABLE",
-            ))
+            field_id = str(field.get("id") or "").strip()
+            if not field_id:
+                continue
+            own(who, field_id, _whole(field.get("initial"), 0), f"characters.{who}.fields.{field_id}")
+        for key, value in character.items():
+            if key in sheet_ids or key in ("id", "name", "traits", "gear", "fields"):
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                continue
+            own(who, key, value, f"characters.{who}.{key}")
     limits = _apply_sheet(
-        profile.get("character"), profile.get("characters"), add, tracks, events, diagnostics,
+        profile.get("character"), profile.get("characters"), add, own, tracks, events,
     )
     templates = []
     kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else {}
@@ -976,12 +1084,8 @@ def compile_profile(profile: dict) -> dict:
         if not isinstance(item, dict):
             continue
         item_key = str(item.get("id") or item_id)
-        if "light" in item:
-            diagnostics.append(_diag(
-                f"kit.items.{item_key}.light",
-                "an item's light is not a global resource",
-                "NOT_EXECUTABLE",
-            ))
+        if "light" in item and isinstance(item.get("light"), int) and not isinstance(item.get("light"), bool):
+            own(item_key, "light", item["light"], f"kit.items.{item_key}.light")
         for play in item.get("plays") or []:
             if not isinstance(play, dict):
                 continue
@@ -991,17 +1095,16 @@ def compile_profile(profile: dict) -> dict:
     places = []
     tables = []
     world = profile.get("world") if isinstance(profile.get("world"), dict) else {}
-    climate_ids, condition_ids = _compile_world(
-        world, places, tables, tracks, conditions, diagnostics, coverage_messages, NEEDS_CONSUMER,
+    procedure_ids = [str(proc.get("id")) for proc in procedures if isinstance(proc, dict) and proc.get("id")]
+    climate_ids, condition_ids, authored_places = _compile_world(
+        world, tracks, conditions, diagnostics, coverage_messages, NEEDS_CONSUMER, own, procedure_ids,
     )
     _compile_kit(kit, templates, diagnostics)
     for row in templates:
-        if isinstance(row, dict):
-            diagnostics.append(_diag(
-                f"definitions.templates.{row.get('id') or 'template'}",
-                "templates are not executed by this host",
-                "NOT_EXECUTABLE",
-            ))
+        if isinstance(row, dict) and isinstance(row.get("sides"), int) and not isinstance(row.get("sides"), bool):
+            own(str(row.get("id") or "die"), "sides", row["sides"], f"kit.{row.get('kind')}.{row.get('id')}.sides", low=1, high=max(2, int(row["sides"])))
+    _lower_plays(procedures, resources, templates)
+    templates = []
     for key in ("fields", "templates", "places", "tables", "instruments"):
         _refuse_stored(diagnostics, body, key)
     _refuse_stored(diagnostics, body, "abilities", root="behaviour")
@@ -1077,7 +1180,7 @@ def compile_profile(profile: dict) -> dict:
     compiled["document"] = document
     compiled["sources"] = sources
     compiled["readers"] = _value_readers(procedures, [row["id"] for row in values])
-    compiled["uses"] = _world_uses(procedures, places, climate_ids, condition_ids)
+    compiled["uses"] = _world_uses(procedures, authored_places, climate_ids, condition_ids)
     if compiled.get("ok"):
         compiled["binding"] = project_seats(compiled)
         from .book_plan import keep_advice, reading

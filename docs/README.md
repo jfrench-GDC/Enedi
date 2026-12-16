@@ -9,6 +9,7 @@ Agent instructions start at `AGENTS.md`. The visual source of truth is `design/D
 | Doc | What it is |
 | --- | --- |
 | [quality/README.md](./quality/README.md) | Review evidence, roles, screenshots, tools |
+| [acceptance/README.md](./acceptance/README.md) | Locked requirements. P1A-12 stays partial |
 
 ## Core
 

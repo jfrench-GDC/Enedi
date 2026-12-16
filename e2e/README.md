@@ -10,8 +10,6 @@ npx playwright install chromium
 npx playwright test
 ```
 
-The config serves `site/` with Python’s `http.server` on port 4173. The smoke test checks the bone page, the drawn wordmark, the standing-stone hero, and the primary action.
+The config serves `site/` on port 4173 and `engine/dmcore/web/` on port 4174. The marketing smoke checks the bone page. The desk smoke checks that the player page has Send and the GM page has Advance. Those pages are the static desks, not a live campaign. `axe.spec.ts` fails a button with no name and passes a button named Save.
 
-Player and GM pages in `engine/dmcore/web/` need a running table host. Add those journeys beside this smoke test when you change them. Accessibility scans with axe-core belong in the same place once `@axe-core/playwright` is added.
-
-Native Studio screenshots stay on the Rune tests described in `design/baselines/README.md`.
+Native Studio screenshots stay on the Rune tests described in `design/baselines/README.md`. Compare two PNGs with `python -m tools.quality.visual_diff`.

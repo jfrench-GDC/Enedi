@@ -1,9 +1,10 @@
-//! The check decision shared by rehearsal and the live executor.
+//! Check, cost, and modifier arithmetic shared by rehearsal and live play.
 //!
-//! A check's margin is the total minus the target. It succeeds when that
-//! margin is at least zero. Rehearsal still walks an authoring case, and the
-//! executor still walks a campaign procedure. Both ask here before they record
-//! the result.
+//! Rehearsal walks an authoring case. The campaign executor walks a procedure
+//! document. Both ask here for the margin, whether that margin succeeds, whether
+//! a payment fits a balance, and how a modifier changes a total.
+
+use crate::model::Rel;
 
 /// `total - against`, or an error when the subtraction overflows.
 pub fn margin(total: i64, against: i64) -> Result<i64, String> {
@@ -17,6 +18,27 @@ pub fn succeeds(margin: i64) -> bool {
     margin >= 0
 }
 
+/// `left` compared with `right` under the authoring relation.
+pub fn holds(op: Rel, left: i64, right: i64) -> bool {
+    match op {
+        Rel::Eq => left == right,
+        Rel::Gt => left > right,
+        Rel::Lt => left < right,
+        Rel::Gte => left >= right,
+        Rel::Lte => left <= right,
+    }
+}
+
+/// `left + right`, or `None` when the addition overflows.
+pub fn checked_add(left: i64, right: i64) -> Option<i64> {
+    left.checked_add(right)
+}
+
+/// A payment fits when `have - need` does not pass below `low`.
+pub fn can_afford(have: i64, need: i64, low: i64) -> bool {
+    have.checked_sub(need).is_some_and(|left| left >= low)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -28,5 +50,16 @@ mod tests {
         assert_eq!(margin(14, 15).unwrap(), -1);
         assert!(!succeeds(margin(14, 15).unwrap()));
         assert!(margin(i64::MIN, 1).is_err());
+    }
+
+    #[test]
+    fn a_payment_and_a_modifier_use_the_same_bounds_as_a_check() {
+        assert!(holds(Rel::Gte, 3, 1));
+        assert!(!holds(Rel::Gte, 0, 1));
+        assert_eq!(checked_add(10, 1), Some(11));
+        assert_eq!(checked_add(i64::MAX, 1), None);
+        assert!(can_afford(3, 1, 0));
+        assert!(!can_afford(3, 4, 0));
+        assert!(!can_afford(i64::MIN, 1, i64::MIN));
     }
 }

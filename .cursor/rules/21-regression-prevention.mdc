@@ -1,0 +1,15 @@
+---
+description: A corrected defect gains a regression test that fails without the fix
+globs:
+  - "**/*test*"
+  - "engine/tests/**"
+  - "core/tests/**"
+  - "tools/quality/**"
+alwaysApply: false
+---
+
+# Regression prevention
+
+A bug fix adds a test that fails on the broken behaviour and passes on the fix. Name the requirement or the defect in the test.
+
+Do not delete or loosen a failing assertion to turn the suite green. If the requirement is deferred, the acceptance register stays `partial` and the test still describes the missing behaviour.

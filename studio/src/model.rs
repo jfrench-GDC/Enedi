@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 #[path = "rulebook_model.rs"]
 mod rulebook;
-pub use rulebook::{EntryFields, EntryKind, RuleField, LANDS_ON, SHAPES};
+pub use rulebook::{EntryFields, EntryKind, LANDS_ON, RuleField, SHAPES};
 
 /// One-shot toast: top-center pill that fades away.
 #[derive(Clone, Debug)]
@@ -108,7 +108,10 @@ impl Default for GmScreen {
             stage: "story".into(),
             pick: None,
             search: TextEdit::new(""),
-            closed: ["bestiary", "library", "kit_items"].into_iter().map(String::from).collect(),
+            closed: ["bestiary", "library", "kit_items"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
             amount: TextEdit::new("1"),
             condition: TextEdit::new(""),
             fact: TextEdit::new(""),
@@ -281,13 +284,21 @@ impl DesignTool {
     /// What the ruleset picker says while no ruleset is open in this tool.
     pub fn pick_line(self) -> &'static str {
         match self {
-            DesignTool::Overview => "Pick a ruleset to see its map: what it runs, and where each part lives.",
+            DesignTool::Overview => {
+                "Pick a ruleset to see its map: what it runs, and where each part lives."
+            }
             DesignTool::Engine => "Pick a ruleset to read the procedures it runs.",
-            DesignTool::Values => "Pick a ruleset to read the numbers and switches its procedures use.",
+            DesignTool::Values => {
+                "Pick a ruleset to read the numbers and switches its procedures use."
+            }
             DesignTool::Characters => "Pick a ruleset to bind the characters it ships.",
-            DesignTool::Kit => "Pick a ruleset to build its kit: items, people, enemies, puzzles and cards.",
+            DesignTool::Kit => {
+                "Pick a ruleset to build its kit: items, people, enemies, puzzles and cards."
+            }
             DesignTool::World => "Pick a ruleset to write its climates, clocks and triggers.",
-            DesignTool::Table => "Pick a ruleset to lay out its player and GM screens, dice and waiting room.",
+            DesignTool::Table => {
+                "Pick a ruleset to lay out its player and GM screens, dice and waiting room."
+            }
             DesignTool::Book => "Pick a ruleset to read the book a player uses at the table.",
             DesignTool::Scenario => "Pick a ruleset to see the scenarios that run on it.",
             DesignTool::TryIt => "Pick a ruleset to run one of its procedures.",
@@ -305,7 +316,10 @@ pub enum Selection {
     StatsOverview,
     Playthrough(String),
     Place(String),
-    Feature { place: String, id: String },
+    Feature {
+        place: String,
+        id: String,
+    },
     Person(String),
     Item(String),
     Fact(String),
@@ -318,9 +332,15 @@ pub enum Selection {
         id: String,
     },
     /// A block on a ruleset's player or GM screen.
-    ScreenBlock { face: String, id: String },
+    ScreenBlock {
+        face: String,
+        id: String,
+    },
     /// A template in the open ruleset's Kit.
-    KitEntry { kind: String, id: String },
+    KitEntry {
+        kind: String,
+        id: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -414,7 +434,6 @@ pub struct ClockBeat {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ability: String,
 }
-
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Door {
@@ -893,10 +912,34 @@ pub fn card_slot_catalog() -> Vec<(&'static str, &'static str, &'static str, f32
         ("notes", "Notes", "notes", 0.84, 0.12),
         ("tags", "Tags", "kind", 0.5, 0.05),
         ("footer", "Footer", "id", 0.4, 0.05),
-        ("cost2", "Cost (2nd ability)", "abilities.1.cost", 0.84, 0.06),
-        ("check2", "Check (2nd ability)", "abilities.1.check", 0.84, 0.06),
-        ("cost3", "Cost (3rd ability)", "abilities.2.cost", 0.84, 0.06),
-        ("check3", "Check (3rd ability)", "abilities.2.check", 0.84, 0.06),
+        (
+            "cost2",
+            "Cost (2nd ability)",
+            "abilities.1.cost",
+            0.84,
+            0.06,
+        ),
+        (
+            "check2",
+            "Check (2nd ability)",
+            "abilities.1.check",
+            0.84,
+            0.06,
+        ),
+        (
+            "cost3",
+            "Cost (3rd ability)",
+            "abilities.2.cost",
+            0.84,
+            0.06,
+        ),
+        (
+            "check3",
+            "Check (3rd ability)",
+            "abilities.2.check",
+            0.84,
+            0.06,
+        ),
     ]
 }
 
@@ -920,7 +963,9 @@ pub fn card_slot_bind_options(kind_fields: &[String]) -> Vec<(String, String)> {
             }
         }
     }
-    for field in ["name", "id", "art", "notes", "kind", "text", "effect", "summary", "tags"] {
+    for field in [
+        "name", "id", "art", "notes", "kind", "text", "effect", "summary", "tags",
+    ] {
         if seen.insert(field.to_string()) {
             out.push((field.to_string(), field.to_string()));
         }
@@ -1049,7 +1094,13 @@ fn patch_effect_list_field(
 }
 
 const KIT_EFFECT_SCALAR_KEYS: &[&str] = &[
-    "damage", "status", "status_rounds", "sanity", "heal", "journal", "condition",
+    "damage",
+    "status",
+    "status_rounds",
+    "sanity",
+    "heal",
+    "journal",
+    "condition",
 ];
 const KIT_EFFECT_EXTRA_KEYS: &[&str] = &["grant", "learn"];
 
@@ -1153,7 +1204,15 @@ pub fn default_card_face(kind: &str) -> CardFace {
                 slot("kicker", "Kind", "kind", 0.08, 0.04, 0.5, 0.05),
                 slot("title", "Title", "name", 0.08, 0.10, 0.84, 0.08),
                 slot("art", "Art", "art", 0.08, 0.19, 0.84, 0.28),
-                slot("abilities", "Abilities", "abilities", 0.08, 0.49, 0.84, 0.22),
+                slot(
+                    "abilities",
+                    "Abilities",
+                    "abilities",
+                    0.08,
+                    0.49,
+                    0.84,
+                    0.22,
+                ),
                 slot("body", "Notes", "notes", 0.08, 0.72, 0.84, 0.18),
                 slot("footer", "Id", "id", 0.08, 0.92, 0.4, 0.04),
             ],
@@ -1168,7 +1227,15 @@ pub fn default_card_face(kind: &str) -> CardFace {
                 slot("title", "Title", "name", 0.08, 0.06, 0.84, 0.08),
                 slot("art", "Art", "art", 0.08, 0.16, 0.84, 0.32),
                 slot("body", "Summary", "summary", 0.08, 0.50, 0.84, 0.14),
-                slot("abilities", "Abilities", "abilities", 0.08, 0.66, 0.84, 0.18),
+                slot(
+                    "abilities",
+                    "Abilities",
+                    "abilities",
+                    0.08,
+                    0.66,
+                    0.84,
+                    0.18,
+                ),
                 slot("notes", "Notes", "notes", 0.08, 0.86, 0.84, 0.06),
                 slot("footer", "Id", "id", 0.08, 0.94, 0.4, 0.04),
             ],
@@ -1465,7 +1532,9 @@ impl ScreenDesigner {
     }
 
     pub fn can_undo(&self, book: &str) -> bool {
-        self.undo.get(book).is_some_and(|history| !history.is_empty())
+        self.undo
+            .get(book)
+            .is_some_and(|history| !history.is_empty())
     }
 }
 
@@ -1630,8 +1699,10 @@ impl KernelSpec {
     pub const VERSION: i64 = 1;
 
     fn supported(&self, catalog: &KernelCatalog) -> bool {
-        self.version == Self::VERSION && self.version == catalog.version
-            && self.host == Self::HOST && catalog.hosts.contains(&self.host)
+        self.version == Self::VERSION
+            && self.version == catalog.version
+            && self.host == Self::HOST
+            && catalog.hosts.contains(&self.host)
     }
 }
 
@@ -1654,25 +1725,38 @@ impl EngineSpec {
                     && spec.host == Self::QUORUM
                     && spec.protocol.id == Self::QUORUM
                     && catalog.hosts.contains(&spec.host)
-                    && catalog.protocols.get(Self::QUORUM).is_some_and(|vocabulary| {
-                        let protocol = &spec.protocol;
-                        vocabulary.resource == "Attention"
-                            && vocabulary.win.iter().map(String::as_str).collect::<HashSet<_>>()
-                                == HashSet::from(["min_seals", "max_open_challenges"])
-                            && vocabulary.lose.iter().map(String::as_str).collect::<HashSet<_>>()
-                                == HashSet::from(["ticks_lte", "drift_gte"])
-                            && !vocabulary.roles.is_empty()
-                            && protocol.moves.len() == vocabulary.moves.len()
-                            && vocabulary.moves.iter().all(|id| {
-                                protocol.moves.iter().filter(|row| row.id == *id).count() == 1
-                            })
-                            && protocol.moves.iter().all(|row| {
-                                row.discounts.as_ref().is_none_or(|discounts| {
-                                    vocabulary.discount_moves.contains(&row.id)
-                                        && discounts.keys().all(|role| vocabulary.roles.contains(role))
+                    && catalog
+                        .protocols
+                        .get(Self::QUORUM)
+                        .is_some_and(|vocabulary| {
+                            let protocol = &spec.protocol;
+                            vocabulary.resource == "Attention"
+                                && vocabulary
+                                    .win
+                                    .iter()
+                                    .map(String::as_str)
+                                    .collect::<HashSet<_>>()
+                                    == HashSet::from(["min_seals", "max_open_challenges"])
+                                && vocabulary
+                                    .lose
+                                    .iter()
+                                    .map(String::as_str)
+                                    .collect::<HashSet<_>>()
+                                    == HashSet::from(["ticks_lte", "drift_gte"])
+                                && !vocabulary.roles.is_empty()
+                                && protocol.moves.len() == vocabulary.moves.len()
+                                && vocabulary.moves.iter().all(|id| {
+                                    protocol.moves.iter().filter(|row| row.id == *id).count() == 1
                                 })
-                            })
-                    })
+                                && protocol.moves.iter().all(|row| {
+                                    row.discounts.as_ref().is_none_or(|discounts| {
+                                        vocabulary.discount_moves.contains(&row.id)
+                                            && discounts
+                                                .keys()
+                                                .all(|role| vocabulary.roles.contains(role))
+                                    })
+                                })
+                        })
             }
         }
     }
@@ -1700,7 +1784,11 @@ struct QuorumProtocol {
 struct QuorumMove {
     id: String,
     cost: QuorumCost,
-    #[serde(default, deserialize_with = "present_discounts", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_discounts",
+        skip_serializing_if = "Option::is_none"
+    )]
     discounts: Option<BTreeMap<String, i64>>,
 }
 
@@ -1782,8 +1870,14 @@ pub struct KernelAction {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum KernelRoll {
-    Threshold { sides: i64, threshold: i64 },
-    Table { sides: i64, outcomes: Vec<KernelBand> },
+    Threshold {
+        sides: i64,
+        threshold: i64,
+    },
+    Table {
+        sides: i64,
+        outcomes: Vec<KernelBand>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -1947,8 +2041,14 @@ pub struct DraftPlay {
 
 pub enum DraftEffect {
     None,
-    Adjust { resource: String, amount: NumberFieldState },
-    AdjustTrack { track: String, amount: NumberFieldState },
+    Adjust {
+        resource: String,
+        amount: NumberFieldState,
+    },
+    AdjustTrack {
+        track: String,
+        amount: NumberFieldState,
+    },
 }
 
 pub struct DraftQuorumMove {
@@ -1970,12 +2070,20 @@ pub struct DraftQuorum {
 impl DraftQuorum {
     fn new(protocol: QuorumProtocol) -> Self {
         Self {
-            moves: protocol.moves.into_iter().map(|row| DraftQuorumMove {
-                id: row.id,
-                attention: quorum_number_edit(row.cost.attention),
-                discounts: row.discounts.map(|values| values.into_iter()
-                    .map(|(role, value)| (role, quorum_number_edit(value))).collect()),
-            }).collect(),
+            moves: protocol
+                .moves
+                .into_iter()
+                .map(|row| DraftQuorumMove {
+                    id: row.id,
+                    attention: quorum_number_edit(row.cost.attention),
+                    discounts: row.discounts.map(|values| {
+                        values
+                            .into_iter()
+                            .map(|(role, value)| (role, quorum_number_edit(value)))
+                            .collect()
+                    }),
+                })
+                .collect(),
             min_seals: match protocol.win.min_seals {
                 QuorumSeals::Count(count) => Some(quorum_number_edit(count)),
                 QuorumSeals::All(_) => None,
@@ -1989,20 +2097,37 @@ impl DraftQuorum {
     }
 
     fn spec(&self) -> Result<QuorumKernel, String> {
-        let moves = self.moves.iter().map(|row| {
-            let discounts = row.discounts.as_ref().map(|discounts| {
-                discounts.iter().map(|(role, amount)| {
-                    Ok((role.clone(), engine_number(amount, &format!("{} {role} discount", row.id))?))
-                }).collect::<Result<BTreeMap<_, _>, String>>()
-            }).transpose()?;
-            Ok(QuorumMove {
-                id: row.id.clone(),
-                cost: QuorumCost {
-                    attention: engine_number(&row.attention, &format!("{} Attention cost", row.id))?,
-                },
-                discounts,
+        let moves = self
+            .moves
+            .iter()
+            .map(|row| {
+                let discounts = row
+                    .discounts
+                    .as_ref()
+                    .map(|discounts| {
+                        discounts
+                            .iter()
+                            .map(|(role, amount)| {
+                                Ok((
+                                    role.clone(),
+                                    engine_number(amount, &format!("{} {role} discount", row.id))?,
+                                ))
+                            })
+                            .collect::<Result<BTreeMap<_, _>, String>>()
+                    })
+                    .transpose()?;
+                Ok(QuorumMove {
+                    id: row.id.clone(),
+                    cost: QuorumCost {
+                        attention: engine_number(
+                            &row.attention,
+                            &format!("{} Attention cost", row.id),
+                        )?,
+                    },
+                    discounts,
+                })
             })
-        }).collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, String>>()?;
         Ok(QuorumKernel {
             version: KernelSpec::VERSION,
             host: EngineSpec::QUORUM.into(),
@@ -2014,8 +2139,11 @@ impl DraftQuorum {
                         Some(count) => QuorumSeals::Count(engine_number(count, "Minimum seals")?),
                         None => QuorumSeals::All(QuorumAll::All),
                     },
-                    max_open_challenges: self.max_open_challenges.as_ref()
-                        .map(|count| engine_number(count, "Maximum open challenges")).transpose()?,
+                    max_open_challenges: self
+                        .max_open_challenges
+                        .as_ref()
+                        .map(|count| engine_number(count, "Maximum open challenges"))
+                        .transpose()?,
                 },
                 lose: QuorumLose {
                     ticks_lte: engine_number(&self.ticks_lte, "Ticks threshold")?,
@@ -2051,7 +2179,10 @@ fn quorum_number_edit(value: i64) -> NumberFieldState {
 }
 
 fn engine_number(edit: &NumberFieldState, label: &str) -> Result<i64, String> {
-    edit.text().trim().parse().map_err(|_| format!("{label}: enter a whole number."))
+    edit.text()
+        .trim()
+        .parse()
+        .map_err(|_| format!("{label}: enter a whole number."))
 }
 
 impl From<&KernelEffect> for DraftEffect {
@@ -2072,11 +2203,17 @@ impl From<&KernelEffect> for DraftEffect {
 
 impl DraftEffect {
     pub fn adjust(resource: String) -> Self {
-        Self::Adjust { resource, amount: number_edit(1) }
+        Self::Adjust {
+            resource,
+            amount: number_edit(1),
+        }
     }
 
     pub fn adjust_track(track: String) -> Self {
-        Self::AdjustTrack { track, amount: number_edit(1) }
+        Self::AdjustTrack {
+            track,
+            amount: number_edit(1),
+        }
     }
 
     fn spec(&self, label: &str) -> Result<KernelEffect, String> {
@@ -2104,16 +2241,24 @@ impl DraftEffect {
 
 impl Default for DraftRoll {
     fn default() -> Self {
-        Self { sides: number_edit(20), threshold: number_edit(10), outcomes: None }
+        Self {
+            sides: number_edit(20),
+            threshold: number_edit(10),
+            outcomes: None,
+        }
     }
 }
 
 fn draft_amounts(values: &BTreeMap<String, i64>) -> BTreeMap<String, NumberFieldState> {
-    values.iter().map(|(id, amount)| (id.clone(), number_edit(*amount))).collect()
+    values
+        .iter()
+        .map(|(id, amount)| (id.clone(), number_edit(*amount)))
+        .collect()
 }
 
 fn kernel_amounts(
-    values: &BTreeMap<String, NumberFieldState>, context: &str,
+    values: &BTreeMap<String, NumberFieldState>,
+    context: &str,
 ) -> Result<BTreeMap<String, i64>, String> {
     let mut result = BTreeMap::new();
     for (id, edit) in values {
@@ -2129,14 +2274,25 @@ impl DraftRoll {
     fn new(roll: &KernelRoll) -> Self {
         match roll {
             KernelRoll::Threshold { sides, threshold } => Self {
-                sides: number_edit(*sides), threshold: number_edit(*threshold), outcomes: None,
+                sides: number_edit(*sides),
+                threshold: number_edit(*threshold),
+                outcomes: None,
             },
             KernelRoll::Table { sides, outcomes } => Self {
-                sides: number_edit(*sides), threshold: number_edit(1),
-                outcomes: Some(outcomes.iter().map(|row| DraftBand {
-                    id: row.id.clone(), label: TextEdit::new(&row.label),
-                    min: number_edit(row.min), max: number_edit(row.max), effect: (&row.effect).into(),
-                }).collect()),
+                sides: number_edit(*sides),
+                threshold: number_edit(1),
+                outcomes: Some(
+                    outcomes
+                        .iter()
+                        .map(|row| DraftBand {
+                            id: row.id.clone(),
+                            label: TextEdit::new(&row.label),
+                            min: number_edit(row.min),
+                            max: number_edit(row.max),
+                            effect: (&row.effect).into(),
+                        })
+                        .collect(),
+                ),
             },
         }
     }
@@ -2144,31 +2300,45 @@ impl DraftRoll {
     fn spec(&self, id: &str) -> Result<KernelRoll, String> {
         let sides = engine_number(&self.sides, &format!("{id} die sides"))?;
         if let Some(bands) = &self.outcomes {
-            let outcomes = bands.iter().map(|row| {
-                let context = format!("{id} · {}", row.id);
-                Ok(KernelBand {
-                    id: row.id.clone(), label: row.label.text.clone(),
-                    min: engine_number(&row.min, &format!("{context} first face"))?,
-                    max: engine_number(&row.max, &format!("{context} last face"))?,
-                    effect: row.effect.spec(&format!("{context} adjustment"))?,
+            let outcomes = bands
+                .iter()
+                .map(|row| {
+                    let context = format!("{id} · {}", row.id);
+                    Ok(KernelBand {
+                        id: row.id.clone(),
+                        label: row.label.text.clone(),
+                        min: engine_number(&row.min, &format!("{context} first face"))?,
+                        max: engine_number(&row.max, &format!("{context} last face"))?,
+                        effect: row.effect.spec(&format!("{context} adjustment"))?,
+                    })
                 })
-            }).collect::<Result<Vec<_>, String>>()?;
+                .collect::<Result<Vec<_>, String>>()?;
             Ok(KernelRoll::Table { sides, outcomes })
         } else {
             Ok(KernelRoll::Threshold {
-                sides, threshold: engine_number(&self.threshold, &format!("{id} hit threshold"))?,
+                sides,
+                threshold: engine_number(&self.threshold, &format!("{id} hit threshold"))?,
             })
         }
     }
 
     fn add_band(&mut self, min: i64, max: i64) {
-        let Some(rows) = &mut self.outcomes else { return };
-        if rows.len() >= 32 { return; }
-        let id = (1..).map(|n| format!("outcome_{n}"))
-            .find(|id| rows.iter().all(|row| row.id != *id)).unwrap();
+        let Some(rows) = &mut self.outcomes else {
+            return;
+        };
+        if rows.len() >= 32 {
+            return;
+        }
+        let id = (1..)
+            .map(|n| format!("outcome_{n}"))
+            .find(|id| rows.iter().all(|row| row.id != *id))
+            .unwrap();
         rows.push(DraftBand {
-            id, label: TextEdit::new("New outcome"), min: number_edit(min),
-            max: number_edit(max), effect: DraftEffect::None,
+            id,
+            label: TextEdit::new("New outcome"),
+            min: number_edit(min),
+            max: number_edit(max),
+            effect: DraftEffect::None,
         });
     }
 }
@@ -2176,38 +2346,73 @@ impl DraftRoll {
 impl DraftStruggle {
     fn new(wire: &KernelStruggle) -> Self {
         Self {
-            icons: wire.icons.clone(), hand: wire.hand.clone(),
+            icons: wire.icons.clone(),
+            hand: wire.hand.clone(),
             opposition_hand: wire.opposition_hand.clone(),
-            cards: wire.cards.iter().map(|card| DraftCard {
-                id: card.id.clone(), label: TextEdit::new(&card.label), icons: draft_amounts(&card.icons),
-                plays: card.plays.iter().map(|play| DraftPlay {
-                    id: play.id.clone(), label: TextEdit::new(&play.label), icon: play.icon.clone(),
-                    icon_cost: number_edit(play.icon_cost), costs: draft_amounts(&play.cost),
-                    effects: [&play.win, &play.tie, &play.loss].map(DraftEffect::from),
-                }).collect(),
-            }).collect(),
+            cards: wire
+                .cards
+                .iter()
+                .map(|card| DraftCard {
+                    id: card.id.clone(),
+                    label: TextEdit::new(&card.label),
+                    icons: draft_amounts(&card.icons),
+                    plays: card
+                        .plays
+                        .iter()
+                        .map(|play| DraftPlay {
+                            id: play.id.clone(),
+                            label: TextEdit::new(&play.label),
+                            icon: play.icon.clone(),
+                            icon_cost: number_edit(play.icon_cost),
+                            costs: draft_amounts(&play.cost),
+                            effects: [&play.win, &play.tie, &play.loss].map(DraftEffect::from),
+                        })
+                        .collect(),
+                })
+                .collect(),
         }
     }
 
     fn spec(&self) -> Result<KernelStruggle, String> {
-        let cards = self.cards.iter().map(|card| {
-            let plays = card.plays.iter().map(|play| {
-                let effect = |i: usize, branch: &str| play.effects[i].spec(&format!("{} {branch} adjustment", play.id));
-                Ok(KernelPlay {
-                    id: play.id.clone(), label: play.label.text.clone(), icon: play.icon.clone(),
-                    icon_cost: engine_number(&play.icon_cost, &format!("{} icons committed", play.id))?,
-                    cost: kernel_amounts(&play.costs, &format!("{} cost", play.id))?,
-                    win: effect(0, "win")?, tie: effect(1, "tie")?, loss: effect(2, "loss")?,
+        let cards = self
+            .cards
+            .iter()
+            .map(|card| {
+                let plays = card
+                    .plays
+                    .iter()
+                    .map(|play| {
+                        let effect = |i: usize, branch: &str| {
+                            play.effects[i].spec(&format!("{} {branch} adjustment", play.id))
+                        };
+                        Ok(KernelPlay {
+                            id: play.id.clone(),
+                            label: play.label.text.clone(),
+                            icon: play.icon.clone(),
+                            icon_cost: engine_number(
+                                &play.icon_cost,
+                                &format!("{} icons committed", play.id),
+                            )?,
+                            cost: kernel_amounts(&play.costs, &format!("{} cost", play.id))?,
+                            win: effect(0, "win")?,
+                            tie: effect(1, "tie")?,
+                            loss: effect(2, "loss")?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                Ok(KernelCard {
+                    id: card.id.clone(),
+                    label: card.label.text.clone(),
+                    icons: kernel_amounts(&card.icons, &format!("{} icon count", card.id))?,
+                    plays,
                 })
-            }).collect::<Result<Vec<_>, String>>()?;
-            Ok(KernelCard {
-                id: card.id.clone(), label: card.label.text.clone(),
-                icons: kernel_amounts(&card.icons, &format!("{} icon count", card.id))?, plays,
             })
-        }).collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, String>>()?;
         Ok(KernelStruggle {
-            icons: self.icons.clone(), hand: self.hand.clone(),
-            opposition_hand: self.opposition_hand.clone(), cards,
+            icons: self.icons.clone(),
+            hand: self.hand.clone(),
+            opposition_hand: self.opposition_hand.clone(),
+            cards,
         })
     }
 }
@@ -2221,7 +2426,11 @@ impl EngineDraft {
                 let quorum = DraftQuorum::new(spec.protocol);
                 return Self {
                     saved: baseline,
-                    action: quorum.moves.first().map(|row| row.id.clone()).unwrap_or_default(),
+                    action: quorum
+                        .moves
+                        .first()
+                        .map(|row| row.id.clone())
+                        .unwrap_or_default(),
                     quorum: Some(quorum),
                     resources: Vec::new(),
                     actions: Vec::new(),
@@ -2233,36 +2442,64 @@ impl EngineDraft {
                 };
             }
         };
-        let resources = spec.resources.iter().map(|row| DraftResource {
-            id: row.id.clone(),
-            label: TextEdit::new(&row.label),
-            initial: number_edit(row.initial),
-            maximum: number_edit(row.maximum),
-        }).collect();
-        let actions = spec.actions.iter().map(|row| DraftAction {
-            id: row.id.clone(),
-            label: TextEdit::new(&row.label),
-            target: row.target.clone(),
-            costs: draft_amounts(&row.cost),
-            roll: row.roll.as_ref().map(DraftRoll::new),
-            hit: row.hit.as_ref().map_or(DraftEffect::None, DraftEffect::from),
-            miss: row.miss.as_ref().map(DraftEffect::from),
-        }).collect();
+        let resources = spec
+            .resources
+            .iter()
+            .map(|row| DraftResource {
+                id: row.id.clone(),
+                label: TextEdit::new(&row.label),
+                initial: number_edit(row.initial),
+                maximum: number_edit(row.maximum),
+            })
+            .collect();
+        let actions = spec
+            .actions
+            .iter()
+            .map(|row| DraftAction {
+                id: row.id.clone(),
+                label: TextEdit::new(&row.label),
+                target: row.target.clone(),
+                costs: draft_amounts(&row.cost),
+                roll: row.roll.as_ref().map(DraftRoll::new),
+                hit: row
+                    .hit
+                    .as_ref()
+                    .map_or(DraftEffect::None, DraftEffect::from),
+                miss: row.miss.as_ref().map(DraftEffect::from),
+            })
+            .collect();
         Self {
             resources,
             actions,
-            tracks: spec.tracks.iter().flatten().map(|row| DraftTrack {
-                kind: row.kind.clone(),
-                limit: DraftResource {
-                    id: row.id.clone(), label: TextEdit::new(&row.label),
-                    initial: number_edit(row.initial), maximum: number_edit(row.maximum),
-                },
-            }).collect(),
+            tracks: spec
+                .tracks
+                .iter()
+                .flatten()
+                .map(|row| DraftTrack {
+                    kind: row.kind.clone(),
+                    limit: DraftResource {
+                        id: row.id.clone(),
+                        label: TextEdit::new(&row.label),
+                        initial: number_edit(row.initial),
+                        maximum: number_edit(row.maximum),
+                    },
+                })
+                .collect(),
             struggle: spec.card_struggle.as_ref().map(DraftStruggle::new),
             quorum: None,
-            action: spec.actions.first().map(|row| row.id.clone())
-                .or_else(|| spec.card_struggle.iter().flat_map(|s| &s.cards)
-                    .flat_map(|c| &c.plays).next().map(|p| p.id.clone())).unwrap_or_default(),
+            action: spec
+                .actions
+                .first()
+                .map(|row| row.id.clone())
+                .or_else(|| {
+                    spec.card_struggle
+                        .iter()
+                        .flat_map(|s| &s.cards)
+                        .flat_map(|c| &c.plays)
+                        .next()
+                        .map(|p| p.id.clone())
+                })
+                .unwrap_or_default(),
             saved: baseline,
             face: number_edit(1),
             preview: None,
@@ -2285,32 +2522,59 @@ impl EngineDraft {
         }
         let mut actions = Vec::new();
         for row in &self.actions {
-            let roll = row.roll.as_ref().map(|roll| roll.spec(&row.id)).transpose()?;
+            let roll = row
+                .roll
+                .as_ref()
+                .map(|roll| roll.spec(&row.id))
+                .transpose()?;
             let table = matches!(roll, Some(KernelRoll::Table { .. }));
             actions.push(KernelAction {
                 id: row.id.clone(),
                 label: row.label.text.clone(),
                 target: row.target.clone(),
                 cost: kernel_amounts(&row.costs, &format!("{} cost", row.id))?,
-                hit: (!table).then(|| row.hit.spec(&format!("{} hit adjustment", row.id))).transpose()?,
-                miss: if table || roll.is_none() { None } else {
-                    row.miss.as_ref().map(|effect| effect.spec(&format!("{} miss adjustment", row.id))).transpose()?
+                hit: (!table)
+                    .then(|| row.hit.spec(&format!("{} hit adjustment", row.id)))
+                    .transpose()?,
+                miss: if table || roll.is_none() {
+                    None
+                } else {
+                    row.miss
+                        .as_ref()
+                        .map(|effect| effect.spec(&format!("{} miss adjustment", row.id)))
+                        .transpose()?
                 },
                 roll,
             });
         }
-        let tracks = self.tracks.iter().map(|row| {
-            let limit = &row.limit;
-            Ok(KernelTrack {
-                id: limit.id.clone(), label: limit.label.text.clone(), kind: row.kind.clone(),
-                initial: engine_number(&limit.initial, &format!("{} starting amount", limit.id))?,
-                maximum: engine_number(&limit.maximum, &format!("{} maximum", limit.id))?,
+        let tracks = self
+            .tracks
+            .iter()
+            .map(|row| {
+                let limit = &row.limit;
+                Ok(KernelTrack {
+                    id: limit.id.clone(),
+                    label: limit.label.text.clone(),
+                    kind: row.kind.clone(),
+                    initial: engine_number(
+                        &limit.initial,
+                        &format!("{} starting amount", limit.id),
+                    )?,
+                    maximum: engine_number(&limit.maximum, &format!("{} maximum", limit.id))?,
+                })
             })
-        }).collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, String>>()?;
         Ok(EngineSpec::Pool(KernelSpec {
-            version: KernelSpec::VERSION, host: KernelSpec::HOST.into(), resources, actions,
+            version: KernelSpec::VERSION,
+            host: KernelSpec::HOST.into(),
+            resources,
+            actions,
             tracks: (!tracks.is_empty()).then_some(tracks),
-            card_struggle: self.struggle.as_ref().map(DraftStruggle::spec).transpose()?,
+            card_struggle: self
+                .struggle
+                .as_ref()
+                .map(DraftStruggle::spec)
+                .transpose()?,
         }))
     }
 
@@ -2336,17 +2600,26 @@ impl EngineDraft {
     }
 
     pub fn add_resource(&mut self) {
-        if self.resources.len() >= 32 { return; }
-        let id = (1..).map(|n| format!("resource_{n}"))
-            .find(|id| self.resources.iter().all(|row| row.id != *id)).unwrap();
+        if self.resources.len() >= 32 {
+            return;
+        }
+        let id = (1..)
+            .map(|n| format!("resource_{n}"))
+            .find(|id| self.resources.iter().all(|row| row.id != *id))
+            .unwrap();
         self.resources.push(DraftResource {
-            id, label: TextEdit::new("New resource"), initial: number_edit(1), maximum: number_edit(1),
+            id,
+            label: TextEdit::new("New resource"),
+            initial: number_edit(1),
+            maximum: number_edit(1),
         });
         self.changed();
     }
 
     pub fn remove_resource(&mut self, index: usize) {
-        if self.struggle.is_none() && self.resources.len() <= 1 { return; }
+        if self.struggle.is_none() && self.resources.len() <= 1 {
+            return;
+        }
         let id = self.resources[index].id.clone();
         if let Some(used) = self.used_limit(&id, false) {
             self.note = format!("{used} uses {id}. Clear that cost or effect before removing it.");
@@ -2355,7 +2628,12 @@ impl EngineDraft {
         for row in &mut self.actions {
             row.costs.remove(&id);
         }
-        for play in self.struggle.iter_mut().flat_map(|s| &mut s.cards).flat_map(|c| &mut c.plays) {
+        for play in self
+            .struggle
+            .iter_mut()
+            .flat_map(|s| &mut s.cards)
+            .flat_map(|c| &mut c.plays)
+        {
             play.costs.remove(&id);
         }
         self.resources.remove(index);
@@ -2363,17 +2641,26 @@ impl EngineDraft {
     }
 
     pub fn add_action(&mut self) {
-        if self.actions.len() >= 32 { return; }
+        if self.actions.len() >= 32 {
+            return;
+        }
         let id = self.next_action_id("action");
         self.actions.push(DraftAction {
-            id: id.clone(), label: TextEdit::new("New action"), target: "self".into(),
-            costs: BTreeMap::new(), roll: None, hit: DraftEffect::None, miss: None,
+            id: id.clone(),
+            label: TextEdit::new("New action"),
+            target: "self".into(),
+            costs: BTreeMap::new(),
+            roll: None,
+            hit: DraftEffect::None,
+            miss: None,
         });
         self.select(&id);
     }
 
     pub fn remove_action(&mut self, index: usize) {
-        if self.actions.len() <= 1 && (self.struggle.is_none() || self.action_count() <= 1) { return; }
+        if self.actions.len() <= 1 && (self.struggle.is_none() || self.action_count() <= 1) {
+            return;
+        }
         let removed = self.actions.remove(index);
         if self.action == removed.id {
             self.select_fallback();
@@ -2382,7 +2669,10 @@ impl EngineDraft {
     }
 
     fn plays(&self) -> impl Iterator<Item = &DraftPlay> {
-        self.struggle.iter().flat_map(|s| &s.cards).flat_map(|c| &c.plays)
+        self.struggle
+            .iter()
+            .flat_map(|s| &s.cards)
+            .flat_map(|c| &c.plays)
     }
 
     pub fn action_count(&self) -> usize {
@@ -2390,24 +2680,37 @@ impl EngineDraft {
     }
 
     fn next_action_id(&self, prefix: &str) -> String {
-        (1..).map(|n| format!("{prefix}_{n}"))
-            .find(|id| self.actions.iter().all(|row| row.id != *id) &&
-                self.plays().all(|play| play.id != *id)).unwrap()
+        (1..)
+            .map(|n| format!("{prefix}_{n}"))
+            .find(|id| {
+                self.actions.iter().all(|row| row.id != *id)
+                    && self.plays().all(|play| play.id != *id)
+            })
+            .unwrap()
     }
 
     fn select_fallback(&mut self) {
-        let next = self.actions.first().map(|row| &row.id)
-            .or_else(|| self.plays().next().map(|play| &play.id)).cloned().unwrap_or_default();
+        let next = self
+            .actions
+            .first()
+            .map(|row| &row.id)
+            .or_else(|| self.plays().next().map(|play| &play.id))
+            .cloned()
+            .unwrap_or_default();
         self.select(&next);
     }
 
     fn used_limit(&self, id: &str, track: bool) -> Option<&str> {
         let uses_effect = |fx: &DraftEffect| fx.uses(id, track);
         let uses_cost = |costs: &BTreeMap<String, NumberFieldState>| {
-            !track && costs.get(id).is_some_and(|cost| engine_number(cost, "Cost") != Ok(0))
+            !track
+                && costs
+                    .get(id)
+                    .is_some_and(|cost| engine_number(cost, "Cost") != Ok(0))
         };
         for row in &self.actions {
-            let effects_use_limit = match row.roll.as_ref().and_then(|roll| roll.outcomes.as_ref()) {
+            let effects_use_limit = match row.roll.as_ref().and_then(|roll| roll.outcomes.as_ref())
+            {
                 Some(bands) => bands.iter().any(|band| uses_effect(&band.effect)),
                 None => uses_effect(&row.hit) || row.miss.as_ref().is_some_and(uses_effect),
             };
@@ -2415,19 +2718,30 @@ impl EngineDraft {
                 return Some(&row.id);
             }
         }
-        self.plays().find(|play| uses_cost(&play.costs) || play.effects.iter().any(uses_effect))
+        self.plays()
+            .find(|play| uses_cost(&play.costs) || play.effects.iter().any(uses_effect))
             .map(|play| play.id.as_str())
     }
 
     pub fn add_track(&mut self, kind: &str) {
-        if self.tracks.len() >= 32 { return; }
-        let id = (1..).map(|n| format!("{kind}_{n}"))
-            .find(|id| self.tracks.iter().all(|row| row.limit.id != *id)).unwrap();
+        if self.tracks.len() >= 32 {
+            return;
+        }
+        let id = (1..)
+            .map(|n| format!("{kind}_{n}"))
+            .find(|id| self.tracks.iter().all(|row| row.limit.id != *id))
+            .unwrap();
         self.tracks.push(DraftTrack {
             kind: kind.into(),
             limit: DraftResource {
-                id, label: TextEdit::new(if kind == "clock" { "New clock" } else { "New track" }),
-                initial: number_edit(0), maximum: number_edit(4),
+                id,
+                label: TextEdit::new(if kind == "clock" {
+                    "New clock"
+                } else {
+                    "New track"
+                }),
+                initial: number_edit(0),
+                maximum: number_edit(4),
             },
         });
         self.changed();
@@ -2447,22 +2761,34 @@ impl EngineDraft {
         let row = &mut self.actions[index];
         let automatic = row.roll.is_none();
         let roll = row.roll.get_or_insert_with(DraftRoll::default);
-        if roll.outcomes.is_some() { return; }
-        let sides = engine_number(&roll.sides, "Die sides").unwrap_or(20).clamp(2, 100);
-        let threshold = if automatic { 1 } else {
-            engine_number(&roll.threshold, "Hit threshold").unwrap_or(1).clamp(1, sides)
+        if roll.outcomes.is_some() {
+            return;
+        }
+        let sides = engine_number(&roll.sides, "Die sides")
+            .unwrap_or(20)
+            .clamp(2, 100);
+        let threshold = if automatic {
+            1
+        } else {
+            engine_number(&roll.threshold, "Hit threshold")
+                .unwrap_or(1)
+                .clamp(1, sides)
         };
         let mut bands = Vec::new();
         if threshold > 1 {
             bands.push(DraftBand {
-                id: "miss".into(), label: TextEdit::new("Miss"),
-                min: number_edit(1), max: number_edit(threshold - 1),
+                id: "miss".into(),
+                label: TextEdit::new("Miss"),
+                min: number_edit(1),
+                max: number_edit(threshold - 1),
                 effect: row.miss.take().unwrap_or(DraftEffect::None),
             });
         }
         bands.push(DraftBand {
-            id: "hit".into(), label: TextEdit::new("Hit"),
-            min: number_edit(threshold), max: number_edit(sides),
+            id: "hit".into(),
+            label: TextEdit::new("Hit"),
+            min: number_edit(threshold),
+            max: number_edit(sides),
             effect: std::mem::replace(&mut row.hit, DraftEffect::None),
         });
         row.miss = None;
@@ -2472,24 +2798,37 @@ impl EngineDraft {
 
     pub fn add_band(&mut self, index: usize) {
         let roll = self.actions[index].roll.as_mut().unwrap();
-        let sides = engine_number(&roll.sides, "Die sides").unwrap_or(20).clamp(2, 100);
+        let sides = engine_number(&roll.sides, "Die sides")
+            .unwrap_or(20)
+            .clamp(2, 100);
         let bands = roll.outcomes.as_mut().unwrap();
-        if bands.len() >= 32 { return; }
-        let bounds = |row: &DraftBand| Some((
-            engine_number(&row.min, "").ok()?, engine_number(&row.max, "").ok()?
-        ));
+        if bands.len() >= 32 {
+            return;
+        }
+        let bounds = |row: &DraftBand| {
+            Some((
+                engine_number(&row.min, "").ok()?,
+                engine_number(&row.max, "").ok()?,
+            ))
+        };
         let (min, max) = if let Some(gap) = (1..=sides).find(|face| {
-            !bands.iter().filter_map(bounds).any(|(min, max)| (min..=max).contains(face))
+            !bands
+                .iter()
+                .filter_map(bounds)
+                .any(|(min, max)| (min..=max).contains(face))
         }) {
             (gap, gap)
-        } else if let Some((band, (_, max))) = bands.iter_mut()
+        } else if let Some((band, (_, max))) = bands
+            .iter_mut()
             .filter_map(|row| bounds(row).map(|range| (row, range)))
             .find(|(_, (min, max))| min < max)
         {
             band.max = number_edit(max - 1);
             (max, max)
         } else {
-            self.note = "Every die face already has its own outcome. Increase the die size to add another.".into();
+            self.note =
+                "Every die face already has its own outcome. Increase the die size to add another."
+                    .into();
             return;
         };
         roll.add_band(min, max);
@@ -2497,40 +2836,61 @@ impl EngineDraft {
     }
 
     pub fn enable_struggle(&mut self, icon: &str) {
-        if self.struggle.is_some() { return; }
+        if self.struggle.is_some() {
+            return;
+        }
         self.struggle = Some(DraftStruggle {
-            icons: vec![icon.into()], hand: Vec::new(), opposition_hand: None, cards: Vec::new(),
+            icons: vec![icon.into()],
+            hand: Vec::new(),
+            opposition_hand: None,
+            cards: Vec::new(),
         });
         self.add_card();
         self.add_play(0, icon);
     }
 
     pub fn remove_struggle(&mut self) {
-        if self.resources.is_empty() || self.actions.is_empty() { return; }
+        if self.resources.is_empty() || self.actions.is_empty() {
+            return;
+        }
         self.struggle = None;
         self.select_fallback();
     }
 
     pub fn add_card(&mut self) {
-        let Some(struggle) = &mut self.struggle else { return };
-        if struggle.cards.len() >= 32 { return; }
-        let Some(icon) = struggle.icons.first() else { return };
-        let id = (1..).map(|n| format!("card_{n}"))
-            .find(|id| struggle.cards.iter().all(|card| card.id != *id)).unwrap();
+        let Some(struggle) = &mut self.struggle else {
+            return;
+        };
+        if struggle.cards.len() >= 32 {
+            return;
+        }
+        let Some(icon) = struggle.icons.first() else {
+            return;
+        };
+        let id = (1..)
+            .map(|n| format!("card_{n}"))
+            .find(|id| struggle.cards.iter().all(|card| card.id != *id))
+            .unwrap();
         if struggle.hand.is_empty() {
             struggle.hand.push(id.clone());
         }
         struggle.cards.push(DraftCard {
-            id, label: TextEdit::new("New card"),
-            icons: BTreeMap::from([(icon.clone(), number_edit(1))]), plays: Vec::new(),
+            id,
+            label: TextEdit::new("New card"),
+            icons: BTreeMap::from([(icon.clone(), number_edit(1))]),
+            plays: Vec::new(),
         });
         self.changed();
     }
 
     pub fn remove_card(&mut self, index: usize) {
         let count = self.action_count();
-        let Some(struggle) = &mut self.struggle else { return };
-        if struggle.cards.len() <= 1 || count <= struggle.cards[index].plays.len() { return; }
+        let Some(struggle) = &mut self.struggle else {
+            return;
+        };
+        if struggle.cards.len() <= 1 || count <= struggle.cards[index].plays.len() {
+            return;
+        }
         let card = struggle.cards.remove(index);
         struggle.hand.retain(|id| id != &card.id);
         if struggle.hand.is_empty() {
@@ -2548,19 +2908,30 @@ impl EngineDraft {
     pub fn add_play(&mut self, index: usize, icon: &str) {
         let id = self.next_action_id("play");
         let card = &mut self.struggle.as_mut().unwrap().cards[index];
-        if card.plays.len() >= 32 { return; }
+        if card.plays.len() >= 32 {
+            return;
+        }
         card.plays.push(DraftPlay {
-            id: id.clone(), label: TextEdit::new("New play"), icon: icon.into(),
-            icon_cost: number_edit(1), costs: BTreeMap::new(),
+            id: id.clone(),
+            label: TextEdit::new("New play"),
+            icon: icon.into(),
+            icon_cost: number_edit(1),
+            costs: BTreeMap::new(),
             effects: [DraftEffect::None, DraftEffect::None, DraftEffect::None],
         });
         self.select(&id);
     }
 
     pub fn remove_play(&mut self, card: usize, play: usize) {
-        if self.action_count() <= 1 { return; }
-        let removed = self.struggle.as_mut().unwrap().cards[card].plays.remove(play);
-        if self.action == removed.id { self.select_fallback(); }
+        if self.action_count() <= 1 {
+            return;
+        }
+        let removed = self.struggle.as_mut().unwrap().cards[card]
+            .plays
+            .remove(play);
+        if self.action == removed.id {
+            self.select_fallback();
+        }
         self.changed();
     }
 }
@@ -2820,7 +3191,12 @@ pub struct Studio {
     pub table_state: Option<serde_json::Value>,
     pub desk_line: TextEdit,
     pub desk_invite: TextEdit,
-    pub desk_transcription: Option<(u16, serde_json::Value, DeskFace, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    pub desk_transcription: Option<(
+        u16,
+        serde_json::Value,
+        DeskFace,
+        std::sync::mpsc::Receiver<Result<String, String>>,
+    )>,
     pub desk_recording: Option<(u16, serde_json::Value, crate::recording::Recording)>,
     pub desk_voice_note: String,
     pub desk_ability: Option<AbilityDraft>,
@@ -2974,8 +3350,14 @@ fn dice_mark_of(state: &serde_json::Value) -> String {
     shown
         .iter()
         .map(|die| {
-            let id = die.get("die").and_then(|value| value.as_str()).unwrap_or("");
-            let face = die.get("value").and_then(|value| value.as_i64()).unwrap_or(0);
+            let id = die
+                .get("die")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let face = die
+                .get("value")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
             format!("{id}:{face}")
         })
         .collect::<Vec<_>>()
@@ -2997,7 +3379,12 @@ pub fn default_pack_ruleset(books: &[Book]) -> String {
         .iter()
         .find(|id| books.iter().any(|book| book.id == **id && book.runs))
         .map(|id| id.to_string())
-        .or_else(|| books.iter().find(|book| book.runs).map(|book| book.id.clone()))
+        .or_else(|| {
+            books
+                .iter()
+                .find(|book| book.runs)
+                .map(|book| book.id.clone())
+        })
         .unwrap_or_else(|| "ember-lite".into())
 }
 
@@ -3337,7 +3724,10 @@ impl Studio {
     }
 
     fn desk_scenario_title(&self) -> Option<String> {
-        let live = self.table_state.as_ref().and_then(|state| json_text(state, "scenario"));
+        let live = self
+            .table_state
+            .as_ref()
+            .and_then(|state| json_text(state, "scenario"));
         if live.is_some() {
             return live;
         }
@@ -3386,7 +3776,8 @@ impl Studio {
             // the table panel runs narrower so the story keeps its reading width.
             if next == Surface::Desk {
                 self.inspector_before_desk = Some(self.inspector.width());
-                self.inspector.set_width(self.inspector.width().min(DESK_PANEL_W));
+                self.inspector
+                    .set_width(self.inspector.width().min(DESK_PANEL_W));
                 self.nav_before_desk = Some(self.sidebar.is_open());
                 self.sidebar.set_open(false);
             } else if self.surface == Surface::Desk {
@@ -3412,7 +3803,10 @@ impl Studio {
             }
         }
         self.surface = next;
-        if matches!(next, Surface::Library | Surface::Rules | Surface::Custom | Surface::Exchange) {
+        if matches!(
+            next,
+            Surface::Library | Surface::Rules | Surface::Custom | Surface::Exchange
+        ) {
             self.refresh_store(false);
         }
     }
@@ -3576,7 +3970,11 @@ impl Studio {
             return self.design_pick;
         }
         if self.screens {
-            if self.drafts.get("@screens.settings_tab").is_some_and(|edit| edit.text == "Characters") {
+            if self
+                .drafts
+                .get("@screens.settings_tab")
+                .is_some_and(|edit| edit.text == "Characters")
+            {
                 return Some(DesignTool::Characters);
             }
             return Some(DesignTool::Table);
@@ -3585,7 +3983,11 @@ impl Studio {
             return Some(DesignTool::Kit);
         }
         if self.engine {
-            let pane = self.drafts.get("@engine.pane").map(|edit| edit.text.as_str()).unwrap_or("");
+            let pane = self
+                .drafts
+                .get("@engine.pane")
+                .map(|edit| edit.text.as_str())
+                .unwrap_or("");
             if pane == "values" {
                 return Some(DesignTool::Values);
             }
@@ -3610,7 +4012,10 @@ impl Studio {
     }
 
     fn rules_focus(&self) -> &str {
-        self.drafts.get("@rules.focus").map(|edit| edit.text.as_str()).unwrap_or("")
+        self.drafts
+            .get("@rules.focus")
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("")
     }
 
     /// Drop the map and any nav focus so a tool or the book can take the page.
@@ -3659,9 +4064,14 @@ impl Studio {
         Some(RulesIndex {
             procedures: {
                 let mut ids = std::collections::BTreeSet::new();
-                let take = |ids: &mut std::collections::BTreeSet<String>, rows: &[serde_json::Value]| {
+                let take = |ids: &mut std::collections::BTreeSet<String>,
+                            rows: &[serde_json::Value]| {
                     for row in rows {
-                        if let Some(id) = row.get("id").and_then(|value| value.as_str()).filter(|id| !id.is_empty()) {
+                        if let Some(id) = row
+                            .get("id")
+                            .and_then(|value| value.as_str())
+                            .filter(|id| !id.is_empty())
+                        {
                             ids.insert(id.to_string());
                         }
                     }
@@ -3674,7 +4084,11 @@ impl Studio {
                 {
                     take(&mut ids, rows);
                 }
-                if let Some(rows) = book.mechanics.get("catalogue").and_then(|value| value.as_array()) {
+                if let Some(rows) = book
+                    .mechanics
+                    .get("catalogue")
+                    .and_then(|value| value.as_array())
+                {
                     take(&mut ids, rows);
                 }
                 ids.len()
@@ -3683,7 +4097,9 @@ impl Studio {
                 .mechanics
                 .iter()
                 .filter(|(key, value)| {
-                    key.as_str() != "procedures" && key.as_str() != "catalogue" && typed_setting(value)
+                    key.as_str() != "procedures"
+                        && key.as_str() != "catalogue"
+                        && typed_setting(value)
                 })
                 .count(),
             characters: book.characters.len()
@@ -3697,12 +4113,19 @@ impl Studio {
                 .map(|kind| book.kit.table(kind).len())
                 .sum(),
             world: book.world.as_object().map_or(0, |map| map.len()),
-            book: book.chapters.iter().map(|chapter| chapter.entries.len()).sum(),
+            book: book
+                .chapters
+                .iter()
+                .map(|chapter| chapter.entries.len())
+                .sum(),
         })
     }
 
     pub fn design_count(&self, tool: DesignTool) -> Option<usize> {
-        if let crate::compiler_status::CompilerView::Ready { procedures, values, .. } = crate::compiler_status::view(self) {
+        if let crate::compiler_status::CompilerView::Ready {
+            procedures, values, ..
+        } = crate::compiler_status::view(self)
+        {
             let compiled = match tool {
                 DesignTool::Engine | DesignTool::TryIt => Some(procedures),
                 DesignTool::Values => Some(values),
@@ -3770,7 +4193,10 @@ impl Studio {
             });
         }
         for character in &book.characters {
-            let id = character.get("id").and_then(|value| value.as_str()).unwrap_or("");
+            let id = character
+                .get("id")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
             if id.is_empty() || !seen.insert(id.to_string()) {
                 continue;
             }
@@ -3787,7 +4213,9 @@ impl Studio {
                 kind: "character".into(),
             });
         }
-        for kind in ["items", "cards", "tokens", "dice", "enemies", "npcs", "puzzles"] {
+        for kind in [
+            "items", "cards", "tokens", "dice", "enemies", "npcs", "puzzles",
+        ] {
             for (id, row) in book.kit.table(kind) {
                 if id.is_empty() || !seen.insert(id.clone()) {
                     continue;
@@ -3845,7 +4273,10 @@ impl Studio {
             .get("procedures")
             .and_then(|doc| doc.get("procedures"))
             .and_then(|value| value.as_array())
-            .and_then(|rows| rows.iter().find(|row| row.get("id").and_then(|value| value.as_str()) == Some(id)))
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("id").and_then(|value| value.as_str()) == Some(id))
+            })
         {
             return serde_json::to_string(row).unwrap_or_default();
         }
@@ -3909,7 +4340,11 @@ impl Studio {
         if let Some(note) = book.advice.iter_mut().find(|note| note.id == id) {
             note.text = text;
         } else {
-            book.advice.push(BookNote { id: id.to_string(), text, rule: snapshot });
+            book.advice.push(BookNote {
+                id: id.to_string(),
+                text,
+                rule: snapshot,
+            });
         }
         self.dirty = true;
     }
@@ -3985,7 +4420,11 @@ impl Studio {
 
     pub fn show_table_designer(&mut self) {
         self.show_screens();
-        if self.drafts.get("@screens.settings_tab").is_some_and(|edit| edit.text == "Characters") {
+        if self
+            .drafts
+            .get("@screens.settings_tab")
+            .is_some_and(|edit| edit.text == "Characters")
+        {
             self.draft_mut("@screens.settings_tab").text = "Cover".into();
         }
     }
@@ -3993,7 +4432,10 @@ impl Studio {
     /// The written book: chapters, rules, and the other authoring sub-pages.
     pub fn show_book_nav(&mut self) {
         self.enter_surface(Surface::Rules);
-        let chapter = if self.open_book_doc().is_some_and(|book| book.chapters.iter().any(|c| c.id == self.chapter)) {
+        let chapter = if self
+            .open_book_doc()
+            .is_some_and(|book| book.chapters.iter().any(|c| c.id == self.chapter))
+        {
             self.chapter.clone()
         } else {
             self.open_book_doc()
@@ -4036,7 +4478,11 @@ impl Studio {
     }
 
     pub fn show_try_it(&mut self) {
-        let selected = self.drafts.get("@engine.proc").map(|edit| edit.text.clone()).unwrap_or_default();
+        let selected = self
+            .drafts
+            .get("@engine.proc")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
         let id = self.open_book_doc().and_then(|book| {
             let rows = book
                 .mechanics
@@ -4044,8 +4490,9 @@ impl Studio {
                 .and_then(|doc| doc.get("procedures"))
                 .and_then(|value| value.as_array())?;
             let chosen = if !selected.is_empty()
-                && rows.iter().any(|row| row.get("id").and_then(|value| value.as_str()) == Some(selected.as_str()))
-            {
+                && rows.iter().any(|row| {
+                    row.get("id").and_then(|value| value.as_str()) == Some(selected.as_str())
+                }) {
                 selected
             } else {
                 rows.first()
@@ -4077,7 +4524,9 @@ impl Studio {
 
     /// Back to the ruleset picker for the tool that is open.
     pub fn change_design_ruleset(&mut self) {
-        let Some(tool) = self.design_tool() else { return };
+        let Some(tool) = self.design_tool() else {
+            return;
+        };
         if !self.keep_rules_draft() {
             return;
         }
@@ -4097,11 +4546,18 @@ impl Studio {
     pub fn show_rules_book_or_shelf(&mut self) {
         if self.surface == Surface::Rules
             && self.book.is_some()
-            && self.design_tool().is_some_and(|tool| tool != DesignTool::Book)
+            && self
+                .design_tool()
+                .is_some_and(|tool| tool != DesignTool::Book)
         {
             let chapter = self
                 .open_book_doc()
-                .and_then(|book| book.chapters.iter().find(|c| c.id == self.chapter).or(book.chapters.first()))
+                .and_then(|book| {
+                    book.chapters
+                        .iter()
+                        .find(|c| c.id == self.chapter)
+                        .or(book.chapters.first())
+                })
                 .map(|c| c.id.clone())
                 .unwrap_or_default();
             self.open_chapter(&chapter);
@@ -4213,11 +4669,13 @@ impl Studio {
                 return;
             }
             if crate::table::busy() {
-                self.status = "Wait for the current table action before switching campaigns.".into();
+                self.status =
+                    "Wait for the current table action before switching campaigns.".into();
                 return;
             }
             if self.editor_dirty {
-                self.status = "Save or discard the live editor draft before switching campaigns.".into();
+                self.status =
+                    "Save or discard the live editor draft before switching campaigns.".into();
                 return;
             }
             let face = if guide == Guide::Human {
@@ -4242,8 +4700,7 @@ impl Studio {
                                 self.status = store_err;
                                 return;
                             }
-                            self.status =
-                                "Opening the GM desk to change this party table…".into();
+                            self.status = "Opening the GM desk to change this party table…".into();
                             if let Err(nav_err) = crate::net::go_to("/gm") {
                                 self.status = nav_err;
                             }
@@ -4263,7 +4720,13 @@ impl Studio {
                 launch.manual = guide == Guide::Human;
                 launch.lan = self.table.company == Some(Company::Group);
                 let reuse = self.desk.as_ref().is_some_and(|desk| desk.uses(&launch));
-                if reuse && !fresh && self.desk.as_ref().is_some_and(|desk| desk.scenario_id == id) {
+                if reuse
+                    && !fresh
+                    && self
+                        .desk
+                        .as_ref()
+                        .is_some_and(|desk| desk.scenario_id == id)
+                {
                     self.desk_face = face;
                     self.reveal_desk();
                     return;
@@ -4300,7 +4763,10 @@ impl Studio {
             }
             Err(err) => {
                 let lower = err.to_ascii_lowercase();
-                let hint = if lower.contains("provider") || lower.contains("ollama") || lower.contains("model") {
+                let hint = if lower.contains("provider")
+                    || lower.contains("ollama")
+                    || lower.contains("model")
+                {
                     " The GM's model isn't reachable. Start it, or choose Offline in Account to play now."
                 } else {
                     ""
@@ -4458,7 +4924,8 @@ impl Studio {
             return;
         }
         if face == DeskFace::Gm && self.gm_screen_hidden() {
-            self.status = "Solo play hides the GM screen. Choose Group on the Play page to open it.".into();
+            self.status =
+                "Solo play hides the GM screen. Choose Group on the Play page to open it.".into();
             return;
         }
         if self.desk_face != face {
@@ -4481,9 +4948,11 @@ impl Studio {
     pub fn fit_gm_workspace(&mut self, gm: bool) {
         if gm {
             self.inspector.set_open(true);
-            self.inspector.set_width(self.inspector.width().min(GM_PANEL_W));
+            self.inspector
+                .set_width(self.inspector.width().min(GM_PANEL_W));
         } else {
-            self.inspector.set_width(DESK_PANEL_W.min(self.inspector_before_desk.unwrap_or(DESK_PANEL_W)));
+            self.inspector
+                .set_width(DESK_PANEL_W.min(self.inspector_before_desk.unwrap_or(DESK_PANEL_W)));
         }
     }
 
@@ -4528,7 +4997,8 @@ impl Studio {
 
     pub fn open_scenario_builder(&mut self) {
         if self.editor_dirty {
-            self.editor_status = "Save your in-play changes before opening the Scenario Builder.".into();
+            self.editor_status =
+                "Save your in-play changes before opening the Scenario Builder.".into();
             return;
         }
         if let Some(id) = self
@@ -4553,14 +5023,24 @@ impl Studio {
             self.hush_scene();
             return;
         }
-        let loc = state.get("location").cloned().unwrap_or(serde_json::Value::Null);
+        let loc = state
+            .get("location")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         let id = json_str(&loc, "id");
         let layers = scene_layers(&loc);
         let music = {
             let file = json_str(&loc, "music_file");
-            if file.is_empty() { json_str(&loc, "music") } else { file }
+            if file.is_empty() {
+                json_str(&loc, "music")
+            } else {
+                file
+            }
         };
-        let music_gain = loc.get("music_gain").and_then(|v| v.as_f64()).unwrap_or(0.55) as f32;
+        let music_gain = loc
+            .get("music_gain")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.55) as f32;
         let mark = format!(
             "{id}|{}|{music}|{music_gain:.3}",
             layers
@@ -4693,7 +5173,9 @@ impl Studio {
         let gain = gain.clamp(0.0, crate::audio::GAIN_MAX);
         if gain > 1.0 {
             if let Some(path) = self.local_audio(source) {
-                let span = crate::audio::LoopSpan::full().with_gain(gain).with_looping(false);
+                let span = crate::audio::LoopSpan::full()
+                    .with_gain(gain)
+                    .with_looping(false);
                 if let Ok(voice) = crate::voice::Voice::open(&path, span, 1.0, 1.0, 0.0) {
                     self.scene_boost = Some(voice);
                     return;
@@ -4711,7 +5193,9 @@ impl Studio {
         let gain = gain.clamp(0.0, crate::audio::GAIN_MAX);
         if let Some(voice) = &self.scene_boost {
             voice.retune(
-                crate::audio::LoopSpan::full().with_gain(gain).with_looping(false),
+                crate::audio::LoopSpan::full()
+                    .with_gain(gain)
+                    .with_looping(false),
                 1.0,
                 1.0,
             );
@@ -4722,7 +5206,9 @@ impl Studio {
                 let at = player.time();
                 player.pause();
                 if let Some(path) = self.local_audio(source) {
-                    let span = crate::audio::LoopSpan::full().with_gain(gain).with_looping(false);
+                    let span = crate::audio::LoopSpan::full()
+                        .with_gain(gain)
+                        .with_looping(false);
                     if let Ok(voice) = crate::voice::Voice::open(&path, span, 1.0, 1.0, at) {
                         self.scene_boost = Some(voice);
                         return;
@@ -4753,7 +5239,9 @@ impl Studio {
             }
             return;
         }
-        let span = crate::audio::LoopSpan::full().with_gain(gain).with_looping(looping);
+        let span = crate::audio::LoopSpan::full()
+            .with_gain(gain)
+            .with_looping(looping);
         if let Some(voice) = &bed.boost {
             voice.retune(span, 1.0, 1.0);
             return;
@@ -4831,7 +5319,12 @@ impl Studio {
     fn local_audio(&self, source: &str) -> Option<std::path::PathBuf> {
         let name = audio_name(source)?;
         let id = self.desk.as_ref().map(|desk| desk.scenario_id.as_str())?;
-        let file = self.scenarios.iter().find(|scene| scene.id == id)?.file.as_str();
+        let file = self
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == id)?
+            .file
+            .as_str();
         let path = crate::audio::folder(file)?.join(name);
         path.is_file().then_some(path)
     }
@@ -4888,7 +5381,10 @@ impl Studio {
                 continue;
             }
             let outcome = json_str(gate, "outcome");
-            let mark = format!("{}:gate:{key}:{event}:{outcome}", json_str(state, "campaign_id"));
+            let mark = format!(
+                "{}:gate:{key}:{event}:{outcome}",
+                json_str(state, "campaign_id")
+            );
             if mark == self.scene_sfx {
                 return true;
             }
@@ -4934,12 +5430,22 @@ impl Studio {
         if self.desk_transcription.is_some() {
             return;
         }
-        let Some(desk) = self.desk.as_ref() else { return; };
-        let Some(campaign) = self.table_state.as_ref().and_then(|state| state.get("campaign_id")).cloned() else { return; };
+        let Some(desk) = self.desk.as_ref() else {
+            return;
+        };
+        let Some(campaign) = self
+            .table_state
+            .as_ref()
+            .and_then(|state| state.get("campaign_id"))
+            .cloned()
+        else {
+            return;
+        };
         match crate::recording::Recording::start() {
             Ok(recording) => {
                 self.desk_recording = Some((desk.port, campaign, recording));
-                self.desk_voice_note = "Listening… click the mic or press ⇧⌘D again when done. Esc cancels.".into();
+                self.desk_voice_note =
+                    "Listening… click the mic or press ⇧⌘D again when done. Esc cancels.".into();
             }
             Err(error) => self.desk_voice_note = error,
         }
@@ -4951,17 +5457,20 @@ impl Studio {
     }
 
     fn recording_at(&self, port: u16, campaign: &serde_json::Value) -> bool {
-        self.surface == Surface::Desk && !self.editor_open &&
-            self.desk.as_ref().is_some_and(|desk| desk.port == port) &&
-            self.table_state.as_ref().is_some_and(|state| {
-                state.get("campaign_id") == Some(campaign) &&
-                    state.get("seated") != Some(&serde_json::Value::Bool(false)) &&
-                    crate::desk::campaign_ending(state).is_none()
+        self.surface == Surface::Desk
+            && !self.editor_open
+            && self.desk.as_ref().is_some_and(|desk| desk.port == port)
+            && self.table_state.as_ref().is_some_and(|state| {
+                state.get("campaign_id") == Some(campaign)
+                    && state.get("seated") != Some(&serde_json::Value::Bool(false))
+                    && crate::desk::campaign_ending(state).is_none()
             })
     }
 
     fn finish_recording(&mut self) {
-        let Some((port, campaign, recording)) = self.desk_recording.take() else { return; };
+        let Some((port, campaign, recording)) = self.desk_recording.take() else {
+            return;
+        };
         if !self.recording_at(port, &campaign) {
             self.cancel_recording();
             return;
@@ -4971,7 +5480,12 @@ impl Studio {
             Ok(wav) => {
                 let (send, receive) = std::sync::mpsc::channel();
                 crate::net::background(move || {
-                    let _ = send.send(crate::table::transcribe_audio(port, &token, "audio/wav", &wav));
+                    let _ = send.send(crate::table::transcribe_audio(
+                        port,
+                        &token,
+                        "audio/wav",
+                        &wav,
+                    ));
                 });
                 self.desk_transcription = Some((port, campaign, self.desk_face, receive));
                 self.desk_voice_note = "Transcribing…".into();
@@ -4981,7 +5495,9 @@ impl Studio {
     }
 
     pub fn poll_recording(&mut self) -> bool {
-        let Some((port, campaign, recording)) = self.desk_recording.as_ref() else { return false; };
+        let Some((port, campaign, recording)) = self.desk_recording.as_ref() else {
+            return false;
+        };
         if !self.recording_at(*port, campaign) {
             self.cancel_recording();
             true
@@ -4995,11 +5511,15 @@ impl Studio {
     }
 
     pub fn take_transcription(&mut self) -> bool {
-        let Some((port, campaign, face, receive)) = self.desk_transcription.as_ref() else { return false; };
+        let Some((port, campaign, face, receive)) = self.desk_transcription.as_ref() else {
+            return false;
+        };
         let result = match receive.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) => return false,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("Transcription stopped unexpectedly.".into()),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("Transcription stopped unexpectedly.".into())
+            }
         };
         let still_here = self.desk_face == *face && self.recording_at(*port, campaign);
         self.desk_transcription = None;
@@ -5049,7 +5569,13 @@ impl Studio {
 
     /// The amount typed in the inspector, at least 1.
     pub fn gm_amount(&self) -> i64 {
-        self.gm.amount.text.trim().parse::<i64>().unwrap_or(1).max(1)
+        self.gm
+            .amount
+            .text
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(1)
+            .max(1)
     }
 
     pub fn gm_open_note(&mut self, id: Option<&str>) {
@@ -5058,7 +5584,11 @@ impl Studio {
                 .as_ref()
                 .and_then(|world| world.pointer("/desk/notes"))
                 .and_then(serde_json::Value::as_array)
-                .and_then(|notes| notes.iter().find(|note| note.get("id").and_then(serde_json::Value::as_str) == Some(id)))
+                .and_then(|notes| {
+                    notes
+                        .iter()
+                        .find(|note| note.get("id").and_then(serde_json::Value::as_str) == Some(id))
+                })
                 .cloned()
         });
         let text = |key: &str| {
@@ -5095,15 +5625,28 @@ impl Studio {
                 .as_ref()
                 .and_then(|world| world.get("tables"))
                 .and_then(serde_json::Value::as_array)
-                .and_then(|tables| tables.iter().find(|table| table.get("id").and_then(serde_json::Value::as_str) == Some(id)))
+                .and_then(|tables| {
+                    tables.iter().find(|table| {
+                        table.get("id").and_then(serde_json::Value::as_str) == Some(id)
+                    })
+                })
                 .cloned()
         });
-        let name = found.as_ref().and_then(|t| t.get("name")).and_then(serde_json::Value::as_str).unwrap_or("");
+        let name = found
+            .as_ref()
+            .and_then(|t| t.get("name"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
         let rows: Vec<String> = found
             .as_ref()
             .and_then(|t| t.get("rows"))
             .and_then(serde_json::Value::as_array)
-            .map(|rows| rows.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
             .unwrap_or_default();
         self.gm.table_edit = Some(id.unwrap_or("").to_string());
         self.gm.table_name = TextEdit::new(name);
@@ -5271,7 +5814,11 @@ impl Studio {
         self.ensure_forge_slots();
         let mut order = vec![String::new()];
         order.extend(self.forge_attrs());
-        let current = self.forge_slots.get(index).map(String::as_str).unwrap_or("");
+        let current = self
+            .forge_slots
+            .get(index)
+            .map(String::as_str)
+            .unwrap_or("");
         let at = order.iter().position(|name| name == current).unwrap_or(0);
         if index < self.forge_slots.len() {
             self.forge_slots[index] = order[(at + 1) % order.len()].clone();
@@ -5279,7 +5826,10 @@ impl Studio {
     }
 
     pub fn forge_points(&self) -> i32 {
-        self.forge_slots.iter().filter(|slot| !slot.is_empty()).count() as i32
+        self.forge_slots
+            .iter()
+            .filter(|slot| !slot.is_empty())
+            .count() as i32
     }
 
     /// Kick the pool roll: layered dice hits + tumble now, request next.
@@ -5506,7 +6056,9 @@ impl Studio {
             );
             return;
         }
-        let names = ["iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel"];
+        let names = [
+            "iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel",
+        ];
         let mut dice = Vec::new();
         let stride = sides * slots;
         for die in 0..dies {
@@ -5515,7 +6067,11 @@ impl Studio {
                 let mut marks = serde_json::Map::new();
                 for slot in 0..slots {
                     let index = die * stride + face * slots + slot;
-                    let attr = self.forge_slots.get(index).map(String::as_str).unwrap_or("");
+                    let attr = self
+                        .forge_slots
+                        .get(index)
+                        .map(String::as_str)
+                        .unwrap_or("");
                     if attr.is_empty() {
                         continue;
                     }
@@ -5532,10 +6088,7 @@ impl Studio {
                     faces.push(serde_json::Value::Object(marks));
                 }
             }
-            let id = names
-                .get(die)
-                .copied()
-                .unwrap_or("die");
+            let id = names.get(die).copied().unwrap_or("die");
             let id = if die < names.len() {
                 id.to_string()
             } else {
@@ -5571,14 +6124,25 @@ impl Studio {
         match crate::table::take_note() {
             Some(note) => {
                 if let Some(state) = note.state {
-                    if self.table_state.as_ref().and_then(|old| old.pointer("/pc/pending_attack"))
+                    if self
+                        .table_state
+                        .as_ref()
+                        .and_then(|old| old.pointer("/pc/pending_attack"))
                         != state.pointer("/pc/pending_attack")
-                        || self.table_state.as_ref().and_then(|old| old.pointer("/last_incoming/event_id"))
-                            != state.pointer("/last_incoming/event_id") {
+                        || self
+                            .table_state
+                            .as_ref()
+                            .and_then(|old| old.pointer("/last_incoming/event_id"))
+                            != state.pointer("/last_incoming/event_id")
+                    {
                         self.desk_reaction = None;
                     }
-                    if self.table_state.as_ref().and_then(|old| old.get("campaign_id"))
-                        != state.get("campaign_id") {
+                    if self
+                        .table_state
+                        .as_ref()
+                        .and_then(|old| old.get("campaign_id"))
+                        != state.get("campaign_id")
+                    {
                         self.desk_terminal_dismissed = false;
                         self.desk_reset_confirm = false;
                         self.desk_theater_seen = [None, None];
@@ -5612,7 +6176,12 @@ impl Studio {
                     self.sync_scene_audio();
                 }
                 if let Some(world) = note.gm {
-                    if self.gm_world.as_ref().and_then(|old| old.get("campaign_id")) != world.get("campaign_id") {
+                    if self
+                        .gm_world
+                        .as_ref()
+                        .and_then(|old| old.get("campaign_id"))
+                        != world.get("campaign_id")
+                    {
                         self.gm.pick = None;
                         self.gm.note = None;
                         self.gm.battle_at.clear();
@@ -5663,8 +6232,8 @@ impl Studio {
 
     /// Shop › Scenarios pick: an unbought offer goes to `shop_pick`; anything owned opens as the scenario.
     pub fn pick_shop_scenario(&mut self, id: &str) {
-        let unbought = shop_offer_scenario(id).is_some()
-            && !self.scenarios.iter().any(|scene| scene.id == id);
+        let unbought =
+            shop_offer_scenario(id).is_some() && !self.scenarios.iter().any(|scene| scene.id == id);
         self.platform.store.pick = None;
         if unbought {
             self.shop_pick = Some(id.to_string());
@@ -5702,9 +6271,14 @@ impl Studio {
         }
         if self.dirty && self.scenario.as_deref().is_some_and(|open| open != id) {
             if self.confirm_leave.as_deref() != Some(id) {
-                let title = self.open_scenario().map(|scene| scene.title.clone()).unwrap_or_default();
+                let title = self
+                    .open_scenario()
+                    .map(|scene| scene.title.clone())
+                    .unwrap_or_default();
                 self.confirm_leave = Some(id.to_string());
-                self.status = format!("{title} has unsaved changes. Save first, or open it again to discard them.");
+                self.status = format!(
+                    "{title} has unsaved changes. Save first, or open it again to discard them."
+                );
                 return;
             }
             self.discard_open_scenario();
@@ -5724,12 +6298,16 @@ impl Studio {
     /// Throw away unsaved Board edits by reading the open scenario back from disk.
     fn discard_open_scenario(&mut self) {
         self.dirty = false;
-        let Some(open) = self.open_scenario() else { return };
+        let Some(open) = self.open_scenario() else {
+            return;
+        };
         if open.file.is_empty() || cfg!(test) {
             return;
         }
         let path = crate::hold::scenarios_dir().join(&open.file);
-        let Some(mut fresh) = crate::catalog::read_scenario(&path) else { return };
+        let Some(mut fresh) = crate::catalog::read_scenario(&path) else {
+            return;
+        };
         let id = open.id.clone();
         if let Some(scene) = self.scenarios.iter_mut().find(|scene| scene.id == id) {
             fresh.built_in = scene.built_in;
@@ -6204,7 +6782,11 @@ impl Studio {
         }
     }
 
-    pub fn board_hit_place(&self, world: (f32, f32), cards: &[(String, f32, f32, f32, f32)]) -> Option<String> {
+    pub fn board_hit_place(
+        &self,
+        world: (f32, f32),
+        cards: &[(String, f32, f32, f32, f32)],
+    ) -> Option<String> {
         cards
             .iter()
             .rev()
@@ -6395,7 +6977,11 @@ impl Studio {
                 return;
             };
             let feature_id = fresh_id(
-                &place.features.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+                &place
+                    .features
+                    .iter()
+                    .map(|f| f.id.clone())
+                    .collect::<Vec<_>>(),
                 "feature",
             );
             place.features.push(Feature {
@@ -6678,7 +7264,8 @@ impl Studio {
         }
         if id == "card-struggle" {
             self.add_from_shelf("card-struggle");
-            self.shop_cart.retain(|row| row != id && row != "ruleset:card-struggle");
+            self.shop_cart
+                .retain(|row| row != id && row != "ruleset:card-struggle");
             return;
         }
         self.status = "That ruleset is not for sale yet.".into();
@@ -6745,15 +7332,22 @@ impl Studio {
         self.kit = false;
         self.selection = Selection::None;
         self.load_fields();
-        let Some(book) = self.open_book_doc() else { return };
+        let Some(book) = self.open_book_doc() else {
+            return;
+        };
         if book.built_in || book.runtime_status == "invalid" || self.engine_draft().is_some() {
             return;
         }
-        let Some(spec) = book.kernels.as_ref()
+        let Some(spec) = book
+            .kernels
+            .as_ref()
             .and_then(|wire| serde_json::from_value::<EngineSpec>(wire.clone()).ok())
             .filter(|spec| spec.supported(&self.kernel_catalog))
-        else { return };
-        self.engine_drafts.insert(book.id.clone(), EngineDraft::new(spec, true));
+        else {
+            return;
+        };
+        self.engine_drafts
+            .insert(book.id.clone(), EngineDraft::new(spec, true));
     }
 
     pub fn show_world(&mut self) {
@@ -7026,12 +7620,22 @@ impl Studio {
             .bound_world()
             .get("statuses")
             .and_then(|v| v.as_array())
-            .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .filter(|items: &Vec<String>| !items.is_empty())
             .unwrap_or_else(|| {
                 crate::world_edit::default_world()["statuses"]
                     .as_array()
-                    .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
                     .unwrap_or_default()
             });
         rows.extend(listed.into_iter().map(|name| (name.clone(), name)));
@@ -7098,9 +7702,9 @@ impl Studio {
     }
 
     fn engine_template_named(&self, name: &str) -> Option<EngineSpec> {
-        serde_json::from_value::<EngineSpec>(
-            self.kernel_catalog.templates.get(name)?.clone()
-        ).ok().filter(|spec| spec.supported(&self.kernel_catalog))
+        serde_json::from_value::<EngineSpec>(self.kernel_catalog.templates.get(name)?.clone())
+            .ok()
+            .filter(|spec| spec.supported(&self.kernel_catalog))
     }
 
     pub fn can_start_engine(&self) -> bool {
@@ -7124,8 +7728,11 @@ impl Studio {
 
     pub fn can_start_engine_named(&self, name: &str) -> bool {
         self.open_book_doc().is_some_and(|book| {
-            !book.built_in && book.kernels.is_none() && book.runtime_status != "invalid"
-                && book.runtime_status != "authored" && book.runtime_status != "builtin"
+            !book.built_in
+                && book.kernels.is_none()
+                && book.runtime_status != "invalid"
+                && book.runtime_status != "authored"
+                && book.runtime_status != "builtin"
                 && self.families.iter().any(|family| family.id == book.family)
         }) && self.engine_template_named(name).is_some()
     }
@@ -7147,7 +7754,9 @@ impl Studio {
             return;
         }
         let Some(id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == id) else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == id) else {
+            return;
+        };
         book.family = "pool".into();
         self.engine_drafts.remove(&id);
         self.dirty = true;
@@ -7175,7 +7784,8 @@ impl Studio {
     }
 
     pub fn engine_edit(&mut self) -> &mut EngineDraft {
-        self.engine_drafts.get_mut(self.book.as_ref().expect("open Engine book"))
+        self.engine_drafts
+            .get_mut(self.book.as_ref().expect("open Engine book"))
             .expect("Engine draft control without a draft")
     }
 
@@ -7189,7 +7799,9 @@ impl Studio {
     }
 
     pub fn preview_engine(&mut self) {
-        let Some(draft) = self.engine_draft() else { return };
+        let Some(draft) = self.engine_draft() else {
+            return;
+        };
         if let Some(quorum) = &draft.quorum {
             let result = quorum.spec().and_then(|spec| {
                 crate::catalog::preview_quorum(&spec, &draft.action, &quorum.sample_role)
@@ -7232,20 +7844,33 @@ impl Studio {
     }
 
     pub fn save_engine(&mut self) {
-        let Some(draft) = self.engine_draft().filter(|draft| draft.dirty()) else { return };
-        let Some(book) = self.open_book_doc().filter(|book| !book.built_in) else { return };
+        let Some(draft) = self.engine_draft().filter(|draft| draft.dirty()) else {
+            return;
+        };
+        let Some(book) = self.open_book_doc().filter(|book| !book.built_in) else {
+            return;
+        };
         let first = book.revision.is_empty();
         let result: Result<(Book, EngineSpec), String> = (|| {
             let spec = draft.spec()?;
-            if !first && book.family != "quorum" && matches!(spec, EngineSpec::Quorum(_))
+            if !first
+                && book.family != "quorum"
+                && matches!(spec, EngineSpec::Quorum(_))
                 && (self.dirty || {
                     let edited = self.rules_with_drafts(book)?;
                     edited.mechanics != book.mechanics || edited.wait_lines != book.wait_lines
                 })
             {
-                return Err("Save your Book and Screens changes before switching this ruleset to Quorum.".into());
+                return Err(
+                    "Save your Book and Screens changes before switching this ruleset to Quorum."
+                        .into(),
+                );
             }
-            let book = if first { self.rules_with_drafts(book)? } else { book.clone() };
+            let book = if first {
+                self.rules_with_drafts(book)?
+            } else {
+                book.clone()
+            };
             let spec = crate::catalog::check_kernel(&spec)?;
             if cfg!(test) {
                 return Err("Use an isolated rules profile to test saving.".into());
@@ -7287,40 +7912,60 @@ impl Studio {
         if let Some(credit) = self.open_book_doc().map(|book| book.credit.clone()) {
             self.seed_credit_drafts("book", &credit);
         }
-        self.rules_rail_drafts = self.open_book_doc().map(|book| book.screens.rail.iter()
-            .map(|tab| (tab.id.clone(), TextEdit::new(&tab.label))).collect()).unwrap_or_default();
-        self.rules_value_drafts = self.open_book_doc().map(|book| {
-            let mut drafts: HashMap<(bool, String), TextEdit> = book
-                .mechanics
-                .iter()
-                .map(|(key, value)| {
-                    let text = value.as_str().map(str::to_owned).unwrap_or_else(|| {
-                        serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
-                    });
-                    ((false, key.clone()), TextEdit::new(&text))
-                })
-                .chain(book.wait_lines.iter().map(|(key, value)| {
-                    ((true, key.clone()), TextEdit::new(value))
-                }))
-                .collect();
-            // Flatten die_kinds.* so Table Designer → Dice can edit colour/type fields.
-            if let Some(kinds) = book.mechanics.get("die_kinds").and_then(|value| value.as_object()) {
-                for (kind, spec) in kinds {
-                    let Some(fields) = spec.as_object() else { continue };
-                    for (field, value) in fields {
-                        let text = value
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| value.to_string());
-                        drafts.insert(
-                            (false, format!("die_kinds.{kind}.{field}")),
-                            TextEdit::new(&text),
-                        );
+        self.rules_rail_drafts = self
+            .open_book_doc()
+            .map(|book| {
+                book.screens
+                    .rail
+                    .iter()
+                    .map(|tab| (tab.id.clone(), TextEdit::new(&tab.label)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.rules_value_drafts = self
+            .open_book_doc()
+            .map(|book| {
+                let mut drafts: HashMap<(bool, String), TextEdit> = book
+                    .mechanics
+                    .iter()
+                    .map(|(key, value)| {
+                        let text = value.as_str().map(str::to_owned).unwrap_or_else(|| {
+                            serde_json::to_string_pretty(value)
+                                .unwrap_or_else(|_| value.to_string())
+                        });
+                        ((false, key.clone()), TextEdit::new(&text))
+                    })
+                    .chain(
+                        book.wait_lines
+                            .iter()
+                            .map(|(key, value)| ((true, key.clone()), TextEdit::new(value))),
+                    )
+                    .collect();
+                // Flatten die_kinds.* so Table Designer → Dice can edit colour/type fields.
+                if let Some(kinds) = book
+                    .mechanics
+                    .get("die_kinds")
+                    .and_then(|value| value.as_object())
+                {
+                    for (kind, spec) in kinds {
+                        let Some(fields) = spec.as_object() else {
+                            continue;
+                        };
+                        for (field, value) in fields {
+                            let text = value
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| value.to_string());
+                            drafts.insert(
+                                (false, format!("die_kinds.{kind}.{field}")),
+                                TextEdit::new(&text),
+                            );
+                        }
                     }
                 }
-            }
-            drafts
-        }).unwrap_or_default();
+                drafts
+            })
+            .unwrap_or_default();
         self.seed_label_drafts();
     }
 
@@ -7400,14 +8045,19 @@ impl Studio {
         };
         fields.insert(field.to_string(), next);
         let synced = kinds.clone();
-        if let Some(draft) = self.rules_value_drafts.get_mut(&(false, "die_kinds".into())) {
+        if let Some(draft) = self
+            .rules_value_drafts
+            .get_mut(&(false, "die_kinds".into()))
+        {
             draft.text = synced.to_string();
         }
         self.dirty = true;
     }
 
     pub fn edit_rules_value(&mut self, wait: bool, key: &str) -> &mut TextEdit {
-        self.rules_value_drafts.entry((wait, key.to_string())).or_insert_with(|| TextEdit::new(""))
+        self.rules_value_drafts
+            .entry((wait, key.to_string()))
+            .or_insert_with(|| TextEdit::new(""))
     }
 
     fn rules_with_drafts(&self, book: &Book) -> Result<Book, String> {
@@ -7425,8 +8075,9 @@ impl Studio {
                 } else {
                     let next: serde_json::Value = serde_json::from_str(text)
                         .map_err(|_| format!("Enter valid JSON for {key}."))?;
-                    if std::mem::discriminant(value) != std::mem::discriminant(&next) ||
-                        (value.is_i64() && !next.is_i64()) {
+                    if std::mem::discriminant(value) != std::mem::discriminant(&next)
+                        || (value.is_i64() && !next.is_i64())
+                    {
                         return Err(format!("Keep the same value type for {key}."));
                     }
                     if matches!(
@@ -7450,12 +8101,26 @@ impl Studio {
     }
 
     pub fn edit_rules_rail(&mut self, id: &str) -> &mut TextEdit {
-        self.rules_rail_drafts.entry(id.to_owned()).or_insert_with(|| TextEdit::new(""))
+        self.rules_rail_drafts
+            .entry(id.to_owned())
+            .or_insert_with(|| TextEdit::new(""))
     }
 
     pub fn write_rules_rail(&mut self, id: &str) {
-        let Some(label) = self.rules_rail_drafts.get(id).map(|draft| draft.text.clone()) else { return };
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else { return };
+        let Some(label) = self
+            .rules_rail_drafts
+            .get(id)
+            .map(|draft| draft.text.clone())
+        else {
+            return;
+        };
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
         if let Some(tab) = book.screens.rail.iter_mut().find(|tab| tab.id == id) {
             tab.label = label;
             self.dirty = true;
@@ -7463,7 +8128,11 @@ impl Studio {
     }
 
     pub fn set_rules_rail_icon(&mut self, id: &str, icon: String) {
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
         if let Some(tab) = book.screens.rail.iter_mut().find(|tab| tab.id == id) {
@@ -7473,7 +8142,11 @@ impl Studio {
     }
 
     pub fn add_rules_rail_tab(&mut self) {
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
         let mut n = 1u32;
@@ -7511,7 +8184,11 @@ impl Studio {
     }
 
     pub fn remove_rules_rail_tab(&mut self, id: &str) {
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
         if book.screens.rail.len() <= 1 {
@@ -7655,18 +8332,32 @@ impl Studio {
     }
 
     fn seed_ruling_drafts(&mut self) {
-        let Some(book_id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter().find(|book| book.id == book_id) else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter().find(|book| book.id == book_id) else {
+            return;
+        };
         let rows: Vec<_> = book
             .ruling_sections
             .iter()
-            .map(|section| (section.id.clone(), section.title.clone(), section.sentence.clone()))
+            .map(|section| {
+                (
+                    section.id.clone(),
+                    section.title.clone(),
+                    section.sentence.clone(),
+                )
+            })
             .collect();
         for (id, title, sentence) in rows {
             let title_key = format!("ruling-title-{book_id}-{id}");
             let line_key = format!("ruling-line-{book_id}-{id}");
-            self.drafts.entry(title_key).or_insert_with(|| TextEdit::new(&title));
-            self.drafts.entry(line_key).or_insert_with(|| TextEdit::new(&sentence));
+            self.drafts
+                .entry(title_key)
+                .or_insert_with(|| TextEdit::new(&title));
+            self.drafts
+                .entry(line_key)
+                .or_insert_with(|| TextEdit::new(&sentence));
         }
     }
 
@@ -7679,10 +8370,18 @@ impl Studio {
         if title.is_empty() {
             return;
         }
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
-        let Some(section) = book.ruling_sections.iter_mut().find(|section| section.id == id) else {
+        let Some(section) = book
+            .ruling_sections
+            .iter_mut()
+            .find(|section| section.id == id)
+        else {
             return;
         };
         if section.title == title {
@@ -7699,10 +8398,18 @@ impl Studio {
             return;
         }
         let sentence = sentence.trim().chars().take(500).collect::<String>();
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
-        let Some(section) = book.ruling_sections.iter_mut().find(|section| section.id == id) else {
+        let Some(section) = book
+            .ruling_sections
+            .iter_mut()
+            .find(|section| section.id == id)
+        else {
             return;
         };
         if section.sentence == sentence {
@@ -7718,10 +8425,18 @@ impl Studio {
             self.status = "Catalog ruleset — make a copy to edit.".into();
             return;
         }
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
-        let Some(index) = book.ruling_sections.iter().position(|section| section.id == id) else {
+        let Some(index) = book
+            .ruling_sections
+            .iter()
+            .position(|section| section.id == id)
+        else {
             return;
         };
         let next = index as isize + delta;
@@ -7738,13 +8453,25 @@ impl Studio {
             self.status = "Catalog ruleset — make a copy to edit.".into();
             return;
         }
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
         let mut n = 1u32;
         let id = loop {
-            let candidate = if n == 1 { "group".to_string() } else { format!("group-{n}") };
-            if !book.ruling_sections.iter().any(|section| section.id == candidate) {
+            let candidate = if n == 1 {
+                "group".to_string()
+            } else {
+                format!("group-{n}")
+            };
+            if !book
+                .ruling_sections
+                .iter()
+                .any(|section| section.id == candidate)
+            {
                 break candidate;
             }
             n += 1;
@@ -7767,7 +8494,11 @@ impl Studio {
             self.status = "Catalog ruleset — make a copy to edit.".into();
             return;
         }
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
         if book.ruling_sections.len() <= 1 {
@@ -7789,23 +8520,40 @@ impl Studio {
             self.status = "Catalog ruleset — make a copy to edit.".into();
             return;
         }
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
         if !book.ruling_sections.iter().any(|section| section.id == to) {
             return;
         }
-        let existing = book
-            .ruling_sections
-            .iter()
-            .find_map(|section| section.fields.iter().find(|field| field.key == key).cloned());
-        let inferred = book.mechanics.get(key).map(|value| match value {
-            serde_json::Value::Bool(_) => "bool",
-            serde_json::Value::Number(_) => "int",
-            serde_json::Value::Array(rows) if rows.iter().all(serde_json::Value::is_string) => "lines",
-            serde_json::Value::Object(map) if !map.is_empty() && map.values().all(serde_json::Value::is_number) => "map",
-            _ => "text",
-        }).unwrap_or("text");
+        let existing = book.ruling_sections.iter().find_map(|section| {
+            section
+                .fields
+                .iter()
+                .find(|field| field.key == key)
+                .cloned()
+        });
+        let inferred = book
+            .mechanics
+            .get(key)
+            .map(|value| match value {
+                serde_json::Value::Bool(_) => "bool",
+                serde_json::Value::Number(_) => "int",
+                serde_json::Value::Array(rows) if rows.iter().all(serde_json::Value::is_string) => {
+                    "lines"
+                }
+                serde_json::Value::Object(map)
+                    if !map.is_empty() && map.values().all(serde_json::Value::is_number) =>
+                {
+                    "map"
+                }
+                _ => "text",
+            })
+            .unwrap_or("text");
         let already = book
             .ruling_sections
             .iter()
@@ -7824,9 +8572,17 @@ impl Studio {
                 Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
                 None => key.to_string(),
             };
-            RulingField { key: key.to_string(), label, kind: inferred.to_string() }
+            RulingField {
+                key: key.to_string(),
+                label,
+                kind: inferred.to_string(),
+            }
         });
-        if let Some(section) = book.ruling_sections.iter_mut().find(|section| section.id == to) {
+        if let Some(section) = book
+            .ruling_sections
+            .iter_mut()
+            .find(|section| section.id == to)
+        {
             section.fields.push(field);
         }
         book.ruling_custom = true;
@@ -7883,7 +8639,9 @@ impl Studio {
     }
 
     fn keep_rules_draft(&mut self) -> bool {
-        let Some(book) = self.open_book_doc() else { return true; };
+        let Some(book) = self.open_book_doc() else {
+            return true;
+        };
         match self.rules_with_drafts(book) {
             Ok(draft) => {
                 if let Some(stored) = self.books.iter_mut().find(|book| book.id == draft.id) {
@@ -7891,7 +8649,10 @@ impl Studio {
                 }
                 true
             }
-            Err(error) => { self.status = error; false }
+            Err(error) => {
+                self.status = error;
+                false
+            }
         }
     }
 
@@ -7917,11 +8678,7 @@ impl Studio {
             .open_book_doc()
             .map(|book| book.kit.has_kind(kind))
             .unwrap_or_else(|| RulesKit::KINDS.iter().any(|(id, _)| *id == kind));
-        let kind = if allowed {
-            kind
-        } else {
-            "items"
-        };
+        let kind = if allowed { kind } else { "items" };
         self.kit = true;
         self.screens = false;
         self.engine = false;
@@ -8005,12 +8762,22 @@ impl Studio {
     /// Set one edge of the selected slot exactly, as a percentage of the card.
     pub fn set_card_slot_geom(&mut self, field: &str, percent: i64) {
         let kind = self.kit_kind.clone();
-        let Some(slot_id) = self.card_slot.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(slot_id) = self.card_slot.clone() else {
             return;
         };
-        let Some(face) = book.kit.face_for_mut(&kind) else { return };
-        let Some(slot) = face.slots.iter_mut().find(|slot| slot.id == slot_id) else { return };
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
+            return;
+        };
+        let Some(face) = book.kit.face_for_mut(&kind) else {
+            return;
+        };
+        let Some(slot) = face.slots.iter_mut().find(|slot| slot.id == slot_id) else {
+            return;
+        };
         let value = (percent as f32 / 100.0).clamp(0.0, 1.0);
         match field {
             "x" => slot.x = value.min(0.95),
@@ -8027,10 +8794,16 @@ impl Studio {
     /// Resize the card the open kind is drawn on (design points).
     pub fn set_card_face_size(&mut self, width: Option<i64>, height: Option<i64>) {
         let kind = self.kit_kind.clone();
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref()) else {
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
+        else {
             return;
         };
-        let Some(face) = book.kit.face_for_mut(&kind) else { return };
+        let Some(face) = book.kit.face_for_mut(&kind) else {
+            return;
+        };
         if let Some(w) = width {
             face.w = w.clamp(120, 800) as f32;
         }
@@ -8181,9 +8954,13 @@ impl Studio {
     }
 
     pub fn add_kit_entry(&mut self) {
-        let Some(book_id) = self.book.clone() else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
         let kind = self.kit_kind.clone();
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
         let base = format!("new-{}", kind.trim_end_matches('s'));
         let mut n = 1u32;
         let id = loop {
@@ -8239,11 +9016,16 @@ impl Studio {
     }
 
     pub fn remove_kit_entry(&mut self, kind: &str, id: &str) {
-        let Some(book_id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
         book.kit.table_mut(kind).remove(id);
         self.dirty = true;
-        if matches!(&self.selection, Selection::KitEntry { kind: k, id: i } if k == kind && i == id) {
+        if matches!(&self.selection, Selection::KitEntry { kind: k, id: i } if k == kind && i == id)
+        {
             self.open_kit_kind(kind);
         }
     }
@@ -8252,8 +9034,12 @@ impl Studio {
         let Selection::KitEntry { kind, id } = self.selection.clone() else {
             return;
         };
-        let Some(book_id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
         let Some(row) = book.kit.table(&kind).get(&id).cloned() else {
             return;
         };
@@ -8287,8 +9073,12 @@ impl Studio {
             self.show_flash("Id must be a short slug: a-z, 0-9, hyphens.");
             return;
         }
-        let Some(book_id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
         if book.kit.table(&kind).contains_key(&new_id) {
             self.show_flash("That id is already in this library.");
             return;
@@ -8301,10 +9091,7 @@ impl Studio {
         }
         book.kit.table_mut(&kind).insert(new_id.clone(), row);
         self.dirty = true;
-        self.selection = Selection::KitEntry {
-            kind,
-            id: new_id,
-        };
+        self.selection = Selection::KitEntry { kind, id: new_id };
         self.load_fields();
         self.show_flash("Renamed template id.");
     }
@@ -8314,14 +9101,17 @@ impl Studio {
         if needle.is_empty() {
             return true;
         }
-        id.to_ascii_lowercase().contains(&needle)
-            || label.to_ascii_lowercase().contains(&needle)
+        id.to_ascii_lowercase().contains(&needle) || label.to_ascii_lowercase().contains(&needle)
     }
 
     /// Add a custom kit library (Spells, Species, …) to the open ruleset.
     pub fn add_kit_kind(&mut self, id: &str, label: &str) {
-        let Some(book_id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
         let kid = slug(id);
         if kid.is_empty() {
             self.show_flash("Give the library a short id.");
@@ -8358,8 +9148,12 @@ impl Studio {
     }
 
     pub fn remove_kit_kind(&mut self, kind: &str) {
-        let Some(book_id) = self.book.clone() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return };
+        let Some(book_id) = self.book.clone() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
         if RulesKit::KINDS.iter().any(|(id, _)| *id == kind) {
             self.show_flash("Built-in libraries stay on the kit.");
             return;
@@ -8414,10 +9208,7 @@ impl Studio {
                 _ => "action",
             };
             entry.insert("kind".into(), kind.into());
-        } else if matches!(
-            field,
-            "label" | "detail" | "on_success" | "on_fail" | "id"
-        ) {
+        } else if matches!(field, "label" | "detail" | "on_success" | "on_fail" | "id") {
             entry.insert(field.into(), trimmed.into());
         } else {
             return;
@@ -8441,8 +9232,7 @@ impl Studio {
     fn write_kit_puzzle_elements(&mut self, elements: Vec<serde_json::Value>) {
         let text = serde_json::to_string_pretty(&serde_json::Value::Array(elements))
             .unwrap_or_else(|_| "[]".into());
-        self.drafts
-            .insert("elements".into(), TextEdit::new(&text));
+        self.drafts.insert("elements".into(), TextEdit::new(&text));
         self.commit_selection();
     }
 
@@ -8465,7 +9255,10 @@ impl Studio {
     pub fn add_kit_ability(&mut self) {
         let mut abilities = self.kit_abilities();
         let n = abilities.len() + 1;
-        if self.open_book_doc().is_some_and(|book| book.family == "storyteller") {
+        if self
+            .open_book_doc()
+            .is_some_and(|book| book.family == "storyteller")
+        {
             abilities.push(serde_json::json!({
                 "name": format!("ability_{n}"),
                 "check": {"ability": "Strength+Brawl"},
@@ -8602,8 +9395,7 @@ impl Studio {
     fn write_kit_abilities(&mut self, abilities: Vec<serde_json::Value>) {
         let text = serde_json::to_string_pretty(&serde_json::Value::Array(abilities))
             .unwrap_or_else(|_| "[]".into());
-        self.drafts
-            .insert("abilities".into(), TextEdit::new(&text));
+        self.drafts.insert("abilities".into(), TextEdit::new(&text));
         self.commit_selection();
     }
 
@@ -8666,7 +9458,9 @@ impl Studio {
                         .unwrap_or(""),
                 ),
             );
-            let effect = obj.and_then(|m| m.get("effect")).and_then(|v| v.as_object());
+            let effect = obj
+                .and_then(|m| m.get("effect"))
+                .and_then(|v| v.as_object());
             for field in KIT_EFFECT_SCALAR_KEYS {
                 let value = effect
                     .and_then(|m| m.get(*field))
@@ -8700,11 +9494,12 @@ impl Studio {
             let extra_text = if extras.is_empty() {
                 String::new()
             } else {
-                serde_json::to_string_pretty(&serde_json::Value::Object(extras))
-                    .unwrap_or_default()
+                serde_json::to_string_pretty(&serde_json::Value::Object(extras)).unwrap_or_default()
             };
-            self.drafts
-                .insert(format!("ab.{index}.extra_effect"), TextEdit::new(&extra_text));
+            self.drafts.insert(
+                format!("ab.{index}.extra_effect"),
+                TextEdit::new(&extra_text),
+            );
             let partial = obj
                 .and_then(|m| m.get("partial_effect"))
                 .and_then(|v| v.as_object());
@@ -8716,10 +9511,8 @@ impl Studio {
                         other => other.to_string(),
                     })
                     .unwrap_or_default();
-                self.drafts.insert(
-                    format!("ab.{index}.partial_{field}"),
-                    TextEdit::new(&value),
-                );
+                self.drafts
+                    .insert(format!("ab.{index}.partial_{field}"), TextEdit::new(&value));
             }
             let fail = obj
                 .and_then(|m| m.get("fail_effect"))
@@ -8732,16 +9525,18 @@ impl Studio {
                         other => other.to_string(),
                     })
                     .unwrap_or_default();
-                self.drafts.insert(
-                    format!("ab.{index}.fail_{field}"),
-                    TextEdit::new(&value),
-                );
+                self.drafts
+                    .insert(format!("ab.{index}.fail_{field}"), TextEdit::new(&value));
             }
         }
     }
 
     pub(crate) fn kit_plays(&self) -> Vec<serde_json::Value> {
-        let raw = self.drafts.get("plays").map(|edit| edit.text.as_str()).unwrap_or("[]");
+        let raw = self
+            .drafts
+            .get("plays")
+            .map(|edit| edit.text.as_str())
+            .unwrap_or("[]");
         match serde_json::from_str::<serde_json::Value>(raw) {
             Ok(serde_json::Value::Array(rows)) => rows,
             _ => Vec::new(),
@@ -8763,15 +9558,23 @@ impl Studio {
         self.drafts.retain(|key, _| !key.starts_with("pl."));
         for (index, row) in self.kit_plays().into_iter().enumerate() {
             for field in ["name", "cost", "effect", "target"] {
-                if matches!(field, "cost" | "effect") && row.get(field).is_some_and(|value| value.is_object()) {
+                if matches!(field, "cost" | "effect")
+                    && row.get(field).is_some_and(|value| value.is_object())
+                {
                     continue;
                 }
                 let value = row
                     .get(field)
                     .and_then(|value| value.as_str())
-                    .or_else(|| (field == "target").then(|| row.pointer("/effect/target")).flatten().and_then(|value| value.as_str()))
+                    .or_else(|| {
+                        (field == "target")
+                            .then(|| row.pointer("/effect/target"))
+                            .flatten()
+                            .and_then(|value| value.as_str())
+                    })
                     .unwrap_or("");
-                self.drafts.insert(format!("pl.{index}.{field}"), TextEdit::new(value));
+                self.drafts
+                    .insert(format!("pl.{index}.{field}"), TextEdit::new(value));
             }
         }
     }
@@ -8809,18 +9612,31 @@ impl Studio {
             return;
         }
         let mut rows = self.kit_plays();
-        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
-        obj.insert("cost".into(), serde_json::json!({"resource": resource, "amount": amount}));
+        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else {
+            return;
+        };
+        obj.insert(
+            "cost".into(),
+            serde_json::json!({"resource": resource, "amount": amount}),
+        );
         self.write_kit_plays(rows);
     }
 
     pub fn set_kit_play_operation(&mut self, index: usize, operation: &str) {
-        if !self.blank_authoring() || !crate::procedure_ui::catalogued_operations().contains(&operation) {
+        if !self.blank_authoring()
+            || !crate::procedure_ui::catalogued_operations().contains(&operation)
+        {
             return;
         }
         let mut rows = self.kit_plays();
-        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
-        let target = obj.get("target").and_then(|value| value.as_str()).unwrap_or("").to_string();
+        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else {
+            return;
+        };
+        let target = obj
+            .get("target")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
         let amount = obj
             .get("effect")
             .and_then(|effect| effect.get("amount"))
@@ -8842,11 +9658,16 @@ impl Studio {
             return;
         }
         let mut rows = self.kit_plays();
-        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else { return };
+        let Some(obj) = rows.get_mut(index).and_then(|row| row.as_object_mut()) else {
+            return;
+        };
         let text = value.trim();
         if field == "target" {
             obj.insert("target".into(), text.into());
-            if let Some(effect) = obj.get_mut("effect").and_then(|effect| effect.as_object_mut()) {
+            if let Some(effect) = obj
+                .get_mut("effect")
+                .and_then(|effect| effect.as_object_mut())
+            {
                 if effect.contains_key("operation") {
                     effect.insert("target".into(), text.into());
                 }
@@ -8876,11 +9697,13 @@ impl Studio {
                     other => other.to_string(),
                 })
                 .unwrap_or_default();
-            self.drafts.insert(format!("fx.{field}"), TextEdit::new(&value));
+            self.drafts
+                .insert(format!("fx.{field}"), TextEdit::new(&value));
         }
         for field in KIT_EFFECT_EXTRA_KEYS {
             let value = effect.get(*field).map(format_id_list).unwrap_or_default();
-            self.drafts.insert(format!("fx.{field}"), TextEdit::new(&value));
+            self.drafts
+                .insert(format!("fx.{field}"), TextEdit::new(&value));
         }
     }
 
@@ -8918,8 +9741,7 @@ impl Studio {
         let text = if map.is_empty() {
             String::new()
         } else {
-            serde_json::to_string_pretty(&serde_json::Value::Object(map))
-                .unwrap_or_default()
+            serde_json::to_string_pretty(&serde_json::Value::Object(map)).unwrap_or_default()
         };
         self.drafts.insert(field.into(), TextEdit::new(&text));
         self.commit_selection();
@@ -9048,10 +9870,7 @@ impl Studio {
                 if trimmed.is_empty() {
                     entry.remove("on_hit");
                 } else {
-                    entry.insert(
-                        "on_hit".into(),
-                        serde_json::json!({ "status": trimmed }),
-                    );
+                    entry.insert("on_hit".into(), serde_json::json!({ "status": trimmed }));
                 }
             }
             _ => return,
@@ -9086,7 +9905,10 @@ impl Studio {
     fn seed_kit_enemy_drafts(&mut self) {
         self.drafts
             .retain(|key, _| !key.starts_with("at.") && !key.starts_with("wp."));
-        if self.open_book_doc().is_some_and(|book| book.family == "storyteller") {
+        if self
+            .open_book_doc()
+            .is_some_and(|book| book.family == "storyteller")
+        {
             for field in ["pool", "soak"] {
                 self.drafts
                     .entry(field.to_string())
@@ -9100,7 +9922,9 @@ impl Studio {
                 .map(|edit| edit.text.clone())
                 .unwrap_or_default();
             let pretty = match serde_json::from_str::<serde_json::Value>(&text) {
-                Ok(serde_json::Value::Object(map)) => format_tag_map(&serde_json::Value::Object(map)),
+                Ok(serde_json::Value::Object(map)) => {
+                    format_tag_map(&serde_json::Value::Object(map))
+                }
                 _ => text,
             };
             self.drafts
@@ -9156,7 +9980,11 @@ impl Studio {
     }
 
     pub fn open_chapter(&mut self, id: &str) {
-        if self.pending_delete.as_deref().is_some_and(|key| key.starts_with("remove-chapter:")) {
+        if self
+            .pending_delete
+            .as_deref()
+            .is_some_and(|key| key.starts_with("remove-chapter:"))
+        {
             self.pending_delete = None;
         }
         self.editor_menu.clear();
@@ -9182,7 +10010,10 @@ impl Studio {
         if !self.drafts.contains_key("@book.find") {
             self.drafts.insert("@book.find".into(), TextEdit::new(""));
         }
-        let title = self.current_chapter().map(|chapter| chapter.title.clone()).unwrap_or_default();
+        let title = self
+            .current_chapter()
+            .map(|chapter| chapter.title.clone())
+            .unwrap_or_default();
         self.draft_mut("@book.chapter-title").text = title;
         self.load_fields();
     }
@@ -9218,21 +10049,35 @@ impl Studio {
         if !self.screen_block_can_move(face, id, &at.zone) {
             return false;
         }
-        let Some(book_id) = self.book.clone() else { return false };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else { return false };
-        let add = book.component_catalog.iter().find(|entry| entry.id == id)
-            .map(|entry| ScreenBlock { id: entry.id.clone(), title: entry.title.clone() });
+        let Some(book_id) = self.book.clone() else {
+            return false;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+            return false;
+        };
+        let add = book
+            .component_catalog
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| ScreenBlock {
+                id: entry.id.clone(),
+                title: entry.title.clone(),
+            });
         let zones = book.screens.zones_mut(face);
-        let Some(dest) = zones.iter().position(|zone| zone.id == at.zone) else { return false };
+        let Some(dest) = zones.iter().position(|zone| zone.id == at.zone) else {
+            return false;
+        };
         let from = zones.iter().enumerate().find_map(|(zone, item)| {
-            item.blocks.iter().position(|block| block.id == id).map(|index| (zone, index))
+            item.blocks
+                .iter()
+                .position(|block| block.id == id)
+                .map(|index| (zone, index))
         });
         if at.index > zones[dest].blocks.len() || (from.is_none() && add.is_none()) {
             return false;
         }
-        let insertion = at.index - usize::from(
-            from.is_some_and(|(zone, index)| zone == dest && index < at.index),
-        );
+        let insertion = at.index
+            - usize::from(from.is_some_and(|(zone, index)| zone == dest && index < at.index));
         if from == Some((dest, insertion)) {
             return false;
         }
@@ -9256,9 +10101,13 @@ impl Studio {
     }
 
     pub fn screen_block_can_move(&self, face: DeskFace, id: &str, zone: &str) -> bool {
-        let Some(book) = self.open_book_doc() else { return false };
+        let Some(book) = self.open_book_doc() else {
+            return false;
+        };
         if let Some(component) = book.component_catalog.iter().find(|entry| entry.id == id) {
-            return component.faces.get(face.screen_id())
+            return component
+                .faces
+                .get(face.screen_id())
                 .is_some_and(|placement| placement.zones.iter().any(|allowed| allowed == zone));
         }
         // Old projections lack a catalog. Preserve the legacy Hands/Journal migration.
@@ -9266,10 +10115,15 @@ impl Studio {
     }
 
     pub fn undo_screen_layout(&mut self) {
-        let Some(book_id) = self.book.as_ref() else { return };
-        let Some(book) = self.books.iter_mut().find(|book| &book.id == book_id) else { return };
-        let Some((face, previous)) = self.designer.undo.get_mut(book_id).and_then(Vec::pop)
-        else { return };
+        let Some(book_id) = self.book.as_ref() else {
+            return;
+        };
+        let Some(book) = self.books.iter_mut().find(|book| &book.id == book_id) else {
+            return;
+        };
+        let Some((face, previous)) = self.designer.undo.get_mut(book_id).and_then(Vec::pop) else {
+            return;
+        };
         *book.screens.zones_mut(face) = previous;
         self.select_screen_face(face);
         self.selection = Selection::None;
@@ -9314,7 +10168,8 @@ impl Studio {
             id
         };
         let at = self.drop_point();
-        self.node_pos.insert(self.pos_key(&format!("place:{id}")), at);
+        self.node_pos
+            .insert(self.pos_key(&format!("place:{id}")), at);
         self.section = Section::Locations;
         self.focus.clear();
         self.select_place(&id);
@@ -9497,7 +10352,9 @@ impl Studio {
         fn edit<T>(rows: &mut Vec<T>, index: Option<usize>, step: Option<isize>) -> Option<usize> {
             let index = index.filter(|&index| index < rows.len())?;
             if let Some(step) = step {
-                let next = index.checked_add_signed(step).filter(|&next| next < rows.len())?;
+                let next = index
+                    .checked_add_signed(step)
+                    .filter(|&next| next < rows.len())?;
                 rows.swap(index, next);
                 Some(next)
             } else {
@@ -9506,7 +10363,9 @@ impl Studio {
             }
         }
         let selection = self.selection.clone();
-        let Some(scene) = self.open_scenario_mut() else { return; };
+        let Some(scene) = self.open_scenario_mut() else {
+            return;
+        };
         if step.is_none() {
             let protected = match &selection {
                 Selection::Place(id) => scene.starting == *id || scene.places.len() <= 1,
@@ -9526,7 +10385,10 @@ impl Studio {
         }
         let moved_to = match &selection {
             Selection::Place(id) => edit_id!(scene.places, id),
-            Selection::Feature { place, id } => scene.places.iter_mut().find(|row| row.id == *place)
+            Selection::Feature { place, id } => scene
+                .places
+                .iter_mut()
+                .find(|row| row.id == *place)
                 .and_then(|loc| edit_id!(loc.features, id)),
             Selection::Person(id) => edit_id!(scene.people, id),
             Selection::Item(id) => edit_id!(scene.items, id),
@@ -9583,7 +10445,11 @@ impl Studio {
                 place.doors.retain(|door| door.to != to);
             }
         }
-        if self.graph_edge.as_ref().is_some_and(|(a, b)| a == from && b == to) {
+        if self
+            .graph_edge
+            .as_ref()
+            .is_some_and(|(a, b)| a == from && b == to)
+        {
             self.graph_edge = None;
         }
         self.dirty = true;
@@ -9606,7 +10472,9 @@ impl Studio {
         if self.surface == Surface::Rules {
             if self.engine && self.book.is_some() {
                 if let Some(draft) = self.engine_draft() {
-                    let result = draft.spec().and_then(|spec| crate::catalog::check_kernel(&spec));
+                    let result = draft
+                        .spec()
+                        .and_then(|spec| crate::catalog::check_kernel(&spec));
                     self.engine_edit().note = match result {
                         Ok(_) => "Engine draft is valid. Save to publish the settings.".into(),
                         Err(error) => error,
@@ -9616,13 +10484,17 @@ impl Studio {
             }
             if let Some(book) = self.open_book_doc() {
                 self.status = match self.rules_with_drafts(book) {
-                    Ok(_) => "Draft field types look valid. Save to apply the shared profile.".into(),
+                    Ok(_) => {
+                        "Draft field types look valid. Save to apply the shared profile.".into()
+                    }
                     Err(error) => error,
                 };
                 return;
             }
         }
-        if self.surface == Surface::Board && self.open_scenario().is_some_and(|s| !s.file.is_empty()) {
+        if self.surface == Surface::Board
+            && self.open_scenario().is_some_and(|s| !s.file.is_empty())
+        {
             self.apply_board(true);
             return;
         }
@@ -9663,7 +10535,10 @@ impl Studio {
             };
             let book = match self.rules_with_drafts(book) {
                 Ok(book) => book,
-                Err(error) => { self.status = error; return; }
+                Err(error) => {
+                    self.status = error;
+                    return;
+                }
             };
             match crate::catalog::save_rules(&book, self.catalog_owner()) {
                 Ok(saved) => {
@@ -9675,8 +10550,9 @@ impl Studio {
                     self.pending_delete = None;
                     self.load_fields();
                     self.seed_rules_rail();
-                    let revision = self.open_book_doc().map_or("", |book|
-                        book.revision.get(..8).unwrap_or(&book.revision));
+                    let revision = self
+                        .open_book_doc()
+                        .map_or("", |book| book.revision.get(..8).unwrap_or(&book.revision));
                     self.status = format!("Rules profile saved ({revision}).");
                     self.show_flash("Rules profile saved.");
                 }
@@ -9696,15 +10572,21 @@ impl Studio {
     }
 
     pub fn reset_rules_profile(&mut self) {
-        let Some(book) = self.open_book_doc().filter(|book| book.built_in).cloned() else { return; };
+        let Some(book) = self.open_book_doc().filter(|book| book.built_in).cloned() else {
+            return;
+        };
         let confirmation = format!("reset-rules:{}", book.id);
         if self.pending_delete.as_deref() != Some(&confirmation) {
             self.pending_delete = Some(confirmation);
-            self.status = "Restore the built-in profile? This removes the saved override and this draft.".into();
+            self.status =
+                "Restore the built-in profile? This removes the saved override and this draft."
+                    .into();
             return;
         }
         self.pending_delete = None;
-        if cfg!(test) { return; }
+        if cfg!(test) {
+            return;
+        }
         match crate::catalog::reset_rules(&book) {
             Ok(restored) => {
                 if let Some(book) = self.books.iter_mut().find(|book| book.id == restored.id) {
@@ -9741,8 +10623,16 @@ impl Studio {
                 return;
             }
         };
-        let messages = |key| reply.get(key).and_then(serde_json::Value::as_array).into_iter()
-            .flatten().filter_map(serde_json::Value::as_str).collect::<Vec<_>>().join(" · ");
+        let messages = |key| {
+            reply
+                .get(key)
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
         if reply.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
             self.status = format!("{prefix} {}", messages("issues"));
             return;
@@ -9758,15 +10648,22 @@ impl Studio {
                 self.load_fields();
             }
             self.dirty = false;
-            self.status = if let Some(revision) = reply.get("revision").and_then(serde_json::Value::as_str) {
+            self.status = if let Some(revision) =
+                reply.get("revision").and_then(serde_json::Value::as_str)
+            {
                 let revision = revision.get(..8).unwrap_or(revision);
-                let live = self.desk.as_ref().filter(|desk| Some(&desk.scenario_id) == self.scenario.as_ref())
+                let live = self
+                    .desk
+                    .as_ref()
+                    .filter(|desk| Some(&desk.scenario_id) == self.scenario.as_ref())
                     .and(self.table_state.as_ref())
                     .and_then(|state| state.get("scenario_revision"))
                     .and_then(serde_json::Value::as_str)
                     .map(|live| format!(" Live scenario: {}.", live.get(..8).unwrap_or(live)))
                     .unwrap_or_default();
-                format!("Saved revision {revision}.{live} Start a new campaign to rebuild from the saved scenario.")
+                format!(
+                    "Saved revision {revision}.{live} Start a new campaign to rebuild from the saved scenario."
+                )
             } else {
                 "Scenario is already up to date.".into()
             };
@@ -9840,7 +10737,9 @@ impl Studio {
         // A new ruleset starts at the part that decides the rest: how it rolls.
         self.show_design(DesignTool::Engine);
         self.dirty = true;
-        self.status = "Unsaved ruleset. It does not roll yet: add rules and compilation writes the plan.".into();
+        self.status =
+            "Unsaved ruleset. It does not roll yet: add rules and compilation writes the plan."
+                .into();
     }
 
     /// Who may edit a catalog ruleset or scenario in place.
@@ -9850,7 +10749,11 @@ impl Studio {
     /// admin role. Tests stay guests unless they sign in, so the copy path stays covered.
     pub fn catalog_owner(&self) -> bool {
         if self.platform.admin
-            || self.platform.session.as_ref().is_some_and(|session| session.is_admin_role())
+            || self
+                .platform
+                .session
+                .as_ref()
+                .is_some_and(|session| session.is_admin_role())
         {
             return true;
         }
@@ -9858,19 +10761,29 @@ impl Studio {
     }
 
     pub fn book_editable(&self) -> bool {
-        self.open_book_doc().is_some_and(|book| !book.built_in || self.catalog_owner())
+        self.open_book_doc()
+            .is_some_and(|book| !book.built_in || self.catalog_owner())
     }
 
     /// A blank ruleset the author can change. Built-in books stay on their own compiler.
     pub fn blank_authoring(&self) -> bool {
-        self.open_book_doc().is_some_and(|book| book.family == "blank" && !book.built_in)
+        self.open_book_doc()
+            .is_some_and(|book| book.family == "blank" && !book.built_in)
     }
 
     /// Book and Engine share the entry id. Runs is whether that id is a procedure.
     pub fn open_entry_in_engine(&mut self, id: &str) {
-        let runs = self.mechanic("procedures")
-            .and_then(|doc| doc.get("procedures").and_then(|value| value.as_array()).cloned())
-            .is_some_and(|rows| rows.iter().any(|row| row.get("id").and_then(|value| value.as_str()) == Some(id)));
+        let runs = self
+            .mechanic("procedures")
+            .and_then(|doc| {
+                doc.get("procedures")
+                    .and_then(|value| value.as_array())
+                    .cloned()
+            })
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.get("id").and_then(|value| value.as_str()) == Some(id))
+            });
         self.show_engine_procedures();
         if runs {
             crate::procedure_ui::open_procedure(self, id);
@@ -9901,7 +10814,8 @@ impl Studio {
     }
 
     pub fn scenario_editable(&self) -> bool {
-        self.open_scenario().is_some_and(|scene| !scene.built_in || self.catalog_owner())
+        self.open_scenario()
+            .is_some_and(|scene| !scene.built_in || self.catalog_owner())
     }
 
     fn refuse_locked_scenario(&mut self) -> bool {
@@ -10013,20 +10927,32 @@ impl Studio {
     pub fn new_scenario(&mut self) {
         let mut n = 1;
         let (id, title) = loop {
-            let title = if n == 1 { "Untitled scenario".to_string() } else { format!("Untitled scenario {n}") };
+            let title = if n == 1 {
+                "Untitled scenario".to_string()
+            } else {
+                format!("Untitled scenario {n}")
+            };
             let id = slug(&title);
-            if !self.scenarios.iter().any(|scene| scene.id == id || scene.file == format!("{id}.yaml")) {
+            if !self
+                .scenarios
+                .iter()
+                .any(|scene| scene.id == id || scene.file == format!("{id}.yaml"))
+            {
                 break (id, title);
             }
             n += 1;
         };
-        let ruleset = self.book.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| {
-            if self.books.iter().any(|book| book.id == "dicebound") {
-                "dicebound".into()
-            } else {
-                "ember-lite".into()
-            }
-        });
+        let ruleset = self
+            .book
+            .clone()
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| {
+                if self.books.iter().any(|book| book.id == "dicebound") {
+                    "dicebound".into()
+                } else {
+                    "ember-lite".into()
+                }
+            });
         if cfg!(test) {
             self.status = "Not written. Use an isolated scenario folder to test creating.".into();
             return;
@@ -10103,13 +11029,15 @@ impl Studio {
             Ok(reply) if reply.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                 let path = crate::hold::scenarios_dir().join(&scene.file);
                 if let Some(reloaded) = crate::catalog::read_scenario(&path) {
-                    if let Some(existing) = self.scenarios.iter_mut().find(|row| row.id == reloaded.id)
+                    if let Some(existing) =
+                        self.scenarios.iter_mut().find(|row| row.id == reloaded.id)
                     {
                         *existing = reloaded.clone();
                     } else {
                         self.scenarios.push(reloaded);
                     }
-                } else if let Some(existing) = self.scenarios.iter_mut().find(|row| row.id == scene.id)
+                } else if let Some(existing) =
+                    self.scenarios.iter_mut().find(|row| row.id == scene.id)
                 {
                     *existing = scene.clone();
                 } else {
@@ -10262,9 +11190,11 @@ impl Studio {
         let (name, body) = self.fields_of();
         self.name_edit = TextEdit::new(name);
         self.body_edit = TextEdit::new(body);
-        self.rule_size_edit = NumberFieldState::new(self.selected_rule_entry()
-            .filter(|entry| matches!(entry.kind.as_str(), "track" | "clock"))
-            .map(|entry| entry.details.size as f64));
+        self.rule_size_edit = NumberFieldState::new(
+            self.selected_rule_entry()
+                .filter(|entry| matches!(entry.kind.as_str(), "track" | "clock"))
+                .map(|entry| entry.details.size as f64),
+        );
         let kit_face = self.drafts.get("@kit.face").map(|edit| edit.text.clone());
         let session: Vec<(String, String)> = self
             .drafts
@@ -10387,7 +11317,14 @@ impl Studio {
                 .unwrap_or("climate"),
         );
         for key in [
-            "climate", "encounter", "status", "event", "ability", "text", "stinger", "rounds",
+            "climate",
+            "encounter",
+            "status",
+            "event",
+            "ability",
+            "text",
+            "stinger",
+            "rounds",
         ] {
             let text = match beat.get(key) {
                 Some(serde_json::Value::Number(n)) => n.to_string(),
@@ -10435,8 +11372,16 @@ impl Studio {
             let prefix = format!("@enemy.{ei}.clock.{ci}");
             let mut values = std::collections::HashMap::<String, String>::new();
             for key in [
-                "shape", "op", "climate", "encounter", "status", "event", "ability", "text",
-                "stinger", "rounds",
+                "shape",
+                "op",
+                "climate",
+                "encounter",
+                "status",
+                "event",
+                "ability",
+                "text",
+                "stinger",
+                "rounds",
             ] {
                 if let Some(edit) = self.drafts.get(&format!("{prefix}.{key}")) {
                     values.insert(key.into(), edit.text.clone());
@@ -10456,7 +11401,10 @@ impl Studio {
             let mut when = serde_json::Map::new();
             when.insert("kind".into(), serde_json::Value::String(when_kind));
             for param in params {
-                let value = values.get(&format!("when_{param}")).cloned().unwrap_or_default();
+                let value = values
+                    .get(&format!("when_{param}"))
+                    .cloned()
+                    .unwrap_or_default();
                 if value.is_empty() {
                     continue;
                 }
@@ -10479,7 +11427,15 @@ impl Studio {
             if !op.is_empty() {
                 beat.insert("op".into(), serde_json::Value::String(op));
             }
-            for key in ["climate", "encounter", "status", "event", "ability", "text", "stinger"] {
+            for key in [
+                "climate",
+                "encounter",
+                "status",
+                "event",
+                "ability",
+                "text",
+                "stinger",
+            ] {
                 if let Some(value) = values.get(key).filter(|v| !v.is_empty()) {
                     beat.insert(key.into(), serde_json::Value::String(value.clone()));
                 }
@@ -10548,7 +11504,10 @@ impl Studio {
             return;
         };
         let mut specs = book.kit.kind_specs();
-        let Some(spec) = specs.iter_mut().find(|spec| spec.id == kind && !spec.builtin) else {
+        let Some(spec) = specs
+            .iter_mut()
+            .find(|spec| spec.id == kind && !spec.builtin)
+        else {
             return;
         };
         let title = if label.trim().is_empty() {
@@ -10569,8 +11528,7 @@ impl Studio {
     }
 
     pub fn set_draft(&mut self, key: &str, value: &str) {
-        self.drafts
-            .insert(key.to_string(), TextEdit::new(value));
+        self.drafts.insert(key.to_string(), TextEdit::new(value));
         self.commit_selection();
     }
 
@@ -10705,7 +11663,11 @@ impl Studio {
             }
             return false;
         }
-        if self.filter_voice.as_ref().is_some_and(|voice| voice.ended()) {
+        if self
+            .filter_voice
+            .as_ref()
+            .is_some_and(|voice| voice.ended())
+        {
             self.stop_loop();
             return false;
         }
@@ -10915,7 +11877,11 @@ impl Studio {
             let path = dir.join(&take);
             (path, list.span, take)
         } else {
-            (dir.join(name), crate::audio::shown(&dir.join(name)), String::new())
+            (
+                dir.join(name),
+                crate::audio::shown(&dir.join(name)),
+                String::new(),
+            )
         };
         if !path.is_file() {
             self.status = format!(
@@ -10959,7 +11925,12 @@ impl Studio {
         self.preview = Some(player);
     }
 
-    fn start_filtered(&mut self, path: &std::path::Path, span: crate::audio::LoopSpan, play: bool) -> bool {
+    fn start_filtered(
+        &mut self,
+        path: &std::path::Path,
+        span: crate::audio::LoopSpan,
+        play: bool,
+    ) -> bool {
         if !span.needs_voice() {
             return false;
         }
@@ -11124,7 +12095,12 @@ impl Studio {
         }
     }
 
-    pub fn attach_takes(&mut self, scenario_file: &str, card: &str, sources: Vec<std::path::PathBuf>) {
+    pub fn attach_takes(
+        &mut self,
+        scenario_file: &str,
+        card: &str,
+        sources: Vec<std::path::PathBuf>,
+    ) {
         let Some(dir) = crate::audio::folder(scenario_file) else {
             self.status = "This scenario has no audio folder.".into();
             return;
@@ -11324,7 +12300,10 @@ impl Studio {
             self.status = "Catalog ruleset — make a copy to edit.".into();
             return;
         }
-        let Some(book) = self.books.iter_mut().find(|book| Some(&book.id) == self.book.as_ref())
+        let Some(book) = self
+            .books
+            .iter_mut()
+            .find(|book| Some(&book.id) == self.book.as_ref())
         else {
             return;
         };
@@ -11496,8 +12475,10 @@ impl Studio {
 
     fn fields_of(&self) -> (String, String) {
         match &self.selection {
-            Selection::None | Selection::ScreenBlock { .. }
-            | Selection::StatsOverview | Selection::Playthrough(_) => (String::new(), String::new()),
+            Selection::None
+            | Selection::ScreenBlock { .. }
+            | Selection::StatsOverview
+            | Selection::Playthrough(_) => (String::new(), String::new()),
             Selection::Scenario(id) => self
                 .scenarios
                 .iter()
@@ -11776,7 +12757,10 @@ impl Studio {
                 }
             }
             Selection::Aim(index) => {
-                if let Some(aim) = self.open_scenario().and_then(|scene| scene.aims.get(*index)) {
+                if let Some(aim) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.aims.get(*index))
+                {
                     pairs.push(("name".into(), aim.name.clone()));
                     pairs.push(("description".into(), aim.description.clone()));
                     pairs.push(("when".into(), {
@@ -11820,11 +12804,17 @@ impl Studio {
                     scene_pairs(&mut pairs, scene);
                 }
             }
-            Selection::StatsOverview | Selection::Playthrough(_) | Selection::ScreenBlock { .. } => {}
+            Selection::StatsOverview
+            | Selection::Playthrough(_)
+            | Selection::ScreenBlock { .. } => {}
             Selection::Entry { .. } => {
                 if let Some(entry) = self.selected_rule_entry().filter(|entry| !entry.locked) {
-                    pairs.extend(entry.editable_fields().into_iter()
-                        .map(|field| (field.key(), field.get(entry).to_owned())));
+                    pairs.extend(
+                        entry
+                            .editable_fields()
+                            .into_iter()
+                            .map(|field| (field.key(), field.get(entry).to_owned())),
+                    );
                 }
             }
             Selection::KitEntry { kind, id } => {
@@ -11837,10 +12827,21 @@ impl Studio {
                     .map(|book| book.kit.kind_fields(kind))
                     .unwrap_or_default();
                 let defaults: Vec<String> = match editor.as_str() {
-                    "items" => ["name", "notes", "art", "kind", "light", "lit", "kindles", "effect", "abilities", "text"]
-                        .into_iter()
-                        .map(str::to_string)
-                        .collect(),
+                    "items" => [
+                        "name",
+                        "notes",
+                        "art",
+                        "kind",
+                        "light",
+                        "lit",
+                        "kindles",
+                        "effect",
+                        "abilities",
+                        "text",
+                    ]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
                     "npcs" => [
                         "name",
                         "notes",
@@ -11916,7 +12917,10 @@ impl Studio {
                     pairs.push((key, String::new()));
                 }
                 pairs.push(("kit-entry-id".into(), id.clone()));
-                if let Some(row) = self.open_book_doc().and_then(|book| book.kit.table(kind).get(id)) {
+                if let Some(row) = self
+                    .open_book_doc()
+                    .and_then(|book| book.kit.table(kind).get(id))
+                {
                     if let Some(obj) = row.as_object() {
                         for (key, value) in obj {
                             if key == "id" {
@@ -11926,16 +12930,17 @@ impl Studio {
                                 serde_json::Value::String(s) => s.clone(),
                                 serde_json::Value::Bool(b) => b.to_string(),
                                 serde_json::Value::Number(n) => n.to_string(),
-                                other if key == "elements"
-                                    || key == "plays"
-                                    || key == "abilities"
-                                    || key == "attack_table"
-                                    || key == "attacks"
-                                    || key == "attack_choice"
-                                    || key == "weak_points"
-                                    || key == "resist"
-                                    || key == "vuln"
-                                    || key == "effect" =>
+                                other
+                                    if key == "elements"
+                                        || key == "plays"
+                                        || key == "abilities"
+                                        || key == "attack_table"
+                                        || key == "attacks"
+                                        || key == "attack_choice"
+                                        || key == "weak_points"
+                                        || key == "resist"
+                                        || key == "vuln"
+                                        || key == "effect" =>
                                 {
                                     serde_json::to_string_pretty(other)
                                         .unwrap_or_else(|_| other.to_string())
@@ -11963,7 +12968,9 @@ impl Studio {
     }
 
     pub fn commit_selection(&mut self) {
-        if self.open_scenario().is_some_and(|scene| scene.built_in && !self.catalog_owner())
+        if self
+            .open_scenario()
+            .is_some_and(|scene| scene.built_in && !self.catalog_owner())
             && matches!(
                 self.selection,
                 Selection::Scenario(_)
@@ -12001,9 +13008,7 @@ impl Studio {
                         scene.starting = starting;
                     }
                     let ending = get("ending");
-                    if ending.is_empty()
-                        || scene.places.iter().any(|place| place.id == ending)
-                    {
+                    if ending.is_empty() || scene.places.iter().any(|place| place.id == ending) {
                         scene.ending = ending;
                     }
                 }
@@ -12026,11 +13031,7 @@ impl Studio {
                     for (index, layer) in place.layers.iter_mut().enumerate() {
                         layer.file = get(&format!("layer.{index}.file"));
                         layer.gain = get(&format!("layer.{index}.gain"));
-                        read_triggers(
-                            &get,
-                            &format!("layer.{index}.trigger"),
-                            &mut layer.triggers,
-                        );
+                        read_triggers(&get, &format!("layer.{index}.trigger"), &mut layer.triggers);
                     }
                     for (index, beat) in place.clock.iter_mut().enumerate() {
                         beat.after_round = get(&format!("clock.{index}.after"));
@@ -12212,7 +13213,11 @@ impl Studio {
                     item.template_id = get("template_id");
                     item.kind = {
                         let kind = get("kind");
-                        if kind.is_empty() { "generic".into() } else { kind }
+                        if kind.is_empty() {
+                            "generic".into()
+                        } else {
+                            kind
+                        }
                     };
                     item.at = get("at");
                     item.feature = get("feature");
@@ -12230,7 +13235,9 @@ impl Studio {
                     item.take_sound = sound_from(&get, "take");
                     let count = item.clocks.len();
                     for index in 0..count {
-                        let Some(clock) = item.clocks.get_mut(index) else { continue };
+                        let Some(clock) = item.clocks.get_mut(index) else {
+                            continue;
+                        };
                         let obj = clock.as_object_mut();
                         let Some(obj) = obj else { continue };
                         let id = get(&format!("eclock.{index}.id"));
@@ -12377,7 +13384,9 @@ impl Studio {
                     sheet.note = sheet
                         .fields
                         .iter()
-                        .filter(|field| matches!(field.key.as_str(), "hp" | "ac" | "sanity" | "luck"))
+                        .filter(|field| {
+                            matches!(field.key.as_str(), "hp" | "ac" | "sanity" | "luck")
+                        })
                         .map(|field| format!("{} {}", field.key, field.value))
                         .collect::<Vec<_>>()
                         .join("\n");
@@ -12395,9 +13404,7 @@ impl Studio {
                         scene.starting = starting;
                     }
                     let ending = get("ending");
-                    if ending.is_empty()
-                        || scene.places.iter().any(|place| place.id == ending)
-                    {
+                    if ending.is_empty() || scene.places.iter().any(|place| place.id == ending) {
                         scene.ending = ending;
                     }
                 }
@@ -12439,10 +13446,7 @@ impl Studio {
                         obj.remove(key);
                         continue;
                     }
-                    if matches!(
-                        key.as_str(),
-                        "knowledge" | "relationships" | "reacts_to"
-                    ) {
+                    if matches!(key.as_str(), "knowledge" | "relationships" | "reacts_to") {
                         obj.insert(key.clone(), text_to_kit_value(value));
                         continue;
                     }
@@ -12456,7 +13460,11 @@ impl Studio {
                         obj.insert(key.clone(), trimmed.into());
                     }
                 }
-                if let Some(name) = drafts.get("name").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if let Some(name) = drafts
+                    .get("name")
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                {
                     obj.insert("name".into(), name.into());
                 }
             }
@@ -12483,7 +13491,10 @@ impl Studio {
     /// Ruleset Kit for the open scenario's ruleset, when that book is on the shelf.
     pub fn scenario_kit(&self) -> Option<&RulesKit> {
         let ruleset = self.open_scenario()?.ruleset.as_str();
-        self.books.iter().find(|book| book.id == ruleset).map(|book| &book.kit)
+        self.books
+            .iter()
+            .find(|book| book.id == ruleset)
+            .map(|book| &book.kit)
     }
 
     fn scenario_kit_mut(&mut self) -> Option<&mut RulesKit> {
@@ -12496,7 +13507,9 @@ impl Studio {
 
     /// The selected item's Light: its draft, else its Kit template's.
     pub fn selected_item_light(&self) -> i64 {
-        let Selection::Item(id) = &self.selection else { return 0 };
+        let Selection::Item(id) = &self.selection else {
+            return 0;
+        };
         let own = self
             .drafts
             .get("light")
@@ -12505,7 +13518,10 @@ impl Studio {
         if own > 0 {
             return own;
         }
-        let Some(item) = self.open_scenario().and_then(|s| s.items.iter().find(|i| &i.id == id)) else {
+        let Some(item) = self
+            .open_scenario()
+            .and_then(|s| s.items.iter().find(|i| &i.id == id))
+        else {
             return 0;
         };
         self.scenario_kit()
@@ -12551,7 +13567,9 @@ impl Studio {
             .to_string();
         match kind {
             "npcs" => {
-                let Some(scene) = self.open_scenario_mut() else { return };
+                let Some(scene) = self.open_scenario_mut() else {
+                    return;
+                };
                 let ids: Vec<_> = scene.people.iter().map(|p| p.id.clone()).collect();
                 let id = fresh_id(&ids, "person");
                 scene.people.push(Person {
@@ -12569,7 +13587,9 @@ impl Studio {
                 self.selection = Selection::Person(id);
             }
             "items" => {
-                let Some(scene) = self.open_scenario_mut() else { return };
+                let Some(scene) = self.open_scenario_mut() else {
+                    return;
+                };
                 let ids: Vec<_> = scene.items.iter().map(|p| p.id.clone()).collect();
                 let id = fresh_id(&ids, "item");
                 let kind_name = str_field(&template, "kind");
@@ -12591,7 +13611,9 @@ impl Studio {
                 self.selection = Selection::Item(id);
             }
             "enemies" => {
-                let Some(scene) = self.open_scenario_mut() else { return };
+                let Some(scene) = self.open_scenario_mut() else {
+                    return;
+                };
                 let ids: Vec<_> = scene.threats.iter().map(|t| t.id.clone()).collect();
                 let id = fresh_id(&ids, "threat");
                 let mut enemy = template.clone();
@@ -12610,7 +13632,9 @@ impl Studio {
                 self.selection = Selection::Threat(id);
             }
             "tokens" => {
-                let Some(scene) = self.open_scenario_mut() else { return };
+                let Some(scene) = self.open_scenario_mut() else {
+                    return;
+                };
                 let ids: Vec<_> = scene.items.iter().map(|p| p.id.clone()).collect();
                 let id = fresh_id(&ids, "token");
                 scene.items.push(Item {
@@ -12663,7 +13687,11 @@ impl Studio {
                 } else {
                     person.template_id.clone()
                 };
-                let tid = if tid.is_empty() { person.id.clone() } else { tid };
+                let tid = if tid.is_empty() {
+                    person.id.clone()
+                } else {
+                    tid
+                };
                 (
                     "npcs",
                     serde_json::json!({
@@ -12691,7 +13719,11 @@ impl Studio {
                     item.template_id.clone()
                 };
                 let tid = if tid.is_empty() { item.id.clone() } else { tid };
-                let kind = if item.kind == "card" { "tokens" } else { "items" };
+                let kind = if item.kind == "card" {
+                    "tokens"
+                } else {
+                    "items"
+                };
                 let preserved_light = self
                     .scenario_kit()
                     .and_then(|kit| kit.table(kind).get(&tid))
@@ -13000,15 +14032,24 @@ fn place_pairs(pairs: &mut Vec<(String, String)>, place: &Place) {
         pairs.push((format!("door.{exit}.locked"), bool_text(door.locked)));
         pairs.push((format!("door.{exit}.template_id"), door.template_id.clone()));
         pairs.push((format!("door.{exit}.opens"), door.opens_with.clone()));
-        pairs.push((format!("door.{exit}.feature"), door.opens_with_feature.clone()));
+        pairs.push((
+            format!("door.{exit}.feature"),
+            door.opens_with_feature.clone(),
+        ));
         pairs.push((format!("door.{exit}.fact"), door.requires_fact.clone()));
         pairs.push((format!("door.{exit}.hint"), door.hint.clone()));
         pairs.push((format!("door.{exit}.force"), bool_text(door.force)));
         pairs.push((format!("door.{exit}.force.label"), door.force_label.clone()));
-        pairs.push((format!("door.{exit}.force.ability"), door.force_ability.clone()));
+        pairs.push((
+            format!("door.{exit}.force.ability"),
+            door.force_ability.clone(),
+        ));
         pairs.push((format!("door.{exit}.force.tag"), door.force_tag.clone()));
         pairs.push((format!("door.{exit}.force.dc"), door.force_dc.clone()));
-        pairs.push((format!("door.{exit}.force.partial"), door.force_partial.clone()));
+        pairs.push((
+            format!("door.{exit}.force.partial"),
+            door.force_partial.clone(),
+        ));
         pairs.push((
             format!("door.{exit}.force.cost_ability"),
             door.force_cost_ability.clone(),
@@ -13019,7 +14060,10 @@ fn place_pairs(pairs: &mut Vec<(String, String)>, place: &Place) {
             format!("door.{exit}.force.partial_line"),
             door.force_partial_line.clone(),
         ));
-        pairs.push((format!("door.{exit}.force.success"), door.force_success.clone()));
+        pairs.push((
+            format!("door.{exit}.force.success"),
+            door.force_success.clone(),
+        ));
         pairs.push((
             format!("door.{exit}.force.partial_damage"),
             door.force_partial_damage.clone(),
@@ -13067,7 +14111,10 @@ fn person_pairs(pairs: &mut Vec<(String, String)>, person: &Person) {
     pairs.push(("knife.revealed_by".into(), person.knife.revealed_by.clone()));
     pairs.push(("knife.ask.ability".into(), person.knife.ask_ability.clone()));
     pairs.push(("knife.ask.cost".into(), person.knife.ask_cost.clone()));
-    pairs.push(("knife.force.ability".into(), person.knife.force_ability.clone()));
+    pairs.push((
+        "knife.force.ability".into(),
+        person.knife.force_ability.clone(),
+    ));
     pairs.push(("knife.force.dc".into(), person.knife.force_dc.clone()));
     pairs.push(("knife.force.cost".into(), person.knife.force_cost.clone()));
     pairs.push((
@@ -13107,7 +14154,14 @@ fn item_pairs(pairs: &mut Vec<(String, String)>, item: &Item) {
     pairs.push(("at".into(), item.at.clone()));
     pairs.push(("feature".into(), item.feature.clone()));
     pairs.push(("tucked".into(), bool_text(item.tucked)));
-    pairs.push(("light".into(), if item.light > 0 { item.light.to_string() } else { String::new() }));
+    pairs.push((
+        "light".into(),
+        if item.light > 0 {
+            item.light.to_string()
+        } else {
+            String::new()
+        },
+    ));
     pairs.push(("lit".into(), bool_text(item.lit != Some(false))));
     pairs.push(("kindles".into(), bool_text(item.kindles)));
     pairs.push(("found".into(), item.note.clone()));
@@ -13217,7 +14271,14 @@ fn item_pairs(pairs: &mut Vec<(String, String)>, item: &Item) {
                 .unwrap_or("")
                 .to_string(),
         ));
-        for key in ["climate", "encounter", "status", "rounds", "event", "ability"] {
+        for key in [
+            "climate",
+            "encounter",
+            "status",
+            "rounds",
+            "event",
+            "ability",
+        ] {
             pairs.push((
                 format!("eclock.{index}.on_fill_{key}"),
                 on_fill
@@ -13318,7 +14379,9 @@ pub fn shop_offer_scenarios() -> Vec<Scenario> {
 }
 
 pub fn shop_offer_scenario(id: &str) -> Option<Scenario> {
-    shop_offer_scenarios().into_iter().find(|scene| scene.id == id)
+    shop_offer_scenarios()
+        .into_iter()
+        .find(|scene| scene.id == id)
 }
 
 fn vestry_lamp() -> Scenario {
@@ -13335,7 +14398,7 @@ fn vestry_lamp() -> Scenario {
         built_in: false,
         art: String::new(),
         starting: "vestry".into(),
-            ending: String::new(),
+        ending: String::new(),
         places: vec![Place {
             id: "vestry".into(),
             name: "Vestry".into(),
@@ -13465,22 +14528,43 @@ mod tests {
         let mut studio = Studio::sample();
         studio.scenario = Some("minster-requiem".into());
         studio.select_feature("the-dock", "barrel");
-        assert_eq!(studio.drafts.get("blocked_by").map(|e| e.text.as_str()), Some("lantern"));
+        assert_eq!(
+            studio.drafts.get("blocked_by").map(|e| e.text.as_str()),
+            Some("lantern")
+        );
         let choices = studio.item_id_choices("lantern");
         assert_eq!(choices[0], ("".to_string(), "None".to_string()));
-        assert!(choices.iter().any(|(id, label)| id == "lantern" && label.contains("Dock Lantern")));
+        assert!(
+            choices
+                .iter()
+                .any(|(id, label)| id == "lantern" && label.contains("Dock Lantern"))
+        );
         assert!(!choices.iter().any(|(_, label)| label.contains("missing")));
 
         studio.set_draft("blocked_by", "crowbar");
         studio.commit_selection();
         let barrel = |s: &Studio| {
-            s.open_scenario().unwrap().places.iter().find(|p| p.id == "the-dock").unwrap()
-                .features.iter().find(|f| f.id == "barrel").unwrap().blocked_by.clone()
+            s.open_scenario()
+                .unwrap()
+                .places
+                .iter()
+                .find(|p| p.id == "the-dock")
+                .unwrap()
+                .features
+                .iter()
+                .find(|f| f.id == "barrel")
+                .unwrap()
+                .blocked_by
+                .clone()
         };
         assert_eq!(barrel(&studio), "crowbar");
 
         let ghost = studio.item_id_choices("ghost-lamp");
-        assert!(ghost.iter().any(|(id, label)| id == "ghost-lamp" && label == "ghost-lamp (missing item)"));
+        assert!(
+            ghost
+                .iter()
+                .any(|(id, label)| id == "ghost-lamp" && label == "ghost-lamp (missing item)")
+        );
         studio.set_draft("blocked_by", "");
         studio.commit_selection();
         assert_eq!(barrel(&studio), "");
@@ -13491,16 +14575,31 @@ mod tests {
         let mut studio = Studio::sample();
         studio.scenario = Some("minster-requiem".into());
         studio.select_item("lantern");
-        assert_eq!(studio.drafts.get("light").map(|e| e.text.as_str()), Some("2"));
-        assert_eq!(studio.drafts.get("lit").map(|e| e.text.as_str()), Some("true"));
+        assert_eq!(
+            studio.drafts.get("light").map(|e| e.text.as_str()),
+            Some("2")
+        );
+        assert_eq!(
+            studio.drafts.get("lit").map(|e| e.text.as_str()),
+            Some("true")
+        );
         assert_eq!(studio.selected_item_light(), 2);
         let lantern = |s: &Studio| {
-            s.open_scenario().unwrap().items.iter().find(|i| i.id == "lantern").unwrap().clone()
+            s.open_scenario()
+                .unwrap()
+                .items
+                .iter()
+                .find(|i| i.id == "lantern")
+                .unwrap()
+                .clone()
         };
         studio.set_draft("lit", "false");
         studio.commit_selection();
         assert_eq!(lantern(&studio).lit, Some(false));
-        assert_eq!(serde_json::to_value(lantern(&studio)).unwrap()["lit"], serde_json::json!(false));
+        assert_eq!(
+            serde_json::to_value(lantern(&studio)).unwrap()["lit"],
+            serde_json::json!(false)
+        );
         studio.set_draft("lit", "true");
         studio.commit_selection();
         assert_eq!(lantern(&studio).lit, None);
@@ -13517,17 +14616,34 @@ mod tests {
         let mut studio = Studio::sample();
         studio.scenario = Some("minster-requiem".into());
         studio.select_item("inn-matchbook");
-        assert_eq!(studio.drafts.get("kindles").map(|e| e.text.as_str()), Some("true"));
+        assert_eq!(
+            studio.drafts.get("kindles").map(|e| e.text.as_str()),
+            Some("true")
+        );
         let matchbook = |s: &Studio| {
-            s.open_scenario().unwrap().items.iter().find(|i| i.id == "inn-matchbook").unwrap().clone()
+            s.open_scenario()
+                .unwrap()
+                .items
+                .iter()
+                .find(|i| i.id == "inn-matchbook")
+                .unwrap()
+                .clone()
         };
         studio.set_draft("kindles", "false");
         studio.commit_selection();
         assert!(!matchbook(&studio).kindles);
-        assert!(serde_json::to_value(matchbook(&studio)).unwrap().get("kindles").is_none());
+        assert!(
+            serde_json::to_value(matchbook(&studio))
+                .unwrap()
+                .get("kindles")
+                .is_none()
+        );
         studio.set_draft("kindles", "true");
         studio.commit_selection();
-        assert_eq!(serde_json::to_value(matchbook(&studio)).unwrap()["kindles"], serde_json::json!(true));
+        assert_eq!(
+            serde_json::to_value(matchbook(&studio)).unwrap()["kindles"],
+            serde_json::json!(true)
+        );
     }
 
     #[test]
@@ -13641,9 +14757,17 @@ mod tests {
         assert_eq!(preview.balances["sample_target"]["guard"], 3);
         assert!(studio.open_book_doc().unwrap().kernels.is_none());
 
-        studio.engine_edit().resources[0].maximum.set_value(Some(1.0));
+        studio.engine_edit().resources[0]
+            .maximum
+            .set_value(Some(1.0));
         studio.check();
-        assert!(studio.engine_draft().unwrap().note.contains("resources[0].initial"));
+        assert!(
+            studio
+                .engine_draft()
+                .unwrap()
+                .note
+                .contains("resources[0].initial")
+        );
         studio.preview_engine();
         assert!(studio.engine_draft().unwrap().preview.is_none());
 
@@ -13705,8 +14829,11 @@ mod tests {
         draft.resources.swap(0, 2);
         draft.add_action();
         draft.remove_action(1);
-        let EngineSpec::Pool(edited) = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
-        else { panic!("expected pool draft") };
+        let EngineSpec::Pool(edited) =
+            crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
+        else {
+            panic!("expected pool draft")
+        };
         assert_eq!(edited.resources[0].id, "resource_1");
         assert_eq!(edited.actions[1].id, "action_1");
         studio.discard_engine();
@@ -13731,13 +14858,24 @@ mod tests {
         studio.show_engine();
         let draft = studio.engine_edit();
         assert!(!draft.dirty());
-        assert_eq!(serde_json::to_value(draft.spec().unwrap()).unwrap(), template);
+        assert_eq!(
+            serde_json::to_value(draft.spec().unwrap()).unwrap(),
+            template
+        );
 
         let quorum = draft.quorum.as_mut().unwrap();
-        let propose = quorum.moves.iter().position(|row| row.id == "propose").unwrap();
+        let propose = quorum
+            .moves
+            .iter()
+            .position(|row| row.id == "propose")
+            .unwrap();
         quorum.moves.rotate_left(propose);
         quorum.moves[0].attention.set_value(Some(3.0));
-        quorum.moves[0].discounts.as_mut().unwrap().insert("scout".into(), number_edit(2));
+        quorum.moves[0]
+            .discounts
+            .as_mut()
+            .unwrap()
+            .insert("scout".into(), number_edit(2));
         quorum.min_seals = Some(number_edit(1));
         quorum.max_open_challenges = Some(number_edit(0));
         quorum.ticks_lte = number_edit(2);
@@ -13747,22 +14885,39 @@ mod tests {
         let spec = draft.spec().unwrap();
         assert_eq!(crate::catalog::check_kernel(&spec).unwrap(), spec);
         let edited = serde_json::to_value(spec).unwrap();
-        assert_eq!(edited["protocol"]["moves"][0], serde_json::json!({
-            "id": "propose", "cost": {"Attention": 3}, "discounts": {"composer": 1, "scout": 2},
-        }));
-        assert_eq!(edited["protocol"]["win"], serde_json::json!({"min_seals": 1, "max_open_challenges": 0}));
-        assert_eq!(edited["protocol"]["lose"], serde_json::json!({"ticks_lte": 2, "drift_gte": 2}));
+        assert_eq!(
+            edited["protocol"]["moves"][0],
+            serde_json::json!({
+                "id": "propose", "cost": {"Attention": 3}, "discounts": {"composer": 1, "scout": 2},
+            })
+        );
+        assert_eq!(
+            edited["protocol"]["win"],
+            serde_json::json!({"min_seals": 1, "max_open_challenges": 0})
+        );
+        assert_eq!(
+            edited["protocol"]["lose"],
+            serde_json::json!({"ticks_lte": 2, "drift_gte": 2})
+        );
 
         draft.select("propose");
         draft.quorum.as_mut().unwrap().sample_role = "scout".into();
         studio.preview_engine();
         let draft = studio.engine_edit();
-        let preview = draft.quorum.as_ref().unwrap().preview.as_ref()
+        let preview = draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
             .unwrap_or_else(|| panic!("{}", draft.note));
         assert_eq!(preview.before.attention - preview.after.attention, 1);
         assert_eq!(preview.before.ticks - preview.after.ticks, 1);
         assert!(preview.blocked.is_none());
-        assert_eq!(studio.open_book_doc().unwrap().kernels.as_ref(), Some(&template));
+        assert_eq!(
+            studio.open_book_doc().unwrap().kernels.as_ref(),
+            Some(&template)
+        );
 
         studio.engine_edit().select("seal");
         studio.preview_engine();
@@ -13772,12 +14927,23 @@ mod tests {
         assert_eq!(preview.after.seals, 1);
 
         let draft = studio.engine_edit();
-        draft.quorum.as_mut().unwrap().moves[0].attention.set_value(Some(1.0));
+        draft.quorum.as_mut().unwrap().moves[0]
+            .attention
+            .set_value(Some(1.0));
         studio.check();
-        assert!(studio.engine_draft().unwrap().note.contains("discounts.scout"));
+        assert!(
+            studio
+                .engine_draft()
+                .unwrap()
+                .note
+                .contains("discounts.scout")
+        );
         studio.discard_engine();
         let draft = studio.engine_draft().unwrap();
-        assert_eq!(serde_json::to_value(draft.spec().unwrap()).unwrap(), template);
+        assert_eq!(
+            serde_json::to_value(draft.spec().unwrap()).unwrap(),
+            template
+        );
         assert!(!draft.dirty());
 
         let mut unsupported = template;
@@ -13796,7 +14962,10 @@ mod tests {
         studio.show_engine();
         let draft = studio.engine_edit();
         assert!(!draft.dirty());
-        assert_eq!(serde_json::to_value(draft.spec().unwrap()).unwrap(), template);
+        assert_eq!(
+            serde_json::to_value(draft.spec().unwrap()).unwrap(),
+            template
+        );
 
         draft.remove_track(1);
         assert!(draft.note.contains("survey uses alarm"));
@@ -13824,12 +14993,18 @@ mod tests {
 
         draft.struggle.as_mut().unwrap().opposition_hand = Some(vec![]);
         let empty = serde_json::to_value(draft.spec().unwrap()).unwrap();
-        assert_eq!(empty["card_struggle"]["opposition_hand"], serde_json::json!([]));
+        assert_eq!(
+            empty["card_struggle"]["opposition_hand"],
+            serde_json::json!([])
+        );
         draft.struggle.as_mut().unwrap().opposition_hand = None;
         let mirrored = serde_json::to_value(draft.spec().unwrap()).unwrap();
         assert!(mirrored["card_struggle"].get("opposition_hand").is_none());
         studio.discard_engine();
-        assert_eq!(serde_json::to_value(studio.engine_edit().spec().unwrap()).unwrap(), template);
+        assert_eq!(
+            serde_json::to_value(studio.engine_edit().spec().unwrap()).unwrap(),
+            template
+        );
     }
 
     #[test]
@@ -13840,14 +15015,23 @@ mod tests {
         draft.add_track("clock");
         draft.use_outcome_table(0);
         draft.add_band(0);
-        let bands = draft.actions[0].roll.as_mut().unwrap().outcomes.as_mut().unwrap();
+        let bands = draft.actions[0]
+            .roll
+            .as_mut()
+            .unwrap()
+            .outcomes
+            .as_mut()
+            .unwrap();
         assert_eq!(bands.len(), 2);
         bands[1].effect = DraftEffect::adjust_track("clock_1".into());
         draft.enable_struggle("scroll");
         let play = &mut draft.struggle.as_mut().unwrap().cards[0].plays[0];
         play.effects[0] = DraftEffect::adjust_track("clock_1".into());
-        let EngineSpec::Pool(checked) = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
-        else { panic!("expected pool draft") };
+        let EngineSpec::Pool(checked) =
+            crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
+        else {
+            panic!("expected pool draft")
+        };
         assert!(checked.actions[0].hit.is_none());
         assert_eq!(checked.tracks.unwrap()[0].kind, "clock");
         assert_eq!(checked.card_struggle.unwrap().hand, ["card_1"]);
@@ -13859,7 +15043,9 @@ mod tests {
     #[test]
     fn card_only_draft_allows_empty_resources_and_actions() {
         let studio = Studio::sample();
-        let base = studio.engine_template_named(KernelSpec::CARD_TEMPLATE).unwrap();
+        let base = studio
+            .engine_template_named(KernelSpec::CARD_TEMPLATE)
+            .unwrap();
         let mut draft = EngineDraft::new(base, true);
         for _ in 0..draft.actions.len() {
             draft.remove_action(0);
@@ -13873,7 +15059,9 @@ mod tests {
         draft.remove_play(0, 1);
         draft.remove_play(0, 0); // The only remaining action must stay.
         let EngineSpec::Pool(spec) = crate::catalog::check_kernel(&draft.spec().unwrap()).unwrap()
-        else { panic!("expected pool draft") };
+        else {
+            panic!("expected pool draft")
+        };
         assert!(spec.actions.is_empty() && spec.resources.is_empty());
         assert_eq!(draft.action, "interpret");
         assert_eq!(spec.card_struggle.unwrap().cards[0].plays.len(), 1);
@@ -13891,7 +15079,10 @@ mod tests {
         let first = studio.scene_sfx.clone();
         assert!(!first.is_empty());
         assert!(studio.scene_shot_source.is_empty());
-        state["transcript"].as_array_mut().unwrap().push(serde_json::json!({"meta":{"sfx":"bell.wav"}}));
+        state["transcript"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"meta":{"sfx":"bell.wav"}}));
         studio.sync_sfx(&state);
         assert_ne!(studio.scene_sfx, first);
         assert!(studio.scene_shot_source.is_empty());
@@ -13926,13 +15117,24 @@ mod tests {
     fn rules_value_drafts_preserve_types_and_report_invalid_input() {
         let mut studio = Studio::sample();
         let id = studio.books[0].id.clone();
-        studio.books[0].mechanics.insert("prof_divisor".into(), 3.into());
+        studio.books[0]
+            .mechanics
+            .insert("prof_divisor".into(), 3.into());
         studio.open_rules_book(&id);
         *studio.edit_rules_value(false, "prof_divisor") = TextEdit::new("4.5");
-        assert!(studio.rules_with_drafts(studio.open_book_doc().unwrap()).is_err());
+        assert!(
+            studio
+                .rules_with_drafts(studio.open_book_doc().unwrap())
+                .is_err()
+        );
         *studio.edit_rules_value(false, "prof_divisor") = TextEdit::new("4");
-        assert_eq!(studio.rules_with_drafts(studio.open_book_doc().unwrap()).unwrap()
-            .mechanics["prof_divisor"], 4);
+        assert_eq!(
+            studio
+                .rules_with_drafts(studio.open_book_doc().unwrap())
+                .unwrap()
+                .mechanics["prof_divisor"],
+            4
+        );
     }
 
     #[test]
@@ -13954,11 +15156,17 @@ mod tests {
         studio.toggle_rules_flag("hands");
         let book = studio.open_book_doc().expect("open");
         assert_eq!(book.flags.get("hands"), Some(&false));
-        assert_eq!(book.mechanics.get("hand_slots").and_then(|v| v.as_i64()), Some(0));
+        assert_eq!(
+            book.mechanics.get("hand_slots").and_then(|v| v.as_i64()),
+            Some(0)
+        );
         studio.toggle_rules_flag("hands");
         let book = studio.open_book_doc().expect("open");
         assert_eq!(book.flags.get("hands"), Some(&true));
-        assert_eq!(book.mechanics.get("hand_slots").and_then(|v| v.as_i64()), Some(2));
+        assert_eq!(
+            book.mechanics.get("hand_slots").and_then(|v| v.as_i64()),
+            Some(2)
+        );
     }
 
     #[test]
@@ -13975,7 +15183,10 @@ mod tests {
         assert!(studio.screens);
         assert!(!studio.engine);
         assert_eq!(
-            studio.drafts.get("@screens.settings_tab").map(|e| e.text.as_str()),
+            studio
+                .drafts
+                .get("@screens.settings_tab")
+                .map(|e| e.text.as_str()),
             Some("Dice")
         );
     }
@@ -13990,9 +15201,19 @@ mod tests {
         studio.edit_entity_order(None);
         assert_eq!(studio.open_scenario().unwrap().places.len(), original);
         studio.add_place();
-        let added = studio.open_scenario().unwrap().places.last().unwrap().id.clone();
+        let added = studio
+            .open_scenario()
+            .unwrap()
+            .places
+            .last()
+            .unwrap()
+            .id
+            .clone();
         studio.edit_entity_order(Some(-1));
-        assert_eq!(studio.open_scenario().unwrap().places[original - 1].id, added);
+        assert_eq!(
+            studio.open_scenario().unwrap().places[original - 1].id,
+            added
+        );
         studio.edit_entity_order(None);
         assert_eq!(studio.selection, Selection::None);
         assert_eq!(studio.open_scenario().unwrap().places.len(), original);
@@ -14074,9 +15295,13 @@ mod tests {
             .iter()
             .find(|book| book.id == "ember-lite")
             .expect("ember-lite");
-        assert!(ember.screens.player.iter().any(|zone| {
-            zone.id == "hands" && zone.blocks.is_empty()
-        }));
+        assert!(
+            ember
+                .screens
+                .player
+                .iter()
+                .any(|zone| { zone.id == "hands" && zone.blocks.is_empty() })
+        );
         assert!(studio.books.len() > 3, "{}", studio.books.len());
     }
 
@@ -14131,12 +15356,16 @@ mod tests {
             .expect("feature result")
             .0
             .clone();
-        assert!(events
-            .iter()
-            .any(|(id, _)| id == "feature:the-square:hearth:fail"));
-        assert!(events
-            .iter()
-            .any(|(id, _)| id == "feature:the-square:hearth:partial"));
+        assert!(
+            events
+                .iter()
+                .any(|(id, _)| id == "feature:the-square:hearth:fail")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|(id, _)| id == "feature:the-square:hearth:partial")
+        );
 
         studio.add_layer();
         studio.add_bed_trigger("ambience");
@@ -14258,7 +15487,10 @@ mod tests {
         studio.promote_selection_to_kit();
         let kit = studio.scenario_kit().unwrap();
         assert_eq!(
-            kit.items.get("torch").and_then(|row| row.get("name")).and_then(|v| v.as_str()),
+            kit.items
+                .get("torch")
+                .and_then(|row| row.get("name"))
+                .and_then(|v| v.as_str()),
             Some("Torch")
         );
     }
@@ -14272,8 +15504,7 @@ mod tests {
             "cost": {"Finesse": 1},
             "effect": {"damage": "1d4", "status": "Bleeding", "status_rounds": 2},
         });
-        let abilities_text =
-            serde_json::to_string_pretty(&serde_json::json!([ability])).unwrap();
+        let abilities_text = serde_json::to_string_pretty(&serde_json::json!([ability])).unwrap();
         let id: String = "field-knife".into();
         {
             let scene = studio.open_scenario_mut().unwrap();
@@ -14329,9 +15560,10 @@ mod tests {
     fn kit_entry_duplicate_and_rename_id() {
         let mut studio = Studio::sample();
         let mut book = card_struggle();
-        book.kit
-            .items
-            .insert("torch".into(), serde_json::json!({"id": "torch", "name": "Torch"}));
+        book.kit.items.insert(
+            "torch".into(),
+            serde_json::json!({"id": "torch", "name": "Torch"}),
+        );
         studio.books.push(book);
         studio.open_rules_book("card-struggle");
         studio.show_kit();
@@ -14340,10 +15572,26 @@ mod tests {
         let kit = &studio.open_book_doc().unwrap().kit;
         assert!(kit.items.contains_key("torch-copy"));
         studio.select_kit_entry("items", "torch-copy");
-        studio.drafts.insert("kit-entry-id".into(), TextEdit::new("lantern"));
+        studio
+            .drafts
+            .insert("kit-entry-id".into(), TextEdit::new("lantern"));
         studio.rename_kit_entry_id();
-        assert!(studio.open_book_doc().unwrap().kit.items.contains_key("lantern"));
-        assert!(!studio.open_book_doc().unwrap().kit.items.contains_key("torch-copy"));
+        assert!(
+            studio
+                .open_book_doc()
+                .unwrap()
+                .kit
+                .items
+                .contains_key("lantern")
+        );
+        assert!(
+            !studio
+                .open_book_doc()
+                .unwrap()
+                .kit
+                .items
+                .contains_key("torch-copy")
+        );
     }
 
     #[test]
@@ -14464,7 +15712,10 @@ mod tests {
             ability["effect"]["grant"],
             serde_json::json!(["coins", "dock-lantern"])
         );
-        assert_eq!(ability["effect"]["learn"], serde_json::json!(["sigil-true"]));
+        assert_eq!(
+            ability["effect"]["learn"],
+            serde_json::json!(["sigil-true"])
+        );
         assert_eq!(ability["partial_effect"]["journal"], "A nick.");
 
         let binds = card_slot_bind_options(&["level".into(), "school".into()]);
@@ -14474,7 +15725,11 @@ mod tests {
 }
 
 fn json_str(value: &serde_json::Value, key: &str) -> String {
-    value.get(key).and_then(|item| item.as_str()).unwrap_or("").to_string()
+    value
+        .get(key)
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn scene_binding(state: &serde_json::Value) -> bool {
@@ -14498,15 +15753,25 @@ fn scene_binding(state: &serde_json::Value) -> bool {
 
 fn scene_layers(loc: &serde_json::Value) -> Vec<(String, f32)> {
     let mut out = Vec::new();
-    if let Some(rows) = loc.get("ambience_layers").and_then(|value| value.as_array()) {
+    if let Some(rows) = loc
+        .get("ambience_layers")
+        .and_then(|value| value.as_array())
+    {
         if !rows.is_empty() {
             for row in rows {
                 let (file, gain) = match row {
                     serde_json::Value::String(text) => (text.clone(), 0.75),
                     _ => {
                         let file = json_str(row, "file");
-                        let url = if file.is_empty() { json_str(row, "url") } else { file };
-                        let gain = row.get("gain").and_then(|value| value.as_f64()).unwrap_or(0.75) as f32;
+                        let url = if file.is_empty() {
+                            json_str(row, "url")
+                        } else {
+                            file
+                        };
+                        let gain = row
+                            .get("gain")
+                            .and_then(|value| value.as_f64())
+                            .unwrap_or(0.75) as f32;
                         (url, gain)
                     }
                 };
@@ -14518,9 +15783,16 @@ fn scene_layers(loc: &serde_json::Value) -> Vec<(String, f32)> {
         }
     }
     let file = json_str(loc, "ambience_file");
-    let url = if file.is_empty() { json_str(loc, "ambience") } else { file };
+    let url = if file.is_empty() {
+        json_str(loc, "ambience")
+    } else {
+        file
+    };
     if !url.is_empty() {
-        let gain = loc.get("ambience_gain").and_then(|value| value.as_f64()).unwrap_or(0.82) as f32;
+        let gain = loc
+            .get("ambience_gain")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.82) as f32;
         out.push((url, gain));
     }
     out
@@ -14530,7 +15802,11 @@ fn audio_name(source: &str) -> Option<&str> {
     let source = source.trim().trim_start_matches('/');
     let name = source.rsplit('/').next().unwrap_or("").trim();
     let name = name.split('?').next().unwrap_or("").trim();
-    if name.is_empty() || name.contains("..") { None } else { Some(name) }
+    if name.is_empty() || name.contains("..") {
+        None
+    } else {
+        Some(name)
+    }
 }
 
 fn sfx_ref(value: &serde_json::Value) -> (String, f32) {
@@ -14538,8 +15814,15 @@ fn sfx_ref(value: &serde_json::Value) -> (String, f32) {
         serde_json::Value::String(text) => (text.clone(), 0.7),
         serde_json::Value::Object(_) => {
             let file = json_str(value, "file");
-            let url = if file.is_empty() { json_str(value, "url") } else { file };
-            let gain = value.get("gain").and_then(|item| item.as_f64()).unwrap_or(0.7) as f32;
+            let url = if file.is_empty() {
+                json_str(value, "url")
+            } else {
+                file
+            };
+            let gain = value
+                .get("gain")
+                .and_then(|item| item.as_f64())
+                .unwrap_or(0.7) as f32;
             (url, gain)
         }
         _ => (String::new(), 0.7),

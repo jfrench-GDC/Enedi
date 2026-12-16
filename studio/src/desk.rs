@@ -4,9 +4,7 @@
 //! Pack, Journal, and Hands are the player rail. The scene and the table are the
 //! GM desk. Each block reads the table and sends the same actions as the desk client.
 
-use rune::{
-    Align, El, Family, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text,
-};
+use rune::{Align, El, Family, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Slider, TextInput};
 use serde_json::Value;
 
@@ -22,14 +20,26 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     }
     if let Some(state) = desk_state(s).filter(|_| s.desk_face == DeskFace::Player) {
         if crate::chargen::open(state) {
-            return (col().w(0.0), crate::chargen::screen(s, k, layer, state), create_case_panel(s, k, state));
+            return (
+                col().w(0.0),
+                crate::chargen::screen(s, k, layer, state),
+                create_case_panel(s, k, state),
+            );
         }
         if creation_open(state) {
-            return (col().w(0.0), create_screen(s, k, state), create_case_panel(s, k, state));
+            return (
+                col().w(0.0),
+                create_screen(s, k, state),
+                create_case_panel(s, k, state),
+            );
         }
     }
     let story = story(s, k);
-    let main = if s.editor_open { crate::design::sheet(s, k) } else { story };
+    let main = if s.editor_open {
+        crate::design::sheet(s, k)
+    } else {
+        story
+    };
     (col().w(0.0), main, rail(s, k))
 }
 
@@ -93,7 +103,9 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(
                     col()
                         .w_full()
@@ -106,7 +118,15 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
                         .child(create_forge(s, k)),
                 ),
         )
-        .child(create_actions(k, &labels, ready, point_budget, points, vital_sum, budget));
+        .child(create_actions(
+            k,
+            &labels,
+            ready,
+            point_budget,
+            points,
+            vital_sum,
+            budget,
+        ));
     if s.status.is_empty() || s.status.ends_with("is on the table.") {
         page
     } else {
@@ -126,7 +146,11 @@ fn create_screen(s: &Studio, k: &Kit, state: &Value) -> El {
 fn create_identity(s: &Studio, k: &Kit, pc: &Value, labels: &Value) -> El {
     let name = {
         let named = string(pc, "name");
-        if named.is_empty() { "You".into() } else { named }
+        if named.is_empty() {
+            "You".into()
+        } else {
+            named
+        }
     };
     let thumb = create_portrait_thumb(s, k, pc, &name);
     row()
@@ -179,7 +203,11 @@ pub(crate) fn create_case_panel(s: &Studio, k: &Kit, state: &Value) -> El {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let name = {
         let named = string(&pc, "name");
-        if named.is_empty() { "You".into() } else { named }
+        if named.is_empty() {
+            "You".into()
+        } else {
+            named
+        }
     };
     let title = case_title(&string(state, "scenario"));
     let (story, background) = case_panel_copy(state, &pc);
@@ -265,8 +293,11 @@ fn create_vitals(s: &Studio, k: &Kit, labels: &Value, budget: i32) -> El {
                 .center_y()
                 .gap(12.0)
                 .child(
-                    kicker_line(k, &labeled(labels, "create_body", "Body and Sanity").to_uppercase())
-                        .grow(1.0),
+                    kicker_line(
+                        k,
+                        &labeled(labels, "create_body", "Body and Sanity").to_uppercase(),
+                    )
+                    .grow(1.0),
                 )
                 .child(budget_line(k, vital_sum, budget, vital_sum == budget)),
         )
@@ -300,7 +331,11 @@ fn create_forge(s: &Studio, k: &Kit) -> El {
         )
         .child(
             text(shape)
-                .font(TextStyle { weight: 650.0, size: 12.0, ..k.ty.small })
+                .font(TextStyle {
+                    weight: 650.0,
+                    size: 12.0,
+                    ..k.ty.small
+                })
                 .color(shell::color("#C4B7A4")),
         )
         .child(forge_grid(s, k))
@@ -313,7 +348,11 @@ fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool)
         .gap(10.0)
         .child(
             text(label.to_owned())
-                .font(TextStyle { weight: 700.0, size: 13.0, ..k.ty.body })
+                .font(TextStyle {
+                    weight: 700.0,
+                    size: 13.0,
+                    ..k.ty.body
+                })
                 .color(shell::cream())
                 .w(56.0),
         )
@@ -349,7 +388,9 @@ fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool)
 
 fn forge_grid(s: &Studio, k: &Kit) -> El {
     let (dies, sides, slots, _) = s.forge_shape();
-    let names = ["iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel"];
+    let names = [
+        "iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel",
+    ];
     // Two columns when there are several dice so 4×d4 stays above the fold.
     let columns = if dies >= 4 { 2 } else { 1 };
     let mut rows = col().w_full().gap(10.0);
@@ -371,7 +412,9 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
             let mut faces = row().w_full().gap(4.0);
             for face in 0..sides {
                 faces = faces.child(
-                    face_chip(s, die, face, sides, slots, &name).grow(1.0).min_w(0.0),
+                    face_chip(s, die, face, sides, slots, &name)
+                        .grow(1.0)
+                        .min_w(0.0),
                 );
             }
             pair = pair.child(
@@ -397,34 +440,27 @@ fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
         .w_full()
         .center_y()
         .gap(8.0)
-        .child(
-            el()
-                .size(16.0, 16.0)
-                .shape(die_face_shape_dressed(
-                    sides,
-                    shell::color("#E8DCC8").alpha(0.12),
-                    shell::color("#C6A15A").alpha(0.9),
-                    1.0,
-                    1.75,
-                    &dice::Dressing::small(),
-                )),
-        )
+        .child(el().size(16.0, 16.0).shape(die_face_shape_dressed(
+            sides,
+            shell::color("#E8DCC8").alpha(0.12),
+            shell::color("#C6A15A").alpha(0.9),
+            1.0,
+            1.75,
+            &dice::Dressing::small(),
+        )))
         .child(
             text(format!("{} · d{sides}", name.to_uppercase()))
-                .font(TextStyle { weight: 750.0, size: 10.0, ..k.ty.small })
+                .font(TextStyle {
+                    weight: 750.0,
+                    size: 10.0,
+                    ..k.ty.small
+                })
                 .color(shell::color("#C4B7A4")),
         )
 }
 
 /// One face of a die — compact chip, not a tall empty card.
-fn face_chip(
-    s: &Studio,
-    die: usize,
-    face: usize,
-    sides: usize,
-    slots: usize,
-    name: &str,
-) -> El {
+fn face_chip(s: &Studio, die: usize, face: usize, sides: usize, slots: usize, name: &str) -> El {
     let stride = sides * slots;
     let mut attrs = Vec::new();
     for slot in 0..slots {
@@ -447,8 +483,7 @@ fn face_chip(
             marks = marks.child(icon(mark, 14.0).color(tint));
         }
     }
-    el()
-        .h(36.0)
+    el().h(36.0)
         .center()
         .fill(if set {
             shell::color("#243447")
@@ -499,7 +534,11 @@ fn create_actions(
     if !need.is_empty() {
         bar = bar.child(
             text(need)
-                .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
+                .font(TextStyle {
+                    weight: 650.0,
+                    size: 11.0,
+                    ..k.ty.small
+                })
                 .color(shell::color("#e7a29b"))
                 .align(Align::Center)
                 .w_full(),
@@ -552,7 +591,11 @@ fn display(k: &Kit, value: &str, size: f32) -> El {
 
 fn kicker_line(k: &Kit, value: &str) -> El {
     text(value.to_owned())
-        .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
+        .font(TextStyle {
+            weight: 650.0,
+            size: 11.0,
+            ..k.ty.small
+        })
         .color(shell::color("#C6A15A"))
         .wrap()
         .w_full()
@@ -561,7 +604,10 @@ fn kicker_line(k: &Kit, value: &str) -> El {
 
 fn lead(k: &Kit, value: &str) -> El {
     text(value.to_owned())
-        .font(TextStyle { size: 13.0, ..k.ty.small })
+        .font(TextStyle {
+            size: 13.0,
+            ..k.ty.small
+        })
         .color(shell::color("#C4B7A4"))
         .wrap()
         .w_full()
@@ -584,8 +630,16 @@ fn quote(k: &Kit, value: &str) -> El {
 
 fn budget_line(k: &Kit, have: i32, need: i32, ok: bool) -> El {
     text(format!("{have} / {need}"))
-        .font(TextStyle { weight: 750.0, size: 16.0, ..k.ty.body })
-        .color(if ok { shell::color("#b7d7b4") } else { shell::color("#e7a29b") })
+        .font(TextStyle {
+            weight: 750.0,
+            size: 16.0,
+            ..k.ty.body
+        })
+        .color(if ok {
+            shell::color("#b7d7b4")
+        } else {
+            shell::color("#e7a29b")
+        })
 }
 
 fn portrait_art(s: &Studio, url: &str) -> Option<rune::Pixels> {
@@ -614,7 +668,11 @@ fn initials(name: &str) -> String {
         .filter_map(|word| word.chars().next())
         .take(2)
         .collect();
-    if letters.is_empty() { "·".into() } else { letters.to_uppercase() }
+    if letters.is_empty() {
+        "·".into()
+    } else {
+        letters.to_uppercase()
+    }
 }
 
 fn case_title(raw: &str) -> String {
@@ -653,15 +711,17 @@ fn table_status(s: &Studio, k: &Kit) -> El {
         .items_center()
         .key("desk-unreachable")
         .child(shell::prose(k, &s.status))
-        .child(Button::new("Try again")
-            .variant(ButtonVariant::Outline)
-            .disabled(crate::table::busy())
-            .on_press(|s: &mut Studio| {
-                s.status.clear();
-                s.refresh_desk();
-            })
-            .build(k)
-            .key("desk-retry"))
+        .child(
+            Button::new("Try again")
+                .variant(ButtonVariant::Outline)
+                .disabled(crate::table::busy())
+                .on_press(|s: &mut Studio| {
+                    s.status.clear();
+                    s.refresh_desk();
+                })
+                .build(k)
+                .key("desk-retry"),
+        )
 }
 
 pub(crate) fn story_page(s: &Studio, k: &Kit) -> El {
@@ -709,15 +769,23 @@ fn story(s: &Studio, k: &Kit) -> El {
                 format!("{name} · occupied")
             };
             let sent = id.clone();
-            seats = seats.child(Button::new(label)
-                .variant(if resume { ButtonVariant::Submit } else { ButtonVariant::Outline })
-                .disabled(!(open || resume) || crate::table::busy())
-                .on_press(move |s: &mut Studio| s.desk_act(
-                    "/api/seats/claim",
-                    serde_json::json!({"seat": sent, "resume": resume}),
-                ))
-                .build(k)
-                .key(format!("desk-claim-{id}")));
+            seats = seats.child(
+                Button::new(label)
+                    .variant(if resume {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .disabled(!(open || resume) || crate::table::busy())
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_act(
+                            "/api/seats/claim",
+                            serde_json::json!({"seat": sent, "resume": resume}),
+                        )
+                    })
+                    .build(k)
+                    .key(format!("desk-claim-{id}")),
+            );
         }
         return page
             .child(shell::stack_title(k, &string(state, "scenario")))
@@ -728,8 +796,14 @@ fn story(s: &Studio, k: &Kit) -> El {
     let log = s.desk_story == "log";
     page = page.child(story_switch(k, log));
     if s.desk_face == DeskFace::Player {
-        let shown = state.and_then(|state| state.get("shown")).cloned().unwrap_or(Value::Null);
-        let system = state.and_then(|state| state.get("system")).cloned().unwrap_or(Value::Null);
+        let shown = state
+            .and_then(|state| state.get("shown"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let system = state
+            .and_then(|state| state.get("system"))
+            .cloned()
+            .unwrap_or(Value::Null);
         if let Some(screen) = crate::gm::player_screen(s, k, &shown, &system) {
             page = page.child(screen);
         }
@@ -786,11 +860,19 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
         3 => 0.62,
         _ => 0.54,
     };
-    let mut line = row().gap(10.0).items_end().justify_center().flex_wrap().w_full();
+    let mut line = row()
+        .gap(10.0)
+        .items_end()
+        .justify_center()
+        .flex_wrap()
+        .w_full();
     for foe in foes {
         let id = string(&foe, "id");
         let template = string(&foe, "template");
-        let entry = format!("enemy:{}", if template.is_empty() { &id } else { &template });
+        let entry = format!(
+            "enemy:{}",
+            if template.is_empty() { &id } else { &template }
+        );
         let hp = foe.get("hp").and_then(Value::as_i64).unwrap_or(0);
         let max = foe.get("max_hp").and_then(Value::as_i64).unwrap_or(hp);
         line = line.child(
@@ -800,12 +882,20 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                 .key(format!("foe-card-{id}")),
         );
     }
-    Some(col().w_full().max_w(720.0).gap(6.0).child(line).key("desk-foe-cards"))
+    Some(
+        col()
+            .w_full()
+            .max_w(720.0)
+            .gap(6.0)
+            .child(line)
+            .key("desk-foe-cards"),
+    )
 }
 
 pub(crate) fn campaign_ending(state: &Value) -> Option<&'static str> {
     let pc = state.get("pc").unwrap_or(&Value::Null);
-    if truth(pc, "dead") || string(state, "status") == "lost"
+    if truth(pc, "dead")
+        || string(state, "status") == "lost"
         || array(pc, "conditions").iter().any(|v| {
             v.as_str() == Some("dead") || string(v, "id") == "dead" || string(v, "name") == "dead"
         })
@@ -820,12 +910,16 @@ pub(crate) fn campaign_ending(state: &Value) -> Option<&'static str> {
 
 fn reset_controls(s: &Studio, k: &Kit, state: &Value) -> El {
     let multi = array(state, "party").len() > 1;
-    if s.desk.as_ref().is_some_and(|desk| desk.is_guest()) ||
-        (multi && s.desk_face == DeskFace::Player)
+    if s.desk.as_ref().is_some_and(|desk| desk.is_guest())
+        || (multi && s.desk_face == DeskFace::Player)
     {
         return shell::prose(k, "The host can start the next campaign.");
     }
-    let label = if s.desk_reset_confirm { "Confirm new game" } else { "New game" };
+    let label = if s.desk_reset_confirm {
+        "Confirm new game"
+    } else {
+        "New game"
+    };
     let mut bar = row().gap(8.0).child(
         Button::new(label)
             .variant(ButtonVariant::Outline)
@@ -835,8 +929,11 @@ fn reset_controls(s: &Studio, k: &Kit, state: &Value) -> El {
             .key("desk-new-campaign"),
     );
     if s.desk_reset_confirm {
-        bar = bar.child(Button::new("Cancel")
-            .on_press(|s: &mut Studio| s.desk_reset_confirm = false).build(k));
+        bar = bar.child(
+            Button::new("Cancel")
+                .on_press(|s: &mut Studio| s.desk_reset_confirm = false)
+                .build(k),
+        );
     }
     bar
 }
@@ -852,17 +949,31 @@ fn ending_line(state: &Value, title: &str) -> String {
         }
     };
     if title == "You died" {
-        return array(state, "transcript").iter().rev().find_map(|line| {
-            let meta = line.get("meta")?;
-            (string(meta, "kind") == "death").then(|| written(line)).filter(|text| !text.is_empty())
-        }).unwrap_or_else(|| "Your campaign has ended.".into());
+        return array(state, "transcript")
+            .iter()
+            .rev()
+            .find_map(|line| {
+                let meta = line.get("meta")?;
+                (string(meta, "kind") == "death")
+                    .then(|| written(line))
+                    .filter(|text| !text.is_empty())
+            })
+            .unwrap_or_else(|| "Your campaign has ended.".into());
     }
-    array(state, "transcript").iter().rev().find_map(|line| {
-        let meta = line.get("meta")?;
-        let kind = string(meta, "kind");
-        let plea = kind == "talk" && string(meta, "topic") == "plea" && string(meta, "captain") == "escaped";
-        (kind == "victory" || plea).then(|| written(line)).filter(|text| !text.is_empty())
-    }).unwrap_or_else(|| "The case is resolved.".into())
+    array(state, "transcript")
+        .iter()
+        .rev()
+        .find_map(|line| {
+            let meta = line.get("meta")?;
+            let kind = string(meta, "kind");
+            let plea = kind == "talk"
+                && string(meta, "topic") == "plea"
+                && string(meta, "captain") == "escaped";
+            (kind == "victory" || plea)
+                .then(|| written(line))
+                .filter(|text| !text.is_empty())
+        })
+        .unwrap_or_else(|| "The case is resolved.".into())
 }
 
 fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
@@ -890,9 +1001,8 @@ fn terminal_actions(s: &Studio, k: &Kit, state: &Value) -> El {
         || (multi && s.desk_face == DeskFace::Player);
     let mut actions = col().w_full().gap(8.0);
     if hosted {
-        actions = actions.child(
-            shell::prose(k, "The host can start the next campaign.").align(Align::Center),
-        );
+        actions = actions
+            .child(shell::prose(k, "The host can start the next campaign.").align(Align::Center));
     } else {
         let label = if s.desk_reset_confirm {
             "Confirm new game"
@@ -943,8 +1053,13 @@ fn pending_theater(s: &Studio) -> Option<(&Value, String, usize)> {
             if t.get("event_id").is_some() {
                 t
             } else {
-                let same = ["d20", "natural", "outcome", "action", "mode", "total", "note"]
-                    .into_iter().all(|field| t.get(field).unwrap_or(&Value::Null) == g.get(field).unwrap_or(&Value::Null));
+                let same = [
+                    "d20", "natural", "outcome", "action", "mode", "total", "note",
+                ]
+                .into_iter()
+                .all(|field| {
+                    t.get(field).unwrap_or(&Value::Null) == g.get(field).unwrap_or(&Value::Null)
+                });
                 if same { t } else { g }
             }
         }
@@ -956,7 +1071,10 @@ fn pending_theater(s: &Studio) -> Option<(&Value, String, usize)> {
     if string(result, "mode") == "hits" {
         return pending_incoming(s, state);
     }
-    let key = result.get("event_id").and_then(Value::as_str).map(str::to_string)
+    let key = result
+        .get("event_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
         .unwrap_or_else(|| result.to_string());
     if s.desk_theater_seen[0].as_deref() != Some(&key) {
         return Some((result, key, 0));
@@ -1006,8 +1124,13 @@ fn pending_incoming<'a>(s: &Studio, state: &'a Value) -> Option<(&'a Value, Stri
     if !reaction_waiting(state) {
         return None;
     }
-    let result = state.get("last_incoming").filter(|value| value.is_object())?;
-    let key = result.get("event_id").and_then(Value::as_str).map(str::to_string)
+    let result = state
+        .get("last_incoming")
+        .filter(|value| value.is_object())?;
+    let key = result
+        .get("event_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
         .unwrap_or_else(|| result.to_string());
     (s.desk_theater_seen[1].as_deref() != Some(&key)).then_some((result, key, 1))
 }
@@ -1025,10 +1148,7 @@ fn theater_math(result: &Value) -> Option<String> {
             .or_else(|| field("target"))
             .map(value_text)
             .unwrap_or_else(|| "6".into());
-        let sides = field("sides")
-            .and_then(Value::as_u64)
-            .unwrap_or(10)
-            .max(2);
+        let sides = field("sides").and_then(Value::as_u64).unwrap_or(10).max(2);
         let n = {
             let faces = array(result, "dice").len();
             if faces > 0 {
@@ -1054,7 +1174,10 @@ fn theater_math(result: &Value) -> Option<String> {
         _ => "Target",
     };
     let mut parts = vec![format!("Total {total}")];
-    if let Some(target) = field("target").or_else(|| field("effective_dc")).or_else(|| field("value")) {
+    if let Some(target) = field("target")
+        .or_else(|| field("effective_dc"))
+        .or_else(|| field("value"))
+    {
         parts.push(format!("{label} {}", value_text(target)));
     }
     if mode == "percentile" {
@@ -1065,7 +1188,10 @@ fn theater_math(result: &Value) -> Option<String> {
     }
     if let Some(n) = field("proficiency").and_then(Value::as_i64) {
         parts.push(format!("Proficiency {}", signed_num(n)));
-    } else if let Some(n) = field("modifier").and_then(Value::as_i64).filter(|n| *n != 0) {
+    } else if let Some(n) = field("modifier")
+        .and_then(Value::as_i64)
+        .filter(|n| *n != 0)
+    {
         parts.push(format!("Modifier {}", signed_num(n)));
     }
     if let Some(n) = field("excess").and_then(Value::as_i64).filter(|n| *n != 0) {
@@ -1084,11 +1210,16 @@ fn theater_math(result: &Value) -> Option<String> {
 #[test]
 fn each_dice_family_gets_its_own_theater_dice() {
     let shown = |result: Value| {
-        theater_dice(&result)
-            .map(|dice| dice.iter().map(|die| (die.sides, die.shown.clone())).collect::<Vec<_>>())
+        theater_dice(&result).map(|dice| {
+            dice.iter()
+                .map(|die| (die.sides, die.shown.clone()))
+                .collect::<Vec<_>>()
+        })
     };
     assert_eq!(
-        shown(serde_json::json!({"mode": "percentile", "natural": 47, "tens": 40, "units": 7, "outcome": "success"})),
+        shown(
+            serde_json::json!({"mode": "percentile", "natural": 47, "tens": 40, "units": 7, "outcome": "success"})
+        ),
         Some(vec![(10, "40".into()), (10, "7".into())])
     );
     assert_eq!(
@@ -1097,15 +1228,29 @@ fn each_dice_family_gets_its_own_theater_dice() {
     );
     assert_eq!(
         shown(serde_json::json!({"mode": "fudge", "dice": [1, -1, 0, 1]})),
-        Some(vec![(6, "+".into()), (6, "−".into()), (6, " ".into()), (6, "+".into())])
+        Some(vec![
+            (6, "+".into()),
+            (6, "−".into()),
+            (6, " ".into()),
+            (6, "+".into())
+        ])
     );
     assert_eq!(
         shown(serde_json::json!({"mode": "d6", "natural": 5, "family": "quorum"})),
         Some(vec![(6, "5".into())])
     );
-    assert_eq!(shown(serde_json::json!({"mode": "protocol", "action": "Retrieve"})), Some(vec![(8, "R".into())]));
-    assert_eq!(shown(serde_json::json!({"mode": "d20", "natural": 12})), None);
-    assert_eq!(shown(serde_json::json!({"mode": "hits", "dice": [3, 8]})), None);
+    assert_eq!(
+        shown(serde_json::json!({"mode": "protocol", "action": "Retrieve"})),
+        Some(vec![(8, "R".into())])
+    );
+    assert_eq!(
+        shown(serde_json::json!({"mode": "d20", "natural": 12})),
+        None
+    );
+    assert_eq!(
+        shown(serde_json::json!({"mode": "hits", "dice": [3, 8]})),
+        None
+    );
 }
 
 #[cfg(test)]
@@ -1115,13 +1260,28 @@ fn the_roll_tray_rests_on_each_systems_dice_and_shows_the_last_roll() {
         let (dice, name) = resting_dice(&system);
         (dice.iter().map(|die| die.sides).collect::<Vec<_>>(), name)
     };
-    assert_eq!(resting(serde_json::json!({"id": "ember-lite", "family": "d20"})), (vec![20], "d20"));
-    assert_eq!(resting(serde_json::json!({"id": "contextbound"})), (vec![6, 6, 6, 6], "4dF"));
-    assert_eq!(resting(serde_json::json!({"id": "coc7", "sheet": "percentile"})), (vec![10, 10], "d100"));
-    assert_eq!(resting(serde_json::json!({"id": "quorum"})), (vec![6], "d6"));
+    assert_eq!(
+        resting(serde_json::json!({"id": "ember-lite", "family": "d20"})),
+        (vec![20], "d20")
+    );
+    assert_eq!(
+        resting(serde_json::json!({"id": "contextbound"})),
+        (vec![6, 6, 6, 6], "4dF")
+    );
+    assert_eq!(
+        resting(serde_json::json!({"id": "coc7", "sheet": "percentile"})),
+        (vec![10, 10], "d100")
+    );
+    assert_eq!(
+        resting(serde_json::json!({"id": "quorum"})),
+        (vec![6], "d6")
+    );
 
     let rolled = |result: Value| {
-        roll_dice(&result).iter().map(|die| (die.sides, die.shown.clone(), die.tone)).collect::<Vec<_>>()
+        roll_dice(&result)
+            .iter()
+            .map(|die| (die.sides, die.shown.clone(), die.tone))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         rolled(serde_json::json!({"mode": "d20", "natural": 17, "outcome": "success"})),
@@ -1129,7 +1289,10 @@ fn the_roll_tray_rests_on_each_systems_dice_and_shows_the_last_roll() {
     );
     assert_eq!(
         rolled(serde_json::json!({"mode": "hits", "sides": 10, "success_on": 6, "dice": [3, 8]})),
-        vec![(10, "3".into(), DieTone::Plain), (10, "8".into(), DieTone::Good)]
+        vec![
+            (10, "3".into(), DieTone::Plain),
+            (10, "8".into(), DieTone::Good)
+        ]
     );
 }
 
@@ -1138,7 +1301,10 @@ fn the_roll_tray_rests_on_each_systems_dice_and_shows_the_last_roll() {
 fn hard_wrapped_prose_flows_but_keeps_paragraphs_and_lists() {
     let raw = "The bell has not\nrung in years.\n\nYou may:\n- climb\n- wait";
     let flowed = shell::reflow(raw);
-    assert_eq!(flowed, "The bell has not rung in years.\n\nYou may:\n- climb\n- wait");
+    assert_eq!(
+        flowed,
+        "The bell has not rung in years.\n\nYou may:\n- climb\n- wait"
+    );
     assert_eq!(flowed.chars().count(), raw.chars().count());
 }
 
@@ -1157,7 +1323,10 @@ fn the_case_panel_keeps_the_full_synopsis_and_investigator_background() {
     let (story, inv) = case_panel_copy(&state, &pc);
     assert_eq!(story.len(), 1);
     assert_eq!(story[0], description);
-    assert!(!story[0].contains('…'), "synopsis must not be ellipsis-trimmed");
+    assert!(
+        !story[0].contains('…'),
+        "synopsis must not be ellipsis-trimmed"
+    );
     assert!(story[0].contains("face whatever haunts it."));
     assert_eq!(inv.len(), 2);
     assert!(inv[0].contains("seeker of truths"));
@@ -1170,7 +1339,10 @@ fn the_case_panel_keeps_the_full_synopsis_and_investigator_background() {
         "pc": {"background": ""}
     });
     let (fallback, empty_inv) = case_panel_copy(&intro_only, &intro_only["pc"]);
-    assert_eq!(fallback, vec!["You wake with the dice still warm.", "The letter waits."]);
+    assert_eq!(
+        fallback,
+        vec!["You wake with the dice still warm.", "The letter waits."]
+    );
     assert!(empty_inv.is_empty());
 
     let teaser = serde_json::json!({
@@ -1180,7 +1352,10 @@ fn the_case_panel_keeps_the_full_synopsis_and_investigator_background() {
     });
     let (longer, _) = case_panel_copy(&teaser, &teaser["pc"]);
     assert_eq!(longer.len(), 1);
-    assert!(longer[0].contains("a bell tolls"), "prefer the longer authored briefing");
+    assert!(
+        longer[0].contains("a bell tolls"),
+        "prefer the longer authored briefing"
+    );
 }
 
 #[cfg(test)]
@@ -1213,7 +1388,15 @@ fn the_case_panel_hides_investigator_while_chargen_shows_the_pc() {
         }
     }));
     crate::chargen::sync(&mut studio);
-    let mut rt = Runtime::new(studio, crate::view, (1200.0, 900.0), Env { system_dark: true, scale: 2.0 });
+    let mut rt = Runtime::new(
+        studio,
+        crate::view,
+        (1200.0, 900.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
     rt.invalidate();
     rt.frame(0.0);
     assert!(rt.find("create-case").is_some());
@@ -1222,9 +1405,19 @@ fn the_case_panel_hides_investigator_while_chargen_shows_the_pc() {
         rt.state.table_state.as_ref().unwrap(),
         &rt.state.table_state.as_ref().unwrap()["pc"],
     );
-    assert!(story.iter().any(|para| para.contains("corruption has found new soil")));
-    assert!(story.iter().all(|para| !para.contains('…')), "no mid-sentence ellipsis trim");
-    assert!(rt.find("create-case-investigator").is_none(), "chargen already shows the investigator");
+    assert!(
+        story
+            .iter()
+            .any(|para| para.contains("corruption has found new soil"))
+    );
+    assert!(
+        story.iter().all(|para| !para.contains('…')),
+        "no mid-sentence ellipsis trim"
+    );
+    assert!(
+        rt.find("create-case-investigator").is_none(),
+        "chargen already shows the investigator"
+    );
     assert!(rt.find("chargen-card-written").is_some());
 }
 
@@ -1278,9 +1471,17 @@ fn pack_filters_keep_a_kind_and_a_name() {
     ];
     assert_eq!(
         pack_kinds(&items),
-        vec!["weapon".to_string(), "tool".to_string(), "key".to_string(), "document".to_string()]
+        vec![
+            "weapon".to_string(),
+            "tool".to_string(),
+            "key".to_string(),
+            "document".to_string()
+        ]
     );
-    assert_eq!(pack_filter("document", &pack_kinds(&items), true), "document");
+    assert_eq!(
+        pack_filter("document", &pack_kinds(&items), true),
+        "document"
+    );
     assert_eq!(pack_filter("gone", &pack_kinds(&items), true), "all");
     assert!(pack_matches(&items[1], "document", "receipt"));
     assert!(!pack_matches(&items[1], "document", "lantern"));
@@ -1325,7 +1526,10 @@ fn unfound_tool_chip_does_not_name_the_tool() {
         closer_face_hint("Fisher's Knife · Finesse 1", false, "knife", true),
         "Needs Fisher's Knife · Finesse 1"
     );
-    assert_eq!(closer_face_hint("Vision 1", false, "", false), "Needs Vision 1");
+    assert_eq!(
+        closer_face_hint("Vision 1", false, "", false),
+        "Needs Vision 1"
+    );
 }
 
 #[cfg(test)]
@@ -1429,9 +1633,11 @@ fn theater(s: &Studio, k: &Kit, result: &Value, key: String, stage: usize, kinds
         .theater_dice_until
         .is_some_and(|until| web_time::Instant::now() < until);
     let face_mark = match mode.as_str() {
-        _ if theater_dice(result).is_some() => {
-            theater_dice_plates(k, &theater_dice(result).unwrap_or_default(), s.theater_dice_until)
-        }
+        _ if theater_dice(result).is_some() => theater_dice_plates(
+            k,
+            &theater_dice(result).unwrap_or_default(),
+            s.theater_dice_until,
+        ),
         // Hits pools mount in the Play rail well — not story theater.
         // Gates and incoming attacks: real d20 plate; own clock, not the pool well.
         _ if face > 0 || mode == "d20" || result.get("d20").is_some() => {
@@ -1451,11 +1657,21 @@ fn theater(s: &Studio, k: &Kit, result: &Value, key: String, stage: usize, kinds
     };
     let outcome = string(result, "outcome");
     let action = string(result, "action");
-    let band = result.get("bands").and_then(|bands| bands.get(&outcome)).and_then(Value::as_str)
+    let band = result
+        .get("bands")
+        .and_then(|bands| bands.get(&outcome))
+        .and_then(Value::as_str)
         .unwrap_or("");
     let note = string(result, "note");
-    let mut detail = col().w_full().min_w(0.0).gap(4.0).items_center()
-        .child(shell::kicker(k, if action.is_empty() { "Result" } else { &action }));
+    let mut detail = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .items_center()
+        .child(shell::kicker(
+            k,
+            if action.is_empty() { "Result" } else { &action },
+        ));
     if !outcome.is_empty() {
         detail = detail.child(shell::stack_title(k, &capitalized(&outcome)));
     }
@@ -1472,20 +1688,31 @@ fn theater(s: &Studio, k: &Kit, result: &Value, key: String, stage: usize, kinds
     // Die, then the line under it, on an opaque card. A transparent row let the
     // face hang off the story and the prose show through the border.
     center_across(
-        col().w_full().max_w(420.0).min_w(0.0).items_center().gap(10.0).padding(16.0)
+        col()
+            .w_full()
+            .max_w(420.0)
+            .min_w(0.0)
+            .items_center()
+            .gap(10.0)
+            .padding(16.0)
             .fill(shell::color("#1a1208"))
             .border(1.0, shell::color("#C6A15A").alpha(0.65))
             .radius(8.0)
             .child(face_mark)
             .child(detail)
-            .child(Button::new("Continue").variant(ButtonVariant::Submit)
-                .disabled(tumbling)
-                .on_press(move |s: &mut Studio| {
-                    s.desk_theater_seen[stage] = Some(key.clone());
-                    if s.table_state.as_ref().is_some_and(reaction_waiting) {
-                        s.desk_tab = "play".into();
-                    }
-                }).build(k).key("theater-continue"))
+            .child(
+                Button::new("Continue")
+                    .variant(ButtonVariant::Submit)
+                    .disabled(tumbling)
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_theater_seen[stage] = Some(key.clone());
+                        if s.table_state.as_ref().is_some_and(reaction_waiting) {
+                            s.desk_tab = "play".into();
+                        }
+                    })
+                    .build(k)
+                    .key("theater-continue"),
+            )
             .key("result-theater"),
     )
 }
@@ -1496,7 +1723,11 @@ fn plain_face(k: &Kit, shown: &str) -> El {
         .center()
         .fill(shell::cream())
         .radius(12.0)
-        .child(text(shown.to_owned()).font(k.ty.body_medium).color(shell::ink()))
+        .child(
+            text(shown.to_owned())
+                .font(k.ty.body_medium)
+                .color(shell::ink()),
+        )
 }
 
 fn story_switch(k: &Kit, log: bool) -> El {
@@ -1516,7 +1747,11 @@ fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
         .px(14.0)
         .center()
         .radius(999.0)
-        .fill(if on { shell::color("#C6A15A") } else { shell::color("#121A24").alpha(0.0) })
+        .fill(if on {
+            shell::color("#C6A15A")
+        } else {
+            shell::color("#121A24").alpha(0.0)
+        })
         .child(
             text(label.to_uppercase())
                 .font(TextStyle {
@@ -1525,10 +1760,18 @@ fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
                     tracking: 1.1,
                     ..k.ty.small
                 })
-                .color(if on { shell::color("#1a0a00") } else { shell::color("#C4B7A4") }),
+                .color(if on {
+                    shell::color("#1a0a00")
+                } else {
+                    shell::color("#C4B7A4")
+                }),
         )
         .on_press(move |s: &mut Studio| s.set_desk_story(mode))
-        .key(if mode == "log" { "log-view" } else { "narrative-view" })
+        .key(if mode == "log" {
+            "log-view"
+        } else {
+            "narrative-view"
+        })
 }
 
 fn think_pill(k: &Kit, line: &str) -> El {
@@ -1562,7 +1805,8 @@ fn think_pill(k: &Kit, line: &str) -> El {
 fn composer(s: &Studio, k: &Kit) -> El {
     let manual = desk_state(s)
         .and_then(|state| state.get("gm_mode"))
-        .and_then(Value::as_str) == Some("human");
+        .and_then(Value::as_str)
+        == Some("human");
     let label = match (manual, s.desk_face) {
         (true, DeskFace::Gm) => "Narrate or enter an @command",
         (true, DeskFace::Player) => "Message the GM",
@@ -1635,7 +1879,11 @@ fn composer(s: &Studio, k: &Kit) -> El {
                     s.toggle_recording();
                 })
                 .key("desk-dictate")
-                .label(if listening { "Stop dictation" } else { "Dictate" })
+                .label(if listening {
+                    "Stop dictation"
+                } else {
+                    "Dictate"
+                })
                 .help(mic_help)
         }))
         .child(
@@ -1690,7 +1938,11 @@ fn rail(s: &Studio, k: &Kit) -> El {
             body = body.child(cue);
         }
     }
-    let zone = if current == "you" { "hero" } else { current.as_str() };
+    let zone = if current == "you" {
+        "hero"
+    } else {
+        current.as_str()
+    };
     let blocks = zone_blocks(s, s.desk_face, zone);
     // Ways out and what is on the ground stay pinned under the play strip.
     // The location itself is the first block on Play, as the table designer shows it.
@@ -1728,12 +1980,10 @@ fn rail(s: &Studio, k: &Kit) -> El {
             }
         }
     }
-    let pool = authored.is_none() && state.is_some_and(|state| {
-        truth(state.get("system").unwrap_or(&Value::Null), "pool")
-    });
-    let can_roll = state.is_some_and(|state| {
-        !reaction_waiting(state) && campaign_ending(state).is_none()
-    });
+    let pool = authored.is_none()
+        && state.is_some_and(|state| truth(state.get("system").unwrap_or(&Value::Null), "pool"));
+    let can_roll =
+        state.is_some_and(|state| !reaction_waiting(state) && campaign_ending(state).is_none());
     let pin_dice = play_page && pool && can_roll;
     let pin_tray = play_page && !pool && authored.is_none() && can_roll;
     let hits = play_page.then(|| pending_hits_well(s)).flatten();
@@ -1767,7 +2017,10 @@ fn rail(s: &Studio, k: &Kit) -> El {
         }
     } else if pin_tray {
         if let Some(state) = state {
-            let seated = state.get("pc").and_then(Value::as_object).is_some_and(|pc| !pc.is_empty())
+            let seated = state
+                .get("pc")
+                .and_then(Value::as_object)
+                .is_some_and(|pc| !pc.is_empty())
                 && state.get("system").is_some_and(Value::is_object);
             if seated {
                 page = page
@@ -1785,8 +2038,7 @@ fn rail(s: &Studio, k: &Kit) -> El {
 }
 
 fn pinned_split(key: &str) -> El {
-    el()
-        .h(1.0)
+    el().h(1.0)
         .mx(12.0)
         .mt(12.0)
         .fill(shell::color("#E8DCC8").alpha(0.14))
@@ -1901,21 +2153,34 @@ fn zone_blocks(s: &Studio, face: DeskFace, zone: &str) -> Vec<ScreenBlock> {
         }
     }
     let book = rules_book_for(s);
-    if let Some(zones) = book.map(|book| if face == DeskFace::Gm {
-        &book.screens.gm
-    } else {
-        &book.screens.player
-    }).filter(|zones| !zones.is_empty()) {
+    if let Some(zones) = book
+        .map(|book| {
+            if face == DeskFace::Gm {
+                &book.screens.gm
+            } else {
+                &book.screens.player
+            }
+        })
+        .filter(|zones| !zones.is_empty())
+    {
         if let Some(item) = zones.iter().find(|item| item.id == zone) {
             let off = zones.iter().find(|item| item.id == "off");
-            return item.blocks.iter().filter(|block| {
-                off.is_none_or(|off| !off.blocks.iter().any(|hidden| hidden.id == block.id))
-            }).cloned().collect();
+            return item
+                .blocks
+                .iter()
+                .filter(|block| {
+                    off.is_none_or(|off| !off.blocks.iter().any(|hidden| hidden.id == block.id))
+                })
+                .cloned()
+                .collect();
         }
         return Vec::new();
     }
     if face == DeskFace::Player && zone == "play" && state.and_then(authored_panel).is_some() {
-        return ["authored_resources", "authored_actions"].into_iter().map(screen_block).collect();
+        return ["authored_resources", "authored_actions"]
+            .into_iter()
+            .map(screen_block)
+            .collect();
     }
     fallback_blocks(face, zone)
 }
@@ -1935,7 +2200,10 @@ fn fallback_blocks(face: DeskFace, zone: &str) -> Vec<ScreenBlock> {
 }
 
 fn screen_block(id: &str) -> ScreenBlock {
-    ScreenBlock { id: id.into(), title: block_title(id).into() }
+    ScreenBlock {
+        id: id.into(),
+        title: block_title(id).into(),
+    }
 }
 
 fn block_title(id: &str) -> &str {
@@ -2017,17 +2285,23 @@ fn placed_on_player_rail(s: &Studio, state: &Value, id: &str) -> bool {
     // Default Off keeps the historic composite views intact. Only an active
     // standalone placement takes the component out of those views.
     if let Some(zones) = layout_side(state, DeskFace::Player) {
-        if array_strings(zones.get("off")).iter().any(|hidden| hidden == id) {
+        if array_strings(zones.get("off"))
+            .iter()
+            .any(|hidden| hidden == id)
+        {
             return false;
         }
         return zones.iter().any(|(zone, items)| {
             zone != "off"
-                && items.as_array().is_some_and(|ids| ids.iter().any(|item| item.as_str() == Some(id)))
+                && items
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|item| item.as_str() == Some(id)))
         });
     }
     rules_book_for(s).is_some_and(|book| {
         let zones = &book.screens.player;
-        let contains = |zone: &crate::model::ScreenZone| zone.blocks.iter().any(|block| block.id == id);
+        let contains =
+            |zone: &crate::model::ScreenZone| zone.blocks.iter().any(|block| block.id == id);
         !zones.iter().any(|zone| zone.id == "off" && contains(zone))
             && zones.iter().any(|zone| zone.id != "off" && contains(zone))
     })
@@ -2055,7 +2329,10 @@ fn play_notes(k: &Kit, state: &Value, reach: bool) -> Option<El> {
     let place = state.get("location").cloned().unwrap_or(Value::Null);
     let mut column = col().w_full().gap(8.0);
     let mut any = false;
-    let laid_out = state.get("system").and_then(|system| system.get("layout")).is_some();
+    let laid_out = state
+        .get("system")
+        .and_then(|system| system.get("layout"))
+        .is_some();
     // A pool is the round's dice, not a lock on the door. Hide a way only
     // when a noticed foe is actually barring it.
     if !exit_locked(state) {
@@ -2070,14 +2347,26 @@ fn play_notes(k: &Kit, state: &Value, reach: bool) -> Option<El> {
         if !laid_out && !awaiting_glance(state) && !array(state, "places").is_empty() {
             any = true;
             column = column.child(action_list(
-                k, "Look closer", "places", state, "/api/examine", "feature", "examine",
+                k,
+                "Look closer",
+                "places",
+                state,
+                "/api/examine",
+                "feature",
+                "examine",
             ));
         }
     }
     if !array(state, "ground").is_empty() {
         any = true;
         column = column.child(action_list(
-            k, "Here", "ground", state, "/api/take", "item", "take",
+            k,
+            "Here",
+            "ground",
+            state,
+            "/api/take",
+            "item",
+            "take",
         ));
     }
     if any { Some(column) } else { None }
@@ -2151,7 +2440,11 @@ fn scene_light_reading(reading: &Value) -> String {
                 .collect()
         })
         .unwrap_or_default();
-    let total = if total == 0 { "0".to_string() } else { format!("{total:+}") };
+    let total = if total == 0 {
+        "0".to_string()
+    } else {
+        format!("{total:+}")
+    };
     if parts.len() < 2 {
         format!("{name} · {total}")
     } else {
@@ -2194,17 +2487,29 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
     if !component_allowed(s.desk_face, &block.id) {
         return None;
     }
-    if s.desk_face == DeskFace::Player && campaign_ending(state).is_some()
-        && matches!(block.id.as_str(), "actions" | "reactions" | "improvised") {
-        return None;
-    }
-    if s.desk_face == DeskFace::Player && authored_panel(state).is_some()
-        && matches!(block.id.as_str(), "actions" | "reactions" | "improvised" | "hands")
+    if s.desk_face == DeskFace::Player
+        && campaign_ending(state).is_some()
+        && matches!(block.id.as_str(), "actions" | "reactions" | "improvised")
     {
         return None;
     }
-    if matches!(block.id.as_str(),
-        "portrait" | "character_name" | "authored_resources" | "authored_actions" | "dice_pool" | "quorum_frame"
+    if s.desk_face == DeskFace::Player
+        && authored_panel(state).is_some()
+        && matches!(
+            block.id.as_str(),
+            "actions" | "reactions" | "improvised" | "hands"
+        )
+    {
+        return None;
+    }
+    if matches!(
+        block.id.as_str(),
+        "portrait"
+            | "character_name"
+            | "authored_resources"
+            | "authored_actions"
+            | "dice_pool"
+            | "quorum_frame"
     ) {
         return placed_component(s, k, s.desk_face, &block.id, state, false);
     }
@@ -2226,7 +2531,10 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
         }
         "actions" => actions_block(s, k, state)?,
         "reactions" => {
-            if truth_false(system, "reactions") || !reaction_waiting(state) || pending_theater(s).is_some() {
+            if truth_false(system, "reactions")
+                || !reaction_waiting(state)
+                || pending_theater(s).is_some()
+            {
                 return None;
             }
             reactions_block(s, k, state)
@@ -2292,10 +2600,7 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
         "narration" => return None,
         _ => return None,
     };
-    let mut column = col()
-        .w_full()
-        .gap(8.0)
-        .key(format!("block-{}", block.id));
+    let mut column = col().w_full().gap(8.0).key(format!("block-{}", block.id));
     // Pack prints its own family heading (Pack, Gear, Kit).
     // Actions keeps its heading so the strip does not read as more ways out.
     if block.id != "pack" {
@@ -2306,25 +2611,65 @@ fn block_view(s: &Studio, k: &Kit, block: &ScreenBlock) -> Option<El> {
 
 fn component_allowed(face: DeskFace, id: &str) -> bool {
     match face {
-        DeskFace::Player => matches!(id,
-            "scene" | "seen" | "improvised" | "actions" | "reactions" | "sheet" |
-            "conditions" | "pack" | "journal" | "hands" | "portrait" | "character_name" |
-            "authored_resources" | "authored_actions" | "dice_pool" | "quorum_frame"),
-        DeskFace::Gm => matches!(id, "narration" | "advance" | "sheet" | "readouts" | "combatants" |
-            "portrait" | "character_name" | "authored_resources" | "quorum_frame"),
+        DeskFace::Player => matches!(
+            id,
+            "scene"
+                | "seen"
+                | "improvised"
+                | "actions"
+                | "reactions"
+                | "sheet"
+                | "conditions"
+                | "pack"
+                | "journal"
+                | "hands"
+                | "portrait"
+                | "character_name"
+                | "authored_resources"
+                | "authored_actions"
+                | "dice_pool"
+                | "quorum_frame"
+        ),
+        DeskFace::Gm => matches!(
+            id,
+            "narration"
+                | "advance"
+                | "sheet"
+                | "readouts"
+                | "combatants"
+                | "portrait"
+                | "character_name"
+                | "authored_resources"
+                | "quorum_frame"
+        ),
     }
 }
 
 /// Render a catalog component with caller-supplied sample data. Never reads the
 /// live table state or attaches a live action handler.
-pub(crate) fn preview_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, sample: &Value) -> Option<El> {
+pub(crate) fn preview_component(
+    s: &Studio,
+    k: &Kit,
+    face: DeskFace,
+    id: &str,
+    sample: &Value,
+) -> Option<El> {
     placed_component(s, k, face, id, sample, true)
 }
 
-fn placed_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, state: &Value, preview: bool) -> Option<El> {
+fn placed_component(
+    s: &Studio,
+    k: &Kit,
+    face: DeskFace,
+    id: &str,
+    state: &Value,
+    preview: bool,
+) -> Option<El> {
     let player = face == DeskFace::Player;
     if !component_allowed(face, id)
-        || player && (state.get("seated") == Some(&Value::Bool(false)) || state.get("party_sheets").is_some())
+        || player
+            && (state.get("seated") == Some(&Value::Bool(false))
+                || state.get("party_sheets").is_some())
         || !player && !preview && state.get("party_sheets").is_none()
     {
         return None;
@@ -2343,43 +2688,65 @@ fn placed_component(s: &Studio, k: &Kit, face: DeskFace, id: &str, state: &Value
             if player {
                 identity(pc?)
             } else if let Some(party) = state.get("party_sheets").and_then(Value::as_array) {
-                party.iter().filter(|actor| actor.is_object())
-                    .fold(col().w_full().gap(8.0), |column, actor| column.child(identity(actor)))
+                party
+                    .iter()
+                    .filter(|actor| actor.is_object())
+                    .fold(col().w_full().gap(8.0), |column, actor| {
+                        column.child(identity(actor))
+                    })
             } else {
                 identity(pc?)
             }
         }
         "authored_resources" => {
             let resources = authored_resources(k, authored_panel(state)?);
-            if player { resources } else {
-                col().w_full().gap(8.0).child(shell::stack_title(k, &character_name(pc?))).child(resources)
+            if player {
+                resources
+            } else {
+                col()
+                    .w_full()
+                    .gap(8.0)
+                    .child(shell::stack_title(k, &character_name(pc?)))
+                    .child(resources)
             }
         }
         "authored_actions" if campaign_ending(state).is_none() => {
             authored_actions(k, state, authored_panel(state)?, preview)
         }
-        "dice_pool" if state.pointer("/system/id").and_then(Value::as_str) == Some("dicebound")
-            && state.pointer("/system/pool") == Some(&Value::Bool(true))
-            && authored_panel(state).is_none() => {
+        "dice_pool"
+            if state.pointer("/system/id").and_then(Value::as_str) == Some("dicebound")
+                && state.pointer("/system/pool") == Some(&Value::Bool(true))
+                && authored_panel(state).is_none() =>
+        {
             let pool = pc?.get("pool").unwrap_or(&Value::Null);
-            let ratings = ["Brawn", "Finesse", "Vision", "Insight"].into_iter()
+            let ratings = ["Brawn", "Finesse", "Vision", "Insight"]
+                .into_iter()
                 .map(|attr| (attr.to_string(), int_of(pool, attr).to_string()));
-            col().w_full().gap(8.0)
+            col()
+                .w_full()
+                .gap(8.0)
                 .child(shell::kicker(k, "Dice pool"))
                 .child(stat_rows(k, ratings.collect()))
         }
-        "quorum_frame" if state.pointer("/system/id").and_then(Value::as_str) == Some("quorum")
-            && authored_panel(state).is_none() => {
+        "quorum_frame"
+            if state.pointer("/system/id").and_then(Value::as_str) == Some("quorum")
+                && authored_panel(state).is_none() =>
+        {
             let quorum = state.get("quorum").filter(|quorum| quorum.is_object())?;
             let digest = string(quorum, "digest");
             let frame_label = quorum_desk_label(quorum, "frame_label", "Frame");
-            let mut frame = col().w_full().gap(6.0)
+            let mut frame = col()
+                .w_full()
+                .gap(6.0)
                 .child(shell::kicker(k, &frame_label))
-                .child(shell::prose(k, &if truth(quorum, "locked") {
-                    "Frame locked".into()
-                } else {
-                    format!("Digest {}", if digest.is_empty() { "—" } else { &digest })
-                }));
+                .child(shell::prose(
+                    k,
+                    &if truth(quorum, "locked") {
+                        "Frame locked".into()
+                    } else {
+                        format!("Digest {}", if digest.is_empty() { "—" } else { &digest })
+                    },
+                ));
             for warrant in array(quorum, "frame") {
                 frame = frame.child(shell::prose(k, &authored_label(&warrant, "text")));
             }
@@ -2400,10 +2767,15 @@ mod placement_tests {
         let mut studio = Studio::sample();
         studio.surface = crate::model::Surface::Desk;
         studio.table_state = Some(state);
-        let mut rt = Runtime::new(studio, crate::view, (1200.0, 900.0), Env {
-            system_dark: true,
-            scale: 2.0,
-        });
+        let mut rt = Runtime::new(
+            studio,
+            crate::view,
+            (1200.0, 900.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
         rt.frame(0.0);
         rt
     }
@@ -2448,7 +2820,10 @@ mod placement_tests {
     #[test]
     fn native_components_follow_placement_order_and_shelf() {
         let mut rt = desk(sample());
-        assert!(rt.find("block-character_name").unwrap().1 < rt.find("block-authored_actions").unwrap().1);
+        assert!(
+            rt.find("block-character_name").unwrap().1
+                < rt.find("block-authored_actions").unwrap().1
+        );
         assert!(rt.find("authored-send-focus-").is_some());
         assert!(rt.find("authored-icons").is_some());
         assert!(rt.find("authored-card-notes").is_some());
@@ -2467,21 +2842,35 @@ mod placement_tests {
         assert!(rt.find("authored-resources").is_none());
         assert!(rt.find("block-authored_actions").is_none());
 
-        rt.state.table_state.as_mut().unwrap()["system"]["layout"]["player"]["hero"] =
-            json!(["authored_resources", "portrait", "character_name", "authored_actions"]);
+        rt.state.table_state.as_mut().unwrap()["system"]["layout"]["player"]["hero"] = json!([
+            "authored_resources",
+            "portrait",
+            "character_name",
+            "authored_actions"
+        ]);
         rt.state.table_state.as_mut().unwrap()["system"]["layout"]["player"]["off"] = json!([]);
         rt.invalidate();
         rt.frame(0.0);
-        let ids = ["authored_resources", "portrait", "character_name", "authored_actions"];
+        let ids = [
+            "authored_resources",
+            "portrait",
+            "character_name",
+            "authored_actions",
+        ];
         assert_eq!(
-            zone_blocks(&rt.state, DeskFace::Player, "hero").iter().map(|block| block.id.as_str())
+            zone_blocks(&rt.state, DeskFace::Player, "hero")
+                .iter()
+                .map(|block| block.id.as_str())
                 .collect::<Vec<_>>(),
             ids,
         );
         for id in ids {
             assert!(rt.find(&format!("block-{id}")).is_some(), "missing {id}");
         }
-        assert!(rt.find("authored-track-resolve").unwrap().1 < rt.find("authored-track-alarm").unwrap().1);
+        assert!(
+            rt.find("authored-track-resolve").unwrap().1
+                < rt.find("authored-track-alarm").unwrap().1
+        );
         assert!(rt.find("authored-card-notes").is_some());
     }
 
@@ -2510,8 +2899,14 @@ mod placement_tests {
     fn authored_roll_faces_follow_the_published_bands() {
         let state = sample();
         let focus = state.pointer("/authored/actions/0").unwrap();
-        assert_eq!(authored_roll(focus).as_deref(), Some("d6 · 1–5 Setback · 6 Clear"));
-        assert_eq!(authored_roll(state.pointer("/authored/actions/1").unwrap()), None);
+        assert_eq!(
+            authored_roll(focus).as_deref(),
+            Some("d6 · 1–5 Setback · 6 Clear")
+        );
+        assert_eq!(
+            authored_roll(state.pointer("/authored/actions/1").unwrap()),
+            None
+        );
     }
 
     #[test]
@@ -2604,11 +2999,13 @@ fn seated_can_answer(state: &Value) -> bool {
 }
 
 fn reactions_placed(s: &Studio) -> bool {
-    ["play", "hero", "pack", "journal", "hands"].iter().any(|zone| {
-        zone_blocks(s, DeskFace::Player, zone)
-            .iter()
-            .any(|block| block.id == "reactions")
-    })
+    ["play", "hero", "pack", "journal", "hands"]
+        .iter()
+        .any(|zone| {
+            zone_blocks(s, DeskFace::Player, zone)
+                .iter()
+                .any(|block| block.id == "reactions")
+        })
 }
 
 /// The layout has no reaction control. The person the blow belongs to still gets one answer.
@@ -2663,7 +3060,10 @@ fn scene_block(s: &Studio, k: &Kit, state: &Value) -> El {
     };
     let lamp = match reading {
         Some(reading) => scene_light_reading(reading),
-        None => scene_light(&env, place.get("light").and_then(Value::as_i64).unwrap_or(0)),
+        None => scene_light(
+            &env,
+            place.get("light").and_then(Value::as_i64).unwrap_or(0),
+        ),
     };
     if let Some(facts) = scene_facts(s, k, &env, &lamp, state.get("present")) {
         column = column.child(facts);
@@ -2683,8 +3083,15 @@ fn scene_facts(s: &Studio, k: &Kit, env: &str, lamp: &str, present: Option<&Valu
         any = true;
         row = row.child(scene_fact(k, "Light", lamp).grow(1.0).min_w(0.0));
     }
-    let people = present.and_then(Value::as_array).cloned().unwrap_or_default();
-    let names: Vec<String> = people.iter().map(|person| string(person, "name")).filter(|name| !name.is_empty()).collect();
+    let people = present
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let names: Vec<String> = people
+        .iter()
+        .map(|person| string(person, "name"))
+        .filter(|name| !name.is_empty())
+        .collect();
     if !names.is_empty() {
         any = true;
         row = row.child(company_fact(s, k, &people, &names).grow(1.4).min_w(0.0));
@@ -2750,17 +3157,15 @@ fn person_mark(s: &Studio, k: &Kit, person: &Value) -> El {
     if let Some(pixels) = portrait_art(s, &string(person, "portrait")) {
         return mark.pixels_fit(&pixels, SurfaceFit::Fill);
     }
-    mark.center()
-        .fill(shell::color("#1f1c19"))
-        .child(
-            text(initials(&name))
-                .font(TextStyle {
-                    size: 11.0,
-                    weight: 700.0,
-                    ..k.ty.small
-                })
-                .color(shell::color("#C6A15A")),
-        )
+    mark.center().fill(shell::color("#1f1c19")).child(
+        text(initials(&name))
+            .font(TextStyle {
+                size: 11.0,
+                weight: 700.0,
+                ..k.ty.small
+            })
+            .color(shell::color("#C6A15A")),
+    )
 }
 
 fn seen_block(k: &Kit, state: &Value, gm: bool) -> Option<El> {
@@ -2786,12 +3191,24 @@ fn seen_block(k: &Kit, state: &Value, gm: bool) -> Option<El> {
     }
     if show_places {
         column = column.child(action_list(
-            k, "Look closer", "places", state, "/api/examine", "feature", "examine",
+            k,
+            "Look closer",
+            "places",
+            state,
+            "/api/examine",
+            "feature",
+            "examine",
         ));
     }
     if !ground.is_empty() {
         column = column.child(action_list(
-            k, "Here", "ground", state, "/api/take", "item", "take",
+            k,
+            "Here",
+            "ground",
+            state,
+            "/api/take",
+            "item",
+            "take",
         ));
     }
     Some(column)
@@ -2817,10 +3234,12 @@ fn improvised_block(k: &Kit, state: &Value) -> Option<El> {
                 continue;
             }
             let targets = if truth(&ability, "needs_target") {
-                array(state, "enemies").into_iter()
+                array(state, "enemies")
+                    .into_iter()
                     .map(|enemy| (string(&enemy, "id"), string(&enemy, "name")))
                     .filter(|(id, _)| !id.is_empty())
-                    .map(Some).collect::<Vec<_>>()
+                    .map(Some)
+                    .collect::<Vec<_>>()
             } else {
                 vec![None]
             };
@@ -2828,9 +3247,15 @@ fn improvised_block(k: &Kit, state: &Value) -> Option<El> {
                 let item = id.clone();
                 let ability_id = ability_name.clone();
                 let (label, key) = if let Some((id, name)) = &target {
-                    (format!("{ability_name} · {name}"), format!("improvise-{item}-{}-{id}", slug(&ability_id)))
+                    (
+                        format!("{ability_name} · {name}"),
+                        format!("improvise-{item}-{}-{id}", slug(&ability_id)),
+                    )
                 } else {
-                    (ability_name.clone(), format!("improvise-{item}-{}", slug(&ability_id)))
+                    (
+                        ability_name.clone(),
+                        format!("improvise-{item}-{}", slug(&ability_id)),
+                    )
                 };
                 let target = target.map(|(id, _)| id);
                 column = column.child(
@@ -2858,17 +3283,31 @@ fn authored_panel(state: &Value) -> Option<&Value> {
 
 fn authored_label(row: &Value, key: &str) -> String {
     let label = string(row, key);
-    if label.is_empty() { string(row, "id") } else { label }
+    if label.is_empty() {
+        string(row, "id")
+    } else {
+        label
+    }
 }
 
 fn authored_resources(k: &Kit, authored: &Value) -> El {
-    let mut column = col().w_full().gap(8.0).key("authored-resources")
+    let mut column = col()
+        .w_full()
+        .gap(8.0)
+        .key("authored-resources")
         .child(shell::kicker(k, "Resources"));
     for resource in array(authored, "resources") {
         let label = authored_label(&resource, "label");
-        column = column.child(meter(
-            k, &label, int_of(&resource, "current"), int_of(&resource, "maximum"), "#C6A15A",
-        ).key(format!("authored-resource-{}", string(&resource, "id"))));
+        column = column.child(
+            meter(
+                k,
+                &label,
+                int_of(&resource, "current"),
+                int_of(&resource, "maximum"),
+                "#C6A15A",
+            )
+            .key(format!("authored-resource-{}", string(&resource, "id"))),
+        );
     }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
@@ -2878,33 +3317,62 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
             let label = authored_label(&track, "label");
             let clock = string(&track, "kind") == "clock";
             let (kind, color) = if clock {
-                (if truth(&track, "filled") { "Clock · Filled" } else { "Clock" }, "#65a9c5")
+                (
+                    if truth(&track, "filled") {
+                        "Clock · Filled"
+                    } else {
+                        "Clock"
+                    },
+                    "#65a9c5",
+                )
             } else {
                 ("Track", "#C6A15A")
             };
-            column = column.child(col().w_full().gap(4.0)
-                .key(format!("authored-track-{id}"))
-                .child(shell::prose(k, kind))
-                .child(meter(k, &label, int_of(&track, "current"), int_of(&track, "maximum"), color)));
+            column = column.child(
+                col()
+                    .w_full()
+                    .gap(4.0)
+                    .key(format!("authored-track-{id}"))
+                    .child(shell::prose(k, kind))
+                    .child(meter(
+                        k,
+                        &label,
+                        int_of(&track, "current"),
+                        int_of(&track, "maximum"),
+                        color,
+                    )),
+            );
         }
     }
     column
 }
 
 fn authored_cost(action: &Value, resources: &[Value]) -> String {
-    let costs: Vec<_> = action.get("cost").and_then(Value::as_object).into_iter().flatten()
+    let costs: Vec<_> = action
+        .get("cost")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
         .map(|(id, amount)| {
-            let label = resources.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+            let label = resources
+                .iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
                 .map_or_else(|| id.clone(), |row| authored_label(row, "label"));
             format!("{amount} {label}")
         })
         .collect();
-    if costs.is_empty() { "Free".into() } else { costs.join(" · ") }
+    if costs.is_empty() {
+        "Free".into()
+    } else {
+        costs.join(" · ")
+    }
 }
 
 fn authored_request(action: &str, target: Option<&str>) -> Value {
     match target {
-        Some(target) => serde_json::json!({"type": "kernel_action", "action": action, "target": target}),
+        Some(target) => {
+            serde_json::json!({"type": "kernel_action", "action": action, "target": target})
+        }
         None => serde_json::json!({"type": "kernel_action", "action": action}),
     }
 }
@@ -2920,18 +3388,26 @@ fn icon_label(id: &str) -> &str {
 }
 
 fn authored_named(rows: &[Value], id: &str) -> String {
-    rows.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+    rows.iter()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
         .map_or_else(|| id.to_string(), |row| authored_label(row, "label"))
 }
 
 fn authored_roll(action: &Value) -> Option<String> {
     let roll = action.get("roll")?;
-    let bands: Vec<_> = array(roll, "outcomes").iter().map(|band| {
-        let min = int_of(band, "min");
-        let max = int_of(band, "max");
-        let faces = if min == max { min.to_string() } else { format!("{min}–{max}") };
-        format!("{faces} {}", authored_label(band, "label"))
-    }).collect();
+    let bands: Vec<_> = array(roll, "outcomes")
+        .iter()
+        .map(|band| {
+            let min = int_of(band, "min");
+            let max = int_of(band, "max");
+            let faces = if min == max {
+                min.to_string()
+            } else {
+                format!("{min}–{max}")
+            };
+            format!("{faces} {}", authored_label(band, "label"))
+        })
+        .collect();
     (!bands.is_empty()).then(|| format!("d{} · {}", int_of(roll, "sides"), bands.join(" · ")))
 }
 
@@ -2942,33 +3418,58 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
         column = column.child(shell::prose(k, waiting));
     }
     for zone in array(authored, "zones") {
-        column = column.child(shell::prose(k, &format!("{} · {} cards",
-            zone["id"].as_str().unwrap_or("Zone"), zone["count"])));
+        column = column.child(shell::prose(
+            k,
+            &format!(
+                "{} · {} cards",
+                zone["id"].as_str().unwrap_or("Zone"),
+                zone["count"]
+            ),
+        ));
     }
     let resources = array(authored, "resources");
     let actions = array(authored, "actions");
     let icons = array_strings(authored.get("icons"));
     let hand = array(authored, "hand");
     if !icons.is_empty() {
-        let legend = icons.iter().map(|icon| icon_label(icon)).collect::<Vec<_>>().join(" · ");
-        column = column.child(col().w_full().gap(4.0).key("authored-icons")
-            .child(shell::kicker(k, "Icons"))
-            .child(shell::prose(k, &legend)));
+        let legend = icons
+            .iter()
+            .map(|icon| icon_label(icon))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        column = column.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .key("authored-icons")
+                .child(shell::kicker(k, "Icons"))
+                .child(shell::prose(k, &legend)),
+        );
     }
     if authored.get("hand").is_some_and(Value::is_array) {
-        let mut cards = col().w_full().gap(4.0).key("authored-hand")
+        let mut cards = col()
+            .w_full()
+            .gap(4.0)
+            .key("authored-hand")
             .child(shell::kicker(k, "Hand"));
         if hand.is_empty() {
             cards = cards.child(shell::prose(k, "No cards in hand."));
         }
         for card in &hand {
-            let counts = icons.iter().filter_map(|icon| {
-                let count = card.get("icons")?.get(icon.as_str())?.as_i64()?;
-                Some(format!("{count} {}", icon_label(icon)))
-            }).collect::<Vec<_>>();
-            let plays = array_strings(card.get("plays")).iter()
-                .map(|id| authored_named(&actions, id)).collect::<Vec<_>>();
-            let mut item = col().w_full().gap(4.0)
+            let counts = icons
+                .iter()
+                .filter_map(|icon| {
+                    let count = card.get("icons")?.get(icon.as_str())?.as_i64()?;
+                    Some(format!("{count} {}", icon_label(icon)))
+                })
+                .collect::<Vec<_>>();
+            let plays = array_strings(card.get("plays"))
+                .iter()
+                .map(|id| authored_named(&actions, id))
+                .collect::<Vec<_>>();
+            let mut item = col()
+                .w_full()
+                .gap(4.0)
                 .key(format!("authored-card-{}", string(card, "id")))
                 .child(shell::kicker(k, &authored_label(card, "label")));
             if !counts.is_empty() {
@@ -2989,20 +3490,36 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
         }
         let label = authored_label(action, "label");
         let targeted = action.get("target").and_then(Value::as_str) == Some("actor");
-        let targets = if targeted { array(action, "targets") } else { Vec::new() };
+        let targets = if targeted {
+            array(action, "targets")
+        } else {
+            Vec::new()
+        };
         let mut reason = string(action, "blocked");
-        if targeted && reason.is_empty() && targets.iter().all(|target| string(target, "id").is_empty()) {
+        if targeted
+            && reason.is_empty()
+            && targets.iter().all(|target| string(target, "id").is_empty())
+        {
             reason = "No available target".into();
         }
         let disabled = pending || !reason.is_empty();
-        let mut card = col().w_full().gap(4.0)
+        let mut card = col()
+            .w_full()
+            .gap(4.0)
             .key(format!("authored-action-{id}"))
             .child(shell::kicker(k, &label))
             .child(shell::prose(k, &authored_cost(action, &resources)));
         if let Some(card_id) = action.get("card").and_then(Value::as_str) {
             let icon = string(action, "icon");
-            card = card.child(shell::prose(k, &format!("Card: {} · {} {}",
-                authored_named(&hand, card_id), int_of(action, "icon_cost"), icon_label(&icon))));
+            card = card.child(shell::prose(
+                k,
+                &format!(
+                    "Card: {} · {} {}",
+                    authored_named(&hand, card_id),
+                    int_of(action, "icon_cost"),
+                    icon_label(&icon)
+                ),
+            ));
         }
         if let Some(roll) = authored_roll(action) {
             card = card.child(shell::prose(k, &roll));
@@ -3011,15 +3528,28 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
             card = card.child(shell::prose(k, &reason));
         }
         match action.get("target").and_then(Value::as_str) {
-            Some("self") => card = card.child(authored_button(k, label, &id, None, disabled, preview)),
+            Some("self") => {
+                card = card.child(authored_button(k, label, &id, None, disabled, preview))
+            }
             Some("actor") => {
                 for target in targets {
                     let target_id = string(&target, "id");
                     if !target_id.is_empty() {
                         let name = authored_label(&target, "name");
                         let kind = string(&target, "kind");
-                        let label = if kind.is_empty() { name } else { format!("{name} · {kind}") };
-                        card = card.child(authored_button(k, label, &id, Some(&target_id), disabled, preview));
+                        let label = if kind.is_empty() {
+                            name
+                        } else {
+                            format!("{name} · {kind}")
+                        };
+                        card = card.child(authored_button(
+                            k,
+                            label,
+                            &id,
+                            Some(&target_id),
+                            disabled,
+                            preview,
+                        ));
                     }
                 }
             }
@@ -3030,24 +3560,36 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
     column
 }
 
-fn authored_button(k: &Kit, label: String, action: &str, target: Option<&str>, disabled: bool, preview: bool) -> El {
+fn authored_button(
+    k: &Kit,
+    label: String,
+    action: &str,
+    target: Option<&str>,
+    disabled: bool,
+    preview: bool,
+) -> El {
     let mut button = Button::new(label)
         .variant(ButtonVariant::Outline)
         .disabled(disabled);
     if !preview {
         let body = authored_request(action, target);
         button = button.on_press(move |s: &mut Studio| {
-            if s.desk_face == DeskFace::Player && !crate::table::busy()
-                && desk_state(s).is_some_and(|state| !truth(state, "turn_pending")
-                    && state.get("seated") != Some(&Value::Bool(false))
-                    && campaign_ending(state).is_none())
+            if s.desk_face == DeskFace::Player
+                && !crate::table::busy()
+                && desk_state(s).is_some_and(|state| {
+                    !truth(state, "turn_pending")
+                        && state.get("seated") != Some(&Value::Bool(false))
+                        && campaign_ending(state).is_none()
+                })
             {
                 s.status.clear();
                 s.desk_act("/api/act", body.clone());
             }
         });
     }
-    button.build(k).key(format!("authored-send-{action}-{}", target.unwrap_or("")))
+    button
+        .build(k)
+        .key(format!("authored-send-{action}-{}", target.unwrap_or("")))
 }
 
 fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
@@ -3169,20 +3711,25 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             let openable: Vec<_> = if awaiting_glance(state) {
                 Vec::new()
             } else {
-                array(state, "places").into_iter()
+                array(state, "places")
+                    .into_iter()
                     .filter(|row| truth(row, "closer"))
                     .collect()
             };
             if !openable.is_empty() {
                 column = column.child(action_list(
-                    k, "Look closer", "places", state, "/api/examine", "feature", "examine",
+                    k,
+                    "Look closer",
+                    "places",
+                    state,
+                    "/api/examine",
+                    "feature",
+                    "examine",
                 ));
             }
             column = column.child(pool_abilities(s, k, state, &pc, &system));
             let pool = pc.get("pool").unwrap_or(&Value::Null);
-            let have = |name: &str| {
-                pool.get(name).and_then(Value::as_i64).unwrap_or(0) > 0
-            };
+            let have = |name: &str| pool.get(name).and_then(Value::as_i64).unwrap_or(0) > 0;
             if truth(&system, "hands") && truth(&pc, "in_combat") {
                 let (attribute, hint) = if have("Brawn") {
                     ("Brawn", "Brawn 1".to_string())
@@ -3200,7 +3747,10 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                     column = column.child(
                         play_face(k, &format!("Strike {}", string(&foe, "name")), &hint, false)
                             .on_press(move |s: &mut Studio| {
-                                s.desk_act("/api/strike", serde_json::json!({ "target": target, "attribute": attribute }));
+                                s.desk_act(
+                                    "/api/strike",
+                                    serde_json::json!({ "target": target, "attribute": attribute }),
+                                );
                             })
                             .key(format!("desk-strike-{id}")),
                     );
@@ -3225,117 +3775,122 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             }
         }
         PlayStrip::Attributes => {
-        let mut checks = Vec::new();
-        for (name, value) in ember_abilities(&pc, &system).into_iter().take(12) {
-            let label = format!("{name} {value}");
-            let ability = name.clone();
-            checks.push(
-                play_chip(k, &label, "d20", true)
-                    .on_press(move |s: &mut Studio| {
-                        s.desk_act(
-                            "/api/act",
-                            serde_json::json!({
-                                "type": "check",
-                                "ability": ability,
-                                "difficulty": "medium",
-                            }),
-                        );
-                    })
-                    .key(format!("check-{}", slug(&name))),
-            );
+            let mut checks = Vec::new();
+            for (name, value) in ember_abilities(&pc, &system).into_iter().take(12) {
+                let label = format!("{name} {value}");
+                let ability = name.clone();
+                checks.push(
+                    play_chip(k, &label, "d20", true)
+                        .on_press(move |s: &mut Studio| {
+                            s.desk_act(
+                                "/api/act",
+                                serde_json::json!({
+                                    "type": "check",
+                                    "ability": ability,
+                                    "difficulty": "medium",
+                                }),
+                            );
+                        })
+                        .key(format!("check-{}", slug(&name))),
+                );
+            }
+            column = column.child(chip_grid(checks, 3));
+            any = true;
+            let attack = ember_attack_label(&pc);
+            let mut moves = Vec::new();
+            if let Some(foe) = primary_enemy(state) {
+                let target = string(&foe, "id");
+                let key_id = target.clone();
+                moves.push(
+                    play_chip(k, &attack, "Attack roll", true)
+                        .on_press(move |s: &mut Studio| {
+                            s.desk_act(
+                                "/api/act",
+                                serde_json::json!({ "type": "attack", "target": target }),
+                            );
+                        })
+                        .key(format!("attack-{key_id}")),
+                );
+            } else {
+                moves.push(prompt_chip(k, &attack, "", "I attack …", "desk-attack"));
+            }
+            moves.push(prompt_chip(
+                k,
+                &label_of(&system, "look", "Look"),
+                "",
+                "I search the area.",
+                "desk-search",
+            ));
+            column = column.child(chip_grid(moves, 2));
         }
-        column = column.child(chip_grid(checks, 3));
-        any = true;
-        let attack = ember_attack_label(&pc);
-        let mut moves = Vec::new();
-        if let Some(foe) = primary_enemy(state) {
-            let target = string(&foe, "id");
-            let key_id = target.clone();
-            moves.push(
-                play_chip(k, &attack, "Attack roll", true)
+        PlayStrip::Sheet => {
+            let rows = sheet_checks(&pc, &system);
+            let limit = if percentile { usize::MAX } else { 12 };
+            let mut checks = Vec::new();
+            for (name, value) in rows.into_iter().take(limit) {
+                any = true;
+                let hint = if value.is_empty() {
+                    String::new()
+                } else {
+                    format!("{value}{}", if percentile { "%" } else { "" })
+                };
+                let ability = name.clone();
+                checks.push(
+                    play_chip(k, &name, &hint, true)
+                        .on_press(move |s: &mut Studio| {
+                            s.desk_act(
+                                "/api/act",
+                                serde_json::json!({
+                                    "type": "check",
+                                    "ability": ability,
+                                    "difficulty": if percentile { "regular" } else { "medium" },
+                                }),
+                            );
+                        })
+                        .key(format!("check-{}", slug(&name))),
+                );
+            }
+            if percentile {
+                any = true;
+                if let Some(luck) = pc.get("luck").filter(|value| !value.is_null()) {
+                    checks.push(
+                    play_chip(k, "Luck", &format!("{}%", value_text(luck)), true)
+                        .on_press(|s: &mut Studio| s.desk_act("/api/act",
+                            serde_json::json!({"type":"check","ability":"Luck","difficulty":"regular"})))
+                        .key("brp-luck"),
+                );
+                }
+                checks.push(prompt_chip(
+                    k,
+                    "Face the unnatural",
+                    "Sanity",
+                    "I steady myself against the unnatural and take the Sanity cost if it comes.",
+                    "brp-sanity",
+                ));
+            }
+            column = column.child(chip_grid(checks, 2));
+        }
+    }
+    if play_strip(&system) == PlayStrip::Sheet {
+        for foe in array(state, "enemies") {
+            let id = string(&foe, "id");
+            let name = string(&foe, "name");
+            if id.is_empty() {
+                continue;
+            }
+            any = true;
+            let target = id.clone();
+            column = column.child(
+                play_face(k, &format!("Attack {name}"), "Attack roll", false)
                     .on_press(move |s: &mut Studio| {
                         s.desk_act(
                             "/api/act",
                             serde_json::json!({ "type": "attack", "target": target }),
                         );
                     })
-                    .key(format!("attack-{key_id}")),
-            );
-        } else {
-            moves.push(prompt_chip(k, &attack, "", "I attack …", "desk-attack"));
-        }
-        moves.push(prompt_chip(
-            k,
-            &label_of(&system, "look", "Look"),
-            "",
-            "I search the area.",
-            "desk-search",
-        ));
-        column = column.child(chip_grid(moves, 2));
-        }
-        PlayStrip::Sheet => {
-        let rows = sheet_checks(&pc, &system);
-        let limit = if percentile { usize::MAX } else { 12 };
-        let mut checks = Vec::new();
-        for (name, value) in rows.into_iter().take(limit) {
-            any = true;
-            let hint = if value.is_empty() {
-                String::new()
-            } else {
-                format!("{value}{}", if percentile { "%" } else { "" })
-            };
-            let ability = name.clone();
-            checks.push(
-                play_chip(k, &name, &hint, true)
-                    .on_press(move |s: &mut Studio| {
-                        s.desk_act(
-                            "/api/act",
-                            serde_json::json!({
-                                "type": "check",
-                                "ability": ability,
-                                "difficulty": if percentile { "regular" } else { "medium" },
-                            }),
-                        );
-                    })
-                    .key(format!("check-{}", slug(&name))),
+                    .key(format!("attack-{id}")),
             );
         }
-        if percentile {
-            any = true;
-            if let Some(luck) = pc.get("luck").filter(|value| !value.is_null()) {
-                checks.push(
-                    play_chip(k, "Luck", &format!("{}%", value_text(luck)), true)
-                        .on_press(|s: &mut Studio| s.desk_act("/api/act",
-                            serde_json::json!({"type":"check","ability":"Luck","difficulty":"regular"})))
-                        .key("brp-luck"),
-                );
-            }
-            checks.push(prompt_chip(k, "Face the unnatural", "Sanity",
-                "I steady myself against the unnatural and take the Sanity cost if it comes.", "brp-sanity"));
-        }
-        column = column.child(chip_grid(checks, 2));
-        }
-    }
-    if play_strip(&system) == PlayStrip::Sheet {
-    for foe in array(state, "enemies") {
-        let id = string(&foe, "id");
-        let name = string(&foe, "name");
-        if id.is_empty() {
-            continue;
-        }
-        any = true;
-        let target = id.clone();
-        column = column.child(
-            play_face(k, &format!("Attack {name}"), "Attack roll", false)
-                .on_press(move |s: &mut Studio| {
-                    s.desk_act(
-                        "/api/act",
-                        serde_json::json!({ "type": "attack", "target": target }),
-                    );
-                })
-                .key(format!("attack-{id}")),
-        );
-    }
     }
     if any { Some(column) } else { None }
 }
@@ -3352,28 +3907,52 @@ fn family_suggestions(k: &Kit, state: &Value, pc: &Value, system: &Value) -> Opt
             if family == "fifth" {
                 push("Check", "Check …", "Ability or skill", false);
                 push("Save", "Save …", "Saving throw", false);
-                push("Perception", "Make a Perception check …", "Look / notice", false);
+                push(
+                    "Perception",
+                    "Make a Perception check …",
+                    "Look / notice",
+                    false,
+                );
             } else if family == "osr" {
-                for (label, phrase) in [("Search", "Search the room …"),
-                    ("Listen", "Listen at the door …"), ("Force door", "Force the door …")] {
+                for (label, phrase) in [
+                    ("Search", "Search the room …"),
+                    ("Listen", "Listen at the door …"),
+                    ("Force door", "Force the door …"),
+                ] {
                     push(label, phrase, "Dungeon chance", false);
                 }
             }
             for (name, value) in pairs(pc.get("saves")).into_iter().take(6) {
-                push(&format!("Save · {name}"), &format!("Save {name} …"), &value, false);
+                push(
+                    &format!("Save · {name}"),
+                    &format!("Save {name} …"),
+                    &value,
+                    false,
+                );
             }
             let skills = if family == "osr" {
-                pc.get("thief_skills").filter(|value| value.is_object()).or_else(|| pc.get("skills"))
-            } else { pc.get("skills") };
+                pc.get("thief_skills")
+                    .filter(|value| value.is_object())
+                    .or_else(|| pc.get("skills"))
+            } else {
+                pc.get("skills")
+            };
             for (name, value) in pairs(skills).into_iter().take(8) {
                 let verb = if family == "osr" { "Use" } else { "Check" };
                 push(&name, &format!("{verb} {name} …"), &value, false);
             }
         }
         "fourth" => {
-            let empty = pc.get("surges").and_then(Value::as_i64).is_some_and(|count| count <= 0);
-            push("Spend healing surge", "Spend a healing surge to regain hit points.",
-                if empty { "No surges left" } else { "" }, empty);
+            let empty = pc
+                .get("surges")
+                .and_then(Value::as_i64)
+                .is_some_and(|count| count <= 0);
+            push(
+                "Spend healing surge",
+                "Spend a healing surge to regain hit points.",
+                if empty { "No surges left" } else { "" },
+                empty,
+            );
             let mut powers = array_strings(pc.get("powers"));
             if powers.is_empty() {
                 powers = array_strings(pc.get("traits"));
@@ -3382,7 +3961,12 @@ fn family_suggestions(k: &Kit, state: &Value, pc: &Value, system: &Value) -> Opt
                 push("Use encounter power …", "Use encounter power …", "", false);
             }
             for name in powers {
-                push(&format!("Use encounter power · {name}"), &format!("Use encounter power {name}."), "", false);
+                push(
+                    &format!("Use encounter power · {name}"),
+                    &format!("Use encounter power {name}."),
+                    "",
+                    false,
+                );
             }
         }
         "fitd" => {
@@ -3395,18 +3979,37 @@ fn family_suggestions(k: &Kit, state: &Value, pc: &Value, system: &Value) -> Opt
         "gumshoe" => {
             for (name, value) in pairs(pc.get("investigative").or_else(|| pc.get("skills"))) {
                 let empty = value.parse::<i32>().unwrap_or(0) <= 0;
-                push(&format!("Spend · {name}"), &format!("Spend 1 {name} to …"),
-                    if empty { "No points left" } else { &value }, empty);
+                push(
+                    &format!("Spend · {name}"),
+                    &format!("Spend 1 {name} to …"),
+                    if empty { "No points left" } else { &value },
+                    empty,
+                );
             }
             for (name, value) in pairs(pc.get("general").or_else(|| pc.get("pools"))) {
-                push(&format!("Test · {name}"), &format!("Test {name} difficulty …"), &value, false);
+                push(
+                    &format!("Test · {name}"),
+                    &format!("Test {name} difficulty …"),
+                    &value,
+                    false,
+                );
             }
         }
         "ore" => {
             push("Declare set", "I declare a set: …", "Width × height", false);
-            push("Strike", "I Strike with …", "Width damage · height location", false);
+            push(
+                "Strike",
+                "I Strike with …",
+                "Width damage · height location",
+                false,
+            );
             for (name, value) in pairs(pc.get("skills").or_else(|| pc.get("abilities"))) {
-                push(&format!("Declare · {name}"), &format!("I declare {name} ({value}d) to …"), "Pool", false);
+                push(
+                    &format!("Declare · {name}"),
+                    &format!("I declare {name} ({value}d) to …"),
+                    "Pool",
+                    false,
+                );
             }
         }
         "tiny" => {
@@ -3417,31 +4020,60 @@ fn family_suggestions(k: &Kit, state: &Value, pc: &Value, system: &Value) -> Opt
                 ("Attack + Advantage", "I attack with advantage", "3d6"),
                 ("Focus", "I focus", "Next test succeeds on 4+"),
                 ("Evade", "I evade", "Test to avoid each hit"),
-            ] { push(name, phrase, hint, false); }
+            ] {
+                push(name, phrase, hint, false);
+            }
         }
         "icrpg" => {
-            let target = state.get("location").map(|place| number(place, "target")).unwrap_or_default();
+            let target = state
+                .get("location")
+                .map(|place| number(place, "target"))
+                .unwrap_or_default();
             let stats = pairs(pc.get("stats").or_else(|| pc.get("modifiers")));
-            if stats.is_empty() { push("Attempt", "I attempt", "d20 + stat vs room target", false); }
+            if stats.is_empty() {
+                push("Attempt", "I attempt", "d20 + stat vs room target", false);
+            }
             for (name, value) in stats {
-                push(&format!("Attempt {name}"), &format!("I attempt with {name}"), &format!("{value} · Target {target}"), false);
+                push(
+                    &format!("Attempt {name}"),
+                    &format!("I attempt with {name}"),
+                    &format!("{value} · Target {target}"),
+                    false,
+                );
             }
             push("Easy attempt", "I attempt easy", "Target − 3", false);
             push("Hard attempt", "I attempt hard", "Target + 3", false);
-            push("Roll effort", "I roll effort", "Effort die vs hearts", false);
+            push(
+                "Roll effort",
+                "I roll effort",
+                "Effort die vs hearts",
+                false,
+            );
         }
         "gurps" => {
             for (name, value) in pairs(pc.get("skills")) {
-                push(&name, &format!("I use {name}"), &format!("3d6 ≤ {value}"), false);
+                push(
+                    &name,
+                    &format!("I use {name}"),
+                    &format!("3d6 ≤ {value}"),
+                    false,
+                );
             }
             for (label, phrase, hint) in [
                 ("Attack", "I attack", "One strike"),
                 ("All-Out Attack", "I all-out attack", "No active defense"),
                 ("All-Out Defense", "I all-out defend", "Better defenses"),
-                ("Move", "I move", "Change position"), ("Aim", "I aim", "Prepare a shot"),
+                ("Move", "I move", "Change position"),
+                ("Aim", "I aim", "Prepare a shot"),
                 ("Ready", "I ready", "Draw or prepare"),
-            ] { push(label, phrase, hint, false); }
-            for (label, phrase) in [("Dodge","I dodge"),("Parry","I parry"),("Block","I block")] {
+            ] {
+                push(label, phrase, hint, false);
+            }
+            for (label, phrase) in [
+                ("Dodge", "I dodge"),
+                ("Parry", "I parry"),
+                ("Block", "I block"),
+            ] {
                 if let Some(score) = pc.get("stats").and_then(|stats| stats.get(label)) {
                     push(label, phrase, &value_text(score), false);
                 }
@@ -3454,39 +4086,78 @@ fn family_suggestions(k: &Kit, state: &Value, pc: &Value, system: &Value) -> Opt
             let best = skills.first();
             for (attr, dots) in attributes {
                 if let Some((skill, rating)) = best {
-                    let pool = dots.parse::<i32>().unwrap_or(0) + rating.parse::<i32>().unwrap_or(0);
-                    push(&format!("{attr}+{skill}"), &format!("I roll {attr}+{skill} to …"), &format!("{pool} dice"), false);
+                    let pool =
+                        dots.parse::<i32>().unwrap_or(0) + rating.parse::<i32>().unwrap_or(0);
+                    push(
+                        &format!("{attr}+{skill}"),
+                        &format!("I roll {attr}+{skill} to …"),
+                        &format!("{pool} dice"),
+                        false,
+                    );
                 } else {
                     push(&attr, &format!("I roll {attr}+Ability to …"), &dots, false);
                 }
             }
-            if pc.get("fp").and_then(Value::as_i64)
-                .or_else(|| pc.get("pools").and_then(|pools| pools.get("willpower")).and_then(Value::as_i64))
-                .is_some_and(|points| points > 0) {
+            if pc
+                .get("fp")
+                .and_then(Value::as_i64)
+                .or_else(|| {
+                    pc.get("pools")
+                        .and_then(|pools| pools.get("willpower"))
+                        .and_then(Value::as_i64)
+                })
+                .is_some_and(|points| points > 0)
+            {
                 push("Spend Willpower", "I spend Willpower to …", "", false);
             }
         }
         "amber" => {
             let attrs = array_strings(system.get("attributes"));
-            let attrs = if attrs.is_empty() { ["Psyche", "Strength", "Endurance", "Warfare"].map(str::to_string).to_vec() } else { attrs };
+            let attrs = if attrs.is_empty() {
+                ["Psyche", "Strength", "Endurance", "Warfare"]
+                    .map(str::to_string)
+                    .to_vec()
+            } else {
+                attrs
+            };
             for attr in attrs {
-                push(&format!("Contest · {attr}"), &format!("I contest {attr} …"), "Rank compare", false);
+                push(
+                    &format!("Contest · {attr}"),
+                    &format!("I contest {attr} …"),
+                    "Rank compare",
+                    false,
+                );
             }
             for (label, phrase) in [
-                ("attribute", "I change the footing — test a different attribute …"),
+                (
+                    "attribute",
+                    "I change the footing — test a different attribute …",
+                ),
                 ("help", "I change the footing by getting help …"),
                 ("cheat", "I change the footing by cheating …"),
                 ("leave", "I leave the contest …"),
-            ] { push(&format!("Footing · {label}"), phrase, "Change the footing", false); }
+            ] {
+                push(
+                    &format!("Footing · {label}"),
+                    phrase,
+                    "Change the footing",
+                    false,
+                );
+            }
         }
         _ => return None,
     }
     let mut column = col().w_full().gap(6.0).key(format!("moves-{family}"));
     for (index, (label, phrase, hint, disabled)) in rows.into_iter().enumerate() {
-        column = column.child(Button::new(label)
-            .variant(ButtonVariant::Outline).disabled(disabled)
-            .on_press(move |s: &mut Studio| s.desk_prompt(&phrase))
-            .build(k).help(hint).key(format!("move-{family}-{index}")));
+        column = column.child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .disabled(disabled)
+                .on_press(move |s: &mut Studio| s.desk_prompt(&phrase))
+                .build(k)
+                .help(hint)
+                .key(format!("move-{family}-{index}")),
+        );
     }
     Some(column)
 }
@@ -3497,68 +4168,127 @@ fn pool_abilities(s: &Studio, k: &Kit, state: &Value, pc: &Value, system: &Value
     let mut list = col().w_full().gap(6.0);
     for card in array(state, "hand") {
         let item = string(&card, "id");
-        if item.is_empty() || (truth(system, "hands") && truth(pc, "in_combat")
-            && !active.iter().any(|hand| string(hand, "id") == item && truth(hand, "ready")))
+        if item.is_empty()
+            || (truth(system, "hands")
+                && truth(pc, "in_combat")
+                && !active
+                    .iter()
+                    .any(|hand| string(hand, "id") == item && truth(hand, "ready")))
         {
             continue;
         }
         for ability in array(&card, "abilities") {
             let name = string(&ability, "name");
             let needs_target = truth(&ability, "needs_target");
-            if name.is_empty() || !truth(&ability, "affordable") || (needs_target && enemies.is_empty()) {
+            if name.is_empty()
+                || !truth(&ability, "affordable")
+                || (needs_target && enemies.is_empty())
+            {
                 continue;
             }
             let key = format!("ability-{item}-{}", slug(&name));
             let pick_item = item.clone();
             let pick_name = name.clone();
             let default = (needs_target && enemies.len() == 1)
-                .then(|| string(&enemies[0], "id")).filter(|id| !id.is_empty());
+                .then(|| string(&enemies[0], "id"))
+                .filter(|id| !id.is_empty());
             list = list.child(
                 play_face(k, &name, &string(&card, "name"), false)
                     .on_press(move |s: &mut Studio| {
                         s.desk_ability = Some(crate::model::AbilityDraft {
-                            item: pick_item.clone(), ability: pick_name.clone(), target: default.clone(), extra: 0,
+                            item: pick_item.clone(),
+                            ability: pick_name.clone(),
+                            target: default.clone(),
+                            extra: 0,
                         });
                     })
                     .key(key),
             );
-            let Some(draft) = s.desk_ability.as_ref().filter(|d| d.item == item && d.ability == name) else {
+            let Some(draft) = s
+                .desk_ability
+                .as_ref()
+                .filter(|d| d.item == item && d.ability == name)
+            else {
                 continue;
             };
-            let cost = ability.get("cost").and_then(Value::as_object).cloned().unwrap_or_default();
-            let attr = ability.pointer("/check/ability").and_then(Value::as_str).unwrap_or("");
+            let cost = ability
+                .get("cost")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let attr = ability
+                .pointer("/check/ability")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let need = cost.get(attr).and_then(Value::as_i64).unwrap_or(0);
-            let have = pc.get("pool").and_then(|pool| pool.get(attr)).and_then(Value::as_i64).unwrap_or(0);
-            let max = if attr.is_empty() { 0 } else { (have - need).clamp(0, 3) };
+            let have = pc
+                .get("pool")
+                .and_then(|pool| pool.get(attr))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let max = if attr.is_empty() {
+                0
+            } else {
+                (have - need).clamp(0, 3)
+            };
             let extra = draft.extra.clamp(0, max);
-            let cost_line = cost.iter().map(|(attr, n)| format!("{attr} {n}")).collect::<Vec<_>>().join(" · ");
-            let mut confirm = col().w_full().gap(6.0).padding(8.0)
+            let cost_line = cost
+                .iter()
+                .map(|(attr, n)| format!("{attr} {n}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let mut confirm = col()
+                .w_full()
+                .gap(6.0)
+                .padding(8.0)
                 .child(shell::kicker(k, "Confirm ability"))
                 .child(shell::prose(k, &format!("Spends · {cost_line}")));
             if needs_target {
                 for enemy in &enemies {
                     let id = string(enemy, "id");
-                    if id.is_empty() { continue; }
+                    if id.is_empty() {
+                        continue;
+                    }
                     let selected = draft.target.as_deref() == Some(id.as_str());
                     let key = format!("ability-target-{id}");
-                    confirm = confirm.child(play_face(k, &string(enemy, "name"), "Target", selected)
-                        .on_press(move |s: &mut Studio| {
-                            if let Some(d) = s.desk_ability.as_mut() { d.target = Some(id.clone()); }
-                        }).key(key));
+                    confirm = confirm.child(
+                        play_face(k, &string(enemy, "name"), "Target", selected)
+                            .on_press(move |s: &mut Studio| {
+                                if let Some(d) = s.desk_ability.as_mut() {
+                                    d.target = Some(id.clone());
+                                }
+                            })
+                            .key(key),
+                    );
                 }
             }
             if max > 0 {
                 let mut options = row().gap(4.0);
                 for amount in 0..=max {
-                    options = options.child(Button::new(format!("+{amount}"))
-                        .variant(if amount == extra { ButtonVariant::Submit } else { ButtonVariant::Outline })
-                        .on_press(move |s: &mut Studio| {
-                            if let Some(d) = s.desk_ability.as_mut() { d.extra = amount; }
-                        }).build(k).key(format!("ability-pour-{amount}")));
+                    options = options.child(
+                        Button::new(format!("+{amount}"))
+                            .variant(if amount == extra {
+                                ButtonVariant::Submit
+                            } else {
+                                ButtonVariant::Outline
+                            })
+                            .on_press(move |s: &mut Studio| {
+                                if let Some(d) = s.desk_ability.as_mut() {
+                                    d.extra = amount;
+                                }
+                            })
+                            .build(k)
+                            .key(format!("ability-pour-{amount}")),
+                    );
                 }
-                confirm = confirm.child(shell::prose(k, &format!("Pour · {attr}"))).child(options);
+                confirm = confirm
+                    .child(shell::prose(k, &format!("Pour · {attr}")))
+                    .child(options);
             }
-            let target = draft.target.clone().filter(|id| enemies.iter().any(|e| string(e, "id") == *id));
+            let target = draft
+                .target
+                .clone()
+                .filter(|id| enemies.iter().any(|e| string(e, "id") == *id));
             let mut spend = Value::Null;
             if extra > 0 {
                 let mut cost = cost;
@@ -3566,19 +4296,30 @@ fn pool_abilities(s: &Studio, k: &Kit, state: &Value, pc: &Value, system: &Value
                 spend = Value::Object(cost);
             }
             let body = serde_json::json!({"item": item, "ability": name, "target": target, "spend": spend});
-            list = list.child(confirm.child(
-                row().gap(6.0)
-                    .child(Button::new("Cancel").variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut Studio| s.desk_ability = None)
-                        .build(k).key("ability-cancel"))
-                    .child(Button::new(if attr.is_empty() { "Play" } else { "Roll" })
-                        .variant(ButtonVariant::Submit)
-                        .disabled(needs_target && target.is_none())
-                        .on_press(move |s: &mut Studio| {
-                            s.desk_ability = None;
-                            s.desk_act("/api/use", body.clone());
-                        }).build(k).key("ability-commit")),
-            ));
+            list = list.child(
+                confirm.child(
+                    row()
+                        .gap(6.0)
+                        .child(
+                            Button::new("Cancel")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(|s: &mut Studio| s.desk_ability = None)
+                                .build(k)
+                                .key("ability-cancel"),
+                        )
+                        .child(
+                            Button::new(if attr.is_empty() { "Play" } else { "Roll" })
+                                .variant(ButtonVariant::Submit)
+                                .disabled(needs_target && target.is_none())
+                                .on_press(move |s: &mut Studio| {
+                                    s.desk_ability = None;
+                                    s.desk_act("/api/use", body.clone());
+                                })
+                                .build(k)
+                                .key("ability-commit"),
+                        ),
+                ),
+            );
         }
     }
     list
@@ -3609,10 +4350,10 @@ fn play_strip(system: &Value) -> PlayStrip {
                 };
             }
             "ember" | "ember-lite" | "d20" | "fifth" | "fourth" | "osr" => {
-                return PlayStrip::Attributes
+                return PlayStrip::Attributes;
             }
             "percentile" | "brp" | "coc7" | "highest" | "spend" | "gumshoe" => {
-                return PlayStrip::Sheet
+                return PlayStrip::Sheet;
             }
             _ => {}
         }
@@ -3625,12 +4366,20 @@ fn play_strip(system: &Value) -> PlayStrip {
 }
 
 fn signed_num(n: i64) -> String {
-    if n >= 0 { format!("+{n}") } else { n.to_string() }
+    if n >= 0 {
+        format!("+{n}")
+    } else {
+        n.to_string()
+    }
 }
 
 fn ability_score(pc: &Value, name: &str) -> i64 {
     for key in ["abilities", "modifiers", "attributes", "stats"] {
-        if let Some(score) = pc.get(key).and_then(|map| map.get(name)).and_then(Value::as_i64) {
+        if let Some(score) = pc
+            .get(key)
+            .and_then(|map| map.get(name))
+            .and_then(Value::as_i64)
+        {
             return score;
         }
     }
@@ -3700,12 +4449,31 @@ fn sheet_checks(pc: &Value, system: &Value) -> Vec<(String, String)> {
             let skills = pairs(pc.get("skills"));
             let mut rows = Vec::new();
             for name in [
-                "Spot Hidden", "Listen", "Library Use", "Psychology", "Persuade", "Charm",
-                "Intimidate", "Fast Talk", "Stealth", "Fighting", "Fighting (Brawl)",
-                "Firearms (Handgun)", "Firearms (Rifle/Shotgun)", "Dodge", "First Aid",
-                "Medicine", "Occult", "History", "Navigate", "Track",
+                "Spot Hidden",
+                "Listen",
+                "Library Use",
+                "Psychology",
+                "Persuade",
+                "Charm",
+                "Intimidate",
+                "Fast Talk",
+                "Stealth",
+                "Fighting",
+                "Fighting (Brawl)",
+                "Firearms (Handgun)",
+                "Firearms (Rifle/Shotgun)",
+                "Dodge",
+                "First Aid",
+                "Medicine",
+                "Occult",
+                "History",
+                "Navigate",
+                "Track",
             ] {
-                if let Some(skill) = skills.iter().find(|(skill, _)| skill.eq_ignore_ascii_case(name)) {
+                if let Some(skill) = skills
+                    .iter()
+                    .find(|(skill, _)| skill.eq_ignore_ascii_case(name))
+                {
                     if !rows.contains(skill) {
                         rows.push(skill.clone());
                     }
@@ -3713,11 +4481,16 @@ fn sheet_checks(pc: &Value, system: &Value) -> Vec<(String, String)> {
             }
             if rows.len() < 4 {
                 let mut other = skills;
-                other.sort_by_key(|(_, value)| std::cmp::Reverse(value.parse::<i32>().unwrap_or(0)));
+                other
+                    .sort_by_key(|(_, value)| std::cmp::Reverse(value.parse::<i32>().unwrap_or(0)));
                 for skill in other {
-                    if rows.len() >= 8 { break; }
-                    if !skill.0.eq_ignore_ascii_case("Luck") && skill.1.parse::<i32>().unwrap_or(0) > 0
-                        && !rows.contains(&skill) {
+                    if rows.len() >= 8 {
+                        break;
+                    }
+                    if !skill.0.eq_ignore_ascii_case("Luck")
+                        && skill.1.parse::<i32>().unwrap_or(0) > 0
+                        && !rows.contains(&skill)
+                    {
                         rows.push(skill);
                     }
                 }
@@ -3870,8 +4643,14 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
     let ac = int_of(&pending, "effective_ac");
     // D-038: the engine says whether a counter may still be tried this round. A spent
     // round, or a failed counter (the hit lands), offers no reaction buttons at all.
-    let counter = pc.pointer("/phase/reaction").cloned().unwrap_or(Value::Null);
-    let counter_open = counter.get("allowed").and_then(Value::as_bool).unwrap_or(true);
+    let counter = pc
+        .pointer("/phase/reaction")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let counter_open = counter
+        .get("allowed")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let counter_reason = string(&counter, "reason");
     let lands = truth(&pending, "hit_lands");
     if pending.is_object() {
@@ -3894,18 +4673,32 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
                     let faces = theater_d20_faces(&pending, face);
                     d20_plates(k, &faces, chrome, &die_kinds_wire(Some(state)), None)
                 })
-                .child(shell::prose(k, &if lands {
-                    // The engine's own line: "You failed to dodge — the blow lands."
-                    let told = string(&pending, "hit_text");
-                    if told.is_empty() { counter_reason.clone() } else { told }
-                } else if hit {
-                    match (defence > 0, counter_open) {
-                        (true, true) => "Still hits — spend more or take it".to_string(),
-                        (true, false) => "Still hits — take the blow".to_string(),
-                        (false, _) => "Would hit".to_string(),
-                    }
-                } else if defence > 0 { "You slip it".to_string() } else { "Would miss".to_string() }))
-                .child(shell::prose(k, &format!("d20 {face} {} vs AC {ac}", signed_num(to_hit)))),
+                .child(shell::prose(
+                    k,
+                    &if lands {
+                        // The engine's own line: "You failed to dodge — the blow lands."
+                        let told = string(&pending, "hit_text");
+                        if told.is_empty() {
+                            counter_reason.clone()
+                        } else {
+                            told
+                        }
+                    } else if hit {
+                        match (defence > 0, counter_open) {
+                            (true, true) => "Still hits — spend more or take it".to_string(),
+                            (true, false) => "Still hits — take the blow".to_string(),
+                            (false, _) => "Would hit".to_string(),
+                        }
+                    } else if defence > 0 {
+                        "You slip it".to_string()
+                    } else {
+                        "Would miss".to_string()
+                    },
+                ))
+                .child(shell::prose(
+                    k,
+                    &format!("d20 {face} {} vs AC {ac}", signed_num(to_hit)),
+                )),
         );
         if !counter_open && !lands && !counter_reason.is_empty() {
             column = column.child(shell::prose(k, &counter_reason).key("reaction-spent"));
@@ -3926,7 +4719,9 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
         Vec::new()
     } else if pending.get("reactions").is_some_and(Value::is_array) {
         array(&pending, "reactions")
-    } else { array(&pc, "reactions") };
+    } else {
+        array(&pc, "reactions")
+    };
     if pending.is_null() {
         return shell::prose(k, "No reaction is waiting.");
     }
@@ -3942,12 +4737,19 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
         let used = array_strings(pending.get("used")).contains(&id);
         let pool = pc.get("pool").unwrap_or(&Value::Null);
         let costs = reaction.get("cost").and_then(Value::as_object);
-        let shortages = costs.into_iter().flatten().filter_map(|(name, cost)| {
-            let missing = cost.as_i64().unwrap_or(0) - int_of(pool, name);
-            (missing > 0).then(|| format!("{name} {missing}"))
-        }).collect::<Vec<_>>();
-        let spend = pairs(reaction.get("cost")).into_iter().map(|(attr, cost)| format!("{attr} {cost}"))
-            .collect::<Vec<_>>().join(", ");
+        let shortages = costs
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, cost)| {
+                let missing = cost.as_i64().unwrap_or(0) - int_of(pool, name);
+                (missing > 0).then(|| format!("{name} {missing}"))
+            })
+            .collect::<Vec<_>>();
+        let spend = pairs(reaction.get("cost"))
+            .into_iter()
+            .map(|(attr, cost)| format!("{attr} {cost}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let added = int_of(&reaction, "defence");
         let raised_ac = ac + added;
         let preview = "you roll to hold";
@@ -3972,22 +4774,46 @@ fn reactions_block(s: &Studio, k: &Kit, state: &Value) -> El {
         );
         if s.desk_reaction.as_deref() == Some(id.as_str()) {
             let detail = string(&reaction, "text");
-            column = column.child(col().w_full().gap(6.0).padding(8.0)
-                .child(shell::kicker(k, &name))
-                .child(shell::prose(k, &detail))
-                .child(shell::prose(k, &format!(
-                    "{} · you roll against the blow · AC {ac} → {raised_ac} if it holds",
-                    if spend.is_empty() { "Free" } else { &spend })))
-                .child(row().gap(6.0)
-                    .child(Button::new("Cancel").variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut Studio| s.desk_reaction = None)
-                        .build(k).key("react-cancel"))
-                    .child(Button::new("React").variant(ButtonVariant::Submit)
-                        .disabled(crate::table::busy())
-                        .on_press(move |s: &mut Studio| {
-                            s.desk_reaction = None;
-                            s.desk_act("/api/react", serde_json::json!({ "reaction": id }));
-                        }).build(k).key("react-confirm"))));
+            column = column.child(
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .padding(8.0)
+                    .child(shell::kicker(k, &name))
+                    .child(shell::prose(k, &detail))
+                    .child(shell::prose(
+                        k,
+                        &format!(
+                            "{} · you roll against the blow · AC {ac} → {raised_ac} if it holds",
+                            if spend.is_empty() { "Free" } else { &spend }
+                        ),
+                    ))
+                    .child(
+                        row()
+                            .gap(6.0)
+                            .child(
+                                Button::new("Cancel")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(|s: &mut Studio| s.desk_reaction = None)
+                                    .build(k)
+                                    .key("react-cancel"),
+                            )
+                            .child(
+                                Button::new("React")
+                                    .variant(ButtonVariant::Submit)
+                                    .disabled(crate::table::busy())
+                                    .on_press(move |s: &mut Studio| {
+                                        s.desk_reaction = None;
+                                        s.desk_act(
+                                            "/api/react",
+                                            serde_json::json!({ "reaction": id }),
+                                        );
+                                    })
+                                    .build(k)
+                                    .key("react-confirm"),
+                            ),
+                    ),
+            );
         }
     }
     column
@@ -4010,7 +4836,11 @@ fn portrait_tile(s: &Studio, k: &Kit, url: &str, name: &str, live: bool) -> El {
     if let Some(pixels) = live.then(|| portrait_art(s, url)).flatten() {
         return tile.pixels_fit(&pixels, SurfaceFit::Fill);
     }
-    col().size(PORTRAIT_W, PORTRAIT_H).radius(4.0).center().fill(shell::color("#1f1c19"))
+    col()
+        .size(PORTRAIT_W, PORTRAIT_H)
+        .radius(4.0)
+        .center()
+        .fill(shell::color("#1f1c19"))
         .child(display(k, &initials(name), 22.0).color(shell::color("#C6A15A")))
 }
 
@@ -4018,8 +4848,10 @@ fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let system = state.get("system").cloned().unwrap_or(Value::Null);
     let kind = string(&system, "sheet");
-    let separate_portrait = s.desk_face == DeskFace::Player && placed_on_player_rail(s, state, "portrait");
-    let separate_name = s.desk_face == DeskFace::Player && placed_on_player_rail(s, state, "character_name");
+    let separate_portrait =
+        s.desk_face == DeskFace::Player && placed_on_player_rail(s, state, "portrait");
+    let separate_name =
+        s.desk_face == DeskFace::Player && placed_on_player_rail(s, state, "character_name");
     let mut column = col().w_full().min_w(0.0).gap(10.0);
     let authored = authored_panel(state).is_some();
     let show_body = !authored && !matches!(kind.as_str(), "highest" | "fudge" | "rank" | "quorum");
@@ -4027,7 +4859,9 @@ fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
         && !matches!(kind.as_str(), "highest" | "fudge" | "quorum")
         && !truth_false(&system, "sanity");
     let mut heading = row().w_full().gap(12.0).items_start();
-    let pixels = (!separate_portrait).then(|| portrait_art(s, &string(&pc, "portrait"))).flatten();
+    let pixels = (!separate_portrait)
+        .then(|| portrait_art(s, &string(&pc, "portrait")))
+        .flatten();
     let has_portrait = pixels.is_some();
     if let Some(pixels) = pixels {
         heading = heading.child(portrait_plate().pixels_fit(&pixels, SurfaceFit::Fill));
@@ -4084,7 +4918,10 @@ fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
         "quorum" => quorum_sheet(k, &pc),
         _ => d20_sheet(k, &pc, &system),
     });
-    if let Some(details) = state.get("sheet_schema").and_then(|schema| crate::chargen::details_view(k, schema, &pc)) {
+    if let Some(details) = state
+        .get("sheet_schema")
+        .and_then(|schema| crate::chargen::details_view(k, schema, &pc))
+    {
         column = column.child(details.key("sheet-details"));
     }
     column
@@ -4093,7 +4930,12 @@ fn sheet_block(s: &Studio, k: &Kit, state: &Value) -> El {
 fn percentile_sheet(k: &Kit, pc: &Value) -> El {
     let mut column = stat_rows(k, pairs(pc.get("characteristics")));
     let mut facts = Vec::new();
-    for (label, key) in [("MOV", "mov"), ("Build", "build"), ("DB", "damage_bonus"), ("Luck", "luck")] {
+    for (label, key) in [
+        ("MOV", "mov"),
+        ("Build", "build"),
+        ("DB", "damage_bonus"),
+        ("Luck", "luck"),
+    ] {
         let value = number(pc, key);
         if !value.is_empty() {
             facts.push((label.to_string(), value));
@@ -4103,7 +4945,10 @@ fn percentile_sheet(k: &Kit, pc: &Value) -> El {
         column = column.child(stat_rows(k, facts));
     }
     if let Some(current) = pc.get("magic_points").and_then(Value::as_i64) {
-        let max = pc.get("max_magic_points").and_then(Value::as_i64).unwrap_or(current);
+        let max = pc
+            .get("max_magic_points")
+            .and_then(Value::as_i64)
+            .unwrap_or(current);
         column = column.child(meter(k, "Magic", current, max, "#7a6bb5"));
     }
     let job = string(pc, "occupation");
@@ -4112,31 +4957,64 @@ fn percentile_sheet(k: &Kit, pc: &Value) -> El {
     }
     let occupation = array_strings(pc.get("occupation_skills"));
     if !occupation.is_empty() {
-        column = column.child(shell::kicker(k, "Occupation skills"))
-            .child(stat_rows(k, occupation.into_iter().map(|name| {
-                let score = pc.get("skills").map(|skills| number(skills, &name)).unwrap_or_default();
-                (name, if score.is_empty() { "—".into() } else { score })
-            }).collect()));
+        column = column
+            .child(shell::kicker(k, "Occupation skills"))
+            .child(stat_rows(
+                k,
+                occupation
+                    .into_iter()
+                    .map(|name| {
+                        let score = pc
+                            .get("skills")
+                            .map(|skills| number(skills, &name))
+                            .unwrap_or_default();
+                        (
+                            name,
+                            if score.is_empty() {
+                                "—".into()
+                            } else {
+                                score
+                            },
+                        )
+                    })
+                    .collect(),
+            ));
     }
     let weapons = array(pc, "weapons");
     if !weapons.is_empty() {
-        let notes: Vec<String> = weapons.iter().filter_map(|weapon| {
-            let line = if let Some(text) = weapon.as_str() {
-                text.to_string()
-            } else {
-                ["name", "skill", "damage", "range", "ammo"].into_iter()
-                    .map(|field| weapon.get(field).filter(|v| !v.is_null()).map(value_text).unwrap_or_default())
-                    .filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ")
-            };
-            (!line.is_empty()).then_some(line)
-        }).collect();
+        let notes: Vec<String> = weapons
+            .iter()
+            .filter_map(|weapon| {
+                let line = if let Some(text) = weapon.as_str() {
+                    text.to_string()
+                } else {
+                    ["name", "skill", "damage", "range", "ammo"]
+                        .into_iter()
+                        .map(|field| {
+                            weapon
+                                .get(field)
+                                .filter(|v| !v.is_null())
+                                .map(value_text)
+                                .unwrap_or_default()
+                        })
+                        .filter(|text| !text.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                };
+                (!line.is_empty()).then_some(line)
+            })
+            .collect();
         if !notes.is_empty() {
-            column = column.child(shell::kicker(k, "Weapons")).child(sheet_notes(k, &notes));
+            column = column
+                .child(shell::kicker(k, "Weapons"))
+                .child(sheet_notes(k, &notes));
         }
     }
     let backstory = pairs(pc.get("backstory"));
     if !backstory.is_empty() {
-        column = column.child(shell::kicker(k, "Background")).child(stat_rows(k, backstory));
+        column = column
+            .child(shell::kicker(k, "Background"))
+            .child(stat_rows(k, backstory));
     }
     column.child(stat_rows(k, pairs(pc.get("skills"))))
 }
@@ -4162,7 +5040,12 @@ fn face_used(face: &Value) -> i64 {
     DICE_FACE_ATTRS
         .iter()
         .chain(std::iter::once(&"Resolve"))
-        .map(|attribute| face.get(*attribute).and_then(Value::as_i64).unwrap_or(0).max(0))
+        .map(|attribute| {
+            face.get(*attribute)
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0)
+        })
         .sum::<i64>()
         .min(DICE_FACE_CAP)
 }
@@ -4176,9 +5059,17 @@ fn die_label(index: usize) -> String {
 fn face_marks(face: &Value) -> Vec<(&'static str, i64)> {
     let mut marks = Vec::new();
     for attribute in DICE_FACE_ATTRS {
-        let mut n = face.get(*attribute).and_then(Value::as_i64).unwrap_or(0).max(0);
+        let mut n = face
+            .get(*attribute)
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0);
         if *attribute == "Insight" {
-            n += face.get("Resolve").and_then(Value::as_i64).unwrap_or(0).max(0);
+            n += face
+                .get("Resolve")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
         }
         if n > 0 {
             marks.push((*attribute, n));
@@ -4194,7 +5085,13 @@ fn face_summary(face: &Value) -> String {
     }
     marks
         .into_iter()
-        .map(|(attr, n)| if n > 1 { format!("{attr} {n}") } else { attr.to_string() })
+        .map(|(attr, n)| {
+            if n > 1 {
+                format!("{attr} {n}")
+            } else {
+                attr.to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -4208,7 +5105,10 @@ fn sheet_face(k: &Kit, face: &Value, locked: bool) -> El {
         .padding(8.0)
         .radius(6.0)
         .fill(shell::color("#1c1916"))
-        .border(1.0, shell::color("#E8DCC8").alpha(if locked { 0.06 } else { 0.14 }));
+        .border(
+            1.0,
+            shell::color("#E8DCC8").alpha(if locked { 0.06 } else { 0.14 }),
+        );
     if marks.is_empty() {
         let (mark, tint) = face_mark("");
         return tile.child(
@@ -4230,7 +5130,11 @@ fn sheet_face(k: &Kit, face: &Value, locked: bool) -> El {
     }
     for (attr, n) in marks {
         let (mark, tint) = face_mark(attr);
-        let label = if n > 1 { format!("{attr} {n}") } else { attr.to_string() };
+        let label = if n > 1 {
+            format!("{attr} {n}")
+        } else {
+            attr.to_string()
+        };
         tile = tile.child(
             row()
                 .w_full()
@@ -4245,7 +5149,11 @@ fn sheet_face(k: &Kit, face: &Value, locked: bool) -> El {
                             weight: 650.0,
                             ..k.ty.small
                         })
-                        .color(if locked { shell::color("#8a8074") } else { shell::cream() })
+                        .color(if locked {
+                            shell::color("#8a8074")
+                        } else {
+                            shell::cream()
+                        })
                         .wrap()
                         .grow(1.0)
                         .min_w(0.0),
@@ -4278,7 +5186,10 @@ fn die_shell(k: &Kit, title: &str, locked: bool) -> El {
         .padding(10.0)
         .radius(8.0)
         .fill(shell::color("#2a2622"))
-        .border(1.0, shell::color("#E8DCC8").alpha(if locked { 0.06 } else { 0.12 }))
+        .border(
+            1.0,
+            shell::color("#E8DCC8").alpha(if locked { 0.06 } else { 0.12 }),
+        )
         .child(kicker_line(
             k,
             &if locked {
@@ -4335,8 +5246,14 @@ fn place_mark(k: &Kit, die_index: usize, face_index: usize, die_name: &str, attr
                 }),
             );
         })
-        .key(format!("upgrade-{die_index}-{face_index}-{}", slug(attribute)))
-        .help(format!("Put 1 {attribute} on {die_name} face {}", face_index + 1))
+        .key(format!(
+            "upgrade-{die_index}-{face_index}-{}",
+            slug(attribute)
+        ))
+        .help(format!(
+            "Put 1 {attribute} on {die_name} face {}",
+            face_index + 1
+        ))
 }
 
 fn face_spend_panel(k: &Kit, dice: &[Value], points: i64, unlocked: u64) -> El {
@@ -4347,7 +5264,11 @@ fn face_spend_panel(k: &Kit, dice: &[Value], points: i64, unlocked: u64) -> El {
             k,
             &format!(
                 "{} to place",
-                if points == 1 { "1 point".into() } else { format!("{points} points") }
+                if points == 1 {
+                    "1 point".into()
+                } else {
+                    format!("{points} points")
+                }
             ),
         ))
         .child(lead(k, "Put 1 on an open face. A face holds 3."));
@@ -4525,7 +5446,9 @@ fn highest_sheet(k: &Kit, pc: &Value) -> El {
     }
     let traits = array_strings(pc.get("traits"));
     if !traits.is_empty() {
-        column = column.child(shell::kicker(k, "Specials")).child(sheet_notes(k, &traits));
+        column = column
+            .child(shell::kicker(k, "Specials"))
+            .child(sheet_notes(k, &traits));
     }
     column
 }
@@ -4533,7 +5456,13 @@ fn highest_sheet(k: &Kit, pc: &Value) -> El {
 fn spend_sheet(k: &Kit, pc: &Value) -> El {
     stat_rows(k, pairs(pc.get("general")))
         .child(shell::kicker(k, "Investigative"))
-        .child(stat_rows(k, pairs(pc.get("investigative")).into_iter().take(12).collect()))
+        .child(stat_rows(
+            k,
+            pairs(pc.get("investigative"))
+                .into_iter()
+                .take(12)
+                .collect(),
+        ))
 }
 
 fn fudge_sheet(k: &Kit, pc: &Value) -> El {
@@ -4553,8 +5482,14 @@ fn fudge_sheet(k: &Kit, pc: &Value) -> El {
         }
     }
     let mut tracks = Vec::new();
-    for (name, field) in [("Physical stress", "physical_stress"), ("Mental stress", "mental_stress")] {
-        let boxes = array(pc, field).iter().map(|value| format!("[{}]", value_text(value))).collect::<Vec<_>>();
+    for (name, field) in [
+        ("Physical stress", "physical_stress"),
+        ("Mental stress", "mental_stress"),
+    ] {
+        let boxes = array(pc, field)
+            .iter()
+            .map(|value| format!("[{}]", value_text(value)))
+            .collect::<Vec<_>>();
         if !boxes.is_empty() {
             tracks.push(format!("{name} · {}", boxes.join(" ")));
         }
@@ -4563,49 +5498,93 @@ fn fudge_sheet(k: &Kit, pc: &Value) -> El {
         column = column.child(sheet_notes(k, &tracks));
     }
     let consequences = pc.get("consequences").unwrap_or(&Value::Null);
-    for (label, key, absorb) in [("Mild", "mild", 2), ("Moderate", "moderate", 4), ("Severe", "severe", 6)] {
+    for (label, key, absorb) in [
+        ("Mild", "mild", 2),
+        ("Moderate", "moderate", 4),
+        ("Severe", "severe", 6),
+    ] {
         let text = string(consequences, key);
         column = column.child(note_card(
             k,
             label,
-            &format!("−{absorb} · {}", if text.is_empty() { "free" } else { &text }),
+            &format!(
+                "−{absorb} · {}",
+                if text.is_empty() { "free" } else { &text }
+            ),
         ));
     }
-    column.child(stat_rows(k, vec![(
-        "Fate points".into(),
-        format!("{}/{}", number(pc, "fate_points"), number(pc, "refresh")),
-    )]))
+    column.child(stat_rows(
+        k,
+        vec![(
+            "Fate points".into(),
+            format!("{}/{}", number(pc, "fate_points"), number(pc, "refresh")),
+        )],
+    ))
 }
 
 fn fate_actions(k: &Kit, pc: &Value, hands: bool) -> El {
-    let (skill, bonus) = pc.get("skills").and_then(Value::as_object)
-        .and_then(|skills| skills.iter().filter_map(|(name, value)| value.as_i64().map(|n| (name.as_str(), n)))
-            .max_by_key(|(_, n)| *n))
+    let (skill, bonus) = pc
+        .get("skills")
+        .and_then(Value::as_object)
+        .and_then(|skills| {
+            skills
+                .iter()
+                .filter_map(|(name, value)| value.as_i64().map(|n| (name.as_str(), n)))
+                .max_by_key(|(_, n)| *n)
+        })
         .unwrap_or(("Athletics", 0));
-    let points = pc.get("fate_points").and_then(Value::as_i64)
-        .or_else(|| pc.get("pool").and_then(Value::as_i64)).unwrap_or(0);
+    let points = pc
+        .get("fate_points")
+        .and_then(Value::as_i64)
+        .or_else(|| pc.get("pool").and_then(Value::as_i64))
+        .unwrap_or(0);
     let skill = skill.to_string();
     let mut column = col().w_full().gap(6.0);
     if hands {
-        column = column.child(stat_rows(k, vec![(
-            "Fate points".into(),
-            format!("{points}/{}", number(pc, "refresh")),
-        )])).child(shell::prose(k, "Spend to invoke; gain one when you accept a compel."));
+        column = column
+            .child(stat_rows(
+                k,
+                vec![(
+                    "Fate points".into(),
+                    format!("{points}/{}", number(pc, "refresh")),
+                )],
+            ))
+            .child(shell::prose(
+                k,
+                "Spend to invoke; gain one when you accept a compel.",
+            ));
     } else {
-        for (label, purpose) in [("Create advantage", "create"), ("Overcome", "overcome"),
-                                 ("Attack", "attack"), ("Defend", "defend")] {
+        for (label, purpose) in [
+            ("Create advantage", "create"),
+            ("Overcome", "overcome"),
+            ("Attack", "attack"),
+            ("Defend", "defend"),
+        ] {
             let ability = skill.clone();
-            column = column.child(play_face(k, label, &format!("{skill} {}", signed_num(bonus)), false)
-                .on_press(move |s: &mut Studio| s.desk_act("/api/act",
-                    serde_json::json!({"type":"check","ability":ability,"purpose":purpose,"dc":0})))
-                .key(format!("fate-{purpose}")));
+            column = column.child(
+                play_face(k, label, &format!("{skill} {}", signed_num(bonus)), false)
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_act("/api/act",
+                    serde_json::json!({"type":"check","ability":ability,"purpose":purpose,"dc":0}))
+                    })
+                    .key(format!("fate-{purpose}")),
+            );
         }
     }
-    let mut aspects: Vec<String> = array(pc, "aspects").iter()
-        .map(|aspect| if let Some(map) = aspect.as_object() {
-            map.iter().map(|(key, value)| format!("{key}: {}", value_text(value))).collect::<Vec<_>>().join(" · ")
-        } else { aspect.as_str().unwrap_or("").trim().to_string() })
-        .filter(|text| !text.is_empty()).collect();
+    let mut aspects: Vec<String> = array(pc, "aspects")
+        .iter()
+        .map(|aspect| {
+            if let Some(map) = aspect.as_object() {
+                map.iter()
+                    .map(|(key, value)| format!("{key}: {}", value_text(value)))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            } else {
+                aspect.as_str().unwrap_or("").trim().to_string()
+            }
+        })
+        .filter(|text| !text.is_empty())
+        .collect();
     if hands && aspects.is_empty() {
         aspects.push("an aspect".into());
     }
@@ -4617,8 +5596,12 @@ fn fate_actions(k: &Kit, pc: &Value, hands: bool) -> El {
                 serde_json::json!({"type":"check","ability":ability,"invokes":1,"purpose":"invoke","dc":0})))
             .build(k).key(format!("fate-invoke-{index}")));
         if hands {
-            column = column.child(prompt_button(k, &format!("Compel: {aspect}"),
-                &format!("Accept a compel on {aspect}"), &format!("fate-compel-{index}")));
+            column = column.child(prompt_button(
+                k,
+                &format!("Compel: {aspect}"),
+                &format!("Accept a compel on {aspect}"),
+                &format!("fate-compel-{index}"),
+            ));
         }
     }
     column
@@ -4682,9 +5665,16 @@ fn storyteller_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
     };
     let mut column = stat_rows(k, rows).child(stat_rows(k, pairs(pc.get("skills"))));
     let mut pools = Vec::new();
-    for (label, key) in [("Willpower", "willpower"), ("Blood", "blood"), ("Humanity", "humanity")] {
-        let value = pc.get("pools").and_then(|pools| pools.get(key))
-            .or_else(|| pc.get(key)).filter(|value| !value.is_null());
+    for (label, key) in [
+        ("Willpower", "willpower"),
+        ("Blood", "blood"),
+        ("Humanity", "humanity"),
+    ] {
+        let value = pc
+            .get("pools")
+            .and_then(|pools| pools.get(key))
+            .or_else(|| pc.get(key))
+            .filter(|value| !value.is_null());
         if let Some(value) = value {
             pools.push((label.to_string(), value_text(value)));
         }
@@ -4697,12 +5687,24 @@ fn storyteller_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
 
 fn ore_sheet(k: &Kit, pc: &Value) -> El {
     let mut column = stat_rows(k, pairs(pc.get("skills")));
-    if let Some(zones) = pc.get("locations").and_then(Value::as_object).filter(|zones| !zones.is_empty()) {
+    if let Some(zones) = pc
+        .get("locations")
+        .and_then(Value::as_object)
+        .filter(|zones| !zones.is_empty())
+    {
         column = column.child(shell::kicker(k, "Wound zones"));
         for (name, zone) in zones {
-            let fields = pairs(Some(zone)).into_iter().filter(|(_, value)| !value.is_empty())
-                .map(|(key, value)| format!("{key} {value}")).collect::<Vec<_>>().join(" · ");
-            let detail = if fields.is_empty() { value_text(zone) } else { fields };
+            let fields = pairs(Some(zone))
+                .into_iter()
+                .filter(|(_, value)| !value.is_empty())
+                .map(|(key, value)| format!("{key} {value}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let detail = if fields.is_empty() {
+                value_text(zone)
+            } else {
+                fields
+            };
             column = column.child(note_card(k, name, &detail));
         }
     }
@@ -4711,14 +5713,25 @@ fn ore_sheet(k: &Kit, pc: &Value) -> El {
 
 fn icrpg_sheet(k: &Kit, pc: &Value) -> El {
     let hp = int_of(pc, "max_hp");
-    stat_rows(k, pairs(pc.get("stats").filter(|stats| stats.as_object().is_some_and(|rows| !rows.is_empty()))
-        .or_else(|| pc.get("modifiers"))))
-        .child(stat_rows(k, vec![(
+    stat_rows(
+        k,
+        pairs(
+            pc.get("stats")
+                .filter(|stats| stats.as_object().is_some_and(|rows| !rows.is_empty()))
+                .or_else(|| pc.get("modifiers")),
+        ),
+    )
+    .child(stat_rows(
+        k,
+        vec![(
             "Hearts".into(),
-            (hp.div_euclid(10) + i64::from(hp.rem_euclid(10) > 0)).max(1).to_string(),
-        )]))
-        .child(stat_rows(k, pairs(pc.get("effort"))))
-        .child(sheet_notes(k, &array_strings(pc.get("loot"))))
+            (hp.div_euclid(10) + i64::from(hp.rem_euclid(10) > 0))
+                .max(1)
+                .to_string(),
+        )],
+    ))
+    .child(stat_rows(k, pairs(pc.get("effort"))))
+    .child(sheet_notes(k, &array_strings(pc.get("loot"))))
 }
 
 fn under_sheet(k: &Kit, pc: &Value) -> El {
@@ -4741,7 +5754,11 @@ fn quorum_sheet(k: &Kit, pc: &Value) -> El {
     if pc.get("attention").is_some() {
         facts.push((
             "Attention".into(),
-            format!("{}/{}", number(pc, "attention"), number(pc, "refresh_attention")),
+            format!(
+                "{}/{}",
+                number(pc, "attention"),
+                number(pc, "refresh_attention")
+            ),
         ));
     }
     let mut column = stat_rows(k, facts);
@@ -4837,30 +5854,67 @@ fn quorum_ledger(k: &Kit, q: &Value) -> El {
         .key("quorum-ledger")
         .child(shell::kicker(k, &ledger_label));
     if rows.is_empty() {
-        return column.child(shell::prose(k, "No citable facts yet. Retrieve from the cache."));
+        return column.child(shell::prose(
+            k,
+            "No citable facts yet. Retrieve from the cache.",
+        ));
     }
     for fact in rows {
         let source = string(&fact, "source");
-        let suffix = if source.is_empty() { String::new() } else { format!(" ({source})") };
-        column = column.child(shell::prose(k, &format!("{}: {}{suffix}",
-            string(&fact, "id"), string(&fact, "text"))));
+        let suffix = if source.is_empty() {
+            String::new()
+        } else {
+            format!(" ({source})")
+        };
+        column = column.child(shell::prose(
+            k,
+            &format!("{}: {}{suffix}", string(&fact, "id"), string(&fact, "text")),
+        ));
     }
     column
 }
 
 fn quorum_pulse(k: &Kit, state: &Value, q: &Value) -> El {
     let pc = state.get("pc").unwrap_or(&Value::Null);
-    col().w_full().gap(4.0).key("quorum-pulse")
-        .child(shell::prose(k, &format!("Attention {}/{}", number(pc, "attention"), number(pc, "refresh_attention"))))
-        .child(shell::prose(k, &format!("Pulse {} · Ticks left {}", number(q, "pulse"), number(q, "ticks"))))
-        .child(shell::prose(k, &format!("Drift {}/{} · Cache left {}", number(q, "drift"), number(q, "max_drift"), number(q, "cache_remaining"))))
+    col()
+        .w_full()
+        .gap(4.0)
+        .key("quorum-pulse")
+        .child(shell::prose(
+            k,
+            &format!(
+                "Attention {}/{}",
+                number(pc, "attention"),
+                number(pc, "refresh_attention")
+            ),
+        ))
+        .child(shell::prose(
+            k,
+            &format!(
+                "Pulse {} · Ticks left {}",
+                number(q, "pulse"),
+                number(q, "ticks")
+            ),
+        ))
+        .child(shell::prose(
+            k,
+            &format!(
+                "Drift {}/{} · Cache left {}",
+                number(q, "drift"),
+                number(q, "max_drift"),
+                number(q, "cache_remaining")
+            ),
+        ))
         .child(shell::prose(k, &format!("Digest {}", string(q, "digest"))))
 }
 
 fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     let frame = array(q, "frame");
     let frame_label = quorum_desk_label(q, "frame_label", "Frame");
-    let mut column = col().w_full().gap(6.0).key("quorum-frame")
+    let mut column = col()
+        .w_full()
+        .gap(6.0)
+        .key("quorum-frame")
         .child(shell::kicker(k, &frame_label));
     if frame.is_empty() {
         column = column.child(shell::prose(k, "Frame blank — propose a warrant."));
@@ -4871,13 +5925,25 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         let id = string(warrant, "id");
         let cites = if cites.is_empty() {
             if truth(warrant, "gap") { "GAP" } else { "—" }
-        } else { &cites };
-        column = column.child(shell::prose(k, &format!("{} [{cites}]", if text.is_empty() { id } else { text })));
+        } else {
+            &cites
+        };
+        column = column.child(shell::prose(
+            k,
+            &format!("{} [{cites}]", if text.is_empty() { id } else { text }),
+        ));
     }
     column = column.child(shell::kicker(k, "Seals"));
-    if let Some(seals) = q.get("seals").and_then(Value::as_object).filter(|seals| !seals.is_empty()) {
+    if let Some(seals) = q
+        .get("seals")
+        .and_then(Value::as_object)
+        .filter(|seals| !seals.is_empty())
+    {
         for (seat, digest) in seals {
-            column = column.child(shell::prose(k, &format!("{seat} → {}", digest.as_str().unwrap_or("—"))));
+            column = column.child(shell::prose(
+                k,
+                &format!("{seat} → {}", digest.as_str().unwrap_or("—")),
+            ));
         }
     } else {
         column = column.child(shell::prose(k, "No Seals yet"));
@@ -4886,14 +5952,26 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     if !challenges.is_empty() {
         column = column.child(shell::kicker(k, "Open challenges"));
         for challenge in challenges {
-            column = column.child(shell::prose(k, &format!("{} (by {}, due pulse {})",
-                string(&challenge, "warrant"), string(&challenge, "by"), number(&challenge, "due_pulse"))));
+            column = column.child(shell::prose(
+                k,
+                &format!(
+                    "{} (by {}, due pulse {})",
+                    string(&challenge, "warrant"),
+                    string(&challenge, "by"),
+                    number(&challenge, "due_pulse")
+                ),
+            ));
         }
     }
     if truth(q, "locked") || truth(q, "failed") || campaign_ending(state).is_some() {
-        return column.child(shell::prose(k, &if truth(q, "failed") {
-            string(q, "fail_reason")
-        } else { "Frame locked.".to_string() }));
+        return column.child(shell::prose(
+            k,
+            &if truth(q, "failed") {
+                string(q, "fail_reason")
+            } else {
+                "Frame locked.".to_string()
+            },
+        ));
     }
     let direct = |label: &str, hint: &str, key: &str, body: Value, enabled: bool| {
         let chip = play_chip(k, label, hint, enabled).key(format!("quorum-{key}"));
@@ -4904,22 +5982,72 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         }
     };
     let mut moves = vec![
-        prompt_chip(k, "Propose", "Warrant", "I propose a warrant on the Frame with cites from the Ledger", "quorum-propose"),
-        prompt_chip(k, "Cite", "Ledger fact", "I cite Ledger facts onto a warrant", "quorum-cite"),
+        prompt_chip(
+            k,
+            "Propose",
+            "Warrant",
+            "I propose a warrant on the Frame with cites from the Ledger",
+            "quorum-propose",
+        ),
+        prompt_chip(
+            k,
+            "Cite",
+            "Ledger fact",
+            "I cite Ledger facts onto a warrant",
+            "quorum-cite",
+        ),
     ];
     if frame.is_empty() {
-        moves.push(prompt_chip(k, "Challenge", "A warrant", "I challenge a warrant on the Frame", "quorum-challenge"));
+        moves.push(prompt_chip(
+            k,
+            "Challenge",
+            "A warrant",
+            "I challenge a warrant on the Frame",
+            "quorum-challenge",
+        ));
     } else {
-        for warrant in frame.iter().map(|w| string(w, "id")).filter(|id| !id.is_empty()) {
-            moves.push(direct(&format!("Challenge {warrant}"), "Warrant", &format!("challenge-{warrant}"),
-                serde_json::json!({"type":"challenge","warrant":warrant}), true));
+        for warrant in frame
+            .iter()
+            .map(|w| string(w, "id"))
+            .filter(|id| !id.is_empty())
+        {
+            moves.push(direct(
+                &format!("Challenge {warrant}"),
+                "Warrant",
+                &format!("challenge-{warrant}"),
+                serde_json::json!({"type":"challenge","warrant":warrant}),
+                true,
+            ));
         }
     }
-    let cache_empty = q.get("cache_remaining").and_then(Value::as_i64).is_some_and(|count| count <= 0);
-    moves.push(direct("Retrieve", "d6 vs opacity", "retrieve", serde_json::json!({"type":"retrieve"}), !cache_empty));
-    moves.push(direct("Seal", "Lock the Frame", "seal", serde_json::json!({"type":"seal"}), !frame.is_empty()));
-    moves.push(direct("Pass", "End your turn", "pass", serde_json::json!({"type":"pass"}), true));
-    column.child(shell::kicker(k, "Protocol moves")).child(chip_grid(moves, 3))
+    let cache_empty = q
+        .get("cache_remaining")
+        .and_then(Value::as_i64)
+        .is_some_and(|count| count <= 0);
+    moves.push(direct(
+        "Retrieve",
+        "d6 vs opacity",
+        "retrieve",
+        serde_json::json!({"type":"retrieve"}),
+        !cache_empty,
+    ));
+    moves.push(direct(
+        "Seal",
+        "Lock the Frame",
+        "seal",
+        serde_json::json!({"type":"seal"}),
+        !frame.is_empty(),
+    ));
+    moves.push(direct(
+        "Pass",
+        "End your turn",
+        "pass",
+        serde_json::json!({"type":"pass"}),
+        true,
+    ));
+    column
+        .child(shell::kicker(k, "Protocol moves"))
+        .child(chip_grid(moves, 3))
 }
 
 fn d20_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
@@ -4954,7 +6082,10 @@ fn d20_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
         ("Ref", "Reflex"),
         ("Will", "Will"),
     ] {
-        if let Some(value) = stats.and_then(|map| map.get(key)).filter(|value| !value.is_null()) {
+        if let Some(value) = stats
+            .and_then(|map| map.get(key))
+            .filter(|value| !value.is_null())
+        {
             let label = label.to_string();
             if defenses.iter().all(|(have, _)| have != &label) {
                 defenses.push((label, value_text(value)));
@@ -4969,7 +6100,11 @@ fn d20_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
         column = column.child(stat_rows(k, vec![("AC".into(), number(pc, "ac"))]));
     }
     let class = string(pc, "class");
-    let background = if class.is_empty() { string(pc, "background") } else { class };
+    let background = if class.is_empty() {
+        string(pc, "background")
+    } else {
+        class
+    };
     if !background.is_empty() {
         column = column.child(shell::kicker(k, &background));
     }
@@ -4978,7 +6113,9 @@ fn d20_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
         if let Some(value) = pc.get(field).filter(|value| !value.is_null()) {
             let detail = if field == "surges" {
                 format!("{}/{}", value_text(value), number(pc, "max_surges"))
-            } else { value_text(value) };
+            } else {
+                value_text(value)
+            };
             if !detail.is_empty() {
                 facts.push((label.to_string(), detail));
             }
@@ -4987,15 +6124,23 @@ fn d20_sheet(k: &Kit, pc: &Value, system: &Value) -> El {
     if !facts.is_empty() {
         column = column.child(stat_rows(k, facts));
     }
-    for (label, field) in [("Saves", "saves"), ("Thief skills", "thief_skills"), ("Skills", "skills")] {
+    for (label, field) in [
+        ("Saves", "saves"),
+        ("Thief skills", "thief_skills"),
+        ("Skills", "skills"),
+    ] {
         let entries = pairs(pc.get(field));
         if !entries.is_empty() {
-            column = column.child(shell::kicker(k, label)).child(stat_rows(k, entries));
+            column = column
+                .child(shell::kicker(k, label))
+                .child(stat_rows(k, entries));
         }
     }
     let powers = array_strings(pc.get("powers"));
     if !powers.is_empty() {
-        column = column.child(shell::kicker(k, "Powers")).child(sheet_notes(k, &powers));
+        column = column
+            .child(shell::kicker(k, "Powers"))
+            .child(sheet_notes(k, &powers));
     }
     column
 }
@@ -5020,15 +6165,27 @@ fn live_spend_name(attr: &str, pc: &Value) -> String {
 fn omen_heading(card: &Value) -> String {
     let name = {
         let named = string(card, "name");
-        if named.is_empty() { "Omen".into() } else { named }
+        if named.is_empty() {
+            "Omen".into()
+        } else {
+            named
+        }
     };
     let tier = string(card, "tier");
-    if tier.is_empty() { name } else { format!("{tier} · {name}") }
+    if tier.is_empty() {
+        name
+    } else {
+        format!("{tier} · {name}")
+    }
 }
 
 fn omen_effect(card: &Value) -> String {
     let effect = string(card, "effect");
-    if effect.is_empty() { string(card, "cure") } else { effect }
+    if effect.is_empty() {
+        string(card, "cure")
+    } else {
+        effect
+    }
 }
 
 fn omen_spend(card: &Value, pc: &Value) -> String {
@@ -5038,7 +6195,11 @@ fn omen_spend(card: &Value, pc: &Value) -> String {
     cost.iter()
         .filter_map(|(attr, amount)| {
             let n = amount.as_i64().unwrap_or(0);
-            if n <= 0 { None } else { Some(format!("{n} {}", live_spend_name(attr, pc))) }
+            if n <= 0 {
+                None
+            } else {
+                Some(format!("{n} {}", live_spend_name(attr, pc)))
+            }
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -5080,7 +6241,11 @@ fn omen_cost_line(card: &Value, pc: &Value) -> String {
 fn omen_card(k: &Kit, card: &Value, pc: &Value) -> El {
     let name = {
         let named = string(card, "name");
-        if named.is_empty() { "Omen".into() } else { named }
+        if named.is_empty() {
+            "Omen".into()
+        } else {
+            named
+        }
     };
     let mut body = col()
         .w_full()
@@ -5095,18 +6260,18 @@ fn omen_card(k: &Kit, card: &Value, pc: &Value) -> El {
         body = body.child(kicker_line(k, &tier.to_uppercase()));
     }
     body = body.child(
-            text(name)
-                .font(TextStyle {
-                    family: Family::Named("IM FELL English"),
-                    size: 16.0,
-                    weight: 400.0,
-                    ..k.ty.body
-                })
-                .color(shell::cream())
-                .wrap()
-                .w_full()
-                .min_w(0.0),
-        );
+        text(name)
+            .font(TextStyle {
+                family: Family::Named("IM FELL English"),
+                size: 16.0,
+                weight: 400.0,
+                ..k.ty.body
+            })
+            .color(shell::cream())
+            .wrap()
+            .w_full()
+            .min_w(0.0),
+    );
     let effect = omen_effect(card);
     if !effect.is_empty() {
         body = body.child(lead(k, &effect));
@@ -5183,7 +6348,14 @@ fn conditions_block(k: &Kit, state: &Value) -> El {
 
 /// Kinds a pack is likely to hold, in the order the filter chips should offer them.
 const PACK_KIND_ORDER: &[&str] = &[
-    "weapon", "tool", "key", "clue", "document", "improvised", "generic", "item",
+    "weapon",
+    "tool",
+    "key",
+    "clue",
+    "document",
+    "improvised",
+    "generic",
+    "item",
 ];
 
 fn pack_kind(item: &Value) -> String {
@@ -5291,7 +6463,11 @@ fn pack_chip(k: &Kit, label: &str, kind: &str, on: bool) -> El {
                     tracking: 0.6,
                     ..k.ty.small
                 })
-                .color(if on { shell::cream() } else { shell::color("#7a6f62") }),
+                .color(if on {
+                    shell::cream()
+                } else {
+                    shell::color("#7a6f62")
+                }),
         )
         .on_press(move |s: &mut Studio| s.desk_pack = stored.clone())
         .key(format!("pack-filter-{key_name}"))
@@ -5350,7 +6526,11 @@ fn pack_block(s: &Studio, k: &Kit, state: &Value) -> El {
     } else {
         "all"
     };
-    let query = if filtering { s.desk_pack_find.text.as_str() } else { "" };
+    let query = if filtering {
+        s.desk_pack_find.text.as_str()
+    } else {
+        ""
+    };
     if filtering {
         column = column.child(pack_filters(k, &kinds, any_unread, filter));
         column = column.child(pack_find(s, k));
@@ -5367,7 +6547,11 @@ fn pack_block(s: &Studio, k: &Kit, state: &Value) -> El {
         let name = string(&item, "name");
         let kind = {
             let named = string(&item, "kind");
-            if named.is_empty() { "Item".into() } else { named }
+            if named.is_empty() {
+                "Item".into()
+            } else {
+                named
+            }
         };
         let unread = truth(&item, "unread");
         let readable = truth(&item, "readable") && !id.is_empty();
@@ -5388,20 +6572,27 @@ fn pack_block(s: &Studio, k: &Kit, state: &Value) -> El {
                     .wrap(),
             );
         if let Some(toggle) = light_toggle(k, item) {
-            body = body.child(
-                kicker_line(k, &light_status(item).to_uppercase()).color(shell::color("#8a5a12")),
-            ).child(toggle);
+            body = body
+                .child(
+                    kicker_line(k, &light_status(item).to_uppercase())
+                        .color(shell::color("#8a5a12")),
+                )
+                .child(toggle);
         }
         if readable {
             body = body.child(
-                text(if unread { "UNREAD — TAP TO READ" } else { "TAP TO READ" })
-                    .font(TextStyle {
-                        weight: 700.0,
-                        size: 10.0,
-                        tracking: 0.8,
-                        ..k.ty.small
-                    })
-                    .color(shell::color("#8a5a12")),
+                text(if unread {
+                    "UNREAD — TAP TO READ"
+                } else {
+                    "TAP TO READ"
+                })
+                .font(TextStyle {
+                    weight: 700.0,
+                    size: 10.0,
+                    tracking: 0.8,
+                    ..k.ty.small
+                })
+                .color(shell::color("#8a5a12")),
             );
         }
         let mut card = row()
@@ -5454,7 +6645,10 @@ fn journal_block(s: &Studio, k: &Kit, state: &Value) -> El {
     let current = if pages.iter().any(|(id, _)| id == &s.desk_journal) {
         s.desk_journal.clone()
     } else {
-        pages.first().map(|(id, _)| id.clone()).unwrap_or_else(|| "scenario".into())
+        pages
+            .first()
+            .map(|(id, _)| id.clone())
+            .unwrap_or_else(|| "scenario".into())
     };
     let codex = state.get("journal_codex").cloned().unwrap_or(Value::Null);
     let mut column = col()
@@ -5523,7 +6717,11 @@ fn gumshoe_hands(k: &Kit, state: &Value) -> El {
                 .disabled(empty)
                 .on_press(move |s: &mut Studio| s.desk_prompt(&phrase))
                 .build(k)
-                .help(if empty { "Pool empty" } else { "Investigative spend" })
+                .help(if empty {
+                    "Pool empty"
+                } else {
+                    "Investigative spend"
+                })
                 .key(format!("gumshoe-spend-{}", slug(&name))),
         );
     }
@@ -5577,15 +6775,9 @@ fn fourth_hands(k: &Kit, state: &Value) -> El {
         Button::new("Spend healing surge")
             .variant(ButtonVariant::Outline)
             .disabled(surges <= 0)
-            .on_press(|s: &mut Studio| {
-                s.desk_prompt("Spend a healing surge to regain hit points.")
-            })
+            .on_press(|s: &mut Studio| s.desk_prompt("Spend a healing surge to regain hit points."))
             .build(k)
-            .help(if surges <= 0 {
-                "No surges left"
-            } else {
-                ""
-            })
+            .help(if surges <= 0 { "No surges left" } else { "" })
             .key("fourth-surge"),
     );
     let mut powers = array_strings(pc.get("powers"));
@@ -5635,7 +6827,10 @@ fn light_toggle_help(item: &Value) -> (bool, &'static str) {
     } else if truth(item, "can_light") {
         (false, "Light it again")
     } else {
-        (true, "You have nothing to light it with: carry matches or tinder, or bring another flame")
+        (
+            true,
+            "You have nothing to light it with: carry matches or tinder, or bring another flame",
+        )
     }
 }
 
@@ -5645,7 +6840,11 @@ fn light_toggle(k: &Kit, item: &Value) -> Option<El> {
         return None;
     }
     let lit = item.get("lit").and_then(Value::as_bool).unwrap_or(true);
-    let (label, act) = if lit { ("Put out", "extinguish") } else { ("Light", "relight") };
+    let (label, act) = if lit {
+        ("Put out", "extinguish")
+    } else {
+        ("Light", "relight")
+    };
     let (blocked, help) = light_toggle_help(item);
     let key = format!("{act}-{id}");
     Some(
@@ -5664,26 +6863,28 @@ fn light_toggle(k: &Kit, item: &Value) -> Option<El> {
 fn hands_block(k: &Kit, state: &Value) -> El {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     let hands = array(&pc, "hands");
-    let slot_count = state.pointer("/system/rules/hand_slots")
-        .and_then(Value::as_u64).unwrap_or(2).clamp(1, 16) as usize;
+    let slot_count = state
+        .pointer("/system/rules/hand_slots")
+        .and_then(Value::as_u64)
+        .unwrap_or(2)
+        .clamp(1, 16) as usize;
     let mut line = row().w_full().gap(8.0).items_start();
     for index in 0..slot_count.max(hands.len()) {
         let hand = hands.get(index).unwrap_or(&Value::Null);
         let id = string(hand, "id");
         let name = string(hand, "name");
         let empty = id.is_empty();
-        let mut slot =
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .max_w(320.0)
-                .padding(10.0)
-                .radius(8.0)
-                .border(1.5, shell::color("#C6A15A").alpha(0.75))
-                .fill(shell::color("#E8DCC8").alpha(0.04))
-                .items_center()
-                .gap(6.0)
-                .child(icon(&icons::RAIL_HANDS, 28.0).color(shell::color("#C6A15A")));
+        let mut slot = col()
+            .grow(1.0)
+            .min_w(0.0)
+            .max_w(320.0)
+            .padding(10.0)
+            .radius(8.0)
+            .border(1.5, shell::color("#C6A15A").alpha(0.75))
+            .fill(shell::color("#E8DCC8").alpha(0.04))
+            .items_center()
+            .gap(6.0)
+            .child(icon(&icons::RAIL_HANDS, 28.0).color(shell::color("#C6A15A")));
         if empty {
             slot = slot.child(
                 text("Empty".to_owned())
@@ -5710,7 +6911,11 @@ fn hands_block(k: &Kit, state: &Value) -> El {
                     .w_full()
                     .min_w(0.0),
             );
-            let ready = if truth(hand, "ready") { "In hand" } else { "Next round" };
+            let ready = if truth(hand, "ready") {
+                "In hand"
+            } else {
+                "Next round"
+            };
             let item = id.clone();
             slot = slot.child(
                 text(ready.to_owned())
@@ -5728,17 +6933,16 @@ fn hands_block(k: &Kit, state: &Value) -> El {
                     )
                     .child(toggle.w_full());
             }
-            slot = slot
-                .child(
-                    Button::new("Stow")
-                        .variant(ButtonVariant::Outline)
-                        .on_press(move |s: &mut Studio| {
-                            s.desk_act("/api/unequip", serde_json::json!({"item": item}));
-                        })
-                        .build(k)
-                        .w_full()
-                        .key(format!("stow-{id}")),
-                );
+            slot = slot.child(
+                Button::new("Stow")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_act("/api/unequip", serde_json::json!({"item": item}));
+                    })
+                    .build(k)
+                    .w_full()
+                    .key(format!("stow-{id}")),
+            );
         }
         line = line.child(slot);
     }
@@ -5749,15 +6953,20 @@ fn hands_block(k: &Kit, state: &Value) -> El {
             continue;
         }
         let kind = string(&card, "kind");
-        let wieldable = !array(&card, "abilities").is_empty()
-            || kind == "weapon"
-            || kind == "tool";
+        let wieldable = !array(&card, "abilities").is_empty() || kind == "weapon" || kind == "tool";
         if !wieldable {
             continue;
         }
-        let replace = (hands.len() >= slot_count).then(|| hands.first()).flatten()
-            .map(|hand| string(hand, "id")).filter(|id| !id.is_empty());
-        let verb = if replace.is_some() { "Swap into a hand" } else { "Slot into a hand" };
+        let replace = (hands.len() >= slot_count)
+            .then(|| hands.first())
+            .flatten()
+            .map(|hand| string(hand, "id"))
+            .filter(|id| !id.is_empty());
+        let verb = if replace.is_some() {
+            "Swap into a hand"
+        } else {
+            "Slot into a hand"
+        };
         let item = id.clone();
         column = column.child(
             play_face(k, &format!("{verb} · {}", string(&card, "name")), "", false)
@@ -5792,13 +7001,21 @@ fn advance_block(k: &Kit, state: &Value) -> El {
     } else {
         format!(
             "Ways out  {}",
-            if exits.is_empty() { "None".to_string() } else { exits }
+            if exits.is_empty() {
+                "None".to_string()
+            } else {
+                exits
+            }
         )
     };
     let here = array(state, "places")
         .into_iter()
         .map(|row| string(&row, "name"))
-        .chain(array(state, "ground").into_iter().map(|row| string(&row, "name")))
+        .chain(
+            array(state, "ground")
+                .into_iter()
+                .map(|row| string(&row, "name")),
+        )
         .filter(|name| !name.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
@@ -5810,16 +7027,53 @@ fn advance_block(k: &Kit, state: &Value) -> El {
         .join(", ");
     let facing = array(state, "enemies")
         .into_iter()
-        .map(|row| format!("{} {}/{}", string(&row, "name"), number(&row, "hp"), number(&row, "max_hp")))
+        .map(|row| {
+            format!(
+                "{} {}/{}",
+                string(&row, "name"),
+                number(&row, "hp"),
+                number(&row, "max_hp")
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
     col()
         .w_full()
         .gap(4.0)
         .child(shell::prose(k, &ways))
-        .child(shell::prose(k, &format!("Here  {}", if here.is_empty() { "Nothing else in reach.".into() } else { here })))
-        .child(shell::prose(k, &format!("With you  {}", if people.is_empty() { "No one.".into() } else { people })))
-        .child(shell::prose(k, &format!("Facing  {}", if facing.is_empty() { "No one hostile.".into() } else { facing })))
+        .child(shell::prose(
+            k,
+            &format!(
+                "Here  {}",
+                if here.is_empty() {
+                    "Nothing else in reach.".into()
+                } else {
+                    here
+                }
+            ),
+        ))
+        .child(shell::prose(
+            k,
+            &format!(
+                "With you  {}",
+                if people.is_empty() {
+                    "No one.".into()
+                } else {
+                    people
+                }
+            ),
+        ))
+        .child(shell::prose(
+            k,
+            &format!(
+                "Facing  {}",
+                if facing.is_empty() {
+                    "No one hostile.".into()
+                } else {
+                    facing
+                }
+            ),
+        ))
         .child(shell::prose(k, "The line under the story sends the turn."))
 }
 
@@ -5833,46 +7087,93 @@ fn readouts_block(k: &Kit, state: &Value) -> El {
     let pc = state.get("pc").cloned().unwrap_or(Value::Null);
     if let Some(gate) = state.get("last_gate").filter(|value| value.is_object()) {
         any = true;
-        column = column.child(shell::prose(k, &format!(
-            "Last gate · {} · d20 {} → total {} vs DC {} · {}",
-            string(gate, "action"), number(gate, "d20"), number(gate, "total"),
-            number(gate, "effective_dc"), string(gate, "outcome"),
-        )).key("gm-last-gate"));
+        column = column.child(
+            shell::prose(
+                k,
+                &format!(
+                    "Last gate · {} · d20 {} → total {} vs DC {} · {}",
+                    string(gate, "action"),
+                    number(gate, "d20"),
+                    number(gate, "total"),
+                    number(gate, "effective_dc"),
+                    string(gate, "outcome"),
+                ),
+            )
+            .key("gm-last-gate"),
+        );
     }
     if let Some(attack) = state.get("last_attack").filter(|value| value.is_object()) {
         any = true;
         let detail = if attack.get("d20").is_some() {
-            format!("d20 {} {} vs AC {}", number(attack, "d20"),
-                signed_num(attack.get("to_hit").and_then(Value::as_i64).unwrap_or(0)), number(attack, "ac"))
+            format!(
+                "d20 {} {} vs AC {}",
+                number(attack, "d20"),
+                signed_num(attack.get("to_hit").and_then(Value::as_i64).unwrap_or(0)),
+                number(attack, "ac")
+            )
         } else {
             attack.get("check").map(check_line).unwrap_or_default()
         };
-        column = column.child(shell::prose(k, &format!(
-            "Last attack · {} · {} · {} · {} damage",
-            string(attack, "attacker_name"), detail,
-            if truth(attack, "hit") { "hit" } else { "miss" }, number(attack, "damage"),
-        )).key("gm-last-attack"));
+        column = column.child(
+            shell::prose(
+                k,
+                &format!(
+                    "Last attack · {} · {} · {} · {} damage",
+                    string(attack, "attacker_name"),
+                    detail,
+                    if truth(attack, "hit") { "hit" } else { "miss" },
+                    number(attack, "damage"),
+                ),
+            )
+            .key("gm-last-attack"),
+        );
     }
     if let Some(attack) = pc.get("pending_attack").filter(|value| value.is_object()) {
         any = true;
-        column = column.child(shell::prose(k, &format!(
-            "Incoming · {} · d20 {} vs AC {} · {}. Awaiting a reaction.",
-            string(attack, "attacker_name"), number(attack, "d20"), number(attack, "effective_ac"),
-            if truth(attack, "would_hit") { "would hit" } else { "would miss" },
-        )).key("gm-incoming"));
+        column = column.child(
+            shell::prose(
+                k,
+                &format!(
+                    "Incoming · {} · d20 {} vs AC {} · {}. Awaiting a reaction.",
+                    string(attack, "attacker_name"),
+                    number(attack, "d20"),
+                    number(attack, "effective_ac"),
+                    if truth(attack, "would_hit") {
+                        "would hit"
+                    } else {
+                        "would miss"
+                    },
+                ),
+            )
+            .key("gm-incoming"),
+        );
     }
-    let owned: Vec<String> = array(&pc, "dice").iter().map(|die| string(die, "id")).collect();
-    let rolled = array(state, "last_shown").iter().map(|die| {
-        let face = pairs(die.get("face")).into_iter()
-            .map(|(name, value)| format!("{name} {value}")).collect::<Vec<_>>().join(" + ");
-        let id = string(die, "die");
-        let name = owned.iter().position(|own| *own == id).map(die_label).unwrap_or(id);
-        format!("{name} → {}", if face.is_empty() { "blank" } else { &face })
-    }).collect::<Vec<_>>();
+    let owned: Vec<String> = array(&pc, "dice")
+        .iter()
+        .map(|die| string(die, "id"))
+        .collect();
+    let rolled = array(state, "last_shown")
+        .iter()
+        .map(|die| {
+            let face = pairs(die.get("face"))
+                .into_iter()
+                .map(|(name, value)| format!("{name} {value}"))
+                .collect::<Vec<_>>()
+                .join(" + ");
+            let id = string(die, "die");
+            let name = owned
+                .iter()
+                .position(|own| *own == id)
+                .map(die_label)
+                .unwrap_or(id);
+            format!("{name} → {}", if face.is_empty() { "blank" } else { &face })
+        })
+        .collect::<Vec<_>>();
     if !rolled.is_empty() {
         any = true;
-        column = column.child(shell::prose(k, &format!("Last rolled · {}", rolled.join(" · ")))
-            .key("gm-last-roll"));
+        column = column.child(
+            shell::prose(k, &format!("Last rolled · {}", rolled.join(" · "))).key("gm-last-roll"),
+        );
     }
     let pool = pairs(pc.get("pool"));
     if !pool.is_empty() {
@@ -5948,22 +7249,34 @@ fn gm_sheet(s: &Studio, k: &Kit, state: &Value) -> El {
         let id = string(&sheet, "id");
         let name = string(&sheet, "name");
         let status = roster.iter().find(|row| string(row, "id") == id);
-        let mut header = row().w_full().items_center().gap(8.0)
+        let mut header = row()
+            .w_full()
+            .items_center()
+            .gap(8.0)
             .child(shell::stack_title(k, &name).grow(1.0));
         if status.is_some_and(|row| truth(row, "filled")) && !id.is_empty() && roster.len() > 1 {
             let sent = id.clone();
-            header = header.child(Button::new("Release seat")
-                .variant(ButtonVariant::Outline)
-                .disabled(crate::table::busy())
-                .on_press(move |s: &mut Studio| s.desk_act("/api/seats/release", serde_json::json!({"seat":sent})))
-                .build(k).key(format!("desk-release-{id}")));
+            header = header.child(
+                Button::new("Release seat")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(crate::table::busy())
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_act("/api/seats/release", serde_json::json!({"seat":sent}))
+                    })
+                    .build(k)
+                    .key(format!("desk-release-{id}")),
+            );
         } else if status.is_some_and(|row| truth(row, "open")) {
             header = header.child(shell::prose(k, "Open seat"));
         }
         column = column.child(header);
         column = column.child(shell::prose(
             k,
-            &format!("Body  {}/{}", number(&sheet, "hp"), number(&sheet, "max_hp")),
+            &format!(
+                "Body  {}/{}",
+                number(&sheet, "hp"),
+                number(&sheet, "max_hp")
+            ),
         ));
     }
     let join = string(state, "join_url");
@@ -5985,7 +7298,13 @@ fn gm_sheet(s: &Studio, k: &Kit, state: &Value) -> El {
             );
         }
         column = column
-            .child(text(join).font(k.ty.small).w_full().selectable(true).key("gm-invite"))
+            .child(
+                text(join)
+                    .font(k.ty.small)
+                    .w_full()
+                    .selectable(true)
+                    .key("gm-invite"),
+            )
             .child(shell::prose(k, "Scan or open on a phone."));
     }
     column
@@ -6004,39 +7323,63 @@ fn faces(s: &Studio, k: &Kit) -> El {
                 .child(shell::kicker(k, "Guest · Player").grow(1.0))
                 .child(table_mute(s, k)),
         );
-        let seat = s.table_state.as_ref().and_then(|state| state.pointer("/pc/id"))
-            .and_then(Value::as_str).map(str::to_owned);
+        let seat = s
+            .table_state
+            .as_ref()
+            .and_then(|state| state.pointer("/pc/id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         if let Some(seat) = seat {
-            controls = controls.child(Button::new("Release my seat")
-                .variant(ButtonVariant::Outline).disabled(crate::table::busy())
-                .on_press(move |s: &mut Studio| s.desk_act("/api/seats/release", serde_json::json!({"seat":seat})))
-                .build(k).key("guest-release-seat"));
+            controls = controls.child(
+                Button::new("Release my seat")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(crate::table::busy())
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_act("/api/seats/release", serde_json::json!({"seat":seat}))
+                    })
+                    .build(k)
+                    .key("guest-release-seat"),
+            );
         } else {
-            controls = controls.child(Button::new("Disconnect")
-                .variant(ButtonVariant::Outline).disabled(crate::table::busy())
-                .on_press(|s: &mut Studio| s.disconnect_guest())
-                .build(k).key("guest-disconnect"));
+            controls = controls.child(
+                Button::new("Disconnect")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(crate::table::busy())
+                    .on_press(|s: &mut Studio| s.disconnect_guest())
+                    .build(k)
+                    .key("guest-disconnect"),
+            );
         }
         return controls;
     }
-    let mut faces = row()
-        .w_full()
-        .gap(6.0)
-        .items_center()
-        .child(face_button(k, "Player", "desk-player", s.desk_face == DeskFace::Player, DeskFace::Player));
+    let mut faces = row().w_full().gap(6.0).items_center().child(face_button(
+        k,
+        "Player",
+        "desk-player",
+        s.desk_face == DeskFace::Player,
+        DeskFace::Player,
+    ));
     if !s.gm_screen_hidden() || s.desk_face == DeskFace::Gm {
-        faces = faces.child(face_button(k, "GM", "desk-gm", s.desk_face == DeskFace::Gm, DeskFace::Gm));
+        faces = faces.child(face_button(
+            k,
+            "GM",
+            "desk-gm",
+            s.desk_face == DeskFace::Gm,
+            DeskFace::Gm,
+        ));
     }
-    faces
-        .child(el().grow(1.0))
-        .child(table_mute(s, k))
+    faces.child(el().grow(1.0)).child(table_mute(s, k))
 }
 
 fn table_mute(s: &Studio, k: &Kit) -> El {
     let muted = s.scene_muted;
     shell::icon_action(
         k,
-        if muted { &icons::SPEAKER_OFF } else { &icons::SPEAKER },
+        if muted {
+            &icons::SPEAKER_OFF
+        } else {
+            &icons::SPEAKER
+        },
         if muted { "Unmute table" } else { "Mute table" },
         "table-sound",
         |s: &mut Studio| s.toggle_scene_mute(),
@@ -6045,7 +7388,11 @@ fn table_mute(s: &Studio, k: &Kit) -> El {
 
 fn face_button(k: &Kit, label: &str, key: &str, on: bool, face: DeskFace) -> El {
     Button::new(label)
-        .variant(if on { ButtonVariant::Submit } else { ButtonVariant::Outline })
+        .variant(if on {
+            ButtonVariant::Submit
+        } else {
+            ButtonVariant::Outline
+        })
         .on_press(move |s: &mut Studio| match face {
             DeskFace::Player => s.open_player_desk(),
             DeskFace::Gm => s.open_gm_desk(),
@@ -6056,11 +7403,7 @@ fn face_button(k: &Kit, label: &str, key: &str, on: bool, face: DeskFace) -> El 
 
 fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &str) -> El {
     let _ = k;
-    let pack_unread = s
-        .table_state
-        .as_ref()
-        .map(pack_unread_count)
-        .unwrap_or(0);
+    let pack_unread = s.table_state.as_ref().map(pack_unread_count).unwrap_or(0);
     let mut line = col()
         .w(52.0)
         .grow(0.0)
@@ -6074,7 +7417,11 @@ fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &s
     for (id, label, icon_ref) in tabs {
         let tab = id.clone();
         let on = id == current;
-        let ink = if on { shell::color("#C6A15A") } else { shell::color("#C4B7A4") };
+        let ink = if on {
+            shell::color("#C6A15A")
+        } else {
+            shell::color("#C4B7A4")
+        };
         let custom = crate::pictures::open_scenario_art(icon_ref);
         let mark = if let Some(pixels) = custom.as_ref() {
             rune::el()
@@ -6101,15 +7448,18 @@ fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &s
             })
             .border(
                 1.0,
-                if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.0) },
+                if on {
+                    shell::color("#C6A15A")
+                } else {
+                    shell::color("#E8DCC8").alpha(0.0)
+                },
             )
             .child(mark);
         if let Some(chip) = badge {
             slot = slot.child(chip.pin(None, Some(2.0), Some(2.0), None));
         }
         line = line.child(
-            slot
-                .on_press(move |s: &mut Studio| s.set_desk_tab(&tab))
+            slot.on_press(move |s: &mut Studio| s.set_desk_tab(&tab))
                 .key(format!("rail-{id}"))
                 .label(label.clone())
                 .help(label.clone()),
@@ -6325,7 +7675,13 @@ fn hands_key(state: &Value) -> String {
     let pc = state.get("pc").unwrap_or(&Value::Null);
     let hands = array(pc, "hands")
         .into_iter()
-        .map(|h| format!("{}:{}", string(&h, "id"), if truth(&h, "ready") { 1 } else { 0 }))
+        .map(|h| {
+            format!(
+                "{}:{}",
+                string(&h, "id"),
+                if truth(&h, "ready") { 1 } else { 0 }
+            )
+        })
         .collect::<Vec<_>>()
         .join(",");
     format!("{hands}|{}", ailment_ids(state).join(","))
@@ -6340,7 +7696,11 @@ fn you_key(state: &Value) -> String {
                 name.to_string()
             } else {
                 let id = string(&c, "id");
-                if id.is_empty() { string(&c, "name") } else { id }
+                if id.is_empty() {
+                    string(&c, "name")
+                } else {
+                    id
+                }
             }
         })
         .collect::<Vec<_>>()
@@ -6439,11 +7799,13 @@ fn play_hot(state: &Value) -> bool {
 fn play_key(state: &Value) -> String {
     let pc = state.get("pc").unwrap_or(&Value::Null);
     let pool = pc.get("pool").cloned().unwrap_or(Value::Null);
-    let pool_fp = ["Brawn", "Finesse", "Instinct", "Resolve", "Vision", "Insight"]
-        .into_iter()
-        .map(|a| format!("{a}:{}", pool.get(a).and_then(Value::as_i64).unwrap_or(0)))
-        .collect::<Vec<_>>()
-        .join(",");
+    let pool_fp = [
+        "Brawn", "Finesse", "Instinct", "Resolve", "Vision", "Insight",
+    ]
+    .into_iter()
+    .map(|a| format!("{a}:{}", pool.get(a).and_then(Value::as_i64).unwrap_or(0)))
+    .collect::<Vec<_>>()
+    .join(",");
     let shown = array(state, "last_shown")
         .into_iter()
         .map(|d| format!("{}:{}", string(&d, "die"), string(&d, "value")))
@@ -6481,18 +7843,24 @@ fn rail_badge(id: &str, pulse: u32, pack_unread: usize) -> Option<El> {
     }
     if pulse == 1 {
         return Some(
-            el()
-                .size(8.0, 8.0)
+            el().size(8.0, 8.0)
                 .radius(4.0)
                 .fill(shell::color("#C6A15A"))
                 .label("New on this page"),
         );
     }
-    Some(count_badge(pulse as usize, format!("{pulse} new on this page")))
+    Some(count_badge(
+        pulse as usize,
+        format!("{pulse} new on this page"),
+    ))
 }
 
 fn count_badge(n: usize, label: String) -> El {
-    let shown = if n > 9 { "9+".to_string() } else { n.to_string() };
+    let shown = if n > 9 {
+        "9+".to_string()
+    } else {
+        n.to_string()
+    };
     col()
         .min_w(15.0)
         .h(15.0)
@@ -6536,12 +7904,22 @@ fn journal_mark(id: &str) -> &'static rune::Icon {
     }
 }
 
-fn journal_tabs(k: &Kit, pages: &[(String, String)], current: &str, state: &Value, codex: &Value) -> El {
+fn journal_tabs(
+    k: &Kit,
+    pages: &[(String, String)],
+    current: &str,
+    state: &Value,
+    codex: &Value,
+) -> El {
     let mut line = row().w_full().gap(6.0).items_center();
     for (id, label) in pages {
         let page = id.clone();
         let on = id == current;
-        let ink = if on { shell::color("#1a0a00") } else { shell::color("#7a6f62") };
+        let ink = if on {
+            shell::color("#1a0a00")
+        } else {
+            shell::color("#7a6f62")
+        };
         let count = journal_count(state, codex, id);
         let fresh = journal_fresh(codex, id);
         let mut tab = row()
@@ -6553,8 +7931,19 @@ fn journal_tabs(k: &Kit, pages: &[(String, String)], current: &str, state: &Valu
             .gap(if on { 6.0 } else { 0.0 })
             .px(if on { 10.0 } else { 0.0 })
             .radius(4.0)
-            .fill(if on { shell::color("#C6A15A") } else { shell::color("#243447") })
-            .border(1.0, if on { shell::color("#C6A15A") } else { shell::color("#E8DCC8").alpha(0.10) })
+            .fill(if on {
+                shell::color("#C6A15A")
+            } else {
+                shell::color("#243447")
+            })
+            .border(
+                1.0,
+                if on {
+                    shell::color("#C6A15A")
+                } else {
+                    shell::color("#E8DCC8").alpha(0.10)
+                },
+            )
             .child(icon(journal_mark(id), 18.0).color(ink))
             .on_press(move |s: &mut Studio| s.set_desk_journal(&page))
             .key(format!("journal-tab-{id}"))
@@ -6570,10 +7959,13 @@ fn journal_tabs(k: &Kit, pages: &[(String, String)], current: &str, state: &Valu
             });
         if fresh > 0 {
             tab = tab.child(
-                el()
-                    .size(7.0, 7.0)
+                el().size(7.0, 7.0)
                     .radius(4.0)
-                    .fill(if on { shell::color("#1a0a00") } else { shell::color("#C6A15A") })
+                    .fill(if on {
+                        shell::color("#1a0a00")
+                    } else {
+                        shell::color("#C6A15A")
+                    })
                     .label(format!("{fresh} new")),
             );
         }
@@ -6591,7 +7983,11 @@ fn journal_tabs(k: &Kit, pages: &[(String, String)], current: &str, state: &Valu
             if count > 0 {
                 tab = tab.child(
                     text(count.to_string())
-                        .font(TextStyle { weight: 650.0, size: 11.0, ..k.ty.small })
+                        .font(TextStyle {
+                            weight: 650.0,
+                            size: 11.0,
+                            ..k.ty.small
+                        })
                         .color(shell::color("#1a0a00").alpha(0.75)),
                 );
             }
@@ -6628,14 +8024,26 @@ fn journal_fresh(codex: &Value, id: &str) -> usize {
 fn journal_count(state: &Value, codex: &Value, id: &str) -> usize {
     match id {
         "scenario" => {
-            let notes = codex.get("scenario").and_then(Value::as_array).map(|rows| rows.len()).unwrap_or_else(|| array(state, "journal").len());
+            let notes = codex
+                .get("scenario")
+                .and_then(Value::as_array)
+                .map(|rows| rows.len())
+                .unwrap_or_else(|| array(state, "journal").len());
             notes + array(state, "objectives").len()
         }
         "help" => {
-            let help = state.get("system").and_then(|system| system.get("help")).cloned().unwrap_or(Value::Null);
+            let help = state
+                .get("system")
+                .and_then(|system| system.get("help"))
+                .cloned()
+                .unwrap_or(Value::Null);
             array(&help, "play").len() + array(&help, "run").len()
         }
-        _ => codex.get(id).and_then(Value::as_array).map(|rows| rows.len()).unwrap_or(0),
+        _ => codex
+            .get(id)
+            .and_then(Value::as_array)
+            .map(|rows| rows.len())
+            .unwrap_or(0),
     }
 }
 
@@ -6647,7 +8055,11 @@ fn page_text(row: &Value) -> String {
     row.get("meta")
         .map(|meta| {
             let text = string(meta, "text");
-            if text.is_empty() { string(meta, "note") } else { text }
+            if text.is_empty() {
+                string(meta, "note")
+            } else {
+                text
+            }
         })
         .unwrap_or_default()
 }
@@ -6705,7 +8117,10 @@ pub fn advance_typewriter(s: &mut Studio) -> bool {
         s.desk_type_at = Some(web_time::Instant::now());
         return true;
     }
-    let elapsed = s.desk_type_at.map(|at| at.elapsed().as_millis()).unwrap_or(0);
+    let elapsed = s
+        .desk_type_at
+        .map(|at| at.elapsed().as_millis())
+        .unwrap_or(0);
     let total: u128 = reveal_texts(row).iter().map(|part| typed_ms(part)).sum();
     if elapsed >= total {
         s.desk_seen.push(s.desk_type_key.clone());
@@ -6767,7 +8182,9 @@ fn entry_key(row: &Value) -> String {
         string(row, "role"),
         string(row, "text").chars().take(64).collect::<String>(),
         page_text(row).chars().take(48).collect::<String>(),
-        row.get("meta").map(|meta| string(meta, "kind")).unwrap_or_default()
+        row.get("meta")
+            .map(|meta| string(meta, "kind"))
+            .unwrap_or_default()
     )
 }
 
@@ -6802,8 +8219,14 @@ fn narrative_beat(state: &Value, entries: &[Value]) -> Vec<Value> {
         }
     }
     let slice = &here[from..];
-    let you = slice.first().filter(|row| string(row, "role") == "player").cloned();
-    let you_line = you.as_ref().map(|row| string(row, "text")).unwrap_or_default();
+    let you = slice
+        .first()
+        .filter(|row| string(row, "role") == "player")
+        .cloned();
+    let you_line = you
+        .as_ref()
+        .map(|row| string(row, "text"))
+        .unwrap_or_default();
     let replies: Vec<Value> = slice
         .iter()
         .filter(|row| is_narrative(row) && check_belongs_to_line(row, &you_line))
@@ -6841,11 +8264,18 @@ fn location_cut(entries: &[Value]) -> usize {
     let mut cut = 0;
     for (index, row) in entries.iter().enumerate() {
         let meta = row.get("meta");
-        let kind = meta.and_then(|meta| meta.get("kind")).and_then(Value::as_str).unwrap_or("");
+        let kind = meta
+            .and_then(|meta| meta.get("kind"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if kind != "move" {
             continue;
         }
-        if meta.and_then(|meta| meta.get("ok")).and_then(Value::as_bool) == Some(false) {
+        if meta
+            .and_then(|meta| meta.get("ok"))
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
             continue;
         }
         cut = index;
@@ -6871,9 +8301,23 @@ fn is_narrative(row: &Value) -> bool {
     }
     matches!(
         kind,
-        "omen" | "glance" | "look" | "examine" | "read" | "talk" | "depart" | "remain" | "move"
-            | "take" | "cure" | "quorum_move" | "objective" | "victory" | "rejection"
-            | "study" | "recall"
+        "omen"
+            | "glance"
+            | "look"
+            | "examine"
+            | "read"
+            | "talk"
+            | "depart"
+            | "remain"
+            | "move"
+            | "take"
+            | "cure"
+            | "quorum_move"
+            | "objective"
+            | "victory"
+            | "rejection"
+            | "study"
+            | "recall"
     )
 }
 
@@ -6903,8 +8347,7 @@ fn letter_plate(k: &Kit, title: &str, body: &str) -> El {
                     ..k.ty.small
                 })
                 .color(shell::color("#C6A15A")),
-        )
-        ;
+        );
     for para in paras(body) {
         plate = plate.child(
             text(para)
@@ -6944,7 +8387,10 @@ pub fn wait_line(system: &Value, state: &Value, path: &str, body: &str) -> Strin
         return "Resolving action…".into();
     }
     if key != "idle" {
-        if let Some(text) = pack.and_then(|pack| pack.get("idle")).and_then(Value::as_str) {
+        if let Some(text) = pack
+            .and_then(|pack| pack.get("idle"))
+            .and_then(Value::as_str)
+        {
             let text = text.trim();
             if !text.is_empty() {
                 return text.to_string();
@@ -7019,13 +8465,22 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     assert_eq!(authored_cost(&actions[0], &resources), "Free");
     assert_eq!(authored_cost(&actions[1], &resources), "2 Stamina");
     let rest = authored_request(&string(&actions[0], "id"), None);
-    assert_eq!(rest, serde_json::json!({"type": "kernel_action", "action": "rest"}));
+    assert_eq!(
+        rest,
+        serde_json::json!({"type": "kernel_action", "action": "rest"})
+    );
     let push = authored_request(
         &string(&actions[1], "id"),
         actions[1].pointer("/targets/0/id").and_then(Value::as_str),
     );
-    assert_eq!(push, serde_json::json!({"type": "kernel_action", "action": "push", "target": "foe-1"}));
-    assert_eq!(wait_line(&Value::Null, &state, "/api/act", &rest.to_string()), "Resolving action…");
+    assert_eq!(
+        push,
+        serde_json::json!({"type": "kernel_action", "action": "push", "target": "foe-1"})
+    );
+    assert_eq!(
+        wait_line(&Value::Null, &state, "/api/act", &rest.to_string()),
+        "Resolving action…"
+    );
 
     let mut studio = Studio::sample();
     studio.surface = crate::model::Surface::Desk;
@@ -7033,10 +8488,21 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     studio.table_state = Some(state);
     let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
     rt.frame(0.0);
-    for key in ["authored-resource-stamina", "authored-send-rest-", "authored-send-push-foe-1", "authored-action-taunt"] {
+    for key in [
+        "authored-resource-stamina",
+        "authored-send-rest-",
+        "authored-send-push-foe-1",
+        "authored-action-taunt",
+    ] {
         assert!(rt.find(key).is_some(), "missing {key}");
     }
-    for key in ["authored-send-taunt-", "block-actions", "block-reactions", "block-improvised", "desk-look"] {
+    for key in [
+        "authored-send-taunt-",
+        "block-actions",
+        "block-reactions",
+        "block-improvised",
+        "desk-look",
+    ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
 }
@@ -7084,7 +8550,12 @@ fn last_player_text(state: &Value) -> String {
 
 fn wait_key_from_text(text: &str) -> String {
     let t = text.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|word| t.split(|c: char| !c.is_alphanumeric()).any(|part| part == *word));
+    let has = |words: &[&str]| {
+        words.iter().any(|word| {
+            t.split(|c: char| !c.is_alphanumeric())
+                .any(|part| part == *word)
+        })
+    };
     if has(&["snatch", "steal", "filch", "swipe"]) {
         return "steal".into();
     }
@@ -7094,10 +8565,14 @@ fn wait_key_from_text(text: &str) -> String {
     if has(&["read", "letter", "chart", "open", "pry", "examine"]) {
         return "examine".into();
     }
-    if has(&["ask", "talk", "speak", "tell", "convince", "persuade", "please", "say"]) {
+    if has(&[
+        "ask", "talk", "speak", "tell", "convince", "persuade", "please", "say",
+    ]) {
         return "talk".into();
     }
-    if has(&["attack", "hit", "strike", "slash", "stab", "punch", "fight", "swing", "fist"]) {
+    if has(&[
+        "attack", "hit", "strike", "slash", "stab", "punch", "fight", "swing", "fist",
+    ]) {
         return "strike".into();
     }
     if has(&["ready", "equip", "draw", "stow", "grip"]) {
@@ -7112,8 +8587,10 @@ fn wait_key_from_text(text: &str) -> String {
     if has(&["take", "grab", "get", "loot"]) || t.contains("pick up") {
         return "take".into();
     }
-    if has(&["move", "go", "walk", "head", "leave", "enter", "approach", "toward", "towards", "causeway", "square", "inn", "dock", "street", "alley"])
-        || t.contains("to the")
+    if has(&[
+        "move", "go", "walk", "head", "leave", "enter", "approach", "toward", "towards",
+        "causeway", "square", "inn", "dock", "street", "alley",
+    ]) || t.contains("to the")
     {
         return "move".into();
     }
@@ -7145,7 +8622,11 @@ fn transcript(s: &Studio, k: &Kit) -> El {
         .filter(|name| !name.is_empty())
         .collect::<Vec<_>>();
     let all = visible_rows(state, gm);
-    let rows = if log { all.clone() } else { narrative_beat(state, &all) };
+    let rows = if log {
+        all.clone()
+    } else {
+        narrative_beat(state, &all)
+    };
     let started = all.iter().any(|row| {
         let role = string(row, "role");
         role == "player" || role == "gm" || is_narrative(row)
@@ -7186,7 +8667,11 @@ fn transcript(s: &Studio, k: &Kit) -> El {
                 };
                 let line = {
                     let written = string(omen, "line");
-                    if written.is_empty() { string(omen, "does") } else { written }
+                    if written.is_empty() {
+                        string(omen, "does")
+                    } else {
+                        written
+                    }
                 };
                 let label = die_kind_label(&die_kinds_wire(Some(state)), DieChrome::Omen);
                 lines = lines.child(center_across(result_card(
@@ -7222,7 +8707,9 @@ fn transcript(s: &Studio, k: &Kit) -> El {
         shown = true;
         let turn = story_turn(s, k, row, body, &present, reveal);
         lines = lines.child(if matches!(reveal, Reveal::Left(_)) {
-            turn.on_press(finish_typing).help("Show the whole line").key("desk-typing")
+            turn.on_press(finish_typing)
+                .help("Show the whole line")
+                .key("desk-typing")
         } else {
             turn.key(format!("desk-turn-{index}"))
         });
@@ -7248,7 +8735,14 @@ fn log_line(k: &Kit, row: &Value, body: &str) -> El {
     block
 }
 
-fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String], mut reveal: Reveal) -> El {
+fn story_turn(
+    s: &Studio,
+    k: &Kit,
+    row: &Value,
+    body: &str,
+    present: &[String],
+    mut reveal: Reveal,
+) -> El {
     let role = string(row, "role");
     let kind = row
         .get("meta")
@@ -7360,7 +8854,9 @@ fn story_turn(s: &Studio, k: &Kit, row: &Value, body: &str, present: &[String], 
             Voice::Narrator => turn.child(narrative_block(k, &shown, false)),
             Voice::Speaker(who) => {
                 said += 1;
-                turn.child(speech_bubble(k, &who, &shown, false, None).key(format!("said-{}", said - 1)))
+                turn.child(
+                    speech_bubble(k, &who, &shown, false, None).key(format!("said-{}", said - 1)),
+                )
             }
         };
     }
@@ -7395,8 +8891,16 @@ fn turn_parts(row: &Value, body: &str, present: &[String]) -> Vec<(Voice, String
     }
     let (prose, said) = lift_speech(body, present);
     parts.push((Voice::Narrator, prose));
-    parts.extend(said.into_iter().map(|(who, line)| (Voice::Speaker(who), line)));
-    for bubble in row.get("bubbles").and_then(Value::as_array).into_iter().flatten() {
+    parts.extend(
+        said.into_iter()
+            .map(|(who, line)| (Voice::Speaker(who), line)),
+    );
+    for bubble in row
+        .get("bubbles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let line = string(bubble, "text");
         if line.is_empty() {
             continue;
@@ -7416,14 +8920,24 @@ fn turn_parts(row: &Value, body: &str, present: &[String]) -> Vec<(Voice, String
 fn reveal_texts(row: &Value) -> Vec<String> {
     let body = shell::reflow(string(row, "text").trim());
     let role = string(row, "role");
-    let kind = row.get("meta").map(|meta| string(meta, "kind")).unwrap_or_default();
+    let kind = row
+        .get("meta")
+        .map(|meta| string(meta, "kind"))
+        .unwrap_or_default();
     if role == "player" || role == "user" {
         return Vec::new();
     }
-    if role == "npc" || role == "system" || kind == "omen" || (role == "gm" && (kind == "read" || kind == "clock")) {
+    if role == "npc"
+        || role == "system"
+        || kind == "omen"
+        || (role == "gm" && (kind == "read" || kind == "clock"))
+    {
         return vec![body];
     }
-    turn_parts(row, &body, &[]).into_iter().map(|(_, line)| line).collect()
+    turn_parts(row, &body, &[])
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
 }
 
 /// How much of one entry the typewriter has written.
@@ -7468,7 +8982,11 @@ fn reveal_of(s: &Studio, row: &Value) -> Reveal {
     if s.desk_type_key != key {
         return Reveal::Pending;
     }
-    Reveal::Left(s.desk_type_at.map(|at| at.elapsed().as_millis()).unwrap_or(0))
+    Reveal::Left(
+        s.desk_type_at
+            .map(|at| at.elapsed().as_millis())
+            .unwrap_or(0),
+    )
 }
 
 /// A press on the entry being written shows all of it.
@@ -7487,7 +9005,10 @@ fn player_identity(s: &Studio, row: &Value) -> (String, Option<rune::Pixels>) {
     let person = array(&state, "party")
         .into_iter()
         .find(|member| !seat.is_empty() && string(member, "id") == seat)
-        .or_else(|| (seat.is_empty() || string(&pc, "id") == seat || string(&pc, "id").is_empty()).then_some(pc))
+        .or_else(|| {
+            (seat.is_empty() || string(&pc, "id") == seat || string(&pc, "id").is_empty())
+                .then_some(pc)
+        })
         .unwrap_or(Value::Null);
     let mut who = string(row, "who");
     if who.is_empty() {
@@ -7505,14 +9026,23 @@ fn lift_speech(text: &str, present: &[String]) -> (String, Vec<(String, String)>
     let mut rest = text;
     while let Some(start) = rest.find(['"', '“']) {
         prose.push_str(&rest[..start]);
-        let after = &rest[start + rest[start..].chars().next().map(|c| c.len_utf8()).unwrap_or(1)..];
+        let after = &rest[start
+            + rest[start..]
+                .chars()
+                .next()
+                .map(|c| c.len_utf8())
+                .unwrap_or(1)..];
         let end = after.find(['"', '”']).unwrap_or(after.len());
         let line = after[..end].trim();
         if !line.is_empty() {
             let who = speaker_before(&prose, present);
             said.push((who, line.to_string()));
         }
-        let step = after[end..].chars().next().map(|c| c.len_utf8()).unwrap_or(0);
+        let step = after[end..]
+            .chars()
+            .next()
+            .map(|c| c.len_utf8())
+            .unwrap_or(0);
         rest = &after[end + step..];
     }
     prose.push_str(rest);
@@ -7557,7 +9087,11 @@ fn speaker_before(before: &str, present: &[String]) -> String {
 fn narrative_block(k: &Kit, body: &str, intro: bool) -> El {
     let mut block = col().w_full().gap(10.0);
     let body = shell::reflow(body);
-    for para in body.split("\n\n").map(str::trim).filter(|para| !para.is_empty()) {
+    for para in body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|para| !para.is_empty())
+    {
         block = block.child(
             text(para.to_owned())
                 .font(TextStyle {
@@ -7640,11 +9174,19 @@ fn speech_bubble(k: &Kit, who: &str, line: &str, mine: bool, art: Option<rune::P
         );
     // The player's line mirrors an NPC's: same tile and label, on the right.
     if mine {
-        return row().w_full().min_w(0.0).gap(10.0).items_start()
+        return row()
+            .w_full()
+            .min_w(0.0)
+            .gap(10.0)
+            .items_start()
             .child(copy.grow(1.0).min_w(0.0).items_end().key("speech-copy"))
             .child(mark.key("speech-mark"));
     }
-    row().w_full().min_w(0.0).gap(10.0).items_start()
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .items_start()
         .child(mark.key("speech-mark"))
         .child(copy.grow(1.0).min_w(0.0).key("speech-copy"))
 }
@@ -7961,13 +9503,19 @@ fn d20_plates(
     until: Option<web_time::Instant>,
 ) -> El {
     if faces.len() <= 1 {
-        return d20_plate(k, faces.first().copied().unwrap_or(0), chrome, kinds, until, 0);
+        return d20_plate(
+            k,
+            faces.first().copied().unwrap_or(0),
+            chrome,
+            kinds,
+            until,
+            0,
+        );
     }
     let mut row_el = row().gap(10.0).items_center();
     for (i, face) in faces.iter().enumerate() {
-        row_el = row_el.child(
-            d20_plate(k, *face, chrome, kinds, until, i).key(format!("d20-plate-{i}")),
-        );
+        row_el = row_el
+            .child(d20_plate(k, *face, chrome, kinds, until, i).key(format!("d20-plate-{i}")));
     }
     row_el
 }
@@ -8078,10 +9626,21 @@ fn hits_die_plate(
     } else {
         shell::ink()
     };
-    let face_size = if tile < 64.0 { 18.0 } else if tile < 80.0 { 22.0 } else { 26.0 };
-    el()
-        .size(tile, tile)
-        .shape(die_face_shape_rim(sides.max(3), fill, rim, plant, if hit { 3.0 } else { 2.0 }))
+    let face_size = if tile < 64.0 {
+        18.0
+    } else if tile < 80.0 {
+        22.0
+    } else {
+        26.0
+    };
+    el().size(tile, tile)
+        .shape(die_face_shape_rim(
+            sides.max(3),
+            fill,
+            rim,
+            plant,
+            if hit { 3.0 } else { 2.0 },
+        ))
         .offset(slide, -lift)
         .rotate(spin)
         .scale(zoom)
@@ -8148,8 +9707,18 @@ fn theater_dice(result: &Value) -> Option<Vec<TheaterDie>> {
             let units = int_field(result, "units").unwrap_or(roll % 10);
             let tens = if tens >= 10 { tens } else { tens * 10 };
             Some(vec![
-                TheaterDie { sides: 10, shown: format!("{:02}", tens % 100), tone, frames: TENS_FRAMES },
-                TheaterDie { sides: 10, shown: (units % 10).to_string(), tone, frames: D10_FRAMES },
+                TheaterDie {
+                    sides: 10,
+                    shown: format!("{:02}", tens % 100),
+                    tone,
+                    frames: TENS_FRAMES,
+                },
+                TheaterDie {
+                    sides: 10,
+                    shown: (units % 10).to_string(),
+                    tone,
+                    frames: D10_FRAMES,
+                },
             ])
         }
         "fudge" => {
@@ -8209,7 +9778,8 @@ fn theater_dice(result: &Value) -> Option<Vec<TheaterDie>> {
 }
 
 const D20_FRAMES: &[&str] = &[
-    "17", "4", "20", "11", "8", "15", "2", "19", "6", "13", "9", "16", "3", "18", "7", "14", "1", "12", "5",
+    "17", "4", "20", "11", "8", "15", "2", "19", "6", "13", "9", "16", "3", "18", "7", "14", "1",
+    "12", "5",
 ];
 
 /// Dice a past result shows in the tray: the family's own dice, a hits pool, or the d20.
@@ -8229,15 +9799,25 @@ fn roll_dice(result: &Value) -> Vec<TheaterDie> {
             .map(|face| TheaterDie {
                 sides,
                 shown: face.to_string(),
-                tone: if face >= threshold { DieTone::Good } else { DieTone::Plain },
+                tone: if face >= threshold {
+                    DieTone::Good
+                } else {
+                    DieTone::Plain
+                },
                 frames: D10_FRAMES,
             })
             .collect();
     }
-    let face = int_field(result, "natural").or_else(|| int_field(result, "d20")).unwrap_or(0);
+    let face = int_field(result, "natural")
+        .or_else(|| int_field(result, "d20"))
+        .unwrap_or(0);
     vec![TheaterDie {
         sides: 20,
-        shown: if face > 0 { face.to_string() } else { "·".into() },
+        shown: if face > 0 {
+            face.to_string()
+        } else {
+            "·".into()
+        },
         tone: outcome_tone(result),
         frames: D20_FRAMES,
     }]
@@ -8246,24 +9826,46 @@ fn roll_dice(result: &Value) -> Vec<TheaterDie> {
 /// The dice a ruleset rolls per check, at rest, with the name players know them by.
 fn resting_dice(system: &Value) -> (Vec<TheaterDie>, &'static str) {
     let blank = |sides: usize, shown: &str, count: usize| {
-        vec![TheaterDie { sides, shown: shown.into(), tone: DieTone::Plain, frames: &[] }; count]
+        vec![
+            TheaterDie {
+                sides,
+                shown: shown.into(),
+                tone: DieTone::Plain,
+                frames: &[]
+            };
+            count
+        ]
     };
-    for key in [string(system, "id"), string(system, "family"), string(system, "sheet")] {
+    for key in [
+        string(system, "id"),
+        string(system, "family"),
+        string(system, "sheet"),
+    ] {
         match key.as_str() {
             "fate" | "contextbound" | "fudge" => return (blank(6, " ", 4), "4dF"),
             "brp" | "coc7" | "percentile" => {
                 return (
                     vec![
-                        TheaterDie { sides: 10, shown: "00".into(), tone: DieTone::Plain, frames: &[] },
-                        TheaterDie { sides: 10, shown: "0".into(), tone: DieTone::Plain, frames: &[] },
+                        TheaterDie {
+                            sides: 10,
+                            shown: "00".into(),
+                            tone: DieTone::Plain,
+                            frames: &[],
+                        },
+                        TheaterDie {
+                            sides: 10,
+                            shown: "0".into(),
+                            tone: DieTone::Plain,
+                            frames: &[],
+                        },
                     ],
                     "d100",
-                )
+                );
             }
             "quorum" => return (blank(6, "6", 1), "d6"),
             "gurps" => return (blank(6, "6", 3), "3d6"),
             "storyteller" | "vampire-masquerade" | "world-of-darkness" | "ore" => {
-                return (blank(10, "10", 3), "d10 pool")
+                return (blank(10, "10", 3), "d10 pool");
             }
             "year-zero" | "yearzero" => return (blank(6, "6", 3), "d6 pool"),
             "fitd" | "highest" | "tiny" | "gumshoe" | "spend" => return (blank(6, "6", 2), "d6"),
@@ -8290,10 +9892,14 @@ fn roll_tray(s: &Studio, k: &Kit, state: &Value) -> El {
     let (dice, mut words) = match last_roll(state).filter(|_| !rolling) {
         Some(result) => {
             let action = string(result, "action");
-            let mut words = col()
-                .gap(2.0)
-                .min_w(0.0)
-                .child(kicker_line(k, if action.is_empty() { "Last roll" } else { &action }));
+            let mut words = col().gap(2.0).min_w(0.0).child(kicker_line(
+                k,
+                if action.is_empty() {
+                    "Last roll"
+                } else {
+                    &action
+                },
+            ));
             let outcome = string(result, "outcome");
             if !outcome.is_empty() {
                 words = words.child(
@@ -8312,20 +9918,34 @@ fn roll_tray(s: &Studio, k: &Kit, state: &Value) -> El {
                 );
             }
             if let Some(math) = theater_math(result) {
-                words = words.child(text(math).font(k.ty.small).color(muted).wrap().w_full().min_w(0.0));
+                words = words.child(
+                    text(math)
+                        .font(k.ty.small)
+                        .color(muted)
+                        .wrap()
+                        .w_full()
+                        .min_w(0.0),
+                );
             }
             (roll_dice(result), words)
         }
         None => (
             resting,
-            col().gap(2.0).min_w(0.0).child(kicker_line(k, &format!("Dice · {dice_name}"))),
+            col()
+                .gap(2.0)
+                .min_w(0.0)
+                .child(kicker_line(k, &format!("Dice · {dice_name}"))),
         ),
     };
     if dice.is_empty() || last_roll(state).is_none() || rolling {
         words = words.child(
-            text(if rolling { "Rolling…" } else { "Your rolls land here." })
-                .font(k.ty.small)
-                .color(muted),
+            text(if rolling {
+                "Rolling…"
+            } else {
+                "Your rolls land here."
+            })
+            .font(k.ty.small)
+            .color(muted),
         );
     }
     row()
@@ -8353,7 +9973,8 @@ fn tray_plates(k: &Kit, dice: &[TheaterDie]) -> El {
     };
     let mut set = row().gap(6.0).items_center().flex_wrap().max_w(200.0);
     for (index, die) in dice.iter().enumerate() {
-        set = set.child(theater_die_plate(k, die, None, index, tile).key(format!("tray-die-{index}")));
+        set = set
+            .child(theater_die_plate(k, die, None, index, tile).key(format!("tray-die-{index}")));
     }
     set
 }
@@ -8362,7 +9983,9 @@ fn theater_dice_plates(k: &Kit, dice: &[TheaterDie], until: Option<web_time::Ins
     let tile = if dice.len() >= 4 { 72.0 } else { 88.0 };
     let mut set = row().gap(12.0).items_center().justify_center();
     for (index, die) in dice.iter().enumerate() {
-        set = set.child(theater_die_plate(k, die, until, index, tile).key(format!("theater-die-{index}")));
+        set = set.child(
+            theater_die_plate(k, die, until, index, tile).key(format!("theater-die-{index}")),
+        );
     }
     set
 }
@@ -8395,9 +10018,21 @@ fn theater_die_plate(
     };
     let settled = !spinning;
     let (fill, rim, ink) = match (settled, die.tone) {
-        (true, DieTone::Good) => (shell::color("#E4C878"), shell::color("#C6A15A").alpha(0.95), shell::color("#5A4010")),
-        (true, DieTone::Bad) => (shell::color("#D9C3B8"), shell::color("#9E3B2E").alpha(0.9), shell::color("#6E1F16")),
-        (true, DieTone::Plain) => (shell::color("#E8DCC8"), shell::color("#1B2838").alpha(0.55), shell::ink()),
+        (true, DieTone::Good) => (
+            shell::color("#E4C878"),
+            shell::color("#C6A15A").alpha(0.95),
+            shell::color("#5A4010"),
+        ),
+        (true, DieTone::Bad) => (
+            shell::color("#D9C3B8"),
+            shell::color("#9E3B2E").alpha(0.9),
+            shell::color("#6E1F16"),
+        ),
+        (true, DieTone::Plain) => (
+            shell::color("#E8DCC8"),
+            shell::color("#1B2838").alpha(0.55),
+            shell::ink(),
+        ),
         (false, _) => (
             shell::color("#E8DCC8").alpha(0.78 + energy.min(1.0) * 0.22),
             shell::color("#C6A15A").alpha(0.25 + energy.min(1.0) * 0.45),
@@ -8409,9 +10044,18 @@ fn theater_die_plate(
         2 => tile * 0.30,
         _ => tile * 0.24,
     };
-    el()
-        .size(tile, tile)
-        .shape(die_face_shape_rim(die.sides.max(3), fill, rim, plant, if settled && die.tone != DieTone::Plain { 3.0 } else { 2.0 }))
+    el().size(tile, tile)
+        .shape(die_face_shape_rim(
+            die.sides.max(3),
+            fill,
+            rim,
+            plant,
+            if settled && die.tone != DieTone::Plain {
+                3.0
+            } else {
+                2.0
+            },
+        ))
         .offset(slide, -lift)
         .rotate(spin)
         .scale(zoom)
@@ -8471,15 +10115,17 @@ pub(crate) fn d20_plate(
         look.rim
     };
     // Same silhouette + tumble motion as the pool dice.
-    el()
-        .size(88.0, 88.0)
+    el().size(88.0, 88.0)
         .shape(die_face_shape_dressed(
             look.sides.max(3),
             fill,
             rim,
             plant,
             look.rim_width,
-            &dice::Dressing { pattern: look.pattern, ..Default::default() },
+            &dice::Dressing {
+                pattern: look.pattern,
+                ..Default::default()
+            },
         ))
         .offset(slide, -lift)
         .rotate(spin)
@@ -8730,7 +10376,10 @@ fn pending_die_spend(s: &Studio, state: &Value) -> std::collections::HashMap<Str
     std::collections::HashMap::new()
 }
 
-fn consume_faces(shown: &[Value], mut budget: std::collections::HashMap<String, i64>) -> Vec<(i64, i64)> {
+fn consume_faces(
+    shown: &[Value],
+    mut budget: std::collections::HashMap<String, i64>,
+) -> Vec<(i64, i64)> {
     shown
         .iter()
         .map(|die| {
@@ -8878,7 +10527,16 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
                 let sides = pool_die_sides(pc, die, book_sides);
                 let spend = uses.get(index).map(|die| die.state).unwrap_or(DieUse::Open);
                 let damage = face_at(&damaged, die);
-                dice = dice.child(pool_die(k, die, index, s.dice_until, sides, tile, spend, damage));
+                dice = dice.child(pool_die(
+                    k,
+                    die,
+                    index,
+                    s.dice_until,
+                    sides,
+                    tile,
+                    spend,
+                    damage,
+                ));
             }
             grid = grid.child(dice);
         }
@@ -9029,7 +10687,8 @@ fn pool_die(
     };
     // Hop, slide, and spin. The picture is the supplied d4; the motion is the tumble.
     let lift = energy * if compact { 18.0 } else { 36.0 };
-    let slide = direction * energy * (if compact { 10.0 } else { 18.0 } + 8.0 * wobble) * (1.0 - plant);
+    let slide =
+        direction * energy * (if compact { 10.0 } else { 18.0 } + 8.0 * wobble) * (1.0 - plant);
     let spin = direction * energy * (8.6 + tumble * 1.8) * (1.0 - plant) + rest_angle * plant;
     let zoom = 1.0 + energy * 0.34 * (1.0 - plant);
     let (caption, caption_color) = if spinning {
@@ -9041,10 +10700,12 @@ fn pool_die(
     let mut tile_el = col()
         .gap(4.0)
         .items_center()
-        .key(format!("pool-die-{id}-{}", die_use_key(if spinning { DieUse::Open } else { spend })))
+        .key(format!(
+            "pool-die-{id}-{}",
+            die_use_key(if spinning { DieUse::Open } else { spend })
+        ))
         .child(
-            el()
-                .size(tile, tile)
+            el().size(tile, tile)
                 .offset(slide, -lift)
                 .rotate(spin)
                 .scale(zoom)
@@ -9065,7 +10726,6 @@ fn pool_die(
     }
     tile_el
 }
-
 
 fn die_chart(pc: &Value, shown: &[Value], uses: &[DieSpend]) -> El {
     let dice = array(pc, "dice");
@@ -9140,7 +10800,10 @@ pub(crate) fn die_face_shape_for_rules(
         stroke,
         1.0,
         1.75,
-        &dice::Dressing { pattern, ..Default::default() },
+        &dice::Dressing {
+            pattern,
+            ..Default::default()
+        },
     )
 }
 
@@ -9213,13 +10876,25 @@ fn face_damage(pc: &Value) -> std::collections::HashMap<(String, usize), FaceDam
         };
         let key = (die.to_string(), index as usize);
         if does == "curse-blank" {
-            out.insert(key, FaceDamage { wear: dice::Wear::Cursed, restored: None });
-        } else if let Some(attrs) = does.strip_prefix("damage-face:") {
-            let dulled = ["Vision", "Resolve", "Insight"].iter().any(|name| attrs.contains(name));
             out.insert(
                 key,
                 FaceDamage {
-                    wear: if dulled { dice::Wear::Dulled } else { dice::Wear::Cracked },
+                    wear: dice::Wear::Cursed,
+                    restored: None,
+                },
+            );
+        } else if let Some(attrs) = does.strip_prefix("damage-face:") {
+            let dulled = ["Vision", "Resolve", "Insight"]
+                .iter()
+                .any(|name| attrs.contains(name));
+            out.insert(
+                key,
+                FaceDamage {
+                    wear: if dulled {
+                        dice::Wear::Dulled
+                    } else {
+                        dice::Wear::Cracked
+                    },
                     restored: undo.get("face").filter(|face| face.is_object()).cloned(),
                 },
             );
@@ -9243,7 +10918,8 @@ fn face_at<'a>(
 
 /// A face with nothing on it.
 fn face_is_blank(face: Option<&Value>) -> bool {
-    face.map(|face| dice::FaceContent::from_value(face).is_blank()).unwrap_or(true)
+    face.map(|face| dice::FaceContent::from_value(face).is_blank())
+        .unwrap_or(true)
 }
 
 fn face_mark(attr: &str) -> (&'static rune::Icon, rune::Color) {
@@ -9279,9 +10955,17 @@ fn exits_list(k: &Kit, owner: &Value) -> El {
             named
         };
         let force_it = locked && force.is_object();
-        let affordable = !force_it || force.get("affordable").and_then(Value::as_bool).unwrap_or(true);
+        let affordable = !force_it
+            || force
+                .get("affordable")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
         let hint = if force_it {
-            if force_label.is_empty() { "Locked · force it".to_string() } else { force_label }
+            if force_label.is_empty() {
+                "Locked · force it".to_string()
+            } else {
+                force_label
+            }
         } else if locked {
             "Locked".to_string()
         } else if known {
@@ -9294,7 +10978,11 @@ fn exits_list(k: &Kit, owner: &Value) -> El {
         let mut tile = exit_tile(k, &name, &hint, enabled, known).key(format!("exit-{id}"));
         if enabled {
             tile = tile.on_press(move |s: &mut Studio| {
-                let path = if force_it { "/api/force-exit" } else { "/api/move" };
+                let path = if force_it {
+                    "/api/force-exit"
+                } else {
+                    "/api/move"
+                };
                 s.desk_act(path, serde_json::json!({ "location": sent }));
             });
         }
@@ -9323,7 +11011,11 @@ fn exit_tile(k: &Kit, name: &str, hint: &str, enabled: bool, known: bool) -> El 
         .opacity(if enabled { 1.0 } else { 0.45 })
         .child(
             text(name.to_owned())
-                .font(TextStyle { weight: 650.0, size: 14.0, ..k.ty.body })
+                .font(TextStyle {
+                    weight: 650.0,
+                    size: 14.0,
+                    ..k.ty.body
+                })
                 .color(if known { cream } else { cream.alpha(0.72) })
                 .wrap()
                 .w_full()
@@ -9331,7 +11023,10 @@ fn exit_tile(k: &Kit, name: &str, hint: &str, enabled: bool, known: bool) -> El 
         )
         .child(
             text(hint.to_owned())
-                .font(TextStyle { size: 11.0, ..k.ty.small })
+                .font(TextStyle {
+                    size: 11.0,
+                    ..k.ty.small
+                })
                 .color(shell::color("#B8A994"))
                 .wrap()
                 .w_full()
@@ -9345,7 +11040,8 @@ fn player_carries(state: &Value, id: &str) -> bool {
     }
     let held = |rows: &[Value]| rows.iter().any(|row| string(row, "id") == id);
     held(&array(state, "hand"))
-        || state.get("pc")
+        || state
+            .get("pc")
             .and_then(|pc| pc.get("hands"))
             .and_then(Value::as_array)
             .is_some_and(|hands| held(hands))
@@ -9357,12 +11053,28 @@ fn closer_face_hint(hint: &str, affordable: bool, requires_item: &str, carried: 
         return "Needs a tool you haven't found".into();
     }
     if hint.is_empty() {
-        return if affordable { "Open".into() } else { "Needs tools or pool".into() };
+        return if affordable {
+            "Open".into()
+        } else {
+            "Needs tools or pool".into()
+        };
     }
-    if affordable { hint.to_string() } else { format!("Needs {hint}") }
+    if affordable {
+        hint.to_string()
+    } else {
+        format!("Needs {hint}")
+    }
 }
 
-fn action_list(k: &Kit, label: &str, key: &str, owner: &Value, path: &'static str, field: &'static str, prefix: &str) -> El {
+fn action_list(
+    k: &Kit,
+    label: &str,
+    key: &str,
+    owner: &Value,
+    path: &'static str,
+    field: &'static str,
+    prefix: &str,
+) -> El {
     let rows = array(owner, key);
     if rows.is_empty() {
         return col();
@@ -9382,16 +11094,22 @@ fn action_list(k: &Kit, label: &str, key: &str, owner: &Value, path: &'static st
             if named.is_empty() { id.clone() } else { named }
         };
         let hint = string(&row, "hint");
-        let affordable = row.get("affordable").and_then(Value::as_bool).unwrap_or(true);
+        let affordable = row
+            .get("affordable")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         let requires_item = string(&row, "requires_item");
-        let gated = field == "feature" && (!hint.is_empty() || row.get("cost").is_some()
-            || !requires_item.is_empty());
+        let gated = field == "feature"
+            && (!hint.is_empty() || row.get("cost").is_some() || !requires_item.is_empty());
         let sent = id.clone();
         let path = path.to_string();
         let field = field.to_string();
         if gated {
             let face_hint = closer_face_hint(
-                &hint, affordable, &requires_item, player_carries(owner, &requires_item),
+                &hint,
+                affordable,
+                &requires_item,
+                player_carries(owner, &requires_item),
             );
             block = block.child(
                 play_face(k, &name, &face_hint, affordable)
@@ -9440,7 +11158,11 @@ fn scenario_journal(s: &Studio, k: &Kit, state: &Value, codex: &Value) -> El {
             let id = format!("aim:{name}");
             let status = {
                 let status = string(&aim, "status");
-                if status.is_empty() { "open".into() } else { status }
+                if status.is_empty() {
+                    "open".into()
+                } else {
+                    status
+                }
             };
             column = column.child(journal_row(
                 s,
@@ -9454,7 +11176,9 @@ fn scenario_journal(s: &Studio, k: &Kit, state: &Value, codex: &Value) -> El {
         }
     }
     if !notes.is_empty() {
-        column = column.child(journal_heading(k, "Entries")).child(entry_rows(s, k, &notes));
+        column = column
+            .child(journal_heading(k, "Entries"))
+            .child(entry_rows(s, k, &notes));
     }
     column
 }
@@ -9472,17 +11196,32 @@ fn gear_journal(s: &Studio, k: &Kit, rows: Option<&Value>) -> El {
             kinds.push(kind);
         }
     }
-    let filter = if s.desk_gear.is_empty() { "all" } else { s.desk_gear.as_str() };
-    let mut chips = row().w_full().gap(6.0).child(gear_chip(k, "All", "all", filter == "all"));
+    let filter = if s.desk_gear.is_empty() {
+        "all"
+    } else {
+        s.desk_gear.as_str()
+    };
+    let mut chips = row()
+        .w_full()
+        .gap(6.0)
+        .child(gear_chip(k, "All", "all", filter == "all"));
     for kind in &kinds {
         let on = filter == kind;
         chips = chips.child(gear_chip(k, kind, kind, on));
     }
     let shown: Vec<Value> = rows
         .into_iter()
-        .filter(|row| filter == "all" || string(row, "kind") == filter || (string(row, "kind").is_empty() && filter == "item"))
+        .filter(|row| {
+            filter == "all"
+                || string(row, "kind") == filter
+                || (string(row, "kind").is_empty() && filter == "item")
+        })
         .collect();
-    col().w_full().gap(8.0).child(chips).child(entry_rows(s, k, &shown))
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(chips)
+        .child(entry_rows(s, k, &shown))
 }
 
 fn gear_chip(k: &Kit, label: &str, kind: &str, on: bool) -> El {
@@ -9492,11 +11231,27 @@ fn gear_chip(k: &Kit, label: &str, kind: &str, on: bool) -> El {
         .px(10.0)
         .py(6.0)
         .radius(999.0)
-        .border(1.0, if on { shell::color("#C6A15A").alpha(0.55) } else { shell::color("#E8DCC8").alpha(0.16) })
+        .border(
+            1.0,
+            if on {
+                shell::color("#C6A15A").alpha(0.55)
+            } else {
+                shell::color("#E8DCC8").alpha(0.16)
+            },
+        )
         .child(
             text(label.to_uppercase())
-                .font(TextStyle { weight: 650.0, size: 10.0, tracking: 0.6, ..k.ty.small })
-                .color(if on { shell::cream() } else { shell::color("#7a6f62") }),
+                .font(TextStyle {
+                    weight: 650.0,
+                    size: 10.0,
+                    tracking: 0.6,
+                    ..k.ty.small
+                })
+                .color(if on {
+                    shell::cream()
+                } else {
+                    shell::color("#7a6f62")
+                }),
         )
         .on_press(move |s: &mut Studio| s.desk_gear = stored.clone())
         .key(format!("journal-gear-{key_name}"))
@@ -9511,18 +11266,29 @@ fn help_journal(k: &Kit, system: &Value) -> El {
     }
     let name = {
         let named = string(system, "name");
-        if named.is_empty() { string(system, "id") } else { named }
+        if named.is_empty() {
+            string(system, "id")
+        } else {
+            named
+        }
     };
     let mut column = col()
         .w_full()
         .gap(8.0)
         .child(journal_heading(k, &name))
-        .child(shell::prose(k, "How to play and run these procedures at this table."));
+        .child(shell::prose(
+            k,
+            "How to play and run these procedures at this table.",
+        ));
     if !play.is_empty() {
-        column = column.child(journal_heading(k, "How to play")).child(help_rows(k, &play));
+        column = column
+            .child(journal_heading(k, "How to play"))
+            .child(help_rows(k, &play));
     }
     if !run.is_empty() {
-        column = column.child(journal_heading(k, "How to run")).child(help_rows(k, &run));
+        column = column
+            .child(journal_heading(k, "How to run"))
+            .child(help_rows(k, &run));
     }
     column
 }
@@ -9553,15 +11319,38 @@ fn entry_list(s: &Studio, k: &Kit, rows: Option<&Value>, label: &str) -> El {
     entry_rows(s, k, &rows)
 }
 
-pub(crate) fn kit_card_for(s: &Studio, k: &Kit, system: &Value, kind: &str, row: &Value, scale: f32, health: Option<(i64, i64)>) -> El {
+pub(crate) fn kit_card_for(
+    s: &Studio,
+    k: &Kit,
+    system: &Value,
+    kind: &str,
+    row: &Value,
+    scale: f32,
+    health: Option<(i64, i64)>,
+) -> El {
     kit_card(s, k, system, kind, row, scale, health)
 }
 
-fn kit_card(s: &Studio, k: &Kit, system: &Value, kind: &str, row: &Value, scale: f32, health: Option<(i64, i64)>) -> El {
+fn kit_card(
+    s: &Studio,
+    k: &Kit,
+    system: &Value,
+    kind: &str,
+    row: &Value,
+    scale: f32,
+    health: Option<(i64, i64)>,
+) -> El {
     let face = cards::face_from(system, kind);
     let raw = string(row, "art");
-    let art = crate::pictures::open_scenario_art_at(&raw, face.w * scale).or_else(|| portrait_art(s, &raw));
-    let look = cards::Look { scale, design: false, selected: None, art: art.as_ref(), health };
+    let art = crate::pictures::open_scenario_art_at(&raw, face.w * scale)
+        .or_else(|| portrait_art(s, &raw));
+    let look = cards::Look {
+        scale,
+        design: false,
+        selected: None,
+        art: art.as_ref(),
+        health,
+    };
     cards::card(k, &face, Some(row), &look)
 }
 
@@ -9577,31 +11366,34 @@ fn enemy_journal(s: &Studio, k: &Kit, state: &Value, rows: Option<&Value>) -> El
         let id = string(&foe, "id");
         let title = string(&foe, "title");
         let mark = journal_status_mark(&string(&foe, "status"));
-        let mut head = row().w_full().items_center().gap(8.0)
+        let mut head = row()
+            .w_full()
+            .items_center()
+            .gap(8.0)
             .child(journal_heading(k, &title).grow(1.0).min_w(0.0));
         if !mark.is_empty() {
             head = head.child(
                 text(mark.to_uppercase())
-                    .font(TextStyle { weight: 750.0, size: 10.0, tracking: 0.8, ..k.ty.small })
+                    .font(TextStyle {
+                        weight: 750.0,
+                        size: 10.0,
+                        tracking: 0.8,
+                        ..k.ty.small
+                    })
                     .color(shell::color("#C6A15A")),
             );
         }
         let sent = id.clone();
         let review = !mark.is_empty();
-        let mut entry = col()
-            .w_full()
-            .gap(10.0)
-            .items_center()
-            .child(head)
-            .child(
-                kit_card(s, k, &system, "enemies", &foe, 0.9, None)
-                    .on_press(move |s: &mut Studio| {
-                        if review {
-                            s.desk_act("/api/journal/review", serde_json::json!({ "id": sent }));
-                        }
-                    })
-                    .help(if review { "Mark as read" } else { "" }),
-            );
+        let mut entry = col().w_full().gap(10.0).items_center().child(head).child(
+            kit_card(s, k, &system, "enemies", &foe, 0.9, None)
+                .on_press(move |s: &mut Studio| {
+                    if review {
+                        s.desk_act("/api/journal/review", serde_json::json!({ "id": sent }));
+                    }
+                })
+                .help(if review { "Mark as read" } else { "" }),
+        );
         let text_body = string(&foe, "text");
         if !text_body.is_empty() {
             entry = entry.child(journal_prose(k, &text_body));
@@ -9618,12 +11410,19 @@ fn enemy_journal(s: &Studio, k: &Kit, state: &Value, rows: Option<&Value>) -> El
 }
 
 fn entry_rows(s: &Studio, k: &Kit, rows: &[Value]) -> El {
-    let system = desk_state(s).and_then(|state| state.get("system")).cloned().unwrap_or(Value::Null);
+    let system = desk_state(s)
+        .and_then(|state| state.get("system"))
+        .cloned()
+        .unwrap_or(Value::Null);
     let mut column = col().w_full().gap(8.0);
     for row in rows {
         let title = {
             let named = string(row, "title");
-            if named.is_empty() { string(row, "name") } else { named }
+            if named.is_empty() {
+                string(row, "name")
+            } else {
+                named
+            }
         };
         let text = string(row, "text");
         if title.is_empty() && text.is_empty() {
@@ -9638,12 +11437,18 @@ fn entry_rows(s: &Studio, k: &Kit, rows: &[Value]) -> El {
         let mut body = col().w_full().gap(8.0);
         let carded = string(row, "section") == "gear";
         if carded {
-            body = body.items_center().child(kit_card(s, k, &system, "items", row, 0.85, None));
+            body = body
+                .items_center()
+                .child(kit_card(s, k, &system, "items", row, 0.85, None));
         }
         if !page.is_empty() {
             let plate_title = {
                 let named = string(row, "page_name");
-                if named.is_empty() { title.clone() } else { named }
+                if named.is_empty() {
+                    title.clone()
+                } else {
+                    named
+                }
             };
             body = body.child(letter_plate(k, &plate_title, &page));
         }
@@ -9656,7 +11461,15 @@ fn entry_rows(s: &Studio, k: &Kit, rows: &[Value]) -> El {
                 body = body.child(journal_prose(k, &line));
             }
         }
-        column = column.child(journal_row(s, k, &id, &title.to_uppercase(), &kind.to_uppercase(), body, &string(row, "status")));
+        column = column.child(journal_row(
+            s,
+            k,
+            &id,
+            &title.to_uppercase(),
+            &kind.to_uppercase(),
+            body,
+            &string(row, "status"),
+        ));
     }
     column
 }
@@ -9694,27 +11507,42 @@ fn journal_prose(k: &Kit, body: &str) -> El {
     block
 }
 
-fn journal_row(s: &Studio, k: &Kit, id: &str, title: &str, kind: &str, body: El, status: &str) -> El {
+fn journal_row(
+    s: &Studio,
+    k: &Kit,
+    id: &str,
+    title: &str,
+    kind: &str,
+    body: El,
+    status: &str,
+) -> El {
     let open = s.journal_open(id);
     let sent = id.to_string();
     let mark = journal_status_mark(status);
     let review = !mark.is_empty();
-    let mut head = row().w_full().items_center().gap(8.0).min_h(44.0).px(12.0).py(8.0);
+    let mut head = row()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .min_h(44.0)
+        .px(12.0)
+        .py(8.0);
     head = head.child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .child(
-                text(title.to_owned())
-                    .font(TextStyle {
-                        weight: 750.0,
-                        size: 12.0,
-                        tracking: 0.8,
-                        ..k.ty.small
-                    })
-                    .color(if open || review { shell::cream() } else { shell::color("#C4B7A4") })
-                    .wrap(),
-            ),
+        col().grow(1.0).min_w(0.0).child(
+            text(title.to_owned())
+                .font(TextStyle {
+                    weight: 750.0,
+                    size: 12.0,
+                    tracking: 0.8,
+                    ..k.ty.small
+                })
+                .color(if open || review {
+                    shell::cream()
+                } else {
+                    shell::color("#C4B7A4")
+                })
+                .wrap(),
+        ),
     );
     if review {
         head = head.child(
@@ -9732,13 +11560,21 @@ fn journal_row(s: &Studio, k: &Kit, id: &str, title: &str, kind: &str, body: El,
     if !kind.is_empty() {
         head = head.child(
             text(kind.to_owned())
-                .font(TextStyle { weight: 650.0, size: 10.0, tracking: 0.6, ..k.ty.small })
+                .font(TextStyle {
+                    weight: 650.0,
+                    size: 10.0,
+                    tracking: 0.6,
+                    ..k.ty.small
+                })
                 .color(shell::color("#7a6f62")),
         );
     }
     head = head.child(
         text(if open { "▴" } else { "▾" })
-            .font(TextStyle { size: 12.0, ..k.ty.small })
+            .font(TextStyle {
+                size: 12.0,
+                ..k.ty.small
+            })
             .color(shell::color("#7a6f62")),
     );
     let mut card = col()
@@ -9875,7 +11711,11 @@ fn check_line(check: &Value) -> String {
     let shown = if roll.is_empty() { total } else { roll };
     format!(
         "{}  {}  {}",
-        if ability.is_empty() { "Check".into() } else { ability },
+        if ability.is_empty() {
+            "Check".into()
+        } else {
+            ability
+        },
         shown,
         outcome
     )
@@ -9892,7 +11732,11 @@ fn label_of(system: &Value, key: &str, fallback: &str) -> String {
 }
 
 fn string(value: &Value, key: &str) -> String {
-    value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn number(value: &Value, key: &str) -> String {
@@ -9921,7 +11765,11 @@ fn truth_false(value: &Value, key: &str) -> bool {
 }
 
 fn array(value: &Value, key: &str) -> Vec<Value> {
-    value.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn array_strings(value: Option<&Value>) -> Vec<String> {
@@ -9958,7 +11806,13 @@ fn pairs(value: Option<&Value>) -> Vec<(String, String)> {
 fn slug(value: &str) -> String {
     value
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_lowercase() } else { '-' })
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect()
 }
 
@@ -9976,7 +11830,12 @@ mod die_spend_tests {
         ]
     }
 
-    fn pools(now: Value) -> (std::collections::HashMap<String, i64>, std::collections::HashMap<String, i64>) {
+    fn pools(
+        now: Value,
+    ) -> (
+        std::collections::HashMap<String, i64>,
+        std::collections::HashMap<String, i64>,
+    ) {
         let opened = int_map(Some(&json!({"Brawn": 3, "Vision": 1})));
         (int_map(Some(&now)), opened)
     }
@@ -10084,7 +11943,8 @@ mod scene_feel_tests {
         use serde_json::json;
         assert!(!light_toggle_help(&json!({"light": 2, "lit": true})).0);
         assert!(!light_toggle_help(&json!({"light": 2, "lit": false, "can_light": true})).0);
-        let (blocked, help) = light_toggle_help(&json!({"light": 2, "lit": false, "can_light": false}));
+        let (blocked, help) =
+            light_toggle_help(&json!({"light": 2, "lit": false, "can_light": false}));
         assert!(blocked);
         assert!(help.starts_with("You have nothing to light it with"));
     }
@@ -10096,21 +11956,31 @@ mod scene_feel_tests {
         let part = |label: &str, light: i64| json!({"label": label, "light": light});
         let fog_lantern = json!({"light": 1, "level": "dim",
                                  "parts": [part("fog", -1), part("Dock Lantern", 2)]});
-        assert_eq!(scene_light_reading(&fog_lantern), "Dim · +1 (fog -1, Dock Lantern +2)");
+        assert_eq!(
+            scene_light_reading(&fog_lantern),
+            "Dim · +1 (fog -1, Dock Lantern +2)"
+        );
         let dark = json!({"light": -2, "level": "darkness", "parts": [part("darkness", -2)]});
         assert_eq!(scene_light_reading(&dark), "Darkness · -2");
         let pitch = json!({"light": -3, "level": "pitch",
                            "parts": [part("darkness", -2), part("fog", -1)]});
-        assert_eq!(scene_light_reading(&pitch), "Pitch black · -3 (darkness -2, fog -1)");
+        assert_eq!(
+            scene_light_reading(&pitch),
+            "Pitch black · -3 (darkness -2, fog -1)"
+        );
         let stacked = json!({"light": 0, "level": "dim", "parts": [
             part("darkness", -2), part("fog", -1), part("Dock Lantern", 2), part("Candle", 1)]});
-        assert_eq!(scene_light_reading(&stacked),
-                   "Dim · 0 (darkness -2, fog -1, Dock Lantern +2, Candle +1)");
+        assert_eq!(
+            scene_light_reading(&stacked),
+            "Dim · 0 (darkness -2, fog -1, Dock Lantern +2, Candle +1)"
+        );
         let put_out = json!({"light": -1, "level": "fog", "parts": [
             {"label": "lit", "light": 0, "note": "smothered"}, part("fog", -1),
             {"label": "Dock Lantern", "light": 0, "note": "unlit"}]});
-        assert_eq!(scene_light_reading(&put_out),
-                   "Fog · -1 (lit, smothered, fog -1, Dock Lantern unlit)");
+        assert_eq!(
+            scene_light_reading(&put_out),
+            "Fog · -1 (lit, smothered, fog -1, Dock Lantern unlit)"
+        );
         assert_eq!(scene_light_reading(&json!({"light": null})), "");
     }
 }
@@ -10139,7 +12009,15 @@ mod reveal_tests {
             ]
         }));
         studio.desk_typed_primed = true;
-        let mut rt = Runtime::new(studio, crate::view, (1200.0, 900.0), Env { system_dark: true, scale: 2.0 });
+        let mut rt = Runtime::new(
+            studio,
+            crate::view,
+            (1200.0, 900.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
         advance_typewriter(&mut rt.state);
         rt.invalidate();
         rt.frame(0.0);
@@ -10156,27 +12034,51 @@ mod reveal_tests {
     #[test]
     fn a_turn_writes_its_narration_before_its_dialogue_and_the_next_entry_waits() {
         let mut rt = desk();
-        assert!(rt.find("desk-typing").is_some(), "the narration is being written");
-        assert!(rt.find("desk-typing/said-0").is_none(), "his line waits for the narration");
-        assert!(rt.find("desk-turn-2").is_none(), "the next entry waits for this one");
+        assert!(
+            rt.find("desk-typing").is_some(),
+            "the narration is being written"
+        );
+        assert!(
+            rt.find("desk-typing/said-0").is_none(),
+            "his line waits for the narration"
+        );
+        assert!(
+            rt.find("desk-turn-2").is_none(),
+            "the next entry waits for this one"
+        );
 
         let prose = typed_ms("The Skiffman's hand tightens on the blade at his hip.");
         typed_for(&mut rt, prose + 40);
-        assert!(rt.find("desk-typing/said-0").is_some(), "his line starts once the narration is done");
+        assert!(
+            rt.find("desk-typing/said-0").is_some(),
+            "his line starts once the narration is done"
+        );
         assert!(rt.find("desk-turn-2").is_none());
-        assert!(!rt.state.desk_type_key.is_empty(), "the turn is still writing his line");
+        assert!(
+            !rt.state.desk_type_key.is_empty(),
+            "the turn is still writing his line"
+        );
 
         let (x, y) = rt.find("desk-typing").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("desk-turn-1/said-0").is_some(), "a press finishes the turn");
-        assert!(rt.find("desk-turn-2").is_none(), "the next entry still writes in its turn");
+        assert!(
+            rt.find("desk-turn-1/said-0").is_some(),
+            "a press finishes the turn"
+        );
+        assert!(
+            rt.find("desk-turn-2").is_none(),
+            "the next entry still writes in its turn"
+        );
 
         advance_typewriter(&mut rt.state);
         rt.invalidate();
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("desk-typing").is_some(), "then the next entry writes");
+        assert!(
+            rt.find("desk-typing").is_some(),
+            "then the next entry writes"
+        );
     }
 
     #[test]
@@ -10188,7 +12090,10 @@ mod reveal_tests {
         rt.frame(0.0);
         let mark = rt.find("desk-turn-0/speech-mark").expect("player tile");
         let copy = rt.find("desk-turn-0/speech-copy").expect("player line");
-        assert!(mark.0 > copy.0, "the player's tile sits right of their line");
+        assert!(
+            mark.0 > copy.0,
+            "the player's tile sits right of their line"
+        );
         let npc_mark = rt.find("desk-turn-1/said-0/speech-mark").expect("npc tile");
         let npc_copy = rt.find("desk-turn-1/said-0/speech-copy").expect("npc line");
         assert!(npc_mark.0 < npc_copy.0, "an NPC's tile sits left of theirs");

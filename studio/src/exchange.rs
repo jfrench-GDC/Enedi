@@ -33,7 +33,9 @@ fn main(s: &Studio, k: &Kit) -> El {
         .pl(shell::PAGE_INSET)
         .pr(16.0)
         .gap(12.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .child(
             SegmentedControl::new(&["Scenarios", "Rule Sets", "Assets"], Some(section))
                 .label("Shop section")
@@ -56,11 +58,7 @@ fn main(s: &Studio, k: &Kit) -> El {
         ShopSection::Assets => page.child(asset_filters(s, k)).child(assets_body(s, k)),
     };
 
-    col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(page)
+    col().w_full().h_full().min_h(0.0).child(page)
 }
 
 fn scenario_cards(s: &Studio, k: &Kit) -> Vec<El> {
@@ -77,9 +75,15 @@ fn scenario_cards(s: &Studio, k: &Kit) -> Vec<El> {
         let art = crate::pictures::open_scenario_art(&scene.art);
         let open = pick.clone();
         cards.push(
-            shell::cover_with_art(k, &scene.title, &s.ruleset_label(&scene.ruleset), selected, art.as_ref())
-                .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
-                .key(format!("shop-scenario-{}", scene.id)),
+            shell::cover_with_art(
+                k,
+                &scene.title,
+                &s.ruleset_label(&scene.ruleset),
+                selected,
+                art.as_ref(),
+            )
+            .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
+            .key(format!("shop-scenario-{}", scene.id)),
         );
     }
     cards
@@ -115,8 +119,7 @@ fn assets_body(s: &Studio, k: &Kit) -> El {
     } else {
         let cards = image_cards(s, k);
         if cards.is_empty() {
-            shell::prose(k, "Nothing here. Import in Assets.")
-                .key("shop-assets-empty")
+            shell::prose(k, "Nothing here. Import in Assets.").key("shop-assets-empty")
         } else {
             shell::cover_rows(s, cards)
         }
@@ -234,11 +237,13 @@ fn audio_packs(s: &Studio) -> Vec<AudioPack> {
         if !assets::shows(s.shop_asset, &file) || !assets::is_sound(&file) {
             continue;
         }
-        let entry = by_source.entry(file.file.clone()).or_insert_with(|| AudioPack {
-            key: file.file.clone(),
-            title: file.scenario.clone(),
-            sounds: Vec::new(),
-        });
+        let entry = by_source
+            .entry(file.file.clone())
+            .or_insert_with(|| AudioPack {
+                key: file.file.clone(),
+                title: file.scenario.clone(),
+                sounds: Vec::new(),
+            });
         if entry.title.is_empty() {
             entry.title = file.scenario.clone();
         }
@@ -289,11 +294,15 @@ fn image_cards(s: &Studio, k: &Kit) -> Vec<El> {
         let pixels = path.as_ref().and_then(|path| crate::pictures::open(path));
         let open = pick.clone();
         if file.doc {
-            cards.push(
-                offer(k, &file.name, &format!("shop-doc-{}", cards.len()), selected, move |studio| {
+            cards.push(offer(
+                k,
+                &file.name,
+                &format!("shop-doc-{}", cards.len()),
+                selected,
+                move |studio| {
                     studio.pick_shop(&open);
-                }),
-            );
+                },
+            ));
         } else {
             cards.push(
                 shell::picture(k, &file.name, &file.scenario, pixels.as_ref())
@@ -323,9 +332,7 @@ fn asset_filters(s: &Studio, k: &Kit) -> El {
         ("Portraits", AssetKind::Portraits),
         ("Locations", AssetKind::Locations),
     ];
-    let selected = kinds
-        .iter()
-        .position(|(_, kind)| *kind == s.shop_asset);
+    let selected = kinds.iter().position(|(_, kind)| *kind == s.shop_asset);
     let labels: Vec<&str> = kinds.iter().map(|(label, _)| *label).collect();
     let pick_kinds: Vec<AssetKind> = kinds.iter().map(|(_, kind)| *kind).collect();
     SegmentedControl::new(&labels, selected)

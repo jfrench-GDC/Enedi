@@ -94,11 +94,7 @@ fn raw(s: &Studio, k: &Kit, root: &'static str, show: bool) -> El {
     let open = show || draft(s, &toggle) == "true";
     let mut group = col().w_full().gap(6.0);
     if !show {
-        let label = if open {
-            "Hide raw data"
-        } else {
-            "Raw data"
-        };
+        let label = if open { "Hide raw data" } else { "Raw data" };
         group = group.child(button(k, label, toggle.clone(), move |s| {
             s.draft_mut(&toggle).text = (!open).to_string();
         }));
@@ -840,7 +836,6 @@ pub(super) fn item(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(raw(s, k, root, false))
 }
 
-
 pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let root = "enemies";
     let parsed = parse(draft(s, root));
@@ -884,17 +879,24 @@ pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                         }
                     });
                 });
-                card = card.child(crate::enemy_attacks::editor(s, k, layer, &scope, &enemy, edit));
+                card = card.child(crate::enemy_attacks::editor(
+                    s, k, layer, &scope, &enemy, edit,
+                ));
                 card = card.child(clocks::enemy_clock_editor(s, k, layer, root, i));
-                card = card.child(button(k, "Remove enemy", format!("remove-enemy-{i}"), move |s| {
-                    update(s, root, true, |doc| {
-                        if let Some(rows) = doc.as_array_mut() {
-                            if i < rows.len() {
-                                rows.remove(i);
+                card = card.child(button(
+                    k,
+                    "Remove enemy",
+                    format!("remove-enemy-{i}"),
+                    move |s| {
+                        update(s, root, true, |doc| {
+                            if let Some(rows) = doc.as_array_mut() {
+                                if i < rows.len() {
+                                    rows.remove(i);
+                                }
                             }
-                        }
-                    });
-                }));
+                        });
+                    },
+                ));
                 panel = panel.child(card);
             }
             panel = panel.child(button(k, "Add enemy", "add-enemy".into(), |s| {
@@ -906,18 +908,26 @@ pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                             doc.as_array_mut().unwrap()
                         }
                     };
-                    rows.push(json!({"name": "Enemy", "hp": 3, "ac": 10, "to_hit": 0, "damage": "1d4"}));
+                    rows.push(
+                        json!({"name": "Enemy", "hp": 3, "ac": 10, "to_hit": 0, "damage": "1d4"}),
+                    );
                 });
             }));
             panel.child(raw(s, k, root, false))
         }
         Ok(Value::Null) => panel
             .child(button(k, "Add enemy", "add-enemy".into(), |s| {
-                s.set_draft(root, "[{\"name\":\"Enemy\",\"hp\":3,\"ac\":10,\"to_hit\":0,\"damage\":\"1d4\"}]");
+                s.set_draft(
+                    root,
+                    "[{\"name\":\"Enemy\",\"hp\":3,\"ac\":10,\"to_hit\":0,\"damage\":\"1d4\"}]",
+                );
             }))
             .child(raw(s, k, root, false)),
         _ => panel
-            .child(shell::prose(k, "Enemies use an authored shape or invalid JSON."))
+            .child(shell::prose(
+                k,
+                "Enemies use an authored shape or invalid JSON.",
+            ))
             .child(raw(s, k, root, true)),
     }
 }
@@ -935,7 +945,16 @@ pub(super) fn reward(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             scene
                 .items
                 .iter()
-                .map(|item| (item.id.clone(), if item.name.is_empty() { item.id.clone() } else { item.name.clone() }))
+                .map(|item| {
+                    (
+                        item.id.clone(),
+                        if item.name.is_empty() {
+                            item.id.clone()
+                        } else {
+                            item.name.clone()
+                        },
+                    )
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -948,32 +967,39 @@ pub(super) fn reward(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     options.push((current.to_owned(), format!("{current} (authored)")));
                 }
                 let idx = i;
-                panel = panel.child(select(
-                    k,
-                    s,
-                    layer,
-                    &format!("Reward {}", i + 1),
-                    &format!("reward-{i}"),
-                    current,
-                    options,
-                    move |s, value| {
-                        update(s, root, false, |doc| {
-                            if let Some(rows) = doc.as_array_mut() {
-                                if let Some(slot) = rows.get_mut(idx) {
-                                    *slot = json!(value);
+                panel = panel
+                    .child(select(
+                        k,
+                        s,
+                        layer,
+                        &format!("Reward {}", i + 1),
+                        &format!("reward-{i}"),
+                        current,
+                        options,
+                        move |s, value| {
+                            update(s, root, false, |doc| {
+                                if let Some(rows) = doc.as_array_mut() {
+                                    if let Some(slot) = rows.get_mut(idx) {
+                                        *slot = json!(value);
+                                    }
                                 }
-                            }
-                        });
-                    },
-                )).child(button(k, "Remove", format!("remove-reward-{i}"), move |s| {
-                    update(s, root, true, |doc| {
-                        if let Some(rows) = doc.as_array_mut() {
-                            if i < rows.len() {
-                                rows.remove(i);
-                            }
-                        }
-                    });
-                }));
+                            });
+                        },
+                    ))
+                    .child(button(
+                        k,
+                        "Remove",
+                        format!("remove-reward-{i}"),
+                        move |s| {
+                            update(s, root, true, |doc| {
+                                if let Some(rows) = doc.as_array_mut() {
+                                    if i < rows.len() {
+                                        rows.remove(i);
+                                    }
+                                }
+                            });
+                        },
+                    ));
             }
             let options = items;
             panel = panel.child(select(
@@ -1018,7 +1044,10 @@ pub(super) fn reward(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             }))
             .child(raw(s, k, root, false)),
         _ => panel
-            .child(shell::prose(k, "Rewards use an authored shape or invalid JSON."))
+            .child(shell::prose(
+                k,
+                "Rewards use an authored shape or invalid JSON.",
+            ))
             .child(raw(s, k, root, true)),
     }
 }
@@ -1094,7 +1123,11 @@ mod tests {
             let k = Kit::neutral(true);
             let mut layer = vec![];
             let body = enemies(s, &k, &mut layer);
-            rune::el().w_full().h_full().child(shell::scrolling(body)).children(layer)
+            rune::el()
+                .w_full()
+                .h_full()
+                .child(shell::scrolling(body))
+                .children(layer)
         }
         fn press(rt: &mut Runtime<Studio>, key: &str) {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
@@ -1104,7 +1137,11 @@ mod tests {
         }
         fn authored(rt: &Runtime<Studio>) -> Value {
             let scene = rt.state.open_scenario().unwrap();
-            let threat = scene.threats.iter().find(|t| t.id == "red-procession").unwrap();
+            let threat = scene
+                .threats
+                .iter()
+                .find(|t| t.id == "red-procession")
+                .unwrap();
             serde_json::from_str(&threat.enemies).unwrap()
         }
 
@@ -1115,7 +1152,10 @@ mod tests {
             s,
             view,
             (420.0, 6000.0),
-            Env { system_dark: true, scale: 1.0 },
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
         );
         rt.frame(0.0);
         let original = authored(&rt);
@@ -1134,7 +1174,12 @@ mod tests {
         // Remove the 6 row: the gap is named inline, the rest of the enemy is untouched.
         press(&mut rt, "attack-row-remove-red-procession.0-1");
         assert!(rt.find("attack-problems-red-procession.0").is_some());
-        assert_eq!(authored(&rt)[0]["attack_choice"]["table"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            authored(&rt)[0]["attack_choice"]["table"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
         assert_eq!(authored(&rt)[0]["clocks"], original[0]["clocks"]);
         // Add range puts the face back; the rule is valid and equals what shipped.
         press(&mut rt, "attack-row-add-red-procession.0");
@@ -1144,7 +1189,10 @@ mod tests {
         // Choosing which attack the 6 uses is a select over this enemy's attacks.
         press(&mut rt, "atk-pick-red-procession.0-1-trigger");
         press(&mut rt, "option0");
-        assert_eq!(authored(&rt)[0]["attack_choice"]["table"][1]["attack"], "strike");
+        assert_eq!(
+            authored(&rt)[0]["attack_choice"]["table"][1]["attack"],
+            "strike"
+        );
         // A new enemy gets attacks from the same panel.
         press(&mut rt, "add-enemy");
         press(&mut rt, "attack-add-red-procession.1");

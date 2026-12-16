@@ -920,7 +920,7 @@ impl Runner {
             let need = as_i64(Some(need)).unwrap_or(0);
             let have = self.amount(rid, frame.map["actor"].as_str().unwrap_or("table"));
             let min = as_i64(self.resources.get(rid).and_then(|m| m.get("min"))).unwrap_or(0);
-            if have - need < min {
+            if !crate::resolution::can_afford(have, need, min) {
                 frame.map.insert("status".into(), json!("refused"));
                 frame.map.insert("reason".into(), json!("illegal"));
                 self.line(frame, "refused", &format!("cannot pay {need} {rid}"));
@@ -1406,7 +1406,7 @@ impl Runner {
             bonus += value;
             parts.push((label, value, source));
         }
-        let final_total = base + bonus;
+        let final_total = crate::resolution::checked_add(base, bonus).ok_or("Total overflow")?;
         let against = if step.get("against").is_some() {
             let n = int_or_zero(&self.eval(&step["against"])?);
             parts.push(("required".into(), n, "difficulty".into()));
@@ -2558,7 +2558,7 @@ impl Runner {
             bonus += value;
             parts.push((label, value, source));
         }
-        let final_total = base + bonus;
+        let final_total = crate::resolution::checked_add(base, bonus).ok_or("Total overflow")?;
         let against = if step.get("against").is_some() {
             let n = int_or_zero(&self.eval(&step["against"])?);
             parts.push(("required".into(), n, "difficulty".into()));
